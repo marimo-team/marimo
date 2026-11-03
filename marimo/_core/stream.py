@@ -83,7 +83,8 @@ def event_name(
 ) -> str:
     """Read the wire tag for transport framing and client type filters."""
     tag = event.__struct_config__.tag
-    assert isinstance(tag, str)
+    if not isinstance(tag, str):
+        raise RuntimeError("Protocol event tag must be a string")
     return tag
 
 

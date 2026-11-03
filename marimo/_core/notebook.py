@@ -340,7 +340,8 @@ class Notebook:
     async def _analyze(
         self, document: Document, request_id: str | None
     ) -> None:
-        assert self._analyzer is not None
+        if self._analyzer is None:
+            raise RuntimeError("Notebook analyzer is not initialized")
         try:
             while not self._closed:
                 etag = document.etag
