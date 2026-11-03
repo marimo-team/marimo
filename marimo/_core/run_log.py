@@ -113,7 +113,8 @@ class RunLog:
                 if (entry := self._entry(event)) is not None:
                     entry.live.discard(execution_id)
                     entry.scratch.pop(execution_id, None)
-                    assert event.run_id is not None
+                    if event.run_id is None:
+                        raise RuntimeError("Completed execution has no run ID")
                     return self._close(event.run_id)
         return []
 
@@ -122,7 +123,8 @@ class RunLog:
         entry = self._runs.get(run_id)
         if entry is None:
             return None
-        assert isinstance(entry.event.event, protocol.RunEvent)
+        if not isinstance(entry.event.event, protocol.RunEvent):
+            raise RuntimeError("Expected a run event")
         return entry.event.event.data.run
 
     def input(self, input_id: str) -> protocol.Input | None:
@@ -227,9 +229,11 @@ class RunLog:
         )
 
     def _snapshot_event(self, event: RoutedEvent, entry: _Run) -> RoutedEvent:
-        assert isinstance(event.event, protocol.events.RecordEvent)
+        if not isinstance(event.event, protocol.events.RecordEvent):
+            raise RuntimeError("Expected a record event")
         body = event.event.record
-        assert isinstance(body, protocol.events.SnapshotBody)
+        if not isinstance(body, protocol.events.SnapshotBody):
+            raise RuntimeError("Expected a snapshot body")
         return snapshot_event(
             body,
             request_id=(
