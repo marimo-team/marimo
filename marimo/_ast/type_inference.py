@@ -189,7 +189,8 @@ def probe_module(
     if setup_cell is not None and setup_cell.code.strip():
         blocks.append(setup_cell.code)
     for status in _dependency_order(extraction):
-        assert status.analysis is not None
+        if status.analysis is None:
+            raise RuntimeError("Cell is not initialized")
         # The compiler replaces non-breaking spaces in cell source.
         tree = ast.parse(status.analysis.code)
         ScopedVisitor("cell_" + status.cell_id).visit(tree)

@@ -105,7 +105,8 @@ def ensure_connection(
             token=selected.token,
             require_notebook=True,
         )
-    assert selected.notebook_id is not None
+    if selected.notebook_id is None:
+        raise RuntimeError("Execution target has no notebook ID")
     notebook = selected.notebook_id
     identity = connection_identity(notebook, target.kind, target.address)
     with store.locked(identity):
@@ -179,7 +180,8 @@ def start_forwarder(
 ) -> Connection:
     import psutil
 
-    assert config.target.process is not None
+    if config.target.process is None:
+        raise RuntimeError("Forwarder target process is not configured")
     python = sys.executable
     env = None
     base: str = getattr(sys, "_base_executable", python)
@@ -215,8 +217,10 @@ def start_forwarder(
             created_at=time.time(),
         )
         store.save(record)
-        assert process.stdin is not None
-        assert process.stdout is not None
+        if process.stdin is None:
+            raise RuntimeError("Process stdin pipe is not available")
+        if process.stdout is None:
+            raise RuntimeError("Process stdout pipe is not available")
         output = process.stdout
         # Secrets travel through the private pipe, never argv or a state file.
         process.stdin.write(

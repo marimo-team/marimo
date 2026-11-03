@@ -11,6 +11,7 @@ import threading
 import weakref
 from collections import deque
 from contextvars import Context, ContextVar
+from functools import partial
 from queue import Queue
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -38,6 +39,7 @@ from marimo._messaging.serde import (
 from marimo._messaging.streams import (
     QueuePipe,
     ThreadSafeStderr,
+    ThreadSafeStdin,
     ThreadSafeStdout,
     ThreadSafeStream,
     redirect,
@@ -694,6 +696,24 @@ def test_native_writes_from_a_cell_run_inside_scratch(
         }
     finally:
         stream.stop()
+
+
+def test_console_io_without_cell_is_usage_error() -> None:
+    stream = ThreadSafeStream(
+        pipe=Mock(), input_queue=Queue[str](), redirect_console=False
+    )
+    for operation in (
+        partial(
+            ThreadSafeStdout(stream, forward_os_streams=False).write, "output"
+        ),
+        partial(
+            ThreadSafeStderr(stream, forward_os_streams=False).write, "output"
+        ),
+        ThreadSafeStdin(stream).readline,
+    ):
+        with pytest.raises(RuntimeError, match="notebook cell") as exc_info:
+            operation()
+        assert exc_info.type is RuntimeError
 
 
 @pytest.mark.parametrize("custom_handler", [False, True])
