@@ -231,7 +231,7 @@ function resultRecord(
     outcome = {
       kind: "failed",
       error: {
-        kind: "exception",
+        kind: primary.is_internal ? "internal-exception" : "exception",
         name: primary.ename,
         message: primary.evalue,
         source: "marimo",
