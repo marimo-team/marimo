@@ -7,7 +7,7 @@ from marimo._core import protocol
 
 
 class InternalError(RuntimeError):
-    """A broken marimo invariant, rather than invalid user input."""
+    """A broken marimo invariant, which we should report to users."""
 
 
 class HostError(Exception):
