@@ -21,7 +21,10 @@ import {
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import useEvent from "react-use-event-hook";
 import { Button } from "@/components/ui/button";
-import { effectiveChatOptionsAtom } from "@/core/ai/chat-model-config";
+import {
+  getChatModelConfig,
+  getEffectiveChatOptions,
+} from "@/core/ai/chat-model-config";
 import { replaceMessagesInChat } from "@/core/ai/chat-utils";
 import { getSupportedAttachmentTypes } from "@/core/ai/attachments";
 import { useAIConfigActions } from "@/core/ai/config";
@@ -31,6 +34,7 @@ import {
   activeChatAtom,
   type Chat,
   type ChatId,
+  chatOptionsAtom,
   chatStateAtom,
   pendingAiPromptAtom,
 } from "@/core/ai/state";
@@ -528,13 +532,18 @@ const ChatPanelBody = () => {
             );
           }
 
+          const ai = store.get(aiAtom);
+          const { reasoningOptions } = getChatModelConfig(ai);
           const completionBody = {
             uiMessages: options.messages,
-            options: store.get(effectiveChatOptionsAtom),
+            options: getEffectiveChatOptions(
+              store.get(chatOptionsAtom),
+              reasoningOptions,
+            ),
           };
 
           // Call this here to ensure the value is not stale
-          const chatMode = store.get(aiAtom)?.mode || DEFAULT_MODE;
+          const chatMode = ai?.mode || DEFAULT_MODE;
           const tools = FRONTEND_TOOL_REGISTRY.getToolSchemas(chatMode);
 
           return {
