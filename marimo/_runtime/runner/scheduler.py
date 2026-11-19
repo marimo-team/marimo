@@ -60,6 +60,7 @@ from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
+from marimo._core.errors import expect
 from marimo._runtime import dataflow
 from marimo._runtime.context.types import safe_get_context
 from marimo._runtime.control_flow import MarimoInterrupt
@@ -272,8 +273,9 @@ class SequentialScheduler:
         if ctx is None:
             yield
             return
-        owner = asyncio.current_task()
-        assert owner is not None
+        owner = expect(
+            asyncio.current_task(), "Cell body is running outside a task"
+        )
         # A weak reference, so a long-lived task that a body started does
         # not keep a finished run's graph and task table alive.
         token = ctx._running_cell_body.set(CellBody(weakref.ref(self), owner))
