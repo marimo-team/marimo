@@ -21,6 +21,7 @@ from marimo._convert.common.filename import (
     make_export_headers,
 )
 from marimo._convert.script import UnsupportedAsyncCodeError
+from marimo._core.errors import expect
 from marimo._export.dependencies import (
     get_missing_export_packages,
     get_missing_export_setup,
@@ -92,8 +93,10 @@ auto_exporter = AutoExporter()
 
 
 def _file_reader(session: Session) -> VirtualFileReader:
-    files = session.extensions.get(SessionVirtualFiles)
-    assert files is not None, "Server sessions require a virtual file index"
+    files = expect(
+        session.extensions.get(SessionVirtualFiles),
+        "Server sessions require a virtual file index",
+    )
     return files.read
 
 

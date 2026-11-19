@@ -21,6 +21,7 @@ import msgspec
 from msgspec import UNSET
 
 from marimo._core import protocol
+from marimo._core.errors import MarimoBugError
 
 LOGGER = logging.getLogger(__name__)
 
@@ -84,7 +85,7 @@ def event_name(
     """Read the wire tag for transport framing and client type filters."""
     tag = event.__struct_config__.tag
     if not isinstance(tag, str):
-        raise RuntimeError("Protocol event tag must be a string")
+        raise MarimoBugError("Protocol event tag must be a string")
     return tag
 
 

@@ -1,13 +1,24 @@
 # Copyright 2026 Marimo. All rights reserved.
-"""Errors of host and notebook commands."""
+"""Exceptions raised by marimo and by host and notebook commands."""
 
 from __future__ import annotations
 
+from typing import TypeVar
+
 from marimo._core import protocol
+
+T = TypeVar("T")
 
 
 class MarimoBugError(RuntimeError):
     """A bug in marimo itself, which users should report to the marimo team."""
+
+
+def expect(value: T | None, message: str) -> T:
+    """Return `value`, or raise `MarimoBugError` when it is `None`."""
+    if value is None:
+        raise MarimoBugError(message)
+    return value
 
 
 class HostError(Exception):
