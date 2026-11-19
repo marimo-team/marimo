@@ -31,6 +31,7 @@ from marimo._ast.type_inference import infer_annotations
 from marimo._ast.variables import BUILTINS
 from marimo._ast.visitor import Name, VariableData
 from marimo._convert.converters import MarimoConvert
+from marimo._core.errors import MarimoBugError, expect
 from marimo._schemas.serialization import (
     ClassCell,
     FunctionCell,
@@ -418,14 +419,14 @@ def to_top_functiondef(
     # the cell, it must pass basic checks in the cell impl.
     if allowed_refs is None:
         allowed_refs = BUILTINS
-    toplevel_var = cell.toplevel_variable
+    toplevel_var = expect(
+        cell.toplevel_variable, "Cell is not a top-level function"
+    )
 
-    if not toplevel_var:
-        raise RuntimeError("Cell is not a top-level function")
     if cell.code:
         if toplevel_var.kind not in ("function", "class"):
-            raise RuntimeError(
-                "Unexpected cell kind, please report an issue to github.com/marimo-team/marimo"
+            raise MarimoBugError(
+                f"Unexpected top-level cell kind: {toplevel_var.kind}"
             )
         if toplevel_var.kind == "class":
             decorator = to_decorator(config, fn="class_definition")
@@ -478,9 +479,7 @@ def serialize_cell(
         return generate_unparsable_cell(
             code=status.code, config=status.cell_config, name=status.name
         )
-    cell = status.analysis
-    if cell is None:
-        raise RuntimeError("Cell is not initialized")
+    cell = expect(status.analysis, "Cell is not initialized")
     if status.is_cell:
         return to_functiondef(
             cell,
@@ -499,7 +498,7 @@ def serialize_cell(
             cell, extraction.allowed_refs, config=status.cell_config
         )
     else:
-        raise ValueError("Unknown cell status, please report this issue.")
+        raise MarimoBugError(f"Unknown cell status for cell {status.name}")
 
 
 @lru_cache(maxsize=4096)

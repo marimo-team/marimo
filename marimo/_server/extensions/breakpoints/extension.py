@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 from marimo._core import protocol
-from marimo._core.errors import Invalid
+from marimo._core.errors import Invalid, expect
 from marimo._core.result import Ok
 from marimo._runtime.commands import SetBreakpointsCommand
 from marimo._server.extensions.breakpoints import _generated as api
@@ -39,8 +39,7 @@ class Breakpoints(api.Handlers):
     @contextmanager
     def bind_runtime(self, _runtime_id: protocol.RuntimeId) -> Iterator[None]:
         """Install the notebook's breakpoints before the kernel is ready."""
-        record = self._scope.record
-        assert record is not None
+        record = expect(self._scope.record, "Breakpoints were not recorded")
         self._send(record)
         yield
 

@@ -19,6 +19,7 @@ from marimo._core.errors import (
     Invalid,
     NotFound,
     PreconditionFailed,
+    expect,
 )
 from marimo._core.executions import Executions
 from marimo._core.handlers import (
@@ -640,8 +641,9 @@ class PyodideNotebook:
         self, call: configuration_api.Call
     ) -> protocol.api.Result:
         await self.host.notebook(call.params.notebook_id)
-        assert self._configuration is not None
-        handlers = self._configuration
+        handlers = expect(
+            self._configuration, "Pyodide has no configuration handlers"
+        )
         return await configuration_api.handle(handlers, call)
 
     async def edit(

@@ -16,7 +16,7 @@ from starlette.routing import Route
 
 from marimo import _loggers
 from marimo._core import operations, protocol
-from marimo._core.errors import Conflict, Invalid, NotFound
+from marimo._core.errors import Conflict, Invalid, NotFound, expect
 from marimo._core.handlers import (
     Context,
     HostHandlers,
@@ -63,9 +63,9 @@ _CATALOG: tuple[api.Operation, ...] = (
 
 def _context(request: HTTPConnection) -> HostContext:
     context = getattr(request.app.state, "host_context", None)
-    if context is None:
-        raise RuntimeError("HostApiMiddleware admits requests only then")
-    return context  # type: ignore[no-any-return]
+    return expect(  # type: ignore[no-any-return]
+        context, "HostApiMiddleware admits requests only with a host"
+    )
 
 
 def _response(status: int, body: msgspec.Struct | None) -> Response:
@@ -200,8 +200,8 @@ class _NotebookHandlers(NotebookHandlers[ServerContext]):
         if file is None:
             raise Conflict("The notebook has no file to open")
 
-        assert context.app is not None, "the server passes its app"
-        state = AppStateBase.from_app(context.app)
+        app = expect(context.app, "The server did not pass its app")
+        state = AppStateBase.from_app(app)
         authority = f"{format_url_host(state.host, state.port)}:{state.port}"
         url = f"http://{authority}{state.base_url}/?file={quote(str(file))}"
         auth_token = state.session_manager.auth_token
@@ -291,10 +291,12 @@ def _endpoint(
             and isinstance(call, configuration_api.Call)
             and call.body.changes
         ):
-            manager = (
-                await host.bridge.extensions(call.params.notebook_id)
-            ).config_manager
-            assert manager is not None
+            manager = expect(
+                (
+                    await host.bridge.extensions(call.params.notebook_id)
+                ).config_manager,
+                "The notebook has no configuration manager",
+            )
             response.background = BackgroundTask(
                 reconfigure_services,
                 manager.get_config(hide_secrets=False),
