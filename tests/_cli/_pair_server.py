@@ -176,6 +176,8 @@ def _start_server(
     stderr_path: Path,
     *,
     token: str | None,
+    base_url: str,
+    skew_protection: bool,
     attempts: int = 3,
 ) -> tuple[subprocess.Popen[bytes], str]:
     for attempt in range(attempts):
@@ -194,7 +196,9 @@ def _start_server(
                         if token
                         else ["--no-token"]
                     ),
-                    "--no-skew-protection",
+                    *([] if skew_protection else ["--no-skew-protection"]),
+                    "--base-url",
+                    base_url,
                     "--port",
                     str(port),
                 ],
@@ -202,7 +206,7 @@ def _start_server(
                 stderr=stderr_file,
                 cwd=notebook.parent,
             )
-        url = f"http://127.0.0.1:{port}"
+        url = f"http://127.0.0.1:{port}{base_url}"
         try:
             _wait_for_server(url, process, stderr_path, token=token)
         except RuntimeError:
@@ -216,13 +220,23 @@ def _start_server(
 
 @contextmanager
 def pair_test_server(
-    tmp_path: Path, *, token: str | None = None
+    tmp_path: Path,
+    *,
+    token: str | None = None,
+    base_url: str = "",
+    skew_protection: bool = False,
 ) -> Generator[PairTestServer, None, None]:
     notebook = tmp_path / "pair-integration.py"
     notebook.write_text("import marimo\napp = marimo.App()\n")
     stderr_path = tmp_path / "marimo-stderr.log"
 
-    process, url = _start_server(notebook, stderr_path, token=token)
+    process, url = _start_server(
+        notebook,
+        stderr_path,
+        token=token,
+        base_url=base_url,
+        skew_protection=skew_protection,
+    )
     try:
         session_id = f"pair_{uuid.uuid4().hex[:8]}"
         websocket = websockets.sync.client.connect(

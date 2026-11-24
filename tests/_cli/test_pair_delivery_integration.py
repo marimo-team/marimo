@@ -1,6 +1,7 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import io
 import json
 import os
 import queue
@@ -9,6 +10,7 @@ import sys
 import threading
 import time
 import urllib.request
+from contextlib import ExitStack, closing
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -18,7 +20,12 @@ from click.testing import CliRunner
 
 from marimo._cli.cli import main as cli_main
 from marimo._cli.pair import commands
-from marimo._cli.pair.client import iter_sse, open_events, resolve_host
+from marimo._cli.pair.client import (
+    execute,
+    iter_sse,
+    open_events,
+    resolve_host,
+)
 from marimo._cli.pair.connection import ConnectionStore, connection_identity
 from marimo._cli.pair.delivery import DeliveryTarget, ProcessHandle
 from marimo._cli.pair.forwarder import ForwarderConfig
@@ -44,6 +51,72 @@ def wait_messages(path: Path, count: int) -> list[dict[str, str]]:
     raise AssertionError(
         "The detached forwarder did not deliver the expected messages."
     )
+
+
+def test_cell_publishes_without_agents(tmp_path: Path) -> None:
+    with pair_test_server(
+        tmp_path,
+        token="editor-test-secret",
+        base_url="/prefix",
+        skew_protection=True,
+    ) as server:
+        host = resolve_host(server.url)
+        with closing(
+            open_events(
+                url=host.url,
+                notebook=server.notebook_id,
+                token=host.token,
+                identity="observer",
+                name="Observer",
+                kind="human",
+                read_timeout=5,
+            )
+        ) as response:
+            events = iter_sse(response)
+            assert any(event.name == "ready" for event in events)
+            result = execute(
+                url=server.url,
+                session_id=server.stable_session_id,
+                token="editor-test-secret",
+                code=r"""
+import marimo as mo
+
+print(mo._agents.send((1, 2), to="offline-agent"))
+print(mo._agents.broadcast("é" * 32766 + "\n"))
+try:
+    mo._agents.broadcast("é" * 32766 + "\nx")
+except ValueError as error:
+    print(error)
+print(mo._agents.broadcast("after validation"))
+""",
+                stdout=io.StringIO(),
+                stderr=io.StringIO(),
+                stream=False,
+            )
+            assert result.success, (
+                result.stdout,
+                result.stderr,
+                result.output,
+            )
+            targeted, broadcast, error, final = result.stdout.splitlines()
+            assert len({targeted, broadcast, final}) == 3
+            assert "65,536" in error
+            custom = (
+                json.loads(event.data)
+                for event in events
+                if event.name == "custom"
+            )
+            for message_id, data in (
+                (targeted, {"message": [1, 2], "to": "offline-agent"}),
+                (broadcast, {"message": "é" * 32766 + "\n", "to": None}),
+                (final, {"message": "after validation", "to": None}),
+            ):
+                event = next(custom)
+                assert event["request_id"] == message_id
+                assert event["custom"] == {
+                    "type": "marimo.agents.message.v1",
+                    "data": data,
+                }
 
 
 @pytest.mark.skipif(
@@ -211,6 +284,76 @@ def test_detached_delivery_replacement_and_files(
                 assert json.loads(path.read_text(encoding="utf-8")) == large
                 references.append(path)
             assert references[0] != references[1]
+
+            def run_cell(code: str) -> None:
+                result = execute(
+                    url=server.url,
+                    session_id=server.stable_session_id,
+                    token="editor-test-secret",
+                    code=f"import marimo as mo\n{code}",
+                    stdout=io.StringIO(),
+                    stderr=io.StringIO(),
+                    stream=False,
+                )
+                assert result.success, (result.stdout, result.stderr)
+
+            target_id = records[0].identity
+            host = resolve_host(server.url)
+            with ExitStack() as stack:
+                streams = []
+                for record in records[:2]:
+                    response = stack.enter_context(
+                        closing(
+                            open_events(
+                                url=host.url,
+                                notebook=server.notebook_id,
+                                token=host.token,
+                                identity=record.identity,
+                                name="Observer",
+                                read_timeout=5,
+                            )
+                        )
+                    )
+                    events = iter_sse(response)
+                    assert any(event.name == "ready" for event in events)
+                    streams.append(events)
+
+                run_cell(
+                    f'mo._agents.send("targeted message", to={target_id!r}, sender="Lens")'
+                )
+                targeted = wait_messages(inbox, 7)[6]
+                assert targeted["thread"] == "first"
+                assert targeted["message"].endswith(
+                    "Sender (unverified): Lens\ntargeted message"
+                )
+
+                run_cell('mo._agents.broadcast("broadcast message")')
+                broadcast = wait_messages(inbox, 10)[7:]
+                assert {message["thread"] for message in broadcast} == {
+                    "first",
+                    "second",
+                    "editor",
+                }
+                assert all(
+                    message["message"].endswith("\nbroadcast message")
+                    for message in broadcast
+                )
+
+                for events in streams:
+                    custom = (
+                        json.loads(event.data)["custom"]["data"]
+                        for event in events
+                        if event.name == "custom"
+                    )
+                    assert next(custom) == {
+                        "message": "targeted message",
+                        "to": target_id,
+                        "sender": "Lens",
+                    }
+                    assert next(custom) == {
+                        "message": "broadcast message",
+                        "to": None,
+                    }
 
             previous = records[-1]
             result = runner.invoke(

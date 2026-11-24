@@ -104,13 +104,23 @@ def attached(identity: str = "identity") -> SSEEvent:
     )
 
 
-def agent_message(value: object) -> SSEEvent:
+def custom_event(
+    event_type: str, value: object, cursor: str | None = None
+) -> SSEEvent:
     return SSEEvent(
         "custom",
         json.dumps(
-            {"custom": {"type": "marimo.pair.agent-message", "data": value}}
+            {
+                "custom": {"type": event_type, "data": value},
+                "time": "2026-10-13T20:00:00Z",
+            }
         ),
+        cursor,
     )
+
+
+def agent_message(value: object) -> SSEEvent:
+    return custom_event("marimo.pair.agent-message", value)
 
 
 def test_coalescing_bounds_final_messages(
@@ -448,47 +458,33 @@ def test_reconnect_uses_processed_cursor_and_ignores_old_removal(
     config: ForwarderConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cursors: list[str | None] = []
+
+    def message_event(data: dict[str, object], cursor: str) -> SSEEvent:
+        return custom_event("marimo.agents.message.v1", data, cursor)
+
     scripts: list[list[SSEEvent | Exception | None]] = [
         [
             attached(),
             SSEEvent("ready", "{}", "10"),
-            SSEEvent(
-                "custom",
-                json.dumps(
-                    {
-                        "custom": {
-                            "type": "marimo.pair.agent-message",
-                            "data": "first",
-                        }
-                    }
-                ),
-                "11",
-            ),
+            custom_event("marimo.pair.agent-message", "first", "11"),
+            message_event({"message": "other agent", "to": "other"}, "12"),
+            message_event({"message": "missing recipient"}, "13"),
+            message_event({"message": "invalid recipient", "to": 1}, "14"),
+            message_event({"to": None}, "15"),
             OSError("drop"),
         ],
         [
             SSEEvent(
                 "attachment.removed",
                 json.dumps({"id": "att-one"}),
-                "12",
+                "16",
             ),
-            SSEEvent(
-                "custom",
-                json.dumps({"custom": {"type": "other", "data": "ignore"}}),
-                "13",
+            custom_event("other", "ignore", "17"),
+            message_event(
+                {"message": "replayed", "to": config.identity}, "18"
             ),
-            SSEEvent(
-                "custom",
-                json.dumps(
-                    {
-                        "custom": {
-                            "type": "marimo.pair.agent-message",
-                            "data": "replayed",
-                        }
-                    }
-                ),
-                "14",
-            ),
+            message_event({"message": "broadcast", "to": None}, "19"),
+            message_event({"message": "other replay", "to": "other"}, "20"),
             SSEEvent(
                 "attachment",
                 json.dumps(
@@ -499,13 +495,13 @@ def test_reconnect_uses_processed_cursor_and_ignores_old_removal(
                         }
                     }
                 ),
-                "15",
+                "21",
             ),
-            SSEEvent("ready", "{}", "15"),
+            SSEEvent("ready", "{}", "21"),
             SSEEvent(
                 "attachment.removed",
                 json.dumps({"id": "att-two"}),
-                "16",
+                "22",
             ),
         ],
     ]
@@ -525,10 +521,10 @@ def test_reconnect_uses_processed_cursor_and_ignores_old_removal(
     inbox = RecordingInbox()
     ready = Mock()
     run_forwarder(config, inbox, ready=ready)
-    assert cursors == [None, "11"]
-    assert [message.rsplit("\n", 1)[1] for message in inbox.messages] == [
-        "first",
-        "replayed",
+    assert cursors == [None, "15"]
+    assert [message.splitlines()[1::3] for message in inbox.messages] == [
+        ["first"],
+        ["replayed", "broadcast"],
     ]
     ready.assert_called_once()
 

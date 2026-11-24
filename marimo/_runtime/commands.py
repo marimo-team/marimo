@@ -26,6 +26,7 @@ from marimo._core.code import code_fingerprint as source_fingerprint
 from marimo._data.models import DataTableSource
 from marimo._messaging.notebook.document import NotebookCell
 from marimo._messaging.notebook.outputs import CellOutputs
+from marimo._runtime.agent_messaging import AgentConnection
 from marimo._types.encodable import Encodable
 from marimo._types.ids import CellId_t, RequestId, UIElementId, WidgetModelId
 
@@ -549,6 +550,7 @@ class AppMetadata(msgspec.Struct, rename="camel"):
 
     filename: str | None = None
     docstring: str | None = None
+    agent_connection: AgentConnection | None = None
 
 
 # TODO(MO-8007): Replace with graph reconciliation against the revision.

@@ -110,6 +110,7 @@ class SessionImpl(Session):
         extensions: list[SessionExtension] | None = None,
         sandbox: bool = False,
         app_host_context: AppHostContext | None = None,
+        stable_id: StableSessionId | None = None,
     ) -> Session:
         """
         Create a new session.
@@ -223,6 +224,7 @@ class SessionImpl(Session):
 
         return cls(
             initialization_id=initialization_id,
+            stable_id=stable_id,
             session_consumer=session_consumer,
             session_view=startup.view,
             kernel_manager=kernel_manager,
@@ -242,11 +244,14 @@ class SessionImpl(Session):
         config_manager: MarimoConfigManager,
         ttl_seconds: int | None,
         extensions: list[SessionExtension],
+        stable_id: StableSessionId | None = None,
     ) -> None:
         """Initialize kernel and client connection to it."""
         # The notebook's creation key is used to find resumable sessions.
         self.initialization_id = initialization_id
-        self._stable_id = mint(StableSessionId, "sess")
+        self._stable_id = (
+            mint(StableSessionId, "sess") if stable_id is None else stable_id
+        )
         self.app_file_manager = app_file_manager
         # Read configuration on each save to pick up later edits.
         self.app_file_manager.config_reader = config_manager
