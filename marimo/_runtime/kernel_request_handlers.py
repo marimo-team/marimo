@@ -38,6 +38,7 @@ from marimo._runtime.commands import (
     RenameNotebookCommand,
     StopKernelCommand,
     SyncGraphCommand,
+    UpdateAgentAttachmentsCommand,
     UpdateCellConfigCommand,
     UpdateUIElementCommand,
     UpdateUserConfigCommand,
@@ -100,6 +101,9 @@ class KernelRequestHandlers:
         )
         router.register(ModelCommand, self._handle_receive_model_message)
         router.register(UpdateUserConfigCommand, self._handle_set_user_config)
+        router.register(
+            UpdateAgentAttachmentsCommand, self._handle_agent_attachments
+        )
         router.register(StopKernelCommand, self._handle_stop)
         router.register(CancelRunCommand, self._handle_cancel_run)
 
@@ -308,6 +312,11 @@ class KernelRequestHandlers:
         self, request: UpdateUserConfigCommand
     ) -> None:
         self._kernel.set_user_config(request)
+
+    async def _handle_agent_attachments(
+        self, request: UpdateAgentAttachmentsCommand
+    ) -> None:
+        self._kernel.agent_connections.update(request.attachments)
 
     async def _handle_stop(self, request: StopKernelCommand) -> None:
         del request

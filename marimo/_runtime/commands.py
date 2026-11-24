@@ -23,6 +23,7 @@ from marimo._ast.app_config import _AppConfig
 from marimo._config.config import PartialMarimoConfig
 from marimo._config.provenance import ConfigPath
 from marimo._core.code import code_fingerprint as source_fingerprint
+from marimo._core.protocol import Attachment
 from marimo._data.models import DataTableSource
 from marimo._messaging.notebook.document import NotebookCell
 from marimo._messaging.notebook.outputs import CellOutputs
@@ -531,6 +532,12 @@ class InvokeFunctionCommand(Command):
         return f"InvokeFunctionCommand(id={self.function_call_id}, fn={self.namespace}.{self.function_name})"
 
 
+class UpdateAgentAttachmentsCommand(Command):
+    """Replace the kernel's attachment snapshot from the editor host."""
+
+    attachments: tuple[Attachment, ...]
+
+
 class AppMetadata(msgspec.Struct, rename="camel"):
     """Application runtime metadata.
 
@@ -1028,6 +1035,7 @@ CommandMessage = (
     | DebugCellCommand
     | SetBreakpointsCommand
     | UpdateUserConfigCommand
+    | UpdateAgentAttachmentsCommand
     | StorageListEntriesCommand
     | StorageDownloadCommand
     | RefreshSecretsCommand

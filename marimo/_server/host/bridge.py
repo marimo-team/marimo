@@ -23,7 +23,10 @@ from marimo._core.executions import Executions
 from marimo._core.host import Host
 from marimo._core.notebook import Notebook
 from marimo._core.result import Err, Ok, Result
-from marimo._runtime.commands import RenameNotebookCommand
+from marimo._runtime.commands import (
+    RenameNotebookCommand,
+    UpdateAgentAttachmentsCommand,
+)
 from marimo._server.app_defaults import AppDefaults
 from marimo._server.host import OPERATIONS, document as documents
 from marimo._server.host.analysis import HostAnalyzer
@@ -135,7 +138,7 @@ class SessionBridge(SessionEventListener):
             else None
         )
         self._unsubscribe = self.host.subscribe(
-            self._on_host_event, kinds={"notebook"}
+            self._on_host_event, kinds={"attachment", "notebook"}
         )
 
     @property
@@ -519,6 +522,26 @@ class SessionBridge(SessionEventListener):
         cells, app_config = documents.from_session(session)
         notebook.replace(cells, app_config, saved=True)
 
+    def _send_attachment_snapshot(
+        self, notebook_id: protocol.NotebookId
+    ) -> None:
+        if self.app_sessions is not None:
+            return
+        session = self.session_for_notebook(notebook_id)
+        if session is None:
+            return
+        try:
+            notebook = self.host.peek_notebook(notebook_id)
+        except NotFound:
+            return
+        if notebook is not None:
+            session.put_control_request(
+                UpdateAgentAttachmentsCommand(
+                    attachments=tuple(notebook.attachments)
+                ),
+                from_consumer_id=None,
+            )
+
     # TODO(MO-7927): Following the editor's config ends when the notebook
     # owns the app config and the editor changes it through the host.
     def _follow_config(
@@ -790,6 +813,10 @@ class SessionBridge(SessionEventListener):
                 return ()
             return [cell.id for cell in notebook.document]
 
+        def session_attached() -> None:
+            self._send_attachment_snapshot(notebook_id)
+            self._attach_document(notebook_id)
+
         backend = SessionBackend(
             notebook_id,
             file_key,
@@ -800,7 +827,7 @@ class SessionBridge(SessionEventListener):
             document_changed=lambda saved: self._mirror(
                 notebook_id, saved=saved
             ),
-            session_attached=lambda: self._attach_document(notebook_id),
+            session_attached=session_attached,
             session_detached=lambda session: self._detach_document(
                 notebook_id, session
             ),
@@ -810,14 +837,19 @@ class SessionBridge(SessionEventListener):
         return backend
 
     def _on_host_event(self, event: RoutedEvent) -> None:
-        if (
-            isinstance(event.event, protocol.NotebookRemovedEvent)
-            and event.notebook_id is not None
+        notebook_id = event.notebook_id
+        if notebook_id is None:
+            return
+        if isinstance(event.event, protocol.NotebookRemovedEvent):
+            self._backends.pop(notebook_id, None)
+            self._file_texts.pop(notebook_id, None)
+            self._rebaselining.pop(notebook_id, None)
+            self._mirrored.pop(notebook_id, None)
+        elif isinstance(
+            event.event,
+            (protocol.AttachmentEvent, protocol.AttachmentRemovedEvent),
         ):
-            self._backends.pop(event.notebook_id, None)
-            self._file_texts.pop(event.notebook_id, None)
-            self._rebaselining.pop(event.notebook_id, None)
-            self._mirrored.pop(event.notebook_id, None)
+            self._send_attachment_snapshot(notebook_id)
 
     async def adopt(self, session: Session) -> Notebook | None:
         """Expose the notebook selected by the existing session lifecycle."""
