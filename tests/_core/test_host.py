@@ -69,13 +69,18 @@ def test_a_subscriber_can_remove_a_notebook_after_its_children(
     assert notebook.id not in host.notebooks
 
 
-def test_replacing_a_cell_result_updates_history_before_delivery(
+def test_superseded_attempts_preserve_the_result_until_the_replacement_completes(
     host: Host, notebook: Notebook
 ) -> None:
     notebook.start()
     notebook.observe(be.Running(runtime_id_of(notebook)))
     run = notebook.run("1", request_id="first", request=None).unwrap()
     execution = plan(notebook, run, "old", cell="a")
+    notebook.observe(
+        be.Displayed(
+            execution, protocol.Media(mimetype="text/plain", data="42")
+        )
+    )
     notebook.observe(
         be.Produced(
             protocol.Console(
@@ -98,7 +103,30 @@ def test_replacing_a_cell_result_updates_history_before_delivery(
 
     host.subscribe(read_snapshot, notebook_id=notebook.id)
     replacement = notebook.run("2", request_id="second", request=None).unwrap()
+    previous = set(fold(host.events(notebook_id=notebook.id)))
+    assert ("output", "old:output") in previous
+    for eid in ("skipped-once", "skipped-twice"):
+        queued = protocol.ExecutionId(eid)
+        notebook.observe(
+            be.Planned(
+                replacement.id, (be.PlannedExecution(queued, "a", "h"),)
+            )
+        )
+        notebook.observe(
+            be.Completed(
+                queued,
+                protocol.ExecutionSkippedOutcome(
+                    reason="superseded",
+                    message="Changed while queued",
+                    related=(),
+                ),
+            )
+        )
+        assert snapshots.pop() == previous
     successor = plan(notebook, replacement, "new", cell="a")
+    assert set(fold(host.events(notebook_id=notebook.id))) == previous | {
+        ("execution", successor)
+    }
     assert snapshots == []
     finish(notebook, successor)
     assert snapshots == [{("run", replacement.id), ("execution", "new")}]

@@ -242,7 +242,7 @@ class Executions:
 
     def current(self, cell_id: protocol.CellId) -> CellExecution | None:
         """A copy of the cell's completed result, or `None` while it runs."""
-        execution_id = self._cells.get(cell_id)
+        execution_id = self._cells.get(cell_id, self._previous.get(cell_id))
         current = (
             self._results.get(execution_id)
             if execution_id is not None
@@ -369,15 +369,12 @@ class Executions:
 
         An active execution stays until its run completes.
         """
-        execution_id = self._cells.get(cell_id)
-        if execution_id is None:
-            return []
-        if isinstance(
+        execution_id = self._cells.pop(cell_id, None)
+        if execution_id is not None and isinstance(
             self._results[execution_id].execution.state,
             protocol.ExecutionCompleted,
         ):
             return self._retire_execution(execution_id)
-        self._cells.pop(cell_id)
         return self._retire_previous(cell_id)
 
     def observe(
@@ -700,7 +697,14 @@ class Executions:
             self._set_execution(execution),
         ]
         cell_id = execution.cell_id
-        if cell_id is not None and self._cells.get(cell_id) == execution.id:
+        if (
+            cell_id is not None
+            and isinstance(outcome, protocol.ExecutionSkippedOutcome)
+            and outcome.reason == "superseded"
+        ):
+            # Carry the retained result forward to the replacement attempt.
+            changes.extend(self._retire_execution(execution.id))
+        elif cell_id is not None and self._cells.get(cell_id) == execution.id:
             changes.extend(self._retire_previous(cell_id))
         return changes
 

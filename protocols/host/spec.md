@@ -313,23 +313,31 @@ Hosts MUST publish a cell execution's variables before its `completed` status.
 Before publishing the cell's next execution, the host MUST wait for the
 previous one to complete and remove its variable bindings. The host MAY retain
 that completed execution with its output, console entries, and inputs while
-its successor is queued or running. If it does, it MUST publish the successor's
-completion followed by `execution.removed` for the predecessor, including when
-the successor completes without starting. Deleting the cell may retire its
-previous result earlier.
+its successor is queued or running.
+
+A queued cell execution skipped with reason `superseded` never becomes the
+cell's result. The host MUST publish its completion followed by
+`execution.removed` for the skipped attempt. Any retained result stays with
+the cell through the replacement attempt. For every other outcome, the host
+MUST publish the successor's completion followed by `execution.removed` for
+any retained predecessor. Deleting the cell may retire its result earlier.
 
 A snapshot taken during a rerun can therefore contain both executions. The
-unfinished execution is the latest, whatever order the records arrive in. A
-snapshot after completion MUST omit the predecessor. For example, if a cell
-that displayed `42` and bound `x` runs again, its live stream can contain:
+unfinished execution is the latest, whatever order the records arrive in.
+Between a superseded attempt and its replacement, only the retained result,
+if any, appears for that cell. The following stream shows a cell that displayed
+`42` and bound `x` before its source changed again while queued.
 
 ```text
 variable.removed   x
 execution          e2 queued        (e1 still has its output, 42)
-execution          e2 running
-output             o2, owned by e2
-variable           x, bound by e2
-execution          e2 completed
+execution          e2 completed     (skipped, reason superseded)
+execution.removed  e2
+execution          e3 queued        (e1 still has its output, 42)
+execution          e3 running
+output             o3, owned by e3
+variable           x, bound by e3
+execution          e3 completed
 execution.removed  e1
 ```
 

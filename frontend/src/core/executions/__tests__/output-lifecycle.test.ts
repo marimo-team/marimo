@@ -196,6 +196,49 @@ describe("output lifetime", () => {
     },
   );
 
+  it("keeps the display through a superseded attempt and its replacement", async () => {
+    const live = await setup();
+    const [previous, output] = MockExecutions.shown(C1, text("42"));
+    live.snapshot([previous, output]);
+    const queued = MockExecutions.queued(C1);
+    live.emit(queued);
+    live.emit({
+      ...queued,
+      state: {
+        status: "completed",
+        started_at: null,
+        completed_at: MockExecutions.T1,
+        outcome: {
+          kind: "skipped",
+          reason: "superseded",
+          message: "Changed while queued",
+          related: [],
+        },
+        depends_on: {},
+      },
+    });
+    expect(live.store.get(cellOutputAtom(C1))?.data).toBe("42");
+    live.remove(queued);
+
+    const fresh = await setup();
+    fresh.snapshot([previous, output]);
+    const replacement = MockExecutions.queued(C1);
+    for (const editor of [live, fresh]) {
+      expect(
+        editor.store.get(editor.replica.executionsAtom).latest.get(C1),
+      ).toBe(previous.id);
+      editor.emit(replacement);
+      expect(editor.store.get(cellOutputAtom(C1))?.data).toBe("42");
+      editor.emit({
+        ...replacement,
+        state: { status: "running", started_at: MockExecutions.T1 },
+      });
+      expect(editor.store.get(cellOutputAtom(C1))?.data).toBe("42");
+      editor.emit(MockExecutions.output(replacement, text("43")));
+      expect(editor.store.get(cellOutputAtom(C1))?.data).toBe("43");
+    }
+  });
+
   it("keeps a changed display visible after its execution retires", async () => {
     const { store, replica, emit, remove, snapshot } = await setup();
     const [result, output] = MockExecutions.shown(C1, text("A"));

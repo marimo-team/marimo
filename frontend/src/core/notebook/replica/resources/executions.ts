@@ -135,13 +135,22 @@ function remove(state: Executions, id: Protocol.ExecutionId): Executions {
   }
   const cellId = execution.record.cell_id;
   const isLatest = cellId !== null && state.latest.get(cellId) === id;
+  const executions = without(state.executions, id);
+  let latest = state.latest;
+  if (isLatest) {
+    const retained = state.results.get(cellId);
+    latest =
+      retained && executions.has(retained.record.id)
+        ? new Map(latest).set(cellId, retained.record.id)
+        : without(latest, cellId);
+  }
   return {
     ...state,
-    executions: without(state.executions, id),
+    executions,
+    latest,
     variables: isLatest ? without(state.variables, cellId) : state.variables,
     scratchConsole:
       state.scratchConsole?.record.id === id ? undefined : state.scratchConsole,
-    latest: isLatest ? without(state.latest, cellId) : state.latest,
   };
 }
 

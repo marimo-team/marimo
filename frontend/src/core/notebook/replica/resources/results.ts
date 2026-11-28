@@ -13,15 +13,14 @@ export interface Result {
 }
 
 /**
- * Each document cell's last completed execution record.
+ * Each document cell's last completed execution that was not superseded.
  *
- * A result stays until a newer execution for the cell completes
- * or the cell leaves the document, so a cell can show its last outcome
- * while it runs again. The record, its output, and the output revision are
- * kept; the items and variables stay with the stream's copy of the execution.
+ * A superseded attempt leaves the previous result visible while its replacement
+ * is queued or running. The result holds the record, its output, and the
+ * output revision. Other items stay with the stream's copy of the execution.
  *
  * A cell has an entry from its `cell` event until its removal, null until
- * it completes once. Cells precede their executions on the stream, so a
+ * it has a result. Cells precede their executions on the stream, so a
  * completion for a cell without an entry belongs to a cell the document
  * no longer has.
  */
@@ -33,7 +32,9 @@ export function retainResult(state: Results, result: Result): Results {
   if (
     cellId === null ||
     record.state.status !== "completed" ||
-    !state.has(cellId)
+    !state.has(cellId) ||
+    (record.state.outcome.kind === "skipped" &&
+      record.state.outcome.reason === "superseded")
   ) {
     return state;
   }
