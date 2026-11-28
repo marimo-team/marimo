@@ -181,6 +181,7 @@ class Executions:
         self._runs: dict[protocol.RunId, _Run] = {}
         self._results: dict[protocol.ExecutionId, _Result] = {}
         self._cells: dict[protocol.CellId, protocol.ExecutionId] = {}
+        self._previous: dict[protocol.CellId, protocol.ExecutionId] = {}
 
     @classmethod
     def restore(
@@ -377,7 +378,7 @@ class Executions:
         ):
             return self._retire_execution(execution_id)
         self._cells.pop(cell_id)
-        return []
+        return self._retire_previous(cell_id)
 
     def observe(
         self, msg: be.Message, runtime: protocol.Runtime | None
@@ -414,15 +415,9 @@ class Executions:
                 ) is not None and not isinstance(
                     result.execution.state, protocol.ExecutionCompleted
                 ):
-                    changes.extend(self._cancel_inputs(result))
-                    changes.append(
-                        self._set_execution(
-                            _ended(
-                                result.execution,
-                                outcome,
-                                utcnow(),
-                                dict(depends_on),
-                            )
+                    changes.extend(
+                        self._complete(
+                            result, outcome, utcnow(), dict(depends_on)
                         )
                     )
             case be.ConsoleCleared(execution_id=execution_id):
@@ -448,7 +443,11 @@ class Executions:
                             return []
                         result.inputs[item.id] = item
                     elif isinstance(item, protocol.Variable):
-                        if result.execution.cell_id is None:
+                        cell_id = result.execution.cell_id
+                        if (
+                            cell_id is None
+                            or self._previous.get(cell_id) == item.execution_id
+                        ):
                             return []
                         previous = result.variables.get(item.id)
                         result.variables[item.id] = item
@@ -551,22 +550,20 @@ class Executions:
                             related=(),
                         )
                     )
-                changes.extend(self._cancel_inputs(result))
-                changes.append(
-                    self._set_execution(_ended(result.execution, ended, now))
-                )
+                changes.extend(self._complete(result, ended, now))
         for tracked in list(self._runs.values()):
-            if not isinstance(tracked.run.state, protocol.RunCompleted):
-                changes.append(
-                    self._set_run(
-                        _completed(
-                            tracked.run,
-                            "failed" if failure is not None else "cancelled",
-                            now,
-                            failure,
-                        )
+            if isinstance(tracked.run.state, protocol.RunCompleted):
+                continue
+            changes.append(
+                self._set_run(
+                    _completed(
+                        tracked.run,
+                        "failed" if failure is not None else "cancelled",
+                        now,
+                        failure,
                     )
                 )
+            )
             tracked.retired.clear()
             changes.extend(self._finish_run(tracked))
         return changes
@@ -576,6 +573,7 @@ class Executions:
         changes: list[Change] = []
         for execution_id in list(self._results):
             changes.append(self._remove_execution(execution_id))
+        self._previous.clear()
         changes.extend(Released(run_id) for run_id in self._runs)
         return changes
 
@@ -602,10 +600,30 @@ class Executions:
         for entry in planned:
             if entry.id in self._results or entry.id in tracked.retired:
                 continue
-            if entry.cell_id is not None:
-                previous = self._cells.get(protocol.CellId(entry.cell_id))
-                if previous is not None:
-                    changes.extend(self._retire_execution(previous))
+            cell_id = (
+                protocol.CellId(entry.cell_id)
+                if entry.cell_id is not None
+                else None
+            )
+            if (
+                cell_id is not None
+                and (previous := self._cells.get(cell_id)) is not None
+            ):
+                result = self._results[previous]
+                if not isinstance(
+                    result.execution.state, protocol.ExecutionCompleted
+                ):
+                    raise ValueError(
+                        "cannot replace an unfinished cell execution"
+                    )
+                self._previous[cell_id] = previous
+                changes.extend(
+                    Removed(
+                        protocol.Variable, item.id, result.execution.run_id
+                    )
+                    for item in result.variables.values()
+                )
+                result.variables.clear()
             changes.append(
                 self._set_execution(
                     protocol.Execution(
@@ -613,9 +631,7 @@ class Executions:
                         run_id=run_id,
                         runtime_id=runtime.id,
                         caused_by_id=entry.caused_by_id,
-                        cell_id=protocol.CellId(entry.cell_id)
-                        if entry.cell_id is not None
-                        else None,
+                        cell_id=cell_id,
                         code_fingerprint=protocol.CodeFingerprint(
                             entry.code_fingerprint
                         ),
@@ -671,6 +687,27 @@ class Executions:
                 tracked.executions.add(execution.id)
         return execution
 
+    def _complete(
+        self,
+        result: _Result,
+        outcome: protocol.ExecutionOutcome,
+        now: datetime,
+        depends_on: dict[str, protocol.Revision | None] | None = None,
+    ) -> list[Change]:
+        execution = _ended(result.execution, outcome, now, depends_on)
+        changes: list[Change] = [
+            *self._cancel_inputs(result),
+            self._set_execution(execution),
+        ]
+        cell_id = execution.cell_id
+        if cell_id is not None and self._cells.get(cell_id) == execution.id:
+            changes.extend(self._retire_previous(cell_id))
+        return changes
+
+    def _retire_previous(self, cell_id: protocol.CellId) -> list[Change]:
+        previous = self._previous.pop(cell_id, None)
+        return self._retire_execution(previous) if previous is not None else []
+
     def _finish_run(self, tracked: _Run) -> list[Change]:
         """Release completed work that no cell retains."""
         changes: list[Change] = []
@@ -678,7 +715,10 @@ class Executions:
             execution = self._results[execution_id].execution
             if execution.cell_id is None:
                 self._forget_result(execution_id)
-            elif self._cells.get(execution.cell_id) != execution_id:
+            elif execution_id not in (
+                self._cells.get(execution.cell_id),
+                self._previous.get(execution.cell_id),
+            ):
                 changes.append(self._remove_execution(execution_id))
         changes.extend(self._prune_run(tracked))
         return changes

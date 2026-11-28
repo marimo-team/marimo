@@ -98,7 +98,9 @@ def test_replacing_a_cell_result_updates_history_before_delivery(
 
     host.subscribe(read_snapshot, notebook_id=notebook.id)
     replacement = notebook.run("2", request_id="second", request=None).unwrap()
-    plan(notebook, replacement, "new", cell="a")
+    successor = plan(notebook, replacement, "new", cell="a")
+    assert snapshots == []
+    finish(notebook, successor)
     assert snapshots == [{("run", replacement.id), ("execution", "new")}]
 
 
@@ -620,6 +622,7 @@ async def test_run_survives_until_its_last_cell_execution_is_replaced() -> (
         "code", request_id="replacement", request=None
     ).unwrap()
     current_a = plan(notebook, replacement, "current-a", "a")
+    finish(notebook, current_a)
     assert set(fold(host.events(notebook_id=notebook.id))) == {
         ("run", original.id),
         ("run", replacement.id),
@@ -629,6 +632,7 @@ async def test_run_survives_until_its_last_cell_execution_is_replaced() -> (
     assert names(live) == ["execution.removed"]
 
     current_b = plan(notebook, replacement, "current-b", "b")
+    finish(notebook, current_b)
     assert set(fold(host.events(notebook_id=notebook.id))) == {
         ("run", replacement.id),
         ("execution", current_a),
