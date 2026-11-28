@@ -391,8 +391,8 @@ An initial connection starts with a **snapshot**. A notebook snapshot MUST
 represent one consistent state. To resume, reconnect to the same stream with
 the same filters and the last **cursor** received, even during a resume. Cursors
 are opaque. Every snapshot and resume ends with `ready`, followed by live
-changes. Applying the resumed events through `ready` MUST yield the same
-records as a fresh snapshot at that cursor with those filters.
+changes. At `ready`, the resumed view MUST match a fresh snapshot taken at
+that event's cursor with the same filters.
 
 On resume, the host MAY omit a record or removal superseded by a later event
 for the same identity. Events it sends MUST keep their original order, cursors,
