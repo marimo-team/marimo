@@ -15,8 +15,7 @@ export interface Result {
 /**
  * Each document cell's last completed execution record.
  *
- * The host removes a cell's previous execution before it publishes the
- * next one. A result stays until a newer execution for the cell completes
+ * A result stays until a newer execution for the cell completes
  * or the cell leaves the document, so a cell can show its last outcome
  * while it runs again. The record, its output, and the output revision are
  * kept; the items and variables stay with the stream's copy of the execution.
@@ -25,9 +24,6 @@ export interface Result {
  * it completes once. Cells precede their executions on the stream, so a
  * completion for a cell without an entry belongs to a cell the document
  * no longer has.
- *
- * An execution the host skipped as superseded never ran, and a newer one
- * for the same cell is on its way, so it does not replace the result.
  */
 export type Results = ReadonlyMap<Protocol.CellId, Result | null>;
 
@@ -37,9 +33,7 @@ export function retainResult(state: Results, result: Result): Results {
   if (
     cellId === null ||
     record.state.status !== "completed" ||
-    !state.has(cellId) ||
-    (record.state.outcome.kind === "skipped" &&
-      record.state.outcome.reason === "superseded")
+    !state.has(cellId)
   ) {
     return state;
   }

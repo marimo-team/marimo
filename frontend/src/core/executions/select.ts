@@ -165,9 +165,9 @@ function runnable(inputs: CellExecutionInputs, id: Protocol.CellId): boolean {
  * this happens before the kernel plans their executions. Until the cell's
  * execution in that run appears, the run itself is what makes the cell
  * queued. A request this browser has made works the same way until its
- * run shows up on the stream. The host keeps one execution per cell, so
- * the cell's latest execution, or its retained result once the stream has
- * let that execution go, tells which run has already planned it.
+ * run shows up on the stream. The cell's latest execution, or its retained
+ * result once the stream has let that execution go, tells which run
+ * has already planned it.
  */
 function awaited(inputs: CellExecutionInputs, id: Protocol.CellId): boolean {
   if (!runnable(inputs, id)) {

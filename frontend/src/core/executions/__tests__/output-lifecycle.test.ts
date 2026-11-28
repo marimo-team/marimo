@@ -170,6 +170,32 @@ describe("output lifetime", () => {
     },
   );
 
+  it.each(["predecessor first", "successor first"])(
+    "recovers a retained display with the %s in the snapshot",
+    async (order) => {
+      const { store, replica, snapshot, emit, remove } = await setup();
+      const [previous, output] = MockExecutions.shown(C1, text("42"));
+      const running = MockExecutions.running(C1);
+      snapshot(
+        order === "predecessor first"
+          ? [previous, output, running]
+          : [running, previous, output],
+      );
+      expect(store.get(cellOutputAtom(C1))?.data).toBe("42");
+      expect(store.get(replica.executionsAtom).latest.get(C1)).toBe(running.id);
+
+      emit(MockExecutions.output(running, null));
+      emit(MockExecutions.output(previous, text("late")));
+      expect(store.get(replica.executionsAtom).latest.get(C1)).toBe(running.id);
+      expect(store.get(cellOutputAtom(C1))).toBeNull();
+
+      emit(MockExecutions.output(running, text("43")));
+      emit({ ...MockExecutions.completed(C1), id: running.id });
+      remove(previous);
+      expect(store.get(cellOutputAtom(C1))?.data).toBe("43");
+    },
+  );
+
   it("keeps a changed display visible after its execution retires", async () => {
     const { store, replica, emit, remove, snapshot } = await setup();
     const [result, output] = MockExecutions.shown(C1, text("A"));

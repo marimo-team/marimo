@@ -84,7 +84,7 @@ describe("retained results", () => {
     expect(done.get(cellId("c1"))).toBeNull();
   });
 
-  it("keeps a result when the attempt that replaced it was superseded", () => {
+  it("records a successor that completed without starting", () => {
     const done = replay(runCells, replay(snapshot));
     const result = resource(done).get(C3)!;
     const superseded = reducer.reduce(
@@ -113,7 +113,7 @@ describe("retained results", () => {
         },
       }),
     );
-    expect(resource(superseded).get(C3)).toBe(result);
+    expect(resource(superseded).get(C3)?.record.id).toBe("e14");
   });
 
   it("keeps a result while the host replaces it", () => {

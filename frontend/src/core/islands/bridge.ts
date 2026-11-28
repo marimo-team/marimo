@@ -79,7 +79,7 @@ export class IslandsPyodideBridge implements RunRequests, EditRequests {
   private session: AppSession | undefined;
   private sessionReady = new Deferred<AppSession>();
   private nextSessionGeneration = 0;
-  /** The host retains one execution per cell and removes it before its replacement. */
+  /** Retained executions by session, for routing background console writes to their cells. */
   private readonly activeSessions = new Map<number, Map<string, CellId>>();
   private appTransition = Promise.resolve();
   private workerReady = new Deferred<void>();
