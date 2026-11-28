@@ -278,8 +278,8 @@ or variables.
 
 ### Lifecycles
 
-If the host stops a runtime while a cell is waiting at `input()`, the client
-sees these changes in order.
+If the host stops a runtime while a cell is waiting at `input()`, it publishes
+these changes in order on the live stream.
 
 ```text
 input cancelled → execution completed → run completed → runtime ended
@@ -392,12 +392,10 @@ a pending prompt, then replaces it with the answered or cancelled record.
 Removal events tell clients which records to discard. Clients handle
 `execution.removed` by discarding both the execution and its inputs.
 
-On an initial connection, the host sends a **snapshot** as a sequence of events
-describing the current state. For a notebook, these events include its cells,
-document, and retained results, with executions before their items. A `ready`
-event marks the end of the snapshot, after which the stream delivers changes
-as they happen. A client that only needs the current state can disconnect at
-`ready`.
+On an initial connection, the host sends a **snapshot** of the current records,
+followed by `ready`. A notebook snapshot MUST represent one consistent state.
+After `ready` the stream delivers changes as they happen. A client that only
+needs the current state can disconnect at `ready`.
 
 Clients can select object kinds with `kinds`. On a notebook stream, `run_id`
 narrows the view to one run and its executions and items. Because filters also
@@ -405,20 +403,38 @@ select removal events, a client retaining inputs MUST subscribe to both `input`
 and `execution` to learn when those inputs are removed. The same filters apply
 to snapshots, live events, and replay.
 
-A notebook snapshot MUST represent one consistent state. Hosts MUST publish
-each document change as a group without interleaving unrelated events, so
-clients can apply an edit together with its effects on the rest of the
-document.
+Hosts MUST publish the effects of each live document change as a group without
+interleaving unrelated events. The host MAY send the document anywhere in that
+group. Each cell record or removal takes effect even if the document for that
+revision has already arrived.
+
+Clients MUST accept records whose references are still unresolved and resolve
+those references if the target arrives. For example, a document can name a
+cell that arrives later, and an output can arrive before its execution.
+At `ready`, every cell in the document's order and the execution of every
+retained item MUST be present when the filters select both sides of the
+relationship. Other references can outlive their targets. For example, a cell
+execution may remain after its run is removed.
 
 Each **cursor** marks a position in the stream. Clients treat cursors as
-opaque. A client sends back the last cursor it received and does not compare
-or construct cursors. After disconnecting, a client can reconnect with its last
-cursor to request the events it missed. If the host no longer has those events,
-or the cursor predates a loss of host state, it requests a reset. Clients MUST
-then discard their previous view and rebuild it from a fresh snapshot.
+opaque. To resume, a client reconnects to the same stream with the same
+filters and sends the last cursor it received, including one received during
+an earlier resume. The host sends the changes since that cursor and ends with
+`ready`, even when there are no changes. Applying those events to the records
+held at the cursor MUST yield the same records as a snapshot with those
+filters at the position marked by `ready`.
 
-Event history can expire while results remain stored. Those results still
-appear in a fresh snapshot, even when their original events are unavailable.
+On resume, the host MAY omit a record or removal superseded by a later event
+for the same identity. It MUST send the remaining events in their original
+stream order with their original cursors and timestamps. For example, if an
+execution completed after it produced an output, resuming clients may receive
+only the output and the completed execution, in that order.
+
+A host MAY respond to a resume with `reset` and a fresh snapshot. It MUST do
+so if it cannot bring the client up to date from the cursor or the cursor
+predates a loss of host state. On `reset`, clients MUST discard their previous
+view and clear their cursor. The snapshot includes all selected records the
+host still retains, even if their original events have expired.
 
 This version carries event streams over server-sent events (SSE). Other
 transports, such as WebSocket, could carry the same events while preserving
@@ -436,11 +452,11 @@ stream cursor. Consumers of a type are responsible for validating its payload.
 
 Custom events MUST carry a timestamp, with the notebook identified by the
 stream. The envelope MUST include `request_id` when a request caused the event
-and omit it otherwise. Custom events participate in the stream's ordering and
-cursor-based replay, with their original ids and timestamps. They MUST NOT
-appear in snapshots. Once their replay history expires, a
-reset cannot recover them. Features that need recoverable state MUST
-represent that state separately rather than relying on custom events alone.
+and omit it otherwise. On resume, the host MUST replay every selected custom
+event since the cursor with its original id and timestamp, in stream order,
+or send `reset` and a fresh snapshot. Custom events MUST NOT appear in
+snapshots. Once their replay history expires, a reset cannot recover them.
+Features that need recoverable state MUST represent that state separately.
 
 `kinds=custom` selects custom events, regardless of their namespaced type.
 Custom events do not belong to a run and are excluded when `run_id` is set.
@@ -474,7 +490,9 @@ remove the notebook's execution records, outputs, or runtime state.
 
 Requests can produce changes after their HTTP response has arrived. The host
 includes the request's `Idempotency-Key` as `request_id` in related events
-so clients can follow their actions on the shared notebook stream.
+so clients can recognize changes they caused. Clients learn whether a request
+was accepted from its HTTP response. A resume can omit an intermediate record
+that carried the key.
 
 The same key makes a request safe to retry within the host's documented retry
 window. Once a request is accepted, hosts MUST recognize its retries within that
@@ -512,10 +530,11 @@ the same problem. For a save, `index` is `0` and `cell` is null. A `409 conflict
 means the current state does not allow the request, such as a file that already
 exists, so reading again does not help.
 
-An accepted edit answers with the version of each cell it touched and the
-document at the edit's revision or a later one. The client already has the
-content it sent, and the versions let it recognize the edit when its events
-arrive on the stream.
+An accepted edit answers with the version of each cell it created or changed,
+null for each cell it deleted, and the document at the edit's revision or a
+later one. A client waiting for its view to reflect the edit checks the
+document and the affected cells. The document can arrive before the cell
+records, and later changes can supersede the versions in the response.
 
 Accepting an edit and saving it are separate actions. The host reports whether
 the current document has reached storage, whether it saves automatically or
