@@ -213,20 +213,17 @@ async def test_edit_atomicity_and_conflicts(host, scratch):
             200,
             "EditResponse",
         )
-        first = await watch.until(
+        events = await watch.until(
             lambda f: (
-                f.event in ("cell", "document")
-                and f.message().get("request_id") == key
+                f.event == "document" and f.message().get("request_id") == key
             )
         )
-        second = await watch.until(lambda f: f.comment is None)
-        records = {
-            f.event: live(f, key)[f.event] for f in (first[-1], second[-1])
-        }
-        assert records["document"] == answer["document"]
-        cell = records["cell"]
+        group = [f for f in events if f.comment is None][-2:]
+        assert [f.event for f in group] == ["cell", "document"]
+        cell = live(group[0], key)["cell"]
         assert cell["id"] == "check_a"
         assert cell["etag"] == answer["cells"]["check_a"]["etag"]
+        assert live(group[1], key)["document"] == answer["document"]
     before, cells = document_state(await host.snapshot(path + "/events"))
     # A valid change followed by a stale one must apply neither.
     response = await edit(

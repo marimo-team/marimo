@@ -387,9 +387,9 @@ The **catalog stream** describes the host's notebooks and resources. A
 server-sent events (SSE). A record replaces any earlier record with the same
 identity. A removal discards that record.
 
-An initial connection starts with a **snapshot** of the current records. To
-resume, reconnect to the same stream with the same filters and the last
-**cursor** received, even if the connection dropped during a resume. Cursors
+An initial connection starts with a **snapshot**. A notebook snapshot MUST
+represent one consistent state. To resume, reconnect to the same stream with
+the same filters and the last **cursor** received, even during a resume. Cursors
 are opaque. Every snapshot and resume ends with `ready`, followed by live
 changes. Applying the resumed events through `ready` MUST yield the same
 records as a fresh snapshot at that cursor with those filters.
@@ -400,12 +400,12 @@ and timestamps. The host MAY send `reset` and a fresh snapshot, and MUST do so
 if it cannot resume from the cursor or the cursor predates a loss of host
 state. On `reset`, clients MUST discard their records and cursor.
 
-A notebook snapshot MUST represent one consistent state. Hosts MUST group the
-events of each live document change without interleaving unrelated events.
-The document may arrive anywhere in the group. Clients MUST accept unresolved
-references and resolve them when the referenced record arrives. At `ready`,
-every cell in the document's order and the execution of every retained item
-MUST be present when the filters select both kinds.
+Hosts MUST publish each live document change as one group ending with
+`document`. In a snapshot, `document` MAY come before or after its cells.
+
+Clients MUST accept unresolved references and resolve them as records arrive.
+At `ready`, every cell in the document's order and the execution of every
+retained item MUST be present when the filters select both kinds.
 
 `kinds` selects record kinds and their removals. On a notebook stream,
 `run_id` selects one run and its executions and items. A client retaining
