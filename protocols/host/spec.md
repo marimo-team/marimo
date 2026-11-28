@@ -311,7 +311,27 @@ since. Clients compare revisions for equality.
 
 Hosts MUST publish a cell execution's variables before its `completed` status.
 Before publishing the cell's next execution, the host MUST wait for the
-previous one to complete and remove it.
+previous one to complete and remove its variable bindings. The host MAY retain
+that completed execution with its output, console entries, and inputs while
+its successor is queued or running. If it does, it MUST publish the successor's
+completion followed by `execution.removed` for the predecessor, including when
+the successor completes without starting. Deleting the cell may retire its
+previous result earlier.
+
+A snapshot taken during a rerun can therefore contain both executions. The
+unfinished execution is the latest, whatever order the records arrive in. A
+snapshot after completion MUST omit the predecessor. For example, if a cell
+that displayed `42` and bound `x` runs again, its live stream can contain:
+
+```text
+variable.removed   x
+execution          e2 queued        (e1 still has its output, 42)
+execution          e2 running
+output             o2, owned by e2
+variable           x, bound by e2
+execution          e2 completed
+execution.removed  e1
+```
 
 An execution's `depends_on` records the variable revisions its result is valid
 against. A name that no retained cell execution had bound is recorded as null.
