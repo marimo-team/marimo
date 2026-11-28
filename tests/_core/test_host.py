@@ -93,7 +93,7 @@ def test_replacing_a_cell_result_updates_history_before_delivery(
     snapshots = []
 
     def read_snapshot(event: RoutedEvent) -> None:
-        if isinstance(event.event, protocol.ConsoleRemovedEvent):
+        if isinstance(event.event, protocol.ExecutionRemovedEvent):
             snapshots.append(set(fold(host.events(notebook_id=notebook.id))))
 
     host.subscribe(read_snapshot, notebook_id=notebook.id)
@@ -502,7 +502,7 @@ async def test_initializer_cannot_return_another_notebook(host: Host) -> None:
     assert host.peek_notebook("n1") is None
 
 
-@pytest.mark.parametrize("history", [2, 1000])
+@pytest.mark.parametrize("history", [1, 1000])
 async def test_expiration_converges_for_live_replay_and_snapshot(
     history: int,
 ) -> None:
@@ -517,6 +517,7 @@ async def test_expiration_converges_for_live_replay_and_snapshot(
         content=protocol.ConsoleText(stream="stdout", text="output"),
     )
     notebook.observe(be.Produced(item))
+    notebook.observe(be.ConsoleCleared(execution))
     notebook.observe(
         be.Produced(
             protocol.Console(
@@ -535,6 +536,7 @@ async def test_expiration_converges_for_live_replay_and_snapshot(
     notebook.observe(be.Done(run.id, "succeeded"))
     snapshot = host.events(notebook_id=notebook.id, run_id=run.id)
     initial = fold(snapshot)
+    assert ("console", item.id) not in initial
     assert initial["output", "e:output"].media == media
     assert {kind for kind, _ in initial} == {
         "run",
@@ -549,18 +551,12 @@ async def test_expiration_converges_for_live_replay_and_snapshot(
     assert live == []
     clock.now = 10
     host.expire()
-    assert names(live) == [
-        "console.removed",
-        "console.removed",
-        "output.removed",
-        "execution.removed",
-        "run.removed",
-    ]
+    assert names(live) == ["execution.removed", "run.removed"]
     assert all(event.event.data.request_id == "request" for event in live)
     replay = host.events(
         snapshot[-1].event.id, notebook_id=notebook.id, run_id=run.id
     )
-    assert (isinstance(replay[0].event, protocol.ResetEvent)) == (history == 2)
+    assert (isinstance(replay[0].event, protocol.ResetEvent)) == (history == 1)
     assert (
         fold(live, initial)
         == fold(replay, initial)
@@ -714,7 +710,7 @@ async def test_removal_listeners_can_read_snapshots() -> None:
     )
     clock.now = 10
     host.expire()
-    assert [set(state) for state in snapshots] == [set(), set(), set()]
+    assert [set(state) for state in snapshots] == [set(), set()]
 
 
 async def test_expiration_does_not_scan_unrelated_outputs(

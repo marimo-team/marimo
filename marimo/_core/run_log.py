@@ -99,6 +99,12 @@ class RunLog:
                 data=protocol.ConsoleMessage(console=item)
             ):
                 self._record_output(event, item)
+            case protocol.ConsoleRemovedEvent(
+                data=protocol.RemovedMessage(id=item_id)
+            ):
+                if (entry := self._entry(event)) is not None:
+                    for scratch in entry.scratch.values():
+                        scratch.outputs.pop(item_id, None)
             case protocol.InputEvent(data=protocol.InputMessage(input=item)):
                 self._record_output(event, item)
             case protocol.ExecutionRemovedEvent(
@@ -185,15 +191,7 @@ class RunLog:
         """Remove a run's scratch, then the run if nothing else holds it."""
         entry = self._runs[run_id]
         events: list[RoutedEvent] = []
-        for execution_id, scratch in entry.scratch.items():
-            for output in scratch.outputs.values():
-                if isinstance(output.event, protocol.InputEvent):
-                    continue  # Inputs leave with their execution.
-                assert isinstance(
-                    output.event, (protocol.OutputEvent, protocol.ConsoleEvent)
-                )
-                body = output.event.record
-                events.append(self._removal(entry, type(body), body.id))
+        for execution_id in entry.scratch:
             events.append(
                 self._removal(entry, protocol.Execution, execution_id)
             )

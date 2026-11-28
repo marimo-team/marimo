@@ -71,10 +71,7 @@ class Removed:
     """A current record that a transition removed."""
 
     record_type: type[
-        protocol.Execution
-        | protocol.Output
-        | protocol.Console
-        | protocol.Variable
+        protocol.Execution | protocol.Console | protocol.Variable
     ]
     id: str
     run_id: protocol.RunId | None
@@ -578,7 +575,7 @@ class Executions:
         """Remove every current execution and release every run."""
         changes: list[Change] = []
         for execution_id in list(self._results):
-            changes.extend(self._remove_execution(execution_id))
+            changes.append(self._remove_execution(execution_id))
         changes.extend(Released(run_id) for run_id in self._runs)
         return changes
 
@@ -682,7 +679,7 @@ class Executions:
             if execution.cell_id is None:
                 self._forget_result(execution_id)
             elif self._cells.get(execution.cell_id) != execution_id:
-                changes.extend(self._remove_execution(execution_id))
+                changes.append(self._remove_execution(execution_id))
         changes.extend(self._prune_run(tracked))
         return changes
 
@@ -747,28 +744,15 @@ class Executions:
             tracked.run.state, protocol.RunCompleted
         ):
             tracked.retired[execution.id] = _settled(_outcome(execution))
-        changes: list[Change] = list(self._remove_execution(execution_id))
+        changes: list[Change] = [self._remove_execution(execution_id)]
         if tracked is not None:
             changes.extend(self._prune_run(tracked))
         return changes
 
-    def _remove_execution(
-        self, execution_id: protocol.ExecutionId
-    ) -> list[Removed]:
-        """Remove an execution and its items, items first."""
-        result = self._results[execution_id]
-        run_id = result.execution.run_id
-        changes: list[Removed] = [
-            Removed(
-                type(item),
-                item.id,
-                run_id,
-            )
-            for item in (*result.items(), *result.variables.values())
-        ]
-        changes.append(Removed(protocol.Execution, execution_id, run_id))
+    def _remove_execution(self, execution_id: protocol.ExecutionId) -> Removed:
+        run_id = self._results[execution_id].execution.run_id
         self._forget_result(execution_id)
-        return changes
+        return Removed(protocol.Execution, execution_id, run_id)
 
     def _forget_result(self, execution_id: protocol.ExecutionId) -> None:
         result = self._results.pop(execution_id)

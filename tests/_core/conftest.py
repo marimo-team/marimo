@@ -320,6 +320,8 @@ def fold(events: list[RoutedEvent], initial: dict | None = None) -> dict:
                 protocol.ExecutionEvent,
                 protocol.OutputEvent,
                 protocol.ConsoleEvent,
+                protocol.InputEvent,
+                protocol.VariableEvent,
             ),
         ):
             body = event.record
@@ -329,10 +331,16 @@ def fold(events: list[RoutedEvent], initial: dict | None = None) -> dict:
             (
                 protocol.RunRemovedEvent,
                 protocol.ExecutionRemovedEvent,
-                protocol.OutputRemovedEvent,
+                protocol.VariableRemovedEvent,
                 protocol.ConsoleRemovedEvent,
             ),
         ):
+            if isinstance(event, protocol.ExecutionRemovedEvent):
+                state = {
+                    key: record
+                    for key, record in state.items()
+                    if getattr(record, "execution_id", None) != event.data.id
+                }
             state.pop(
                 (event_name(event).removesuffix(".removed"), event.data.id),
                 None,

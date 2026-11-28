@@ -1084,7 +1084,6 @@ class TestCellResults:
             be.Planned(second.id, (be.PlannedExecution(new, "cell", "h2"),))
         )
         assert names(log) == [
-            "console.removed",
             "execution.removed",
             *([] if same_run else ["run.removed"]),
             "execution",
@@ -1296,15 +1295,11 @@ async def test_outputs_follow_their_execution_through_updates_and_removal(
         for event in live
         if isinstance(event.event, protocol.events.RemovalEvent)
     ] == [
-        ("console.removed", first_console.id),
-        ("console.removed", first_display.id),
         ("execution.removed", first),
         *(
             []
             if cleanup == "replace"
             else [
-                ("console.removed", second_console.id),
-                ("console.removed", second_display.id),
                 ("execution.removed", second),
                 ("run.removed", run.id),
             ]
@@ -1501,7 +1496,6 @@ async def test_edits_preserve_results_and_deletion_removes_them() -> None:
     assert notebook.executions.current(CellId("c1")) is None
     assert fold(host.events(notebook_id=notebook.id)) == {}
     assert names(live) == [
-        "console.removed",
         "execution.removed",
         "cell.removed",
         "document",
@@ -1582,7 +1576,6 @@ async def test_source_edits_keep_live_results_until_the_cell_is_deleted() -> (
     assert list(notebook.document) == []
     assert fold(host.events(notebook_id=notebook.id)) == {}
     assert names(live) == [
-        "console.removed",
         "execution.removed",
         "run.removed",
         "cell.removed",

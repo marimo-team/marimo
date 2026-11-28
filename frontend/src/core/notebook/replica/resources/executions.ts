@@ -344,8 +344,6 @@ export const executions: NotebookResource<Executions, Kind> = {
           execution.outputVersion + (sameShown(execution, next) ? 0 : 1),
       });
     },
-    // The output leaves with its execution, and a retained result keeps its copy.
-    "output.removed": (state) => state,
     console: (state, { data }) =>
       attach(state, { ...data.console, kind: "console", time: data.time }),
     "console.removed": (state, { data }) => detach(state, data.id),

@@ -107,8 +107,10 @@ async def test_sse_preserves_multiline_data_comments_and_explicit_ids():
 @pytest.mark.parametrize(
     ("event", "known"),
     [
-        ("output.removed", True),
+        ("output.removed", False),
         ("execution.removed", True),
+        ("console.removed", True),
+        ("variable.removed", True),
         ("input.removed", False),
         ("document.removed", False),
         ("host.removed", False),

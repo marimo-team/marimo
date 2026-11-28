@@ -781,7 +781,7 @@ export const Run = zod
     state: RunState,
   })
   .describe(
-    "One bounded cycle of notebook work initiated by an action. It\nincludes synchronous callbacks and reactive work owned and awaited\nby the runtime's scheduler. Context inherited by an independent task\nrecords provenance, not ownership of the cycle. The host completes it\nonly after all member executions have ended and scheduling for the\ncycle has finished. Completion fixes its status and execution membership.\nIndependently triggered later work starts another run, even when\nits cause belongs to an earlier run. Every consumer attached to\nthe notebook sees it.\n\nRetention is up to the host and independent of replay history.\nHosts SHOULD retain ephemeral results briefly after completion to\nallow reconnection. Runs, executions, and items other than inputs each have removal\nevents; a cell result may outlive its run.\n",
+    "One bounded cycle of notebook work initiated by an action. It\nincludes synchronous callbacks and reactive work owned and awaited\nby the runtime's scheduler. Context inherited by an independent task\nrecords provenance, not ownership of the cycle. The host completes it\nonly after all member executions have ended and scheduling for the\ncycle has finished. Completion fixes its status and execution membership.\nIndependently triggered later work starts another run, even when\nits cause belongs to an earlier run. Every consumer attached to\nthe notebook sees it.\n\nRetention is up to the host and independent of replay history.\nHosts SHOULD retain ephemeral results briefly after completion to\nallow reconnection. A cell result may outlive its run.\n",
   );
 
 export type Run = zod.input<typeof Run>;
@@ -1347,7 +1347,7 @@ export const Variable = zod
       .describe("A short rendering of the value. A host may leave it null."),
   })
   .describe(
-    "A name a cell's execution bound in the notebook's namespace, with\nthe revision of its value. The execution binds it as it ends, and\nthe item is removed with the execution. An update, as when a\nstate setter runs or a UI element's value changes, advances the revision\nwithout binding again, and the producer sends the item again with\nthe same id. Hosts publish a cell execution's variables before its\n`completed` status, and remove a cell's previous execution and\nits items before publishing the next one. A scratch execution's\nnames live only while it runs, so it publishes no variables.\n",
+    "A name a cell's execution bound in the notebook's namespace, with\nthe revision of its value. The execution binds it as it ends, and\nthe item is removed with the execution. An update, as when a\nstate setter runs or a UI element's value changes, advances the revision\nwithout binding again, and the producer sends the item again with\nthe same id. Hosts publish a cell execution's variables before its\n`completed` status, and remove a cell's previous execution\nbefore publishing the next one. A scratch execution's\nnames live only while it runs, so it publishes no variables.\n",
   );
 
 export type Variable = zod.input<typeof Variable>;
@@ -1780,7 +1780,7 @@ export const ExecutionRemovedMessage = zod
     id: ExecutionId,
   })
   .describe(
-    "The data of the `execution.removed` event. The id of the execution to delete from the client's view. Clients also discard the execution's inputs.",
+    "The data of the `execution.removed` event. The id of the execution to delete from the client's view. Clients also discard every item with that `execution_id`.",
   );
 
 export type ExecutionRemovedMessage = zod.input<typeof ExecutionRemovedMessage>;
@@ -1804,43 +1804,6 @@ export type ExecutionRemovedEvent = zod.input<typeof ExecutionRemovedEvent>;
 export type ExecutionRemovedEventOutput = zod.output<
   typeof ExecutionRemovedEvent
 >;
-
-export const OutputRemovedMessage = zod
-  .object({
-    request_id: zod
-      .string()
-      .optional()
-      .describe(
-        "The `Idempotency-Key` of the request that caused this event. Omitted when no request did, and on snapshots unless that request's work is still in progress.",
-      ),
-    time: Timestamp.optional().describe(
-      "When the host published this event. Present on live and replayed events; omitted on snapshots.",
-    ),
-    id: ItemId,
-  })
-  .describe(
-    "The data of the `output.removed` event. The id of the output to delete from the client's view.",
-  );
-
-export type OutputRemovedMessage = zod.input<typeof OutputRemovedMessage>;
-export type OutputRemovedMessageOutput = zod.output<
-  typeof OutputRemovedMessage
->;
-
-export const OutputRemovedEvent = zod
-  .object({
-    event: zod.enum(["output.removed"]),
-    id: zod
-      .string()
-      .min(1)
-      .optional()
-      .describe("The resume cursor. Omitted on snapshot and reset events."),
-    data: OutputRemovedMessage,
-  })
-  .describe("The `output.removed` event, carried by the notebook stream.");
-
-export type OutputRemovedEvent = zod.input<typeof OutputRemovedEvent>;
-export type OutputRemovedEventOutput = zod.output<typeof OutputRemovedEvent>;
 
 export const ConsoleRemovedMessage = zod
   .object({
@@ -1971,7 +1934,6 @@ export const Event = zod
     AttachmentRemovedEvent,
     RunRemovedEvent,
     ExecutionRemovedEvent,
-    OutputRemovedEvent,
     ConsoleRemovedEvent,
     VariableRemovedEvent,
     ResetEvent,
@@ -2024,7 +1986,6 @@ export const NotebookStreamEvent = zod
     AttachmentRemovedEvent,
     RunRemovedEvent,
     ExecutionRemovedEvent,
-    OutputRemovedEvent,
     ConsoleRemovedEvent,
     VariableRemovedEvent,
     ResetEvent,

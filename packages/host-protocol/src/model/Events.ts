@@ -50,7 +50,7 @@ function removed<
   if (object.kind === "notebook") {
     description += " Clients also discard the notebook's document and cells.";
   } else if (object.kind === "execution") {
-    description += " Clients also discard the execution's inputs.";
+    description += " Clients also discard every item with that `execution_id`.";
   }
   const data = message({
     id: object.schema.fields.id,

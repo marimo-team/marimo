@@ -45,7 +45,7 @@ export const objects = [
   { kind: "attachment", schema: Attachment, streams: both, removable: true },
   { kind: "run", schema: Run, streams: notebook, removable: true },
   { kind: "execution", schema: Execution, streams: notebook, removable: true },
-  { kind: "output", schema: Output, streams: notebook, removable: true },
+  { kind: "output", schema: Output, streams: notebook, removable: false },
   { kind: "console", schema: Console, streams: notebook, removable: true },
   { kind: "input", schema: Input, streams: notebook, removable: false },
   { kind: "variable", schema: Variable, streams: notebook, removable: true },

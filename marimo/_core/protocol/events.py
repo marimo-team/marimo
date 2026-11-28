@@ -71,7 +71,6 @@ RemovableBody: TypeAlias = (
     | protocol.Console
     | protocol.Execution
     | protocol.Notebook
-    | protocol.Output
     | protocol.Project
     | protocol.Run
     | protocol.Runtime
@@ -83,7 +82,6 @@ RemovalEvent: TypeAlias = (
     | protocol.ConsoleRemovedEvent
     | protocol.ExecutionRemovedEvent
     | protocol.NotebookRemovedEvent
-    | protocol.OutputRemovedEvent
     | protocol.ProjectRemovedEvent
     | protocol.RunRemovedEvent
     | protocol.RuntimeRemovedEvent
@@ -236,12 +234,6 @@ def removed(
                 id=protocol.NotebookId(object_id),
                 request_id=request_id,
                 time=time,
-            )
-        )
-    if record_type is protocol.Output:
-        return protocol.OutputRemovedEvent(
-            protocol.RemovedMessage(
-                id=protocol.ItemId(object_id), request_id=request_id, time=time
             )
         )
     if record_type is protocol.Project:
