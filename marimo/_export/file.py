@@ -694,6 +694,7 @@ async def run_notebook(
             docstring=extract_docstring_from_header(
                 file_manager.app._app._header
             ),
+            export=True,
         ),
         app_file_manager=file_manager,
         config_manager=config_manager,

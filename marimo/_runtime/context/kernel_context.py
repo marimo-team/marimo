@@ -116,6 +116,11 @@ class KernelRuntimeContext(RuntimeContext):
         return self._kernel.query_params
 
     @property
+    def export(self) -> bool:
+        """Whether the notebook runs headless to export its outputs."""
+        return self._kernel.app_metadata.export
+
+    @property
     def session_mode(self) -> SessionMode:
         """Get the session mode."""
         return self._session_mode

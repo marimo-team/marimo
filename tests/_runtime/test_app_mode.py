@@ -15,6 +15,7 @@ from marimo._session.model import SessionMode
 def test_get_mode_kernel_run():
     """Test get_mode() returns 'run' when in kernel run mode"""
     mock_context = Mock(spec=KernelRuntimeContext)
+    mock_context.export = False
     mock_context.session_mode = SessionMode.RUN
 
     with patch(
@@ -26,12 +27,25 @@ def test_get_mode_kernel_run():
 def test_get_mode_kernel_edit():
     """Test get_mode() returns 'edit' when in kernel edit mode"""
     mock_context = Mock(spec=KernelRuntimeContext)
+    mock_context.export = False
     mock_context.session_mode = SessionMode.EDIT
 
     with patch(
         "marimo._runtime.context.utils.get_context", return_value=mock_context
     ):
         assert get_mode() == "edit"
+
+
+def test_get_mode_kernel_export():
+    """Test get_mode() returns 'export' when exporting outputs"""
+    mock_context = Mock(spec=KernelRuntimeContext)
+    mock_context.export = True
+    mock_context.session_mode = SessionMode.EDIT
+
+    with patch(
+        "marimo._runtime.context.utils.get_context", return_value=mock_context
+    ):
+        assert get_mode() == "export"
 
 
 def test_get_mode_script():

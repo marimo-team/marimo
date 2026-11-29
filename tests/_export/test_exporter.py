@@ -316,6 +316,25 @@ if __name__ == "__main__":
     assert "script_metadata_hash" in data["metadata"]
 
 
+async def test_run_notebook_mode_is_export() -> None:
+    app = App()
+
+    @app.cell()
+    def _():
+        import marimo as mo
+
+        assert mo.app_meta().mode == "export"
+
+    file_manager = AppFileManager.from_app(InternalApp(app))
+    _, did_error = await run_notebook(
+        RunNotebookRequest(
+            file_manager=file_manager,
+            options=NotebookExecutionOptions(cli_args={}, argv=None),
+        )
+    )
+    assert did_error is False
+
+
 @pytest.mark.skipif(
     sys.version_info >= (3, 13), reason="3.13 has different stack trace format"
 )

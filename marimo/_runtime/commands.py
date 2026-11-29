@@ -540,6 +540,7 @@ class AppMetadata(msgspec.Struct, rename="camel"):
         argv: Full argument vector if available.
         filename: Path to the notebook file.
         docstring: Module docstring extracted from the notebook header.
+        export: Whether the notebook runs headless to export its outputs.
     """
 
     query_params: SerializedQueryParams
@@ -549,6 +550,7 @@ class AppMetadata(msgspec.Struct, rename="camel"):
 
     filename: str | None = None
     docstring: str | None = None
+    export: bool = False
 
 
 # TODO(MO-8007): Replace with graph reconciliation against the revision.
