@@ -30,6 +30,8 @@ interface RenderItems {
 
 declare global {
   interface Window {
+    // Set by Panel >= 1.10 while its bootstrap script loads resources
+    __panel_bootstrap__?: Promise<void> | null;
     Bokeh: {
       embed: {
         embed_items_notebook: (
@@ -67,6 +69,7 @@ declare global {
 
 interface PanelData {
   extensionUrl: string | null;
+  extensionReloadUrl?: string | null;
   docs_json: Record<string, unknown>;
   render_json: {
     roots: Record<string, string>;
@@ -88,6 +91,7 @@ export const PanelPlugin = createPlugin<T>("marimo-panel")
   .withData(
     z.object({
       extensionUrl: z.string().nullable(),
+      extensionReloadUrl: z.string().nullable().optional(),
       docs_json: z.record(z.string(), z.unknown()),
       render_json: z
         .object({
@@ -112,34 +116,117 @@ function isBokehLoaded() {
   return window.Bokeh != null;
 }
 
+function waitForBokeh(): Promise<void> {
+  return new Promise((resolve) => {
+    if (isBokehLoaded()) {
+      resolve();
+      return;
+    }
+    const interval = setInterval(() => {
+      if (isBokehLoaded()) {
+        clearInterval(interval);
+        resolve();
+      }
+    }, 10);
+  });
+}
+
 /**
- * Append a `<script src>` for the bokeh/panel extension.
+ * Append a `<script src>` for the bokeh/panel extension and resolve once it
+ * has loaded its resources.
  *
  * The URL must be a marimo virtual file path; anything else (e.g. an
  * attacker-controlled URL injected via a raw `<marimo-panel>` element in a
  * markdown cell) is refused.
  */
-export function loadPanelExtension(extensionUrl: string | null): boolean {
+export function loadPanelExtension(extensionUrl: string | null): Promise<void> {
   if (!extensionUrl) {
-    return false;
+    return Promise.resolve();
   }
   if (!isTrustedVirtualFileUrl(extensionUrl)) {
-    Logger.error(
-      `Refusing to load Panel extension from untrusted URL: ${String(
-        extensionUrl,
-      )}`,
-    );
-    return false;
+    const message = `Refusing to load Panel extension from untrusted URL: ${String(
+      extensionUrl,
+    )}`;
+    Logger.error(message);
+    return Promise.reject(new Error(message));
   }
-  const script = document.createElement("script");
-  script.src = extensionUrl;
-  document.head.append(script);
-  return true;
+  return new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = extensionUrl;
+    script.addEventListener("load", () => {
+      // The script registers its bootstrap synchronously, so it is
+      // available (or already settled) once the script has run.
+      const bootstrap = window.__panel_bootstrap__;
+      Promise.resolve(bootstrap)
+        .then(() => waitForBokeh())
+        .then(resolve, reject);
+    });
+    script.addEventListener("error", () =>
+      reject(new Error(`Failed to load Panel extension ${extensionUrl}`)),
+    );
+    document.head.append(script);
+  });
+}
+
+// Panel outputs share one BokehJS instance per page, keyed by the URL of the
+// full bundle each output was rendered with.
+const loadedExtensions = new Map<string, Promise<void>>();
+let bokehBootstrap: Promise<void> | null = null;
+
+/**
+ * Ensure the Panel extension required by an output is loaded.
+ *
+ * The first output loads the full bundle, which bootstraps BokehJS. An
+ * output rendered after further extensions were enabled carries a
+ * different bundle, for which only the reload bundle (the extensions,
+ * without BokehJS itself) is loaded on top, after the bootstrap settled.
+ * Loading BokehJS twice would register those extensions with a second,
+ * unused Bokeh instance.
+ */
+export function ensurePanelExtension(
+  extensionUrl: string | null,
+  reloadUrl: string | null | undefined,
+): Promise<void> {
+  if (!extensionUrl) {
+    return waitForBokeh();
+  }
+  const existing = loadedExtensions.get(extensionUrl);
+  if (existing) {
+    return existing;
+  }
+  let promise: Promise<void>;
+  if (bokehBootstrap === null && !isBokehLoaded()) {
+    promise = loadPanelExtension(extensionUrl);
+    bokehBootstrap = promise;
+  } else {
+    promise = (bokehBootstrap ?? Promise.resolve())
+      .catch(() => undefined)
+      .then(() => loadPanelExtension(reloadUrl ?? null));
+  }
+  loadedExtensions.set(extensionUrl, promise);
+  promise.catch((error) => {
+    Logger.error("Failed to load Panel extension", error);
+    loadedExtensions.delete(extensionUrl);
+    if (bokehBootstrap === promise) {
+      bokehBootstrap = null;
+    }
+  });
+  return promise;
+}
+
+export function resetPanelExtensionsForTesting(): void {
+  loadedExtensions.clear();
+  bokehBootstrap = null;
 }
 
 const PanelSlot = (props: Props) => {
   const { data, functions, host } = props;
-  const { extensionUrl, docs_json: docsJson, render_json: renderJson } = data;
+  const {
+    extensionUrl,
+    extensionReloadUrl,
+    docs_json: docsJson,
+    render_json: renderJson,
+  } = data;
   const ref = useRef<HTMLDivElement>(null);
   const rootModelIdRef = useRef<string | null>(null);
   const receiverRef = useRef<InstanceType<
@@ -192,24 +279,20 @@ const PanelSlot = (props: Props) => {
 
   // Load the bokeh extension
   useEffect(() => {
-    // Already loaded
-    if (isBokehLoaded()) {
-      setLoaded(true);
-      return;
-    }
-
-    loadPanelExtension(extensionUrl);
-
-    // Check if Bokeh is loaded every 10ms
-    const checkBokeh = setInterval(() => {
-      if (isBokehLoaded()) {
-        setLoaded(true);
-        clearInterval(checkBokeh);
-      }
-    }, 10);
-
-    return () => clearInterval(checkBokeh);
-  }, [extensionUrl, setLoaded]);
+    let cancelled = false;
+    ensurePanelExtension(extensionUrl, extensionReloadUrl).then(
+      () => {
+        if (!cancelled) {
+          setLoaded(true);
+        }
+      },
+      // Already logged; without BokehJS there is nothing to render
+      () => undefined,
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [extensionUrl, extensionReloadUrl]);
 
   // Listen for incoming messages
   useEventListener(

@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import functools
+import importlib.metadata
+import json
 import os
 import pathlib
 import site
 from typing import TYPE_CHECKING
+from urllib.parse import unquote, urlparse
 
 if TYPE_CHECKING:
     from importlib.machinery import ModuleSpec
@@ -54,6 +57,54 @@ def is_local_module(spec: ModuleSpec | None) -> bool:
             continue
 
     return True  # Module is local
+
+
+def _editable_install_root(module_name: str) -> pathlib.Path | None:
+    """The source directory of an editable install providing a module."""
+    names = [module_name]
+    try:
+        names += importlib.metadata.packages_distributions().get(
+            module_name, []
+        )
+    except Exception:
+        pass
+    for name in names:
+        try:
+            direct_url = importlib.metadata.distribution(name).read_text(
+                "direct_url.json"
+            )
+        except importlib.metadata.PackageNotFoundError:
+            continue
+        if not direct_url:
+            continue
+        try:
+            info = json.loads(direct_url)
+        except ValueError:
+            continue
+        url = urlparse(info.get("url", ""))
+        if info.get("dir_info", {}).get("editable") and url.scheme == "file":
+            return pathlib.Path(unquote(url.path))
+    return None
+
+
+def is_editable_install(spec: ModuleSpec | None) -> bool:
+    """Check if a module comes from an editable install of its package.
+
+    Editable (development) installs live outside site-packages, but unlike
+    a user's file that happens to share the package's name, they are the
+    installed package.
+    """
+    if spec is None or spec.origin is None:
+        return False
+    root = _editable_install_root(spec.name.partition(".")[0])
+    if root is None:
+        return False
+    try:
+        return (
+            pathlib.Path(spec.origin).resolve().is_relative_to(root.resolve())
+        )
+    except (OSError, ValueError):
+        return False
 
 
 def module_exists_in_site_packages(module_name: str) -> bool:

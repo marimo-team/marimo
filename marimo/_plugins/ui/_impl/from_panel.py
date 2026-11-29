@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import sys
+import weakref
 from dataclasses import dataclass
 from typing import (
     TYPE_CHECKING,
@@ -24,8 +25,7 @@ if TYPE_CHECKING:
 LOGGER = _loggers.marimo_logger()
 
 comm_class: type[Any] | None = None
-loaded_extension: int = 0
-loaded_extensions: list[str] = []
+_extension_files: dict[tuple[Any, ...], VirtualFile] = {}
 
 T = TypeVar("T", bound=dict[str, Any])
 
@@ -102,22 +102,13 @@ def render_extension(load_timeout: int = 500, loaded: bool = False) -> str:
 
     Args:
         load_timeout: Timeout for loading resources (in milliseconds)
-        loaded: Whether the extension has been loaded before
+        loaded: Whether BokehJS has already been loaded, in which case only
+            the extension bundles are included
 
     Returns:
         JavaScript code for Panel extension
     """
     # See panel.io.notebook.py
-    from panel.config import panel_extension
-
-    new_exts: list[str] = [
-        ext
-        for ext in panel_extension._loaded_extensions
-        if ext not in loaded_extensions
-    ]
-    if loaded and not new_exts:
-        return ""
-
     from bokeh.io.state import curstate  # type: ignore
     from bokeh.resources import CDN, INLINE
     from panel.config import config
@@ -166,8 +157,79 @@ def render_extension(load_timeout: int = 500, loaded: bool = False) -> str:
             load_timeout=load_timeout,
             **autoload_kwargs,
         )
-    loaded_extensions.extend(new_exts)
     return bokeh_js  # type: ignore[no-any-return]
+
+
+def _extension_key(reloading: bool) -> tuple[Any, ...]:
+    from bokeh.model import Model
+    from panel.config import config, panel_extension
+
+    # Packages that register Bokeh models may ship their own extension
+    # bundle, so a newly imported one requires a new bundle.
+    packages = frozenset(
+        cls.__module__.partition(".")[0]
+        for cls in Model.model_class_reverse_map.values()
+    )
+    return (
+        reloading,
+        config.inline,
+        "ipywidgets_bokeh" in sys.modules,
+        frozenset(panel_extension._loaded_extensions),
+        packages,
+    )
+
+
+def extension_url(reloading: bool = False) -> str:
+    """
+    URL of the Panel extension JavaScript as a virtual file.
+
+    The bundle only changes when extensions are loaded, so it is cached and
+    shared by every Panel output instead of being rebuilt for each one.
+    """
+    from marimo._runtime.context import (
+        ContextNotInitializedError,
+        get_context,
+    )
+
+    try:
+        registry = get_context().virtual_file_registry
+    except ContextNotInitializedError:
+        registry = None
+
+    key = (id(registry), *_extension_key(reloading))
+    vfile = _extension_files.get(key)
+    if vfile is None or (
+        registry is not None
+        and not vfile.url.startswith("data:")
+        and not registry.has(vfile.filename)
+    ):
+        js = render_extension(loaded=reloading)
+        vfile = VirtualFile.create_and_register(js.encode("utf-8"), "js")
+        _extension_files[key] = vfile
+    return vfile.url
+
+
+def _release_model(obj: Viewable, root: Any) -> None:
+    # Mirrors Panel's own teardown of a server session. Panel's
+    # `_cleanup_doc` is not used since it also drops all param watchers,
+    # which would break the same objects displayed in other outputs.
+    from panel.io.state import state
+
+    ref = root.ref["id"]
+    view = state._views.pop(ref, None)
+    pane = view[0] if view else obj
+    try:
+        pane._cleanup(root)
+        if view is not None:
+            # Every element renders into its own Document. Its models
+            # reference it and are shared with Panel's caches, so the
+            # Document is never collected unless these are torn down.
+            doc = view[2]
+            doc.callbacks.destroy()
+            doc.models.destroy()
+    except Exception as e:
+        LOGGER.debug("Failed to clean up Panel model: %s", e)
+    obj._comms.pop(ref, None)  # type: ignore[attr-defined]
 
 
 def render_component(
@@ -189,7 +251,7 @@ def render_component(
     doc = Document()
     comm = _get_comm_class()()
     root = obj._render_model(doc, comm)
-    ref = root.ref["id"]
+    ref: str = root.ref["id"]
     obj._comms[ref] = (comm, comm)
     add_to_doc(root, doc, True)
     (docs_json, [render_item]) = standalone_docs_json_and_render_items(
@@ -316,31 +378,27 @@ class panel(UIElement[T, T]):
         ref, docs_json, render_json = render_component(self.obj)
         self._ref = ref
         self._manager = PanelCommManager(plot_id=ref)  # type: ignore[no-untyped-call]
+        root = self.obj._models[ref][0]  # type: ignore[attr-defined]
+        # Panel keeps every model it renders alive and in sync until it is
+        # cleaned up, so release it once this element is gone.
+        weakref.finalize(self, _release_model, self.obj, root)
 
-        global loaded_extension
-        extension = render_extension(loaded=loaded_extension == id(self))
-        if loaded_extension == 0:
-            loaded_extension = id(self)
-
-        # Serve the extension script as a virtual file rather than passing
-        # the raw JavaScript through the DOM. The frontend refuses to load
-        # scripts that don't come from `./@file/...`, which prevents a
-        # maliciously crafted <marimo-panel> element (embedded via raw HTML
+        # The extension scripts are served as virtual files rather than
+        # passing the raw JavaScript through the DOM. The frontend refuses
+        # to load scripts that don't come from `./@file/...`, which prevents
+        # a maliciously crafted <marimo-panel> element (embedded via raw HTML
         # in a markdown cell) from executing attacker-controlled JavaScript
         # at same origin before any cell has run.
-        extension_url: str | None = None
-        if extension:
-            extension_vfile = VirtualFile.create_and_register(
-                extension.encode("utf-8"), "js"
-            )
-            extension_url = extension_vfile.url
-
+        #
+        # The full bundle bootstraps BokehJS; the reload bundle only adds
+        # extensions to a page where BokehJS is already loaded.
         super().__init__(
             component_name="marimo-panel",
             initial_value=cast(T, {}),
             label="",
             args={
-                "extension-url": extension_url,
+                "extension-url": extension_url(),
+                "extension-reload-url": extension_url(reloading=True),
                 "render_json": render_json,
                 "docs_json": docs_json,
             },

@@ -41,7 +41,10 @@ from marimo._output.formatters.seaborn_formatters import SeabornFormatter
 from marimo._output.formatters.structures import StructuresFormatter
 from marimo._output.formatters.sympy_formatters import SympyFormatter
 from marimo._output.formatters.tqdm_formatters import TqdmFormatter
-from marimo._utils.site_packages import is_local_module
+from marimo._utils.site_packages import (
+    is_editable_install,
+    is_local_module,
+)
 
 LOGGER = _loggers.marimo_logger()
 
@@ -130,31 +133,32 @@ def patch_finder(
         if spec is None:
             return spec
 
-        # Skip patching for local modules (not under site-packages)
-        if is_local_module(spec):
+        if spec.loader is None or fullname not in third_party_factories:
             return spec
 
-        if spec.loader is not None and fullname in third_party_factories:
-            # We're now in the process of importing a module with
-            # an associated formatter factory. We'll hook into its
-            # loader to register the formatters.
-            original_exec_module = spec.loader.exec_module
-            factory = third_party_factories[fullname]
+        # Skip patching for a user's module that shares a package's name,
+        # but not for an editable install of the package itself
+        if is_local_module(spec) and not is_editable_install(spec):
+            return spec
 
-            # We use kwargs instead of closing over the variables
-            # `original_exec_module` and `factory` to force binding.
-            def exec_module(
-                module: Any,
-                original_exec_module: Callable[
-                    ..., Any
-                ] = original_exec_module,
-                factory: FormatterFactory = factory,
-            ) -> Any:
-                loader_return_value = original_exec_module(module)
-                factory.register()
-                return loader_return_value
+        # We're now in the process of importing a module with
+        # an associated formatter factory. We'll hook into its
+        # loader to register the formatters.
+        original_exec_module = spec.loader.exec_module
+        factory = third_party_factories[fullname]
 
-            spec.loader.exec_module = exec_module
+        # We use kwargs instead of closing over the variables
+        # `original_exec_module` and `factory` to force binding.
+        def exec_module(
+            module: Any,
+            original_exec_module: Callable[..., Any] = original_exec_module,
+            factory: FormatterFactory = factory,
+        ) -> Any:
+            loader_return_value = original_exec_module(module)
+            factory.register()
+            return loader_return_value
+
+        spec.loader.exec_module = exec_module
 
         return spec
 

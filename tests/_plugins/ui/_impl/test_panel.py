@@ -1,11 +1,14 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import gc
+import weakref
 from unittest.mock import ANY, Mock
 
 import pytest
 
 from marimo._dependencies.dependencies import DependencyManager
+from marimo._plugins.ui._impl import from_panel
 from marimo._plugins.ui._impl.from_panel import (
     _extract_holoviews_settings,
     panel,
@@ -159,6 +162,74 @@ slider = mo.ui.panel(slider)
         # The extension URL must be a virtual file path; absolute or data:
         # URLs would let raw-HTML attackers load arbitrary JavaScript.
         assert "@file/" in text
+
+    @staticmethod
+    def test_extension_shared_until_extensions_change(
+        executing_kernel: Kernel, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        del executing_kernel
+        from panel.config import panel_extension
+
+        rendered: list[bool] = []
+
+        def fake_render_extension(loaded: bool = False) -> str:
+            rendered.append(loaded)
+            return f"bundle {len(rendered)}"
+
+        monkeypatch.setattr(from_panel, "_extension_files", {})
+        monkeypatch.setattr(
+            from_panel, "render_extension", fake_render_extension
+        )
+        monkeypatch.setattr(panel_extension, "_loaded_extensions", [])
+
+        first = panel(pn.widgets.IntSlider())
+        second = panel(pn.widgets.IntSlider())
+        args = first._component_args
+        assert args["extension-url"] == second._component_args["extension-url"]
+        assert args["extension-reload-url"] != args["extension-url"]
+        assert rendered == [False, True]
+
+        monkeypatch.setattr(
+            panel_extension, "_loaded_extensions", ["tabulator"]
+        )
+        third = panel(pn.widgets.IntSlider())
+        assert third._component_args["extension-url"] != args["extension-url"]
+        assert rendered == [False, True, False, True]
+
+    @staticmethod
+    def test_models_released_with_element() -> None:
+        from panel.io.state import state
+
+        slider = pn.widgets.IntSlider(start=0, end=10, value=5)
+        column = pn.Column(slider)
+        for _ in range(3):
+            element = panel(column)
+            ref = element._ref
+            doc = weakref.ref(state._views[ref][2])
+            assert len(slider._models) == 1
+            del element
+            gc.collect()
+            assert ref not in state._views
+            assert doc() is None
+        assert column._models == {}
+        assert column._comms == {}
+        assert slider._models == {}
+
+    @staticmethod
+    def test_release_keeps_shared_objects_alive() -> None:
+        slider = pn.widgets.IntSlider(start=0, end=10, value=5)
+        bound = pn.panel(pn.bind(lambda v: f"value {v}", slider))
+        layout = pn.Column(slider, bound)
+        kept = panel(layout)
+        dropped = panel(pn.Column(slider, bound))
+        del dropped
+        gc.collect()
+
+        slider.value = 7
+        assert kept.obj is layout
+        (inner,) = bound._inner_layout.objects
+        ((model, _),) = inner._models.values()
+        assert "value 7" in model.text
 
 
 @pytest.mark.skipif(not HAS_HOLOVIEWS, reason="holoviews not installed")
