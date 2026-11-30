@@ -255,11 +255,16 @@ def test_a_cell_result_outlives_its_run_until_the_next_replaces_it() -> None:
 
     executions.begin(run("r2"), "second")
     replaced = executions.observe(planned("r2", ("e2", "a")), RUNTIME)
-    assert describe(replaced) == [
-        "execution.removed e1",
-        "released r1",
-        "execution e2",
-    ]
+    assert describe(replaced) == ["variable.removed v1", "execution e2"]
+    assert executions.observe(be.Produced(updated), RUNTIME) == []
+    assert describe(
+        executions.observe(
+            be.Completed(
+                protocol.ExecutionId("e2"), protocol.CancelledOutcome()
+            ),
+            RUNTIME,
+        )
+    ) == ["execution e2", "execution.removed e1", "released r1"]
     executions.release(protocol.RunId("r1"))
     assert executions.run(protocol.RunId("r1")) is None
     assert describe(executions._records()) == ["run r2", "execution e2"]
@@ -295,6 +300,12 @@ def test_late_display_updates_preserve_completion_and_stop_after_replacement() -
         assert executions.run(protocol.RunId("r1")) == completed_run
     executions.begin(run("r2"), "second")
     executions.observe(planned("r2", ("e2", "a")), RUNTIME)
+    assert describe(
+        executions.observe(
+            be.Displayed(protocol.ExecutionId("e1"), None), RUNTIME
+        )
+    ) == ["output e1:output"]
+    complete(executions, "e2")
     assert (
         executions.observe(
             be.Displayed(protocol.ExecutionId("e1"), None), RUNTIME
@@ -515,6 +526,60 @@ def test_removing_a_cell_drops_its_result_or_disowns_active_work() -> None:
     assert describe(done) == ["run r1", "execution.removed e2", "released r1"]
 
 
+def test_deleting_a_rerunning_cell_retires_its_previous_result() -> None:
+    executions = Executions()
+    executions.begin(run("r1"), "first")
+    executions.observe(planned("r1", ("e1", "a")), RUNTIME)
+    complete(executions, "e1")
+    executions.begin(run("r2"), "second")
+    executions.observe(planned("r2", ("e2", "a")), RUNTIME)
+
+    # The first run can finish after the successor has already been queued.
+    assert describe(
+        executions.observe(be.Done(protocol.RunId("r1"), "succeeded"), RUNTIME)
+    ) == ["run r1"]
+    assert describe(executions.remove_cell(protocol.CellId("a"))) == [
+        "execution.removed e1",
+        "released r1",
+    ]
+    executions.release(protocol.RunId("r1"))
+    assert describe(executions.interrupt()) == [
+        "execution e2",
+        "run r2",
+        "execution.removed e2",
+        "released r2",
+    ]
+
+
+def test_cell_deletion_between_a_skip_and_its_replacement() -> None:
+    cell = protocol.CellId("c1")
+    previous = retained_execution()
+    bound = variable(previous.execution.id)
+    executions = Executions.restore(
+        {cell: dataclasses.replace(previous, variables=(bound,))},
+        cells=[DocumentCell(cell, "42")],
+    )
+    executions.begin(run("r1"), "request")
+    executions.observe(planned("r1", ("e2", cell)), RUNTIME)
+    outcome = protocol.ExecutionSkippedOutcome(
+        reason="superseded", message="Changed while queued", related=()
+    )
+    skipped = be.Completed(protocol.ExecutionId("e2"), outcome)
+    assert describe(executions.observe(skipped, RUNTIME)) == [
+        "execution e2",
+        "execution.removed e2",
+    ]
+    assert executions.observe(be.Produced(bound), RUNTIME) == []
+    assert executions.current(cell) == previous
+    assert describe(executions.remove_cell(cell)) == [
+        "execution.removed restored"
+    ]
+    assert executions.current(cell) is None
+    assert describe(
+        executions.observe(be.Done(protocol.RunId("r1"), "succeeded"), RUNTIME)
+    ) == ["run r1", "released r1"]
+
+
 def test_restored_executions_are_current_until_replaced() -> None:
     document = Document([DocumentCell("c1", "42")], {})
     retained = dataclasses.replace(
@@ -531,11 +596,15 @@ def test_restored_executions_are_current_until_replaced() -> None:
     ]
     executions.begin(run("r1"), "request")
     changes = executions.observe(planned("r1", ("e1", "c1")), RUNTIME)
-    assert describe(changes) == [
-        "execution.removed restored",
+    assert describe(changes) == ["variable.removed v1", "execution e1"]
+    assert describe(executions.interrupt()) == [
         "execution e1",
+        "execution.removed restored",
+        "run r1",
     ]
-    assert executions.current(protocol.CellId("c1")) is None
+    current = executions.current(protocol.CellId("c1"))
+    assert current is not None
+    assert current.execution.id == "e1"
 
 
 @pytest.mark.parametrize(

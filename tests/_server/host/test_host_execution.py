@@ -19,8 +19,9 @@ from marimo._runtime.commands import (
 )
 from marimo._session.notebook import AppFileManager
 from marimo._session.requests import InstantiateNotebookRequest
-from tests._server.host.drive import finished, wait_for
-from tests._server.host.live import key, open_host
+from tests._server.host.drive import finished, request, wait_for
+from tests._server.host.live import AUTH, key, open_host
+from tests._server.host.staleness import Snapshot
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -646,6 +647,99 @@ def cell_target(cell: object) -> bytes:
     return json.dumps(
         {"cells": [{"id": cell.id, "etag": cell.etag}]}  # type: ignore[attr-defined]
     ).encode()
+
+
+@pytest.mark.parametrize(
+    "notebook_source",
+    [
+        (
+            "import marimo\napp = marimo.App()\n@app.cell\ndef _():\n"
+            "    x = int(input('Value? '))\n    x\n    return (x,)\n"
+        )
+    ],
+    indirect=True,
+)
+async def test_rerun_retains_the_display_for_a_new_client(
+    live_host: tuple[Starlette, str, Response],
+) -> None:
+    app, notebook_id, live = live_host
+    notebook = await app.state.host_context.bridge.host.notebook(notebook_id)
+    [cell] = notebook.document
+    session_id = next(iter(app.state.session_manager.sessions))
+    base = f"/notebooks/{notebook_id}/runtime"
+
+    async def run_until_prompt(label: str) -> tuple[str, dict[str, Any]]:
+        start = len(live.records)
+        run = await finished(
+            app,
+            "POST",
+            f"{base}/runs",
+            headers={**key(label), "Marimo-Session-Id": session_id},
+            body=cell_target(cell),
+        )
+        assert run.status == 202, run.body
+        await wait_for(
+            live,
+            lambda r: any(
+                e.get("event") == "input" for e in r.records[start:]
+            ),
+        )
+        return run.json()["id"], next(
+            e["data"]["input"]
+            for e in live.records[start:]
+            if e.get("event") == "input"
+        )
+
+    async def answer(run_id: str, prompt: dict[str, Any], value: str) -> None:
+        reply = await finished(
+            app,
+            "POST",
+            f"{base}/inputs/{prompt['id']}/reply",
+            headers=key(f"answer-{value}"),
+            body=json.dumps({"value": value}).encode(),
+        )
+        assert reply.status == 200, reply.body
+        await wait_for(live, lambda r: run_outcome(r, run_id) is not None)
+        assert run_outcome(live, run_id) == "succeeded"
+
+    first, old_prompt = await run_until_prompt("first")
+    await answer(first, old_prompt, "42")
+    old = old_prompt["execution_id"]
+    old_output = shown(live, old)
+    assert old_output is not None
+    assert "42" in old_output["data"]
+
+    second, prompt = await run_until_prompt("second")
+    new = prompt["execution_id"]
+    fresh, task, disconnect = request(
+        app, "GET", f"/notebooks/{notebook_id}/events", headers=AUTH
+    )
+    try:
+        await wait_for(fresh, lambda r: "ready" in r.names())
+        state = Snapshot.decode(fresh.records)
+        assert state == Snapshot.decode(live.records)
+        assert state.variables == {}
+        assert set(state.executions) == {old, new}
+        assert shown(fresh, old) == old_output
+        assert shown(fresh, new) is None
+        assert prompt["status"] == "pending"
+        assert prompt in [
+            e["data"]["input"]
+            for e in fresh.records
+            if e.get("event") == "input"
+        ]
+
+        await answer(second, prompt, "43")
+        await wait_for(fresh, lambda r: run_outcome(r, second) is not None)
+        state = Snapshot.decode(fresh.records)
+        assert state == Snapshot.decode(live.records)
+        assert list(state.executions) == [new]
+        assert [v.name for v in state.variables.values()] == ["x"]
+        assert shown(fresh, new) == shown(live, new)
+        assert "43" in shown(fresh, new)["data"]
+    finally:
+        disconnect()
+        await task
 
 
 async def test_runs_accepted_while_busy_start_in_order(

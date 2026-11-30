@@ -84,7 +84,7 @@ describe("retained results", () => {
     expect(done.get(cellId("c1"))).toBeNull();
   });
 
-  it("keeps a result when the attempt that replaced it was superseded", () => {
+  it("keeps the last result when a queued attempt is superseded", () => {
     const done = replay(runCells, replay(snapshot));
     const result = resource(done).get(C3)!;
     const superseded = reducer.reduce(

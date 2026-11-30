@@ -1038,7 +1038,7 @@ class TestCancel:
 
 class TestCellResults:
     @pytest.mark.parametrize("same_run", [False, True])
-    def test_only_the_newest_cell_execution_remains_visible(
+    def test_the_previous_cell_execution_retires_at_completion(
         self,
         notebook: Notebook,
         backend: ScriptedBackend,
@@ -1083,18 +1083,20 @@ class TestCellResults:
         notebook.observe(
             be.Planned(second.id, (be.PlannedExecution(new, "cell", "h2"),))
         )
-        assert names(log) == [
-            "execution.removed",
-            *([] if same_run else ["run.removed"]),
-            "execution",
-        ]
+        assert names(log) == ["execution"]
         visible = [
             event.event.data.execution.id
             for event in notebook._snapshot()
             if isinstance(event.event.data, ExecutionMessage)
         ]
-        assert visible == [new]
+        assert visible == [old, new]
+        log.clear()
         notebook.observe(be.Completed(new, SucceededOutcome()))
+        assert names(log) == [
+            "execution",
+            "execution.removed",
+            *([] if same_run else ["run.removed"]),
+        ]
         if same_run:
             with pytest.raises(ValueError, match="successful run"):
                 notebook.observe(be.Done(second.id, "succeeded"))
@@ -1286,7 +1288,7 @@ async def test_outputs_follow_their_execution_through_updates_and_removal(
         replacement = notebook.run(
             "code", request_id="replacement", request=None
         ).unwrap()
-        plan(notebook, replacement, "new", "a")
+        finish(notebook, plan(notebook, replacement, "new", "a"))
     else:
         host.remove_notebook(notebook.id)
 
@@ -1349,8 +1351,15 @@ async def test_initial_results_are_published_and_replaced_by_live_execution(
     run = notebook.run("42", request_id="run", request=None).unwrap()
     execution_id = plan(notebook, run, "new", cell="c1")
     state = fold(host.events(notebook_id=notebook.id))
-    assert set(state) == {("run", run.id), ("execution", execution_id)}
+    assert set(state) == {
+        *expected,
+        ("run", run.id),
+        ("execution", execution_id),
+    }
     assert fold(live) == state
+    finish(notebook, execution_id)
+    assert set(fold(live)) == {("run", run.id), ("execution", execution_id)}
+    assert fold(live) == fold(host.events(notebook_id=notebook.id))
 
 
 async def test_current_cell_results_can_seed_another_notebook() -> None:

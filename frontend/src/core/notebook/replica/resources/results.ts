@@ -13,21 +13,16 @@ export interface Result {
 }
 
 /**
- * Each document cell's last completed execution record.
+ * Each document cell's last completed execution that was not superseded.
  *
- * The host removes a cell's previous execution before it publishes the
- * next one. A result stays until a newer execution for the cell completes
- * or the cell leaves the document, so a cell can show its last outcome
- * while it runs again. The record, its output, and the output revision are
- * kept; the items and variables stay with the stream's copy of the execution.
+ * A superseded attempt leaves the previous result visible while its replacement
+ * is queued or running. The result holds the record, its output, and the
+ * output revision. Other items stay with the stream's copy of the execution.
  *
  * A cell has an entry from its `cell` event until its removal, null until
- * it completes once. Cells precede their executions on the stream, so a
+ * it has a result. Cells precede their executions on the stream, so a
  * completion for a cell without an entry belongs to a cell the document
  * no longer has.
- *
- * An execution the host skipped as superseded never ran, and a newer one
- * for the same cell is on its way, so it does not replace the result.
  */
 export type Results = ReadonlyMap<Protocol.CellId, Result | null>;
 

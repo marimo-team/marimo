@@ -134,8 +134,8 @@ export interface NotebookReplica {
    */
   readonly executionsAtom: Atom<Executions>;
   /**
-   * Each document cell's last completed execution record, kept while it
-   * runs again and shown through a reset.
+   * Each document cell's last result, kept through reruns, superseded
+   * attempts, and resets.
    */
   readonly resultsAtom: Atom<Results>;
   /**

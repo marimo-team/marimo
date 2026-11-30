@@ -37,7 +37,7 @@ export interface Executions {
   readonly runs: ReadonlyMap<Protocol.RunId, Protocol.RunOutput>;
   /** Every execution on the stream, scratch included. */
   readonly executions: ReadonlyMap<Protocol.ExecutionId, Execution>;
-  /** The execution on the stream for each cell that has one. */
+  /** The unfinished execution for each cell, or its latest completed one. */
   readonly latest: ReadonlyMap<Protocol.CellId, Protocol.ExecutionId>;
   /** Bindings by defining cell and item id, shared across unrelated stream updates. */
   readonly variables: ReadonlyMap<
@@ -118,17 +118,13 @@ function retainScratchConsole(
     : current;
 }
 
-/** Replace an execution on the stream, indexed under its cell. */
+/** Replace an execution without changing which execution its cell is running. */
 function set(state: Executions, execution: Execution): Executions {
-  const { id, cell_id: cellId } = execution.record;
+  const { id } = execution.record;
   return {
     ...state,
     executions: new Map(state.executions).set(id, execution),
     scratchConsole: retainScratchConsole(state, execution),
-    latest:
-      cellId === null || state.latest.get(cellId) === id
-        ? state.latest
-        : new Map(state.latest).set(cellId, id),
   };
 }
 
@@ -139,13 +135,22 @@ function remove(state: Executions, id: Protocol.ExecutionId): Executions {
   }
   const cellId = execution.record.cell_id;
   const isLatest = cellId !== null && state.latest.get(cellId) === id;
+  const executions = without(state.executions, id);
+  let latest = state.latest;
+  if (isLatest) {
+    const retained = state.results.get(cellId);
+    latest =
+      retained && executions.has(retained.record.id)
+        ? new Map(latest).set(cellId, retained.record.id)
+        : without(latest, cellId);
+  }
   return {
     ...state,
-    executions: without(state.executions, id),
+    executions,
+    latest,
     variables: isLatest ? without(state.variables, cellId) : state.variables,
     scratchConsole:
       state.scratchConsole?.record.id === id ? undefined : state.scratchConsole,
-    latest: isLatest ? without(state.latest, cellId) : state.latest,
   };
 }
 
@@ -317,10 +322,10 @@ export const executions: NotebookResource<Executions, Kind> = {
       state.runs.has(data.id)
         ? { ...state, runs: without(state.runs, data.id) }
         : state,
-    execution: (state, { data: { execution: record } }) => {
+    execution: (state, { data: { execution: record } }, { phase }) => {
       const previous = state.executions.get(record.id);
       const next = { record, output: previous?.output ?? null };
-      return update(state, {
+      const updated = update(state, {
         ...next,
         outputVersion:
           previous === undefined
@@ -330,6 +335,24 @@ export const executions: NotebookResource<Executions, Kind> = {
         lastSeq: previous?.lastSeq,
         items: previous?.items ?? new Map(),
       });
+      const cellId = record.cell_id;
+      if (cellId === null || previous !== undefined) {
+        return updated;
+      }
+      const latest = state.latest.get(cellId);
+      // A snapshot can deliver the completed predecessor after its successor.
+      if (
+        phase === "snapshot" &&
+        latest !== undefined &&
+        record.state.status === "completed" &&
+        state.executions.get(latest)?.record.state.status !== "completed"
+      ) {
+        return updated;
+      }
+      return {
+        ...updated,
+        latest: new Map(state.latest).set(cellId, record.id),
+      };
     },
     "execution.removed": (state, { data }) => remove(state, data.id),
     output: (state, { data: { output } }) => {

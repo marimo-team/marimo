@@ -117,6 +117,27 @@ describe("executions resource", () => {
     ]);
   });
 
+  it("selects a successor first seen at completion during replay", () => {
+    const running = replay(runCells.slice(0, 5), replay(snapshot));
+    const predecessor = resource(running).latest.get(C3)!;
+    const completed = resource(replay(runCells, replay(snapshot))).results.get(
+      C3,
+    )!;
+    const successor = { ...completed.record, id: "successor" };
+    const resumed = replay(
+      [
+        event({
+          event: "execution",
+          id: "112",
+          data: { execution: successor },
+        }),
+        removed("execution", predecessor, "113"),
+      ],
+      reducer.resume(running),
+    );
+    expect(resource(resumed).latest.get(C3)).toBe(successor.id);
+  });
+
   it("applies item and variable removals to the stream's copy", () => {
     const done = replay(runCells, replay(snapshot));
     const late = {

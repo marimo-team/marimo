@@ -40,7 +40,7 @@ const text = (data: string): Protocol.Media => ({
 
 type Record = Protocol.Execution | Protocol.Output;
 
-async function setup() {
+async function setup(advanceFrame = mockAnimationFrames()) {
   interface Attempt {
     message: Parameters<NotebookTransport>[1]["message"];
     drop(): void;
@@ -55,7 +55,6 @@ async function setup() {
       }),
   });
   const store = createStore();
-  const advanceFrame = mockAnimationFrames();
   const lifetime = new AbortController();
   onTestFinished(() => lifetime.abort());
   const replica = createNotebookReplica(store);
@@ -169,6 +168,76 @@ describe("output lifetime", () => {
       expect([...store.get(cellExecutionInputsAtom).requested]).toEqual([]);
     },
   );
+
+  it.each(["predecessor first", "successor first"])(
+    "recovers a retained display with the %s in the snapshot",
+    async (order) => {
+      const { store, replica, snapshot, emit, remove } = await setup();
+      const [previous, output] = MockExecutions.shown(C1, text("42"));
+      const running = MockExecutions.running(C1);
+      snapshot(
+        order === "predecessor first"
+          ? [previous, output, running]
+          : [running, previous, output],
+      );
+      expect(store.get(cellOutputAtom(C1))?.data).toBe("42");
+      expect(store.get(replica.executionsAtom).latest.get(C1)).toBe(running.id);
+
+      emit(MockExecutions.output(running, null));
+      emit(MockExecutions.output(previous, text("late")));
+      expect(store.get(replica.executionsAtom).latest.get(C1)).toBe(running.id);
+      expect(store.get(cellOutputAtom(C1))).toBeNull();
+
+      emit(MockExecutions.output(running, text("43")));
+      emit({ ...MockExecutions.completed(C1), id: running.id });
+      remove(previous);
+      expect(store.get(cellOutputAtom(C1))?.data).toBe("43");
+    },
+  );
+
+  it("keeps the display through a superseded attempt and its replacement", async () => {
+    const advanceFrame = mockAnimationFrames();
+    const live = await setup(advanceFrame);
+    const [previous, output] = MockExecutions.shown(C1, text("42"));
+    live.snapshot([previous, output]);
+    const queued = MockExecutions.queued(C1);
+    live.emit(queued);
+    live.emit({
+      ...queued,
+      state: {
+        status: "completed",
+        started_at: null,
+        completed_at: MockExecutions.T1,
+        outcome: {
+          kind: "skipped",
+          reason: "superseded",
+          message: "Changed while queued",
+          related: [],
+        },
+        depends_on: {},
+      },
+    });
+    expect(live.store.get(cellOutputAtom(C1))?.data).toBe("42");
+    live.remove(queued);
+
+    const fresh = await setup(advanceFrame);
+    fresh.snapshot([previous, output]);
+    const replacement = MockExecutions.queued(C1);
+    for (const editor of [live, fresh]) {
+      expect(
+        editor.store.get(editor.replica.executionsAtom).latest.get(C1),
+      ).toBe(previous.id);
+      editor.emit(replacement);
+      expect(editor.store.get(cellOutputAtom(C1))?.data).toBe("42");
+      editor.emit({
+        ...replacement,
+        state: { status: "running", started_at: MockExecutions.T1 },
+      });
+      expect(editor.store.get(cellOutputAtom(C1))?.data).toBe("42");
+      editor.emit(MockExecutions.output(replacement, text("43")));
+      expect(editor.store.get(cellOutputAtom(C1))?.data).toBe("43");
+    }
+  });
 
   it("keeps a changed display visible after its execution retires", async () => {
     const { store, replica, emit, remove, snapshot } = await setup();
