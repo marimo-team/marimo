@@ -71,3 +71,22 @@ switch (value) {
 
 - Build cell editors only through `useLazyEditorMount`. Text operations across cells read and write cell documents (`getCellDocuments`, `writeCellCode`), since `getAllEditorViews` returns only the editors that are built.
 - `getCellEditorView` returns a built editor only. Use `ensureCellEditorView` for an explicit action on one cell, and `focusCellEditor` to build and focus one.
+
+### Reusable performance contracts
+
+- Use `isInVscodeExtension()` for environment detection. Do not query the whole document from repeated components.
+- Use `withFullScreenAsRoot` and `withSmartCollisionBoundary` for portals. Their shared container resolver crosses shadow roots once per mount.
+  Create HOCs at module scope to preserve component identity.
+- Subscribe to the smallest per-cell value that the component displays.
+  For event handlers that only flush edits, use `useNotebookDocumentFlush` without subscribing to sync status.
+- Preserve array and object identity when selector results have not changed.
+  Check identity with `toBe`, and check changed results separately. See `core/cells/__tests__/layout.test.ts`.
+- For render isolation, use `createRenderTracker` from `src/__tests__/render-tracker.ts` with React `Profiler`.
+  Reset after mount effects settle. Assert affected IDs and counts after each action.
+  Profiler counts committed subtree renders, including child updates, rather than component function calls.
+  Test small and larger collections. See `components/editor/__tests__/cell-renders.test.tsx`.
+- Keep cleanup with the resource owner. Return release functions from effects and call them from plugin destruction.
+  Reuse the shared resource helpers above. Prefer composition over disposable base classes.
+- Keep deterministic performance assertions in ordinary `*.test.ts(x)` files so the standard test suite runs them.
+  Spy on the expensive operation: document queries, listener registrations, editor dispatches, or layout reads.
+  Assert unchanged work performs zero operations. Check mount, update, cleanup, and remount behavior.

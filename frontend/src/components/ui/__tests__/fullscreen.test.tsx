@@ -8,6 +8,7 @@ import {
   useFullScreenElement,
   useIsFullScreen,
   withFullScreenAsRoot,
+  withSmartCollisionBoundary,
 } from "../fullscreen";
 
 describe("full screen element inside a shadow root", () => {
@@ -203,5 +204,112 @@ describe("useIsFullScreen", () => {
 
     expect(getByTestId("first")).toHaveTextContent("false");
     expect(getByTestId("second")).toHaveTextContent("true");
+  });
+});
+
+describe("portal wrapper environment detection", () => {
+  afterEach(() => {
+    document.body.removeAttribute("data-vscode-theme-kind");
+    vi.restoreAllMocks();
+  });
+
+  it.each([false, true])(
+    "avoids document scans on repeated renders (VS Code: %s)",
+    (vscode) => {
+      if (vscode) {
+        document.body.setAttribute("data-vscode-theme-kind", "vscode-dark");
+      }
+      const Portal = withFullScreenAsRoot(
+        ({
+          container: _container,
+        }: {
+          container?: Element | DocumentFragment | null;
+        }) => null,
+      );
+      const Boundary = withSmartCollisionBoundary(
+        ({
+          collisionBoundary: _boundary,
+        }: {
+          collisionBoundary?: Element | null;
+        }) => null,
+      );
+      const query = vi.spyOn(document, "querySelector");
+      const queryAll = vi.spyOn(document, "querySelectorAll");
+      const { rerender } = render(
+        <>
+          <Portal />
+          <Boundary />
+        </>,
+      );
+      for (let i = 0; i < 5; i++) {
+        rerender(
+          <>
+            <Portal />
+            <Boundary />
+          </>,
+        );
+      }
+      expect(query).not.toHaveBeenCalled();
+      expect(queryAll).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe("VS Code output container lookup", () => {
+  afterEach(() => {
+    document.body.removeAttribute("data-vscode-theme-kind");
+    vi.restoreAllMocks();
+  });
+
+  it("shares nearest-container behavior across HOCs and resolves again after remount", () => {
+    document.body.setAttribute("data-vscode-theme-kind", "vscode-dark");
+    const portalContainer = vi.fn();
+    const collisionBoundary = vi.fn();
+    const Portal = withFullScreenAsRoot(
+      ({ container }: { container?: Element | DocumentFragment | null }) => {
+        portalContainer(container);
+        return null;
+      },
+    );
+    const Boundary = withSmartCollisionBoundary(
+      ({
+        collisionBoundary: boundary,
+      }: {
+        collisionBoundary?: Element | null;
+      }) => {
+        collisionBoundary(boundary);
+        return null;
+      },
+    );
+    const outer = document.createElement("div");
+    outer.setAttribute("data-vscode-output-container", "");
+    document.body.append(outer);
+    try {
+      for (let i = 0; i < 2; i++) {
+        const inner = document.createElement("div");
+        inner.setAttribute("data-vscode-output-container", "");
+        const root = document.createElement("div");
+        inner.attachShadow({ mode: "open" }).append(root);
+        outer.append(inner);
+        const closest = vi.spyOn(Element.prototype, "closest");
+        const tree = () => (
+          <>
+            <Portal />
+            <Boundary />
+          </>
+        );
+        const { rerender, unmount } = render(tree(), { container: root });
+        expect(portalContainer).toHaveBeenLastCalledWith(inner);
+        expect(collisionBoundary).toHaveBeenLastCalledWith(inner);
+        closest.mockClear();
+        rerender(tree());
+        expect(closest).not.toHaveBeenCalled();
+        unmount();
+        closest.mockRestore();
+        inner.remove();
+      }
+    } finally {
+      outer.remove();
+    }
   });
 });

@@ -1,0 +1,128 @@
+/* Copyright 2026 Marimo. All rights reserved. */
+import { act, render } from "@testing-library/react";
+import { Profiler } from "react";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { DocumentWrapper } from "@/__mocks__/document";
+import { MockExecutions } from "@/__mocks__/executions";
+import { MockRequestClient } from "@/__mocks__/requests";
+import { createRenderTracker } from "@/__tests__/render-tracker";
+import { cell } from "@/core/notebook/document/__tests__/fixtures";
+import { cellId } from "@/__tests__/branded";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { notebookAtom } from "@/core/cells/cells";
+import { editorMountScheduler } from "@/core/codemirror/editor-mount-scheduler";
+import { setupNotebook } from "@/core/cells/__tests__/harness";
+import { defaultUserConfig } from "@/core/config/config-schema";
+import { requestClientAtom } from "@/core/network/requests";
+import { invariant } from "@/utils/invariant";
+import { Cell } from "../notebook-cell";
+
+const rangeRects = Object.getOwnPropertyDescriptor(
+  Range.prototype,
+  "getClientRects",
+);
+beforeAll(() => {
+  Object.defineProperty(Range.prototype, "getClientRects", {
+    configurable: true,
+    value: () => [],
+  });
+});
+afterAll(() => {
+  if (rangeRects) {
+    Object.defineProperty(Range.prototype, "getClientRects", rangeRects);
+  } else {
+    Reflect.deleteProperty(Range.prototype, "getClientRects");
+  }
+});
+
+const stops: Array<() => void> = [];
+afterEach(() => {
+  act(() => stops.splice(0).forEach((stop) => stop()));
+});
+
+async function setup(count: number) {
+  const ids = Array.from({ length: count }, (_, i) => cellId(`c${i + 1}`));
+  const notebook = setupNotebook(
+    stops,
+    Object.fromEntries(ids.map((id, i) => [id, cell(id, `x = ${i + 1}`)])),
+  );
+  const { store, model } = notebook;
+  store.set(requestClientAtom, MockRequestClient.create());
+  const replica = MockExecutions.seed(store, []);
+  const renders = createRenderTracker();
+  const userConfig = defaultUserConfig();
+  const mounted = render(
+    <DocumentWrapper store={store} model={model}>
+      <TooltipProvider>
+        {ids.map((id) => (
+          <Profiler key={id} id={id} onRender={renders.onRender}>
+            <Cell
+              cellId={id}
+              theme="light"
+              mode="edit"
+              userConfig={userConfig}
+              showPlaceholder={false}
+              canDelete={true}
+              canMoveX={false}
+              isCollapsed={false}
+              collapseCount={0}
+            />
+          </Profiler>
+        ))}
+      </TooltipProvider>
+    </DocumentWrapper>,
+  );
+  stops.unshift(mounted.unmount);
+  await act(async () => {
+    // Settle mount effects before measuring update commits.
+  });
+  expect(Object.keys(renders.counts())).toEqual(ids);
+  renders.reset();
+  return { ...notebook, replica, renders };
+}
+
+describe.each([2, 25])("cell render isolation with %i cells", (count) => {
+  it("does not re-render other cells on a keystroke", async () => {
+    const { store, model, renders } = await setup(count);
+    await act(async () => editorMountScheduler.promote("c1"));
+    const view =
+      store.get(notebookAtom).cellHandles[cellId("c1")].current?.editorView;
+    invariant(view, "The cell editor must be mounted");
+    renders.reset();
+    await act(async () => {
+      view.dispatch({
+        changes: { from: view.state.doc.length, insert: "2" },
+      });
+    });
+    expect(store.get(model.documentAtom)?.cells.get(cellId("c1"))?.code).toBe(
+      "x = 12",
+    );
+    expect(Object.keys(renders.counts())).toEqual(["c1"]);
+    expect(store.get(model.syncStatusAtom).status).toBe("pending");
+    renders.reset();
+    await act(async () => {
+      // Sending the edit must not invalidate every cell's save callback.
+      void model.flush().catch(() => undefined);
+    });
+    expect(store.get(model.syncStatusAtom).status).toBe("sending");
+    expect(Object.keys(renders.counts())).toEqual([]);
+  });
+
+  it("re-renders only the cell targeted by a kernel update", async () => {
+    const { store, replica, renders } = await setup(count);
+    for (const execution of [
+      MockExecutions.queued("c2"),
+      MockExecutions.running("c2"),
+      MockExecutions.completed("c2"),
+    ]) {
+      renders.reset();
+      await act(async () => {
+        store.set(
+          replica.executionsAtom,
+          MockExecutions.inputs([execution]).executions,
+        );
+      });
+      expect(Object.keys(renders.counts())).toEqual(["c2"]);
+    }
+  });
+});
