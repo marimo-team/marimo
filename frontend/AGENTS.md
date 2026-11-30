@@ -25,6 +25,7 @@ For Playwright tests, see [e2e-tests/README.md](e2e-tests/README.md).
 - Cover unchanged inputs, changed inputs, repeated mounts, cleanup, and queued work after disposal.
 - Exercise small and large cell counts with individual and aggregate consumers.
 - Compare mounted views against pure selectors across stream events. Cover atom-cache release and recreation.
+- Use `createRenderTracker` (`src/__tests__/render-tracker.ts`) with React `Profiler` to count committed subtree renders. Reset after mount effects settle, then assert affected IDs and counts for small and large collections.
 
 ## Shared state and lifetimes
 
@@ -42,3 +43,5 @@ For Playwright tests, see [e2e-tests/README.md](e2e-tests/README.md).
 - Give layout effects explicit dependencies. For components without visible content, skip layout reads.
 - Build cell editors through `useLazyEditorMount`. For text operations across cells, use `getCellDocuments` and `writeCellCode`.
 - `getAllEditorViews` and `getCellEditorView` return only built editors. For an explicit action, use `ensureCellEditorView`. To build and focus an editor, use `focusCellEditor`.
+- Use `withFullScreenAsRoot` and `withSmartCollisionBoundary` for portals. Define HOCs at module scope to preserve component identity.
+- Subscribe only to displayed per-cell state. For flush-only callbacks, use `useNotebookDocumentFlush` without subscribing to sync status.
