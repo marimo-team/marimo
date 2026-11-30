@@ -12,6 +12,7 @@ from marimo._convert.markdown.flavor.base import (
     MarkdownExportDocument,
     MarkdownFlavor,
     MarkdownFlavorName,
+    _split_script_metadata,
 )
 from marimo._utils.typing import override
 
@@ -20,10 +21,6 @@ if TYPE_CHECKING:
 
 _CONFIG_KEYS = {"header", "pyproject"}
 _SIMPLE_OPTION_VALUE_RE = re.compile(r"^[A-Za-z0-9_.:/+-]+$")
-_SCRIPT_METADATA_RE = re.compile(
-    r"(?m)^# /// (?P<type>[a-zA-Z0-9-]+)$\s"
-    + r"(?P<content>(^#(| .*)$\s)+)^# ///$"
-)
 
 
 class MdxMarkdownFlavor(MarkdownFlavor):
@@ -133,29 +130,6 @@ def _mdx_config(
         )
 
     return config
-
-
-def _split_script_metadata(header: str) -> tuple[str, str]:
-    pyproject = ""
-
-    def replace(match: re.Match[str]) -> str:
-        nonlocal pyproject
-        if match.group("type") != "script":
-            return match.group(0)
-        if not pyproject:
-            pyproject = _uncomment_script_metadata(
-                match.group("content")
-            ).strip()
-        return ""
-
-    return _SCRIPT_METADATA_RE.sub(replace, header).strip(), pyproject
-
-
-def _uncomment_script_metadata(content: str) -> str:
-    return "".join(
-        line[2:] if line.startswith("# ") else line[1:]
-        for line in content.splitlines(keepends=True)
-    )
 
 
 def _fence_guard_for(body: str) -> str:
