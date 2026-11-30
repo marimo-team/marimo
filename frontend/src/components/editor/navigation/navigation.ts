@@ -205,7 +205,7 @@ export function useCellNavigationProps(
   const edit = useNotebookDocumentEdit();
   const setAiCompletionCell = useSetAtom(aiCompletionCellAtom);
   const actions = useCellActions();
-  const { createCell, moveToNextCell } = useCellActions();
+  const { createCell, moveToNextCell } = actions;
   const store = useStore();
   const showHiddenCode = useSetAtom(showHiddenCodeAtom);
   const runCells = useRunCells();

@@ -3,8 +3,13 @@
 /** Notebook operations that edit the document and then adjust the editor. */
 
 import { historyField } from "@codemirror/commands";
-import { atom, type Getter, type Setter, useSetAtom } from "jotai";
-import { useMemo } from "react";
+import {
+  atom,
+  type Getter,
+  type Setter,
+  useStore,
+  type WritableAtom,
+} from "jotai";
 import { scrollAndHighlightCell } from "@/components/editor/links/cell-link";
 import {
   cellExecutionInputsAtom,
@@ -20,7 +25,7 @@ import { splitEditor } from "../codemirror/language/utils";
 import type { SerializedEditorState } from "../codemirror/types";
 import { canCollapseOutline } from "../dom/outline";
 import type { CellConfig } from "../network/types";
-import { store } from "../state/jotai";
+import { type JotaiStore, store } from "../state/jotai";
 import {
   addColumnAtom,
   addColumnBreakpointAtom,
@@ -38,11 +43,11 @@ import {
   sendToTopAtom,
 } from "./arrange";
 import {
+  createNotebookActions,
   type DeletedCell,
   notebookAtom,
   notebookReducer,
   releaseCellAtoms,
-  useReducerActions,
 } from "./cells";
 import { resolveColumns } from "./columns";
 import { consoleExecution } from "./execution-console";
@@ -646,98 +651,74 @@ export const undoDeleteCellAtom = atom(null, (get, set): void => {
   }));
 });
 
-/**
- * Every notebook operation, for components. Stable for the store's lifetime.
- *
- * The reducer's actions are included while the reducer still has cases.
- * Outside React, set the atoms on the store directly.
- */
-export function useCellActions() {
-  // The session feeds the kernel's messages and the document into the
-  // notebook through `useReducerActions`; components get the operations.
+function bindCellActions(store: JotaiStore) {
+  const bind =
+    <Value, Args extends unknown[], Result>(
+      atom: WritableAtom<Value, Args, Result>,
+    ) =>
+    (...args: Args) =>
+      store.set(atom, ...args);
+
   const {
     addLogs: _addLogs,
     reconcileDocument: _reconcileDocument,
     resetCellRuntimes: _resetCellRuntimes,
     ...operations
-  } = useReducerActions();
-  const createCell = useSetAtom(createCellAtom);
-  const moveToNextCell = useSetAtom(moveToNextCellAtom);
-  const addSetupCell = useSetAtom(addSetupCellAtom);
-  const addOrAppendSetupCell = useSetAtom(addOrAppendSetupCellAtom);
-  const deleteCells = useSetAtom(deleteCellsAtom);
-  const undoDeleteCell = useSetAtom(undoDeleteCellAtom);
-  const focusCell = useSetAtom(focusCellAtom);
-  const focusTopCell = useSetAtom(focusTopCellAtom);
-  const focusBottomCell = useSetAtom(focusBottomCellAtom);
-  const collapseCell = useSetAtom(collapseCellAtom);
-  const expandCell = useSetAtom(expandCellAtom);
-  const collapseAllCells = useSetAtom(collapseAllCellsAtom);
-  const expandAllCells = useSetAtom(expandAllCellsAtom);
-  const clearCellOutput = useSetAtom(clearCellOutputAtom);
-  const clearCellConsoleOutput = useSetAtom(clearCellConsoleOutputAtom);
-  const clearAllCellOutputs = useSetAtom(clearAllCellOutputsAtom);
-  const showCellIfHidden = useSetAtom(showCellIfHiddenAtom);
-  const moveCell = useSetAtom(moveCellAtom);
-  const moveCellToIndex = useSetAtom(moveCellToIndexAtom);
-  const moveCellsRelativeTo = useSetAtom(moveCellsRelativeToAtom);
-  const dropCellOverCell = useSetAtom(dropCellOverCellAtom);
-  const dropCellOverColumn = useSetAtom(dropCellOverColumnAtom);
-  const sendToTop = useSetAtom(sendToTopAtom);
-  const sendToBottom = useSetAtom(sendToBottomAtom);
-  const addColumn = useSetAtom(addColumnAtom);
-  const addColumnBreakpoint = useSetAtom(addColumnBreakpointAtom);
-  const deleteColumn = useSetAtom(deleteColumnAtom);
-  const mergeAllColumns = useSetAtom(mergeAllColumnsAtom);
-  const compactColumns = useSetAtom(compactColumnsAtom);
-  const moveColumn = useSetAtom(moveColumnAtom);
-  const setCellCode = useSetAtom(setCellCodeAtom);
-  const splitCell = useSetAtom(splitCellAtom);
-  const undoSplitCell = useSetAtom(undoSplitCellAtom);
-  return useMemo(
-    () => ({
-      ...operations,
-      setCellCode,
-      splitCell,
-      undoSplitCell,
-      addColumn,
-      addColumnBreakpoint,
-      deleteColumn,
-      mergeAllColumns,
-      compactColumns,
-      moveColumn,
-      moveCell,
-      moveCellToIndex,
-      moveCellsRelativeTo,
-      dropCellOverCell,
-      dropCellOverColumn,
-      sendToTop,
-      sendToBottom,
-      createCell,
-      moveToNextCell,
-      addSetupCell,
-      addOrAppendSetupCell,
-      deleteCells,
-      undoDeleteCell,
-      focusCell,
-      focusTopCell,
-      focusBottomCell,
-      collapseCell,
-      expandCell,
-      collapseAllCells,
-      expandAllCells,
-      clearCellOutput,
-      clearCellConsoleOutput,
-      clearAllCellOutputs,
-      showCellIfHidden,
-    }),
-    // The reducer's actions and the atom setters are stable for the store's lifetime.
-    // oxlint-disable-next-line react-hooks/exhaustive-deps
-    [],
-  );
+  } = createNotebookActions((action) => {
+    store.set(notebookAtom, (state) => notebookReducer(state, action));
+  });
+
+  return {
+    ...operations,
+    createCell: bind(createCellAtom),
+    moveToNextCell: bind(moveToNextCellAtom),
+    addSetupCell: bind(addSetupCellAtom),
+    addOrAppendSetupCell: bind(addOrAppendSetupCellAtom),
+    deleteCells: bind(deleteCellsAtom),
+    undoDeleteCell: bind(undoDeleteCellAtom),
+    focusCell: bind(focusCellAtom),
+    focusTopCell: bind(focusTopCellAtom),
+    focusBottomCell: bind(focusBottomCellAtom),
+    collapseCell: bind(collapseCellAtom),
+    expandCell: bind(expandCellAtom),
+    collapseAllCells: bind(collapseAllCellsAtom),
+    expandAllCells: bind(expandAllCellsAtom),
+    clearCellOutput: bind(clearCellOutputAtom),
+    clearCellConsoleOutput: bind(clearCellConsoleOutputAtom),
+    clearAllCellOutputs: bind(clearAllCellOutputsAtom),
+    showCellIfHidden: bind(showCellIfHiddenAtom),
+    moveCell: bind(moveCellAtom),
+    moveCellToIndex: bind(moveCellToIndexAtom),
+    moveCellsRelativeTo: bind(moveCellsRelativeToAtom),
+    dropCellOverCell: bind(dropCellOverCellAtom),
+    dropCellOverColumn: bind(dropCellOverColumnAtom),
+    sendToTop: bind(sendToTopAtom),
+    sendToBottom: bind(sendToBottomAtom),
+    addColumn: bind(addColumnAtom),
+    addColumnBreakpoint: bind(addColumnBreakpointAtom),
+    deleteColumn: bind(deleteColumnAtom),
+    mergeAllColumns: bind(mergeAllColumnsAtom),
+    compactColumns: bind(compactColumnsAtom),
+    moveColumn: bind(moveColumnAtom),
+    setCellCode: bind(setCellCodeAtom),
+    splitCell: bind(splitCellAtom),
+    undoSplitCell: bind(undoSplitCellAtom),
+  };
 }
 
-export type CellActions = ReturnType<typeof useCellActions>;
+export type CellActions = ReturnType<typeof bindCellActions>;
+const actionsByStore = new WeakMap<JotaiStore, CellActions>();
+
+/** Notebook operations shared by components using the same store. */
+export function useCellActions(): CellActions {
+  const store = useStore();
+  let actions = actionsByStore.get(store);
+  if (!actions) {
+    actions = bindCellActions(store);
+    actionsByStore.set(store, actions);
+  }
+  return actions;
+}
 
 /** Scroll to the first cell that is currently running. */
 export function notebookScrollToRunning() {
