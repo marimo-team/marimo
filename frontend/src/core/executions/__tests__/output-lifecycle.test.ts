@@ -53,7 +53,10 @@ async function setup() {
   const disconnect = replica.connect(backend, { onNotification: vi.fn() });
   onTestFinished(disconnect);
   let attempt = await opened.promise;
-  const message: Attempt["message"] = (frame) => attempt.message(frame);
+  const message: Attempt["message"] = (frame) => {
+    attempt.message(frame);
+    replica.flush();
+  };
   const reconnect = async () => {
     opened = new Deferred<Attempt>();
     attempt.drop();

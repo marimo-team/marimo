@@ -34,6 +34,7 @@ import {
   type CommandOutputMessage,
   updateCommandConsole,
 } from "./command-console";
+import { createKeyedAtomHook } from "@/core/state/create-keyed-atom-hook";
 import { consoleExecution, consoleView } from "./execution-console";
 import { applyDocument } from "./document";
 import { isCodeHidden, shownHiddenCodeAtom } from "./editor";
@@ -573,11 +574,15 @@ export const cellDataAtom = atomFamily((cellId: CellId) =>
 );
 const EMPTY_RUNTIME = createCellRuntimeState();
 export const cellRuntimeAtom = atomFamily((cellId: CellId) => {
+  const executionAtom = atom((get) => consoleExecution(get, cellId));
+  const localAtom = atom(
+    (get) => get(notebookAtom).cellRuntime[cellId] ?? EMPTY_RUNTIME,
+  );
   const inputs = atom((get) => {
-    const execution = consoleExecution(get, cellId);
+    const execution = get(executionAtom);
     const cells = get(confirmedDocumentAtom)?.cells;
     return {
-      local: get(notebookAtom).cellRuntime[cellId] ?? EMPTY_RUNTIME,
+      local: get(localAtom),
       execution,
       code: execution && executionSource(execution.record, cells),
     };
@@ -606,14 +611,11 @@ export function releaseCellAtoms(cellId: CellId) {
 }
 
 /** Subscribes to reactive updates of the cell's data. */
-export const useCellData = (cellId: CellId) =>
-  useAtomValue(cellDataAtom(cellId));
+export const useCellData = createKeyedAtomHook(cellDataAtom);
 /** Subscribes to reactive updates of the cell's runtime info. */
-export const useCellRuntime = (cellId: CellId) =>
-  useAtomValue(cellRuntimeAtom(cellId));
+export const useCellRuntime = createKeyedAtomHook(cellRuntimeAtom);
 /** Subscribes to reactive updates of the cell's handle (e.g. refs or UI bindings). */
-export const useCellHandle = (cellId: CellId) =>
-  useAtomValue(cellHandleAtom(cellId));
+export const useCellHandle = createKeyedAtomHook(cellHandleAtom);
 
 /**
  * Get mounted editor views only. Read cellData for cells without an editor.

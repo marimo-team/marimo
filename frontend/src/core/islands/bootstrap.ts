@@ -142,6 +142,7 @@ export async function initializeIslands(
     documentAtom: replica.documentAtom,
     shownDocumentAtom: replica.shownDocumentAtom,
     backendAtom: replica.backendAtom,
+    flushReplica: replica.flush,
   });
   const lifetime = new AbortController();
   documentModel.start({ signal: lifetime.signal });

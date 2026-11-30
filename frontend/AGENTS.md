@@ -1,73 +1,44 @@
 # Frontend Guidelines
 
-## Key Principles
+## Code
 
-- Write clear, maintainable code over clever/short syntax
-- Use TypeScript with proper typing for all code
-- Use functional programming patterns; avoid classes
-- Favor composition over inheritance
-- Reduce code duplication, if you see code that is repeated, refactor it to a function or component. This standardizes the codebase.
+- Use typed TypeScript functions. Prefer composition over classes or inheritance.
+- Extract repeated logic into shared functions, hooks, or components.
+- Use type guards and error handling instead of type assertions.
+- Use `logNever` or `assertNever` for exhaustive switch cases.
+- Keep comments short. Explain reasons that the code does not express.
+- Name directories with lowercase dashes (`components/auth-wizard/`) and components with PascalCase (`DashboardMenu.tsx`).
+- Use descriptive variables, including boolean prefixes (`isLoading`, `hasError`, `canSubmit`).
 
-## Naming Conventions
+## Tests
 
-- **Directories**: lowercase with dashes (`components/auth-wizard/`)
-- **Components**: PascalCase (`DashboardMenu.tsx`)
-- **Variables**: descriptive with auxiliary verbs (`isLoading`, `hasError`, `canSubmit`)
-
-## Testing
-
-### Unit Tests
-
-Tests live alongside source files or in `__tests__` directories.
+Place unit tests beside the source or in `__tests__`. Use descriptive names, `describe` groups, and complete assertions. Cover edge cases.
 
 ```bash
 pnpm turbo --filter @marimo-team/frontend test                            # All tests
 pnpm turbo --filter @marimo-team/frontend test src/__tests__/lru.test.ts  # Specific file
 ```
 
-Best practices:
-- test edge cases
-- use descriptive names
-- group with `describe`
-- prefer complete assertions over individual property checks (e.g., `expect(result).toEqual(expected)` rather than checking each property separately)
+For Playwright tests, see [e2e-tests/README.md](e2e-tests/README.md).
 
-### E2E Tests
+- Assert work counts rather than timing thresholds: listeners, dispatches, layout reads, derivations, notifications, and publications.
+- Cover unchanged inputs, changed inputs, repeated mounts, cleanup, and queued work after disposal.
+- Exercise small and large cell counts with individual and aggregate consumers.
+- Compare mounted views against pure selectors across stream events. Cover atom-cache release and recreation.
 
-E2E tests use Playwright. See [e2e-tests/README.md](e2e-tests/README.md) for details.
+## Shared state and lifetimes
 
-## Code Quality
+- Define keyed hooks at module scope. Use `createKeyedAtomHook` for atom families or factories, and `createKeyedSelectorHook` for cheap selections.
+- Use `atomWithSelectedInputs` (`src/core/state/atom-with-selected-inputs.ts`) before expensive derivations. Select primitives or shared immutable references. Keep selectors cheap: they run on source updates.
+- When a cell leaves, release all its atom-family entries.
+- For shared DOM subscriptions, use `createSharedSubscription` (`src/utils/shared-resource.ts`). For resources without notifications, use `createSharedResource`. Define both at module scope. Release each acquisition on unmount or plugin destruction.
+- For replica stream queues, use `createFrameBatch` with the connection's `AbortSignal`. Flush before confirmed-state reads and protocol barriers. Clear invalid work. After a flush, check the lifetime again: observers can disconnect.
+- For debounced CodeMirror analysis, use `createDebouncedEditorUpdate` (`src/core/codemirror/debounced-editor-update.ts`). Read current state in its compute callback. Compare positions and metadata, not only array lengths. For unchanged results, return `undefined`. Call `destroy()` during plugin cleanup.
 
-Avoid as much as possible using type assertions as they can cause runtime errors. Instead, use type guards, type predicates and error handling.
-```typescript
-callFunction(x as T) // Avoid this
-```
+## Repeated components and editors
 
-- Use logNever or assertNever to handle exhaustive switch cases.
-```typescript
-switch (value) {
-  case "a":
-    break;
-  default:
-    logNever(value);
-}
-```
-
-- Keep comments minimal. Comments should only explain "why", not "what".
-
-## Performance in repeated components
-
-- For shared DOM subscriptions, use `createSharedSubscription` from `src/utils/shared-resource.ts`.
-  For shared resources without notifications, use `createSharedResource` from the same module.
-  Define these subscriptions at module scope. When the consumer unmounts or the plugin is destroyed, release its subscription.
-- For debounced CodeMirror analysis, use `createDebouncedEditorUpdate` from `src/core/codemirror/debounced-editor-update.ts`.
-  Read the current state in its compute callback. When the result is unchanged, return `undefined`.
-  Call `destroy()` from the plugin's cleanup. Compare positions and metadata as well as array lengths.
-- When an optional feature is disabled, pass `null` to `useEventListener`.
-- Mount per-cell menu roots only while open, or share one root across the notebook.
-  Preserve trigger identity, keyboard focus, touch gestures, and nested menus.
-- Give layout effects explicit dependencies. When a component has no visible content, avoid layout reads.
-- Test listener, dispatch, and layout-read counts in normal unit tests. Avoid timing thresholds for these guarantees.
-  Cover repeated mounts, final cleanup, queued work after destruction, unchanged results, and changed results.
-
-- Build cell editors only through `useLazyEditorMount`. Text operations across cells read and write cell documents (`getCellDocuments`, `writeCellCode`), since `getAllEditorViews` returns only the editors that are built.
-- `getCellEditorView` returns a built editor only. Use `ensureCellEditorView` for an explicit action on one cell, and `focusCellEditor` to build and focus one.
+- When a feature is disabled, pass `null` to `useEventListener`.
+- Mount per-cell menu roots only while open, or share one root. Preserve trigger identity, keyboard focus, touch gestures, and nested menus.
+- Give layout effects explicit dependencies. For components without visible content, skip layout reads.
+- Build cell editors through `useLazyEditorMount`. For text operations across cells, use `getCellDocuments` and `writeCellCode`.
+- `getAllEditorViews` and `getCellEditorView` return only built editors. For an explicit action, use `ensureCellEditorView`. To build and focus an editor, use `focusCellEditor`.

@@ -4,9 +4,11 @@ import { act, renderHook } from "@testing-library/react";
 import { atom, createStore, Provider } from "jotai";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { atomFamily, selectAtom } from "jotai/utils";
+import { createKeyedAtomHook } from "../create-keyed-atom-hook";
 import { createKeyedSelectorHook } from "../create-keyed-selector-hook";
 
-function setup() {
+function setup(kind: "selector" | "family") {
   const source = atom(
     new Map([
       ["a", 1],
@@ -20,13 +22,20 @@ function setup() {
   const select = vi.fn((state: Map<string, number>, key: string) =>
     state.get(key),
   );
-  const useEntry = createKeyedSelectorHook(source, select);
+  const useEntry =
+    kind === "selector"
+      ? createKeyedSelectorHook(source, select)
+      : createKeyedAtomHook(
+          atomFamily((key: string) =>
+            selectAtom(source, (state) => select(state, key)),
+          ),
+        );
   return { source, store, wrapper, select, useEntry };
 }
 
-describe("createKeyedSelectorHook", () => {
+describe.each(["selector", "family"] as const)("keyed hooks (%s)", (kind) => {
   it("isolates renders while observing changes and removal of its own entry", () => {
-    const { source, store, wrapper, useEntry } = setup();
+    const { source, store, wrapper, useEntry } = setup(kind);
     const renders = vi.fn();
     const { result } = renderHook(
       () => {
@@ -67,7 +76,7 @@ describe("createKeyedSelectorHook", () => {
   });
 
   it("keeps the selector stable on rerender and switches keys without stale reads", () => {
-    const { source, store, wrapper, select, useEntry } = setup();
+    const { source, store, wrapper, select, useEntry } = setup(kind);
     const renders = vi.fn();
     const { result, rerender } = renderHook(
       ({ id }) => {
@@ -98,7 +107,7 @@ describe("createKeyedSelectorHook", () => {
   });
 
   it("releases the source subscription and stops selecting after unmount", () => {
-    const { source, store, wrapper, select, useEntry } = setup();
+    const { source, store, wrapper, select, useEntry } = setup(kind);
     const dispose = vi.fn();
     source.onMount = () => dispose;
     const { unmount } = renderHook(() => useEntry("a"), { wrapper });
@@ -110,7 +119,7 @@ describe("createKeyedSelectorHook", () => {
   });
 
   it("uses the current Provider store without sharing values between stores", () => {
-    const { source, store, wrapper, useEntry } = setup();
+    const { source, store, wrapper, useEntry } = setup(kind);
     const otherStore = createStore();
     otherStore.set(source, new Map([["a", 7]]));
     const first = renderHook(() => useEntry("a"), { wrapper });

@@ -15,20 +15,26 @@ import {
   type NotebookReplica,
   type Results,
 } from "@/core/notebook/replica";
+import { atomWithSelectedInputs } from "@/core/state/atom-with-selected-inputs";
+import { arrayShallowEquals } from "@/utils/arrays";
 import { activeNotebookReplicaAtom } from "@/core/session/active-notebook";
 import { type CellFreshnessInputs, freshnessOf } from "./freshness";
 import {
-  type CellOutput,
   type CellOutputInputs,
   type ClearedOutput,
-  cellOutputsView,
+  type CellOutput,
+  resultOutput,
+  shownCellExecution,
   shownExecution,
+  scratchOutputView,
 } from "./output";
 import {
   anyRunning,
   blockedDescendants,
   type CellExecutionInputs,
   queuedOrRunningCount,
+  executionView,
+  awaitingRun,
 } from "./select";
 import { shown } from "@/core/notebook/replica";
 
@@ -154,20 +160,51 @@ export const cellExecutionInputsAtom = atom((get): CellExecutionInputs => {
   };
 });
 
-const cellFreshnessInputsAtom = atom((get): CellFreshnessInputs => {
-  const replica = get(activeNotebookReplicaAtom);
-  const document = replica === null ? null : get(replica.shownDocumentAtom);
-  // Results can arrive before the confirmed document on a snapshot. Until
-  // the document is ready there is nothing to compare them against.
-  if (replica === null || document === null) {
-    return { cells: NO_CELLS, executions: NO_EXECUTIONS, results: NO_RESULTS };
+const cellFreshnessInputsAtom = selectAtom(
+  atom((get): CellFreshnessInputs => {
+    const replica = get(activeNotebookReplicaAtom);
+    const document = replica === null ? null : get(replica.shownDocumentAtom);
+    // Results can arrive before the confirmed document on a snapshot. Until
+    // the document is ready there is nothing to compare them against.
+    if (replica === null || document === null) {
+      return {
+        cells: NO_CELLS,
+        executions: NO_EXECUTIONS,
+        results: NO_RESULTS,
+      };
+    }
+    return {
+      cells: document.cells,
+      executions: get(replica.executionsAtom),
+      results: get(replica.resultsAtom),
+    };
+  }),
+  (inputs) => inputs,
+  (a, b) =>
+    a.cells === b.cells &&
+    a.executions.variables === b.executions.variables &&
+    a.executions.latest === b.executions.latest &&
+    sameRecords(a.executions.executions, b.executions.executions) &&
+    sameRecords(a.results, b.results),
+);
+
+function sameRecords<
+  K,
+  V extends { readonly record: Protocol.ExecutionOutput } | null,
+>(a: ReadonlyMap<K, V>, b: ReadonlyMap<K, V>): boolean {
+  if (a === b) {
+    return true;
   }
-  return {
-    cells: document.cells,
-    executions: get(replica.executionsAtom),
-    results: get(replica.resultsAtom),
-  };
-});
+  if (a.size !== b.size) {
+    return false;
+  }
+  for (const [id, value] of a) {
+    if (!b.has(id) || value?.record !== b.get(id)?.record) {
+      return false;
+    }
+  }
+  return true;
+}
 
 /** Freshness by cell id, indexed once per change to its inputs. */
 export const cellFreshnessAtom = atom((get) =>
@@ -209,19 +246,123 @@ export const cellOutputInputsAtom = atom((get): CellOutputInputs => {
 });
 
 /** What every cell shows, by cell id. Pair with `cellOutputAtom` for one cell. */
-export const cellOutputsAtom = atom((get) =>
-  cellOutputsView(get(cellOutputInputsAtom)),
+const outputCellIdsAtom = selectAtom(
+  cellOutputInputsAtom,
+  (inputs) => [
+    ...new Set([...inputs.results.keys(), ...inputs.executions.latest.keys()]),
+  ],
+  arrayShallowEquals,
 );
 
-/**
- * One cell's output, compared by value so its readers are left alone by
- * other cells' runs. Released with the cell by `releaseCellOutputAtoms`.
- */
-export const cellOutputAtom = atomFamily((cellId: CellId) =>
+export const cellOutputsAtom = atom((get) => {
+  const outputs = new Map<CellId, CellOutput>();
+  for (const id of get(outputCellIdsAtom)) {
+    const output = get(cellOutputAtom(id));
+    if (output !== null) {
+      outputs.set(id, output);
+    }
+  }
+  return outputs;
+});
+
+function latestFor(executions: Executions, id: Protocol.CellId) {
+  const latest = executions.latest.get(id);
+  return latest === undefined ? undefined : executions.executions.get(latest);
+}
+
+export const cellExecutionAtom = atomFamily((id: Protocol.CellId) => {
+  const view = atomWithSelectedInputs(
+    cellExecutionInputsAtom,
+    (inputs) =>
+      [
+        latestFor(inputs.executions, id)?.record,
+        inputs.results.get(id)?.record,
+        inputs.cells.get(id),
+        inputs.requested.has(id),
+        inputs.blocked.has(id),
+        inputs.shownBlocked.has(id),
+        inputs.runtimeId,
+        inputs.executions.runs,
+      ] as const,
+    ([
+      record,
+      result,
+      cell,
+      requested,
+      blocked,
+      shownBlocked,
+      runtimeId,
+      runs,
+    ]) => {
+      return executionView({
+        latest: record ?? null,
+        result: result ?? null,
+        blocked,
+        shownBlocked,
+        runtimeId,
+        queued:
+          cell !== undefined &&
+          !cell.config.disabled &&
+          !blocked &&
+          (requested ||
+            awaitingRun(runs, id, record?.run_id ?? result?.run_id)),
+      });
+    },
+  );
+  return selectAtom(view, (execution) => execution, dequal);
+});
+
+/** One cell's output, derived only when its display inputs change. */
+export const cellOutputAtom = atomFamily((id: CellId) => {
+  const view = atomWithSelectedInputs(
+    cellOutputInputsAtom,
+    (inputs) => {
+      const latest = latestFor(inputs.executions, id);
+      return [
+        latest?.record,
+        latest?.output,
+        latest?.outputVersion,
+        inputs.results.get(id),
+        inputs.cleared.get(id),
+        inputs.cells.get(id),
+      ] as const;
+    },
+    ([record, output, outputVersion, result, cleared, cell]) => {
+      const showing = shownCellExecution(
+        record
+          ? {
+              record,
+              output: output ?? null,
+              outputVersion: outputVersion ?? 0,
+            }
+          : undefined,
+        result ?? null,
+      );
+      return resultOutput(showing, cell, cleared);
+    },
+  );
+  return selectAtom(view, (output) => output, dequal);
+});
+
+/** Shared by scratchpad consumers; cell output and console updates leave it alone. */
+export const scratchOutputAtom = selectAtom(
+  atomWithSelectedInputs(
+    cellOutputInputsAtom,
+    ({ executions }) => [executions.scratch, executions.scratchFailure],
+    ([scratch, scratchFailure]) =>
+      scratchOutputView({ scratch, scratchFailure }),
+  ),
+  (output) => output,
+  dequal,
+);
+
+export const cellFreshnessForAtom = atomFamily((id: Protocol.CellId) =>
   selectAtom(
-    cellOutputsAtom,
-    (outputs): CellOutput | null => outputs.get(cellId) ?? null,
-    dequal,
+    cellFreshnessAtom,
+    (freshness) => freshness(id),
+    (a, b) =>
+      a.sourceChanged === b.sourceChanged &&
+      a.inputsChanged === b.inputsChanged,
   ),
 );
 
@@ -233,6 +374,8 @@ export const cellOutlineAtom = atomFamily((cellId: CellId) =>
 /** Drop the cached atoms of a cell that left the document. */
 export function releaseCellOutputAtoms(cellId: CellId): void {
   cellOutputAtom.remove(cellId);
+  cellExecutionAtom.remove(cellId);
+  cellFreshnessForAtom.remove(cellId);
   cellOutlineAtom.remove(cellId);
 }
 

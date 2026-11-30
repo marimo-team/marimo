@@ -183,7 +183,16 @@ export function executionSource(
   record: Protocol.ExecutionOutput,
   cells: ReadonlyMap<Protocol.CellId, Protocol.Cell> = NO_CELLS,
 ): string | undefined {
-  const cell = record.cell_id === null ? undefined : cells.get(record.cell_id);
+  return sourceForCell(
+    record,
+    record.cell_id === null ? undefined : cells.get(record.cell_id),
+  );
+}
+
+function sourceForCell(
+  record: Protocol.ExecutionOutput,
+  cell: Protocol.Cell | undefined,
+): string | undefined {
   return cell !== undefined &&
     cell.code !== null &&
     cell.code_fingerprint === record.code_fingerprint
@@ -192,15 +201,18 @@ export function executionSource(
 }
 
 /**
- * What a result shows, or null for an empty output, with the source it ran
- * when `cells` still holds it.
+ * What a result shows, with its matching source, unless it is empty or cleared.
  */
 export function resultOutput(
-  result: Result,
-  cells: ReadonlyMap<Protocol.CellId, Protocol.Cell> = NO_CELLS,
+  result: Result | null,
+  cell?: Protocol.Cell,
+  cleared?: ClearedOutput,
 ): CellOutput | null {
+  if (result === null || stillCleared(cleared, result)) {
+    return null;
+  }
   const output = resultDisplay(result);
-  const code = executionSource(result.record, cells);
+  const code = sourceForCell(result.record, cell);
   return output === null || code === undefined ? output : { ...output, code };
 }
 
@@ -240,6 +252,13 @@ export function shownExecution(
     latestId === undefined
       ? undefined
       : inputs.executions.executions.get(latestId);
+  return shownCellExecution(latest, inputs.results.get(id) ?? null);
+}
+
+export function shownCellExecution(
+  latest: Result | undefined,
+  result: Result | null,
+): Result | null {
   if (
     latest !== undefined &&
     shown(latest) !== null &&
@@ -247,7 +266,6 @@ export function shownExecution(
   ) {
     return latest;
   }
-  const result = inputs.results.get(id) ?? null;
   if (
     latest?.record.state.status === "running" &&
     result !== null &&
@@ -279,11 +297,11 @@ export function cellOutputView(
   inputs: CellOutputInputs,
   id: Protocol.CellId,
 ): CellOutput | null {
-  const showing = shownExecution(inputs, id);
-  if (showing === null || stillCleared(inputs.cleared.get(id), showing)) {
-    return null;
-  }
-  return resultOutput(showing, inputs.cells);
+  return resultOutput(
+    shownExecution(inputs, id),
+    inputs.cells.get(id),
+    inputs.cleared.get(id),
+  );
 }
 
 /**
@@ -312,7 +330,9 @@ export function cellOutputsView(
 /**
  * The latest scratch display, retained until a newer execution shows one.
  */
-export function scratchOutputView(executions: Executions): CellOutput | null {
+export function scratchOutputView(
+  executions: Pick<Executions, "scratch" | "scratchFailure">,
+): CellOutput | null {
   const failure = executions.scratchFailure;
   // A run that failed before the kernel saw its code has no execution to
   // show, so its own reason stands in for the result.
@@ -327,5 +347,5 @@ export function scratchOutputView(executions: Executions): CellOutput | null {
       timestamp: seconds(failure.completedAt),
     };
   }
-  return executions.scratch === null ? null : resultOutput(executions.scratch);
+  return resultOutput(executions.scratch);
 }

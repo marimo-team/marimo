@@ -1,7 +1,9 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import { MockExecutions } from "@/__mocks__/executions";
+import { Time } from "@/utils/time";
 import type * as Protocol from "@marimo-team/client/protocol";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi, onTestFinished } from "vitest";
 import { cell, CONFIG } from "@/core/notebook/document/__tests__/fixtures";
 import type { Execution, Executions, Results } from "@/core/notebook/replica";
 import {
@@ -414,4 +416,33 @@ describe("notebook-level views", () => {
     expect(onlyScratchRunning(scratch.executions)).toBe(true);
     expect(queuedOrRunningCount(scratch)).toBe(1);
   });
+});
+
+it("parses timestamps once per immutable execution record", () => {
+  const record = MockExecutions.completed(C1);
+  const inputs = MockExecutions.inputs([record]);
+  const parse = vi.spyOn(Time, "parse");
+  onTestFinished(() => {
+    parse.mockRestore();
+  });
+  expect(cellExecutionView(inputs, C1).duration).toBe(1500);
+  expect(parse).toHaveBeenCalledTimes(2);
+  for (let i = 0; i < 100; i++) {
+    cellExecutionView(inputs, C1);
+  }
+  expect(parse).toHaveBeenCalledTimes(2);
+  const updated = {
+    ...record,
+    state: {
+      status: "completed" as const,
+      started_at: "2026-10-01T09:20:11Z",
+      completed_at: "2026-10-01T09:20:14Z",
+      depends_on: {},
+      outcome: { kind: "succeeded" as const },
+    },
+  };
+  expect(cellExecutionView(MockExecutions.inputs([updated]), C1).duration).toBe(
+    3000,
+  );
+  expect(parse).toHaveBeenCalledTimes(4);
 });

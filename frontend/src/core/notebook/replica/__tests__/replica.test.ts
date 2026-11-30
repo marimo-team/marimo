@@ -23,7 +23,7 @@ interface Attempt {
   stop(status?: ConnectionStatus): void;
 }
 
-function setup() {
+function setup({ batched = false } = {}) {
   const attempts: Attempt[] = [];
   const transport: NotebookTransport = ({ cursor, signal }, handlers) =>
     new Promise((resolve, reject) => {
@@ -31,7 +31,12 @@ function setup() {
         cursor,
         signal,
         open: handlers.open,
-        receive: handlers.message,
+        receive: (message) => {
+          handlers.message(message);
+          if (!batched) {
+            client.flush();
+          }
+        },
         drop: resolve,
         stop: (status) =>
           reject(new StreamStopped("stopped", { cause: status })),
@@ -760,3 +765,163 @@ describe("NotebookReplica attachments", () => {
     },
   );
 });
+
+describe("stream batching", () => {
+  it.each([false, true])(
+    "publishes once per frame (hidden: %s)",
+    async (hidden) => {
+      const { client, connect, opened, store } = setup({ batched: true });
+      connect(lifetime().signal);
+      const { receive } = await opened();
+      fixtureMessages("notebook-events.sse").forEach(receive);
+      client.flush();
+      vi.useFakeTimers();
+      const visibility = vi
+        .spyOn(document, "hidden", "get")
+        .mockReturnValue(hidden);
+      onTestFinished(() => visibility.mockRestore());
+      const changed = vi.fn();
+      const unsubscribe = store.sub(client.executionsAtom, changed);
+      onTestFinished(unsubscribe);
+      const before = store.get(client.executionsAtom);
+      fixtureMessages("run-cells.sse").forEach(receive);
+      expect(store.get(client.executionsAtom)).toBe(before);
+      expect(changed).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(32);
+      expect(changed).toHaveBeenCalledTimes(1);
+      expect(store.get(client.executionsAtom)).not.toBe(before);
+      await vi.advanceTimersByTimeAsync(32);
+      expect(changed).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("matches per-event reduction and preserves observer order and live flags", async () => {
+    const batched = setup({ batched: true });
+    const immediate = setup();
+    const batchedCalls: unknown[] = [];
+    const immediateCalls: unknown[] = [];
+    for (const [test, calls] of [
+      [batched, batchedCalls],
+      [immediate, immediateCalls],
+    ] as const) {
+      const disconnect = test.client.connect(test.backend, {
+        onNotification: (value) => calls.push(value),
+        onExecution: (record, changed) => calls.push([record, changed]),
+        onOutput: (output, record) => calls.push([output, record]),
+        onItem: (record, item, live) => calls.push([record, item, live]),
+      });
+      onTestFinished(disconnect);
+      const { receive } = await test.opened();
+      fixtureMessages("notebook-events.sse").forEach(receive);
+      test.client.flush();
+      calls.length = 0;
+      for (const event of fixtureMessages("run-cells.sse")) {
+        receive(event);
+        receive({ event: "marimo", data: { marimo: { op: "marker" } } });
+      }
+      test.client.flush();
+    }
+    expect(batched.store.get(batched.client.executionsAtom)).toEqual(
+      immediate.store.get(immediate.client.executionsAtom),
+    );
+    expect(batchedCalls).toEqual(immediateCalls);
+  });
+
+  it("discards scheduled work when disconnected", async () => {
+    const { client, connect, opened, store, onNotification } = setup({
+      batched: true,
+    });
+    const controller = lifetime();
+    connect(controller.signal);
+    const { receive } = await opened();
+    vi.useFakeTimers();
+    receive({ event: "notebook", data: { notebook } });
+    receive(kernelReady);
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(32);
+    expect(store.get(client.notebookAtom)).toBeNull();
+    expect(onNotification).not.toHaveBeenCalled();
+  });
+
+  it("stops a batch at a malformed event", async () => {
+    const { client, connect, opened, store, onNotification } = setup({
+      batched: true,
+    });
+    connect(lifetime().signal);
+    const { receive } = await opened();
+    receive({ event: "notebook", data: { notebook } });
+    receive({ event: "ready", id: "1", data: {} });
+    receive({ event: "marimo", data: null });
+    receive(kernelReady);
+    client.flush();
+    expect(store.get(client.connectionAtom).state).toBe(ConnectionState.CLOSED);
+    expect(store.get(client.notebookAtom)).toBeNull();
+    expect(onNotification).not.toHaveBeenCalled();
+  });
+});
+
+it("does not revive connection status when a queued observer disconnects during stream failure", async () => {
+  const { client, connect, opened, store, onNotification } = setup({
+    batched: true,
+  });
+  const controller = lifetime();
+  connect(controller.signal);
+  onNotification.mockImplementation(() => controller.abort());
+  const { receive, stop } = await opened();
+  receive(kernelReady);
+  stop();
+  await vi.waitFor(() => expect(onNotification).toHaveBeenCalledTimes(1));
+  expect(store.get(client.connectionAtom)).toEqual({
+    state: ConnectionState.NOT_STARTED,
+  });
+});
+
+it.each([false, true])(
+  "retains an intermediate matching analysis as stale (previous analysis: %s)",
+  async (hasPrevious) => {
+    const results = [];
+    for (const batched of [false, true]) {
+      const { client, connect, opened, store } = setup({ batched });
+      connect(lifetime().signal);
+      const { receive } = await opened();
+      fixtureMessages("notebook-events.sse").forEach(receive);
+      client.flush();
+      const document = store.get(client.documentAtom)!;
+      const base = {
+        notebook_id: document.revision.notebook_id,
+        document_etag: document.revision.etag,
+        cells: {},
+      };
+      if (hasPrevious) {
+        receive({ event: "analysis", data: { analysis: base } });
+        client.flush();
+      }
+      const changed = vi.fn();
+      onTestFinished(store.sub(client.analysisAtom, changed));
+      const analysis = {
+        ...base,
+        cells: { c1: { defs: ["x"], refs: [], parents: [], diagnostics: [] } },
+      };
+      receive({ event: "analysis", data: { analysis } });
+      receive({
+        event: "document",
+        data: {
+          document: {
+            ...document.revision,
+            etag: "next-revision",
+            version: document.revision.version + 1,
+          },
+        },
+      });
+      client.flush();
+      results.push(store.get(client.analysisAtom));
+      expect(store.get(client.analysisAtom)).toEqual({
+        freshness: "stale",
+        analysis,
+        document,
+      });
+      expect(changed).toHaveBeenCalledTimes(batched ? 1 : 2);
+    }
+    expect(results[1]).toEqual(results[0]);
+  },
+);

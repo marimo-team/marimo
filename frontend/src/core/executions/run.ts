@@ -6,7 +6,10 @@ import type * as Protocol from "@marimo-team/client/protocol";
 import type { createStore } from "jotai";
 import type { DocumentModel } from "@/core/notebook/document";
 import { toast } from "@/components/ui/use-toast";
-import { activeDocumentModelAtom } from "@/core/session/active-notebook";
+import {
+  activeNotebookReplicaAtom,
+  activeDocumentModelAtom,
+} from "@/core/session/active-notebook";
 import { prettyError } from "@/utils/errors";
 import { Logger } from "@/utils/Logger";
 import {
@@ -46,6 +49,7 @@ export async function runCells(
   if (cellIds.length === 0) {
     return;
   }
+  store.get(activeNotebookReplicaAtom)?.flush();
   const model = store.get(activeDocumentModelAtom);
   if (model === null) {
     Logger.warn("No notebook is open to run cells in");
@@ -62,6 +66,7 @@ export async function runCells(
       throw new Error("No notebook is shown");
     }
     const { notebook_id } = await syncEdits(model);
+    store.get(activeNotebookReplicaAtom)?.flush();
     if (
       store.get(activeDocumentModelAtom) !== model ||
       !isCurrent(store, request) ||

@@ -49,7 +49,9 @@ export function createDocumentModel({
   documentAtom: source,
   shownDocumentAtom: shown,
   backendAtom,
+  flushReplica,
 }: {
+  flushReplica?: () => void;
   store: ReturnType<typeof createStore>;
   /** The document the host last confirmed, which edits submit against. */
   documentAtom: Atom<Document | null>;
@@ -79,8 +81,14 @@ export function createDocumentModel({
       const running = get(runningAtom);
       return running ? get(running.sync.statusAtom) : { status: "unavailable" };
     }),
-    flush: () => store.get(runningAtom)?.sync.flush() ?? stopped(),
-    retry: () => store.get(runningAtom)?.sync.retry() ?? stopped(),
+    flush: () => {
+      flushReplica?.();
+      return store.get(runningAtom)?.sync.flush() ?? stopped();
+    },
+    retry: () => {
+      flushReplica?.();
+      return store.get(runningAtom)?.sync.retry() ?? stopped();
+    },
     start({ signal }) {
       signal.throwIfAborted();
       if (store.get(runningAtom)) {

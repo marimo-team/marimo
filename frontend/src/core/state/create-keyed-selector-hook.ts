@@ -1,8 +1,8 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { type Atom, useAtomValue } from "jotai";
+import type { Atom } from "jotai";
 import { selectAtom } from "jotai/utils";
-import { useMemo } from "react";
+import { createKeyedAtomHook } from "./create-keyed-atom-hook";
 
 /**
  * Define at module scope to subscribe to one keyed slice of immutable state.
@@ -16,11 +16,7 @@ export function createKeyedSelectorHook<State, Key, Slice>(
   source: Atom<State>,
   select: (state: State, key: Key) => Slice,
 ) {
-  return function useKeyedSelector(key: Key): Slice {
-    const selected = useMemo(
-      () => selectAtom(source, (state) => select(state, key)),
-      [key],
-    );
-    return useAtomValue(selected);
-  };
+  return createKeyedAtomHook((key: Key) =>
+    selectAtom(source, (state) => select(state, key)),
+  );
 }

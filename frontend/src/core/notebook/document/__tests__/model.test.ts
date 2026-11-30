@@ -253,3 +253,27 @@ describe("document synchronization", () => {
     expect(sent).toHaveBeenCalledOnce();
   });
 });
+
+it.each(["flush", "retry"] as const)(
+  "%s reads the revision published by the replica flush",
+  async (command) => {
+    const store = createStore();
+    const before = document();
+    const confirmed = withCells(before, { c1: cell("c1", "x = 2") });
+    const source = atom(before);
+    const model = createDocumentModel({
+      store,
+      documentAtom: source,
+      shownDocumentAtom: source,
+      backendAtom: atom(fakeBackend()),
+      flushReplica: () => {
+        store.set(source, confirmed);
+      },
+    });
+    const controller = new AbortController();
+    lifetimes.push(controller);
+    model.start({ signal: controller.signal });
+    await expect(model[command]()).resolves.toEqual(confirmed.revision);
+    expect(store.get(model.documentAtom)?.cells.get(C1)?.code).toBe("x = 2");
+  },
+);

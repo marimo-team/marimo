@@ -304,6 +304,7 @@ export const MockExecutions = {
       attachmentsAtom: atom([]),
       connect: () => () => undefined,
       reconnect: () => Promise.resolve(),
+      flush: () => undefined,
       ...current,
       // Settable, so a test can close the connection or give the replica a
       // backend to command.

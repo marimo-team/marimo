@@ -37,7 +37,10 @@ export function arrayInsertMany<T>(
   return result;
 }
 
-export function arrayShallowEquals<T>(a: T[], b: T[]): boolean {
+export function arrayShallowEquals<T>(
+  a: readonly T[],
+  b: readonly T[],
+): boolean {
   if (a === b) {
     return true;
   }
