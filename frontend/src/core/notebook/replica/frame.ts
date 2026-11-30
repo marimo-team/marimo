@@ -1,10 +1,12 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { atom, type createStore } from "jotai/vanilla";
+import { type Atom, atom, type createStore } from "jotai/vanilla";
 import type { NotebookReplica } from "./replica";
 import { oncePerFrame } from "./once-per-frame";
+import { createRunHistory, type RunHistory } from "./run-history";
 
-export type ReplicaFrame = Pick<
+/** The replica atoms a frame republishes, which a replica and a frame both have. */
+export type FrameSource = Pick<
   NotebookReplica,
   | "notebookAtom"
   | "generationAtom"
@@ -16,12 +18,18 @@ export type ReplicaFrame = Pick<
   | "runtimeAtom"
 >;
 
-/** The replica's display atoms, republished together once per frame. */
+export type ReplicaFrame = FrameSource & {
+  /** Runs reported while the frame followed its replica, kept after the host removes them. */
+  readonly runHistoryAtom: Atom<RunHistory>;
+};
+
+/** The replica's display atoms and its run history, republished together once per frame. */
 export function createReplicaFrame(
   store: ReturnType<typeof createStore>,
-  replica: ReplicaFrame,
+  replica: FrameSource,
   { signal }: { signal: AbortSignal },
 ): ReplicaFrame {
+  const runHistoryAtom = createRunHistory(store, replica, { signal });
   const currentAtom = atom((get) => ({
     notebook: get(replica.notebookAtom),
     generation: get(replica.generationAtom),
@@ -31,6 +39,7 @@ export function createReplicaFrame(
     executions: get(replica.executionsAtom),
     results: get(replica.resultsAtom),
     runtime: get(replica.runtimeAtom),
+    runHistory: get(runHistoryAtom),
   }));
   const frameAtom = atom(store.get(currentAtom));
   const publish = oncePerFrame(
@@ -50,5 +59,6 @@ export function createReplicaFrame(
     executionsAtom: atom((get) => get(frameAtom).executions),
     resultsAtom: atom((get) => get(frameAtom).results),
     runtimeAtom: atom((get) => get(frameAtom).runtime),
+    runHistoryAtom: atom((get) => get(frameAtom).runHistory),
   };
 }
