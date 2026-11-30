@@ -1,7 +1,16 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 import { act, render } from "@testing-library/react";
 import { Profiler } from "react";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { DocumentWrapper } from "@/__mocks__/document";
 import { MockExecutions } from "@/__mocks__/executions";
 import { MockRequestClient } from "@/__mocks__/requests";
@@ -36,8 +45,10 @@ afterAll(() => {
 });
 
 const stops: Array<() => void> = [];
+beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
   act(() => stops.splice(0).forEach((stop) => stop()));
+  vi.useRealTimers();
 });
 
 async function setup(count: number) {
@@ -74,7 +85,8 @@ async function setup(count: number) {
   );
   stops.unshift(mounted.unmount);
   await act(async () => {
-    // Settle mount effects before measuring update commits.
+    // Settle delayed console clears before measuring update commits.
+    await vi.runOnlyPendingTimersAsync();
   });
   expect(Object.keys(renders.counts())).toEqual(ids);
   renders.reset();
@@ -84,7 +96,10 @@ async function setup(count: number) {
 describe.each([2, 25])("cell render isolation with %i cells", (count) => {
   it("does not re-render other cells on a keystroke", async () => {
     const { store, model, renders } = await setup(count);
-    await act(async () => editorMountScheduler.promote("c1"));
+    await act(async () => {
+      editorMountScheduler.promote("c1");
+      await vi.runOnlyPendingTimersAsync();
+    });
     const view =
       store.get(notebookAtom).cellHandles[cellId("c1")].current?.editorView;
     invariant(view, "The cell editor must be mounted");
@@ -101,8 +116,8 @@ describe.each([2, 25])("cell render isolation with %i cells", (count) => {
     expect(store.get(model.syncStatusAtom).status).toBe("pending");
     renders.reset();
     await act(async () => {
-      // Sending the edit must not invalidate every cell's save callback.
-      void model.flush().catch(() => undefined);
+      // Include the debounce window and delayed console work in the measurement.
+      await vi.advanceTimersByTimeAsync(200);
     });
     expect(store.get(model.syncStatusAtom).status).toBe("sending");
     expect(Object.keys(renders.counts())).toEqual([]);
