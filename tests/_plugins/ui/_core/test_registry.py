@@ -308,21 +308,3 @@ def test_reregister_removes_old_functions(executing_kernel: Kernel) -> None:
         ctx.function_registry.get_function(object_id, "new_function")
         is new_function
     )
-
-
-def test_invalidation_tracks_even_collected_elements(
-    executing_kernel: Kernel,
-) -> None:
-    del executing_kernel
-    ctx = get_context()
-    assert ctx.execution_context is not None
-    cell_id = ctx.execution_context.cell_id
-    registry = ctx.ui_element_registry
-    assert not registry.invalidate_cell(cell_id)
-    element = ui.text()
-    del element
-    gc.collect()
-    assert registry.invalidate_cell(cell_id)
-    assert not registry.invalidate_cell(cell_id)
-    element = ui.text()
-    assert registry.invalidate_cell(cell_id)

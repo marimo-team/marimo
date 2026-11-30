@@ -1306,10 +1306,8 @@ class Kernel:
         ctx.cell_lifecycle_registry.dispose(cell_id, deletion=deletion)
         for descendent in self.graph.descendants(cell_id):
             ctx.cell_lifecycle_registry.dispose(descendent, deletion=deletion)
-        if ctx.ui_element_registry.invalidate_cell(cell_id):
-            broadcast_notification(
-                RemoveUIElementsNotification(cell_id=cell_id)
-            )
+        # Also clears frontend virtual files and cached widget values.
+        broadcast_notification(RemoveUIElementsNotification(cell_id=cell_id))
 
     def _deactivate_cell(self, cell_id: CellId_t) -> set[CellId_t]:
         """Deactivate: remove from graph, invalidate state, but keep metadata

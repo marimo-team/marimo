@@ -26,7 +26,6 @@ class UIElementRegistry:
         self._bindings: dict[UIElementId, set[str]] = {}
         # mapping from object id to cell that created it
         self._constructing_cells: dict[UIElementId, CellId_t] = {}
-        self._registered_cells: set[CellId_t] = set()
 
     def register(
         self,
@@ -42,7 +41,6 @@ class UIElementRegistry:
         self._objects[object_id] = weakref.ref(ui_element)
         assert execution_context is not None
         self._constructing_cells[object_id] = execution_context.cell_id
-        self._registered_cells.add(execution_context.cell_id)
         # bindings must be lazily registered, since there aren't any
         # bindings at UIElement object creation time
         if object_id in self._bindings:
@@ -50,16 +48,6 @@ class UIElementRegistry:
             # reused before `delete` is called, bindings won't have been
             # cleaned up
             del self._bindings[object_id]
-
-    def invalidate_cell(self, cell_id: CellId_t) -> bool:
-        """Return whether frontend cleanup is needed, then clear that flag.
-
-        Collected Python elements can still exist in the frontend.
-        """
-        if cell_id not in self._registered_cells:
-            return False
-        self._registered_cells.remove(cell_id)
-        return True
 
     def bound_names(self, object_id: UIElementId) -> Iterable[str]:
         if object_id not in self._bindings:
