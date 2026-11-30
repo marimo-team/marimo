@@ -188,6 +188,9 @@ def test_fixed_dedent_reuses_tokenization():
 
 
 def test_fixed_dedent_invalid_source_whitespace():
-    assert fixed_dedent('x = "unterminated\n  \n') == 'x = "unterminated\n'
+    # Tokenization of invalid strings differs across Python versions.
+    assert fixed_dedent('x = "unterminated\n  \n') == smart_dedent(
+        'x = "unterminated\n  '
+    )
     assert fixed_dedent("x = (\n  \n") == "x = (\n"
     assert fixed_dedent("    x = 1\r    y = 2\r") == "x = 1\ny = 2"

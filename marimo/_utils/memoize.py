@@ -59,13 +59,14 @@ class CopyingCache(Protocol[P, T_co]):
 
 
 def lru_cache_with_copy(
-    *, maxsize: int
+    *, maxsize: int, copy_result: Callable[[T], T] = deepcopy
 ) -> Callable[[Callable[P, T]], CopyingCache[P, T]]:
     """Cache owned results and return an isolated result on every call.
 
     Arguments must be hashable and include all inputs that affect the result.
     Results must have no external mutable aliases. `maxsize` must be positive.
-    If deep-copying exceeds the recursion limit, recompute a fresh result.
+    `copy_result` must isolate mutable state. It defaults to `deepcopy`.
+    If copying exceeds the recursion limit, recompute a fresh result.
     Function exceptions are not cached. `cache_clear()` releases cached results.
     """
     if maxsize <= 0:
@@ -79,7 +80,7 @@ def lru_cache_with_copy(
         def wrapper(*args: P.args, **kwargs: P.kwargs) -> T:
             value = call(*args, **kwargs)
             try:
-                return deepcopy(value)
+                return copy_result(value)
             except RecursionError:
                 return func(*args, **kwargs)
 

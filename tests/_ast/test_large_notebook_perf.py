@@ -173,3 +173,33 @@ def test_save_deep_expression_matches_uncached_compilation() -> None:
     codegen._validate_serialized_cell.cache_clear()
     for _ in range(2):
         assert codegen.generate_filecontents(codes, names, configs) == expected
+
+
+def test_save_ignores_metadata_on_shared_ast_nodes(monkeypatch) -> None:
+    class ForeignTree:
+        def __deepcopy__(self, memo):
+            del memo
+            pytest.fail("Copied an unrelated tree through AST metadata")
+
+    codes = ["x = -a + b and c < d"]
+    names = ["_"]
+    configs = [CellConfig()]
+    expected = codegen.generate_filecontents(codes, names, configs)
+    # Traceback tools attach parent links even to process-wide AST singletons.
+    for node in ast.walk(ast.parse(codes[0])):
+        if isinstance(
+            node,
+            (
+                ast.expr_context,
+                ast.operator,
+                ast.unaryop,
+                ast.boolop,
+                ast.cmpop,
+            ),
+        ):
+            monkeypatch.setattr(node, "parent", ForeignTree(), raising=False)
+    with save_budget(0):
+        assert codegen.generate_filecontents(codes, names, configs) == expected
+    toplevel._compile_for_serialization.cache_clear()
+    with assert_call_counts({"marimo._ast.toplevel.compile_cell": 1}):
+        assert codegen.generate_filecontents(codes, names, configs) == expected

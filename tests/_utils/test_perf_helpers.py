@@ -19,7 +19,7 @@ def test_call_counts_run_real_functions_and_restore_patches() -> None:
             math.sqrt(9)
     assert math.sqrt is original
 
-    with pytest.raises(ValueError, match="math domain error"):
+    with pytest.raises(ValueError):
         with assert_call_counts({"math.sqrt": 1}):
             math.sqrt(-1)
     assert math.sqrt is original

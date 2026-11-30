@@ -1,6 +1,8 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import ast
+from copy import deepcopy
 from dataclasses import replace
 from enum import Enum
 from typing import TYPE_CHECKING, Literal, get_args
@@ -74,7 +76,27 @@ class TopLevelType(Enum):
     UNRESOLVED = "unresolved"
 
 
-@lru_cache_with_copy(maxsize=4096)
+def _copy_cell_for_serialization(cell: CellImpl) -> CellImpl:
+    # Traceback tools attach parent links to shared AST operator/context nodes.
+    # Copy their syntax only, without following links into unrelated trees.
+    memo = {
+        id(node): type(node)()
+        for node in ast.walk(cell.mod)
+        if isinstance(
+            node,
+            (
+                ast.expr_context,
+                ast.operator,
+                ast.unaryop,
+                ast.boolop,
+                ast.cmpop,
+            ),
+        )
+    }
+    return deepcopy(cell, memo)
+
+
+@lru_cache_with_copy(maxsize=4096, copy_result=_copy_cell_for_serialization)
 def _compile_for_serialization(code: str, cell_id: CellId_t) -> CellImpl:
     # Local names are mangled with the cell ID, so it belongs in the key.
     return compile_cell(code, cell_id=cell_id)
