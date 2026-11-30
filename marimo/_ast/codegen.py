@@ -607,7 +607,13 @@ def _extract_header_comments(ir: NotebookSerializationV1) -> str | None:
                 from marimo._environments.script_metadata import wrap_block
 
                 block = wrap_block(pyproject)
-                return f"{block}\n\n{header}" if header else block
+                rest = str(header or "")
+                # A shebang only takes effect on the first line.
+                if rest.startswith("#!"):
+                    shebang, _, rest = rest.partition("\n")
+                    block = f"{shebang}\n{block}"
+                rest = rest.strip()
+                return f"{block}\n\n{rest}" if rest else block
             if header:
                 return str(header)
             return None
