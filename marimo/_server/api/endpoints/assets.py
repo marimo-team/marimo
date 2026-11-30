@@ -703,7 +703,9 @@ async def public_files_service_worker(request: Request) -> Response:
         });
 
         self.addEventListener('fetch', function(event) {
-            if (event.request.url.includes('/public/')) {
+            const url = new URL(event.request.url);
+            const publicPath = new URL('public/', self.registration.scope).pathname;
+            if (url.origin === self.location.origin && url.pathname.startsWith(publicPath)) {
                 event.respondWith(
                     notebookIdPromise.then(notebookId => {
                         return fetch(event.request.url, {
