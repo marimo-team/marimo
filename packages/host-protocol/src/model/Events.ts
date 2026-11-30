@@ -46,10 +46,16 @@ function removed<
   readonly streams: ReadonlyArray<StreamName>;
 }) {
   const name = `${object.kind}.removed` as const;
+  let description = `The data of the \`${name}\` event. The id of the ${object.kind} to delete from the client's view.`;
+  if (object.kind === "notebook") {
+    description += " Clients also discard the notebook's document and cells.";
+  } else if (object.kind === "execution") {
+    description += " Clients also discard the execution's inputs.";
+  }
   const data = message({
     id: object.schema.fields.id,
   }).annotate({
-    description: `The data of the \`${name}\` event. The id of the ${object.kind} to delete from the client's view.`,
+    description,
     identifier: `${title(object.kind)}RemovedMessage`,
   });
   return event(name, data, {

@@ -1587,7 +1587,7 @@ export const NotebookRemovedMessage = zod
     id: NotebookId,
   })
   .describe(
-    "The data of the `notebook.removed` event. The id of the notebook to delete from the client's view.",
+    "The data of the `notebook.removed` event. The id of the notebook to delete from the client's view. Clients also discard the notebook's document and cells.",
   );
 
 export type NotebookRemovedMessage = zod.input<typeof NotebookRemovedMessage>;
@@ -1780,7 +1780,7 @@ export const ExecutionRemovedMessage = zod
     id: ExecutionId,
   })
   .describe(
-    "The data of the `execution.removed` event. The id of the execution to delete from the client's view.",
+    "The data of the `execution.removed` event. The id of the execution to delete from the client's view. Clients also discard the execution's inputs.",
   );
 
 export type ExecutionRemovedMessage = zod.input<typeof ExecutionRemovedMessage>;
