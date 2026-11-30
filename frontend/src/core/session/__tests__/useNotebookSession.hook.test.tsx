@@ -77,6 +77,7 @@ import {
 } from "../../notebook/replica/__tests__/fixtures";
 import { MockExecutions } from "@/__mocks__/executions";
 import { VirtualFileTracker } from "@/core/static/virtual-file-tracker";
+import { activeNotebookReplicaAtom } from "../active-notebook";
 import { useNotebookSession } from "../useNotebookSession";
 import type { CellAnalysis } from "@marimo-team/client/protocol";
 import { type NotebookTransport, StreamStopped } from "@marimo-team/client";
@@ -123,7 +124,10 @@ function withTransport(fake: FakeTransport = makeTransport()) {
 const started = () => act(() => Promise.resolve());
 
 /** Drive the latest connection the fake transport opened. */
-function connection(fake: FakeTransport) {
+function connection(
+  fake: FakeTransport,
+  store: ReturnType<typeof createStore>,
+) {
   const current = () => {
     const attempt = fake.attempts.at(-1);
     if (attempt === undefined) {
@@ -131,12 +135,18 @@ function connection(fake: FakeTransport) {
     }
     return attempt;
   };
+  // Each delivery represents a complete frame. Tests can group events explicitly.
+  const frame = (...messages: unknown[]) => {
+    messages.forEach((message) => current().receive(message));
+    store.get(activeNotebookReplicaAtom)?.flush();
+  };
   return {
+    frame,
     open: () => current().open(),
-    receive: (message: unknown) => current().receive(message),
+    receive: (message: unknown) => frame(message),
     /** Deliver a notification as the session routes frame it. */
     send: (notification: unknown) =>
-      current().receive({ event: "marimo", data: { marimo: notification } }),
+      frame({ event: "marimo", data: { marimo: notification } }),
     /** Deliver a snapshot of the notebook, ending in the stream's `ready`. */
     ready: () => {
       for (const message of fixtureMessages("notebook-events.sse")) {
@@ -213,7 +223,7 @@ describe("useNotebookSession.reconnect()", () => {
   async function renderStopped() {
     const hook = renderConnectionHook(store);
     await started();
-    await act(async () => connection(fake).close("MARIMO_SHUTDOWN"));
+    await act(async () => connection(fake, store).close("MARIMO_SHUTDOWN"));
     return hook;
   }
 
@@ -223,7 +233,7 @@ describe("useNotebookSession.reconnect()", () => {
       const { result } = renderConnectionHook(store);
       await started();
       if (state === "connected") {
-        act(() => connection(fake).open());
+        act(() => connection(fake, store).open());
       }
       await act(async () => {
         await result.current.reconnect();
@@ -272,15 +282,17 @@ describe("useNotebookSession document model", () => {
     });
     await started();
     act(() => {
-      connection(fake).open();
-      fixtureMessages("notebook-events.sse").forEach(connection(fake).receive);
+      connection(fake, store).open();
+      fixtureMessages("notebook-events.sse").forEach(
+        connection(fake, store).receive,
+      );
     });
     const model = result.current.documentModel;
     const code = () => store.get(model.documentAtom)?.cells.get(C1)?.code;
     act(() => store.set(model.editAtom, (tx) => tx.setCode(C1, "local")));
     expect(code()).toBe("local");
 
-    await act(async () => connection(fake).drop());
+    await act(async () => connection(fake, store).drop());
     expect(result.current.documentModel).toBe(model);
     expect(code()).toBe("local");
 
@@ -296,8 +308,10 @@ describe("useNotebookSession document model", () => {
     const { result, unmount } = renderConnectionHook(store);
     await started();
     act(() => {
-      connection(fake).open();
-      fixtureMessages("notebook-events.sse").forEach(connection(fake).receive);
+      connection(fake, store).open();
+      fixtureMessages("notebook-events.sse").forEach(
+        connection(fake, store).receive,
+      );
     });
     const removed = cellId("c3");
     const retained = cellId("k7f2");
@@ -329,8 +343,10 @@ describe("useNotebookSession document model", () => {
     const { result, unmount } = renderConnectionHook(store);
     await started();
     act(() => {
-      connection(fake).open();
-      fixtureMessages("notebook-events.sse").forEach(connection(fake).receive);
+      connection(fake, store).open();
+      fixtureMessages("notebook-events.sse").forEach(
+        connection(fake, store).receive,
+      );
     });
 
     let notebook = store.get(notebookAtom);
@@ -364,7 +380,7 @@ describe("useNotebookSession messages", () => {
   });
 
   function receive(payload: unknown) {
-    act(() => connection(fake).receive(payload));
+    act(() => connection(fake, store).receive(payload));
   }
 
   it("keeps the last blocked indicator across edits until the host replaces the graph", () => {
@@ -569,7 +585,7 @@ describe("useNotebookSession messages", () => {
     const document = documentOf();
     const discover = () =>
       act(() =>
-        connection(fake).send({
+        connection(fake, store).send({
           op: "storage-namespaces",
           namespaces: ["x", "z"].map((name) => ({
             name: variableName(name),
@@ -653,7 +669,7 @@ it("waits for the stream's snapshot before marking the session connected", async
   vi.mocked(useRuntimeManager).mockReturnValue(makeRuntimeManager());
   renderConnectionHook(store);
   await started();
-  const conn = connection(fake);
+  const conn = connection(fake, store);
 
   await act(async () => conn.open());
   expect(store.get(connectionAtom).state).toBe(ConnectionState.CONNECTING);
@@ -677,7 +693,7 @@ it("waits for another ready snapshot after the stream resets", async () => {
   vi.mocked(useRuntimeManager).mockReturnValue(makeRuntimeManager());
   renderConnectionHook(store);
   await started();
-  const conn = connection(fake);
+  const conn = connection(fake, store);
   act(() => {
     conn.open();
     conn.ready();
@@ -711,7 +727,7 @@ it("does not mark a static page connected", async () => {
     vi.mocked(useRuntimeManager).mockReturnValue(makeRuntimeManager());
     renderConnectionHook(store);
     await started();
-    const conn = connection(fake);
+    const conn = connection(fake, store);
 
     await act(async () => conn.open());
     act(() => conn.ready());
@@ -728,7 +744,7 @@ it("does not mark the session connected on kernel-ready alone", async () => {
   vi.mocked(useRuntimeManager).mockReturnValue(makeRuntimeManager());
   renderConnectionHook(store);
   await started();
-  const conn = connection(fake);
+  const conn = connection(fake, store);
   await act(async () => conn.open());
 
   act(() =>
@@ -754,7 +770,7 @@ it.each(["", "latest"])(
     vi.mocked(useRuntimeManager).mockReturnValue(makeRuntimeManager());
     renderConnectionHook(store);
     await started();
-    const conn = connection(fake);
+    const conn = connection(fake, store);
     const rows = () =>
       store
         .get(cellRuntimeAtom(SCRATCH_CELL_ID))
@@ -840,7 +856,7 @@ it("keeps a browser-cleared console hidden when the running execution is replaye
   vi.mocked(useRuntimeManager).mockReturnValue(makeRuntimeManager());
   renderConnectionHook(store);
   await started();
-  const conn = connection(fake);
+  const conn = connection(fake, store);
   const rows = () =>
     store
       .get(cellRuntimeAtom(SCRATCH_CELL_ID))
@@ -888,7 +904,7 @@ it.each(["browser", "kernel"])(
     vi.mocked(useRuntimeManager).mockReturnValue(makeRuntimeManager());
     renderConnectionHook(store);
     await started();
-    const conn = connection(fake);
+    const conn = connection(fake, store);
     const cell = cellId("c1");
     const execution = MockExecutions.running(cell);
     const first = {
@@ -963,7 +979,7 @@ it.each(["callback-output", "pdb-output"] as const)(
     vi.mocked(useRuntimeManager).mockReturnValue(makeRuntimeManager());
     renderConnectionHook(store);
     await started();
-    const conn = connection(fake);
+    const conn = connection(fake, store);
     const cell = cellId("c1");
     const rows = () =>
       store.get(cellRuntimeAtom(cell)).consoleOutputs.map((row) => row.data);
@@ -1013,7 +1029,7 @@ it.each(["callback-output", "pdb-output"] as const)(
   },
 );
 
-it.each(["live", "replay"])(
+it.each(["live", "replay", "batched"])(
   "interleaves %s command output with untimed execution items",
   async (mode) => {
     const store = createStore();
@@ -1021,7 +1037,7 @@ it.each(["live", "replay"])(
     vi.mocked(useRuntimeManager).mockReturnValue(makeRuntimeManager());
     renderConnectionHook(store);
     await started();
-    const conn = connection(fake);
+    const conn = connection(fake, store);
     const id = cellId("c1");
     const execution = { ...MockExecutions.completed(id), id: "mixed-writes" };
     const line = (seq: number, text: string) => ({
@@ -1051,7 +1067,7 @@ it.each(["live", "replay"])(
         }
         conn.receive(event);
       }
-      conn.send({
+      const callback = {
         op: "callback-output",
         cell_id: id,
         replace: mode === "replay",
@@ -1064,9 +1080,17 @@ it.each(["live", "replay"])(
           },
         ],
         after_seq: [0],
-      });
-      if (mode === "live") {
-        conn.receive(line(1, "C"));
+      };
+      if (mode === "batched") {
+        conn.frame(
+          { event: "marimo", data: { marimo: callback } },
+          line(1, "C"),
+        );
+      } else {
+        conn.send(callback);
+        if (mode === "live") {
+          conn.receive(line(1, "C"));
+        }
       }
     });
     expect(rows()).toEqual(["ABC"]);
@@ -1085,7 +1109,7 @@ it("replays execution, debugger, and callback output independently", async () =>
   vi.mocked(useRuntimeManager).mockReturnValue(makeRuntimeManager());
   renderConnectionHook(store);
   await started();
-  const conn = connection(fake);
+  const conn = connection(fake, store);
   const id = cellId("c1");
   const execution = { ...MockExecutions.failed(id), id: "failed-cell" };
   const line = {
@@ -1211,7 +1235,7 @@ it.each([
   vi.mocked(useRuntimeManager).mockReturnValue(makeRuntimeManager());
   renderConnectionHook(store);
   await started();
-  const conn = connection(fake);
+  const conn = connection(fake, store);
   const cell = cellId("c1");
   const execution = { ...MockExecutions.completed(cell), id: "previous-run" };
   const runtime = () => store.get(cellRuntimeAtom(cell));
@@ -1279,7 +1303,7 @@ it("clears the private debugger prompt and transcript when editing moves to anot
   vi.mocked(useRuntimeManager).mockReturnValue(makeRuntimeManager());
   renderConnectionHook(store);
   await started();
-  const conn = connection(fake);
+  const conn = connection(fake, store);
   const id = cellId("c1");
   const entry = {
     channel: "stdout",
@@ -1326,7 +1350,7 @@ it("collects exported files from execution outputs and public callback media", a
   vi.mocked(useRuntimeManager).mockReturnValue(makeRuntimeManager());
   renderConnectionHook(store);
   await started();
-  const conn = connection(fake);
+  const conn = connection(fake, store);
   await act(async () => conn.open());
   act(() => conn.ready());
   const id = cellId("c1");
@@ -1380,7 +1404,7 @@ it("opens and closes the debugger prompt on the failed cell", async () => {
   vi.mocked(useRuntimeManager).mockReturnValue(makeRuntimeManager());
   renderConnectionHook(store);
   await started();
-  const conn = connection(fake);
+  const conn = connection(fake, store);
   await act(async () => conn.open());
   const id = cellId("failed");
   act(() => conn.send({ op: "pdb-input", cell_id: id, input_id: "p1" }));
@@ -1402,7 +1426,7 @@ it("replaces gutter breakpoints with the session's replayed state", async () => 
   vi.mocked(useRuntimeManager).mockReturnValue(makeRuntimeManager());
   renderConnectionHook(store);
   await started();
-  const conn = connection(fake);
+  const conn = connection(fake, store);
   await act(async () => conn.open());
 
   act(() =>
@@ -1444,7 +1468,7 @@ describe("connection notice", () => {
       </JotaiProvider>,
     );
     await started();
-    const conn = connection(fake);
+    const conn = connection(fake, store);
     // Messages arrive on an open connection.
     act(() => conn.open());
     const send = (data: NotificationPayload["data"]) =>
@@ -1650,7 +1674,7 @@ it("replaces environment state from snapshots, then continues live progress", as
   renderConnectionHook(store);
   await started();
   function receive(data: NotificationPayload["data"]) {
-    act(() => connection(fake).send(data));
+    act(() => connection(fake, store).send(data));
   }
   receive({
     op: "environment-operation",

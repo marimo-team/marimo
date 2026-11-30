@@ -4,7 +4,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { createStore, Provider } from "jotai";
 import type { PropsWithChildren } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, onTestFinished } from "vitest";
 import type { NotebookTransport } from "@marimo-team/client";
 import type { AttachmentOutput } from "@marimo-team/client/protocol";
 import { ConnectionState } from "../types";
@@ -95,9 +95,13 @@ describe("useNotebookReplica", () => {
     await act(async () => Promise.resolve());
     expect(store.get(activeNotebookReplicaAtom)).toBe(result.current);
     const [connection] = fake.opened;
+    const receive = (message: unknown) => {
+      connection.receive(message);
+      result.current.flush();
+    };
     act(() => {
       connection.open();
-      fixtureMessages("notebook-events.sse").forEach(connection.receive);
+      fixtureMessages("notebook-events.sse").forEach(receive);
     });
     expect(attachments.result.current.agents).toEqual([
       {
@@ -120,7 +124,7 @@ describe("useNotebookReplica", () => {
       (attachment) => attachment.kind === "browser",
     )!;
     act(() =>
-      connection.receive({
+      receive({
         event: "attachment",
         data: { attachment: { ...browser, name: "Firefox" } },
       }),
@@ -129,7 +133,7 @@ describe("useNotebookReplica", () => {
 
     const renamedAgent = { ...agents[0], name: "Renamed agent" };
     act(() =>
-      connection.receive({
+      receive({
         event: "attachment",
         data: { attachment: renamedAgent },
       }),
@@ -147,11 +151,14 @@ describe("useNotebookReplica", () => {
     vi.mocked(createEditorBackend).mockReturnValue(
       fakeBackend({ transport: fake.transport }),
     );
-    const { rerender, options, unmount } = setup();
+    const { result, rerender, options, unmount } = setup();
     await act(async () => Promise.resolve());
     const onNotification = vi.fn();
     rerender({ ...options, onNotification, url: () => "ws://redirected/ws" });
-    act(() => fake.notify());
+    act(() => {
+      fake.notify();
+      result.current.flush();
+    });
     expect(options.onNotification).not.toHaveBeenCalled();
     expect(onNotification).toHaveBeenCalledExactlyOnceWith({
       data: { op: "reload" },
@@ -176,12 +183,49 @@ describe("useNotebookReplica", () => {
     expect(store.get(result.current.connectionAtom)).toEqual({
       state: ConnectionState.OPEN,
     });
-    act(() => fake.opened.forEach((attempt) => attempt.receive(notification)));
+    act(() => {
+      fake.opened.forEach((attempt) => attempt.receive(notification));
+      result.current.flush();
+    });
     expect(options.onNotification).toHaveBeenCalledOnce();
     unmount();
     expect(active.signal.aborted).toBe(true);
     const attempts = fake.opened.length;
     await result.current.reconnect();
     expect(fake.opened).toHaveLength(attempts);
+  });
+});
+
+it("publishes a frame once and delivers queued notifications through the hook", async () => {
+  const fake = makeTransport();
+  vi.mocked(createEditorBackend).mockReturnValue(
+    fakeBackend({ transport: fake.transport }),
+  );
+  const { result, options, store, unmount } = setup();
+  onTestFinished(unmount);
+  await act(async () => Promise.resolve());
+  const [connection] = fake.opened;
+  act(() => {
+    connection.open();
+    fixtureMessages("notebook-events.sse").forEach(connection.receive);
+    result.current.flush();
+  });
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const changed = vi.fn();
+  onTestFinished(store.sub(result.current.executionsAtom, changed));
+  options.onNotification.mockClear();
+  act(() => {
+    fixtureMessages("run-cells.sse").forEach(connection.receive);
+    connection.receive(notification);
+  });
+  expect(changed).not.toHaveBeenCalled();
+  expect(options.onNotification).not.toHaveBeenCalled();
+  act(() => vi.advanceTimersByTime(32));
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(options.onNotification).toHaveBeenCalledExactlyOnceWith({
+    data: { op: "reload" },
   });
 });
