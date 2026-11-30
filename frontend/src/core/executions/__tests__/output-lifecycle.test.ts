@@ -40,7 +40,7 @@ const text = (data: string): Protocol.Media => ({
 
 type Record = Protocol.Execution | Protocol.Output;
 
-async function setup() {
+async function setup(advanceFrame = mockAnimationFrames()) {
   interface Attempt {
     message: Parameters<NotebookTransport>[1]["message"];
     drop(): void;
@@ -55,7 +55,6 @@ async function setup() {
       }),
   });
   const store = createStore();
-  const advanceFrame = mockAnimationFrames();
   const lifetime = new AbortController();
   onTestFinished(() => lifetime.abort());
   const replica = createNotebookReplica(store);
@@ -197,7 +196,8 @@ describe("output lifetime", () => {
   );
 
   it("keeps the display through a superseded attempt and its replacement", async () => {
-    const live = await setup();
+    const advanceFrame = mockAnimationFrames();
+    const live = await setup(advanceFrame);
     const [previous, output] = MockExecutions.shown(C1, text("42"));
     live.snapshot([previous, output]);
     const queued = MockExecutions.queued(C1);
@@ -220,7 +220,7 @@ describe("output lifetime", () => {
     expect(live.store.get(cellOutputAtom(C1))?.data).toBe("42");
     live.remove(queued);
 
-    const fresh = await setup();
+    const fresh = await setup(advanceFrame);
     fresh.snapshot([previous, output]);
     const replacement = MockExecutions.queued(C1);
     for (const editor of [live, fresh]) {
