@@ -2500,6 +2500,8 @@ def test_format_markdown_preserves_string_value(
         # Two or more trailing spaces are a Markdown hard line break
         ('mo.md("""\n    a  \n    b\n""")', 'mo.md("""\na  \nb\n""")'),
         ('mo.md("""\n    a   \n    b\n""")', 'mo.md("""\na   \nb\n""")'),
+        # A hard break at the end of the cell renders nothing, so it is dropped
+        ('mo.md("""\n    a  \n    b  \n""")', 'mo.md("""\na  \nb\n""")'),
         # A single trailing space, a tab and whitespace-only lines are noise
         ('mo.md("""\n    a \n    b\n""")', 'mo.md("""\na\nb\n""")'),
         ('mo.md("""\n    a\t\n    b\n""")', 'mo.md("""\na\nb\n""")'),

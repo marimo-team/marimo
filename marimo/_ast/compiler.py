@@ -196,7 +196,7 @@ def _extract_markdown(tree: ast.Module) -> str | None:
 def _strip_trailing_whitespace(line: str) -> str:
     # Two or more trailing spaces after content are a Markdown hard line
     # break, so stripping them would change what the cell renders.
-    if line.strip() and line.endswith("  "):
+    if line.rstrip() and line.endswith("  "):
         return line
     return line.rstrip()
 
