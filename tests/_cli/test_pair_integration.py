@@ -462,7 +462,6 @@ def test_notebook_id_targets_the_replacement_kernel(
         request = urllib.request.Request(
             f"{host.url}/notebooks/{running.notebook_id}/runtime/restart",
             method="POST",
-            data=b"{}",
             headers={
                 "Authorization": f"Bearer {host.token}",
                 "Idempotency-Key": "pair-restart-test",
