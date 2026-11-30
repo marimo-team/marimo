@@ -191,6 +191,62 @@ openai:
         values: [low, medium, high, xhigh, max]
     limits: {context: 1050000, output: 128000}
 
+  - name: GPT-6 Astra Healthcare
+    model: gpt-6-astra-healthcare
+    description: "Healthcare configuration of GPT-6 Astra for clinical questions and evidence synthesis"
+    roles: [chat, edit]
+    capabilities: [thinking, tool_calling]
+    input_types: [text, image, pdf]
+    output_types: [text]
+    release_date: 2026-11-24
+    cost: {input: 10, output: 50}
+    reasoning_options:
+      - type: effort
+        values: [low, medium, high, xhigh, max]
+    limits: {context: 1050000, output: 128000}
+
+  - name: GPT-6.1 Sol Healthcare
+    model: gpt-6.1-sol-healthcare
+    description: "Healthcare configuration of GPT-6.1 Sol for clinical questions and medical evidence summaries"
+    roles: [chat, edit]
+    capabilities: [thinking, tool_calling]
+    input_types: [text, image, pdf]
+    output_types: [text]
+    release_date: 2026-11-24
+    cost: {input: 2, output: 10}
+    reasoning_options:
+      - type: effort
+        values: [low, medium, high, xhigh, max]
+    limits: {context: 1050000, output: 128000}
+
+  - name: GPT-6.2 Astra Healthcare
+    model: gpt-6.2-astra-healthcare
+    description: "Healthcare configuration of GPT-6.2 Astra for complex clinical questions and evidence synthesis"
+    roles: [chat, edit]
+    capabilities: [thinking, tool_calling]
+    input_types: [text, image, pdf]
+    output_types: [text]
+    release_date: 2026-11-24
+    cost: {input: 8, output: 40}
+    reasoning_options:
+      - type: effort
+        values: [low, medium, high, xhigh, max]
+    limits: {context: 1050000, output: 128000}
+
+  - name: GPT-6.2 Sol Healthcare
+    model: gpt-6.2-sol-healthcare
+    description: "Healthcare configuration of GPT-6.2 Sol for clinical questions and medical evidence summaries"
+    roles: [chat, edit]
+    capabilities: [thinking, tool_calling]
+    input_types: [text, image, pdf]
+    output_types: [text]
+    release_date: 2026-11-24
+    cost: {input: 2, output: 10}
+    reasoning_options:
+      - type: effort
+        values: [low, medium, high, xhigh, max]
+    limits: {context: 1050000, output: 128000}
+
   - name: GPT-6.1 Terra
     model: gpt-6.1-terra
     description: "Mid-tier GPT-6.1 model for everyday coding, writing, and agent workflows"
