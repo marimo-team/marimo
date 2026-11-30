@@ -70,6 +70,7 @@ if TYPE_CHECKING:
 
     from typing_extensions import TypeIs
 
+    from marimo._messaging.notebook.document import NotebookCell
     from marimo._messaging.notification import HumanReadableStatus
     from marimo._plugins.core.web_component import JSONType
     from marimo._runtime.context.types import ExecutionContext
@@ -590,6 +591,17 @@ class App:
             code,
             name,
             CellConfig.from_dict(config),
+        )
+        self._unparsable_code.append(code)
+        self._unparsable = True
+
+    def _unparsable_source(self, code: str, source: NotebookCell) -> None:
+        """Register an unparsable cell that a file's reader already identified."""
+        self._cell_manager.register_cell(
+            cell_id=source.id,
+            code=source.code,
+            config=source.config,
+            name=source.name,
         )
         self._unparsable_code.append(code)
         self._unparsable = True

@@ -36,6 +36,11 @@ class CellIdGenerator:
         )
 
 
+def notebook_cell_ids(prefix: str = "") -> CellIdGenerator:
+    """The ids of a notebook's cells in order, the same on every load."""
+    return CellIdGenerator(prefix, seed=42)
+
+
 def external_prefix() -> str:
     """Get the prefix for external cell IDs."""
     return str(uuid4())
