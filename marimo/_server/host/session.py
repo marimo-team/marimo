@@ -96,7 +96,14 @@ class SessionEventStream(SessionHandler):
         )
 
     def notify(self, notification: KernelMessage) -> None:
-        message = deserialize_kernel_message(notification)
+        self.notify_decoded(
+            notification, deserialize_kernel_message(notification)
+        )
+
+    def notify_decoded(
+        self, raw: KernelMessage, message: NotificationMessage
+    ) -> None:
+        del raw
         if self._session is not None and should_filter_operation(
             message.name, is_kiosk=self._is_viewer(self._session)
         ):

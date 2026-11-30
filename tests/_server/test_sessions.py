@@ -1282,12 +1282,8 @@ def __():
         )
 
         # Create a mock session consumer
-        session_consumer = MagicMock()
-        session_consumer.connection_state.return_value = ConnectionState.OPEN
-        operations: list[Any] = []
-        session_consumer.notify = lambda op, *_args: operations.append(
-            deserialize_kernel_message(op)
-        )
+        session_consumer = MockSessionConsumer()
+        operations = session_consumer.notify_calls
 
         # Create a session
         await session_manager.create_session(

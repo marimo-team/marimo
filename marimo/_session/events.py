@@ -15,6 +15,7 @@ from marimo._types.ids import ConsumerId, SessionId
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
+    from marimo._messaging.notification import NotificationMessage
     from marimo._runtime import commands
     from marimo._session.session import Session
 
@@ -55,6 +56,16 @@ class SessionEventListener:
         """Called before a session notification is broadcast to consumers."""
         del session
         del notification
+
+    def on_notification_decoded(
+        self,
+        session: Session,
+        raw: KernelMessage,
+        notification: NotificationMessage,
+    ) -> None:
+        """Observe a shared notification without mutating it, before delivery."""
+        del notification
+        self.on_notification_sent(session, raw)
 
     def on_received_command(
         self,
@@ -155,13 +166,20 @@ class SessionEventBus:
         )
 
     def emit_notification_sent(
-        self, session: Session, notification: KernelMessage
+        self,
+        session: Session,
+        notification: KernelMessage,
+        decoded: NotificationMessage | None = None,
     ) -> None:
         """Notify listeners before broadcasting to session consumers."""
         self._emit(
             "notification_sent",
-            lambda listener: listener.on_notification_sent(
-                session, notification
+            lambda listener: (
+                listener.on_notification_decoded(
+                    session, notification, decoded
+                )
+                if decoded is not None
+                else listener.on_notification_sent(session, notification)
             ),
         )
 

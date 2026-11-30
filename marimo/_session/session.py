@@ -20,7 +20,10 @@ from marimo._messaging.notebook.document import NotebookDocument
 from marimo._messaging.notification import (
     NotificationMessage,
 )
-from marimo._messaging.serde import serialize_kernel_message
+from marimo._messaging.serde import (
+    deserialize_kernel_message,
+    serialize_kernel_message,
+)
 from marimo._messaging.types import KernelMessage
 from marimo._runtime import commands
 from marimo._runtime.commands import (
@@ -490,12 +493,16 @@ class SessionImpl(Session):
         """Broadcast a notification to session consumers."""
         if isinstance(operation, bytes):
             notification = operation
+            decoded = deserialize_kernel_message(operation)
         else:
+            decoded = operation
             notification = serialize_kernel_message(operation)
 
         # Consumers must observe a view that already includes this notification.
-        self._event_bus.emit_notification_sent(self, notification)
-        self.room.broadcast(notification, except_consumer=from_consumer_id)
+        self._event_bus.emit_notification_sent(self, notification, decoded)
+        self.room.broadcast(
+            notification, decoded=decoded, except_consumer=from_consumer_id
+        )
 
     def close(self, *, graceful: bool = False) -> None:
         """
