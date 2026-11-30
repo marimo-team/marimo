@@ -1,7 +1,11 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import { hasRunAnyCellAtom } from "@/components/editor/cell/useRunCells";
-import { hasTrustedExportContext } from "@/core/static/export-context";
+import { asRemoteURL } from "@/core/runtime/config";
+import {
+  hasTrustedExportContext,
+  hasTrustedNotebookContext,
+} from "@/core/static/export-context";
 import { store } from "@/core/state/jotai";
 
 /**
@@ -35,6 +39,39 @@ export function isTrustedVirtualFileUrl(url: unknown): url is string {
     return true;
   }
   return false;
+}
+
+/**
+ * Whether a plugin may fetch data (e.g. a Vega `data.url`) from `url`.
+ *
+ * Before the notebook is trusted, outputs on screen may come from a session
+ * cache, and the HTML sanitizer lets `<marimo-*>` elements through, so their
+ * URLs are untrusted. A same-origin URL could read marimo's authenticated API
+ * (e.g. `/api/files/download`), so until then the only marimo server URLs
+ * allowed are virtual files. Other origins and inline `data:`/`blob:` URLs
+ * cannot reach the server.
+ */
+export function isTrustedDataFetchUrl(url: string): boolean {
+  if (hasTrustedNotebookContext()) {
+    return true;
+  }
+  let resolved: URL;
+  try {
+    resolved = asRemoteURL(url);
+  } catch {
+    return false;
+  }
+  if (resolved.protocol === "data:" || resolved.protocol === "blob:") {
+    return true;
+  }
+  if (resolved.protocol !== "http:" && resolved.protocol !== "https:") {
+    return false;
+  }
+  const virtualFileRoot = asRemoteURL("./@file/");
+  if (resolved.origin === virtualFileRoot.origin) {
+    return resolved.pathname.startsWith(virtualFileRoot.pathname);
+  }
+  return resolved.origin !== window.location.origin;
 }
 
 /**

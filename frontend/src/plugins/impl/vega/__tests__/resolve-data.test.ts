@@ -1,6 +1,13 @@
 /* Copyright 2026 Marimo. All rights reserved. */
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { vegaLoader } from "../loader";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+// @ts-expect-error vega-loader has no types
+import { loader as createVegaLoader } from "vega-loader";
+import { hasRunAnyCellAtom } from "@/components/editor/cell/useRunCells";
+import { userConfigAtom } from "@/core/config/config";
+import { parseUserConfig } from "@/core/config/config-schema";
+import { initialModeAtom } from "@/core/mode";
+import { store } from "@/core/state/jotai";
+import { vegaLoader, withTrustedDataUrls } from "../loader";
 import { resolveVegaSpecData } from "../resolve-data";
 import type { VegaLiteSpec } from "../types";
 
@@ -232,5 +239,72 @@ describe("resolveVegaSpecData", () => {
     const result = await resolveVegaSpecData(spec);
     expect(result).toEqual(spec);
     expect(result).not.toHaveProperty("datasets");
+  });
+});
+
+describe("data URLs before the notebook is trusted", () => {
+  const download = "/api/files/download?path=/etc/passwd";
+  const snapshotTrustState = () => ({
+    userConfig: store.get(userConfigAtom),
+    hasRunAnyCell: store.get(hasRunAnyCellAtom),
+    initialMode: store.get(initialModeAtom),
+  });
+  let snapshot: ReturnType<typeof snapshotTrustState>;
+
+  beforeEach(() => {
+    snapshot = snapshotTrustState();
+    const config = parseUserConfig({});
+    store.set(userConfigAtom, {
+      ...config,
+      runtime: { ...config.runtime, auto_instantiate: false },
+    });
+    store.set(hasRunAnyCellAtom, false);
+    store.set(initialModeAtom, "edit");
+  });
+
+  afterEach(() => {
+    store.set(userConfigAtom, snapshot.userConfig);
+    store.set(hasRunAnyCellAtom, snapshot.hasRunAnyCell);
+    store.set(initialModeAtom, snapshot.initialMode);
+    vi.resetAllMocks();
+  });
+
+  it.each([download, `${window.location.origin}${download}`])(
+    "refuses to load %s",
+    async (url) => {
+      const load = vi.spyOn(vegaLoader, "load");
+      await expect(
+        resolveVegaSpecData(asSpec({ data: { url, format: { type: "csv" } } })),
+      ).rejects.toThrow("Run the notebook to load data");
+      expect(load).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    "./@file/123-data.csv",
+    "https://cdn.jsdelivr.net/npm/vega-datasets@2/data/cars.csv",
+  ])("loads %s", async (url) => {
+    const load = vi.spyOn(vegaLoader, "load").mockResolvedValue("a\n1");
+    const result = await resolveVegaSpecData(
+      asSpec({ data: { url, format: { type: "csv" } } }),
+    );
+    expect(load).toHaveBeenCalledOnce();
+    expect(Object.values(result.datasets ?? {})).toEqual([[{ a: 1 }]]);
+  });
+
+  it("refuses URLs that Vega loads itself", async () => {
+    const embedLoader = withTrustedDataUrls(createVegaLoader());
+    const http = vi.spyOn(embedLoader, "http").mockResolvedValue("a\n1");
+    const file = vi.spyOn(embedLoader, "file").mockResolvedValue("a\n1");
+
+    await expect(embedLoader.load(download)).rejects.toThrow(
+      "Run the notebook to load data",
+    );
+    expect(http).not.toHaveBeenCalled();
+    expect(file).not.toHaveBeenCalled();
+
+    await expect(embedLoader.load("./@file/123-data.csv")).resolves.toBe(
+      "a\n1",
+    );
   });
 });

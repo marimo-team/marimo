@@ -1,6 +1,8 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import { tableFromIPC } from "@uwdata/flechette";
+import type { Loader as VegaLoader } from "vega";
+import { isTrustedDataFetchUrl } from "@/plugins/core/trusted-url";
 import { Logger } from "@/utils/Logger";
 import { Objects } from "@/utils/objects";
 import { batchedArrowLoader, createBatchedLoader } from "./batched";
@@ -145,6 +147,27 @@ typeParsers.boolean = customBooleanParser;
 
 export const vegaLoader = createBatchedLoader();
 
+function assertTrustedDataUrl(url: string): void {
+  if (!isTrustedDataFetchUrl(url)) {
+    throw new Error(`Run the notebook to load data from ${url}`);
+  }
+}
+
+/**
+ * Vega fetches some URLs itself (e.g. lookup transforms, Vega specs, image
+ * marks), so its loader must apply the same check as `vegaLoadData`.
+ */
+export function withTrustedDataUrls(loader: VegaLoader): VegaLoader {
+  return {
+    ...loader,
+    async sanitize(uri, options) {
+      const result = await loader.sanitize(uri, options);
+      assertTrustedDataUrl(result.href);
+      return result;
+    },
+  };
+}
+
 /**
  * Load data from a URL and parse it according to the given format.
  *
@@ -165,6 +188,7 @@ export async function vegaLoadData<T = object>(
   } = {},
 ): Promise<T[]> {
   const { handleBigIntAndNumberLike = false, replacePeriod = false } = opts;
+  assertTrustedDataUrl(url);
 
   // Handle arrow data
   if (url.endsWith(".arrow") || format?.type === "arrow") {
