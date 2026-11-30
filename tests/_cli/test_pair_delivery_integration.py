@@ -1,7 +1,6 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
-import io
 import json
 import os
 import queue
@@ -21,7 +20,6 @@ from click.testing import CliRunner
 from marimo._cli.cli import main as cli_main
 from marimo._cli.pair import commands
 from marimo._cli.pair.client import (
-    execute,
     iter_sse,
     open_events,
     resolve_host,
@@ -74,11 +72,8 @@ def test_cell_publishes_without_agents(tmp_path: Path) -> None:
         ) as response:
             events = iter_sse(response)
             assert any(event.name == "ready" for event in events)
-            result = execute(
-                url=server.url,
-                session_id=server.stable_session_id,
-                token="editor-test-secret",
-                code=r"""
+            stdout = server.run_cell(
+                r"""
 import marimo as mo
 
 print(mo._agents.send((1, 2), to="offline-agent"))
@@ -89,16 +84,10 @@ except ValueError as error:
     print(error)
 print(mo._agents.broadcast("after validation"))
 """,
-                stdout=io.StringIO(),
-                stderr=io.StringIO(),
-                stream=False,
+                session_id=server.stable_session_id,
+                token="editor-test-secret",
             )
-            assert result.success, (
-                result.stdout,
-                result.stderr,
-                result.output,
-            )
-            targeted, broadcast, error, final = result.stdout.splitlines()
+            targeted, broadcast, error, final = stdout.splitlines()
             assert len({targeted, broadcast, final}) == 3
             assert "65,536" in error
             custom = (
@@ -276,16 +265,11 @@ def test_detached_delivery_replacement_and_files(
             assert references[0] != references[1]
 
             def run_cell(code: str) -> None:
-                result = execute(
-                    url=server.url,
+                server.run_cell(
+                    f"import marimo as mo\n{code}",
                     session_id=server.stable_session_id,
                     token="editor-test-secret",
-                    code=f"import marimo as mo\n{code}",
-                    stdout=io.StringIO(),
-                    stderr=io.StringIO(),
-                    stream=False,
                 )
-                assert result.success, (result.stdout, result.stderr)
 
             target_id = records[0].identity
             with ExitStack() as stack:

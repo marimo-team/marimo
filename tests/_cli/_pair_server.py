@@ -1,6 +1,7 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import io
 import json
 import socket
 import subprocess
@@ -14,6 +15,8 @@ from typing import TYPE_CHECKING
 
 import msgspec
 import websockets.sync.client
+
+from marimo._cli.pair.client import execute
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -60,6 +63,19 @@ class PairTestServer:
     _websocket: ClientConnection
     _stderr_path: Path
     _token: str | None = None
+
+    def run_cell(self, code: str, *, session_id: str, token: str) -> str:
+        result = execute(
+            url=self.url,
+            session_id=session_id,
+            token=token,
+            code=code,
+            stdout=io.StringIO(),
+            stderr=io.StringIO(),
+            stream=False,
+        )
+        assert result.success, (result.stdout, result.stderr, result.output)
+        return result.stdout
 
     @property
     def _headers(self) -> dict[str, str]:

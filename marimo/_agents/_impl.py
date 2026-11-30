@@ -56,9 +56,6 @@ def send(message: object, *, to: str, sender: str | None = None) -> str:
 
     Returns:
         The Message ID after the host publishes the event.
-
-    Readers of the notebook stream can see the message. Publication can
-    succeed while the recipient is offline. Each call publishes a new event.
     """
     if not isinstance(to, str):
         raise TypeError("to must be a string")
@@ -76,9 +73,6 @@ def broadcast(message: object, *, sender: str | None = None) -> str:
 
     Returns:
         The Message ID after the host publishes the event.
-
-    Readers of the notebook stream can see the message. Publication can
-    succeed with zero agents. Each call publishes a new event.
     """
     return _publish(message, None, sender)
 

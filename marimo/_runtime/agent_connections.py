@@ -39,24 +39,23 @@ def _agents(attachments: tuple[Attachment, ...]) -> tuple[AgentInfo, ...]:
 
 class AgentConnections:
     def __init__(self) -> None:
-        self._attachments: tuple[Attachment, ...] | None = None
+        self._agents: tuple[AgentInfo, ...] | None = None
         self._subscribers: dict[
             object, Callable[[tuple[AgentInfo, ...]], object]
         ] = {}
 
     def current(self) -> tuple[AgentInfo, ...]:
-        if self._attachments is None:
+        if self._agents is None:
             raise RuntimeError(
                 "The initial agent connection snapshot is pending"
             )
-        return _agents(self._attachments)
+        return self._agents
 
     def update(self, attachments: tuple[Attachment, ...]) -> None:
-        previous = self._attachments
-        self._attachments = attachments
         agents = _agents(attachments)
-        if previous is not None and _agents(previous) == agents:
+        if self._agents == agents:
             return
+        self._agents = agents
         for key in tuple(self._subscribers):
             callback = self._subscribers.get(key)
             if callback is not None:

@@ -1,7 +1,6 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
-import io
 import json
 import time
 import urllib.request
@@ -12,7 +11,6 @@ from typing import TYPE_CHECKING
 import msgspec
 
 from marimo._cli.pair.client import (
-    execute,
     iter_sse,
     open_response,
     resolve_host,
@@ -35,18 +33,12 @@ def test_agent_connections_from_notebook(tmp_path: Path) -> None:
         notebook_url = f"{host.url}/notebooks/{server.notebook_id}"
 
         def run(code: str) -> str:
-            result = execute(
-                url=server.url,
+            return server.run_cell(
+                "import json\nfrom pathlib import Path\nimport marimo as mo\n"
+                + code,
                 session_id=server.notebook_id,
                 token=host.token,
-                code="import json\nfrom pathlib import Path\nimport marimo as mo\n"
-                + code,
-                stdout=io.StringIO(),
-                stderr=io.StringIO(),
-                stream=False,
             )
-            assert result.success, result.stderr
-            return result.stdout.strip()
 
         def connection_list() -> list[list[str]]:
             return msgspec.json.decode(
