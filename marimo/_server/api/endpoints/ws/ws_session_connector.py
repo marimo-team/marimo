@@ -171,6 +171,7 @@ class SessionConnector:
         # session was created.
         query_params = self._extract_query_params()
 
+        await self.handler._before_session()
         new_session = await self.manager.create_session(
             query_params=query_params.to_dict(),
             session_id=self.params.session_id,

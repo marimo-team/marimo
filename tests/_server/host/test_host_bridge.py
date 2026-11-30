@@ -20,6 +20,7 @@ from marimo._config.manager import (
 )
 from marimo._core import protocol
 from marimo._core.code import code_fingerprint
+from marimo._core.document import DocumentCell
 from marimo._core.errors import Conflict, DecisionRequired, PreconditionFailed
 from marimo._core.stream import RoutedEvent
 from marimo._messaging.notification import (
@@ -53,7 +54,6 @@ if TYPE_CHECKING:
     from pathlib import Path
     from typing import Any
 
-    from marimo._core.document import DocumentCell
     from marimo._session.consumer import SessionConsumer
 
 
@@ -704,6 +704,63 @@ async def test_a_new_session_replaces_a_read_without_host_edits(
     assert notebook.saved_etag == notebook.document.etag
     assert names(events)[-3:] == ["cell", "document", "runtime"]
     assert session.notifications == []
+    bridge.close()
+
+
+async def test_a_document_read_earlier_is_read_again_from_its_file(
+    manager: FakeManager, tmp_path: Path
+) -> None:
+    prepare(manager, tmp_path, "a.py")
+    path = tmp_path / "a.py"
+    path.write_text(NOTEBOOK)
+    bridge = SessionBridge(manager)  # type: ignore[arg-type]
+    await bridge.open()
+    notebook = await bridge.notebook_at(str(path))
+    assert notebook is not None
+    # An editor saved the cell under an id of its own, then left.
+    (cell,) = notebook.document
+    notebook.replace(
+        [DocumentCell(protocol.CellId("mine"), "x = 2", "_", cell.config)],
+        notebook.document.app_config,
+        saved=True,
+    )
+    path.write_text(NOTEBOOK.replace("x = 1", "x = 2"))
+
+    assert await bridge.notebook_at(str(path)) is notebook
+    assert [(cell.id, cell.code) for cell in notebook.document] == [
+        ("Hbol", "x = 2")
+    ]
+    assert notebook.saved_etag == notebook.document.etag
+    bridge.close()
+
+
+async def test_host_edits_outlast_a_file_changed_since_it_was_read(
+    manager: FakeManager, tmp_path: Path
+) -> None:
+    prepare(manager, tmp_path, "a.py")
+    path = tmp_path / "a.py"
+    path.write_text(NOTEBOOK)
+    bridge = SessionBridge(manager)  # type: ignore[arg-type]
+    await bridge.open()
+    notebook = await bridge.notebook_at(str(path))
+    assert notebook is not None
+    (cell,) = notebook.document
+    edited = await bridge.edit(
+        notebook.id,
+        [
+            protocol.ReplaceCell(
+                base_etag="*",
+                cell=protocol.CellInput(id=cell.id, code="x = 3"),
+            )
+        ],
+        request_id="r1",
+    )
+    assert edited.ok
+
+    path.write_text(NOTEBOOK.replace("x = 1", "x = 2"))
+
+    assert await bridge.notebook_at(str(path)) is notebook
+    assert [cell.code for cell in notebook.document] == ["x = 3"]
     bridge.close()
 
 

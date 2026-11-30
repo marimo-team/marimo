@@ -407,7 +407,7 @@ class SessionBridge(SessionEventListener):
         notebook: Notebook,
         file: Path,
         before: protocol.Etag,
-        request_id: str,
+        request_id: str | None,
     ) -> Result[protocol.EditResponse, PreconditionFailed]:
         """Replace the document with the file's contents as the saved revision."""
         loaded = await self._load(file)
@@ -832,20 +832,10 @@ class SessionBridge(SessionEventListener):
         if self.app_sessions is not None:
             notebook_id = self.app_sessions.register(session)
             notebook = self.host.notebooks[notebook_id]
+        elif path is None:
+            notebook = self.index.untitled(session.initialization_id)
         else:
-            notebook = self.index.notebook_for(path)
-            if notebook is None:
-                notebook = (
-                    self.index.untitled(session.initialization_id)
-                    if path is None
-                    else self.index.ensure(path)
-                )
-            if notebook is None and path is not None:
-                try:
-                    notebook = self.index.register_open_notebook(path)
-                except HTTPException as exc:
-                    if exc.status_code != HTTPStatus.NOT_FOUND:
-                        raise
+            notebook = self._record(path)
         if notebook is None:
             LOGGER.debug("Not publishing session for %s", path)
             return None
@@ -854,6 +844,50 @@ class SessionBridge(SessionEventListener):
         except Conflict:
             LOGGER.debug("Not publishing a second session for %s", path)
             return None
+
+    def _record(self, path: str) -> protocol.Notebook | None:
+        """The catalog record for a notebook file, added if it is new."""
+        notebook = self.index.notebook_for(path) or self.index.ensure(path)
+        if notebook is None:
+            try:
+                notebook = self.index.register_open_notebook(path)
+            except HTTPException as exc:
+                if exc.status_code != HTTPStatus.NOT_FOUND:
+                    raise
+        return notebook
+
+    async def notebook_at(self, file_key: str) -> Notebook | None:
+        """Load the notebook whose file a session under `file_key` opens.
+
+        A document read earlier is read again, so it has the cells the
+        session is about to load, unless it has edits the file does not.
+
+        Return `None` for an app, a notebook without a file, and a file
+        that cannot be read, which the session reports when it starts.
+        """
+        if self.app_sessions is not None:
+            return None
+        path = self._manager.resolve_file_key(file_key)
+        if path is None:
+            return None
+        record = self._record(path)
+        if record is None:
+            return None
+        try:
+            notebook = self.host.peek_notebook(record.id)
+            if notebook is None:
+                return await self.host.notebook(record.id)
+            async with self._files_lock:
+                if (
+                    self.session_for_notebook(record.id) is None
+                    and notebook.saved_etag == notebook.document.etag
+                ):
+                    await self._reload(
+                        notebook, Path(path), notebook.document.etag, None
+                    )
+        except Conflict:
+            return None
+        return notebook
 
     async def bind(
         self, notebook_id: protocol.NotebookId, session: Session

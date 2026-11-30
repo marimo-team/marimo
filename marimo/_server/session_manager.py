@@ -158,7 +158,7 @@ class SessionManager:
 
         # Initialize resume strategy
         self._resume_strategy = create_resume_strategy(
-            mode, self._repository, self._resolve_file_key
+            mode, self._repository, self.resolve_file_key
         )
 
         # Add recents tracking listener
@@ -215,7 +215,7 @@ class SessionManager:
         self, session_id: SessionId, file_key: MarimoFileKey
     ) -> str:
         if self.mode == SessionMode.EDIT:
-            return self._resolve_file_key(file_key) or file_key
+            return self.resolve_file_key(file_key) or file_key
         return session_id
 
     async def create_session(
@@ -515,10 +515,10 @@ class SessionManager:
     ) -> Session | None:
         """Get a session by file key."""
         return self._repository.get_by_file_key(
-            file_key, resolved_path=self._resolve_file_key(file_key)
+            file_key, resolved_path=self.resolve_file_key(file_key)
         )
 
-    def _resolve_file_key(self, file_key: MarimoFileKey) -> str | None:
+    def resolve_file_key(self, file_key: MarimoFileKey) -> str | None:
         """Best-effort canonical absolute path for a file key.
 
         File keys can be workspace-relative, so resolving against the server

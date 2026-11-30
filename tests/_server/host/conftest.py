@@ -125,6 +125,9 @@ class FakeManager:
         self.release = asyncio.Event()
         self.release.set()
 
+    def resolve_file_key(self, file_key: str) -> str | None:
+        return self.workspace.resolve(file_key)
+
     async def create_session(
         self,
         session_id: str,
