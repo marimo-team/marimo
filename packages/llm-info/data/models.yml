@@ -163,62 +163,6 @@ anthropic:
     limits: {context: 200000, output: 64000}
 
 openai:
-  - name: GPT-6 Astra Healthcare
-    model: gpt-6-astra-healthcare
-    description: ""
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text, image, pdf]
-    output_types: [text]
-    release_date: 2026-11-24
-    cost: {input: 10, output: 50}
-    reasoning_options:
-      - type: effort
-        values: [low, medium, high, xhigh, max]
-    limits: {context: 1050000, output: 128000}
-
-  - name: GPT-6.1 Sol Healthcare
-    model: gpt-6.1-sol-healthcare
-    description: ""
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text, image, pdf]
-    output_types: [text]
-    release_date: 2026-11-24
-    cost: {input: 2, output: 10}
-    reasoning_options:
-      - type: effort
-        values: [low, medium, high, xhigh, max]
-    limits: {context: 1050000, output: 128000}
-
-  - name: GPT-6.2 Astra Healthcare
-    model: gpt-6.2-astra-healthcare
-    description: ""
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text, image, pdf]
-    output_types: [text]
-    release_date: 2026-11-24
-    cost: {input: 8, output: 40}
-    reasoning_options:
-      - type: effort
-        values: [low, medium, high, xhigh, max]
-    limits: {context: 1050000, output: 128000}
-
-  - name: GPT-6.2 Sol Healthcare
-    model: gpt-6.2-sol-healthcare
-    description: ""
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text, image, pdf]
-    output_types: [text]
-    release_date: 2026-11-24
-    cost: {input: 2, output: 10}
-    reasoning_options:
-      - type: effort
-        values: [low, medium, high, xhigh, max]
-    limits: {context: 1050000, output: 128000}
-
   - name: GPT-6.2 Astra
     model: gpt-6.2-astra
     description: "Advanced reasoning model for complex coding, research, and professional work"
@@ -418,7 +362,7 @@ openai:
 google:
   - name: DeepSeek V4.1 Flash 1017
     model: deepseek-ai/deepseek-v4.1-flash-1017-maas
-    description: ""
+    description: "Vertex AI preview of DeepSeek V4.1 Flash for coding, visual reasoning, and tool use"
     roles: [chat, edit]
     capabilities: [thinking, tool_calling]
     input_types: [text, image]
@@ -696,48 +640,6 @@ google:
     limits: {context: 1000000, output: 128000}
 
 bedrock:
-  - name: GPT-6.2 Astra
-    model: openai.gpt-6.2-astra
-    description: ""
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text, image]
-    output_types: [text]
-    release_date: 2026-11-17
-    cost: {input: 8.8, output: 44}
-    reasoning_options:
-      - type: effort
-        values: [low, medium, high, xhigh, max]
-    limits: {context: 1050000, output: 128000}
-
-  - name: GPT-6.2 Sol
-    model: openai.gpt-6.2-sol
-    description: ""
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text, image]
-    output_types: [text]
-    release_date: 2026-11-17
-    cost: {input: 2.2, output: 11}
-    reasoning_options:
-      - type: effort
-        values: [low, medium, high, xhigh, max]
-    limits: {context: 1050000, output: 128000}
-
-  - name: GPT-6.2 Astra (US)
-    model: us.openai.gpt-6.2-astra
-    description: ""
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text, image]
-    output_types: [text]
-    release_date: 2026-11-17
-    cost: {input: 8.8, output: 44}
-    reasoning_options:
-      - type: effort
-        values: [low, medium, high, xhigh, max]
-    limits: {context: 1050000, output: 128000}
-
   - name: GPT-6.2 Astra (Global)
     model: global.openai.gpt-6.2-astra
     description: "Advanced reasoning model for complex coding, research, and professional work"
@@ -1081,7 +983,7 @@ bedrock:
 azure:
   - name: FW-Kimi-K3.1-Pro
     model: fw-kimi-k3.1-pro
-    description: ""
+    description: "Fireworks-hosted Moonshot AI reasoning model for long coding tasks, image analysis, and tool use"
     roles: [chat, edit]
     capabilities: [thinking, tool_calling]
     input_types: [text, image]
@@ -2040,32 +1942,6 @@ wandb:
     limits: {context: 131072, output: 131072}
 
 opencode-go:
-  - name: HungerG Free
-    model: hungerg-free
-    description: ""
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text, image]
-    output_types: [text]
-    release_date: 2026-11-24
-    cost: {input: 0, output: 0}
-    reasoning_options: []
-    limits: {context: 1000000, output: 65536}
-
-  - name: Hy4 flash Free
-    model: hy4-flash-free
-    description: ""
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text, image]
-    output_types: [text]
-    release_date: 2026-11-16
-    cost: {input: 0, output: 0}
-    reasoning_options:
-      - type: effort
-        values: [none, high]
-    limits: {context: 1048576, output: 65536}
-
   - name: LongCat-2.5
     model: longcat-2.5
     description: "Multimodal reasoning model from Meituan for text and image tasks with tool calling"
