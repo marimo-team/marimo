@@ -36,6 +36,9 @@ globalThis.IntersectionObserver ??= class {
   }
 } as never;
 
+// jsdom has no layout, so Range has no getClientRects (CodeMirror calls it)
+Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
+
 // Global setup for all tests
 beforeEach(() => {
   // Reset all mocks before each test

@@ -66,8 +66,11 @@ switch (value) {
 - Mount per-cell menu roots only while open, or share one root across the notebook.
   Preserve trigger identity, keyboard focus, touch gestures, and nested menus.
 - Give layout effects explicit dependencies. When a component has no visible content, avoid layout reads.
-- Test listener, dispatch, and layout-read counts in normal unit tests. Avoid timing thresholds for these guarantees.
-  Cover repeated mounts, final cleanup, queued work after destruction, unchanged results, and changed results.
-
 - Build cell editors only through `useLazyEditorMount`. Text operations across cells read and write cell documents (`getCellDocuments`, `writeCellCode`), since `getAllEditorViews` returns only the editors that are built.
 - `getCellEditorView` returns a built editor only. Use `ensureCellEditorView` for an explicit action on one cell, and `focusCellEditor` to build and focus one.
+- Use `withFullScreenAsRoot` and `withSmartCollisionBoundary` for portals. Define HOCs at module scope to preserve component identity.
+- Subscribe only to displayed per-cell state. For flush-only callbacks, use `useNotebookDocumentFlush` without subscribing to sync status.
+- Test listener, dispatch, and layout-read counts in normal unit tests. Avoid timing thresholds for these guarantees.
+  Cover repeated mounts, final cleanup, queued work after destruction, unchanged results, and changed results.
+- Use `createRenderTracker` (`src/__tests__/render-tracker.ts`) with React `Profiler` to count committed subtree renders.
+  Reset after mount effects settle, then assert affected IDs and counts for small and larger collections.
