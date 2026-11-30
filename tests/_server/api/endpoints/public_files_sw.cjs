@@ -20,7 +20,7 @@ function assertReleased(sw) {
 
 // Use the injected script so tests cover both sides of the protocol.
 const pageListeners = {};
-const registration = { active: { postMessage() {} }, update: async () => {} };
+const registration = { active: { postMessage() {} } };
 runInNewContext(page, {
   navigator: {
     serviceWorker: {
@@ -28,7 +28,6 @@ runInNewContext(page, {
         pageListeners[type] = listener;
       },
       register: async () => registration,
-      ready: Promise.resolve(registration),
     },
   },
   console,
@@ -268,4 +267,32 @@ test("page ignores unrelated messages and requests without a reply port", () => 
     ports: [],
   });
   assert.equal(replies, 0);
+});
+
+test("registration supports first installs and older active workers", async () => {
+  for (const hasActiveWorker of [false, true]) {
+    const messages = [];
+    const errors = [];
+    runInNewContext(page, {
+      navigator: {
+        serviceWorker: {
+          addEventListener() {},
+          register: async (url) => {
+            assert.equal(url, "./public-files-sw.js?v=3");
+            return {
+              active: hasActiveWorker
+                ? {
+                    postMessage: (message) => messages.push(message.notebookId),
+                  }
+                : null,
+            };
+          },
+        },
+      },
+      console: { error: (...args) => errors.push(args) },
+    });
+    await new Promise(setImmediate);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(messages, hasActiveWorker ? ["path%2Fnotebook.py"] : []);
+  }
 });

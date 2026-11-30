@@ -502,32 +502,13 @@ def _inject_service_worker(html: str, file_key: str) -> str:
                         event.ports[0].postMessage({{ notebookId }});
                     }}
                 }});
-                // Older workers still require the ID at page load.
-                function sendNotebookId(registration) {{
-                    if (registration.active) {{
-                        registration.active.postMessage({{ notebookId }});
-                        return;
-                    }}
-                    const worker = registration.installing || registration.waiting;
-                    if (worker) {{
-                        worker.addEventListener('statechange', function() {{
-                            if (worker.state === 'activated') {{
-                                registration.active.postMessage({{ notebookId }});
-                            }}
-                        }});
-                    }}
-                }}
                 navigator.serviceWorker.register('./public-files-sw.js?v=3')
-                    .then(sendNotebookId)
-                    .catch(function(error) {{
-                        console.error('Error registering service worker:', error);
-                    }});
-                navigator.serviceWorker.ready
                     .then(function(registration) {{
-                        return registration.update().then(() => sendNotebookId(registration));
+                        // Older active workers still require the ID at page load.
+                        registration.active?.postMessage({{ notebookId }});
                     }})
                     .catch(function(error) {{
-                        console.error('Error updating service worker:', error);
+                        console.error('Error registering service worker:', error);
                     }});
             }} else {{
                 console.warn(
