@@ -4,7 +4,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { createStore, Provider } from "jotai";
 import type { PropsWithChildren } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, onTestFinished } from "vitest";
 import type { NotebookTransport } from "@marimo-team/client";
 import type { AttachmentOutput } from "@marimo-team/client/protocol";
 import { ConnectionState } from "../types";
@@ -14,8 +14,12 @@ import {
   fakeBackend,
   fixtureMessages,
 } from "../../notebook/replica/__tests__/fixtures";
+import { mockAnimationFrames } from "@/__mocks__/animation-frames";
 import { useNotebookAttachments } from "@/core/notebook";
-import { activeNotebookReplicaAtom } from "../active-notebook";
+import {
+  activeNotebookReplicaAtom,
+  activeNotebookFrameAtom,
+} from "../active-notebook";
 
 vi.mock("../backend", () => ({ createEditorBackend: vi.fn() }));
 
@@ -95,9 +99,12 @@ describe("useNotebookReplica", () => {
     await act(async () => Promise.resolve());
     expect(store.get(activeNotebookReplicaAtom)).toBe(result.current);
     const [connection] = fake.opened;
+    const receive = (message: unknown) => {
+      connection.receive(message);
+    };
     act(() => {
       connection.open();
-      fixtureMessages("notebook-events.sse").forEach(connection.receive);
+      fixtureMessages("notebook-events.sse").forEach(receive);
     });
     expect(attachments.result.current.agents).toEqual([
       {
@@ -120,7 +127,7 @@ describe("useNotebookReplica", () => {
       (attachment) => attachment.kind === "browser",
     )!;
     act(() =>
-      connection.receive({
+      receive({
         event: "attachment",
         data: { attachment: { ...browser, name: "Firefox" } },
       }),
@@ -129,7 +136,7 @@ describe("useNotebookReplica", () => {
 
     const renamedAgent = { ...agents[0], name: "Renamed agent" };
     act(() =>
-      connection.receive({
+      receive({
         event: "attachment",
         data: { attachment: renamedAgent },
       }),
@@ -151,7 +158,9 @@ describe("useNotebookReplica", () => {
     await act(async () => Promise.resolve());
     const onNotification = vi.fn();
     rerender({ ...options, onNotification, url: () => "ws://redirected/ws" });
-    act(() => fake.notify());
+    act(() => {
+      fake.notify();
+    });
     expect(options.onNotification).not.toHaveBeenCalled();
     expect(onNotification).toHaveBeenCalledExactlyOnceWith({
       data: { op: "reload" },
@@ -176,12 +185,49 @@ describe("useNotebookReplica", () => {
     expect(store.get(result.current.connectionAtom)).toEqual({
       state: ConnectionState.OPEN,
     });
-    act(() => fake.opened.forEach((attempt) => attempt.receive(notification)));
+    act(() => {
+      fake.opened.forEach((attempt) => attempt.receive(notification));
+    });
     expect(options.onNotification).toHaveBeenCalledOnce();
     unmount();
     expect(active.signal.aborted).toBe(true);
     const attempts = fake.opened.length;
     await result.current.reconnect();
     expect(fake.opened).toHaveLength(attempts);
+  });
+});
+
+it("publishes views once per frame while delivering notifications immediately", async () => {
+  const advanceFrame = mockAnimationFrames();
+  const fake = makeTransport();
+  vi.mocked(createEditorBackend).mockReturnValue(
+    fakeBackend({ transport: fake.transport }),
+  );
+  const { result, options, store, unmount } = setup();
+  onTestFinished(unmount);
+  await act(async () => Promise.resolve());
+  const [connection] = fake.opened;
+  act(() => {
+    connection.open();
+    fixtureMessages("notebook-events.sse").forEach(connection.receive);
+  });
+  act(advanceFrame);
+  const changed = vi.fn();
+  const frame = store.get(activeNotebookFrameAtom)!;
+  onTestFinished(store.sub(frame.executionsAtom, changed));
+  options.onNotification.mockClear();
+  act(() => {
+    fixtureMessages("run-cells.sse").forEach(connection.receive);
+    connection.receive(notification);
+  });
+  expect(changed).not.toHaveBeenCalled();
+  expect(options.onNotification).toHaveBeenCalledOnce();
+  expect(store.get(result.current.executionsAtom)).not.toBe(
+    store.get(frame.executionsAtom),
+  );
+  act(advanceFrame);
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(options.onNotification).toHaveBeenCalledExactlyOnceWith({
+    data: { op: "reload" },
   });
 });

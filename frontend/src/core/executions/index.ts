@@ -12,6 +12,8 @@
 export {
   cellExecutionInputsAtom,
   cellFreshnessAtom,
+  frameCellExecutionInputsAtom,
+  frameCellFreshnessAtom,
   cellOutlineAtom,
   cellOutputAtom,
   cellOutputInputsAtom,

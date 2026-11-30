@@ -77,9 +77,16 @@ import {
 } from "../../notebook/replica/__tests__/fixtures";
 import { MockExecutions } from "@/__mocks__/executions";
 import { VirtualFileTracker } from "@/core/static/virtual-file-tracker";
+import { mockAnimationFrames } from "@/__mocks__/animation-frames";
+
 import { useNotebookSession } from "../useNotebookSession";
 import type { CellAnalysis } from "@marimo-team/client/protocol";
 import { type NotebookTransport, StreamStopped } from "@marimo-team/client";
+
+let advanceFrame: () => void;
+beforeEach(() => {
+  advanceFrame = mockAnimationFrames();
+});
 
 const C1 = cellId("c1");
 
@@ -131,12 +138,18 @@ function connection(fake: FakeTransport) {
     }
     return attempt;
   };
+  // Each delivery represents a complete frame. Tests can group events explicitly.
+  const frame = (...messages: unknown[]) => {
+    messages.forEach((message) => current().receive(message));
+    advanceFrame();
+  };
   return {
+    frame,
     open: () => current().open(),
-    receive: (message: unknown) => current().receive(message),
+    receive: (message: unknown) => frame(message),
     /** Deliver a notification as the session routes frame it. */
     send: (notification: unknown) =>
-      current().receive({ event: "marimo", data: { marimo: notification } }),
+      frame({ event: "marimo", data: { marimo: notification } }),
     /** Deliver a snapshot of the notebook, ending in the stream's `ready`. */
     ready: () => {
       for (const message of fixtureMessages("notebook-events.sse")) {
@@ -145,6 +158,7 @@ function connection(fake: FakeTransport) {
           break;
         }
       }
+      advanceFrame();
     },
     /** End the connection so the stream reconnects. */
     drop: () => current().drop(),
@@ -1013,7 +1027,7 @@ it.each(["callback-output", "pdb-output"] as const)(
   },
 );
 
-it.each(["live", "replay"])(
+it.each(["live", "replay", "batched"])(
   "interleaves %s command output with untimed execution items",
   async (mode) => {
     const store = createStore();
@@ -1051,7 +1065,7 @@ it.each(["live", "replay"])(
         }
         conn.receive(event);
       }
-      conn.send({
+      const callback = {
         op: "callback-output",
         cell_id: id,
         replace: mode === "replay",
@@ -1064,9 +1078,17 @@ it.each(["live", "replay"])(
           },
         ],
         after_seq: [0],
-      });
-      if (mode === "live") {
-        conn.receive(line(1, "C"));
+      };
+      if (mode === "batched") {
+        conn.frame(
+          { event: "marimo", data: { marimo: callback } },
+          line(1, "C"),
+        );
+      } else {
+        conn.send(callback);
+        if (mode === "live") {
+          conn.receive(line(1, "C"));
+        }
       }
     });
     expect(rows()).toEqual(["ABC"]);

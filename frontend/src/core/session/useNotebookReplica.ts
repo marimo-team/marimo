@@ -14,9 +14,13 @@ import type {
 } from "../kernel/messages";
 import {
   createNotebookReplica,
+  createReplicaFrame,
   type NotebookReplica,
 } from "../notebook/replica";
-import { activeNotebookReplicaAtom } from "./active-notebook";
+import {
+  activeNotebookReplicaAtom,
+  activeNotebookFrameAtom,
+} from "./active-notebook";
 import { createEditorBackend, type EditorBackendOptions } from "./backend";
 
 type Options = EditorBackendOptions & {
@@ -62,6 +66,11 @@ export function useNotebookReplica(options: Options): NotebookReplica {
   );
 
   useEffect(() => {
+    const lifetime = new AbortController();
+    const frame = createReplicaFrame(store, replica, {
+      signal: lifetime.signal,
+    });
+    store.set(activeNotebookFrameAtom, frame);
     store.set(activeNotebookReplicaAtom, replica);
     const disconnect = replica.connect(backend, {
       ...consoleObservers({ addLogs, startCellConsole }, onExecution),
@@ -72,7 +81,11 @@ export function useNotebookReplica(options: Options): NotebookReplica {
       },
     });
     return () => {
+      lifetime.abort();
       disconnect();
+      if (store.get(activeNotebookFrameAtom) === frame) {
+        store.set(activeNotebookFrameAtom, null);
+      }
       if (store.get(activeNotebookReplicaAtom) === replica) {
         store.set(activeNotebookReplicaAtom, null);
       }

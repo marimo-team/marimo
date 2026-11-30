@@ -24,7 +24,7 @@ import { getEditorCodeAsPython } from "@/core/codemirror/language/utils";
 import { useResolvedMarimoConfig } from "@/core/config/config";
 import { CSSClasses } from "@/core/constants";
 import {
-  cellExecutionInputsAtom,
+  frameCellExecutionInputsAtom,
   scratchStatus,
   useScratchOutput,
 } from "@/core/executions";
@@ -73,7 +73,7 @@ export const ScratchPad: React.FC = () => {
   const cellRuntime = useCellRuntime(cellId);
   const output = useScratchOutput();
   const status = scratchStatus(
-    useAtomValue(cellExecutionInputsAtom).executions,
+    useAtomValue(frameCellExecutionInputsAtom).executions,
   );
   const consoleOutputs = cellRuntime?.consoleOutputs;
   const answerPrompt = useAnswerPrompt(cellId);

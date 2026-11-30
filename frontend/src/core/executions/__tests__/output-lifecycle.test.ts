@@ -5,14 +5,21 @@ import type { NotebookTransport } from "@marimo-team/client";
 import type * as Protocol from "@marimo-team/client/protocol";
 import { createStore } from "jotai";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { mockAnimationFrames } from "@/__mocks__/animation-frames";
 import { MockExecutions } from "@/__mocks__/executions";
 import { cellId, runId } from "@/__tests__/branded";
-import { createNotebookReplica } from "@/core/notebook/replica";
+import {
+  createNotebookReplica,
+  createReplicaFrame,
+} from "@/core/notebook/replica";
 import {
   fakeBackend,
   fixtureMessages,
 } from "@/core/notebook/replica/__tests__/fixtures";
-import { activeNotebookReplicaAtom } from "@/core/session/active-notebook";
+import {
+  activeNotebookReplicaAtom,
+  activeNotebookFrameAtom,
+} from "@/core/session/active-notebook";
 import { Deferred } from "@/utils/Deferred";
 import {
   acceptRun,
@@ -48,12 +55,22 @@ async function setup() {
       }),
   });
   const store = createStore();
+  const advanceFrame = mockAnimationFrames();
+  const lifetime = new AbortController();
+  onTestFinished(() => lifetime.abort());
   const replica = createNotebookReplica(store);
+  store.set(
+    activeNotebookFrameAtom,
+    createReplicaFrame(store, replica, { signal: lifetime.signal }),
+  );
   store.set(activeNotebookReplicaAtom, replica);
   const disconnect = replica.connect(backend, { onNotification: vi.fn() });
   onTestFinished(disconnect);
   let attempt = await opened.promise;
-  const message: Attempt["message"] = (frame) => attempt.message(frame);
+  const message: Attempt["message"] = (frame) => {
+    attempt.message(frame);
+    advanceFrame();
+  };
   const reconnect = async () => {
     opened = new Deferred<Attempt>();
     attempt.drop();

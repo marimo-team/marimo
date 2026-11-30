@@ -19,7 +19,10 @@ import {
   type Result,
 } from "@/core/notebook/replica";
 import { shown } from "@/core/notebook/replica";
-import { activeNotebookReplicaAtom } from "@/core/session/active-notebook";
+import {
+  activeNotebookReplicaAtom,
+  activeNotebookFrameAtom,
+} from "@/core/session/active-notebook";
 
 type Store = ReturnType<typeof createStore>;
 
@@ -319,6 +322,8 @@ export const MockExecutions = {
       resultsAtom: atom(results(entries)),
     } satisfies NotebookReplica;
     store.set(activeNotebookReplicaAtom, replica);
+    // Selector tests share current inputs; frame scheduling is tested separately.
+    store.set(activeNotebookFrameAtom, replica);
     return replica;
   },
 };
