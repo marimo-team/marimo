@@ -178,6 +178,85 @@ describe("executions resource", () => {
     expect(resource(cleared).latest.get(C3)).toBe("e12");
   });
 
+  it("resolves execution items across an interrupted replay, even before the cell arrives", () => {
+    const cell = snapshot.find(
+      (e) => e.event === "cell" && e.data.cell.id === C3,
+    )!;
+    const execution = runCells.find(
+      (e) =>
+        e.event === "execution" &&
+        e.data.execution.id === "e12" &&
+        e.data.execution.state.status === "completed",
+    )!;
+    const variable = runCells.find((e) => e.event === "variable")!;
+    const output = event({
+      event: "output",
+      data: {
+        output: {
+          id: "e12:output",
+          execution_id: "e12",
+          media: { mimetype: "text/plain", data: "42" },
+        },
+      },
+    });
+    const consoleEntry = event({
+      event: "console",
+      data: {
+        console: {
+          id: "log",
+          execution_id: "e12",
+          seq: 0,
+          content: { kind: "text", stream: "stdout", text: "printed" },
+        },
+      },
+    });
+    const input = event({
+      event: "input",
+      data: {
+        input: {
+          id: "prompt",
+          execution_id: "e12",
+          seq: 1,
+          prompt: "Name?",
+          password: false,
+          status: "answered",
+        },
+      },
+    });
+    const items = [output, consoleEntry, input, variable];
+    const ready = event({ event: "ready", id: "210", data: {} });
+
+    const expected = resource(replay([cell, execution, ...items, ready]));
+    const partial = replay(items, reducer.resume(replay([ready])));
+    const resumed = resource(
+      replay([execution, cell, ready], reducer.resume(partial)),
+    );
+    expect(resumed.results.get(C3)).toEqual(expected.results.get(C3));
+    expect(resumed.variables.get(C3)).toEqual(expected.variables.get(C3));
+    expect(itemsInOrder(resumed.executions.get("e12")!)).toEqual(
+      itemsInOrder(expected.executions.get("e12")!),
+    );
+  });
+
+  it("drops removed pending items and rejects dangling references at ready", () => {
+    const variable = runCells.find((e) => e.event === "variable")!;
+    const consoleEntry = snapshot.find((e) => e.event === "console")!;
+    const ready = event({ event: "ready", id: "200", data: {} });
+    const pending = replay([variable, consoleEntry]);
+    expect(() => replay([ready], pending)).toThrow("execution is missing");
+    const reset = reducer.reduce(pending, { event: "reset", data: {} });
+    expect(resource(replay([ready], reset))).toBe(executions.initial);
+    const cleared = replay(
+      [
+        removed("variable", variable.data.variable.id, "101"),
+        removed("execution", consoleEntry.data.console.execution_id, "102"),
+        ready,
+      ],
+      pending,
+    );
+    expect(resource(cleared).executions.size).toBe(0);
+  });
+
   it("orders items by seq, replaces them by id, and drops orphans", () => {
     const start = replay(snapshot);
     const prompted = resource(replay(inputs.slice(0, -1), start));

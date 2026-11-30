@@ -169,17 +169,19 @@ describe("output lifetime", () => {
     },
   );
 
-  it.each(["predecessor first", "successor first"])(
-    "recovers a retained display with the %s in the snapshot",
-    async (order) => {
+  it.each([
+    ["previous", "output", "running"],
+    ["running", "previous", "output"],
+    ["running", "output", "previous"],
+    ["output", "previous", "running"],
+  ] as const)(
+    "recovers the display from a snapshot ordered %s, %s, %s",
+    async (...order) => {
       const { store, replica, snapshot, emit, remove } = await setup();
       const [previous, output] = MockExecutions.shown(C1, text("42"));
       const running = MockExecutions.running(C1);
-      snapshot(
-        order === "predecessor first"
-          ? [previous, output, running]
-          : [running, previous, output],
-      );
+      const records = { previous, output, running };
+      snapshot(order.map((key) => records[key]));
       expect(store.get(cellOutputAtom(C1))?.data).toBe("42");
       expect(store.get(replica.executionsAtom).latest.get(C1)).toBe(running.id);
 

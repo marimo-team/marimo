@@ -20,9 +20,8 @@ export interface Result {
  * output revision. Other items stay with the stream's copy of the execution.
  *
  * A cell has an entry from its `cell` event until its removal, null until
- * it has a result. Cells precede their executions on the stream, so a
- * completion for a cell without an entry belongs to a cell the document
- * no longer has.
+ * it has a result. If the cell arrives after its execution during catch-up,
+ * the replica fills its entry from the execution it has already received.
  */
 export type Results = ReadonlyMap<Protocol.CellId, Result | null>;
 
