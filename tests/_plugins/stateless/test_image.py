@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from marimo._dependencies.dependencies import DependencyManager
+from marimo._output.hypertext import Html
 from marimo._plugins.stateless.image import image
 from marimo._runtime.context import get_context
 from marimo._runtime.runtime import Kernel
@@ -211,6 +212,24 @@ def test_image_constructor(tmp_path: Path):
     img_path.touch()
     result = image(img_path)
     assert result.text.startswith("<img src='data:image/png;base64,")
+
+
+def test_image_caption_str_is_escaped():
+    result = image(
+        "https://marimo.io/logo.png",
+        caption="<img src=x onerror=alert(1)> & \"quoted\" 'text'",
+    )
+    assert "<img src=x" not in result.text
+    assert (
+        "&lt;img src=x onerror=alert(1)&gt; &amp; "
+        "&quot;quoted&quot; &#x27;text&#x27;</figcaption>"
+    ) in result.text
+
+
+def test_image_caption_html_renders_unchanged():
+    caption = Html("<b>bold</b> &amp; <i>italic</i>")
+    result = image("https://marimo.io/logo.png", caption=caption)
+    assert "><b>bold</b> &amp; <i>italic</i></figcaption>" in result.text
 
 
 @pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")
