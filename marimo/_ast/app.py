@@ -215,11 +215,12 @@ class AppKernelRunnerRegistry:
         return len(self._runners)
 
     def get_runner(self, app: App) -> AppKernelRunner:
-        app_runners = self._runners.setdefault(threading.get_ident(), {})
-        runner = app_runners.get(app, None)
+        tid = threading.get_ident()
+        runner = self._runners.get(tid, {}).get(app)
         if runner is None:
             runner = AppKernelRunner(InternalApp(app))
-            app_runners[app] = runner
+            # App finalizers can remove the thread's entry during construction.
+            self._runners.setdefault(tid, {})[app] = runner
         return runner
 
     def remove_runner(self, app: App) -> None:
