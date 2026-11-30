@@ -5,7 +5,6 @@ from typing import Annotated
 
 import msgspec
 
-AGENT_MESSAGE_TYPE = "marimo.pair.agent-message"
 AGENT_MESSAGE_V1 = "marimo.agents.message.v1"
 MAX_AGENT_MESSAGE_BYTES = 65_536
 

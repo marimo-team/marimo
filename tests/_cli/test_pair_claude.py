@@ -7,7 +7,6 @@ import queue
 import socket
 import sys
 import threading
-import urllib.request
 from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import Mock
@@ -21,7 +20,7 @@ from marimo._cli.pair.delivery import DeliveryTarget, ProcessHandle
 from marimo._cli.pair.forwarder import ForwarderConfig, start_forwarder
 from marimo._cli.pair.harnesses import detect_target, harness_for
 from marimo._cli.pair.harnesses.claude import ClaudeHarness
-from tests._cli._pair_server import pair_test_server
+from tests._cli._pair_server import emit_agent_message, pair_test_server
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -247,14 +246,7 @@ def test_detached_forwarder_delivers_to_claude_socket(
         thread.start()
         try:
             message = {"error": "Claude socket delivery 🐍"}
-            request = urllib.request.Request(
-                f"{server.url}/api/pair/notebooks/{server.stable_session_id}/messages",
-                method="POST",
-                data=json.dumps(message).encode(),
-                headers={"Content-Type": "application/json"},
-            )
-            with urllib.request.urlopen(request, timeout=5) as response:
-                assert response.status == 202
+            emit_agent_message(host, server.notebook_id, message)
             frames = received.get(timeout=10)
             assert frames[0] == {
                 "type": "auth",

@@ -120,7 +120,9 @@ def custom_event(
 
 
 def agent_message(value: object) -> SSEEvent:
-    return custom_event("marimo.pair.agent-message", value)
+    return custom_event(
+        "marimo.agents.message.v1", {"message": value, "to": None}
+    )
 
 
 def test_coalescing_bounds_final_messages(
@@ -466,7 +468,7 @@ def test_reconnect_uses_processed_cursor_and_ignores_old_removal(
         [
             attached(),
             SSEEvent("ready", "{}", "10"),
-            custom_event("marimo.pair.agent-message", "first", "11"),
+            message_event({"message": "first", "to": None}, "11"),
             message_event({"message": "other agent", "to": "other"}, "12"),
             message_event({"message": "missing recipient"}, "13"),
             message_event({"message": "invalid recipient", "to": 1}, "14"),

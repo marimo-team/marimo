@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+import msgspec
 import websockets.sync.client
 
 if TYPE_CHECKING:
@@ -19,6 +20,34 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from websockets.sync.client import ClientConnection
+
+    from marimo._cli.pair.client import HostEndpoint
+
+
+def emit_agent_message(
+    host: HostEndpoint,
+    notebook_id: str,
+    message: object,
+    *,
+    to: str | None = None,
+) -> None:
+    request = urllib.request.Request(
+        f"{host.url}/notebooks/{notebook_id}/emit",
+        method="POST",
+        data=msgspec.json.encode(
+            {
+                "type": "marimo.agents.message.v1",
+                "data": {"message": message, "to": to},
+            }
+        ),
+        headers={
+            "Authorization": f"Bearer {host.token}",
+            "Content-Type": "application/json",
+            "Idempotency-Key": str(uuid.uuid4()),
+        },
+    )
+    with urllib.request.urlopen(request, timeout=5) as response:
+        assert response.status == 204
 
 
 @dataclass(frozen=True)

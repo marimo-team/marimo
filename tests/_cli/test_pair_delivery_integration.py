@@ -30,7 +30,7 @@ from marimo._cli.pair.connection import ConnectionStore, connection_identity
 from marimo._cli.pair.delivery import DeliveryTarget, ProcessHandle
 from marimo._cli.pair.forwarder import ForwarderConfig
 from marimo._cli.pair.harnesses.codex import CodexHarness
-from tests._cli._pair_server import pair_test_server
+from tests._cli._pair_server import emit_agent_message, pair_test_server
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -239,20 +239,10 @@ def test_detached_delivery_replacement_and_files(
                     assert json.loads(again.stdout)["stdout"] == "automatic\n"
                     assert store.load(record.identity) == record
 
-            def send(payload: object) -> None:
-                request = urllib.request.Request(
-                    f"{server.url}/api/pair/notebooks/{server.stable_session_id}/messages",
-                    data=json.dumps(payload).encode("utf-8"),
-                    headers={
-                        "Content-Type": "application/json",
-                        "Authorization": "Bearer editor-test-secret",
-                    },
-                    method="POST",
-                )
-                with urllib.request.urlopen(request, timeout=5) as response:
-                    assert response.status == 202
-
-            send(
+            host = resolve_host(server.url)
+            emit_agent_message(
+                host,
+                server.notebook_id,
                 {
                     "type": "cell-output",
                     "code": "1/0",
@@ -260,7 +250,7 @@ def test_detached_delivery_replacement_and_files(
                         "message": "division by zero",
                         "traceback": "full\ntraceback",
                     },
-                }
+                },
             )
             first = wait_messages(inbox, 3)
             assert {message["thread"] for message in first} == {
@@ -271,7 +261,7 @@ def test_detached_delivery_replacement_and_files(
             assert first[0]["message"] == first[1]["message"]
 
             large = {"lens": "😀" * 10000}
-            send(large)
+            emit_agent_message(host, server.notebook_id, large)
             messages = wait_messages(inbox, 6)
             references = []
             for message in messages[3:]:
@@ -298,7 +288,6 @@ def test_detached_delivery_replacement_and_files(
                 assert result.success, (result.stdout, result.stderr)
 
             target_id = records[0].identity
-            host = resolve_host(server.url)
             with ExitStack() as stack:
                 streams = []
                 for record in records[:2]:
@@ -439,6 +428,7 @@ def test_subprocess_reconnect_replays_messages_and_server_detach(
             token=host.token,
             identity="observer",
             name="Replay observer",
+            kind="human",
             read_timeout=10,
         )
         events = iter_sse(observer)
@@ -477,16 +467,6 @@ def test_subprocess_reconnect_replays_messages_and_server_detach(
                         return identity
             raise AssertionError("No forwarder attachment")
 
-        def send(message: str) -> None:
-            request = urllib.request.Request(
-                f"{server.url}/api/pair/notebooks/{server.stable_session_id}/messages",
-                method="POST",
-                data=json.dumps(message).encode(),
-                headers={"Content-Type": "application/json"},
-            )
-            with urllib.request.urlopen(request, timeout=5) as response:
-                assert response.status == 202
-
         assert process.stdout is not None
         output = process.stdout
 
@@ -514,21 +494,22 @@ def test_subprocess_reconnect_replays_messages_and_server_detach(
         try:
             assert receive() in (b"attached\n", b"attached\r\n")
             first_id = attachment()
-            send("before drop")
+            emit_agent_message(host, server.notebook_id, "before drop")
             wait_messages(tmp_path / "inbox.jsonl", 1)
             process.stdin.write(b"drop\n")
             process.stdin.flush()
             cursor = json.loads(receive())["cursor"]
             assert isinstance(cursor, str)
             assert cursor
-            # The observer keeps the producer guard satisfied during the gap.
-            send("during gap")
+            emit_agent_message(
+                host, server.notebook_id, "during gap", to=config.identity
+            )
             process.stdin.write(b"resume\n")
             process.stdin.flush()
             second_id = attachment()
             assert second_id != first_id
             wait_messages(tmp_path / "inbox.jsonl", 2)
-            send("after reconnect")
+            emit_agent_message(host, server.notebook_id, "after reconnect")
             messages = wait_messages(tmp_path / "inbox.jsonl", 3)
             assert [
                 message["message"].rsplit("\n", 1)[1] for message in messages

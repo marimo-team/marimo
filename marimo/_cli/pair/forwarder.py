@@ -49,7 +49,6 @@ from marimo._cli.pair.target import (
 )
 from marimo._core.protocol import CustomMessage
 from marimo._messaging.messages import (
-    AGENT_MESSAGE_TYPE,
     AGENT_MESSAGE_V1,
     AgentMessage,
     validate_sender,
@@ -286,8 +285,6 @@ def _wait_reconnect(inbox: Inbox, delay: float) -> bool:
 def _message_for_agent(data: str, identity: str) -> AgentMessage | None:
     try:
         custom = msgspec.json.decode(data, type=CustomMessage).custom
-        if custom.type == AGENT_MESSAGE_TYPE:
-            return AgentMessage(message=custom.data, to=None)
         if custom.type == AGENT_MESSAGE_V1:
             message = msgspec.convert(custom.data, type=AgentMessage)
             validate_sender(message.sender)
