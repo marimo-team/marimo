@@ -19,6 +19,7 @@ from marimo._ast.visitor import AnnotationData, Name, VariableData
 from marimo._runtime.dataflow import topological_sort
 from marimo._runtime.dataflow.topology import GraphTopology
 from marimo._types.ids import CellId_t
+from marimo._utils.memoize import lru_cache_with_copy
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -73,6 +74,12 @@ class TopLevelType(Enum):
     UNRESOLVED = "unresolved"
 
 
+@lru_cache_with_copy(maxsize=4096)
+def _compile_for_serialization(code: str, cell_id: CellId_t) -> CellImpl:
+    # Local names are mangled with the cell ID, so it belongs in the key.
+    return compile_cell(code, cell_id=cell_id)
+
+
 class TopLevelStatus:
     """Status of a cell during serialization"""
 
@@ -122,8 +129,8 @@ class TopLevelStatus:
 
         if self._cell is None:
             try:
-                self._cell = compile_cell(
-                    self.code, cell_id=self.cell_id
+                self._cell = _compile_for_serialization(
+                    self.code, self.cell_id
                 ).configure(self.cell_config)
             except SyntaxError:
                 # Keep default

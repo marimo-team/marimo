@@ -166,3 +166,10 @@ marimo-version: 0.23.13
 """
 
     assert contents_differ_excluding_generated_with(original, generated)
+
+
+def test_version_like_lines_in_cell_content_are_compared():
+    for version in ('__generated_with = "1"', "marimo-version: 1"):
+        original = f'{version}\ntext = """\n{version}\n"""'
+        changed = f'{version}\ntext = """\n{version.replace("1", "2")}\n"""'
+        assert contents_differ_excluding_generated_with(original, changed)

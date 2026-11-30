@@ -146,3 +146,118 @@ def test_memoization_on_class_methods() -> None:
     # Ensure memoization doesn't work across instances
     assert obj1.test_method.__func__ is obj2.test_method.__func__
     assert obj1.test_method.__self__ is not obj2.test_method.__self__
+
+
+def test_copying_cache_isolates_hits_and_misses() -> None:
+    from marimo._utils.memoize import lru_cache_with_copy
+
+    calls = 0
+
+    @lru_cache_with_copy(maxsize=2)
+    def analyze(source: str) -> dict[str, list[str]]:
+        nonlocal calls
+        calls += 1
+        return {"names": [source]}
+
+    analyze("x")["names"].clear()
+    analyze("x")["names"].append("polluted")
+    assert analyze("x") == {"names": ["x"]}
+    assert calls == 1
+
+
+def test_copying_cache_eviction_and_disposal() -> None:
+    import weakref
+
+    from marimo._utils.memoize import lru_cache_with_copy
+
+    class Analysis:
+        pass
+
+    retained: list[weakref.ReferenceType[Analysis]] = []
+
+    @lru_cache_with_copy(maxsize=2)
+    def analyze(_source: str) -> Analysis:
+        result = Analysis()
+        retained.append(weakref.ref(result))
+        return result
+
+    analyze("a")
+    analyze("b")
+    analyze("a")
+    analyze("c")
+    assert len(retained) == 3
+    assert retained[0]() is not None
+    assert retained[1]() is None  # b was least recently used
+    assert retained[2]() is not None
+    analyze.cache_clear()
+    assert all(ref() is None for ref in retained)
+    analyze("a")
+    assert len(retained) == 4
+
+
+def test_copying_cache_retries_failures() -> None:
+    import pytest
+
+    from marimo._utils.memoize import lru_cache_with_copy
+
+    calls = 0
+
+    @lru_cache_with_copy(maxsize=1)
+    def analyze(source: str) -> str:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise SyntaxError(source)
+        return source
+
+    with pytest.raises(SyntaxError):
+        analyze("x")
+    assert analyze("x") == analyze("x") == "x"
+    assert calls == 2
+    with pytest.raises(ValueError, match="maxsize must be positive"):
+        lru_cache_with_copy(maxsize=0)
+
+
+def test_copying_cache_recomputes_when_copy_exceeds_recursion_limit() -> None:
+    from marimo._utils.memoize import lru_cache_with_copy
+
+    class Analysis:
+        def __init__(self) -> None:
+            self.names = ["x"]
+
+        def __deepcopy__(self, memo: dict[int, object]) -> Analysis:
+            del memo
+            raise RecursionError("result too deep to copy")
+
+    calls = 0
+
+    @lru_cache_with_copy(maxsize=1)
+    def analyze() -> Analysis:
+        nonlocal calls
+        calls += 1
+        return Analysis()
+
+    first = analyze()
+    first.names.clear()
+    second = analyze()
+    assert second.names == ["x"]
+    assert second is not first
+    assert calls == 3  # Initial cached result, then two fresh results.
+
+
+def test_copying_cache_propagates_function_recursion_errors() -> None:
+    import pytest
+
+    from marimo._utils.memoize import lru_cache_with_copy
+
+    calls = 0
+
+    @lru_cache_with_copy(maxsize=1)
+    def analyze() -> None:
+        nonlocal calls
+        calls += 1
+        raise RecursionError("analysis failed")
+
+    with pytest.raises(RecursionError, match="analysis failed"):
+        analyze()
+    assert calls == 1
