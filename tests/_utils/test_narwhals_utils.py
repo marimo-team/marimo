@@ -298,8 +298,7 @@ def test_dataframe_to_csv_decimal_comma(lazy: bool, separator: str) -> None:
     ]
 
 
-@pytest.mark.requires("polars")
-@pytest.mark.requires("pyarrow")
+@pytest.mark.requires("polars", "pyarrow")
 def test_dataframe_to_csv_decimal_comma_only_changes_floats() -> None:
     import datetime
 
