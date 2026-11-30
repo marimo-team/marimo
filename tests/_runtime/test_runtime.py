@@ -33,6 +33,7 @@ from marimo._messaging.errors import (
 from marimo._messaging.notification import (
     CellNotification,
     ExecutionNotification,
+    RemoveUIElementsNotification,
     VariablesNotification,
     VariableValuesNotification,
 )
@@ -5827,3 +5828,20 @@ def test_executor_cache_is_owned_by_each_kernel() -> None:
         with mocked_kernel_session() as second:
             assert second.kernel._executor is not first_executor
         assert resolver.call_count == 2
+
+
+async def test_ui_cleanup_is_only_sent_after_ui_registration(
+    mocked_kernel: MockedKernel, exec_req: ExecReqProvider
+) -> None:
+    kernel = mocked_kernel.k
+    plain = exec_req.get("x = 1")
+    widget = exec_req.get("import marimo as mo; slider = mo.ui.slider(0, 10)")
+    await kernel.run([plain, widget])
+    mocked_kernel.stream.messages.clear()
+    await kernel.run([plain, widget])
+    removals = [
+        message
+        for message in mocked_kernel.stream.parsed_operations
+        if isinstance(message, RemoveUIElementsNotification)
+    ]
+    assert removals == [RemoveUIElementsNotification(cell_id=widget.cell_id)]

@@ -624,3 +624,16 @@ def test_current_result_keeps_its_outputs_as_the_execution_changes() -> None:
     assert current is not None
     assert current.outputs == (updated,)
     assert result.outputs == (output,)
+
+
+def test_empty_display_does_not_create_an_output() -> None:
+    executions = Executions()
+    executions.begin(run("r1"), "request")
+    executions.observe(planned("r1", ("e1", "a")), RUNTIME)
+    eid = protocol.ExecutionId("e1")
+    executions.observe(be.Started(eid), RUNTIME)
+    assert executions.observe(be.Displayed(eid, None), RUNTIME) == []
+    complete(executions, "e1")
+    current = executions.current(protocol.CellId("a"))
+    assert current is not None
+    assert current.output is None

@@ -253,6 +253,7 @@ class SessionImpl(Session):
         self.room = Room()
         self.connection_generation = 0
         self._kernel_manager = kernel_manager
+        self._instantiated = False
         self.ttl_seconds = (
             ttl_seconds if ttl_seconds is not None else _DEFAULT_TTL_SECONDS
         )
@@ -533,7 +534,9 @@ class SessionImpl(Session):
         http_request: HTTPRequest | None,
         execution_requests: Sequence[ExecuteCellCommand] | None = None,
     ) -> None:
-        """Instantiate the app."""
+        """Submit initialization once per kernel. Retry failed submissions."""
+        if self._instantiated:
+            return
         app = self.app_file_manager.app
 
         if execution_requests is None:
@@ -560,6 +563,8 @@ class SessionImpl(Session):
             ),
             from_consumer_id=None,
         )
+
+        self._instantiated = True
 
     def __repr__(self) -> str:
         return format_repr(
