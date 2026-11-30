@@ -14,8 +14,12 @@ import {
   fakeBackend,
   fixtureMessages,
 } from "../../notebook/replica/__tests__/fixtures";
+import { mockAnimationFrames } from "@/__mocks__/animation-frames";
 import { useNotebookAttachments } from "@/core/notebook";
-import { activeNotebookReplicaAtom } from "../active-notebook";
+import {
+  activeNotebookReplicaAtom,
+  activeNotebookFrameAtom,
+} from "../active-notebook";
 
 vi.mock("../backend", () => ({ createEditorBackend: vi.fn() }));
 
@@ -97,7 +101,6 @@ describe("useNotebookReplica", () => {
     const [connection] = fake.opened;
     const receive = (message: unknown) => {
       connection.receive(message);
-      result.current.flush();
     };
     act(() => {
       connection.open();
@@ -151,13 +154,12 @@ describe("useNotebookReplica", () => {
     vi.mocked(createEditorBackend).mockReturnValue(
       fakeBackend({ transport: fake.transport }),
     );
-    const { result, rerender, options, unmount } = setup();
+    const { rerender, options, unmount } = setup();
     await act(async () => Promise.resolve());
     const onNotification = vi.fn();
     rerender({ ...options, onNotification, url: () => "ws://redirected/ws" });
     act(() => {
       fake.notify();
-      result.current.flush();
     });
     expect(options.onNotification).not.toHaveBeenCalled();
     expect(onNotification).toHaveBeenCalledExactlyOnceWith({
@@ -185,7 +187,6 @@ describe("useNotebookReplica", () => {
     });
     act(() => {
       fake.opened.forEach((attempt) => attempt.receive(notification));
-      result.current.flush();
     });
     expect(options.onNotification).toHaveBeenCalledOnce();
     unmount();
@@ -196,7 +197,8 @@ describe("useNotebookReplica", () => {
   });
 });
 
-it("publishes a frame once and delivers queued notifications through the hook", async () => {
+it("publishes views once per frame while delivering notifications immediately", async () => {
+  const advanceFrame = mockAnimationFrames();
   const fake = makeTransport();
   vi.mocked(createEditorBackend).mockReturnValue(
     fakeBackend({ transport: fake.transport }),
@@ -208,22 +210,22 @@ it("publishes a frame once and delivers queued notifications through the hook", 
   act(() => {
     connection.open();
     fixtureMessages("notebook-events.sse").forEach(connection.receive);
-    result.current.flush();
   });
-  vi.useFakeTimers();
-  onTestFinished(() => {
-    vi.useRealTimers();
-  });
+  act(advanceFrame);
   const changed = vi.fn();
-  onTestFinished(store.sub(result.current.executionsAtom, changed));
+  const frame = store.get(activeNotebookFrameAtom)!;
+  onTestFinished(store.sub(frame.executionsAtom, changed));
   options.onNotification.mockClear();
   act(() => {
     fixtureMessages("run-cells.sse").forEach(connection.receive);
     connection.receive(notification);
   });
   expect(changed).not.toHaveBeenCalled();
-  expect(options.onNotification).not.toHaveBeenCalled();
-  act(() => vi.advanceTimersByTime(32));
+  expect(options.onNotification).toHaveBeenCalledOnce();
+  expect(store.get(result.current.executionsAtom)).not.toBe(
+    store.get(frame.executionsAtom),
+  );
+  act(advanceFrame);
   expect(changed).toHaveBeenCalledTimes(1);
   expect(options.onNotification).toHaveBeenCalledExactlyOnceWith({
     data: { op: "reload" },

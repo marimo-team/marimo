@@ -114,8 +114,13 @@ export function consoleObservers(
   };
 }
 
-export function consoleExecution(get: Getter, cellId: CellId) {
-  const replica = get(activeNotebookReplicaAtom);
+export function consoleExecution(
+  get: Getter,
+  cellId: CellId,
+  replica: Pick<NotebookReplica, "executionsAtom"> | null = get(
+    activeNotebookReplicaAtom,
+  ),
+) {
   if (!replica) {
     return;
   }

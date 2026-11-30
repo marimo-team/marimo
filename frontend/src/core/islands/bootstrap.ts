@@ -24,7 +24,7 @@ import { defineCustomElement } from "../dom/defineCustomElement";
 import { MarimoValueInputEvent } from "../dom/events";
 import { UI_ELEMENT_REGISTRY } from "../dom/uiregistry";
 import { FUNCTIONS_REGISTRY } from "../functions/FunctionRegistry";
-import { createNotebookReplica } from "../notebook/replica";
+import { createNotebookReplica, createReplicaFrame } from "../notebook/replica";
 import { consoleObservers } from "../cells/execution-console";
 import { handleKernelReady, handleRemoveUIElements } from "../kernel/handlers";
 import type { NotificationMessage } from "../kernel/messages";
@@ -35,6 +35,7 @@ import { requestClientAtom } from "../network/requests";
 import {
   activeDocumentModelAtom,
   activeNotebookReplicaAtom,
+  activeNotebookFrameAtom,
 } from "../session/active-notebook";
 import { VirtualFileTracker } from "../static/virtual-file-tracker";
 import { store as defaultStore } from "../state/jotai";
@@ -132,6 +133,11 @@ export async function initializeIslands(
 
   // The notebook's cells follow the managed session's host document.
   const replica = createNotebookReplica(store);
+  const lifetime = new AbortController();
+  store.set(
+    activeNotebookFrameAtom,
+    createReplicaFrame(store, replica, { signal: lifetime.signal }),
+  );
   replica.connect(bridge.notebookBackend, {
     onNotification: Functions.NOOP,
     ...consoleObservers(actions),
@@ -142,9 +148,7 @@ export async function initializeIslands(
     documentAtom: replica.documentAtom,
     shownDocumentAtom: replica.shownDocumentAtom,
     backendAtom: replica.backendAtom,
-    flushReplica: replica.flush,
   });
-  const lifetime = new AbortController();
   documentModel.start({ signal: lifetime.signal });
   store.set(activeDocumentModelAtom, documentModel);
   followDocument({

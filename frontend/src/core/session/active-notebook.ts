@@ -2,10 +2,13 @@
 
 import { atom } from "jotai";
 import type { DocumentModel } from "../notebook/document";
-import type { NotebookReplica } from "../notebook/replica";
+import type { NotebookReplica, ReplicaFrame } from "../notebook/replica";
 
 /** The replica owned by the mounted notebook session. */
 export const activeNotebookReplicaAtom = atom<NotebookReplica | null>(null);
+
+/** Display state published once per frame by the mounted session. */
+export const activeNotebookFrameAtom = atom<ReplicaFrame | null>(null);
 
 /** The last analysis, kept while the host analyzes a newer revision. */
 export const notebookAnalysisAtom = atom((get) => {

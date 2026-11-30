@@ -20,7 +20,6 @@ import type {
 import { type Atom, atom, type createStore } from "jotai/vanilla";
 import { z } from "zod";
 import type { NotebookBackend } from "./backend";
-import { createFrameBatch } from "./frame-batch";
 import {
   ConnectionClosedReason,
   ConnectionState,
@@ -160,8 +159,6 @@ export interface NotebookReplica {
   ): () => void;
   /** Restore the current connection after its stream closed, if the host is healthy. */
   reconnect(): Promise<void>;
-  /** Publish queued stream events before reading confirmed state. */
-  flush(): void;
 }
 
 const disconnected = {
@@ -222,12 +219,11 @@ export function createNotebookReplica(
    * whose session changed. Showing the new snapshot as it arrives would
    * empty every view for as long as that takes.
    */
-  interface Followed {
+  const followedAtom = atom<{
     stream: Stream;
     retained: Stream | null;
     analyzed: AnalysisView | null;
-  }
-  const followedAtom = atom<Followed>({
+  }>({
     stream: reducer.initial,
     retained: null,
     analyzed: null,
@@ -264,55 +260,51 @@ export function createNotebookReplica(
   const resultsAtom = atom((get) => get(executionsAtom).results);
   const backendAtom = atom<NotebookBackend | null>(null);
   /** The connection this replica follows. Connecting again ends it. */
-  let current:
-    | { end(): void; reconnect(): Promise<void>; flush(): void }
-    | undefined;
+  let current: { end(): void; reconnect(): Promise<void> } | undefined;
 
   /** Retain what a restart replaces until its snapshot is complete. */
-  function advance(followed: Followed, next: Stream): Followed {
-    const { stream, retained } = followed;
-    if (next === stream) {
-      return followed;
-    }
-    if (next.phase !== "snapshot") {
-      if (retained !== null && retained.notebook?.id === next.notebook?.id) {
-        next = {
-          ...next,
-          resources: {
-            ...next.resources,
-            executions: resumeResults(
-              next.resources.executions,
-              retained.resources.executions,
-              next.resources.runtime?.id,
-            ),
-          },
+  function setStream(next: Stream) {
+    store.set(followedAtom, (followed) => {
+      const { stream, retained } = followed;
+      if (next === stream) {
+        return followed;
+      }
+      if (next.phase !== "snapshot") {
+        if (retained !== null && retained.notebook?.id === next.notebook?.id) {
+          next = {
+            ...next,
+            resources: {
+              ...next.resources,
+              executions: resumeResults(
+                next.resources.executions,
+                retained.resources.executions,
+                next.resources.runtime?.id,
+              ),
+            },
+          };
+        }
+        const { analysis, document } = next.resources;
+        return {
+          stream: next,
+          retained: null,
+          analyzed: analysisView(
+            retained && retained.notebook?.id !== next.notebook?.id
+              ? null
+              : followed.analyzed,
+            document.current,
+            analysis,
+          ),
         };
       }
-      const { analysis, document } = next.resources;
       return {
         stream: next,
-        retained: null,
-        analyzed: analysisView(
-          retained && retained.notebook?.id !== next.notebook?.id
-            ? null
+        analyzed:
+          followed.analyzed?.freshness === "current"
+            ? { ...followed.analyzed, freshness: "stale" }
             : followed.analyzed,
-          document.current,
-          analysis,
-        ),
+        retained: stream.phase === "snapshot" ? retained : stream,
       };
-    }
-    return {
-      stream: next,
-      analyzed:
-        followed.analyzed?.freshness === "current"
-          ? { ...followed.analyzed, freshness: "stale" }
-          : followed.analyzed,
-      retained: stream.phase === "snapshot" ? retained : stream,
-    };
-  }
-
-  function setStream(next: Stream) {
-    store.set(followedAtom, (followed) => advance(followed, next));
+    });
   }
 
   function setStatus(status: ConnectionStatus) {
@@ -346,7 +338,6 @@ export function createNotebookReplica(
     resultsAtom,
     connect,
     reconnect: async () => current?.reconnect(),
-    flush: () => current?.flush(),
   };
 
   function connect(
@@ -367,82 +358,9 @@ export function createNotebookReplica(
     let events: NotebookEvents<(typeof EDITOR_EVENT_KINDS)[number]> | undefined;
     let checkingHealth = false;
     let pendingNotifications: unknown[] = [];
-    const batch = createFrameBatch<{
-      source: NotebookEvents<string>;
-      event: EditorEvent;
-    }>({ signal, consume });
-    const flush = batch.flush;
-    let staged: Followed | undefined;
-    let observers: (() => void)[] = [];
-
-    function consume(
-      pending: readonly {
-        source: NotebookEvents<string>;
-        event: EditorEvent;
-      }[],
-    ) {
-      staged = store.get(followedAtom);
-      for (const { source, event } of pending) {
-        if (signal.aborted) {
-          break;
-        }
-        apply(source, event);
-        if (staged === undefined) {
-          break;
-        }
-      }
-      const next = staged;
-      staged = undefined;
-      const callbacks = observers;
-      observers = [];
-      if (next !== undefined && !signal.aborted) {
-        store.set(followedAtom, next);
-      }
-      for (const callback of callbacks) {
-        if (signal.aborted) {
-          break;
-        }
-        try {
-          callback();
-        } catch (error) {
-          queueMicrotask(() => {
-            throw error;
-          });
-        }
-      }
-    }
-
-    function enqueue(source: NotebookEvents<string>, event: EditorEvent) {
-      if (
-        event.event === "ready" ||
-        event.event === "reset" ||
-        event.event === "notebook.removed"
-      ) {
-        flush();
-        if (signal.aborted || source.status === "closed") {
-          return;
-        }
-        apply(source, event);
-        return;
-      }
-      batch.push({ source, event });
-    }
-
-    function observe(callback: () => void) {
-      if (staged !== undefined) {
-        observers.push(callback);
-      } else {
-        callback();
-      }
-    }
-
     /** Mirror one stream into the atoms until it closes. */
     function follow(cursor?: string) {
       if (cursor === undefined) {
-        flush();
-        if (signal.aborted) {
-          return;
-        }
         pendingNotifications = [];
         setStream(reducer.initial);
       }
@@ -455,10 +373,6 @@ export function createNotebookReplica(
         // mark the view as stale.
         onStatus: (status) => {
           if (status === "connecting") {
-            flush();
-            if (signal.aborted) {
-              return;
-            }
             setStatus({ state: ConnectionState.CONNECTING });
           } else if (status === "connected") {
             store.set(generationAtom, (generation) => generation + 1);
@@ -467,13 +381,9 @@ export function createNotebookReplica(
         },
       });
       current.subscribe(
-        (event) => enqueue(current, event),
+        (event) => apply(current, event),
         (error) => {
           if (!signal.aborted && current === events) {
-            flush();
-            if (signal.aborted || current !== events) {
-              return;
-            }
             Logger.warn("Notebook stream stopped", error);
             const status = statusAfter(error);
             if (status === malformed) {
@@ -488,9 +398,6 @@ export function createNotebookReplica(
     }
 
     function stopMalformed(source: NotebookEvents<string>) {
-      batch.clear();
-      observers = [];
-      staged = undefined;
       source.close();
       pendingNotifications = [];
       // The cursor can already include an event the replica rejected.
@@ -520,11 +427,11 @@ export function createNotebookReplica(
       if (event.event === "marimo") {
         const message = MarimoMessage.safeParse(event.data);
         if (message.success) {
-          const stream = staged?.stream ?? store.get(streamAtom);
+          const stream = store.get(streamAtom);
           if (stream.phase === "snapshot" && stream.notebook !== null) {
             pendingNotifications.push(message.data.marimo);
           } else {
-            observe(() => onNotification(message.data.marimo));
+            onNotification(message.data.marimo);
           }
         } else {
           Logger.error("Failed to decode notebook message", event);
@@ -535,18 +442,13 @@ export function createNotebookReplica(
       if (event.event === "reset" || event.event === "notebook.removed") {
         pendingNotifications = [];
       }
-      const before = staged?.stream ?? store.get(streamAtom);
+      const before = store.get(streamAtom);
       const previous =
         event.event === "execution"
           ? before.resources.executions.executions.get(event.data.execution.id)
           : undefined;
       try {
-        const next = reducer.reduce(before, event);
-        if (staged !== undefined) {
-          staged = advance(staged, next);
-        } else {
-          setStream(next);
-        }
+        setStream(reducer.reduce(before, event));
         if (event.event === "reset") {
           store.set(generationAtom, (generation) => generation + 1);
         }
@@ -556,7 +458,7 @@ export function createNotebookReplica(
         stopMalformed(source);
         return;
       }
-      const after = staged?.stream ?? store.get(streamAtom);
+      const after = store.get(streamAtom);
       if (event.event === "ready" && before.phase === "snapshot") {
         for (const execution of after.resources.executions.executions.values()) {
           observeExecution(execution.record, true);
@@ -595,15 +497,14 @@ export function createNotebookReplica(
         case "execution": {
           const record = event.data.execution;
           const changed = previous?.record.state.status !== record.state.status;
-          observe(() => observeExecution(record, changed));
+          observeExecution(record, changed);
           return;
         }
         case "output": {
           const { output } = event.data;
           const execution = executions.get(output.execution_id);
           if (execution) {
-            const record = execution.record;
-            observe(() => observeOutput(output, record));
+            observeOutput(output, execution.record);
           }
           return;
         }
@@ -618,8 +519,7 @@ export function createNotebookReplica(
               const live = !before.resources.executions.executions
                 .get(item.execution_id)
                 ?.items.has(item.id);
-              const record = execution.record;
-              observe(() => onItem(record, received, live));
+              onItem(execution.record, received, live);
             }
           }
         }
@@ -661,8 +561,6 @@ export function createNotebookReplica(
         if (signal.aborted) {
           return;
         }
-        batch.clear();
-        observers = [];
         lifetime.abort();
         if (current === connection) {
           current = undefined;
@@ -671,7 +569,6 @@ export function createNotebookReplica(
         clear({ state: ConnectionState.NOT_STARTED });
       },
       reconnect,
-      flush,
     };
     current = connection;
     setStatus({ state: ConnectionState.CONNECTING });

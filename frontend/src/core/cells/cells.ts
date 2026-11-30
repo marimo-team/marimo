@@ -8,10 +8,10 @@ import { createRef, type ReducerWithoutAction } from "react";
 import type { CellHandle } from "@/components/editor/notebook-cell";
 import type { EditableDocument, Placement } from "@/core/notebook/document";
 import {
-  cellExecutionInputsAtom,
+  frameCellExecutionInputsAtom,
   cellExecutionView,
   executionSource,
-  cellFreshnessAtom,
+  frameCellFreshnessAtom,
   cellOutlineAtom,
   cellOutputAtom,
   releaseCellOutputAtoms,
@@ -26,7 +26,7 @@ import { foldAllBulk, unfoldAllBulk } from "../codemirror/editing/commands";
 import { editorMountScheduler } from "../codemirror/editor-mount-scheduler";
 import type { SerializedEditorState } from "../codemirror/types";
 import { mergeOutlines } from "../dom/outline";
-import { confirmedDocumentAtom } from "../session/active-notebook";
+import { activeNotebookFrameAtom } from "../session/active-notebook";
 import { isErrorMime } from "../mime";
 import { createDeepEqualAtom, store } from "../state/jotai";
 import { isWasm } from "../wasm/utils";
@@ -436,8 +436,8 @@ export const undoLabelAtom = atom((get) => getUndoLabel(get(notebookAtom)));
 export const runReasonAtom = atom((get) =>
   notebookRunReason(
     get(notebookAtom),
-    get(cellExecutionInputsAtom),
-    get(cellFreshnessAtom),
+    get(frameCellExecutionInputsAtom),
+    get(frameCellFreshnessAtom),
   ),
 );
 
@@ -574,17 +574,20 @@ export const cellDataAtom = atomFamily((cellId: CellId) =>
 );
 const EMPTY_RUNTIME = createCellRuntimeState();
 export const cellRuntimeAtom = atomFamily((cellId: CellId) => {
-  const executionAtom = atom((get) => consoleExecution(get, cellId));
+  const executionAtom = atom((get) =>
+    consoleExecution(get, cellId, get(activeNotebookFrameAtom)),
+  );
   const localAtom = atom(
     (get) => get(notebookAtom).cellRuntime[cellId] ?? EMPTY_RUNTIME,
   );
   const inputs = atom((get) => {
     const execution = get(executionAtom);
-    const cells = get(confirmedDocumentAtom)?.cells;
+    const frame = get(activeNotebookFrameAtom);
+    const cells = frame && get(frame.shownDocumentAtom)?.cells;
     return {
       local: get(localAtom),
       execution,
-      code: execution && executionSource(execution.record, cells),
+      code: execution && executionSource(execution.record, cells ?? undefined),
     };
   });
   const view = selectAtom(inputs, consoleView);
@@ -667,7 +670,10 @@ export function createTracebackInfoAtom(
       return undefined;
     }
 
-    const { status } = cellExecutionView(get(cellExecutionInputsAtom), cellId);
+    const { status } = cellExecutionView(
+      get(frameCellExecutionInputsAtom),
+      cellId,
+    );
     if (status === "queued" || status === "running") {
       return undefined;
     }

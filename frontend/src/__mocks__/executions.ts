@@ -19,7 +19,10 @@ import {
   type Result,
 } from "@/core/notebook/replica";
 import { shown } from "@/core/notebook/replica";
-import { activeNotebookReplicaAtom } from "@/core/session/active-notebook";
+import {
+  activeNotebookReplicaAtom,
+  activeNotebookFrameAtom,
+} from "@/core/session/active-notebook";
 
 type Store = ReturnType<typeof createStore>;
 
@@ -304,7 +307,6 @@ export const MockExecutions = {
       attachmentsAtom: atom([]),
       connect: () => () => undefined,
       reconnect: () => Promise.resolve(),
-      flush: () => undefined,
       ...current,
       // Settable, so a test can close the connection or give the replica a
       // backend to command.
@@ -320,6 +322,8 @@ export const MockExecutions = {
       resultsAtom: atom(results(entries)),
     } satisfies NotebookReplica;
     store.set(activeNotebookReplicaAtom, replica);
+    // Selector tests share current inputs; frame scheduling is tested separately.
+    store.set(activeNotebookFrameAtom, replica);
     return replica;
   },
 };

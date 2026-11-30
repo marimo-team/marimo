@@ -5,7 +5,10 @@ import { HourglassIcon, UnlinkIcon } from "lucide-react";
 import React from "react";
 import { Tooltip } from "@/components/ui/tooltip";
 import { notebookScrollToRunning } from "@/core/cells/actions";
-import { cellExecutionInputsAtom, onlyScratchRunning } from "@/core/executions";
+import {
+  frameCellExecutionInputsAtom,
+  onlyScratchRunning,
+} from "@/core/executions";
 import { viewStateAtom } from "@/core/mode";
 import {
   type ConnectionStatus,
@@ -78,7 +81,7 @@ const DisconnectedIcon: React.FC<{ onReconnect?: () => void }> = ({
 
 const RunningIcon = () => {
   const scratchpadOnly = onlyScratchRunning(
-    useAtomValue(cellExecutionInputsAtom).executions,
+    useAtomValue(frameCellExecutionInputsAtom).executions,
   );
   const tooltip = scratchpadOnly
     ? "Scratchpad is running"

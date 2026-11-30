@@ -32,7 +32,7 @@ For Playwright tests, see [e2e-tests/README.md](e2e-tests/README.md).
 - Use `atomWithSelectedInputs` (`src/core/state/atom-with-selected-inputs.ts`) before expensive derivations. Select primitives or shared immutable references. Keep selectors cheap: they run on source updates.
 - When a cell leaves, release all its atom-family entries.
 - For shared DOM subscriptions, use `createSharedSubscription` (`src/utils/shared-resource.ts`). For resources without notifications, use `createSharedResource`. Define both at module scope. Release each acquisition on unmount or plugin destruction.
-- For replica stream queues, use `createFrameBatch` with the connection's `AbortSignal`. Flush before confirmed-state reads and protocol barriers. Clear invalid work. After a flush, check the lifetime again: observers can disconnect.
+- Commands read the replica directly; events update it immediately. Display selectors read `activeNotebookFrameAtom`, published once per frame by `createReplicaFrame`. Own its subscription and scheduled work with an `AbortSignal`. Never delay protocol state to batch rendering.
 - For debounced CodeMirror analysis, use `createDebouncedEditorUpdate` (`src/core/codemirror/debounced-editor-update.ts`). Read current state in its compute callback. Compare positions and metadata, not only array lengths. For unchanged results, return `undefined`. Call `destroy()` during plugin cleanup.
 
 ## Repeated components and editors

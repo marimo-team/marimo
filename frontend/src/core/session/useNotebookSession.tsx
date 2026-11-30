@@ -454,7 +454,6 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
         documentAtom: replica.documentAtom,
         shownDocumentAtom: replica.shownDocumentAtom,
         backendAtom: replica.backendAtom,
-        flushReplica: replica.flush,
       }),
     [store, replica],
   );
