@@ -24,6 +24,7 @@ from marimo._core.host import Host
 from marimo._core.notebook import Notebook
 from marimo._core.result import Err, Ok, Result
 from marimo._runtime.commands import RenameNotebookCommand
+from marimo._server.app_defaults import AppDefaults
 from marimo._server.host import OPERATIONS, document as documents
 from marimo._server.host.analysis import HostAnalyzer
 from marimo._server.host.backend import RequestMetadata, SessionBackend
@@ -258,21 +259,18 @@ class SessionBridge(SessionEventListener):
         # The text is read first, so that a change landing between the
         # two reads makes the next save ask rather than overwrite.
         text = _read_text(file)
-        cells, app_config = documents.from_file_manager(
-            self._file_manager(str(file))
-        )
+        cells, app_config = documents.from_file(str(file), self._defaults())
         return _FileContents(text, cells, app_config)
 
+    def _defaults(self) -> AppDefaults | None:
+        if self._config_manager is None:
+            return None
+        return AppDefaults.from_config_manager(self._config_manager)
+
     def _file_manager(self, path: str) -> AppFileManager:
-        from marimo._server.app_defaults import AppDefaults
         from marimo._session.notebook import AppFileManager
 
-        defaults = (
-            None
-            if self._config_manager is None
-            else AppDefaults.from_config_manager(self._config_manager)
-        )
-        return AppFileManager(path, defaults=defaults)
+        return AppFileManager(path, defaults=self._defaults())
 
     async def save(
         self,
