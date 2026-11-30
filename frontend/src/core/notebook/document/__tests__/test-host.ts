@@ -24,7 +24,7 @@ function record(
   input: Protocol.CellInput,
   notebookId: Protocol.NotebookId,
   version: number,
-): Protocol.Cell {
+): Protocol.CellOutput {
   const cell = Protocol.CellInput.parse(input);
   const config = Protocol.CellConfigInput.parse(cell.config ?? {});
   const code = cell.code.replace(/\r\n?/g, "\n");
@@ -86,36 +86,17 @@ export function createTestHost(initial: Document) {
         document: current.revision,
       });
 
-    for (const [index, change] of changes.entries()) {
+    for (const [index, input] of changes.entries()) {
+      const change = Protocol.Change.parse(input);
       switch (change.kind) {
-        case "put_cell": {
+        case "create_cell":
+        case "replace_cell": {
           const { id } = change.cell;
-          if (change.base_etag === null) {
+          if (change.kind === "create_cell") {
             if (current.cells.has(id) || cells.has(id)) {
               return conflict(index, id);
             }
-            if (change.after !== undefined && change.before !== undefined) {
-              return rejected({
-                type: "urn:marimo:problem:invalid-request",
-                title: "Invalid request",
-                status: 400,
-                detail: "A cell cannot name both before and after",
-              });
-            }
-            const anchor = change.after ?? change.before;
-            if (anchor !== undefined && !order.includes(anchor)) {
-              return rejected({
-                type: "urn:marimo:problem:invalid-request",
-                title: "Invalid request",
-                status: 400,
-                detail: "The placement anchor does not exist",
-              });
-            }
-            const position =
-              anchor === undefined
-                ? order.length
-                : order.indexOf(anchor) + (change.after === undefined ? 0 : 1);
-            order.splice(position, 0, id);
+            order.push(id);
           } else if (!cells.has(id) || !matches(id, change.base_etag)) {
             return conflict(index, id);
           }

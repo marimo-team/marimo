@@ -5,7 +5,6 @@ import sys
 
 from marimo import _loggers
 from marimo._ast.cell import CellImpl
-from marimo._ast.toplevel import TopLevelExtraction
 from marimo._data._external_storage.get_storage import (
     get_storage_backends_from_variables,
     storage_backend_to_storage_namespace,
@@ -184,7 +183,9 @@ def _broadcast_duckdb_datasource(
         return
 
     del run_result
-    if not DependencyManager.duckdb.has():
+    # The in-memory engine can only have changed if duckdb was imported;
+    # `has()` searches the import path on every call.
+    if not DependencyManager.duckdb.imported():
         return
 
     try:
@@ -273,12 +274,9 @@ def _store_state_reference(
 ) -> None:
     del run_result
     # Associate state variables with variable names
-    runtime_ctx = get_context()
-    runtime_ctx.state_registry.register_scope(ctx.glbls, defs=cell.defs)
-    # Use pre-computed all_temporaries
-    runtime_ctx.state_registry.retain_active_states(
-        set(ctx.graph.definitions.keys()) | ctx.all_temporaries
-    )
+    state_registry = get_context().state_registry
+    state_registry.register_scope(ctx.glbls, defs=cell.defs)
+    state_registry.retain_active_states(ctx.is_active_variable)
 
 
 @kernel_tracer.start_as_current_span("issue_exception_side_effect")
@@ -429,33 +427,6 @@ def _broadcast_outputs(
             cell_id=cell.cell_id,
             code=cell.code,
         )
-
-
-@kernel_tracer.start_as_current_span("render_toplevel_defs")
-def render_toplevel_defs(
-    cell: CellImpl,
-    ctx: PostExecutionHookContext,
-    run_result: cell_runner.RunResult,
-) -> None:
-    del run_result
-    variable = cell.toplevel_variable
-    served = ctx.graph.cells_serving_serialization_hint
-    if variable is not None:
-        extractor = TopLevelExtraction.from_graph(ctx.graph, cell=cell)
-        serialization = list(iter(extractor))[-1]
-        CellNotificationUtils.broadcast_serialization(
-            serialization=serialization,
-            cell_id=cell.cell_id,
-        )
-        served.add(cell.cell_id)
-    elif cell.cell_id in served:
-        # Cell stopped being a top-level definition: clear the prior hint.
-        # Only broadcast on this transition so ordinary cells don't emit an
-        # extra cell-op on every run.
-        CellNotificationUtils.broadcast_serialization_cleared(
-            cell_id=cell.cell_id,
-        )
-        served.discard(cell.cell_id)
 
 
 @kernel_tracer.start_as_current_span("run_pytest")

@@ -102,11 +102,27 @@ async def get_idempotent_marimo_source(name: str) -> str:
 
 class TestGeneration:
     @staticmethod
+    def test_unparsable_cell_name_is_not_an_importable_binding() -> None:
+        contents = wrap_generate_filecontents(
+            ["x =", "def f():\n    return x"], ["x", "_"]
+        )
+        assert "app._unparsable_cell(" in contents
+        assert "@app.cell" in contents
+        assert "@app.function" not in contents
+
+    @staticmethod
     def test_generate_filecontents_empty() -> None:
         contents = wrap_generate_filecontents([], [])
         assert contents == get_expected_filecontents(
             "test_generate_filecontents_empty"
         )
+
+    @staticmethod
+    def test_definition_ending_in_a_line_continuation_is_saved() -> None:
+        code = "def one():\n    return 1 \\\n\n"
+        contents = wrap_generate_filecontents([code], ["_"])
+        ast.parse(contents)
+        assert "return 1 \\" in contents
 
     @staticmethod
     def test_generate_filecontents_empty_with_config() -> None:
@@ -1589,16 +1605,29 @@ def test_get_header_comments_invalid() -> None:
     assert comments is None, "Comments found when there should be none"
 
 
-def test_sqls() -> None:
-    code = dedent(
-        """
-    db.sql("SELECT * FROM foo")
-    db.sql("ATTACH TABLE bar")
-    """
+@pytest.mark.parametrize("method", ["sql", "execute"])
+def test_sqls(method: str) -> None:
+    cell = compile_cell(
+        f'_db.{method}("SELECT * FROM foo")\n'
+        f'_db.{method}(f"SELECT * FROM bar WHERE id = {{_value}}")'
     )
-    cell = compile_cell(code)
-    sqls = cell.sqls
-    assert sqls == ["SELECT * FROM foo", "ATTACH TABLE bar"]
+    with patch("ast.parse", side_effect=AssertionError("Unexpected parse")):
+        assert cell.sqls == [
+            "SELECT * FROM foo",
+            "SELECT * FROM bar WHERE id = 1",
+        ]
+        assert cell.raw_sqls == [
+            "SELECT * FROM foo",
+            "SELECT * FROM bar WHERE id = {_value}",
+        ]
+
+
+def test_no_sql_skips_visitor() -> None:
+    cell = compile_cell("x = 1")
+    with patch("marimo._ast.cell.SQLVisitor") as visitor:
+        assert cell.sqls == []
+        assert cell.raw_sqls == []
+        visitor.assert_not_called()
 
 
 def test_is_internal_cell_name() -> None:

@@ -155,8 +155,6 @@ class _Session:
             # HTTP execution emits notifications while this client isn't reading.
             max_queue=None,
         )
-        # Drain kernel-ready handshake.
-        self._recv_until(lambda m: m.get("op") == "kernel-ready")
 
     def close(self) -> None:
         # Close the session on the server via ``restart_session`` —
@@ -263,30 +261,31 @@ class _Session:
         """
         if names is None:
             names = cell_ids
-        self.edit(
-            [
-                *(
-                    {"kind": "delete_cell", "id": cid, "base_etag": etag}
-                    for cid, etag in self.cells.items()
-                    if cid not in cell_ids
-                ),
-                *(
+        changes: list[dict[str, Any]] = [
+            {"kind": "delete_cell", "id": cid, "base_etag": etag}
+            for cid, etag in self.cells.items()
+            if cid not in cell_ids
+        ]
+        for cid, code, name in zip(cell_ids, codes, names, strict=True):
+            cell = {"id": cid, "code": code, "name": name}
+            if cid in self.cells:
+                changes.append(
                     {
-                        "kind": "put_cell",
-                        "base_etag": self.cells.get(cid),
-                        "cell": {"id": cid, "code": code, "name": name},
+                        "kind": "replace_cell",
+                        "base_etag": self.cells[cid],
+                        "cell": cell,
                     }
-                    for cid, code, name in zip(
-                        cell_ids, codes, names, strict=True
-                    )
-                ),
-            ]
-        )
+                )
+            else:
+                changes.append({"kind": "create_cell", "cell": cell})
+        self.edit(changes)
         self.run_cells(cell_ids)
 
-    def execute(self, code: str) -> list[str]:
+    def execute(
+        self, code: str, headers: dict[str, str] | None = None
+    ) -> list[str]:
         """Run `code` via /api/kernel/execute; return normalized SSE lines."""
-        body = self._post("/api/kernel/execute", {"code": code})
+        body = self._post("/api/kernel/execute", {"code": code}, headers)
         return _normalize(body)
 
 
@@ -375,6 +374,7 @@ def _normalize(body: str) -> list[str]:
 def session(_server: str) -> Generator[_Session, None, None]:
     s = _Session(_server)
     try:
+        s._recv_until(lambda m: m.get("op") == "kernel-ready", timeout_s=60.0)
         yield s
     finally:
         s.close()
@@ -383,9 +383,28 @@ def session(_server: str) -> Generator[_Session, None, None]:
 # -- Tests --------------------------------------------------------------
 
 
-def test_scratchpad_success(session: _Session) -> None:
-    """Plain successful scratchpad — regression guard for the happy path."""
-    lines = session.execute("1 + 1")
+@pytest.mark.parametrize(
+    ("headers", "expect_warning"),
+    [
+        ({}, False),
+        ({"User-Agent": "curl/8.0"}, True),
+        (
+            {"User-Agent": "curl/8.0", "Marimo-Client": "marimo-pair-execute"},
+            False,
+        ),
+    ],
+)
+def test_scratchpad_success(
+    session: _Session, headers: dict[str, str], expect_warning: bool
+) -> None:
+    lines = session.execute("1 + 1", headers)
+    if expect_warning:
+        event, data, separator, *lines = lines
+        assert (event, separator) == ("event: stderr", "")
+        warning = json.loads(data.removeprefix("data: "))["data"]
+        assert "execute-code.sh IS DEPRECATED" in warning
+        assert "marimo pair execute --help" in warning
+        assert "https://marimo.io/pair" in warning
 
     assert lines == snapshot(
         [

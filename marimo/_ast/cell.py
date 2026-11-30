@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING, Any, Literal
 import msgspec
 
 from marimo import _loggers
-from marimo._ast.parse import ast_parse
 from marimo._ast.sql_visitor import SQLRef, SQLVisitor
 from marimo._ast.visitor import ImportData, Language, Name, VariableData
 from marimo._messaging.msgspec_encoder import asdict
@@ -257,9 +256,12 @@ class CellImpl:
         return self._run_result_status.state
 
     def _get_sqls(self, raw: bool = False) -> list[str]:
+        # SQL lives in `.sql(...)` / `.execute(...)` calls.
+        if "sql" not in self.code and "execute" not in self.code:
+            return []
         try:
             visitor = SQLVisitor(raw=raw)
-            visitor.visit(ast_parse(self.code))
+            visitor.visit(self.mod)
             return visitor.get_sqls()
         except Exception:
             return []
@@ -331,29 +333,20 @@ class CellImpl:
     @property
     def toplevel_variable(self) -> VariableData | None:
         """Return the single, scoped, toplevel variable defined if found."""
-        try:
-            tree = ast_parse(self.code)
-        except SyntaxError:
+        body = self.mod.body
+        if len(body) != 1 or not isinstance(
+            body[0], (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+        ):
             return None
-
         variables = self.defs | self.temporaries
         if len(variables) != 1:
-            return None
-
-        if not (
-            len(tree.body) == 1
-            and isinstance(
-                tree.body[0],
-                (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef),
-            )
-        ):
             return None
 
         # Depends on cell, JIT import
         from marimo._ast.variables import unmangle_local
 
         # Check that def matches the single definition
-        name = tree.body[0].name
+        name = body[0].name
         ast_name = unmangle_local(variables.pop()).name
         if name != ast_name:
             return None

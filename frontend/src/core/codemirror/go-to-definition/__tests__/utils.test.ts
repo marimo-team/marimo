@@ -4,12 +4,13 @@ import { python } from "@codemirror/lang-python";
 import { EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { cellId, variableName } from "@/__tests__/branded";
+import { setNotebookAnalysis } from "@/__tests__/notebook-analysis";
+import { cellId } from "@/__tests__/branded";
 import type { CellHandle } from "@/components/editor/notebook-cell";
 import { initialNotebookState, notebookAtom } from "@/core/cells/cells";
 import { editorMountScheduler } from "@/core/codemirror/editor-mount-scheduler";
+import { activeNotebookReplicaAtom } from "@/core/session/active-notebook";
 import { store } from "@/core/state/jotai";
-import { variablesAtom } from "@/core/variables/state";
 import {
   goToDefinitionAtCursorPosition,
   goToDefinitionWithLspFallback,
@@ -41,7 +42,7 @@ afterEach(() => {
   }
 
   store.set(notebookAtom, initialNotebookState());
-  store.set(variablesAtom, {});
+  store.set(activeNotebookReplicaAtom, null);
 });
 
 describe("goToDefinitionAtCursorPosition", () => {
@@ -57,21 +58,16 @@ describe("goToDefinitionAtCursorPosition", () => {
 
     const notebook = initialNotebookState();
     notebook.cellHandles[definingCell] = {
-      current: { editorView: definingView, editorViewOrNull: definingView },
+      current: { editorView: definingView },
     };
     notebook.cellHandles[usageCell] = {
-      current: { editorView: usageView, editorViewOrNull: usageView },
+      current: { editorView: usageView },
     };
 
     store.set(notebookAtom, notebook);
-    store.set(variablesAtom, {
-      [variableName("a")]: {
-        dataType: "int",
-        declaredBy: [definingCell],
-        name: variableName("a"),
-        usedBy: [usageCell],
-        value: "10",
-      },
+    setNotebookAnalysis(store, {
+      [definingCell]: { defs: ["a"] },
+      [usageCell]: { refs: ["a"] },
     });
 
     const result = goToDefinitionAtCursorPosition(usageView);
@@ -99,21 +95,16 @@ def test():
 
     const notebook = initialNotebookState();
     notebook.cellHandles[globalCell] = {
-      current: { editorView: globalView, editorViewOrNull: globalView },
+      current: { editorView: globalView },
     };
     notebook.cellHandles[localCell] = {
-      current: { editorView: localView, editorViewOrNull: localView },
+      current: { editorView: localView },
     };
 
     store.set(notebookAtom, notebook);
-    store.set(variablesAtom, {
-      [variableName("a")]: {
-        dataType: "int",
-        declaredBy: [globalCell],
-        name: variableName("a"),
-        usedBy: [localCell],
-        value: "10",
-      },
+    setNotebookAnalysis(store, {
+      [globalCell]: { defs: ["a"] },
+      [localCell]: { refs: ["a"] },
     });
 
     const result = goToDefinitionAtCursorPosition(localView);
@@ -160,21 +151,16 @@ print(mymodule)`;
 
     const notebook = initialNotebookState();
     notebook.cellHandles[moduleCell] = {
-      current: { editorView: moduleView, editorViewOrNull: moduleView },
+      current: { editorView: moduleView },
     } as never;
     notebook.cellHandles[usageCell] = {
-      current: { editorView: usageView, editorViewOrNull: usageView },
+      current: { editorView: usageView },
     } as never;
 
     store.set(notebookAtom, notebook);
-    store.set(variablesAtom, {
-      [variableName("mymodule")]: {
-        dataType: "int",
-        declaredBy: [moduleCell],
-        name: variableName("mymodule"),
-        usedBy: [usageCell],
-        value: "100",
-      },
+    setNotebookAnalysis(store, {
+      [moduleCell]: { defs: ["mymodule"] },
+      [usageCell]: { refs: ["mymodule"] },
     });
 
     const result = goToDefinitionAtCursorPosition(usageView);
@@ -200,28 +186,22 @@ print(mymodule)`;
     // The defining cell's editor build still waits in the mount queue, the
     // state right after a large notebook opens.
     const handle: { current: CellHandle | null } = { current: null };
-    editorMountScheduler.request(definingCell, () => {
+    editorMountScheduler.register(definingCell, () => {
       handle.current = {
         editorView: definingView,
-        editorViewOrNull: definingView,
       };
     });
 
     const notebook = initialNotebookState();
     notebook.cellHandles[definingCell] = handle;
     notebook.cellHandles[usageCell] = {
-      current: { editorView: usageView, editorViewOrNull: usageView },
+      current: { editorView: usageView },
     };
 
     store.set(notebookAtom, notebook);
-    store.set(variablesAtom, {
-      [variableName("a")]: {
-        dataType: "int",
-        declaredBy: [definingCell],
-        name: variableName("a"),
-        usedBy: [usageCell],
-        value: "10",
-      },
+    setNotebookAnalysis(store, {
+      [definingCell]: { defs: ["a"] },
+      [usageCell]: { refs: ["a"] },
     });
 
     const result = goToDefinitionAtCursorPosition(usageView);

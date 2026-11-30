@@ -17,14 +17,20 @@ if TYPE_CHECKING:
     from starlette.testclient import WebSocketTestSession
 
 
-def receive_notification(websocket: WebSocketTestSession) -> dict[str, Any]:
-    """Read a private session notification from the host event stream."""
+def receive_event(
+    websocket: WebSocketTestSession, kind: str
+) -> dict[str, Any]:
+    """Read the data of the next host event of this kind."""
     while True:
         event = websocket.receive_json()
-        assert "event" in event
-        if event["event"] == "marimo":
-            notification = event["data"]["marimo"]
-            return {"op": notification["op"], "data": notification}
+        if event["event"] == kind:
+            return event["data"]
+
+
+def receive_notification(websocket: WebSocketTestSession) -> dict[str, Any]:
+    """Read a private session notification from the host event stream."""
+    notification = receive_event(websocket, "marimo")["marimo"]
+    return {"op": notification["op"], "data": notification}
 
 
 def receive_until(op: str, websocket: WebSocketTestSession) -> dict[str, Any]:
@@ -104,15 +110,15 @@ QUERY_PARAMS_CASES = [
     (
         urlencode(
             {
-                "query_params": "types=scatter&cursor=page-2&run_id=experiment"
+                "query_params": "kinds=scatter&cursor=page-2&run_id=experiment"
                 "&query_params=nested%3Dvalue%26other%3D1&tag=one&tag=two"
                 "&empty=&text=a%2Bb+%26+caf%C3%A9"
                 "&access_token=secret&refresh_token=secret&session_id=page-session"
             }
         )
-        + "&types=marimo&foo=ignored",
+        + "&kinds=marimo&foo=ignored",
         {
-            "types": "scatter",
+            "kinds": "scatter",
             "cursor": "page-2",
             "run_id": "experiment",
             "query_params": "nested=value&other=1",
@@ -121,5 +127,5 @@ QUERY_PARAMS_CASES = [
             "text": "a+b & café",
         },
     ),
-    ("types=marimo&cursor=expired&foo=1", {}),
+    ("kinds=marimo&cursor=expired&foo=1", {}),
 ]

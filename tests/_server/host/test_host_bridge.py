@@ -23,10 +23,11 @@ from marimo._core.code import code_fingerprint
 from marimo._core.errors import Conflict, DecisionRequired, PreconditionFailed
 from marimo._core.stream import RoutedEvent
 from marimo._messaging.notification import (
+    CellNotification,
     CompletedRunNotification,
     ExecutionNotification,
+    PdbInputNotification,
     StartupProgressNotification,
-    VariablesNotification,
 )
 from marimo._runtime.scratch import SCRATCH_CELL_ID
 from marimo._server.api.deps import AppStateBase
@@ -34,6 +35,10 @@ from marimo._server.host.bridge import SessionBridge
 from marimo._server.host.events import MarimoEvent, MarimoMessage
 from marimo._server.models.home import MarimoFile
 from marimo._server.workspace import FixedFilesWorkspace
+from marimo._session.file_change_handler import (
+    EditModeReloadStrategy,
+    FileChangeCoordinator,
+)
 from marimo._session.model import SessionMode
 from marimo._session.state.serialize import get_session_cache_file
 from marimo._utils.code import hash_code
@@ -127,7 +132,7 @@ async def test_sessions_present_and_created_are_adopted(
     assert a is not None
     runtime = (await bridge.host.notebook(a.id)).runtime
     assert runtime is not None
-    assert runtime.status == "running"
+    assert runtime.state == protocol.RuntimeReady()
     assert existing.consumers[0][1] is False
 
     created = FakeSession(str(tmp_path / "b.py"))
@@ -161,11 +166,11 @@ async def running(bridge: SessionBridge, runtime: protocol.Runtime) -> None:
         if (
             isinstance(event.event, protocol.RuntimeEvent)
             and event.event.data.runtime.id == runtime.id
-            and event.event.data.runtime.status == "running"
+            and event.event.data.runtime.state == protocol.RuntimeReady()
         ):
             reached.set()
 
-    unsubscribe = bridge.host.subscribe(watch, types={"runtime"})
+    unsubscribe = bridge.host.subscribe(watch, kinds={"runtime"})
     try:
         await asyncio.wait_for(reached.wait(), 5)
     finally:
@@ -200,8 +205,11 @@ async def test_an_editor_rejoins_its_untitled_notebook_by_session_key(
     await bridge.open()
     notebook_id, session = await untitled(manager, bridge)
     notebook = await bridge.host.notebook(notebook_id)
-    notebook.stop()
-    assert (session.closed, notebook.runtime) == (True, None)
+    manager.close_session("browser")
+    assert session.closed
+    assert notebook.runtime is not None
+    assert isinstance(notebook.runtime.state, protocol.RuntimeEnded)
+    assert notebook.runtime.state.outcome == protocol.RuntimeStoppedOutcome()
 
     rejoined = FakeSession(path=None)
     await manager.event_bus.emit_session_created(rejoined)  # type: ignore[arg-type]
@@ -263,7 +271,7 @@ async def test_delete_during_adoption_preserves_the_file_and_session(
 
         notebook = await bridge.host.notebook(record.id)
         assert notebook.runtime is not None
-        assert notebook.runtime.status == "running"
+        assert notebook.runtime.state == protocol.RuntimeReady()
         assert path.read_text() == NOTEBOOK
         assert bridge._backends[record.id].session is session
         assert not session.closed
@@ -286,17 +294,18 @@ async def test_a_subscriber_can_stop_an_adopted_session(
     manager.sessions["browser"] = session
 
     def stop_on_starting(event: RoutedEvent) -> None:
-        if (
-            isinstance(event.event, protocol.RuntimeEvent)
-            and event.event.data.runtime.status == "starting"
+        if isinstance(
+            event.event, protocol.RuntimeEvent
+        ) and event.event.data.runtime.state == protocol.RuntimeStarting(
+            message=None
         ):
             notebook.stop()
 
-    bridge.host.subscribe(stop_on_starting, types={"runtime"})
+    bridge.host.subscribe(stop_on_starting, kinds={"runtime"})
 
     await manager.event_bus.emit_session_created(session)  # type: ignore[arg-type]
 
-    assert (session.closed, notebook.runtime, manager.sessions) == (
+    assert (session.closed, notebook.live_runtime, manager.sessions) == (
         True,
         None,
         {},
@@ -332,13 +341,18 @@ async def test_failed_adoption_detaches_without_closing_the_session(
     failed = notebook.runtime
     assert failed is not None
     backend = bridge._backends[record.id]
+    assert isinstance(failed.state, protocol.RuntimeEnded)
     assert (
-        failed.status,
-        failed.message,
+        failed.state.outcome,
         backend.session,
         session.consumers,
         session.closed,
-    ) == ("failed", "cannot attach", None, [], False)
+    ) == (
+        protocol.RuntimeFailedOutcome(message="cannot attach"),
+        None,
+        [],
+        False,
+    )
 
     replacement = FakeSession(str(tmp_path / "a.py"))
     await manager.event_bus.emit_session_created(replacement)  # type: ignore[arg-type]
@@ -347,7 +361,10 @@ async def test_failed_adoption_detaches_without_closing_the_session(
     runtime = notebook.runtime
     assert runtime is not None
     assert runtime.id != failed.id
-    assert (runtime.status, backend.session) == ("running", replacement)
+    assert (runtime.state, backend.session) == (
+        protocol.RuntimeReady(),
+        replacement,
+    )
     bridge.close()
 
 
@@ -528,16 +545,24 @@ async def test_host_edits_reach_the_session_as_one_transaction(
     manager: FakeManager, tmp_path: Path
 ) -> None:
     from marimo._ast.cell import CellConfig
-    from marimo._messaging.notebook import NotebookCell, NotebookDocument
+    from marimo._messaging.notebook import (
+        CreateCell,
+        NotebookCell,
+        NotebookDocument,
+        ReorderCells,
+        SetCode,
+        Transaction,
+    )
     from marimo._messaging.notification import (
         NotebookDocumentTransactionNotification,
     )
     from marimo._types.ids import CellId_t
 
     prepare(manager, tmp_path, "a.py")
+    existing_id, new_id = CellId_t("Hbol"), CellId_t("new")
     session = FakeSession(str(tmp_path / "a.py"))
     session.document = NotebookDocument(
-        [NotebookCell(CellId_t("Hbol"), "x = 1", "_", CellConfig())]
+        [NotebookCell(existing_id, "x = 1", "_", CellConfig())]
     )
     manager.sessions["browser-1"] = session
     bridge = SessionBridge(manager)  # type: ignore[arg-type]
@@ -551,33 +576,61 @@ async def test_host_edits_reach_the_session_as_one_transaction(
     response = await bridge.edit(
         record.id,
         [
-            protocol.PutCell(
-                base_etag=None,
+            protocol.ReplaceCell(
+                base_etag="*",
                 cell=protocol.CellInput(
-                    id=protocol.CellId("new"), code="y = x"
+                    id=protocol.CellId(existing_id), code="x = 2"
                 ),
-            )
+            ),
+            protocol.CreateCell(
+                cell=protocol.CellInput(
+                    id=protocol.CellId(new_id), code="y = x"
+                ),
+            ),
         ],
         request_id="edit-1",
     )
 
-    assert set(response.cells) == {"new"}
-    assert session.document.cell_ids == ["Hbol", "new"]
-    (notification,) = session.notifications
-    assert isinstance(notification, NotebookDocumentTransactionNotification)
-    assert notification.transaction.source == "host"
-    # The session echoes the edit without publishing the document twice.
-    assert names(
-        [e for e in events if not isinstance(e.event, MarimoEvent)]
-    ) == [
-        "cell",
-        "document",
+    assert session.notifications == [
+        NotebookDocumentTransactionNotification(
+            transaction=Transaction(
+                changes=(
+                    SetCode(cell_id=existing_id, code="x = 2"),
+                    CreateCell(
+                        cell_id=new_id,
+                        code="y = x",
+                        name="_",
+                        config=CellConfig(),
+                        after=existing_id,
+                    ),
+                    ReorderCells(cell_ids=(existing_id, new_id)),
+                ),
+                source="host",
+                version=1,
+            )
+        )
     ]
-    assert [
-        e.event.data for e in events if isinstance(e.event, MarimoEvent)
-    ] == [MarimoMessage(notification)]
+    expected_cells = [(existing_id, "x = 2"), (new_id, "y = x")]
+    assert session.document.version == 1
+    assert [(c.id, c.code) for c in session.document.cells] == expected_cells
+
+    # The session echo stays internal. The host publishes the edit once.
+    updated, created, document = (event.event for event in events)
+    assert isinstance(updated, protocol.CellEvent)
+    assert isinstance(created, protocol.CellEvent)
+    assert isinstance(document, protocol.DocumentEvent)
+    published_cells = [
+        (e.data.cell.id, e.data.cell.code) for e in (updated, created)
+    ]
+    assert published_cells == expected_cells
+    assert all(
+        e.data.request_id == "edit-1" for e in (updated, created, document)
+    )
+    assert set(response.cells) == {existing_id, new_id}
+    assert document.data.document == response.document
+    assert response.document.order == (existing_id, new_id)
     assert notebook.document.etag == response.document.etag
-    assert "y = x" not in (tmp_path / "a.py").read_text()
+    assert (tmp_path / "a.py").read_text() == ""
     bridge.close()
 
 
@@ -605,8 +658,7 @@ async def test_edit_response_includes_app_config_mirrored_from_the_session(
         response = await bridge.edit(
             record.id,
             [
-                protocol.PutCell(
-                    base_etag=None,
+                protocol.CreateCell(
                     cell=protocol.CellInput(
                         id=protocol.CellId("new"), code="y = 2"
                     ),
@@ -675,8 +727,7 @@ async def test_a_new_session_adopts_unsaved_host_edits(
     await bridge.edit(
         record.id,
         [
-            protocol.PutCell(
-                base_etag=None,
+            protocol.CreateCell(
                 cell=protocol.CellInput(
                     id=protocol.CellId("new"), code="unsaved = 42"
                 ),
@@ -736,16 +787,21 @@ async def test_stored_results_are_on_the_stream_without_a_runtime(
     (cell,) = notebook.document
     result = notebook.executions.current(cell.id)
     assert result is not None
-    assert result.execution.outcome == protocol.ValueOutcome(
-        protocol.DisplayData(mimetype="text/plain", data="1")
+    assert result.output is not None
+    assert result.output.media == protocol.Media(
+        mimetype="text/plain", data="1"
     )
-    assert names(bridge.host.events(notebook_id=record.id)) == [
-        "notebook",
-        "cell",
-        "document",
-        "execution",
-        "ready",
-    ]
+    events = bridge.host.events(notebook_id=record.id)
+    assert [
+        event.event.data.execution
+        for event in events
+        if isinstance(event.event, protocol.ExecutionEvent)
+    ] == [result.execution]
+    assert [
+        event.event.data.output
+        for event in events
+        if isinstance(event.event, protocol.OutputEvent)
+    ] == [result.output]
     bridge.close()
 
 
@@ -842,7 +898,7 @@ async def test_an_edit_reaches_the_kernel_as_one_command(
     await bridge.edit(
         record.id,
         [
-            protocol.PutCell(
+            protocol.ReplaceCell(
                 base_etag=first.etag,
                 cell=protocol.CellInput(
                     id=first.id,
@@ -851,8 +907,7 @@ async def test_an_edit_reaches_the_kernel_as_one_command(
                 ),
             ),
             protocol.DeleteCell(id=second.id, base_etag=second.etag),
-            protocol.PutCell(
-                base_etag=None,
+            protocol.CreateCell(
                 cell=protocol.CellInput(
                     id=protocol.CellId("new"),
                     code="z = 1",
@@ -884,7 +939,7 @@ async def test_an_edit_reaches_the_kernel_as_one_command(
     await bridge.edit(
         record.id,
         [
-            protocol.PutCell(
+            protocol.ReplaceCell(
                 base_etag="*",
                 cell=protocol.CellInput(
                     id=protocol.CellId("new"),
@@ -901,10 +956,52 @@ async def test_an_edit_reaches_the_kernel_as_one_command(
     bridge.close()
 
 
-def replace_code(cell: protocol.Cell, code: str) -> protocol.PutCell:
-    return protocol.PutCell(
+def replace_code(cell: DocumentCell, code: str) -> protocol.ReplaceCell:
+    return protocol.ReplaceCell(
         base_etag=cell.etag, cell=protocol.CellInput(id=cell.id, code=code)
     )
+
+
+async def test_watched_file_updates_the_saved_revision(
+    manager: FakeManager, tmp_path: Path
+) -> None:
+    from marimo._session.notebook import AppFileManager
+
+    prepare(manager, tmp_path, "a.py")
+    path = tmp_path / "a.py"
+    path.write_text(NOTEBOOK)
+    editor = FakeSession(str(path))
+    editor.app_file_manager = AppFileManager(str(path))
+    editor.document = editor.app_file_manager.app.cell_manager.document
+    manager.sessions["browser"] = editor
+    bridge = SessionBridge(manager)  # type: ignore[arg-type]
+    await bridge.open()
+    try:
+        (record,) = bridge.host.notebooks.values()
+        notebook = await bridge.host.notebook(record.id)
+        session = bridge.session_for_notebook(record.id)
+        assert session is not None
+        watcher = FileChangeCoordinator(
+            EditModeReloadStrategy(session.config_manager)
+        )
+
+        path.write_text(NOTEBOOK.replace("x = 1", "x = 2"))
+        await watcher.handle_change(path, session)
+        (cell,) = notebook.document
+        assert cell.code == "x = 2"
+        assert notebook.saved_etag == notebook.document.etag
+
+        edited = await bridge.edit(
+            record.id, [replace_code(cell, "x = 3")], request_id="edit"
+        )
+        assert edited.document.saved_etag != edited.document.etag
+
+        # The file now matches the editor, so the reload has no cell changes.
+        path.write_text(NOTEBOOK.replace("x = 1", "x = 3"))
+        await watcher.handle_change(path, session)
+        assert notebook.saved_etag == edited.document.etag
+    finally:
+        bridge.close()
 
 
 async def test_save_writes_the_cells_and_keeps_the_app_config(
@@ -1287,9 +1384,11 @@ async def test_session_notifications_join_the_notebook_stream_once(
     bridge.host.subscribe(second.append, notebook_id=a.id)
     bridge.host.subscribe(catalog.append)
     bridge.host.subscribe(other.append, notebook_id=b.id)
-    bridge.host.subscribe(filtered.append, notebook_id=a.id, types={"marimo"})
+    bridge.host.subscribe(filtered.append, notebook_id=a.id, kinds={"marimo"})
 
-    variables = VariablesNotification(variables=[])
+    progress = StartupProgressNotification(
+        phase="starting-kernel", logs="", log_mode="replace"
+    )
     planned = ExecutionNotification(
         run_id="run-1",
         execution_id="execution-1",
@@ -1298,15 +1397,30 @@ async def test_session_notifications_join_the_notebook_stream_once(
         code="x = 1",
         code_fingerprint=code_fingerprint("x = 1"),
     )
-    session.broadcast(variables)
+    cell = CellNotification(cell_id="cell-1", status="queued")
+    prompt = PdbInputNotification(cell_id="cell-1", input_id="p1")
+    session.broadcast(progress)
     session.broadcast(planned)
+    session.broadcast(cell)
+    session.broadcast(prompt)
+    session.session_view.snapshot_notifications.return_value = [
+        cell,
+        prompt,
+        progress,
+    ]
+    assert [e.event.data for e in bridge.session_snapshot(a.id)] == [
+        MarimoMessage(progress)
+    ]
+
+    session.session_view.snapshot_notifications.assert_called_once_with(
+        scope="host"
+    )
 
     assert first == second
     assert catalog == other == []
     assert filtered == [e for e in first if isinstance(e.event, MarimoEvent)]
     assert [(e.run_id, e.event.data) for e in filtered] == [
-        (None, MarimoMessage(variables)),
-        (protocol.RunId("run-1"), MarimoMessage(planned)),
+        (None, MarimoMessage(progress)),
     ]
     bridge.close()
 

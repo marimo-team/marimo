@@ -45,6 +45,7 @@ import {
   useReducerActions,
 } from "./cells";
 import { resolveColumns } from "./columns";
+import { consoleExecution } from "./execution-console";
 import { documentOf, focusWhenMounted, modelOf } from "./edit";
 import {
   isCodeHidden,
@@ -252,13 +253,32 @@ function clearOutputs(
   cellIds: readonly CellId[],
 ): void {
   clearCellOutputs(store, cellIds);
-  store.set(notebookAtom, (state) =>
-    notebookReducer(state, {
-      type: "clearCellConsoleOutputs",
-      payload: { cellIds },
-    }),
-  );
+  for (const cellId of cellIds) {
+    store.set(clearCellConsoleOutputAtom, { cellId });
+  }
 }
+
+export const clearCellConsoleOutputAtom = atom(
+  null,
+  (get, set, { cellId }: { cellId: CellId }) => {
+    const execution = consoleExecution(get, cellId);
+    const clearedConsole = execution && {
+      executionId: execution.record.id,
+      seq: execution.lastSeq ?? -1,
+      prompts: new Set(
+        [...execution.items.values()]
+          .filter((item) => item.kind === "input" && item.status === "pending")
+          .map((item) => item.id),
+      ),
+    };
+    set(notebookAtom, (state) =>
+      notebookReducer(state, {
+        type: "clearCellConsole",
+        payload: { cellId, clearedConsole },
+      }),
+    );
+  },
+);
 
 /** Clear one cell's output. */
 export const clearCellOutputAtom = atom(
@@ -486,7 +506,7 @@ export const deleteCellsAtom = atom(
         Logger.warn("Skipping delete for missing cellId", { cellId: id });
       }
     }
-    const order = document.order as CellId[];
+    const order = document.order;
     const deleting = order.flatMap((id) => {
       const cell = document.cells.get(id);
       return cell !== undefined && requested.has(id) ? [cell] : [];
@@ -497,11 +517,11 @@ export const deleteCellsAtom = atom(
     if (deleting.length === 0) {
       return false;
     }
-    const gone = new Set(deleting.map((cell) => cell.id as CellId));
+    const gone = new Set(deleting.map((cell) => cell.id));
     const firstSurvivor = order.find((id) => !gone.has(id));
 
     const cells: DeletedCell[] = deleting.map((cell) => {
-      const id = cell.id as CellId;
+      const id = cell.id;
       const index = order.indexOf(id);
       const code = cell.code ?? notebook.cellData[id]?.code ?? "";
       const editorView = notebook.cellHandles[id]?.current?.editorView;
@@ -521,7 +541,7 @@ export const deleteCellsAtom = atom(
     });
 
     // Focus the nearest visible survivor in the column, looking up before down.
-    const first = deleting[0].id as CellId;
+    const first = deleting[0].id;
     const column = columnOf(get(layoutAtom), first);
     const ids = column.visible.includes(first) ? column.visible : column.ids;
     const at = ids.indexOf(first);
@@ -614,7 +634,7 @@ export const undoDeleteCellAtom = atom(null, (get, set): void => {
     const next = new Map(states);
     for (const { cell, serializedEditorState } of last.cells) {
       if (serializedEditorState !== null) {
-        next.set(cell.id as CellId, serializedEditorState);
+        next.set(cell.id, serializedEditorState);
       }
     }
     return next;
@@ -622,7 +642,7 @@ export const undoDeleteCellAtom = atom(null, (get, set): void => {
   set(notebookAtom, (state) => ({
     ...state,
     history: state.history.slice(0, -1),
-    scrollKey: last.cells[0].cell.id as CellId,
+    scrollKey: last.cells[0].cell.id,
   }));
 });
 
@@ -636,7 +656,6 @@ export function useCellActions() {
   // The session feeds the kernel's messages and the document into the
   // notebook through `useReducerActions`; components get the operations.
   const {
-    handleCellMessage: _handleCellMessage,
     addLogs: _addLogs,
     reconcileDocument: _reconcileDocument,
     resetCellRuntimes: _resetCellRuntimes,
@@ -656,6 +675,7 @@ export function useCellActions() {
   const collapseAllCells = useSetAtom(collapseAllCellsAtom);
   const expandAllCells = useSetAtom(expandAllCellsAtom);
   const clearCellOutput = useSetAtom(clearCellOutputAtom);
+  const clearCellConsoleOutput = useSetAtom(clearCellConsoleOutputAtom);
   const clearAllCellOutputs = useSetAtom(clearAllCellOutputsAtom);
   const showCellIfHidden = useSetAtom(showCellIfHiddenAtom);
   const moveCell = useSetAtom(moveCellAtom);
@@ -707,6 +727,7 @@ export function useCellActions() {
       collapseAllCells,
       expandAllCells,
       clearCellOutput,
+      clearCellConsoleOutput,
       clearAllCellOutputs,
       showCellIfHidden,
     }),

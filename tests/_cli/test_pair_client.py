@@ -186,7 +186,7 @@ def test_open_events_uses_host_headers_and_cursor(
     assert calls == [
         {
             "method": "GET",
-            "url": "http://localhost:2718/base/api/marimo/v1/notebooks/nb-one/events?types=custom,attachment",
+            "url": "http://localhost:2718/base/api/marimo/v1/notebooks/nb-one/events?kinds=custom,attachment",
             "headers": {
                 "Marimo-Attachment-Identity": "p1_one",
                 "Marimo-Attachment-Kind": "agent",
@@ -606,6 +606,7 @@ def test_execute_uses_legacy_endpoint_and_streams_results(
             "url": "http://localhost:2718/api/kernel/execute",
             "headers": {
                 "Content-Type": "application/json",
+                "Marimo-Client": "marimo-pair-execute",
                 "Marimo-Stable-Session-Id": "nb-one",
                 "Authorization": "Bearer private",
             },
@@ -665,7 +666,7 @@ def test_events_preserve_query_and_drop_fragment(monkeypatch, suffix):
     assert endpoint.fragment == ""
     assert parse_qs(endpoint.query) == {
         **({"key": ["value"]} if "?" in suffix else {}),
-        "types": ["custom,attachment"],
+        "kinds": ["custom,attachment"],
     }
 
 

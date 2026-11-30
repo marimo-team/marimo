@@ -1,9 +1,9 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import { createNotebookReducer, NotebookEvents } from "@marimo-team/client";
-import * as Protocol from "@marimo-team/client/protocol";
+import type * as Protocol from "@marimo-team/client/protocol";
 import { afterEach, assert, describe, expect, it, vi } from "vitest";
-import { MockExecutions } from "@/__mocks__/executions";
+import { runId } from "@/__tests__/branded";
 import type { NotebookBackend } from "../../notebook/replica";
 import { document as documentResource } from "../../notebook/replica/resources/document";
 import { executions } from "../../notebook/replica/resources/executions";
@@ -41,11 +41,13 @@ afterEach(async () => {
 });
 
 /** Collect a stream's events up to and including its next `ready`. */
-function untilReady(stream: NotebookEvents): Promise<Protocol.EventOutput[]> {
-  const events: Protocol.EventOutput[] = [];
+function untilReady(
+  stream: NotebookEvents,
+): Promise<Protocol.NotebookStreamEventOutput[]> {
+  const events: Protocol.NotebookStreamEventOutput[] = [];
   return new Promise((resolve, reject) => {
     stream.subscribe((event) => {
-      events.push(Protocol.Event.parse(event));
+      events.push(event);
       if (event.event === "ready") {
         resolve(events);
       }
@@ -107,34 +109,48 @@ describe("static notebook backend", () => {
   it("delivers embedded results as completed executions after the document", async () => {
     const source = snapshot();
     const cell = source.cells[0];
-    const result = MockExecutions.completed(cell.id, {
+    const execution: Protocol.ExecutionOutput = {
       id: "embedded:result",
-      run_id: "embedded:run",
+      run_id: runId("embedded:run"),
       runtime_id: "embedded",
+      caused_by_id: null,
+      cell_id: cell.id,
       code_fingerprint: cell.code_fingerprint,
-      outcome: {
-        kind: "value",
-        display: { mimetype: "text/html", data: "<b>1</b>" },
+      created_at: null,
+      state: {
+        status: "completed",
+        started_at: null,
+        completed_at: null,
+        outcome: { kind: "succeeded" },
+        depends_on: {},
       },
-      started_at: null,
-      completed_at: null,
-    });
+    };
+    const output: Protocol.Output = {
+      id: "embedded:result:output",
+      execution_id: execution.id,
+      media: { mimetype: "text/html", data: "<b>1</b>" },
+    };
     const { events } = await read(
-      createStaticNotebookBackend({ ...source, results: [result] }),
+      createStaticNotebookBackend({
+        ...source,
+        results: [{ execution, output }],
+      }),
     );
     const reducer = createNotebookReducer({
       document: documentResource,
       executions,
     });
     const state = events.reduce(reducer.reduce, reducer.initial);
-    expect(events.map((event) => event.event).slice(-3)).toEqual([
+    expect(events.map((event) => event.event).slice(-4)).toEqual([
       "document",
       "execution",
+      "output",
       "ready",
     ]);
-    expect(state.resources.executions.results.get(cell.id)?.record).toEqual(
-      result,
-    );
+    expect(state.resources.executions.results.get(cell.id)).toMatchObject({
+      record: execution,
+      output,
+    });
   });
 
   it("preserves withheld source and its revision metadata", async () => {

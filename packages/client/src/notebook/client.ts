@@ -85,6 +85,14 @@ class NotebookOperations {
     });
   }
 
+  /** Publish a custom event on the notebook stream. */
+  public emit(
+    event: Protocol.EmitRequest,
+    options?: MutationOptions,
+  ): Promise<ResultOf<"notebook.emit">> {
+    return this.#send("notebook.emit", { body: event, options });
+  }
+
   /** Write the document to the notebook's store. */
   public save(options?: SaveOptions): Promise<ResultOf<"notebook.save">> {
     return this.#send("notebook.save", {
@@ -151,8 +159,8 @@ class NotebookOperations {
     inputId: Protocol.ItemId,
     reply: Protocol.InputReplyRequest,
     options?: MutationOptions,
-  ): Promise<ResultOf<"runtime.input">> {
-    return this.#send("runtime.input", {
+  ): Promise<ResultOf<"input.reply">> {
+    return this.#send("input.reply", {
       params: { input_id: inputId },
       body: reply,
       options,
@@ -170,7 +178,7 @@ class NotebookOperations {
   public cancel({
     runId,
     ...options
-  }: { readonly runId: Protocol.RunId } & MutationOptions): Promise<
+  }: { readonly runId: Protocol.Run["id"] } & MutationOptions): Promise<
     ResultOf<"runtime.cancel">
   > {
     return this.#send("runtime.cancel", {

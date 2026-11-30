@@ -22,7 +22,7 @@ vi.mock("../backend", () => ({ createEditorBackend: vi.fn() }));
 /** A host-framed native notification. */
 const notification = {
   event: "marimo",
-  data: { marimo: { op: "interrupted" } },
+  data: { marimo: { op: "reload" } },
 };
 
 /** A transport whose connections the test drives. */
@@ -57,6 +57,7 @@ function setup(strict = false) {
     waitUntilReady: async () => undefined,
     checkHealth: async () => true,
     onNotification: vi.fn(),
+    onExecution: vi.fn(),
   };
   const wrapper = ({ children }: PropsWithChildren) => (
     <Provider store={store}>{children}</Provider>
@@ -105,7 +106,7 @@ describe("useNotebookReplica", () => {
         identity: null,
         kind: "agent",
         name: "Notebook CLI",
-        since: "2026-10-01T09:20:03Z",
+        created_at: "2026-10-01T09:20:03Z",
       },
     ] satisfies AttachmentOutput[]);
     expect(attachments.result.current.all).toEqual(
@@ -153,7 +154,7 @@ describe("useNotebookReplica", () => {
     act(() => fake.notify());
     expect(options.onNotification).not.toHaveBeenCalled();
     expect(onNotification).toHaveBeenCalledExactlyOnceWith({
-      data: { op: "interrupted" },
+      data: { op: "reload" },
     });
     const [{ url }] = vi.mocked(createEditorBackend).mock.calls[0];
     expect(url()).toBe("ws://redirected/ws");

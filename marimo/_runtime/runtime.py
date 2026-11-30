@@ -14,10 +14,12 @@ import threading
 import time
 import traceback
 from copy import copy, deepcopy
+from functools import cached_property
 from multiprocessing import connection
 from typing import (
     TYPE_CHECKING,
     Any,
+    NamedTuple,
     assert_never,
     cast,
 )
@@ -46,6 +48,7 @@ from marimo._dependencies.dependencies import DependencyManager
 from marimo._entrypoints.registry import EntryPointRegistry
 from marimo._lint.validate_graph import check_for_errors
 from marimo._messaging.cell_output import CellChannel
+from marimo._messaging.command_output import command_console
 from marimo._messaging.context import (
     EXECUTION_CTX,
     RUN_ID_CTX,
@@ -62,7 +65,9 @@ from marimo._messaging.errors import (
 )
 from marimo._messaging.input import InputReply
 from marimo._messaging.notification import (
+    CallbackOutputNotification,
     HumanReadableStatus,
+    PdbOutputNotification,
     RemoveUIElementsNotification,
     UIElementMessageNotification,
     VariableDeclarationNotification,
@@ -76,6 +81,7 @@ from marimo._messaging.notification_utils import (
     broadcast_notification,
 )
 from marimo._messaging.streams import (
+    PdbInput,
     QueuePipe,
     ThreadSafeStderr,
     ThreadSafeStdin,
@@ -138,6 +144,7 @@ from marimo._runtime.context.kernel_context import (
 from marimo._runtime.context.utils import get_mode
 from marimo._runtime.control_flow import MarimoInterrupt
 from marimo._runtime.execution import ExecutionAttempt
+from marimo._runtime.executor import Executor, resolve_executor
 from marimo._runtime.input_override import getpass_override
 from marimo._runtime.kernel_request_handlers import KernelRequestHandlers
 from marimo._runtime.packages.module_registry import ModuleRegistry
@@ -154,7 +161,7 @@ from marimo._runtime.runner.hooks import (
     Priority,
 )
 from marimo._runtime.scratch import SCRATCH_CELL_ID
-from marimo._runtime.state import State
+from marimo._runtime.state import CACHE_LOADER_STATE_CONTEXT, State
 from marimo._runtime.win32_interrupt_handler import (
     Win32InterruptHandler,
     ignore_console_ctrl_c,
@@ -195,6 +202,7 @@ if TYPE_CHECKING:
 
     from marimo._plugins.ui._core.ui_element import UIElement
     from marimo._runtime.virtual_file import VirtualFileStorageType
+    from marimo._save.loaders.loader import Loader
 
 LOGGER = _loggers.marimo_logger()
 _NOT_IMPORTED = object()
@@ -451,6 +459,55 @@ def notebook_location() -> pathlib.PurePath | None:
 
 
 @dataclasses.dataclass
+class StartupCellCache:
+    """Compilation results consumed once when startup cells enter the graph."""
+
+    _entries: dict[CellId_t, tuple[str, CellImpl | None, Error | None]] = (
+        dataclasses.field(default_factory=dict)
+    )
+
+    def __bool__(self) -> bool:
+        return bool(self._entries)
+
+    def store(
+        self,
+        cell_id: CellId_t,
+        code: str,
+        cell: CellImpl | None,
+        error: Error | None,
+    ) -> None:
+        self._entries[cell_id] = (code, cell, error)
+
+    def take(
+        self, cell_id: CellId_t, code: str, carried_imports: list[ImportData]
+    ) -> tuple[CellImpl | None, Error | None] | None:
+        cached = self._entries.pop(cell_id, None)
+        if cached is not None and cached[0] == code and not carried_imports:
+            return cached[1], cached[2]
+        return None
+
+    def peek(self, cell_id: CellId_t, code: str) -> CellImpl | None:
+        """The compiled cell for this source, left in the cache."""
+        cached = self._entries.get(cell_id)
+        if cached is not None and cached[0] == code:
+            return cached[1]
+        return None
+
+    def invalidate(self, cell_id: CellId_t, code: str | None = None) -> None:
+        """Discard a result unless it still matches the supplied source."""
+        cached = self._entries.get(cell_id)
+        if cached is not None and cached[0] != code:
+            del self._entries[cell_id]
+
+    def retain(self, cell_ids: Iterable[CellId_t]) -> None:
+        for cell_id in self._entries.keys() - set(cell_ids):
+            del self._entries[cell_id]
+
+    def clear(self) -> None:
+        self._entries.clear()
+
+
+@dataclasses.dataclass
 class CellMetadata:
     """CellMetadata class for storing cell metadata.
 
@@ -466,6 +523,9 @@ class CellMetadata:
     # Retain validated source even when a syntax error prevents registration.
     code: str | None = None
     code_fingerprint: str | None = None
+    carried_cache_loaders: dict[Name, State[Loader]] = dataclasses.field(
+        default_factory=dict
+    )
 
 
 @dataclasses.dataclass(frozen=True)
@@ -647,6 +707,7 @@ class Kernel:
         self._pending_execution_requests: dict[
             CellId_t, ExecuteCellCommand
         ] = {}
+        self._startup_cell_cache = StartupCellCache()
         self.cell_metadata: dict[CellId_t, CellMetadata] = {
             cell_id: CellMetadata(config=config)
             for cell_id, config in cell_configs.items()
@@ -733,6 +794,7 @@ class Kernel:
 
     def teardown(self) -> None:
         """Teardown resources owned by the kernel."""
+        self._startup_cell_cache.clear()
         if self.stdout is not None:
             self.stdout._stop()
         if self.stderr is not None:
@@ -923,6 +985,10 @@ class Kernel:
     def _try_compiling_cell(
         self, cell_id: CellId_t, code: str, carried_imports: list[ImportData]
     ) -> tuple[CellImpl | None, Error | None]:
+        cached = self._startup_cell_cache.take(cell_id, code, carried_imports)
+        if cached is not None:
+            return cached
+
         error: Error | None = None
         try:
             # In run mode or debugpy, pass the notebook filename so
@@ -1055,11 +1121,18 @@ class Kernel:
                 cell_id, code, carried_imports=carried_imports, stale=stale
             )
             if error is None:
-                workspace = self.graph.cells[cell_id].import_workspace
+                new_cell = self.graph.cells[cell_id]
+                workspace = new_cell.import_workspace
                 workspace.carried_values = {
                     name: carried_values[name]
                     for name in workspace.imported_defs
                     if name in carried_values
+                }
+                metadata = self.cell_metadata[cell_id]
+                metadata.carried_cache_loaders = {
+                    name: state
+                    for name, state in metadata.carried_cache_loaders.items()
+                    if name in new_cell.defs or name in new_cell.temporaries
                 }
             if error is not None and previous_cell is not None:
                 # A registration error keeps the previous cell in the graph,
@@ -1206,34 +1279,30 @@ class Kernel:
         cell = self.graph.cells[cell_id]
         cell.import_workspace.imported_defs = set()
         cell.import_workspace.carried_values.clear()
-        missing_modules_before_deletion = (
-            self.module_registry.missing_modules()
-        )
 
         temporaries = {
             name: [VariableData(kind="variable")] for name in cell.temporaries
         }
-        self._delete_variables(
-            {**cell.variable_data, **temporaries},
-            exclude_defs if exclude_defs is not None else set(),
-        )
-
-        missing_modules_after_deletion = (
-            missing_modules_before_deletion & self.module_registry.modules()
-        )
-        if missing_modules_after_deletion != missing_modules_before_deletion:
-            self.packages_callbacks.send_missing_packages_alert(
-                missing_modules_after_deletion
-            )
+        variables = {**cell.variable_data, **temporaries}
+        exclude_defs = exclude_defs if exclude_defs is not None else set()
+        ctx = get_context()
+        if metadata := self.cell_metadata.get(cell_id):
+            # Removing a cached function drops its reference to the loader.
+            # Keep the loader alive until the cell can recreate the function.
+            for name in variables:
+                if name in exclude_defs:
+                    continue
+                state: State[Loader] | None = ctx.state_registry.lookup(
+                    name, CACHE_LOADER_STATE_CONTEXT
+                )
+                if state is not None:
+                    metadata.carried_cache_loaders[name] = state
+        self._delete_variables(variables, exclude_defs)
 
         cell.set_output(None)
-        get_context().cell_lifecycle_registry.dispose(
-            cell_id, deletion=deletion
-        )
+        ctx.cell_lifecycle_registry.dispose(cell_id, deletion=deletion)
         for descendent in self.graph.descendants(cell_id):
-            get_context().cell_lifecycle_registry.dispose(
-                descendent, deletion=deletion
-            )
+            ctx.cell_lifecycle_registry.dispose(descendent, deletion=deletion)
         broadcast_notification(RemoveUIElementsNotification(cell_id=cell_id))
 
     def _deactivate_cell(self, cell_id: CellId_t) -> set[CellId_t]:
@@ -1320,6 +1389,10 @@ class Kernel:
         # Cells that were unable to be added to the graph due to syntax errors
         syntax_errors: dict[CellId_t, Error] = {}
 
+        missing_modules_before_mutation = (
+            self.module_registry.missing_modules()
+        )
+
         # Register and delete cells
         for er in execution_requests:
             # Edit-only batches must also retire source that a later run
@@ -1344,6 +1417,7 @@ class Kernel:
 
         for dr in deletion_requests:
             self._pending_execution_requests.pop(dr.cell_id, None)
+            self._startup_cell_cache.invalidate(dr.cell_id)
             if dr.cell_id not in cells_before_mutation:
                 self.cell_metadata.pop(dr.cell_id, None)
                 continue
@@ -1351,6 +1425,20 @@ class Kernel:
                 dr.cell_id
             )
         cells_in_graph = set(self.graph.cells.keys())
+
+        # Removing or replacing a cell can shrink the set of missing packages.
+        if missing_modules_before_mutation:
+            missing_modules_after_mutation = (
+                missing_modules_before_mutation
+                & self.module_registry.modules()
+            )
+            if (
+                missing_modules_after_mutation
+                != missing_modules_before_mutation
+            ):
+                self.packages_callbacks.send_missing_packages_alert(
+                    missing_modules_after_mutation
+                )
 
         # Check for semantic errors, like multiple definition errors, cycle
         # errors, and delete nonlocal errors.
@@ -1476,8 +1564,7 @@ class Kernel:
                 )
             execution.finish()
 
-        # Always broadcast Variables message after graph mutation to ensure
-        # frontend has the latest dependency information
+        # The session uses kernel declarations to prune its runtime resources.
         if not get_context().is_embedded():
             broadcast_notification(
                 VariablesNotification(
@@ -1710,7 +1797,7 @@ class Kernel:
             )
 
     def _publish_bindings(
-        self, names: Iterable[str]
+        self, names: Iterable[str], exempt_cell: CellId_t | None = None
     ) -> dict[str, tuple[object, Binding | None]]:
         # Called under _state_lock: readers must not see an unpublished revision.
         previews = {
@@ -1730,7 +1817,10 @@ class Kernel:
         ]
         if values:
             broadcast_notification(
-                VariableValuesNotification(variables=values), self.stream
+                VariableValuesNotification(
+                    variables=values, exempt_cell=exempt_cell
+                ),
+                self.stream,
             )
         return previews
 
@@ -1762,7 +1852,15 @@ class Kernel:
                     VariableValuesNotification(variables=current), self.stream
                 )
 
-    def _update_variables(self, names: Iterable[str]) -> None:
+    def _update_variables(
+        self, names: Iterable[str], exempt_cell: CellId_t | None = None
+    ) -> None:
+        """Advance the revision of each name's value.
+
+        An update outdates every result that read the value. `exempt_cell`
+        names the one cell it must not outdate, which is the cell whose own
+        code made the update when the runtime will not run it again for it.
+        """
         if get_context().is_embedded() or get_mode() != "edit":
             return
         with self._state_lock:
@@ -1774,17 +1872,23 @@ class Kernel:
                 ):
                     continue
                 revision = Revision(
-                    binding.revision.execution, binding.revision.update + 1
+                    binding.revision.execution_id, binding.revision.update + 1
                 )
                 self._bindings[name] = dataclasses.replace(
                     binding, revision=revision
                 )
                 revisions[name] = revision
-            previews = self._publish_bindings(revisions)
+            previews = self._publish_bindings(revisions, exempt_cell)
             current = EXECUTION_CTX.get()
-            if current is not None and current.attempt is not None:
-                current.attempt.advance_inputs(revisions)
+            attempt = current.attempt if current is not None else None
+            if exempt_cell is not None and attempt is not None:
+                attempt.advance_inputs(revisions)
         self._publish_variable_previews(previews)
+
+    @cached_property
+    def _executor(self) -> Executor:
+        # Plugin discovery scans installed distributions; scope it to the kernel.
+        return resolve_executor()
 
     def _propagate_kernel_errors(
         self,
@@ -1823,20 +1927,21 @@ class Kernel:
                     self._invalidate_cell_state(cid)
                     workspace.carried_values = carried
 
-        def note_time_of_interruption(
+        def finish_cell_execution(
             cell_impl: CellImpl,
             ctx: hook_context.PostExecutionHookContext,
             run_result: cell_runner.RunResult,
         ) -> None:
-            del cell_impl
             del ctx
+            if metadata := self.cell_metadata.get(cell_impl.cell_id):
+                metadata.carried_cache_loaders.clear()
             if isinstance(run_result.exception, MarimoInterrupt):
                 self.last_interrupt_timestamp = time.time()
 
         # Copy hooks and add run-specific hooks
         run_hooks = self._hooks.copy()
         run_hooks.add_preparation(invalidate_state)
-        run_hooks.add_post_execution(note_time_of_interruption, Priority.LATE)
+        run_hooks.add_post_execution(finish_cell_execution, Priority.LATE)
         run_hooks.add_on_finish(self.packages_callbacks.missing_packages_hook)
         run_hooks.add_on_finish(self._propagate_kernel_errors)
 
@@ -1860,6 +1965,7 @@ class Kernel:
             executions=self._planned,
             plan_execution=self._plan_execution,
             user_config=self.user_config,
+            executor=self._executor,
         )
 
         # I/O
@@ -1887,8 +1993,18 @@ class Kernel:
         from marimo._runtime.threads import is_marimo_thread
 
         ctx = get_context()
+        execution = ctx.execution_context
+        # A setter does not rerun the cell that called it unless the state
+        # allows self-loops, so that cell's result must not read as outdated.
         self._update_variables(
-            name for name in self._bindings if self.globals.get(name) is state
+            (
+                name
+                for name in self._bindings
+                if self.globals.get(name) is state
+            ),
+            exempt_cell=execution.cell_id
+            if execution is not None and not state.allow_self_loops
+            else None,
         )
         if ctx.execution_context is not None:
             setter_cell_id = ctx.execution_context.cell_id
@@ -1943,6 +2059,7 @@ class Kernel:
     async def delete_cell(self, request: DeleteCellCommand) -> None:
         """Delete a cell from kernel and graph."""
         cell_id = request.cell_id
+        self._startup_cell_cache.invalidate(cell_id)
         if cell_id in self._pending_execution_requests:
             del self._pending_execution_requests[cell_id]
 
@@ -1973,6 +2090,9 @@ class Kernel:
             run_ids: Cell IDs that should be executed/updated
             delete_ids: Cell IDs that should be deleted
         """
+        # A file reload may change source positions even for unchanged code.
+        self._startup_cell_cache.clear()
+
         # Find orphaned cells: in graph but not known to file manager
         orphaned_cells = set(self.graph.cells.keys()) - set(cells.keys())
         all_delete_ids = set(delete_ids) | orphaned_cells
@@ -2011,6 +2131,7 @@ class Kernel:
         kernel holds for them.
         """
         for cell_id, code in request.codes.items():
+            self._startup_cell_cache.invalidate(cell_id, code)
             if cell_id not in self.graph.cells:
                 self._pending_execution_requests[cell_id] = ExecuteCellCommand(
                     cell_id=cell_id, code=code
@@ -2076,11 +2197,21 @@ class Kernel:
                 continue
             cell = self.graph.cells.get(request.cell_id)
             if cell is None or cell.code != request.code:
+                # Pending cells stay pending across many runs: compile each
+                # once, not once per run request.
+                cell = self._startup_cell_cache.peek(
+                    request.cell_id, request.code
+                )
+            if cell is None:
                 try:
                     cell = compile_cell(request.code, cell_id=request.cell_id)
                 except Exception:  # noqa: S112
                     # Graph mutation reports compilation failures.
                     continue
+                if request.cell_id in self._pending_execution_requests:
+                    self._startup_cell_cache.store(
+                        request.cell_id, request.code, cell, None
+                    )
             cells[request.cell_id] = cell
         roots = requested_ids if run_cell_ids is None else run_cell_ids
         ancestors = dataflow.get_ancestors_from_cells(cells, roots)
@@ -2193,11 +2324,20 @@ class Kernel:
         ):
             return
 
-        with self._install_execution_context(cell_id):
-            self.debugger.post_mortem_by_cell_id(cell_id)
+        with (
+            command_console(cell_id, PdbOutputNotification),
+            self._install_execution_context(cell_id),
+        ):
+            self.debugger.post_mortem_by_cell_id(
+                cell_id,
+                stdin=PdbInput(self.stream, cell_id)
+                if isinstance(self.stream, ThreadSafeStream)
+                else None,
+            )
 
     @kernel_tracer.start_as_current_span("rename_file")
     async def rename_file(self, filename: str) -> None:
+        self._startup_cell_cache.clear()
         self.globals["__file__"] = filename
         self.app_metadata.filename = filename
         self.packages_callbacks.rename_file(filename)
@@ -2279,6 +2419,7 @@ class Kernel:
             get_inputs=self._read_inputs,
             executions={SCRATCH_CELL_ID: execution},
             user_config=self.user_config,
+            executor=self._executor,
         )
 
         await runner.run_all()
@@ -2475,9 +2616,12 @@ class Kernel:
                 LOGGER.debug("Could not find UIElement with id %s", object_id)
                 continue
 
-            with self._install_execution_context(
-                ui_element_registry.get_cell(object_id),
-                setting_element_value=True,
+            cell_id = ui_element_registry.get_cell(object_id)
+            with (
+                command_console(cell_id, CallbackOutputNotification),
+                self._install_execution_context(
+                    cell_id, setting_element_value=True
+                ),
             ):
                 try:
                     component._update(value)
@@ -2669,6 +2813,7 @@ class Kernel:
             found = True
             LOGGER.debug("Executing RPC %s", request)
             with (
+                command_console(function.cell_id, CallbackOutputNotification),
                 self._install_execution_context(cell_id=function.cell_id),
                 ctx.provide_ui_ids(str(uuid4())),
             ):
@@ -2739,20 +2884,24 @@ class Kernel:
         execution_requests = {
             er.cell_id: er for er in request.execution_requests
         }
-        self._handle_markdown_cells_on_instantiate(execution_requests)
+        try:
+            self._handle_markdown_cells_on_instantiate(execution_requests)
 
-        if request.auto_run:
-            self.reset_ui_initializers()
-            for (
-                object_id,
-                initial_value,
-            ) in request.set_ui_element_value_request.ids_and_values:
-                self.ui_initializers[object_id] = initial_value
+            if request.auto_run:
+                self.reset_ui_initializers()
+                for (
+                    object_id,
+                    initial_value,
+                ) in request.set_ui_element_value_request.ids_and_values:
+                    self.ui_initializers[object_id] = initial_value
 
-            await self.run(list(execution_requests.values()))
-            self.reset_ui_initializers()
-        else:
-            self._pending_execution_requests = execution_requests
+                await self.run(list(execution_requests.values()))
+                self.reset_ui_initializers()
+            else:
+                self._pending_execution_requests = execution_requests
+        finally:
+            # Only lazy startup requests can still use compiled results.
+            self._startup_cell_cache.retain(self._pending_execution_requests)
 
     def _handle_markdown_cells_on_instantiate(
         self, execution_requests: dict[CellId_t, ExecuteCellCommand]
@@ -2780,10 +2929,10 @@ class Kernel:
 
             # If cell doesn't exist in graph, try to compile it
             if cell is None:
-                # TODO: Don't bother compiling whole cell.
-                # However, since we still need to extract defs
-                # for mo / marimo, this is OK for now.
                 cell, error = self._try_compiling_cell(cid, er.code, [])
+                # Reuse startup compilation when the cell enters the graph,
+                # including when auto-run is disabled.
+                self._startup_cell_cache.store(cid, er.code, cell, error)
 
             if cell is None or error is not None:
                 continue
@@ -2812,6 +2961,7 @@ class Kernel:
             # The rendered markdown is the cell's result, so it is reported
             # as an execution like any other.
             request = execution_requests.pop(cell_id)
+            self._startup_cell_cache.invalidate(cell_id)
             execution = ExecutionAttempt.plan(
                 cell_id, request.code, request.code_fingerprint
             )
@@ -2975,8 +3125,15 @@ def _maybe_profile(profile_path: str | None) -> Iterator[None]:
         profiler.dump_stats(profile_path)
 
 
+class StreamSocket(NamedTuple):
+    """Loopback listener the kernel connects to for its output stream."""
+
+    address: str | tuple[str, int]
+    authkey: bytes
+
+
 def _create_streams(
-    socket_addr: tuple[str, int] | None,
+    stream_target: connection.Connection | StreamSocket | None,
     stream_queue: QueueType[KernelMessage] | None,
     input_queue: QueueType[InputReply],
     is_edit_mode: bool,
@@ -2985,13 +3142,15 @@ def _create_streams(
 ) -> _LaunchStreams | None:
     # Returns None when the socket fails to connect; callers should bail out.
     pipe: TypedConnection[KernelMessage] | None = None
-    if socket_addr is not None:
+    if isinstance(stream_target, StreamSocket):
         n_tries = 0
         last_error: BaseException | None = None
         while n_tries < 100:
             try:
                 pipe = TypedConnection[KernelMessage].of(
-                    connection.Client(socket_addr)
+                    connection.Client(
+                        stream_target.address, authkey=stream_target.authkey
+                    )
                 )
                 break
             except Exception as e:
@@ -3007,12 +3166,17 @@ def _create_streams(
             LOGGER.error(
                 "marimo kernel subprocess failed to connect to %s "
                 "after %d attempts",
-                socket_addr,
+                stream_target.address,
                 n_tries,
                 exc_info=last_error,
             )
             return None
+    elif stream_target is not None:
+        # Tells the server that bootstrap is done, as connecting does above.
+        stream_target.send_bytes(b"")
+        pipe = TypedConnection[KernelMessage].of(stream_target)
 
+    if pipe is not None:
         stream = ThreadSafeStream(
             pipe=pipe,
             input_queue=input_queue,
@@ -3026,7 +3190,7 @@ def _create_streams(
         )
     else:
         raise RuntimeError(
-            "One of queue_pipe and socket_addr must be non None"
+            "One of stream_queue and stream_target must be non None"
         )
 
     stdout = (
@@ -3088,7 +3252,7 @@ def launch_kernel(
     completion_queue: QueueType[OutOfBandCommand],
     input_queue: QueueType[InputReply],
     stream_queue: QueueType[KernelMessage] | None,
-    socket_addr: tuple[str, int] | None,
+    stream_target: connection.Connection | StreamSocket | None,
     is_edit_mode: bool,
     configs: dict[CellId_t, CellConfig],
     app_metadata: AppMetadata,
@@ -3120,7 +3284,7 @@ def launch_kernel(
         # thread-local proxy instead to avoid process-global fd mutations.
         use_fd_redirect = is_subprocess
         streams = _create_streams(
-            socket_addr,
+            stream_target,
             stream_queue,
             input_queue,
             is_edit_mode,

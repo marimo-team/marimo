@@ -2,12 +2,8 @@
 import { closeCompletion, completionStatus } from "@codemirror/autocomplete";
 import type { EditorView } from "@codemirror/view";
 import clsx from "clsx";
-import { useAtomValue, useSetAtom, useStore } from "jotai";
-import {
-  HelpCircleIcon,
-  MoreHorizontalIcon,
-  SquareFunctionIcon,
-} from "lucide-react";
+import { useAtomValue, useSetAtom } from "jotai";
+import { HelpCircleIcon, MoreHorizontalIcon } from "lucide-react";
 import {
   type FocusEvent,
   forwardRef,
@@ -16,6 +12,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -30,10 +27,12 @@ import {
   outputIsLoading,
   outputIsStale,
 } from "@/core/cells/cell";
+import { useReusableDefinition } from "@/core/cells/reusable-definition";
 import { isOutputEmpty } from "@/core/cells/outputs";
 import { useIsPendingCut } from "@/core/cells/pending-cut-service";
 import { autocompletionKeymap } from "@/core/codemirror/cm";
 import { clearCellBreakpoints } from "@/core/codemirror/cells/debugger-state";
+import { parseCellCode } from "@/core/codemirror/language/cell-code";
 import type { LanguageAdapterType } from "@/core/codemirror/language/types";
 import { CSSClasses } from "@/core/constants";
 import { canCollapseOutline } from "@/core/dom/outline";
@@ -44,13 +43,11 @@ import {
   type CellExecutionView,
   type CellFreshness,
   type CellRunStatus,
-  replyInput,
   useCellPresentation,
   useCellOutline,
   useCellOutput,
 } from "@/core/executions";
-import type { WithResponse } from "@/core/cells/types";
-import type { OutputMessage } from "@/core/kernel/messages";
+import { useAnswerPrompt } from "@/core/cells/useAnswerPrompt";
 import type { CellConfig } from "@/core/network/types";
 import { useResizeObserver } from "@/hooks/useResizeObserver";
 import { cn } from "@/utils/cn";
@@ -81,6 +78,7 @@ import { Logger } from "../../utils/Logger";
 import { renderShortcut } from "../shortcuts/renderShortcut";
 import { CellStatusComponent } from "./cell/CellStatus";
 import { CreateCellButton } from "./cell/CreateCellButton";
+import { ReusableDefinitionBadge } from "./cell/ReusableDefinitionBadge";
 import {
   CellActionsDropdown,
   type CellActionsDropdownHandle,
@@ -96,6 +94,7 @@ import { useDeleteCellCallback } from "./cell/useDeleteCell";
 import { useRunCell } from "./cell/useRunCells";
 import { cellDomProps } from "./common";
 import { SqlValidationErrorBanner } from "./errors/sql-validation-errors";
+import { focusCellEditor } from "./navigation/focus-utils";
 import { useCellNavigationProps } from "./navigation/navigation";
 import { type OnRefactorWithAI, OutputArea } from "./Output";
 import { ConsoleOutput } from "./output/console/ConsoleOutput";
@@ -167,13 +166,10 @@ function useCellHiddenLogic({
   cellId,
   cellConfig,
   languageAdapter,
-  editorView,
 }: {
   cellId: CellId;
   cellConfig: CellConfig;
   languageAdapter: LanguageAdapterType | undefined;
-  editorView: React.RefObject<EditorView | null>;
-  editorViewParentRef: React.RefObject<HTMLDivElement | null>;
 }) {
   const showsHiddenCode = useShowsHiddenCode(cellId);
   const showHiddenCodeNow = useSetAtom(showHiddenCodeAtom);
@@ -196,7 +192,7 @@ function useCellHiddenLogic({
     showHiddenCodeNow({ cellId });
 
     if (focus) {
-      editorView.current?.focus();
+      focusCellEditor(cellId);
     }
 
     // Undoing happens in editor/focus/focus.ts, when the cell is blurred.
@@ -233,39 +229,8 @@ export type CellComponentActions = Pick<
  * Imperative interface of the cell.
  */
 export interface CellHandle {
-  /**
-   * The CodeMirror editor view.
-   * TODO: merge this with editorViewOrNull
-   */
+  /** The CodeMirror editor view, or null until it is built. */
   editorView: EditorView | null;
-  /**
-   * The CodeMirror editor view, or null if it is not yet mounted.
-   */
-  editorViewOrNull: EditorView | null;
-}
-
-/**
- * Answer the prompt at `index` of the cell's console through the host.
- *
- * The console entry is marked answered right away, as before. The reply
- * itself names the prompt, so the host can mark it answered and turn away
- * a late reply meant for an earlier prompt.
- */
-function useAnswerPrompt(
-  cellId: CellId,
-  consoleOutputs: readonly WithResponse<OutputMessage>[],
-) {
-  const store = useStore();
-  const actions = useCellActions();
-  return useEvent((text: string, index: number) => {
-    actions.setStdinResponse({ cellId, response: text, outputIndex: index });
-    const prompt = consoleOutputs[index];
-    if (prompt?.input_id === undefined) {
-      Logger.error("The prompt has no id to answer it by", prompt);
-      return;
-    }
-    void replyInput(store, prompt.input_id, text);
-  });
 }
 
 export interface CellProps {
@@ -309,9 +274,6 @@ const CellComponent = (props: CellProps) => {
       get editorView() {
         return editorView.current;
       },
-      get editorViewOrNull() {
-        return editorView.current;
-      },
     }),
     [editorView],
   );
@@ -353,8 +315,8 @@ const ReadonlyCellComponent = forwardRef(
     const cellData = useCellData(cellId);
     const output = useCellOutput(cellId);
     const { execution, freshness } = useCellPresentation(cellId);
-    const errored = execution.outcome === "error";
-    const interrupted = execution.outcome === "interrupted";
+    const errored = execution.outcome === "failed";
+    const interrupted = execution.outcome === "cancelled";
     const stopped = execution.outcome === "skipped";
 
     const className = clsx("marimo-cell", "hover-actions-parent z-10", {
@@ -415,11 +377,12 @@ const EditableCellComponent = ({
   const cellRef = useRef<HTMLDivElement>(null);
   const cellData = useCellData(cellId);
   const cellRuntime = useCellRuntime(cellId);
+  const reusable = useReusableDefinition(cellId);
   const output = useCellOutput(cellId);
   const outline = useCellOutline(cellId);
   const { execution, freshness } = useCellPresentation(cellId);
-  const errored = execution.outcome === "error";
-  const interrupted = execution.outcome === "interrupted";
+  const errored = execution.outcome === "failed";
+  const interrupted = execution.outcome === "cancelled";
   const stopped = execution.outcome === "skipped";
   const cellActionDropdownRef = useRef<CellActionsDropdownHandle>(null);
   // DOM node where the editorView will be mounted
@@ -431,10 +394,17 @@ const EditableCellComponent = ({
   const setAiCompletionCell = useSetAtom(aiCompletionCellAtom);
   const deleteCell = useDeleteCellCallback();
   const runCell = useRunCell(cellId);
-  const answerPrompt = useAnswerPrompt(cellId, cellRuntime.consoleOutputs);
+  const answerPrompt = useAnswerPrompt(cellId);
   const isPendingCut = useIsPendingCut(cellId);
 
-  const [languageAdapter, setLanguageAdapter] = useState<LanguageAdapterType>();
+  // The editor reports its language once built; until then it follows the code.
+  const [editorLanguageAdapter, setLanguageAdapter] =
+    useState<LanguageAdapterType>();
+  const parsedCode = useMemo(
+    () => parseCellCode(cellData.code),
+    [cellData.code],
+  );
+  const languageAdapter = editorLanguageAdapter ?? parsedCode.adapter.type;
 
   const uninstantiated = isUninstantiated(execution);
 
@@ -488,8 +458,6 @@ const EditableCellComponent = ({
     cellId,
     cellConfig: cellData.config,
     languageAdapter,
-    editorView,
-    editorViewParentRef,
   });
 
   // Hotkey and focus props
@@ -513,10 +481,8 @@ const EditableCellComponent = ({
   const [isCellStatusInline, setIsCellStatusInline] = useState(false);
   const [isCellButtonsInline, setIsCellButtonsInline] = useState(false);
 
-  // For markdown cells, get the inner content directly from the editor
-  // (editorView.state.doc contains the transformed markdown, not the mo.md(...) wrapper)
-  const isEmptyMarkdownContent =
-    isMarkdown && editorView.current?.state.doc.toString().trim() === "";
+  // The notebook code wraps markdown in mo.md(...); emptiness is about its content.
+  const isEmptyMarkdownContent = isMarkdown && parsedCode.text.trim() === "";
 
   useResizeObserver({
     ref: cellContainerRef,
@@ -651,8 +617,6 @@ const EditableCellComponent = ({
     return undefined;
   };
 
-  const isToplevel = cellRuntime.serialization?.toLowerCase() === "valid";
-
   return (
     <TooltipProvider>
       <CellActionsContextMenu
@@ -773,71 +737,14 @@ const EditableCellComponent = ({
               />
             )}
             {cellOutput === "below" && (outputArea || emptyMarkdownPlaceholder)}
-            {!isPresenting && cellRuntime.serialization && (
-              <div className="py-1 px-2 flex items-center justify-end gap-2 last:rounded-b">
-                {isToplevel && (
-                  <a
-                    href="https://links.marimo.app/reusable-definitions"
-                    target="_blank"
-                    className="hover:underline text-muted-foreground text-xs font-bold"
-                    rel="noreferrer"
-                  >
-                    reusable
-                  </a>
-                )}
-                <Tooltip
-                  content={
-                    <span className="max-w-16 text-xs">
-                      {(isToplevel &&
-                        "This function or class can be imported into other Python notebooks or modules.") || (
-                        <>
-                          This definition can't be reused in other Python
-                          modules:
-                          <br />
-                          <br />
-                          <pre>{cellRuntime.serialization}</pre>
-                          <br />
-                          Click this icon to learn more.
-                        </>
-                      )}
-                    </span>
-                  }
-                >
-                  {isToplevel ? (
-                    <a
-                      href="https://links.marimo.app/reusable-definitions"
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      <SquareFunctionIcon
-                        size={16}
-                        strokeWidth={1.5}
-                        className="rounded-lg text-muted-foreground"
-                      />
-                    </a>
-                  ) : (
-                    <a
-                      href="https://links.marimo.app/reusable-definitions"
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      <HelpCircleIcon
-                        size={16}
-                        strokeWidth={1.5}
-                        className="rounded-lg text-muted-foreground"
-                      />
-                    </a>
-                  )}
-                </Tooltip>
-              </div>
+            {!isPresenting && reusable && (
+              <ReusableDefinitionBadge finding={reusable} />
             )}
             {!isPresenting && (
               <ConsoleOutput
                 consoleOutputs={cellRuntime.consoleOutputs}
                 stale={consoleOutputStale}
-                interrupted={interrupted}
-                // Empty name if serialization triggered
-                cellName={cellRuntime.serialization ? "_" : cellData.name}
+                cellName={reusable ? "_" : cellData.name}
                 onRefactorWithAI={handleRefactorWithAI}
                 onClear={() => {
                   actions.clearCellConsoleOutput({ cellId });
@@ -847,7 +754,6 @@ const EditableCellComponent = ({
                 }}
                 onSubmitDebugger={answerPrompt}
                 cellId={cellId}
-                debuggerActive={cellRuntime.debuggerActive}
               />
             )}
             <PendingDeleteConfirmation cellId={cellId} />
@@ -887,12 +793,12 @@ const CellRightSideActions = memo(
       <CellStatusComponent
         status={execution.status}
         freshness={freshness}
-        interrupted={execution.outcome === "interrupted"}
+        interrupted={execution.outcome === "cancelled"}
         editing={true}
         disabled={disabled}
         elapsedTime={execution.duration}
         startedAt={execution.startedAt}
-        blocked={execution.blocked}
+        blocked={execution.shownBlock}
         uninstantiated={uninstantiated}
       />
     );
@@ -1066,8 +972,7 @@ const SetupCellComponent = ({
   const cellRuntime = useCellRuntime(cellId);
   const output = useCellOutput(cellId);
   const { execution, freshness } = useCellPresentation(cellId);
-  const errored = execution.outcome === "error";
-  const interrupted = execution.outcome === "interrupted";
+  const errored = execution.outcome === "failed";
   const stopped = execution.outcome === "skipped";
   const cellActionDropdownRef = useRef<CellActionsDropdownHandle>(null);
   // DOM node where the editorView will be mounted
@@ -1078,7 +983,7 @@ const SetupCellComponent = ({
   const deleteCell = useDeleteCellCallback();
   const setAiCompletionCell = useSetAtom(aiCompletionCellAtom);
   const runCell = useRunCell(cellId);
-  const answerPrompt = useAnswerPrompt(cellId, cellRuntime.consoleOutputs);
+  const answerPrompt = useAnswerPrompt(cellId);
 
   const uninstantiated = isUninstantiated(execution);
 
@@ -1098,8 +1003,6 @@ const SetupCellComponent = ({
     cellId,
     cellConfig: cellData.config,
     languageAdapter: "python",
-    editorView,
-    editorViewParentRef,
   });
 
   // Use the extracted hooks
@@ -1293,7 +1196,6 @@ const SetupCellComponent = ({
             <ConsoleOutput
               consoleOutputs={cellRuntime.consoleOutputs}
               stale={consoleOutputStale}
-              interrupted={interrupted}
               // Don't show name
               cellName={"_"}
               onRefactorWithAI={handleRefactorWithAI}
@@ -1305,7 +1207,6 @@ const SetupCellComponent = ({
               }}
               onSubmitDebugger={answerPrompt}
               cellId={cellId}
-              debuggerActive={cellRuntime.debuggerActive}
             />
           </div>
         </div>

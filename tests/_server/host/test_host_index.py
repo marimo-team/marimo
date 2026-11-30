@@ -152,7 +152,7 @@ async def test_deleted_file_keeps_its_runtime_until_stopped(
     index.refresh()
 
     assert host.notebooks[record.id] == replace(
-        record, path=None, updated_at=None
+        record, path=None, modified_at=None
     )
     assert notebook.runtime == runtime
     assert backend.calls == []
@@ -205,6 +205,7 @@ def test_open_notebooks_survive_rescans_and_move_into_workspace(
     )
     assert (record.name, record.path) == ("intro", None)
     assert "notebook.edit" in record.operations
+    assert "notebook.emit" in record.operations
     assert "notebook.save" in record.operations
     assert "notebook.delete" not in record.operations
 
@@ -263,12 +264,13 @@ def test_untitled_notebooks_offer_editing_and_the_runtime(
     index.refresh()
     assert set(index.untitled("__new__editor").operations) == {
         "notebook.edit",
+        "notebook.emit",
         "runtime.start",
         "runtime.stop",
         "runtime.restart",
         "runtime.run",
         "runtime.execute",
-        "runtime.input",
+        "input.reply",
         "runtime.interrupt",
         "runtime.cancel",
     }

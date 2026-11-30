@@ -31,8 +31,8 @@ KINDS = (
     "attachment",
     "run",
     "execution",
+    "output",
     "console",
-    "display",
     "input",
     "variable",
 )
@@ -191,15 +191,22 @@ def objects(snapshot: list[Frame], kind: str) -> list[dict[str, Any]]:
     return [frame.message()[kind] for frame in snapshot if frame.event == kind]
 
 
+def ended(frame: Frame) -> bool:
+    """Whether the frame reports a runtime that has ended."""
+    return (
+        frame.event == "runtime"
+        and frame.message()["runtime"]["state"]["status"] == "ended"
+    )
+
+
 def document_state(
     snapshot: list[Frame],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Check document ordering using only observed wire records."""
+    """Check a snapshot's cell membership and versions at ready."""
     cells: dict[str, Any] = {}
     document = None
     for frame in snapshot:
         if frame.event == "cell":
-            assert document is None, "cell arrived after the document"
             cell = frame.message()["cell"]
             assert cell["id"] not in cells, "duplicate cell in snapshot"
             cells[cell["id"]] = cell

@@ -21,8 +21,7 @@ from marimo._messaging.notification import (
     ModelLifecycleNotification,
     ModelOpen,
     NotebookDocumentTransactionNotification,
-    VariableDeclarationNotification,
-    VariablesNotification,
+    StartupProgressNotification,
 )
 from marimo._messaging.serde import serialize_kernel_message
 from marimo._pyodide.bootstrap import instantiate
@@ -79,7 +78,9 @@ async def snapshot(
         elif notifications is not None:
             notifications.append(event["data"]["marimo"])
 
-    await bridge.notebook.subscribe(subscription, cursor, receive)
+    await bridge.notebook.subscribe(
+        subscription, cursor, receive, "notebook,cell,document,runtime,marimo"
+    )
     return events
 
 
@@ -102,7 +103,7 @@ def edit(events, code="x = 2", request_id="edit-1"):
         "body": {
             "changes": [
                 {
-                    "kind": "put_cell",
+                    "kind": "replace_cell",
                     "base_etag": cell["etag"],
                     "cell": {
                         "id": cell["id"],
@@ -129,7 +130,7 @@ async def test_snapshot_edit_and_retry(bridge):
         "notebook.edit",
         "notebook.save",
         "runtime.run",
-        "runtime.input",
+        "input.reply",
         "runtime.execute",
         "runtime.interrupt",
         "runtime.cancel",
@@ -181,9 +182,7 @@ async def test_atomic_conflict_and_kernel_update(bridge):
     request["body"]["changes"].insert(
         0,
         {
-            "kind": "put_cell",
-            "base_etag": None,
-            "after": cell_id,
+            "kind": "create_cell",
             "cell": {"id": "new", "code": "y = 1"},
         },
     )
@@ -272,9 +271,9 @@ async def test_kernel_ready_follows_the_snapshot(bridge):
         "reader", None, lambda raw: frames.append(json.loads(raw))
     )
     kinds = [frame["event"] for frame in frames]
-    assert kinds[:5] == ["notebook", "cell", "document", "runtime", "ready"]
-    assert set(kinds[5:]) == {"marimo"}
-    kernel_ready = frames[5]["data"]["marimo"]
+    first_notification = kinds.index("marimo")
+    assert kinds.index("ready") < first_notification
+    kernel_ready = frames[first_notification]["data"]["marimo"]
     assert kernel_ready["op"] == "kernel-ready"
     assert "codes" not in kernel_ready
     assert kernel_ready["resumed"] is False
@@ -285,19 +284,20 @@ async def test_a_later_subscription_resumes_with_retained_notifications(
 ):
     session = bridge.session
     session.instantiated = True
-    variables = VariablesNotification(
-        variables=[
-            VariableDeclarationNotification(
-                name="x", declared_by=[], used_by=[]
-            )
-        ]
+    progress = StartupProgressNotification(
+        phase="starting-kernel", logs="boot", log_mode="replace"
     )
-    session._on_message(serialize_kernel_message(variables))
+    session._on_message(serialize_kernel_message(progress))
     notifications = []
     await snapshot(bridge, notifications=notifications)
     assert ops(notifications)[0] == "kernel-ready"
     assert notifications[0]["resumed"] is True
-    assert "variables" in ops(notifications)
+    assert {
+        "op": "startup-progress",
+        "phase": "starting-kernel",
+        "logs": "boot",
+        "log_mode": "replace",
+    } in notifications
 
 
 async def test_resubscription_preserves_frontend_widget_updates(bridge):
@@ -349,14 +349,16 @@ async def test_live_notifications_reach_each_subscription_until_it_closes(
     first, second = [], []
     await snapshot(bridge, "first", notifications=first)
     await snapshot(bridge, "second", notifications=second)
-    variables = VariablesNotification(variables=[])
-    bridge.session._on_message(serialize_kernel_message(variables))
-    assert ops(first)[-1] == ops(second)[-1] == "variables"
+    progress = StartupProgressNotification(
+        phase="starting-kernel", logs="boot", log_mode="replace"
+    )
+    bridge.session._on_message(serialize_kernel_message(progress))
+    assert ops(first)[-1] == ops(second)[-1] == "startup-progress"
     bridge.notebook.unsubscribe("first")
     count = len(first)
-    bridge.session._on_message(serialize_kernel_message(variables))
+    bridge.session._on_message(serialize_kernel_message(progress))
     assert len(first) == count
-    assert ops(second)[-2:] == ["variables", "variables"]
+    assert ops(second)[-2:] == ["startup-progress", "startup-progress"]
     bridge.notebook.unsubscribe("second")
     # The runtime backend stays attached; only the subscriptions leave.
     assert bridge.session.consumers[:2] == [
@@ -490,7 +492,7 @@ async def test_host_edits_config_layout_and_reload(bridge):
             "body": {
                 "changes": [
                     {
-                        "kind": "put_cell",
+                        "kind": "replace_cell",
                         "base_etag": cell["etag"],
                         "cell": {
                             "id": cell["id"],
@@ -500,10 +502,13 @@ async def test_host_edits_config_layout_and_reload(bridge):
                         },
                     },
                     {
-                        "kind": "put_cell",
-                        "base_etag": None,
-                        "before": cell["id"],
+                        "kind": "create_cell",
                         "cell": {"id": "new", "code": "y = 2"},
+                    },
+                    {
+                        "kind": "set_order",
+                        "base_etag": "*",
+                        "order": ["new", cell["id"]],
                     },
                 ]
             },

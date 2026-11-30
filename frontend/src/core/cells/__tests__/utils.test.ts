@@ -1,5 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 /* oxlint-disable typescript/no-explicit-any */
+import { cellId } from "@/__tests__/branded";
 import { describe, expect, it } from "vitest";
 import { MockExecutions } from "@/__mocks__/executions";
 import { initialNotebookState, type NotebookState } from "@/core/cells/cells";
@@ -105,7 +106,7 @@ describe("staleCellIds", () => {
     const state = notebook(cells);
     const executions = MockExecutions.inputs(
       [MockExecutions.completed("cell1"), MockExecutions.completed("cell2")],
-      { blocked: new Set(["cell2"]) },
+      { blocked: new Set([cellId("cell2")]) },
     );
 
     expect(staleCellIds(state, executions, freshness(cells))).toEqual([]);
@@ -131,7 +132,7 @@ describe("staleCellIds with a run in progress", () => {
     const state = notebook(cells);
     const ran = MockExecutions.completed("cell1");
     const executions = MockExecutions.inputs([ran], {
-      requested: new Set(["cell1"]),
+      requested: new Set([cellId("cell1")]),
     });
 
     expect(staleCellIds(state, executions, freshness(cells))).toEqual([]);
@@ -141,7 +142,7 @@ describe("staleCellIds with a run in progress", () => {
 describe("cellRunReason", () => {
   const view = {
     status: "idle",
-    outcome: "value",
+    outcome: "succeeded",
     live: true,
     blocked: false,
   } as const;
@@ -178,7 +179,7 @@ describe("isUninstantiated", () => {
 
   it("should return false if the cell has run", () => {
     expect(
-      isUninstantiated({ status: "idle", outcome: "value", live: true }),
+      isUninstantiated({ status: "idle", outcome: "succeeded", live: true }),
     ).toBe(false);
   });
 
@@ -186,7 +187,7 @@ describe("isUninstantiated", () => {
     // Restored from storage, or kept across a kernel restart: the output
     // shows, and nothing the cell bound exists in this runtime.
     expect(
-      isUninstantiated({ status: "idle", outcome: "value", live: false }),
+      isUninstantiated({ status: "idle", outcome: "succeeded", live: false }),
     ).toBe(true);
     expect(
       isUninstantiated({ status: "running", outcome: null, live: false }),
@@ -204,10 +205,10 @@ describe("isUninstantiated", () => {
 
   it("should return false if the cell ended without a value", () => {
     expect(
-      isUninstantiated({ status: "idle", outcome: "error", live: true }),
+      isUninstantiated({ status: "idle", outcome: "failed", live: true }),
     ).toBe(false);
     expect(
-      isUninstantiated({ status: "idle", outcome: "interrupted", live: true }),
+      isUninstantiated({ status: "idle", outcome: "cancelled", live: true }),
     ).toBe(false);
     expect(
       isUninstantiated({ status: "idle", outcome: "skipped", live: true }),

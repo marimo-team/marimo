@@ -132,7 +132,7 @@ class SessionBridge(SessionEventListener):
             else None
         )
         self._unsubscribe = self.host.subscribe(
-            self._on_host_event, types={"notebook"}
+            self._on_host_event, kinds={"notebook"}
         )
 
     @property
@@ -458,8 +458,12 @@ class SessionBridge(SessionEventListener):
         if session is None:
             return []
         return [
-            notification_event(notebook_id, notification)
-            for notification in session.session_view.snapshot_notifications()
+            event
+            for notification in session.session_view.snapshot_notifications(
+                scope="host"
+            )
+            if (event := notification_event(notebook_id, notification))
+            is not None
         ]
 
     def session_for_notebook(
@@ -599,7 +603,10 @@ class SessionBridge(SessionEventListener):
         if notebook is not None:
             notebook.mark_saved(etag)
 
-    def _mirror(self, notebook_id: protocol.NotebookId) -> None:
+    # TODO(MO-7927): Remove this mirror. https://linear.app/marimo/issue/MO-7927
+    def _mirror(
+        self, notebook_id: protocol.NotebookId, *, saved: bool = False
+    ) -> None:
         """Bring the document up to date with the session's after it changed."""
         session = self.session_for_notebook(notebook_id)
         try:
@@ -609,7 +616,9 @@ class SessionBridge(SessionEventListener):
         if session is None or notebook is None:
             return
         cells, app_config = documents.from_session(session)
-        self._mirrored[notebook_id] = notebook.replace(cells, app_config)
+        self._mirrored[notebook_id] = notebook.replace(
+            cells, app_config, saved=saved
+        )
 
     def _project_path(self, path: Path) -> Path:
         root = self.index.root
@@ -673,7 +682,7 @@ class SessionBridge(SessionEventListener):
         async with self._files_lock:
             notebook = self.host.peek_notebook(notebook_id)
             if notebook_id in self._adopting or (
-                notebook is not None and notebook.runtime is not None
+                notebook is not None and notebook.live_runtime is not None
             ):
                 raise Conflict("The notebook has a runtime")
             file = self.index.file_of(notebook_id)
@@ -771,7 +780,9 @@ class SessionBridge(SessionEventListener):
             observe,
             sink,
             cell_order=cell_order,
-            document_changed=lambda: self._mirror(notebook_id),
+            document_changed=lambda saved: self._mirror(
+                notebook_id, saved=saved
+            ),
             session_attached=lambda: self._attach_document(notebook_id),
             session_detached=lambda session: self._detach_document(
                 notebook_id, session

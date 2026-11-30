@@ -19,7 +19,6 @@ export {
   clearCellOutputs,
   notebookIsRunningAtom,
   notebookQueuedOrRunningCountAtom,
-  observeCellMessage,
   releaseCellOutputAtoms,
   runtimeStatusAtom,
   waitForRuntimeRunning,
@@ -43,6 +42,7 @@ export {
   type CellOutput,
   cellOutputsView,
   cellOutputView,
+  executionSource,
   type HostDiagnostic,
   scratchOutputView,
 } from "./output";

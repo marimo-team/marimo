@@ -5,7 +5,7 @@ import { Effect, Layer, Schema, Stream } from "effect";
 import { HttpApiBuilder, HttpApiClient } from "effect/http-api";
 import { FetchHttpClient, HttpRouter, HttpServer } from "effect/http";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import * as Host from "../Host.ts";
+import { Host } from "../experimental.ts";
 import * as Notebook from "../Notebook.ts";
 import * as S from "../Schemas.ts";
 import * as Problems from "../Problems.ts";
@@ -24,10 +24,9 @@ const edit = Schema.decodeUnknownSync(S.EditResponse)(
 const runtime = Schema.decodeUnknownSync(S.Runtime)({
   id: "r",
   notebook_id: "n",
-  status: "running",
-  message: null,
   marimo_version: "0.1.0",
-  started_at: "2026-01-01T00:00:00Z",
+  created_at: "2026-01-01T00:00:00Z",
+  state: { status: "ready" },
 });
 const unavailable = () =>
   Effect.fail(new Problems.UnsupportedOperationProblem());
@@ -38,10 +37,15 @@ const save = vi.fn(
       : Effect.succeed(edit),
   ),
 );
+const emit = vi.fn(
+  HttpApiBuilder.handler(Host.Api, "Notebook", "emit", () => Effect.void),
+);
 const events = vi.fn(
   HttpApiBuilder.handler(Host.Api, "Notebook", "events", () =>
     Effect.succeed(
-      Stream.make(Notebook.Event.make({ event: "ready", id: "98", data: {} })),
+      Stream.make(
+        Notebook.StreamEvent.make({ event: "ready", id: "98", data: {} }),
+      ),
     ),
   ),
 );
@@ -54,6 +58,7 @@ const notebook = HttpApiBuilder.group(Host.Api, "Notebook", (handlers) =>
   handlers.handleAll({
     delete: () => Effect.void,
     edit: unavailable,
+    emit,
     events,
     open: unavailable,
     reply: unavailable,
@@ -80,7 +85,9 @@ const admit = Layer.succeed(
 const app = HttpRouter.toWebHandler(
   HttpApiBuilder.layer(Host.Api).pipe(
     Layer.provide(
-      Layer.mergeAll(host, notebook).pipe(Layer.provideMerge(admit)),
+      Layer.mergeAll(host, notebook).pipe(
+        Layer.provideMerge(Layer.merge(admit, Host.RequestValidation.layer)),
+      ),
     ),
     Layer.provide(HttpServer.layerServices),
   ),
@@ -93,6 +100,52 @@ function request(path: string, init?: RequestInit) {
 }
 
 describe("native HTTP implementation", () => {
+  it("decodes an emit request and acknowledges publication without a body", async () => {
+    const payload = {
+      type: "example.message",
+      data: { to: ["agent-1"], text: "hello", details: null },
+    };
+    const response = await request("/notebooks/n/emit", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": "emit-1",
+      },
+      body: JSON.stringify(payload),
+    });
+    expect(response.status).toBe(204);
+    expect(await response.text()).toBe("");
+    expect(emit.mock.lastCall?.[0]).toMatchObject({
+      params: { notebookId: "n" },
+      headers: { idempotencyKey: "emit-1" },
+      payload,
+    });
+  });
+
+  it.each([
+    { body: { type: "example.message", data: null }, key: "" },
+    { body: { type: "example.message" }, key: "emit-no-data" },
+  ])(
+    "returns an invalid-request problem before publishing: %j",
+    async ({ body, key }) => {
+      const calls = emit.mock.calls.length;
+      const response = await request("/notebooks/n/emit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+        body: JSON.stringify(body),
+      });
+      expect(response.status).toBe(400);
+      expect(response.headers.get("content-type")).toContain(
+        "application/problem+json",
+      );
+      expect(await response.json()).toMatchObject({
+        status: 400,
+        type: "urn:marimo:problem:invalid-request",
+      });
+      expect(emit).toHaveBeenCalledTimes(calls);
+    },
+  );
+
   it("decodes path, headers and body into the typed save handler", async () => {
     const response = await request("/notebooks/n/save", {
       method: "POST",
@@ -184,7 +237,7 @@ describe("native HTTP implementation", () => {
 
   it("decodes event selection and encodes the protocol SSE envelope", async () => {
     const response = await request(
-      "/notebooks/n/events?types=ready&run_id=run",
+      "/notebooks/n/events?kinds=ready&run_id=run",
       {
         headers: { "Last-Event-ID": "97", "Marimo-Attachment-Name": "Test" },
       },
@@ -193,7 +246,7 @@ describe("native HTTP implementation", () => {
     expect(await response.text()).toBe("id: 98\nevent: ready\ndata: {}\n\n");
     expect(events.mock.lastCall?.[0]).toMatchObject({
       params: { notebookId: "n" },
-      query: { types: "ready", runId: "run" },
+      query: { kinds: "ready", runId: "run" },
       headers: { cursor: "97", attachmentName: "Test" },
     });
   });

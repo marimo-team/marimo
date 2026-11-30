@@ -410,20 +410,6 @@ components:
       - breakpoints
       title: BreakpointsNotification
       type: object
-    CacheClearedNotification:
-      description: "Execution cache cleared result.\n\nAttributes:\n    bytes_freed:\
-        \ Bytes freed by clearing cache."
-      properties:
-        bytes_freed:
-          type: integer
-        op:
-          enum:
-          - cache-cleared
-      required:
-      - op
-      - bytes_freed
-      title: CacheClearedNotification
-      type: object
     CacheConfig:
       description: Configuration for caching.
       properties:
@@ -487,6 +473,41 @@ components:
       - disk_total
       title: CacheInfoNotification
       type: object
+    CallbackOutputNotification:
+      description: 'Show a widget callback or registered function''s output in its
+        defining cell.
+
+
+        Append live entries. When `replace` is true, replace the callback
+
+        transcript for this cell with the supplied entries. The editor''s
+
+        `after_seq` gives the preceding execution item sequence for each entry,
+
+        or -1 before the first item.'
+      properties:
+        after_seq:
+          items:
+            type: integer
+          type: array
+        cell_id:
+          $ref: '#/components/schemas/CellId'
+        entries:
+          items:
+            $ref: '#/components/schemas/CellOutput'
+          type: array
+        op:
+          enum:
+          - callback-output
+        replace:
+          default: false
+          type: boolean
+      required:
+      - op
+      - cell_id
+      - entries
+      title: CallbackOutputNotification
+      type: object
     CellChannel:
       description: The channel of a cell's output.
       enum:
@@ -523,73 +544,13 @@ components:
     CellId:
       format: cell-id
       type: string
-    CellNotification:
-      description: "Updates a cell's state in the frontend.\n\nThis is a partial update:\
-        \ each field carries its own \"unchanged\" semantics,\ndocumented per field\
-        \ below. Most fields treat None as \"unchanged\"; fields\nthat need to distinguish\
-        \ \"unchanged\" from \"clear\" use msgspec.UNSET for the\nformer and None\
-        \ for the latter.\n\nAttributes:\n    cell_id: Unique identifier of the cell\
-        \ being updated.\n    output: Cell's output. Use CellOutput.empty() to clear.\n\
-        \    console: Console messages. Single/list appends, [] clears, None unchanged.\n\
-        \    status: Execution status (idle/running/stale/queued/disabled-transitively).\n\
-        \    run_id: Execution run ID for tracing. Auto-set from context.\n    execution_id:\
-        \ Evaluation of this cell producing the update, when known.\n    serialization:\
-        \ Top-level reusability hint. UNSET unchanged, None clears, str sets.\n  \
-        \  timestamp: Creation timestamp, auto-set."
-      properties:
-        cell_id:
-          $ref: '#/components/schemas/CellId'
-        console:
-          anyOf:
-          - items:
-              $ref: '#/components/schemas/CellOutput'
-            type: array
-          - $ref: '#/components/schemas/CellOutput'
-          - type: 'null'
-          default: null
-        execution_id:
-          anyOf:
-          - type: string
-          - type: 'null'
-          default: null
-        op:
-          enum:
-          - cell-op
-        output:
-          anyOf:
-          - $ref: '#/components/schemas/CellOutput'
-          - type: 'null'
-          default: null
-        run_id:
-          anyOf:
-          - type: string
-          - type: 'null'
-          default: null
-        serialization:
-          anyOf:
-          - type: string
-          - type: 'null'
-        status:
-          anyOf:
-          - enum:
-            - disabled-transitively
-            - idle
-            - queued
-            - running
-          - type: 'null'
-          default: null
-        timestamp:
-          type: number
-      required:
-      - op
-      - cell_id
-      title: CellNotification
-      type: object
     CellOutput:
       properties:
         channel:
           $ref: '#/components/schemas/CellChannel'
         code:
+          type: string
+        command_id:
           type: string
         data:
           anyOf:
@@ -677,7 +638,8 @@ components:
 
         `console_outputs` carries the buffered stdout/stderr stream from
 
-        its last execution.  Both are keyed by cell id; missing keys mean
+        its last execution and subsequent callbacks. Both are keyed by cell id; missing
+        keys mean
 
         "no output captured" (the cell never ran, or produced nothing on
 
@@ -1051,6 +1013,27 @@ components:
       - options
       title: CompletionResultNotification
       type: object
+    ConsoleInputsClearedNotification:
+      description: The settled input rows hidden by clear_console() in this execution.
+      properties:
+        cell_id:
+          $ref: '#/components/schemas/CellId'
+        execution_id:
+          type: string
+        input_ids:
+          items:
+            type: string
+          type: array
+        op:
+          enum:
+          - console-inputs-cleared
+      required:
+      - op
+      - cell_id
+      - execution_id
+      - input_ids
+      title: ConsoleInputsClearedNotification
+      type: object
     ConsumerCapabilities:
       description: "Per-consumer access capabilities for a session connection.\n\n\
         - editor: `{edit: True, interact: True}`\n- interactor: `{edit: False, interact:\
@@ -1095,38 +1078,6 @@ components:
       - source
       - destination
       title: CopyNotebookRequest
-      type: object
-    CreateCell:
-      description: Insert a new cell into the notebook.
-      properties:
-        after:
-          anyOf:
-          - $ref: '#/components/schemas/CellId'
-          - type: 'null'
-          default: null
-        before:
-          anyOf:
-          - $ref: '#/components/schemas/CellId'
-          - type: 'null'
-          default: null
-        cellId:
-          $ref: '#/components/schemas/CellId'
-        code:
-          type: string
-        config:
-          $ref: '#/components/schemas/CellConfig'
-        name:
-          type: string
-        type:
-          enum:
-          - create-cell
-      required:
-      - type
-      - cellId
-      - code
-      - name
-      - config
-      title: CreateCell
       type: object
     CreateSecretRequest:
       properties:
@@ -1500,19 +1451,6 @@ components:
       - cellId
       title: DebugCellRequest
       type: object
-    DeleteCell:
-      description: Remove a cell from the notebook.
-      properties:
-        cellId:
-          $ref: '#/components/schemas/CellId'
-        type:
-          enum:
-          - delete-cell
-      required:
-      - type
-      - cellId
-      title: DeleteCell
-      type: object
     DeleteCellCommand:
       description: "Delete a cell from the notebook.\n\nRemoves cell from the dependency\
         \ graph and cleans up its variables.\nDependent cells may become stale.\n\n\
@@ -1733,9 +1671,11 @@ components:
           - above
           - below
         code_editor_font_size:
+          anyOf:
+          - type: integer
+          - type: number
           default: 14
           description: font size for the code editor
-          type: integer
         code_lens:
           default: true
           description: if `True`, show inline icons in cell editors linking datasources,
@@ -2141,77 +2081,6 @@ components:
       required:
       - code
       title: ExecuteScratchpadRequest
-      type: object
-    ExecutionNotification:
-      description: 'An attempt''s lifecycle, independent of a cell''s displayed status.
-
-
-        `planned` includes the execution ID and code fingerprint before any output.
-
-        `code` is null when source is withheld.
-
-        `running` means evaluation began. `completed` follows the final output
-
-        and errors, including for attempts that never ran. Buffered and background
-
-        console output may still arrive with the completed attempt''s identity.
-
-        A completed attempt that never ran and reported no error names why in
-
-        `skipped`, such as `superseded` when a newer attempt replaced it.'
-      properties:
-        caused_by:
-          anyOf:
-          - type: string
-          - type: 'null'
-          default: null
-        cell_id:
-          $ref: '#/components/schemas/CellId'
-        code:
-          anyOf:
-          - type: string
-          - type: 'null'
-          default: null
-        code_fingerprint:
-          anyOf:
-          - type: string
-          - type: 'null'
-          default: null
-        depends_on:
-          anyOf:
-          - additionalProperties:
-              anyOf:
-              - $ref: '#/components/schemas/Revision'
-              - type: 'null'
-            type: object
-          - type: 'null'
-          default: null
-        execution_id:
-          type: string
-        op:
-          enum:
-          - execution
-        phase:
-          enum:
-          - completed
-          - planned
-          - running
-        run_id:
-          anyOf:
-          - type: string
-          - type: 'null'
-        skipped:
-          anyOf:
-          - type: string
-          - type: 'null'
-          default: null
-      required:
-      - op
-      - execution_id
-      - cell_id
-      - run_id
-      - phase
-      title: ExecutionNotification
       type: object
     ExperimentalConfig:
       additionalProperties: true
@@ -3069,20 +2938,6 @@ components:
       - manager
       - versions
       title: InstallPackagesRequest
-      type: object
-    InterruptedNotification:
-      description: Kernel was interrupted by user (SIGINT/Ctrl+C).
-      properties:
-        op:
-          enum:
-          - interrupted
-        run_id:
-          anyOf:
-          - type: string
-          - type: 'null'
-      required:
-      - op
-      title: InterruptedNotification
       type: object
     InvokeAiToolRequest:
       properties:
@@ -4352,29 +4207,6 @@ components:
       - bufferPaths
       title: ModelUpdateMessage
       type: object
-    MoveCell:
-      description: Reposition a cell in the notebook.
-      properties:
-        after:
-          anyOf:
-          - $ref: '#/components/schemas/CellId'
-          - type: 'null'
-          default: null
-        before:
-          anyOf:
-          - $ref: '#/components/schemas/CellId'
-          - type: 'null'
-          default: null
-        cellId:
-          $ref: '#/components/schemas/CellId'
-        type:
-          enum:
-          - move-cell
-      required:
-      - type
-      - cellId
-      title: MoveCell
-      type: object
     MultipleDefinitionError:
       properties:
         cells:
@@ -4415,34 +4247,13 @@ components:
       - config
       title: NotebookCell
       type: object
-    NotebookDocumentTransactionNotification:
-      description: 'Broadcasts an applied transaction to the frontend.
-
-
-        Sent by the session when the document changes (from any source).
-
-        The frontend applies the ops to update its local state.'
-      properties:
-        op:
-          enum:
-          - notebook-document-transaction
-        transaction:
-          $ref: '#/components/schemas/Transaction'
-      required:
-      - op
-      - transaction
-      title: NotebookDocumentTransactionNotification
-      type: object
     NotificationMessage:
       anyOf:
-      - $ref: '#/components/schemas/CellNotification'
-      - $ref: '#/components/schemas/ExecutionNotification'
       - $ref: '#/components/schemas/FunctionCallResultNotification'
       - $ref: '#/components/schemas/UIElementMessageNotification'
       - $ref: '#/components/schemas/ModelLifecycleNotification'
       - $ref: '#/components/schemas/RemoveUIElementsNotification'
       - $ref: '#/components/schemas/ReloadNotification'
-      - $ref: '#/components/schemas/InterruptedNotification'
       - $ref: '#/components/schemas/CompletedRunNotification'
       - $ref: '#/components/schemas/KernelReadyNotification'
       - $ref: '#/components/schemas/CompletionResultNotification'
@@ -4454,8 +4265,6 @@ components:
       - $ref: '#/components/schemas/StartupLogsNotification'
       - $ref: '#/components/schemas/StartupProgressNotification'
       - $ref: '#/components/schemas/KernelStartupErrorNotification'
-      - $ref: '#/components/schemas/VariablesNotification'
-      - $ref: '#/components/schemas/VariableValuesNotification'
       - $ref: '#/components/schemas/QueryParamsSetNotification'
       - $ref: '#/components/schemas/QueryParamsAppendNotification'
       - $ref: '#/components/schemas/QueryParamsDeleteNotification'
@@ -4472,12 +4281,14 @@ components:
       - $ref: '#/components/schemas/StorageEntriesNotification'
       - $ref: '#/components/schemas/StorageDownloadReadyNotification'
       - $ref: '#/components/schemas/SecretKeysResultNotification'
-      - $ref: '#/components/schemas/CacheClearedNotification'
       - $ref: '#/components/schemas/CacheInfoNotification'
       - $ref: '#/components/schemas/FocusCellNotification'
+      - $ref: '#/components/schemas/CallbackOutputNotification'
+      - $ref: '#/components/schemas/PdbOutputNotification'
+      - $ref: '#/components/schemas/ConsoleInputsClearedNotification'
+      - $ref: '#/components/schemas/PdbInputNotification'
       - $ref: '#/components/schemas/BreakpointsNotification'
       - $ref: '#/components/schemas/ActiveLineNotification'
-      - $ref: '#/components/schemas/NotebookDocumentTransactionNotification'
       - $ref: '#/components/schemas/ConsumerCapabilitiesNotification'
       discriminator:
         mapping:
@@ -4485,11 +4296,11 @@ components:
           alert: '#/components/schemas/AlertNotification'
           banner: '#/components/schemas/BannerNotification'
           breakpoints: '#/components/schemas/BreakpointsNotification'
-          cache-cleared: '#/components/schemas/CacheClearedNotification'
           cache-info: '#/components/schemas/CacheInfoNotification'
-          cell-op: '#/components/schemas/CellNotification'
+          callback-output: '#/components/schemas/CallbackOutputNotification'
           completed-run: '#/components/schemas/CompletedRunNotification'
           completion-result: '#/components/schemas/CompletionResultNotification'
+          console-inputs-cleared: '#/components/schemas/ConsoleInputsClearedNotification'
           consumer-capabilities: '#/components/schemas/ConsumerCapabilitiesNotification'
           data-column-preview: '#/components/schemas/DataColumnPreviewNotification'
           data-source-connections: '#/components/schemas/DataSourceConnectionsNotification'
@@ -4497,15 +4308,14 @@ components:
           datasets: '#/components/schemas/DatasetsNotification'
           environment-operation: '#/components/schemas/EnvironmentOperationNotification'
           environment-state: '#/components/schemas/EnvironmentStateNotification'
-          execution: '#/components/schemas/ExecutionNotification'
           focus-cell: '#/components/schemas/FocusCellNotification'
           function-call-result: '#/components/schemas/FunctionCallResultNotification'
-          interrupted: '#/components/schemas/InterruptedNotification'
           kernel-ready: '#/components/schemas/KernelReadyNotification'
           kernel-startup-error: '#/components/schemas/KernelStartupErrorNotification'
           missing-package-alert: '#/components/schemas/MissingPackageAlertNotification'
           model-lifecycle: '#/components/schemas/ModelLifecycleNotification'
-          notebook-document-transaction: '#/components/schemas/NotebookDocumentTransactionNotification'
+          pdb-input: '#/components/schemas/PdbInputNotification'
+          pdb-output: '#/components/schemas/PdbOutputNotification'
           query-params-append: '#/components/schemas/QueryParamsAppendNotification'
           query-params-clear: '#/components/schemas/QueryParamsClearNotification'
           query-params-delete: '#/components/schemas/QueryParamsDeleteNotification'
@@ -4523,8 +4333,6 @@ components:
           storage-entries: '#/components/schemas/StorageEntriesNotification'
           storage-namespaces: '#/components/schemas/StorageNamespacesNotification'
           validate-sql-result: '#/components/schemas/ValidateSQLResultNotification'
-          variable-values: '#/components/schemas/VariableValuesNotification'
-          variables: '#/components/schemas/VariablesNotification'
         propertyName: op
     OpenAiConfig:
       description: Configuration options for OpenAI or OpenAI-compatible services.
@@ -4718,6 +4526,75 @@ components:
       required:
       - success
       title: PackageOperationResponse
+      type: object
+    PdbInputNotification:
+      description: 'Identify the debugger prompt waiting for a command in a failed cell.
+
+
+        A null input ID closes the prompt.'
+      properties:
+        cell_id:
+          $ref: '#/components/schemas/CellId'
+        input_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+        op:
+          enum:
+          - pdb-input
+      required:
+      - op
+      - cell_id
+      - input_id
+      title: PdbInputNotification
+      type: object
+    PdbInputReplyRequest:
+      properties:
+        cellId:
+          $ref: '#/components/schemas/CellId'
+        inputId:
+          type: string
+        value:
+          type: string
+      required:
+      - cellId
+      - inputId
+      - value
+      title: PdbInputReplyRequest
+      type: object
+    PdbOutputNotification:
+      description: 'Show debugger output in the cell that failed.
+
+
+        Append live entries. When `replace` is true, replace the debugger''s
+
+        transcript for this cell with the supplied entries. The editor''s
+
+        `after_seq` gives the preceding execution item sequence for each entry,
+
+        or -1 before the first item.'
+      properties:
+        after_seq:
+          items:
+            type: integer
+          type: array
+        cell_id:
+          $ref: '#/components/schemas/CellId'
+        entries:
+          items:
+            $ref: '#/components/schemas/CellOutput'
+          type: array
+        op:
+          enum:
+          - pdb-output
+        replace:
+          default: false
+          type: boolean
+      required:
+      - op
+      - cell_id
+      - entries
+      title: PdbOutputNotification
       type: object
     PreviewDatasetColumnCommand:
       description: "Preview a dataset column.\n\nRetrieves and displays data from\
@@ -5052,45 +4929,9 @@ components:
       - filename
       title: RenameNotebookRequest
       type: object
-    ReorderCells:
-      description: 'Replace the full cell ordering.
-
-
-        Cell IDs present in the document but missing from `cell_ids`
-
-        are appended at the end. IDs not in the document are ignored.'
-      properties:
-        cellIds:
-          items:
-            $ref: '#/components/schemas/CellId'
-          type: array
-        type:
-          enum:
-          - reorder-cells
-      required:
-      - type
-      - cellIds
-      title: ReorderCells
-      type: object
     RequestId:
       format: request-id
       type: string
-    Revision:
-      properties:
-        execution:
-          description: Identifies an execution. Unique within the host.
-          minLength: 1
-          type: string
-        update:
-          description: How many times the value has been updated since it was produced.
-            Zero at binding.
-          minimum: 0
-          type: integer
-      required:
-      - execution
-      - update
-      title: Revision
-      type: object
     RunningNotebooksResponse:
       properties:
         files:
@@ -5753,65 +5594,6 @@ components:
       - breakpoints
       title: SetBreakpointsRequest
       type: object
-    SetCode:
-      description: Replace a cell's source code.
-      properties:
-        cellId:
-          $ref: '#/components/schemas/CellId'
-        code:
-          type: string
-        type:
-          enum:
-          - set-code
-      required:
-      - type
-      - cellId
-      - code
-      title: SetCode
-      type: object
-    SetConfig:
-      description: Replace a cell's config.
-      properties:
-        cellId:
-          $ref: '#/components/schemas/CellId'
-        column:
-          anyOf:
-          - type: integer
-          - type: 'null'
-        disabled:
-          type: boolean
-        expandOutput:
-          type: boolean
-        hideCode:
-          type: boolean
-        type:
-          enum:
-          - set-config
-      required:
-      - type
-      - cellId
-      - column
-      - disabled
-      - hideCode
-      - expandOutput
-      title: SetConfig
-      type: object
-    SetName:
-      description: Rename a cell.
-      properties:
-        cellId:
-          $ref: '#/components/schemas/CellId'
-        name:
-          type: string
-        type:
-          enum:
-          - set-name
-      required:
-      - type
-      - cellId
-      - name
-      title: SetName
-      type: object
     SetupRootError:
       properties:
         edges_with_vars:
@@ -6349,55 +6131,6 @@ components:
       - mode
       title: ToolDefinition
       type: object
-    Transaction:
-      description: 'An atomic batch of changes applied to a NotebookDocument.
-
-
-        `source` identifies the writer (e.g. `"frontend"`, `"kernel"`).
-
-        `version` is `None` when created and stamped by
-
-        `NotebookDocument.apply()`.'
-      properties:
-        changes:
-          items:
-            anyOf:
-            - $ref: '#/components/schemas/CreateCell'
-            - $ref: '#/components/schemas/DeleteCell'
-            - $ref: '#/components/schemas/MoveCell'
-            - $ref: '#/components/schemas/ReorderCells'
-            - $ref: '#/components/schemas/SetCode'
-            - $ref: '#/components/schemas/SetName'
-            - $ref: '#/components/schemas/SetConfig'
-            discriminator:
-              mapping:
-                create-cell: '#/components/schemas/CreateCell'
-                delete-cell: '#/components/schemas/DeleteCell'
-                move-cell: '#/components/schemas/MoveCell'
-                reorder-cells: '#/components/schemas/ReorderCells'
-                set-code: '#/components/schemas/SetCode'
-                set-config: '#/components/schemas/SetConfig'
-                set-name: '#/components/schemas/SetName'
-              propertyName: type
-          type: array
-        source:
-          enum:
-          - cell-manager
-          - code-mode
-          - file-watch
-          - frontend
-          - host
-          - kernel
-        version:
-          anyOf:
-          - type: integer
-          - type: 'null'
-          default: null
-      required:
-      - changes
-      - source
-      title: Transaction
-      type: object
     TyLanguageServerConfig:
       description: 'Configuration options for Ty Language Server.
 
@@ -6704,111 +6437,9 @@ components:
       - previewValue
       title: VariableContext
       type: object
-    VariableDeclarationNotification:
-      description: "Variable declaration and usage for dataflow graph.\n\nAttributes:\n\
-        \    name: Variable name.\n    declared_by: Cell IDs that define this variable.\n\
-        \    used_by: Cell IDs that use this variable."
-      properties:
-        declared_by:
-          items:
-            $ref: '#/components/schemas/CellId'
-          type: array
-        name:
-          $ref: '#/components/schemas/VariableName'
-        used_by:
-          items:
-            $ref: '#/components/schemas/CellId'
-          type: array
-      required:
-      - name
-      - declared_by
-      - used_by
-      title: VariableDeclarationNotification
-      type: object
     VariableName:
       format: variable-name
       type: string
-    VariableRemoval:
-      description: A binding removed from the runtime's namespace.
-      properties:
-        execution_id:
-          type: string
-        name:
-          type: string
-      required:
-      - name
-      - execution_id
-      title: VariableRemoval
-      type: object
-    VariableValue:
-      description: "Variable value and type for variables panel.\n\nAttributes:\n\
-        \    name: Variable name.\n    value: String representation of value.\n  \
-        \  datatype: Data type as string."
-      properties:
-        datatype:
-          anyOf:
-          - type: string
-          - type: 'null'
-        execution_id:
-          anyOf:
-          - type: string
-          - type: 'null'
-          default: null
-        name:
-          type: string
-        revision:
-          anyOf:
-          - $ref: '#/components/schemas/Revision'
-          - type: 'null'
-          default: null
-        value:
-          anyOf:
-          - type: string
-          - type: 'null'
-      required:
-      - name
-      - value
-      - datatype
-      title: VariableValue
-      type: object
-    VariableValuesNotification:
-      description: "Current variable values.\n\nAttributes:\n    variables: Variables\
-        \ with current values and types.\n    removed: Bindings that no longer exist,\
-        \ identified by their producer."
-      properties:
-        op:
-          enum:
-          - variable-values
-        removed:
-          default: []
-          items:
-            $ref: '#/components/schemas/VariableRemoval'
-          type: array
-        variables:
-          items:
-            $ref: '#/components/schemas/VariableValue'
-          type: array
-      required:
-      - op
-      - variables
-      title: VariableValuesNotification
-      type: object
-    VariablesNotification:
-      description: "Variable dataflow graph.\n\nAttributes:\n    variables: Variable\
-        \ declarations and usage."
-      properties:
-        op:
-          enum:
-          - variables
-        variables:
-          items:
-            $ref: '#/components/schemas/VariableDeclarationNotification'
-          type: array
-      required:
-      - op
-      - variables
-      title: VariablesNotification
-      type: object
     VenvConfig:
       description: 'Configuration for an external Python environment in edit mode.
 
@@ -7894,7 +7525,29 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SuccessResponse'
-          description: Run a post mortem on the most recent failed cell.
+          description: Open the debugger for a failed cell.
+  /api/kernel/pdb/reply:
+    post:
+      parameters:
+      - in: header
+        name: Marimo-Session-Id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PdbInputReplyRequest'
+      responses:
+        200:
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+          description: Accepted the command for the pending debugger prompt.
+        409:
+          description: This debugger prompt is no longer pending.
   /api/kernel/read_code:
     post:
       parameters:

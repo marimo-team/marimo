@@ -3,6 +3,8 @@
  * Do not make direct changes to the file.
  */
 
+import type { CellId } from "@marimo-team/client/protocol";
+
 /** Branded string type — compile-time only. */
 type TypedString<T extends string> = string & { __brand: T };
 
@@ -2200,7 +2202,7 @@ export interface paths {
         };
       };
       responses: {
-        /** @description Run a post mortem on the most recent failed cell. */
+        /** @description Open the debugger for a failed cell. */
         200: {
           headers: {
             [name: string]: unknown;
@@ -2208,6 +2210,54 @@ export interface paths {
           content: {
             "application/json": components["schemas"]["SuccessResponse"];
           };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/kernel/pdb/reply": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: {
+      parameters: {
+        query?: never;
+        header: {
+          "Marimo-Session-Id": string;
+        };
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: {
+        content: {
+          "application/json": components["schemas"]["PdbInputReplyRequest"];
+        };
+      };
+      responses: {
+        /** @description Accepted the command for the pending debugger prompt. */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["SuccessResponse"];
+          };
+        };
+        /** @description This debugger prompt is no longer pending. */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
         };
       };
     };
@@ -3838,18 +3888,6 @@ export interface components {
       op: "breakpoints";
     };
     /**
-     * CacheClearedNotification
-     * @description Execution cache cleared result.
-     *
-     *     Attributes:
-     *         bytes_freed: Bytes freed by clearing cache.
-     */
-    CacheClearedNotification: {
-      bytes_freed: number;
-      /** @enum {unknown} */
-      op: "cache-cleared";
-    };
-    /**
      * CacheConfig
      * @description Configuration for caching.
      */
@@ -3895,6 +3933,24 @@ export interface components {
       time: number;
     };
     /**
+     * CallbackOutputNotification
+     * @description Show a widget callback or registered function's output in its defining cell.
+     *
+     *     Append live entries. When `replace` is true, replace the callback
+     *     transcript for this cell with the supplied entries. The editor's
+     *     `after_seq` gives the preceding execution item sequence for each entry,
+     *     or -1 before the first item.
+     */
+    CallbackOutputNotification: {
+      after_seq?: number[];
+      cell_id: components["schemas"]["CellId"];
+      entries: components["schemas"]["CellOutput"][];
+      /** @enum {unknown} */
+      op: "callback-output";
+      /** @default false */
+      replace?: boolean;
+    };
+    /**
      * CellChannel
      * @description The channel of a cell's output.
      * @enum {unknown}
@@ -3923,50 +3979,12 @@ export interface components {
       hide_code?: boolean;
     };
     /** Format: cell-id */
-    CellId: TypedString<"CellId">;
-    /**
-     * CellNotification
-     * @description Updates a cell's state in the frontend.
-     *
-     *     This is a partial update: each field carries its own "unchanged" semantics,
-     *     documented per field below. Most fields treat None as "unchanged"; fields
-     *     that need to distinguish "unchanged" from "clear" use msgspec.UNSET for the
-     *     former and None for the latter.
-     *
-     *     Attributes:
-     *         cell_id: Unique identifier of the cell being updated.
-     *         output: Cell's output. Use CellOutput.empty() to clear.
-     *         console: Console messages. Single/list appends, [] clears, None unchanged.
-     *         status: Execution status (idle/running/stale/queued/disabled-transitively).
-     *         run_id: Execution run ID for tracing. Auto-set from context.
-     *         execution_id: Evaluation of this cell producing the update, when known.
-     *         serialization: Top-level reusability hint. UNSET unchanged, None clears, str sets.
-     *         timestamp: Creation timestamp, auto-set.
-     */
-    CellNotification: {
-      cell_id: components["schemas"]["CellId"];
-      /** @default null */
-      console?:
-        | components["schemas"]["CellOutput"][]
-        | components["schemas"]["CellOutput"]
-        | null;
-      /** @default null */
-      execution_id?: string | null;
-      /** @enum {unknown} */
-      op: "cell-op";
-      /** @default null */
-      output?: components["schemas"]["CellOutput"] | null;
-      /** @default null */
-      run_id?: string | null;
-      serialization?: string | null;
-      /** @default null */
-      status?: ("disabled-transitively" | "idle" | "queued" | "running") | null;
-      timestamp?: number;
-    };
+    CellId: CellId;
     /** CellOutput */
     CellOutput: {
       channel: components["schemas"]["CellChannel"];
       code?: string;
+      command_id?: string;
       data:
         | string
         | (
@@ -4023,7 +4041,7 @@ export interface components {
      *
      *     `output` carries the cell's last main (rich display) output;
      *     `console_outputs` carries the buffered stdout/stderr stream from
-     *     its last execution.  Both are keyed by cell id; missing keys mean
+     *     its last execution and subsequent callbacks. Both are keyed by cell id; missing keys mean
      *     "no output captured" (the cell never ran, or produced nothing on
      *     that channel).
      */
@@ -4227,6 +4245,17 @@ export interface components {
       prefix_length: number;
     };
     /**
+     * ConsoleInputsClearedNotification
+     * @description The settled input rows hidden by clear_console() in this execution.
+     */
+    ConsoleInputsClearedNotification: {
+      cell_id: components["schemas"]["CellId"];
+      execution_id: string;
+      input_ids: string[];
+      /** @enum {unknown} */
+      op: "console-inputs-cleared";
+    };
+    /**
      * ConsumerCapabilities
      * @description Per-consumer access capabilities for a session connection.
      *
@@ -4259,22 +4288,6 @@ export interface components {
     CopyNotebookRequest: {
       destination: string;
       source: string;
-    };
-    /**
-     * CreateCell
-     * @description Insert a new cell into the notebook.
-     */
-    CreateCell: {
-      /** @default null */
-      after?: components["schemas"]["CellId"] | null;
-      /** @default null */
-      before?: components["schemas"]["CellId"] | null;
-      cellId: components["schemas"]["CellId"];
-      code: string;
-      config: components["schemas"]["CellConfig"];
-      name: string;
-      /** @enum {unknown} */
-      type: "create-cell";
     };
     /** CreateSecretRequest */
     CreateSecretRequest: {
@@ -4494,15 +4507,6 @@ export interface components {
       cellId: components["schemas"]["CellId"];
       /** @default null */
       request?: components["schemas"]["HTTPRequest"] | null;
-    };
-    /**
-     * DeleteCell
-     * @description Remove a cell from the notebook.
-     */
-    DeleteCell: {
-      cellId: components["schemas"]["CellId"];
-      /** @enum {unknown} */
-      type: "delete-cell";
     };
     /**
      * DeleteCellCommand
@@ -4890,39 +4894,6 @@ export interface components {
       request?: components["schemas"]["HTTPRequest"] | null;
       /** @default null */
       runId?: string | null;
-    };
-    /**
-     * ExecutionNotification
-     * @description An attempt's lifecycle, independent of a cell's displayed status.
-     *
-     *     `planned` includes the execution ID and code fingerprint before any output.
-     *     `code` is null when source is withheld.
-     *     `running` means evaluation began. `completed` follows the final output
-     *     and errors, including for attempts that never ran. Buffered and background
-     *     console output may still arrive with the completed attempt's identity.
-     *     A completed attempt that never ran and reported no error names why in
-     *     `skipped`, such as `superseded` when a newer attempt replaced it.
-     */
-    ExecutionNotification: {
-      /** @default null */
-      caused_by?: string | null;
-      cell_id: components["schemas"]["CellId"];
-      /** @default null */
-      code?: string | null;
-      /** @default null */
-      code_fingerprint?: string | null;
-      /** @default null */
-      depends_on?: {
-        [key: string]: components["schemas"]["Revision"] | null;
-      } | null;
-      execution_id: string;
-      /** @enum {unknown} */
-      op: "execution";
-      /** @enum {unknown} */
-      phase: "completed" | "planned" | "running";
-      run_id: string | null;
-      /** @default null */
-      skipped?: string | null;
     };
     /**
      * ExperimentalConfig
@@ -5426,15 +5397,6 @@ export interface components {
       versions: {
         [key: string]: string;
       };
-    };
-    /**
-     * InterruptedNotification
-     * @description Kernel was interrupted by user (SIGINT/Ctrl+C).
-     */
-    InterruptedNotification: {
-      /** @enum {unknown} */
-      op: "interrupted";
-      run_id?: string | null;
     };
     /** InvokeAiToolRequest */
     InvokeAiToolRequest: {
@@ -6190,19 +6152,6 @@ export interface components {
       method: "update";
       state: Record<string, any>;
     };
-    /**
-     * MoveCell
-     * @description Reposition a cell in the notebook.
-     */
-    MoveCell: {
-      /** @default null */
-      after?: components["schemas"]["CellId"] | null;
-      /** @default null */
-      before?: components["schemas"]["CellId"] | null;
-      cellId: components["schemas"]["CellId"];
-      /** @enum {unknown} */
-      type: "move-cell";
-    };
     /** MultipleDefinitionError */
     MultipleDefinitionError: {
       cells: components["schemas"]["CellId"][];
@@ -6225,27 +6174,12 @@ export interface components {
       /** @default 0 */
       version?: number;
     };
-    /**
-     * NotebookDocumentTransactionNotification
-     * @description Broadcasts an applied transaction to the frontend.
-     *
-     *     Sent by the session when the document changes (from any source).
-     *     The frontend applies the ops to update its local state.
-     */
-    NotebookDocumentTransactionNotification: {
-      /** @enum {unknown} */
-      op: "notebook-document-transaction";
-      transaction: components["schemas"]["Transaction"];
-    };
     NotificationMessage:
-      | components["schemas"]["CellNotification"]
-      | components["schemas"]["ExecutionNotification"]
       | components["schemas"]["FunctionCallResultNotification"]
       | components["schemas"]["UIElementMessageNotification"]
       | components["schemas"]["ModelLifecycleNotification"]
       | components["schemas"]["RemoveUIElementsNotification"]
       | components["schemas"]["ReloadNotification"]
-      | components["schemas"]["InterruptedNotification"]
       | components["schemas"]["CompletedRunNotification"]
       | components["schemas"]["KernelReadyNotification"]
       | components["schemas"]["CompletionResultNotification"]
@@ -6257,8 +6191,6 @@ export interface components {
       | components["schemas"]["StartupLogsNotification"]
       | components["schemas"]["StartupProgressNotification"]
       | components["schemas"]["KernelStartupErrorNotification"]
-      | components["schemas"]["VariablesNotification"]
-      | components["schemas"]["VariableValuesNotification"]
       | components["schemas"]["QueryParamsSetNotification"]
       | components["schemas"]["QueryParamsAppendNotification"]
       | components["schemas"]["QueryParamsDeleteNotification"]
@@ -6275,12 +6207,14 @@ export interface components {
       | components["schemas"]["StorageEntriesNotification"]
       | components["schemas"]["StorageDownloadReadyNotification"]
       | components["schemas"]["SecretKeysResultNotification"]
-      | components["schemas"]["CacheClearedNotification"]
       | components["schemas"]["CacheInfoNotification"]
       | components["schemas"]["FocusCellNotification"]
+      | components["schemas"]["CallbackOutputNotification"]
+      | components["schemas"]["PdbOutputNotification"]
+      | components["schemas"]["ConsoleInputsClearedNotification"]
+      | components["schemas"]["PdbInputNotification"]
       | components["schemas"]["BreakpointsNotification"]
       | components["schemas"]["ActiveLineNotification"]
-      | components["schemas"]["NotebookDocumentTransactionNotification"]
       | components["schemas"]["ConsumerCapabilitiesNotification"];
     /**
      * OpenAiConfig
@@ -6398,6 +6332,42 @@ export interface components {
       /** @default false */
       restartRequired?: boolean;
       success: boolean;
+    };
+    /**
+     * PdbInputNotification
+     * @description Identify the debugger prompt waiting for a command in a failed cell.
+     *
+     *     A null input ID closes the prompt.
+     */
+    PdbInputNotification: {
+      cell_id: components["schemas"]["CellId"];
+      input_id: string | null;
+      /** @enum {unknown} */
+      op: "pdb-input";
+    };
+    /** PdbInputReplyRequest */
+    PdbInputReplyRequest: {
+      cellId: components["schemas"]["CellId"];
+      inputId: string;
+      value: string;
+    };
+    /**
+     * PdbOutputNotification
+     * @description Show debugger output in the cell that failed.
+     *
+     *     Append live entries. When `replace` is true, replace the debugger's
+     *     transcript for this cell with the supplied entries. The editor's
+     *     `after_seq` gives the preceding execution item sequence for each entry,
+     *     or -1 before the first item.
+     */
+    PdbOutputNotification: {
+      after_seq?: number[];
+      cell_id: components["schemas"]["CellId"];
+      entries: components["schemas"]["CellOutput"][];
+      /** @enum {unknown} */
+      op: "pdb-output";
+      /** @default false */
+      replace?: boolean;
     };
     /**
      * PreviewDatasetColumnCommand
@@ -6623,27 +6593,8 @@ export interface components {
     RenameNotebookRequest: {
       filename: string;
     };
-    /**
-     * ReorderCells
-     * @description Replace the full cell ordering.
-     *
-     *     Cell IDs present in the document but missing from `cell_ids`
-     *     are appended at the end. IDs not in the document are ignored.
-     */
-    ReorderCells: {
-      cellIds: components["schemas"]["CellId"][];
-      /** @enum {unknown} */
-      type: "reorder-cells";
-    };
     /** Format: request-id */
     RequestId: TypedString<"RequestId">;
-    /** Revision */
-    Revision: {
-      /** @description Identifies an execution. Unique within the host. */
-      execution: string;
-      /** @description How many times the value has been updated since it was produced. Zero at binding. */
-      update: number;
-    };
     /** RunningNotebooksResponse */
     RunningNotebooksResponse: {
       files: components["schemas"]["MarimoFile"][];
@@ -7090,39 +7041,6 @@ export interface components {
       /** @default null */
       request?: components["schemas"]["HTTPRequest"] | null;
     };
-    /**
-     * SetCode
-     * @description Replace a cell's source code.
-     */
-    SetCode: {
-      cellId: components["schemas"]["CellId"];
-      code: string;
-      /** @enum {unknown} */
-      type: "set-code";
-    };
-    /**
-     * SetConfig
-     * @description Replace a cell's config.
-     */
-    SetConfig: {
-      cellId: components["schemas"]["CellId"];
-      column: number | null;
-      disabled: boolean;
-      expandOutput: boolean;
-      hideCode: boolean;
-      /** @enum {unknown} */
-      type: "set-config";
-    };
-    /**
-     * SetName
-     * @description Rename a cell.
-     */
-    SetName: {
-      cellId: components["schemas"]["CellId"];
-      name: string;
-      /** @enum {unknown} */
-      type: "set-name";
-    };
     /** SetupRootError */
     SetupRootError: {
       edges_with_vars: [string, string[], string][];
@@ -7444,35 +7362,6 @@ export interface components {
       source: "backend" | "frontend" | "mcp";
     };
     /**
-     * Transaction
-     * @description An atomic batch of changes applied to a NotebookDocument.
-     *
-     *     `source` identifies the writer (e.g. `"frontend"`, `"kernel"`).
-     *     `version` is `None` when created and stamped by
-     *     `NotebookDocument.apply()`.
-     */
-    Transaction: {
-      changes: (
-        | components["schemas"]["CreateCell"]
-        | components["schemas"]["DeleteCell"]
-        | components["schemas"]["MoveCell"]
-        | components["schemas"]["ReorderCells"]
-        | components["schemas"]["SetCode"]
-        | components["schemas"]["SetName"]
-        | components["schemas"]["SetConfig"]
-      )[];
-      /** @enum {unknown} */
-      source:
-        | "cell-manager"
-        | "code-mode"
-        | "file-watch"
-        | "frontend"
-        | "host"
-        | "kernel";
-      /** @default null */
-      version?: number | null;
-    };
-    /**
      * TyLanguageServerConfig
      * @description Configuration options for Ty Language Server.
      *
@@ -7669,75 +7558,8 @@ export interface components {
       previewValue: unknown;
       valueType: string;
     };
-    /**
-     * VariableDeclarationNotification
-     * @description Variable declaration and usage for dataflow graph.
-     *
-     *     Attributes:
-     *         name: Variable name.
-     *         declared_by: Cell IDs that define this variable.
-     *         used_by: Cell IDs that use this variable.
-     */
-    VariableDeclarationNotification: {
-      declared_by: components["schemas"]["CellId"][];
-      name: components["schemas"]["VariableName"];
-      used_by: components["schemas"]["CellId"][];
-    };
     /** Format: variable-name */
     VariableName: TypedString<"VariableName">;
-    /**
-     * VariableRemoval
-     * @description A binding removed from the runtime's namespace.
-     */
-    VariableRemoval: {
-      execution_id: string;
-      name: string;
-    };
-    /**
-     * VariableValue
-     * @description Variable value and type for variables panel.
-     *
-     *     Attributes:
-     *         name: Variable name.
-     *         value: String representation of value.
-     *         datatype: Data type as string.
-     */
-    VariableValue: {
-      datatype: string | null;
-      /** @default null */
-      execution_id?: string | null;
-      name: string;
-      /** @default null */
-      revision?: components["schemas"]["Revision"] | null;
-      value: string | null;
-    };
-    /**
-     * VariableValuesNotification
-     * @description Current variable values.
-     *
-     *     Attributes:
-     *         variables: Variables with current values and types.
-     *         removed: Bindings that no longer exist, identified by their producer.
-     */
-    VariableValuesNotification: {
-      /** @enum {unknown} */
-      op: "variable-values";
-      /** @default [] */
-      removed?: components["schemas"]["VariableRemoval"][];
-      variables: components["schemas"]["VariableValue"][];
-    };
-    /**
-     * VariablesNotification
-     * @description Variable dataflow graph.
-     *
-     *     Attributes:
-     *         variables: Variable declarations and usage.
-     */
-    VariablesNotification: {
-      /** @enum {unknown} */
-      op: "variables";
-      variables: components["schemas"]["VariableDeclarationNotification"][];
-    };
     /**
      * VenvConfig
      * @description Configuration for an external Python environment in edit mode.

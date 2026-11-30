@@ -52,6 +52,40 @@ afterEach(() => {
 });
 
 describe("NotebookClient", () => {
+  it("rejects non-JSON event data before sending it", async () => {
+    const { notebook, fetch } = connect(
+      () => new Response(null, { status: 204 }),
+    );
+    const json = z.json();
+    expectTypeOf<Parameters<typeof notebook.emit>[0]["data"]>().toEqualTypeOf<
+      z.input<typeof json>
+    >();
+    await expect(
+      notebook.emit({ type: "example.message", data: [NaN] }),
+    ).rejects.toBeInstanceOf(z.ZodError);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("emits a custom event over HTTP without a response body", async () => {
+    const { notebook, sent } = connect(
+      () => new Response(null, { status: 204 }),
+    );
+    const event = { type: "example.message", data: { text: "hello" } };
+
+    expect(await notebook.emit(event, { idempotencyKey: "emit-1" })).toEqual({
+      ok: true,
+      status: 204,
+      data: undefined,
+    });
+    const request = sent();
+    expect(request.method).toBe("POST");
+    expect(request.url).toBe(
+      "http://127.0.0.1:2718/api/marimo/v1/notebooks/n1/emit",
+    );
+    expect(request.headers.get("Idempotency-Key")).toBe("emit-1");
+    expect(await request.json()).toEqual(event);
+  });
+
   it("narrows a failed edit by its problem type", async () => {
     const problem = readFixture("problems/precondition-failed.json");
     const { notebook } = connect(() =>
@@ -246,11 +280,9 @@ describe("NotebookClient", () => {
       id: "r/1",
       notebook_id: "n1",
       runtime_id: "rt-1",
-      cells: [],
-      status: "running",
-      started_at: "2026-10-01T09:20:01Z",
-      completed_at: null,
-      outcome: null,
+      origin: { kind: "code", code: "pass" },
+      created_at: "2026-10-01T09:20:00Z",
+      state: { status: "running", started_at: "2026-10-01T09:20:01Z" },
     };
     const { notebook, sent } = connect(() => json(202, run));
     expect(
@@ -337,11 +369,12 @@ describe("NotebookClient", () => {
         id: "run-1",
         notebook_id: "n1",
         runtime_id: "rt-1",
-        cells: method === "run" ? ["c1"] : [],
-        status: "queued",
-        started_at: null,
-        completed_at: null,
-        outcome: null,
+        origin:
+          method === "run"
+            ? { kind: "cells", cell_ids: ["c1"] }
+            : { kind: "code", code },
+        created_at: "2026-10-01T09:20:00Z",
+        state: { status: "queued" },
       };
       const { notebook, sent } = connect(() => json(202, run));
       const controller = new AbortController();
@@ -390,13 +423,14 @@ describe("NotebookClient", () => {
       "notebook.delete": "delete",
       "notebook.open": "open",
       "notebook.edit": "edit",
+      "notebook.emit": "emit",
       "notebook.save": "save",
       "runtime.start": "start",
       "runtime.stop": "stop",
       "runtime.restart": "restart",
       "runtime.run": "run",
       "runtime.execute": "execute",
-      "runtime.input": "input",
+      "input.reply": "input",
       "runtime.interrupt": "interrupt",
       "runtime.cancel": "cancel",
     } as const).toExtend<Record<NotebookOperationId, keyof NotebookClient>>();
@@ -411,6 +445,17 @@ function over(reply: (call: unstable_NotebookCall) => unknown) {
 }
 
 describe("NotebookClient.unstable_over", () => {
+  it("decodes a bodyless emit reply on the call transport", async () => {
+    const { notebook } = over(() => ({ status: 204, body: null }));
+    const event = { type: "example.message", data: null };
+
+    expect(await notebook.emit(event, { idempotencyKey: "emit-1" })).toEqual({
+      ok: true,
+      status: 204,
+      data: undefined,
+    });
+  });
+
   it("sends each method as its call", async () => {
     const response = readFixture("edit-response.json");
     const { notebook, send } = over(() => ({ status: 200, body: response }));

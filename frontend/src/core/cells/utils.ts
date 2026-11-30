@@ -1,6 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import type { EditorView } from "@codemirror/view";
 import {
   type CellError,
   type CellExecutionInputs,
@@ -11,7 +10,6 @@ import {
   cellExecutionView,
 } from "@/core/executions";
 import type { Executions } from "@/core/notebook/replica";
-import { Objects } from "@/utils/objects";
 import { isErrorMime } from "../mime";
 import type { NotebookState } from "./cells";
 import type { CellId } from "./ids";
@@ -19,17 +17,6 @@ import type { CellData } from "./types";
 
 export function notebookCells(state: NotebookState) {
   return state.cellIds.map((cellId) => state.cellData[cellId]);
-}
-
-export function notebookCellEditorViews({ cellHandles }: NotebookState) {
-  const views: Record<CellId, EditorView> = {};
-  for (const [cell, ref] of Objects.entries(cellHandles)) {
-    if (!ref.current?.editorView) {
-      continue;
-    }
-    views[cell] = ref.current.editorView;
-  }
-  return views;
 }
 
 export function disabledCellIds(state: NotebookState) {
@@ -84,7 +71,7 @@ export function getDescendantsStatus(
   const stale = descendants.some(
     (id) => freshness(id).sourceChanged || freshness(id).inputsChanged,
   );
-  const errored = views.some((view) => view.outcome === "error");
+  const errored = views.some((view) => view.outcome === "failed");
   const runningOrQueued = views.some(
     (view) => view.status === "running" || view.status === "queued",
   );
@@ -112,7 +99,7 @@ export function cellRunReason(
   if (freshness.sourceChanged) {
     return "source";
   }
-  if (execution.outcome === "interrupted") {
+  if (execution.outcome === "cancelled") {
     return "interrupted";
   }
   return freshness.inputsChanged && !cell.config.disabled && !execution.blocked
@@ -171,7 +158,7 @@ function inFlight(executions: Executions, cellId: CellId): boolean {
     latest === undefined
       ? undefined
       : executions.executions.get(latest)?.record;
-  return record !== undefined && record.status !== "completed";
+  return record !== undefined && record.state.status !== "completed";
 }
 
 /**

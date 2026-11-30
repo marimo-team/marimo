@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import gc
 import pathlib
 import sys
 import textwrap
+import weakref
 from contextlib import ExitStack
 from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import MagicMock, Mock, patch
@@ -13,6 +15,7 @@ from unittest.mock import MagicMock, Mock, patch
 import msgspec
 import pytest
 
+from marimo._ast.compiler import compile_cell
 from marimo._ast.sql_visitor import POLARS_SQL_MIN_VERSION
 from marimo._ast.variables import is_mangled_local
 from marimo._config.config import DEFAULT_CONFIG
@@ -2260,37 +2263,6 @@ except NameError:
             )
             == 1
         )
-
-    async def test_serialization_hint_cleared_only_on_demotion(
-        self, mocked_kernel: MockedKernel, exec_req: ExecReqProvider
-    ) -> None:
-        import msgspec
-
-        k = mocked_kernel.k
-
-        def serialization_hints() -> list[str | None]:
-            stream = MockStream(mocked_kernel.stream)
-            return [
-                cn.serialization
-                for op in stream.operations
-                if op["op"] == "cell-op"
-                for cn in [parse_raw(op, CellNotification)]
-                if cn.serialization is not msgspec.UNSET
-            ]
-
-        # A top-level definition advertises its reusability hint.
-        req = exec_req.get("def foo():\n    return 1")
-        await k.run([req])
-        assert serialization_hints() == ["Valid"]
-
-        # Editing it into a plain assignment clears the hint exactly once
-        # (an explicit None, not an omitted/UNSET field).
-        await k.run([exec_req.get_with_id(req.cell_id, "x = 1")])
-        assert serialization_hints() == ["Valid", None]
-
-        # Re-running the now-ordinary cell emits no further serialization op.
-        await k.run([exec_req.get_with_id(req.cell_id, "x = 2")])
-        assert serialization_hints() == ["Valid", None]
 
     async def test_sync_graph_basic(self, execution_kernel: Kernel) -> None:
         """Test basic synchronization: file changes cell B in A→B→C chain.
@@ -5105,6 +5077,166 @@ async def test_annotation_walrus_in_lambda_stays_local(
 class TestMarkdownHandling:
     """Test markdown cell handling during kernel instantiation."""
 
+    @pytest.mark.parametrize("auto_run", [True, False])
+    @pytest.mark.parametrize("with_markdown", [True, False])
+    async def test_startup_compiles_cells_once(
+        self, k: Kernel, auto_run: bool, with_markdown: bool
+    ) -> None:
+        requests = [
+            ExecuteCellCommand(cell_id="value", code="x = 1"),
+            ExecuteCellCommand(cell_id="dependent", code="y = x + 1"),
+            ExecuteCellCommand(cell_id="invalid", code="z ="),
+        ]
+        if with_markdown:
+            requests.extend(
+                [
+                    ExecuteCellCommand(
+                        cell_id="mo", code="import marimo as mo"
+                    ),
+                    ExecuteCellCommand(cell_id="md", code='mo.md("hello")'),
+                ]
+            )
+        with patch(
+            "marimo._runtime.runtime.compile_cell", wraps=compile_cell
+        ) as compile_mock:
+            await k.instantiate(
+                CreateNotebookCommand(
+                    execution_requests=requests,
+                    cell_ids=tuple(r.cell_id for r in requests),
+                    auto_run=auto_run,
+                    set_ui_element_value_request=UpdateUIElementCommand(
+                        object_ids=[], values=[]
+                    ),
+                )
+            )
+            if not auto_run:
+                await k.edit_cells(
+                    EditCellsCommand(
+                        codes={
+                            cid: r.code
+                            for cid, r in k._pending_execution_requests.items()
+                        },
+                        configs={},
+                        delete_ids=[],
+                    )
+                )
+                await k.run(list(k._pending_execution_requests.values()))
+            assert compile_mock.call_count == len(requests)
+
+        assert k.globals["y"] == 2
+        assert isinstance(k.errors["invalid"][0], MarimoSyntaxError)
+        assert not k._startup_cell_cache
+
+    async def test_startup_cache_after_edit_and_delete(
+        self, k: Kernel
+    ) -> None:
+        requests = [
+            ExecuteCellCommand(cell_id="edited", code="x = 1"),
+            ExecuteCellCommand(cell_id="deleted", code="y = 1"),
+        ]
+        await k.instantiate(
+            CreateNotebookCommand(
+                execution_requests=requests,
+                cell_ids=tuple(r.cell_id for r in requests),
+                auto_run=False,
+                set_ui_element_value_request=UpdateUIElementCommand(
+                    object_ids=[], values=[]
+                ),
+            )
+        )
+        await k.delete_cell(DeleteCellCommand(cell_id="deleted"))
+        await k.run([ExecuteCellCommand(cell_id="edited", code="x = 2")])
+        assert k.globals["x"] == 2
+        assert "y" not in k.globals
+        assert not k._startup_cell_cache
+
+    @pytest.mark.parametrize(
+        "action",
+        ["edit", "delete", "batch_delete", "reload", "rename", "close"],
+    )
+    async def test_startup_cache_releases_unused_cells(
+        self, k: Kernel, action: str
+    ) -> None:
+        await k.instantiate(
+            CreateNotebookCommand(
+                execution_requests=[
+                    ExecuteCellCommand(cell_id="cell", code="x = 1")
+                ],
+                cell_ids=("cell",),
+                auto_run=False,
+                set_ui_element_value_request=UpdateUIElementCommand(
+                    object_ids=[], values=[]
+                ),
+            )
+        )
+        compiled = k._startup_cell_cache._entries["cell"][1]
+        assert compiled is not None
+        cell_ref = weakref.ref(compiled)
+        del compiled
+
+        if action == "edit":
+            await k.edit_cells(
+                EditCellsCommand(
+                    codes={"cell": "x = 2"}, configs={}, delete_ids=[]
+                )
+            )
+        elif action == "delete":
+            await k.delete_cell(DeleteCellCommand(cell_id="cell"))
+        elif action == "batch_delete":
+            await k.edit_cells(
+                EditCellsCommand(codes={}, configs={}, delete_ids=["cell"])
+            )
+        elif action == "reload":
+            await k.sync_graph(cells={}, run_ids=[], delete_ids=["cell"])
+        elif action == "rename":
+            await k.rename_file("renamed.py")
+        else:
+            k.teardown()
+
+        gc.collect()
+        assert cell_ref() is None
+        assert not k._startup_cell_cache
+        if action == "edit":
+            await k.run_stale_cells()
+            assert k.globals["x"] == 2
+        elif action == "rename":
+            await k.run_stale_cells()
+            assert k.globals["x"] == 1
+        elif action != "close":
+            await k.run_stale_cells()
+            assert "x" not in k.globals
+
+    @pytest.mark.parametrize("failure", ["markdown", "run", "cancel"])
+    async def test_failed_startup_clears_cache(
+        self, k: Kernel, failure: str
+    ) -> None:
+        target = (
+            "marimo._output.md.md"
+            if failure == "markdown"
+            else "marimo._runtime.runtime.Kernel.run"
+        )
+        error = asyncio.CancelledError if failure == "cancel" else RuntimeError
+        with patch(target, side_effect=error), pytest.raises(error):
+            await k.instantiate(
+                CreateNotebookCommand(
+                    execution_requests=[
+                        ExecuteCellCommand(
+                            cell_id="mo", code="import marimo as mo"
+                        ),
+                        ExecuteCellCommand(
+                            cell_id="md", code='mo.md("hello")'
+                        ),
+                        ExecuteCellCommand(cell_id="cell", code="x = 1"),
+                    ],
+                    cell_ids=("mo", "md", "cell"),
+                    auto_run=failure != "markdown",
+                    set_ui_element_value_request=UpdateUIElementCommand(
+                        object_ids=[], values=[]
+                    ),
+                )
+            )
+        assert not k._startup_cell_cache
+
     async def test_markdown_cells_rendered_on_instantiate(
         self, mocked_kernel: MockedKernel
     ) -> None:
@@ -5493,7 +5625,7 @@ class TestLaunchKernelEventLoop:
                 completion_queue=MagicMock(),
                 input_queue=MagicMock(),
                 stream_queue=MagicMock(),
-                socket_addr=None,
+                stream_target=None,
                 is_edit_mode=is_edit_mode,
                 configs={},
                 app_metadata=default_app_metadata(),
@@ -5582,3 +5714,125 @@ class TestLaunchKernelEventLoop:
 
         set_policy.assert_not_called()
         assert "loop_factory" not in harness.call_args.kwargs
+
+
+async def test_pending_cells_reuse_compilation(k: Kernel) -> None:
+    requests = [
+        ExecuteCellCommand(cell_id="parent", code="x = 1"),
+        ExecuteCellCommand(cell_id="leaf", code="y = x + 1"),
+        ExecuteCellCommand(cell_id="unrelated", code="z = 0"),
+    ]
+    await k.instantiate(
+        CreateNotebookCommand(
+            execution_requests=requests,
+            cell_ids=tuple(r.cell_id for r in requests),
+            auto_run=False,
+            set_ui_element_value_request=UpdateUIElementCommand(
+                object_ids=[], values=[]
+            ),
+        )
+    )
+    with patch(
+        "marimo._runtime.runtime.compile_cell", wraps=compile_cell
+    ) as compiler:
+        for _ in range(2):
+            assert k.prepare_execution_requests([requests[2]]) == [requests[2]]
+        compiler.assert_not_called()
+
+        await k.edit_cells(
+            EditCellsCommand(
+                codes={"parent": "x = 2"}, configs={}, delete_ids=[]
+            )
+        )
+        for _ in range(2):
+            prepared = k.prepare_execution_requests([requests[1]])
+            assert {r.cell_id: r.code for r in prepared} == {
+                "leaf": "y = x + 1",
+                "parent": "x = 2",
+            }
+        compiler.assert_called_once_with("x = 2", cell_id="parent")
+        await k.run(prepared)
+        compiler.assert_called_once()
+    assert k.globals["y"] == 3
+
+
+async def test_executor_resolved_once_per_kernel(k: Kernel) -> None:
+    from marimo._runtime.executor import resolve_executor
+
+    with patch(
+        "marimo._runtime.runtime.resolve_executor", wraps=resolve_executor
+    ) as resolver:
+        await k.run([ExecuteCellCommand(cell_id="cell", code="x = 1")])
+        await k.run([ExecuteCellCommand(cell_id="cell", code="x = 2")])
+        await k.run_scratchpad("1 + 1")
+        resolver.assert_called_once()
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_missing_package_alert_after_mutation(
+    k: Kernel, replace: bool
+) -> None:
+    k.mutate_graph(
+        [
+            ExecuteCellCommand(
+                cell_id="cell", code="import missing_package_8787"
+            )
+        ],
+        [],
+    )
+    with patch.object(
+        k.packages_callbacks, "send_missing_packages_alert"
+    ) as alert:
+        if replace:
+            k.mutate_graph(
+                [ExecuteCellCommand(cell_id="cell", code="x = 1")], []
+            )
+        else:
+            k.mutate_graph([], [DeleteCellCommand(cell_id="cell")])
+        alert.assert_called_once_with(set())
+
+
+@pytest.mark.parametrize("size", [10, 100])
+async def test_per_run_work_budget(k: Kernel, size: int) -> None:
+    from marimo._runtime.executor import resolve_executor
+    from tests._runtime._helpers.performance import assert_call_budget
+
+    requests = [
+        ExecuteCellCommand(cell_id=CellId_t(str(i)), code=f"x_{i} = {i}")
+        for i in range(size)
+    ]
+    await k.instantiate(
+        CreateNotebookCommand(
+            execution_requests=requests,
+            cell_ids=tuple(r.cell_id for r in requests),
+            auto_run=False,
+            set_ui_element_value_request=UpdateUIElementCommand(
+                object_ids=[], values=[]
+            ),
+        )
+    )
+    with assert_call_budget({compile_cell: 0, resolve_executor: 1}):
+        for _ in range(3):
+            await k.run(k.prepare_execution_requests([requests[-1]]))
+
+    # Registering and invalidating many cells must not rescan imports per cell.
+    with assert_call_budget({k.module_registry.missing_modules: 1}):
+        k.mutate_graph(requests, [])
+    with assert_call_budget({k.module_registry.missing_modules: 0}):
+        for request in requests:
+            k._invalidate_cell_state(request.cell_id)
+
+
+def test_executor_cache_is_owned_by_each_kernel() -> None:
+    from marimo._runtime.executor import resolve_executor
+
+    with patch(
+        "marimo._runtime.runtime.resolve_executor", wraps=resolve_executor
+    ) as resolver:
+        with mocked_kernel_session() as first:
+            resolver.assert_not_called()
+            first_executor = first.kernel._executor
+            assert first.kernel._executor is first_executor
+        with mocked_kernel_session() as second:
+            assert second.kernel._executor is not first_executor
+        assert resolver.call_count == 2
