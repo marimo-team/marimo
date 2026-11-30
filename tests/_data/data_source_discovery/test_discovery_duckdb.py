@@ -407,3 +407,41 @@ def test_quack_auth_failure_closes_connection(
     assert "incorrect-token" not in str(exc.value)
     with pytest.raises(duckdb.ConnectionException):
         con.execute("SELECT 1")
+
+
+def test_validation_leaves_quack_server_unchanged(
+    quack_server: tuple[str, duckdb.DuckDBPyConnection, str],
+) -> None:
+    import duckdb
+
+    uri, server, extension_directory = quack_server
+    with duckdb.connect(
+        config={"extension_directory": extension_directory}
+    ) as con:
+        engine = DuckDBEngine(con)
+        _, error = engine.execute_in_explain_mode(
+            f"FROM quack_query('{uri}', 'SELECT 42')"
+        )
+        assert error == (
+            "Validation unavailable: This query needs an unloaded "
+            "extension. Run the cell or load the extension explicitly first."
+        )
+        assert con.execute(
+            "SELECT loaded FROM duckdb_extensions() WHERE extension_name = 'quack'"
+        ).fetchone() == (False,)
+
+        con.execute("LOAD quack")
+        con.execute("ATTACH ? AS remote (TYPE quack, TOKEN ?)", [uri, TOKEN])
+        before = server.execute("SELECT count(*) FROM calls").fetchone()
+        assert engine.execute_in_explain_mode(
+            "INSERT INTO remote.main.calls VALUES (42)"
+        ) == (
+            None,
+            (
+                "Validation unavailable: Quack is loaded on this connection. "
+                "Switch to Default mode for parse-only validation."
+            ),
+        )
+        assert (
+            server.execute("SELECT count(*) FROM calls").fetchone() == before
+        )

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
+from threading import RLock
 from typing import TYPE_CHECKING, Any, Literal, Optional, cast
 
 from marimo import _loggers
@@ -20,11 +21,18 @@ from marimo._runtime.context.types import (
     get_context,
 )
 from marimo._sql.engines.types import InferenceConfig, SQLConnection
+from marimo._sql.parse import format_query_with_globals
 from marimo._sql.sql_quoting import quote_qualified_name
-from marimo._sql.utils import convert_to_output, is_duckdb_v2, wrapped_sql
+from marimo._sql.utils import (
+    convert_to_output,
+    is_duckdb_v2,
+    strip_explain_from_error_message,
+    wrapped_sql,
+)
 from marimo._types.ids import VariableName
 
 LOGGER = _loggers.marimo_logger()
+_VALIDATION_LOCK = RLock()
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -130,6 +138,65 @@ class DuckDBEngine(SQLConnection[Optional["duckdb.DuckDBPyConnection"]]):
             to_native=lambda: relation,
             to_lazy_polars=to_lazy_polars,
         )
+
+    def execute_in_explain_mode(
+        self, query: str, globals_dict: dict[str, Any] | None = None
+    ) -> tuple[Any, str | None]:
+        import duckdb
+
+        connection = self._connection or duckdb.default_connection()
+        try:
+            formatted = format_query_with_globals(query, globals_dict or {})
+            statements = connection.extract_statements(formatted)
+            if not statements:
+                return None, None
+            if len(statements) != 1:
+                return None, (
+                    "Validation unavailable: Only single statements can be validated."
+                )
+            if statements[0].type == duckdb.StatementType.EXPLAIN:
+                return None, (
+                    "Validation unavailable: Explicit EXPLAIN statements are not validated."
+                )
+
+            # Autoload is instance-wide; serialize marimo validations. The control
+            # cursor keeps validation from replacing the connection's DB-API result.
+            with _VALIDATION_LOCK, connection.cursor() as control:
+                quack_loaded = control.execute(
+                    "SELECT 1 FROM duckdb_extensions() "
+                    "WHERE extension_name = 'quack' AND loaded"
+                ).fetchone()
+                if quack_loaded:
+                    return None, (
+                        "Validation unavailable: Quack is loaded on this connection. "
+                        "Switch to Default mode for parse-only validation."
+                    )
+                autoload = control.execute(
+                    "SELECT current_setting('autoload_known_extensions')"
+                ).fetchall()[0][0]
+                if autoload:
+                    control.execute("SET autoload_known_extensions = false")
+                try:
+                    return self._execute_validation_query(formatted)
+                finally:
+                    if autoload:
+                        control.execute("SET autoload_known_extensions = true")
+        except duckdb.Error as error:
+            return None, "Validation unavailable: " + str(error)
+
+    def _execute_validation_query(self, query: str) -> tuple[Any, str | None]:
+        try:
+            return self.execute("EXPLAIN " + query), None
+        except Exception as error:
+            message = strip_explain_from_error_message(str(error))
+            if "extension" in message.lower() and any(
+                word in message.lower() for word in ("load", "install")
+            ):
+                return None, (
+                    "Validation unavailable: This query needs an unloaded "
+                    "extension. Run the cell or load the extension explicitly first."
+                )
+            return None, message
 
     @staticmethod
     def is_compatible(var: Any) -> bool:
