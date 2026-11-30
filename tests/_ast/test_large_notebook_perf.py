@@ -115,11 +115,13 @@ def test_sql_def_lookup_is_proportional_to_cell_defs(size: int) -> None:
     assert "return (x,)" in serialized
 
 
-def test_failed_validation_is_not_cached() -> None:
-    for _ in range(2):
-        with assert_call_counts({"marimo._ast.codegen.ast_parse": 1}):
-            with pytest.raises(SyntaxError):
-                codegen._validate_serialized_cell("def broken(")
+@pytest.mark.parametrize(
+    ("code", "valid"), [("x = 1", True), ("def broken(", False)]
+)
+def test_validation_result_is_cached(code: str, valid: bool) -> None:
+    with assert_call_counts({"marimo._ast.codegen.ast_parse": 1}):
+        for _ in range(2):
+            assert codegen._validate_serialized_cell(code) is valid
 
 
 def test_config_change_reuses_analysis_but_revalidates_output() -> None:

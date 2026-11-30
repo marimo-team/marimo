@@ -518,9 +518,13 @@ def serialize_cell(
 
 
 @lru_cache(maxsize=4096)
-def _validate_serialized_cell(code: str) -> None:
-    # Cache only successful validation, without retaining the parsed AST.
-    ast_parse(code)
+def _validate_serialized_cell(code: str) -> bool:
+    try:
+        ast_parse(code)
+    except SyntaxError as e:
+        LOGGER.debug("Invalid serialized cell: %s", e)
+        return False
+    return True
 
 
 def safe_serialize_cell(
@@ -528,13 +532,10 @@ def safe_serialize_cell(
 ) -> str:
     """Additional defensive layer- we should _never_ generate invalid code."""
     code = serialize_cell(extraction, status)
-    try:
-        _validate_serialized_cell(code)
-    except SyntaxError as e:
+    if not _validate_serialized_cell(code):
         LOGGER.warning(
             f"Generated code for cell {status.name} is invalid, "
-            "falling back to unparsable cell. Please report this error. "
-            f"Error: {e}"
+            "falling back to unparsable cell. Please report this error."
         )
         return generate_unparsable_cell(
             code=status.code, config=status.cell_config, name=status.name
