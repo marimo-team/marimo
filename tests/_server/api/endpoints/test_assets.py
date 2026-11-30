@@ -35,6 +35,7 @@ from tests._server.mocks import (
     workspace_scope,
 )
 from tests._server.templates.utils import parse_mount_config
+from tests.utils import assert_call_counts
 
 if TYPE_CHECKING:
     from starlette.testclient import TestClient
@@ -62,6 +63,24 @@ def test_index(client: TestClient) -> None:
 
     # Check for /public file service worker
     assert "public-files-sw.js" in content
+
+
+def test_index_and_public_files_compile_no_cell(client: TestClient) -> None:
+    app_state = AppState.from_app(cast(Any, client.app))
+    file_key = app_state.session_manager.workspace.get_unique_file_key()
+    assert file_key is not None
+    public_dir = Path(file_key).parent / "public"
+    public_dir.mkdir(parents=True, exist_ok=True)
+    (public_dir / "served.txt").write_text("served")
+
+    with assert_call_counts({"marimo._ast.compiler.compile_cell": 0}):
+        index = client.get("/", headers=token_header())
+        public = client.get(
+            "/public/served.txt",
+            headers={**token_header(), "X-Notebook-Id": file_key},
+        )
+
+    assert (index.status_code, public.status_code) == (200, 200)
 
 
 @with_workspace(FixedFilesWorkspace([]))

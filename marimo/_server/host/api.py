@@ -218,15 +218,13 @@ async def _editor_events_ws(websocket: WebSocket) -> None:
         await websocket.close(code=1008, reason=str(exc))
         return
     manager = app_state.session_manager
-    app = manager.app_manager(params.file_key)
-    record = bridge.index.notebook_for(app.path)
+    path = manager.notebook_path(params.file_key)
+    record = bridge.index.notebook_for(path)
     existing = manager.get_session(params.session_id)
     if (
         record is None
         or record.id != notebook.id
-        or (
-            existing is not None and existing.app_file_manager.path != app.path
-        )
+        or (existing is not None and existing.app_file_manager.path != path)
     ):
         await websocket.close(
             code=1008, reason="Session notebook does not match"

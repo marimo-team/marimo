@@ -392,9 +392,9 @@ async def index(request: Request) -> Response:
 
         # We have a file key, so we can render the app with the file
         LOGGER.debug(f"File key provided: {file_key}")
-        app_manager = app_state.session_manager.app_manager(file_key)
-        app_config = app_manager.app.config
-        absolute_filepath = app_manager.filename
+        manager = app_state.session_manager
+        app_config = manager.app_config(file_key)
+        absolute_filepath = manager.notebook_path(file_key)
 
         # Pre-compute notebook snapshot for faster initial render
         # Only in sandboxed edit mode where each notebook gets its own IPC
@@ -403,11 +403,11 @@ async def index(request: Request) -> Response:
         if (
             app_state.session_manager.sandbox
             and app_state.mode == SessionMode.EDIT
-            and app_manager.filename
+            and absolute_filepath
         ):
             from marimo._convert.converters import MarimoConvert
 
-            filepath = AsyncPath(app_manager.filename)
+            filepath = AsyncPath(absolute_filepath)
             if await filepath.exists():
                 try:
                     content = await filepath.read_text(encoding="utf-8")
@@ -417,7 +417,7 @@ async def index(request: Request) -> Response:
                 except Exception:
                     LOGGER.debug("Failed to pre-compute notebook snapshot")
 
-        filename = app_manager.filename
+        filename = absolute_filepath
         directory = app_state.session_manager.workspace.directory
         lsp_workspace = _resolve_lsp_workspace(filename, directory)
 
@@ -729,9 +729,9 @@ async def serve_public_file(request: Request) -> Response:
     if notebook_id:
         # Decode notebook ID
         notebook_id = uri_decode_component(notebook_id)
-        app_manager = app_state.session_manager.app_manager(notebook_id)
-        if app_manager.filename:
-            notebook_dir = Path(app_manager.filename).parent
+        notebook_path = app_state.session_manager.notebook_path(notebook_id)
+        if notebook_path:
+            notebook_dir = Path(notebook_path).parent
         else:
             notebook_dir = Path.cwd()
         public_dir = notebook_dir / "public"
