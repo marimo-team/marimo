@@ -109,13 +109,15 @@ it("destroys and rebuilds with current code across Activity hide/show", () => {
     editorViewRef.current = new EditorView({ doc: code });
   });
   function Cell({ code }: { code: string }) {
-    const { elementRef } = useLazyEditorMount({
+    const { elementRef, mountedEditorView } = useLazyEditorMount({
       cellId: "activity",
       editorViewRef,
       build: () => build(code),
       hidden: false,
     });
-    return <div ref={elementRef} />;
+    return (
+      <div ref={elementRef}>{mountedEditorView?.state.doc.toString()}</div>
+    );
   }
   const screen = render(
     <Activity mode="visible">
@@ -123,6 +125,7 @@ it("destroys and rebuilds with current code across Activity hide/show", () => {
     </Activity>,
   );
   act(() => editorMountScheduler.promote("activity"));
+  expect(screen.container.textContent).toBe("first");
   const first = editorViewRef.current!;
   const destroy = vi.spyOn(first, "destroy");
   screen.rerender(
@@ -139,7 +142,9 @@ it("destroys and rebuilds with current code across Activity hide/show", () => {
       <Cell code="second" />
     </Activity>,
   );
+  expect(screen.container.textContent).toBe("");
   act(() => editorMountScheduler.promote("activity"));
+  expect(screen.container.textContent).toBe("second");
   expect(build.mock.calls).toEqual([["first"], ["second"]]);
   expect(editorViewRef.current).not.toBe(first);
   expect(editorViewRef.current?.state.doc.toString()).toBe("second");

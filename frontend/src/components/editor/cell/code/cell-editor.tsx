@@ -348,6 +348,7 @@ const CellEditorInternal = ({
   const {
     elementRef: intersectionRef,
     mounted: isEditorMounted,
+    mountedEditorView,
     promote,
   } = useLazyEditorMount({
     cellId,
@@ -400,7 +401,7 @@ const CellEditorInternal = ({
     <AiCompletionEditor
       cellId={cellId}
       aiCompletionCell={aiCompletionCell}
-      currentCode={editorViewRef.current?.state.doc.toString() ?? code}
+      currentCode={mountedEditorView?.state.doc.toString() ?? code}
       currentLanguageAdapter={languageAdapter}
       declineChange={useEvent(() => {
         setAiCompletionCell(null);
@@ -445,7 +446,7 @@ const CellEditorInternal = ({
         {isEditorMounted ? (
           <CellCodeMirrorEditor
             className={editorClassName}
-            editorView={editorViewRef.current}
+            editorView={mountedEditorView}
             ref={editorViewParentRef}
           />
         ) : (

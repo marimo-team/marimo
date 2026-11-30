@@ -27,14 +27,17 @@ export function useLazyEditorMount({
   hidden: boolean;
 }) {
   const elementRef = useRef<HTMLDivElement>(null);
-  const [mounted, setMounted] = useState(false);
+  const [mountedEditorView, setMountedEditorView] = useState<EditorView | null>(
+    null,
+  );
+  const mounted = mountedEditorView !== null;
   const buildLatest = useEvent(() => {
     build();
-    setMounted(true);
+    setMountedEditorView(editorViewRef.current);
   });
 
   useEffect(() => {
-    setMounted(false);
+    setMountedEditorView(null);
     const cancel = editorMountScheduler.register(cellId, buildLatest);
     return () => {
       cancel();
@@ -63,5 +66,5 @@ export function useLazyEditorMount({
   }, [cellId, awaitsVisibility]);
 
   const promote = useEvent(() => editorMountScheduler.promote(cellId));
-  return { elementRef, mounted, promote };
+  return { elementRef, mounted, mountedEditorView, promote };
 }
