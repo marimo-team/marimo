@@ -65,7 +65,10 @@ _VIRTUAL_FILE_URL_RE = re.compile(r"\./@file/\d+-")
 # `_repr_mimebundle_` widget formatter. Its HTML carries only the model id:
 # the model's state and ESM arrive from the kernel over the widget comm, so
 # a kernel in another process has no model for the frontend to bind to.
-_WIDGET_MODEL_REF_RE = re.compile(r"<marimo-anywidget\b[^>]*\sdata-model-id=")
+# The pattern skips the leading `<` because plugins such as `mo.callout`
+# embed child HTML in an escaped attribute, where only tag and attribute
+# names stay literal.
+_WIDGET_MODEL_REF_RE = re.compile(r"marimo-anywidget\b[^>]*\sdata-model-id=")
 
 
 def _references_virtual_file(data: Any) -> bool:
