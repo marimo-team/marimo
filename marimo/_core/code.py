@@ -48,6 +48,8 @@ def code_fingerprint(source: str) -> str:
 
 def ends_with_semicolon(code: str) -> bool:
     """Whether the last non-comment token is a semicolon."""
+    if ";" not in code:
+        return False
     try:
         tokens = list(
             tokenize(io.BytesIO(code.strip().encode("utf-8")).readline)
