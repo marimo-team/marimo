@@ -12,7 +12,7 @@ from typing import (
 
 from marimo import _loggers
 from marimo._ast.cell import Cell, CellConfig
-from marimo._ast.cell_id import CellIdGenerator
+from marimo._ast.cell_id import notebook_cell_ids
 from marimo._ast.compiler import (
     cell_factory,
     context_cell_factory,
@@ -35,10 +35,7 @@ from marimo._messaging.notebook.changes import (
     TransactionSource,
 )
 from marimo._messaging.notebook.document import NotebookCell, NotebookDocument
-from marimo._schemas.serialization import (
-    CellDef,
-    SetupCell,
-)
+from marimo._schemas.serialization import CellDef
 from marimo._types.ids import CellId_t
 from marimo._utils.cell_matching import match_cell_ids_by_similarity
 
@@ -82,7 +79,7 @@ class CellManager:
         self._compiled_cells: dict[CellId_t, Cell | None] = {}
         self.prefix = prefix
         self.unparsable = False
-        self._cell_id_generator = CellIdGenerator(prefix, seed=42)
+        self._cell_id_generator = notebook_cell_ids(prefix)
 
     @property
     def document(self) -> NotebookDocument:
@@ -249,32 +246,28 @@ class CellManager:
         self._compiled_cells[cell_id] = cell
 
     def register_ir_cell(
-        self, cell_def: CellDef, app: InternalApp | None = None
+        self,
+        cell_def: CellDef,
+        source: NotebookCell,
+        app: InternalApp | None = None,
     ) -> None:
-        if isinstance(cell_def, SetupCell):
-            cell_id = self.setup_cell_id
-        else:
-            cell_id = self.create_cell_id()
+        """Compile and register `cell_def` under the id and name of `source`."""
         filename = app.filename if app is not None else None
-        cell_config = CellConfig.from_dict(
-            cell_def.options,
-        )
-
         try:
             cell = ir_cell_factory(
-                cell_def, cell_id=cell_id, filename=filename
+                cell_def, cell_id=source.id, filename=filename
             )
         except SyntaxError:
             self.unparsable = True
             self.register_cell(
-                cell_id=cell_id,
-                code=cell_def.code,
-                config=cell_config,
-                name=cell_def.name,
+                cell_id=source.id,
+                code=source.code,
+                config=source.config,
+                name=source.name,
                 cell=None,
             )
             return
-        cell._cell.configure(cell_config)
+        cell._cell.configure(source.config)
         self._register_cell(cell, app=app)
 
     def register_unparsable_cell(

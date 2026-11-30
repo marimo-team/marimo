@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 from weakref import WeakValueDictionary
 
 from marimo import _loggers
+from marimo._ast.load import read_notebook
 from marimo._config.manager import MarimoConfigManager
 from marimo._runtime.commands import (
     SerializedCLIArgs,
@@ -46,6 +47,7 @@ from marimo._session.file_watcher_integration import (
 )
 from marimo._session.managers.ipc import KernelStartupError
 from marimo._session.model import ConnectionState, SessionMode
+from marimo._session.notebook.file_manager import app_config
 from marimo._session.session import Session, SessionImpl
 from marimo._session.session_repository import SessionRepository
 from marimo._session.startup import SessionStartup
@@ -57,6 +59,7 @@ from marimo._utils.file_watcher import FileWatcherManager
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from marimo._ast.app_config import _AppConfig
     from marimo._session.notebook import AppFileManager
 
 LOGGER = _loggers.marimo_logger()
@@ -158,7 +161,7 @@ class SessionManager:
 
         # Initialize resume strategy
         self._resume_strategy = create_resume_strategy(
-            mode, self._repository, self._resolve_file_key
+            mode, self._repository, self.resolve_file_key
         )
 
         # Add recents tracking listener
@@ -191,6 +194,27 @@ class SessionManager:
         """Get all sessions as a dict."""
         return self._repository.sessions
 
+    def notebook_path(self, key: MarimoFileKey) -> str | None:
+        """The file that `key` names, or `None` for a notebook without one.
+
+        Raises:
+            HTTPException: If the workspace does not serve the file.
+        """
+        if self.mode is SessionMode.EDIT and not key.startswith(NEW_FILE):
+            self.workspace.register_allowed_path(key)
+        return self.workspace.resolve(key)
+
+    def app_config(self, key: MarimoFileKey) -> _AppConfig:
+        """The app config of the notebook that `key` names.
+
+        The file is parsed and no cell is compiled.
+
+        Raises:
+            HTTPException: If the workspace does not serve the file.
+        """
+        defaults = AppDefaults.from_config_manager(self._config_manager)
+        return app_config(read_notebook(self.notebook_path(key)), defaults)
+
     def app_manager(self, key: MarimoFileKey) -> AppFileManager:
         """Get the app manager for the given key."""
         defaults = AppDefaults.from_config_manager(self._config_manager)
@@ -215,7 +239,7 @@ class SessionManager:
         self, session_id: SessionId, file_key: MarimoFileKey
     ) -> str:
         if self.mode == SessionMode.EDIT:
-            return self._resolve_file_key(file_key) or file_key
+            return self.resolve_file_key(file_key) or file_key
         return session_id
 
     async def create_session(
@@ -515,10 +539,10 @@ class SessionManager:
     ) -> Session | None:
         """Get a session by file key."""
         return self._repository.get_by_file_key(
-            file_key, resolved_path=self._resolve_file_key(file_key)
+            file_key, resolved_path=self.resolve_file_key(file_key)
         )
 
-    def _resolve_file_key(self, file_key: MarimoFileKey) -> str | None:
+    def resolve_file_key(self, file_key: MarimoFileKey) -> str | None:
         """Best-effort canonical absolute path for a file key.
 
         File keys can be workspace-relative, so resolving against the server

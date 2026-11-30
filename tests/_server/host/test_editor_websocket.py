@@ -955,3 +955,29 @@ def test_disconnect_before_startup_finishes_leaves_session_for_cleanup(
 
     assert client.portal is not None
     client.portal.call(finish_startup)
+
+
+def test_editor_receives_the_document_while_its_kernel_starts(
+    client: TestClient,
+    editor_host: SessionBridge,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del editor_host
+    sent: list[bool] = []
+
+    async def wait_for_startup(**kwargs: Any) -> None:
+        # Starting a session blocks the event loop, so the snapshot must
+        # have been sent by the time it begins.
+        sent.append(kwargs["session_consumer"]._ready_sent.is_set())
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(
+        get_session_manager(client), "create_session", wait_for_startup
+    )
+    with client.websocket_connect(
+        "/ws?session_id=s1&access_token=fake-token"
+    ) as socket:
+        events = socket_snapshot(socket)
+
+    assert {"cell", "document"} <= {event["event"] for event in events}
+    assert sent == [True]

@@ -208,8 +208,7 @@ class TestExecutionRoutes_EditMode:
         with client.websocket_connect(
             f"/ws?session_id={SESSION_ID}&access_token=fake-token"
         ) as websocket:
-            data = websocket.receive_text()
-            assert data
+            receive_until("kernel-ready", websocket)
         response = client.post("/api/kernel/restart_session", headers=HEADERS)
         assert response.status_code == 200, response.text
         assert response.headers["content-type"] == "application/json"

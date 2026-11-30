@@ -138,6 +138,9 @@ class SessionHandler(SessionConsumer, abc.ABC):
             await cancel_and_wait(disconnected)
             await cancel_and_wait(startup)
 
+    async def _before_session(self) -> None:
+        """Deliver what needs no session, before a new one starts."""
+
     async def _prepare_session(self, session: Session) -> None:
         """Prepare a selected session before delivering its initial state."""
 
