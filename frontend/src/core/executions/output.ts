@@ -13,7 +13,12 @@ import type * as Protocol from "@marimo-team/client/protocol";
 import type { CellId } from "@/core/cells/ids";
 import type { MarimoError, OutputMessage } from "@/core/kernel/messages";
 import type { Executions, Result, Results } from "@/core/notebook/replica";
-import { completedAt, shown, startedAt } from "@/core/notebook/replica";
+import {
+  completedAt,
+  shown,
+  sourceForCell,
+  startedAt,
+} from "@/core/notebook/replica";
 
 /** A host error shown as its message and the cells involved. */
 export interface HostDiagnostic {
@@ -48,8 +53,6 @@ export interface CellOutputInputs {
   /** The confirmed document's cells, for the source an execution ran. */
   readonly cells: ReadonlyMap<Protocol.CellId, Protocol.Cell>;
 }
-
-const NO_CELLS: ReadonlyMap<Protocol.CellId, Protocol.Cell> = new Map();
 
 const ERROR_MIMETYPE = "application/vnd.marimo+error";
 
@@ -172,32 +175,14 @@ function skippedOutput(
   ]);
 }
 
-/**
- * The source an execution ran, while the confirmed cell still has it.
- *
- * Fingerprints are opaque, so the editor cannot take one of its draft. The
- * confirmed cell's fingerprint names the source the host holds, which is
- * the execution's own until an edit is confirmed.
- */
 export function executionSource(
   record: Protocol.ExecutionOutput,
-  cells: ReadonlyMap<Protocol.CellId, Protocol.Cell> = NO_CELLS,
+  cells?: ReadonlyMap<Protocol.CellId, Protocol.Cell>,
 ): string | undefined {
   return sourceForCell(
     record,
-    record.cell_id === null ? undefined : cells.get(record.cell_id),
+    record.cell_id === null ? undefined : cells?.get(record.cell_id),
   );
-}
-
-function sourceForCell(
-  record: Protocol.ExecutionOutput,
-  cell: Protocol.Cell | undefined,
-): string | undefined {
-  return cell !== undefined &&
-    cell.code !== null &&
-    cell.code_fingerprint === record.code_fingerprint
-    ? cell.code
-    : undefined;
 }
 
 /**

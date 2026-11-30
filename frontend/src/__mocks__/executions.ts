@@ -17,6 +17,7 @@ import {
   type NotebookReplica,
   type Results,
   type Result,
+  type RunHistory,
 } from "@/core/notebook/replica";
 import { shown } from "@/core/notebook/replica";
 import {
@@ -323,7 +324,8 @@ export const MockExecutions = {
     } satisfies NotebookReplica;
     store.set(activeNotebookReplicaAtom, replica);
     // Selector tests share current inputs; frame scheduling is tested separately.
-    store.set(activeNotebookFrameAtom, replica);
-    return replica;
+    const frame = { ...replica, runHistoryAtom: atom<RunHistory>(new Map()) };
+    store.set(activeNotebookFrameAtom, frame);
+    return frame;
   },
 };

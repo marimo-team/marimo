@@ -25,7 +25,6 @@ import { Objects } from "@/utils/objects";
 import { reloadSafe } from "@/utils/reload-safe";
 import { useAlertActions } from "../alerts/state";
 import { cacheInfoAtom } from "../cache/requests";
-import { useRunsActions } from "../cells/runs";
 import { focusAndScrollCellOutputIntoView } from "../cells/scrollCellIntoView";
 import {
   breakpointsAtom,
@@ -74,12 +73,8 @@ import {
 } from "../storage/request-registry";
 import { useStorageActions } from "../storage/state";
 import { variableBindingsAtom } from "../variables/state";
-import {
-  activeDocumentModelAtom,
-  confirmedDocumentAtom,
-} from "./active-notebook";
+import { activeDocumentModelAtom } from "./active-notebook";
 import { completedAt, startedAt } from "@/core/notebook/replica";
-import { executionSource } from "@/core/executions";
 import { embeddedSnapshotAtom } from "./embedded";
 import { WebSocketClosedReason, ConnectionState } from "./types";
 
@@ -96,7 +91,6 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
     resetCellRuntimes,
   } = useReducerActions();
   const { reconcileStagedCells } = useStagedAICellsActions();
-  const { addExecution } = useRunsActions();
   const setInitialRunCompleted = useSetAtom(initialRunCompletedAtom);
   const { addColumnPreview, addDatasets, removeDatasetsForVariables } =
     useDatasetsActions();
@@ -400,11 +394,6 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
           },
         });
       }
-      addExecution({
-        record,
-        code: executionSource(record, store.get(confirmedDocumentAtom)?.cells),
-        receivedAt: timestamp,
-      });
     },
     onNotification: (notification) => {
       try {
