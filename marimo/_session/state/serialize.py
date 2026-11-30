@@ -61,6 +61,12 @@ LOGGER = _loggers.marimo_logger()
 # doesn't trip the check.
 _VIRTUAL_FILE_URL_RE = re.compile(r"\./@file/\d+-")
 
+# Matches the anywidget element emitted by `mo.ui.anywidget` and the
+# `_repr_mimebundle_` widget formatter. Its HTML carries only the model id:
+# the model's state and ESM arrive from the kernel over the widget comm, so
+# a kernel in another process has no model for the frontend to bind to.
+_WIDGET_MODEL_REF_RE = re.compile(r"<marimo-anywidget\b[^>]*\sdata-model-id=")
+
 
 def _references_virtual_file(data: Any) -> bool:
     """Return True if `data` references a virtual-file URL.
@@ -70,12 +76,19 @@ def _references_virtual_file(data: Any) -> bool:
     embeds one would 404 on replay (e.g. anywidget HTML losing its binary
     state — see #9273).
     """
-    return _references_virtual_file_inner(data, set())
+    return _matches_output(data, _VIRTUAL_FILE_URL_RE, set())
 
 
-def _references_virtual_file_inner(data: Any, seen: set[int]) -> bool:
+def _references_widget_model(data: Any) -> bool:
+    """Return True if `data` renders an anywidget by its kernel model id."""
+    return _matches_output(data, _WIDGET_MODEL_REF_RE, set())
+
+
+def _matches_output(
+    data: Any, pattern: re.Pattern[str], seen: set[int]
+) -> bool:
     if isinstance(data, str):
-        return _VIRTUAL_FILE_URL_RE.search(data) is not None
+        return pattern.search(data) is not None
     if isinstance(data, (dict, list)):
         # Guard against cycles: session outputs shouldn't contain them in
         # practice, but a self-referencing structure should return False
@@ -86,9 +99,9 @@ def _references_virtual_file_inner(data: Any, seen: set[int]) -> bool:
         seen.add(container_id)
         if isinstance(data, dict):
             return any(
-                _references_virtual_file_inner(v, seen) for v in data.values()
+                _matches_output(v, pattern, seen) for v in data.values()
             )
-        return any(_references_virtual_file_inner(v, seen) for v in data)
+        return any(_matches_output(v, pattern, seen) for v in data)
     return False
 
 
@@ -151,19 +164,21 @@ def serialize_session_view(
     Rendered exports include the displayed value and callback writes. Execution
     caches only include output belonging to the current execution.
 
-    `./@file/...` URLs are backed by per-process buffers, so
+    `./@file/...` URLs are backed by per-process buffers, and anywidget
+    outputs reference a model that lives in the kernel, so
     `drop_virtual_file_outputs` depends on where the snapshot will be
     consumed:
 
     - `True` when the snapshot will be replayed in a *different*
-      process from the one that produced it. The buffers are gone, so
-      surviving URLs would 404 on replay (#9273); dropping them leaves
-      the cell un-run until the kernel re-executes it. Used by the
-      on-disk session cache.
+      process from the one that produced it. The buffers and widget
+      models are gone, so surviving URLs would 404 on replay (#9273) and
+      widgets would fail with "Model not found"; dropping these outputs
+      leaves the cell un-run until the kernel re-executes it. Used by
+      the on-disk session cache.
     - `False` when the snapshot will be consumed in the *same* process
-      while buffers are still live, and the caller resolves the URLs
-      itself before they're released — e.g. HTML export inlining them
-      as `data:` URLs.
+      while buffers and models are still live, and the caller resolves
+      them itself before they're released — e.g. HTML export inlining
+      URLs as `data:` URLs and embedding widget model state.
     """
     cells: list[Cell] = []
 
@@ -186,7 +201,10 @@ def serialize_session_view(
                     outputs.append(_normalize_error(error))
             elif not (
                 drop_virtual_file_outputs
-                and _references_virtual_file(cell_output.data)
+                and (
+                    _references_virtual_file(cell_output.data)
+                    or _references_widget_model(cell_output.data)
+                )
             ):
                 outputs.append(
                     DataOutput(
