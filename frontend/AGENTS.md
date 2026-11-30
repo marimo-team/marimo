@@ -68,11 +68,9 @@ switch (value) {
 - Give layout effects explicit dependencies. When a component has no visible content, avoid layout reads.
 - Build cell editors only through `useLazyEditorMount`. Text operations across cells read and write cell documents (`getCellDocuments`, `writeCellCode`), since `getAllEditorViews` returns only the editors that are built.
 - `getCellEditorView` returns a built editor only. Use `ensureCellEditorView` for an explicit action on one cell, and `focusCellEditor` to build and focus one.
-- Use `isInVscodeExtension()` for environment detection. Avoid whole-document scans in repeated components.
 - Use `withFullScreenAsRoot` and `withSmartCollisionBoundary` for portals. Define HOCs at module scope to preserve component identity.
 - Subscribe only to displayed per-cell state. For flush-only callbacks, use `useNotebookDocumentFlush` without subscribing to sync status.
-- Preserve unchanged selector identities. Assert identity with `toBe` and changed results separately.
+- Test listener, dispatch, and layout-read counts in normal unit tests. Avoid timing thresholds for these guarantees.
+  Cover repeated mounts, final cleanup, queued work after destruction, unchanged results, and changed results.
 - Use `createRenderTracker` (`src/__tests__/render-tracker.ts`) with React `Profiler` to count committed subtree renders.
   Reset after mount effects settle, then assert affected IDs and counts for small and larger collections.
-- Keep performance checks in normal unit tests. Count renders, document queries, listeners, dispatches, and layout reads. Avoid timing thresholds.
-  Cover unchanged results, updates, cleanup, remounts, and queued work after destruction.
