@@ -12,9 +12,9 @@ type ExtensionEvent<Name extends string> = Name extends unknown
 /**
  * An event a host stream delivers for the requested kinds.
  *
- * Each kind brings its record and removal events. `ready` and `reset` arrive
- * for every stream. A kind the protocol does not define arrives with its data
- * unvalidated.
+ * Selecting a kind includes its record and any removal event defined for it.
+ * `ready` and `reset` arrive for every stream. A kind the protocol does not
+ * define arrives with its data unvalidated.
  */
 export type StreamEvent<K extends string = Protocol.ObjectKindOutput> =
   | Extract<
@@ -32,6 +32,10 @@ export interface EventStreamOptions<
    *
    * Omit it to deliver every kind this stream carries. Name a kind the
    * protocol does not define, such as `marimo`, to deliver it as well.
+   *
+   * If you retain outputs, console entries, inputs, or variables, also select
+   * `execution`. On `execution.removed`, discard every retained item whose
+   * `execution_id` matches the removed ID.
    */
   readonly kinds?: readonly K[];
   /**

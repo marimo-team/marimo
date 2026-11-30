@@ -234,16 +234,15 @@ the host must still be able to accept an answer or interrupt the work that is
 waiting for it.
 
 An execution's **output** is what its code shows as its result, such as the
-value of a cell's last expression. It is an item of its own, so the execution
-is not sent again when it changes.
+value of a cell's last expression. The host publishes output updates separately
+from the execution record.
 
     Output { id, execution_id, media }
 
-An execution has no output item until its code first sets one, and the host
-then replaces that item in place. Its `media` is null when the code set the
-output to nothing or cleared it. For example, a cell that runs again has no
-output until it shows something, so a client can keep the previous result
-visible until then, and blank it when the new execution clears its output.
+An execution has no output item until its code sets or clears the display.
+Until then, a client can keep the previous result visible. Every `output` for
+that execution MUST use the same `id`. To clear the display, the host sends
+`output` with `media: null`.
 
 Background work may also replace an output while its execution is retained,
 including after the execution completes. Updates from a removed execution MUST
@@ -310,10 +309,9 @@ since. Clients compare revisions for equality.
     Variable  { id, execution_id, name, revision, type, preview }
     Revision  { execution_id, update }
 
-Hosts MUST publish a cell execution's variables before its `completed` status,
-and MUST remove a cell's previous execution and its items before publishing
-the next one, which they do only once the previous one has completed. A cell
-has one latest execution on the stream and at most one that is not completed.
+Hosts MUST publish a cell execution's variables before its `completed` status.
+Before publishing the cell's next execution, the host MUST wait for the
+previous one to complete and remove it.
 
 An execution's `depends_on` records the variable revisions its result is valid
 against. A name that no retained cell execution had bound is recorded as null.
@@ -408,9 +406,10 @@ At `ready`, every cell in the document's order and the execution of every
 retained item MUST be present when the filters select both kinds.
 
 `kinds` selects record kinds and their removals. On a notebook stream,
-`run_id` selects one run and its executions and items. A client retaining
-inputs MUST select both `input` and `execution`, since `execution.removed`
-discards the execution and its inputs.
+`run_id` selects one run and its executions and items. On `execution.removed`,
+clients MUST discard the execution and every item whose `execution_id` matches
+the removed id. Clients retaining outputs, console entries, inputs, or
+variables MUST also select `execution`.
 
 ### Custom events
 

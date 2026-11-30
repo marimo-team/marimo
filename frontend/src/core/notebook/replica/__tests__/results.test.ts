@@ -31,12 +31,6 @@ const event = (message: unknown) => Protocol.NotebookStreamEvent.parse(message);
 const removed = (kind: string, id: string, cursor: string) =>
   event({ event: `${kind}.removed`, id: cursor, data: { id, time } });
 
-/** How the host retires a cell execution: its items first, then itself. */
-const retire = (executionId: string, variableId: string) => [
-  removed("variable", variableId, "111"),
-  removed("execution", executionId, "112"),
-];
-
 const restored = {
   id: "e-restored",
   run_id: null,
@@ -94,7 +88,7 @@ describe("retained results", () => {
     const done = replay(runCells, replay(snapshot));
     const result = resource(done).get(C3)!;
     const superseded = reducer.reduce(
-      replay(retire("e12", "e12-x"), done),
+      reducer.reduce(done, removed("execution", "e12", "112")),
       event({
         event: "execution",
         id: "113",
@@ -125,7 +119,7 @@ describe("retained results", () => {
   it("keeps a result while the host replaces it", () => {
     const done = replay(runCells, replay(snapshot));
     const result = resource(done).get(C3)!;
-    const retired = replay(retire("e12", "e12-x"), done);
+    const retired = reducer.reduce(done, removed("execution", "e12", "112"));
     expect(resource(retired).get(C3)).toBe(result);
 
     const again = {
@@ -179,7 +173,7 @@ describe("retained results", () => {
     };
     const cancelled = replay(
       [
-        ...retire("e12", "e12-x"),
+        removed("execution", "e12", "112"),
         event({
           event: "execution",
           id: "113",

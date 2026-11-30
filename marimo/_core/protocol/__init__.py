@@ -1253,15 +1253,6 @@ class OutputEvent(
         return self.data.output
 
 
-class OutputRemovedEvent(
-    Envelope[RemovedMessage[ItemId]],
-    frozen=True,
-    tag_field="event",
-    tag="output.removed",
-):
-    pass
-
-
 class Position(Struct, frozen=True):
     character: Annotated[
         int,
@@ -2012,7 +2003,6 @@ Event: TypeAlias = Annotated[
     | AttachmentRemovedEvent
     | RunRemovedEvent
     | ExecutionRemovedEvent
-    | OutputRemovedEvent
     | ConsoleRemovedEvent
     | VariableRemovedEvent
     | ResetEvent
@@ -2043,7 +2033,6 @@ NotebookStreamEvent: TypeAlias = Annotated[
     | AttachmentRemovedEvent
     | RunRemovedEvent
     | ExecutionRemovedEvent
-    | OutputRemovedEvent
     | ConsoleRemovedEvent
     | VariableRemovedEvent
     | ResetEvent

@@ -256,7 +256,6 @@ def test_a_cell_result_outlives_its_run_until_the_next_replaces_it() -> None:
     executions.begin(run("r2"), "second")
     replaced = executions.observe(planned("r2", ("e2", "a")), RUNTIME)
     assert describe(replaced) == [
-        "variable.removed v1",
         "execution.removed e1",
         "released r1",
         "execution e2",
@@ -447,7 +446,6 @@ def test_clearing_removes_results_and_releases_runs() -> None:
     complete(executions, "e1")
     executions.observe(be.Done(protocol.RunId("r1"), "succeeded"), RUNTIME)
     assert describe(executions.clear()) == [
-        "console.removed c1",
         "execution.removed e1",
         "released r1",
     ]
@@ -534,8 +532,6 @@ def test_restored_executions_are_current_until_replaced() -> None:
     executions.begin(run("r1"), "request")
     changes = executions.observe(planned("r1", ("e1", "c1")), RUNTIME)
     assert describe(changes) == [
-        "console.removed restored-output",
-        "variable.removed v1",
         "execution.removed restored",
         "execution e1",
     ]

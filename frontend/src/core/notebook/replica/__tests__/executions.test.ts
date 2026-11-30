@@ -31,12 +31,6 @@ const event = (message: unknown) => Protocol.NotebookStreamEvent.parse(message);
 const removed = (kind: string, id: string, cursor: string) =>
   event({ event: `${kind}.removed`, id: cursor, data: { id, time } });
 
-/** How the host retires a cell execution: its items first, then itself. */
-const retire = (executionId: string, variableId: string) => [
-  removed("variable", variableId, "111"),
-  removed("execution", executionId, "112"),
-];
-
 const ids = (holder: Parameters<typeof itemsInOrder>[0]) =>
   itemsInOrder(holder).map((item) => item.id);
 
@@ -90,9 +84,13 @@ describe("executions resource", () => {
       outcome: { kind: "succeeded" },
     });
 
-    const retired = replay(retire("e12", "e12-x"), done);
+    const retired = reducer.reduce(done, removed("execution", "e12", "112"));
     expect(resource(retired).executions.has("e12")).toBe(false);
     expect(resource(retired).latest.has(C3)).toBe(false);
+    expect(resource(retired).variables.has(C3)).toBe(false);
+    expect(resource(retired).variables.get(cellId("k7f2"))).toBe(
+      resource(done).variables.get(cellId("k7f2")),
+    );
     const queued = reducer.reduce(
       retired,
       event({
@@ -202,11 +200,9 @@ describe("executions resource", () => {
   });
 
   it("ignores removals delivered again", () => {
-    const retired = replay(
-      retire("e12", "e12-x"),
-      replay(runCells, replay(snapshot)),
-    );
-    const again = replay(retire("e12", "e12-x"), retired);
+    const removal = removed("execution", "e12", "112");
+    const retired = reducer.reduce(replay(runCells, replay(snapshot)), removal);
+    const again = reducer.reduce(retired, removal);
     expect(again.resources).toBe(retired.resources);
   });
 
