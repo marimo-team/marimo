@@ -5,6 +5,7 @@ import { runId } from "@/__tests__/branded";
 import { type NotebookTransport, StreamStopped } from "@marimo-team/client";
 import { createStore } from "jotai";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { Logger } from "@/utils/Logger";
 import { Deferred } from "@/utils/Deferred";
 import { ConnectionState } from "../../../session/types";
 import type { ConnectionStatus } from "../connection";
@@ -133,6 +134,44 @@ describe("NotebookReplica lifetime", () => {
     expect(store.get(client.backendAtom)).toBe(other);
     disconnect();
     expect(store.get(client.backendAtom)).toBe(other);
+  });
+
+  it("warns once at ready about missing executions and keeps following the notebook", async () => {
+    const { connect, opened, client, store } = setup();
+    connect(lifetime().signal);
+    const { receive } = await opened();
+    const warn = vi.spyOn(Logger, "warn").mockImplementation(() => undefined);
+    onTestFinished(() => warn.mockRestore());
+    const events = fixtureEvents("notebook-events.sse");
+    const ready = events.findIndex((e) => e.event === "ready");
+    events.slice(0, ready).forEach(receive);
+    const output = events.find((e) => e.event === "output")!.data.output;
+    for (const id of ["missing-1", "missing-2"]) {
+      receive({
+        event: "output",
+        data: { output: { ...output, id, execution_id: id } },
+      });
+    }
+    expect(warn).not.toHaveBeenCalled();
+    receive(events[ready]);
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining("missing"),
+      { missingExecutionCount: 2 },
+    );
+    expect(
+      store.get(client.executionsAtom).executions.get(output.execution_id)
+        ?.output,
+    ).toEqual(output);
+
+    const next = {
+      ...output,
+      media: { mimetype: "text/plain", data: "still connected" },
+    };
+    receive({ event: "output", id: "99", data: { output: next } });
+    expect(
+      store.get(client.executionsAtom).executions.get(output.execution_id)
+        ?.output,
+    ).toEqual(next);
   });
 
   it("exposes identity and capabilities only after the notebook is ready", async () => {

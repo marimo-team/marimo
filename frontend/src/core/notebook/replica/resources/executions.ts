@@ -163,25 +163,22 @@ function remove(state: Executions, id: Protocol.ExecutionId): Executions {
   };
 }
 
-function attach(
-  state: Executions,
-  execution: Execution,
-  item: Item,
-): Executions {
-  // Updating an input's status keeps the prompt at its original position.
-  const original = execution.items.get(item.id);
-  if (original) {
-    item = { ...item, time: original.time };
+function withRows(execution: Execution, entries: readonly Item[]): Execution {
+  const items = new Map(execution.items);
+  let lastSeq = execution.lastSeq ?? -1;
+  let append: Execution["append"];
+  for (let item of entries) {
+    const original = items.get(item.id);
+    if (original) {
+      // An input keeps the position and time of its first prompt.
+      item = { ...item, time: original.time };
+    } else if (entries.length === 1 && item.seq > lastSeq) {
+      append = { before: new WeakRef(execution.items), item };
+    }
+    items.set(item.id, item);
+    lastSeq = Math.max(lastSeq, item.seq);
   }
-  return set(state, {
-    ...execution,
-    append:
-      !original && item.seq > (execution.lastSeq ?? -1)
-        ? { before: new WeakRef(execution.items), item }
-        : undefined,
-    lastSeq: Math.max(execution.lastSeq ?? -1, item.seq),
-    items: new Map(execution.items).set(item.id, item),
-  });
+  return { ...execution, append, lastSeq, items };
 }
 
 function detach(state: Executions, itemId: Protocol.ItemId): Executions {
@@ -284,7 +281,7 @@ function receiveItem(
     };
   }
   if ("kind" in item) {
-    return attach(state, execution, item);
+    return set(state, withRows(execution, [item]));
   }
   if ("revision" in item) {
     return bind(state, execution, item);
@@ -398,7 +395,7 @@ export const executions: NotebookResource<Executions, Kind> = {
     execution: (state, { data: { execution: record } }, { phase }) => {
       const previous = state.executions.get(record.id);
       const next = { record, output: previous?.output ?? null };
-      let updated = update(state, {
+      const execution: Execution = {
         ...next,
         outputVersion:
           previous === undefined
@@ -407,15 +404,23 @@ export const executions: NotebookResource<Executions, Kind> = {
         append: previous?.append,
         lastSeq: previous?.lastSeq,
         items: previous?.items ?? new Map(),
-      });
+      };
       const items = state.pendingItems?.get(record.id);
+      // All buffered console rows and prompts appear in this single update.
+      const rows = items?.filter((item) => "kind" in item);
+      let updated = update(
+        state,
+        rows?.length ? withRows(execution, rows) : execution,
+      );
       if (items && state.pendingItems) {
         updated = {
           ...updated,
           pendingItems: without(state.pendingItems, record.id),
         };
         for (const item of items) {
-          updated = receiveItem(updated, item, phase);
+          if (!("kind" in item)) {
+            updated = receiveItem(updated, item, phase);
+          }
         }
       }
       const cellId = record.cell_id;
@@ -456,11 +461,7 @@ export const executions: NotebookResource<Executions, Kind> = {
     variable: (state, { data }, { phase }) =>
       receiveItem(state, data.variable, phase),
     "variable.removed": (state, { data }) => unbind(state, data.id),
-    ready: (state) => {
-      if (state.pendingItems?.size) {
-        throw new Error("Stream ended with items whose execution is missing");
-      }
-      return state;
-    },
+    ready: (state) =>
+      state.pendingItems ? { ...state, pendingItems: undefined } : state,
   },
 };
