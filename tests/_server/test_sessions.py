@@ -55,6 +55,7 @@ from marimo._session.managers import (
 )
 from marimo._session.model import ConnectionState, SessionMode
 from marimo._session.notebook import AppFileManager
+from marimo._session.requests import InstantiateNotebookRequest
 from marimo._session.session import (
     SessionImpl,
 )
@@ -1822,3 +1823,40 @@ async def test_session_script_stays_below_environment_and_explicit_overrides(
         )
     finally:
         session.close()
+
+
+@pytest.mark.parametrize("fail_first", [False, True])
+async def test_session_instantiates_only_once_per_kernel(
+    fail_first: bool,
+) -> None:
+    request = InstantiateNotebookRequest(
+        object_ids=[], values=[], auto_run=False
+    )
+    for _ in range(2):
+        session = SessionImpl(
+            session_view=SessionView(),
+            initialization_id="notebook.py",
+            session_consumer=MagicMock(),
+            kernel_manager=MagicMock(spec=KernelManagerImpl),
+            app_file_manager=AppFileManager.from_app(InternalApp(App())),
+            config_manager=get_default_config_manager(current_path=None),
+            ttl_seconds=None,
+            extensions=[],
+        )
+        received = MagicMock()
+        session._event_bus.emit_received_command = received
+        try:
+            if fail_first:
+                received.side_effect = RuntimeError("submission failed")
+                with pytest.raises(RuntimeError, match="submission failed"):
+                    session.instantiate(request, http_request=None)
+                received.side_effect = None
+                received.reset_mock()
+            for _ in range(10):
+                session.instantiate(request, http_request=None)
+            received.assert_called_once()
+            assert isinstance(
+                received.call_args.args[1], CreateNotebookCommand
+            )
+        finally:
+            session.close()

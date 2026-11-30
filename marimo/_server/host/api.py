@@ -41,6 +41,7 @@ from marimo._server.host.notebook_api import (
 )
 from marimo._server.host.session import SessionEventStream
 from marimo._server.sse import SSE_HEADERS
+from marimo._utils.asyncio_utils import AsyncQueueReader
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable, Iterator
@@ -369,13 +370,13 @@ class _EventSubscription:
         self, initial: list[RoutedEvent], queue: asyncio.Queue[RoutedEvent]
     ) -> None:
         self.initial = initial
-        self._queue = queue
+        self._reader = AsyncQueueReader(queue)
         self._ready_id = initial[-1].position or 0
 
     async def next(self) -> RoutedEvent:
         """Wait for a live event not already covered by the initial state."""
         while True:
-            event = await self._queue.get()
+            event = await self._reader.get()
             if event.position is None or event.position > self._ready_id:
                 return event
 

@@ -33,6 +33,7 @@ from marimo._messaging.errors import (
 from marimo._messaging.notification import (
     CellNotification,
     ExecutionNotification,
+    RemoveUIElementsNotification,
     VariablesNotification,
     VariableValuesNotification,
 )
@@ -5827,3 +5828,66 @@ def test_executor_cache_is_owned_by_each_kernel() -> None:
         with mocked_kernel_session() as second:
             assert second.kernel._executor is not first_executor
         assert resolver.call_count == 2
+
+
+@pytest.mark.parametrize("action", ["rerun", "replace", "delete"])
+async def test_cell_cleanup_includes_virtual_files_without_widgets(
+    mocked_kernel: MockedKernel, exec_req: ExecReqProvider, action: str
+) -> None:
+    kernel = mocked_kernel.k
+    await kernel.run([exec_req.get("import marimo as mo")])
+    cell = exec_req.get("mo.Html('<img src=\"/@file/old.png\">')")
+    await kernel.run([cell])
+    mocked_kernel.stream.messages.clear()
+
+    if action == "delete":
+        await kernel.delete_cell(DeleteCellCommand(cell_id=cell.cell_id))
+    elif action == "replace":
+        await kernel.run([exec_req.get_with_id(cell.cell_id, "None")])
+    else:
+        await kernel.run([cell])
+
+    assert (
+        RemoveUIElementsNotification(cell_id=cell.cell_id)
+        in mocked_kernel.stream.parsed_operations
+    )
+
+
+async def test_cached_widget_cleanup_before_replacement(
+    mocked_kernel: MockedKernel, exec_req: ExecReqProvider
+) -> None:
+    kernel = mocked_kernel.k
+    await kernel.run(
+        [
+            exec_req.get("import functools"),
+            exec_req.get("import marimo as mo"),
+            exec_req.get(
+                "@functools.lru_cache\ndef slider():\n    return mo.ui.slider(0, 10)"
+            ),
+        ]
+    )
+    cell = exec_req.get("s = slider()\ns")
+    await kernel.run([cell])
+    original = kernel.globals["s"]
+    await kernel.run([cell])
+    assert kernel.globals["s"] is original
+    mocked_kernel.stream.messages.clear()
+
+    await kernel.run(
+        [exec_req.get_with_id(cell.cell_id, "s = mo.ui.slider(20, 30)\ns")]
+    )
+
+    replacement = kernel.globals["s"]
+    assert (replacement._id, replacement.value) == (original._id, 20)
+    messages = mocked_kernel.stream.parsed_operations
+    cleanup = messages.index(
+        RemoveUIElementsNotification(cell_id=cell.cell_id)
+    )
+    output = next(
+        i
+        for i, message in enumerate(messages)
+        if isinstance(message, CellNotification)
+        and message.cell_id == cell.cell_id
+        and message.output is not None
+    )
+    assert cleanup < output

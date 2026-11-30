@@ -476,6 +476,8 @@ class Executions:
                 ) is not None and not isinstance(
                     result.execution.state, protocol.ExecutionQueued
                 ):
+                    if display is None and result.output is None:
+                        return []
                     result.output = protocol.Output(
                         id=protocol.ItemId(f"{execution_id}:output"),
                         execution_id=execution_id,

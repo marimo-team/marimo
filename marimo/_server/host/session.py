@@ -34,7 +34,7 @@ from marimo._server.sse import (
     wait_for_http_disconnect,
 )
 from marimo._session.managers.ipc import KernelStartupError
-from marimo._utils.asyncio_utils import cancel_and_wait
+from marimo._utils.asyncio_utils import AsyncQueueReader, cancel_and_wait
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable
@@ -199,11 +199,12 @@ class SessionEventStream(SessionHandler):
                         self._events.put_nowait(None)
 
                 listening = asyncio.create_task(connect_and_listen())
+                reader = AsyncQueueReader(self._events)
                 try:
                     while True:
                         try:
-                            event = await asyncio.wait_for(
-                                self._events.get(), self.heartbeat_seconds
+                            event = await reader.get(
+                                timeout=self.heartbeat_seconds
                             )
                         except TimeoutError:
                             yield None

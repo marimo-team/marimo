@@ -36,6 +36,7 @@ from marimo._types.ids import CellId_t, ConsumerId, SessionId
 from marimo._utils.code import hash_code
 from marimo._version import __version__
 from tests._server.api.endpoints.ws_helpers import headers
+from tests._server.conftest import join_kernel_thread_tasks
 from tests._server.host.drive import socket_snapshot
 from tests._server.mocks import get_session_manager, run_cells
 
@@ -67,6 +68,9 @@ def editor_host(client: TestClient) -> Iterator[SessionBridge]:
             yield bridge
         finally:
             client.portal.call(bridge.close)
+            client.portal.call(
+                join_kernel_thread_tasks, get_session_manager(client)
+            )
 
 
 def socket_url(bridge: SessionBridge, session_id: str = "s1") -> str:
@@ -918,3 +922,36 @@ def test_untitled_editor_restarts_its_runtime_through_the_host(
                 receive_completed_run(ws, response.json()["id"])
         finally:
             client.portal.call(bridge.close)
+
+
+def test_disconnect_before_startup_finishes_leaves_session_for_cleanup(
+    client: TestClient,
+    editor_host: SessionBridge,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    manager = get_session_manager(client)
+    create_session = manager._create_session
+    release = asyncio.Event()
+
+    async def delayed_startup(*args: Any) -> Any:
+        startup = args[-1]
+        startup.notify(
+            StartupProgressNotification(
+                phase="starting-kernel", logs="Starting", log_mode="replace"
+            )
+        )
+        await release.wait()
+        return await create_session(*args)
+
+    monkeypatch.setattr(manager, "_create_session", delayed_startup)
+    with client.websocket_connect(socket_url(editor_host)) as websocket:
+        receive_notification(websocket, "startup-progress")
+
+    async def finish_startup() -> None:
+        release.set()
+        (pending,) = manager._pending.values()
+        await asyncio.wait_for(asyncio.shield(pending.task), timeout=5)
+        assert manager._pending
+
+    assert client.portal is not None
+    client.portal.call(finish_startup)
