@@ -293,6 +293,7 @@ def test_dead_harness_closes_reader(
         _cursor: str | None = None,
     ) -> None:
         incoming.put(attached())
+        incoming.put(SSEEvent("ready", "{}"))
         stopped.wait(timeout=2)
         closed.set()
 

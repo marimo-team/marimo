@@ -307,7 +307,6 @@ def run_forwarder(
     flush_at = 0.0
     check_at = time.monotonic()
     attached = False
-    attachment: str | None = None
     cursor: str | None = None
     reconnect_delay = 0.1
 
@@ -318,7 +317,8 @@ def run_forwarder(
             pending = ""
 
     while inbox.alive():
-        attachment = None
+        attachment: str | None = None
+        stream_ready = False
         incoming: queue.Queue[SSEEvent | Exception | None] = queue.Queue(
             maxsize=64
         )
@@ -373,23 +373,29 @@ def run_forwarder(
                     break
                 if event.name == "reset":
                     attachment = None
-                elif event.name == "attachment":
+                    stream_ready = False
+                elif event.name == "attachment" and not stream_ready:
+                    # The opening batch ends with this stream's attachment
+                    # among those with the same identity.
                     payload = json.loads(event.data)["attachment"]
                     if payload.get("identity") == config.identity:
                         attachment = payload["id"]
-                        if not attached:
-                            attached = True
-                            ready()
                 elif event.name == "ready":
                     if attachment is None:
                         raise PairError(
                             "The notebook stream did not confirm its attachment."
                         )
+                    stream_ready = True
+                    if not attached:
+                        attached = True
+                        ready()
                     reconnect_delay = 0.1
                 elif event.name == "attachment.removed":
                     if json.loads(event.data)["id"] == attachment:
-                        flush()
-                        return
+                        if stream_ready:
+                            flush()
+                            return
+                        attachment = None
                 elif event.name == "custom":
                     agent_message = _message_for_agent(
                         event.data, config.identity

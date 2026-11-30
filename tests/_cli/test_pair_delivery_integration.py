@@ -9,9 +9,11 @@ import sys
 import threading
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing
 from pathlib import Path
 from typing import TYPE_CHECKING
+from unittest.mock import Mock
 
 import msgspec
 import pytest
@@ -26,7 +28,7 @@ from marimo._cli.pair.client import (
 )
 from marimo._cli.pair.connection import ConnectionStore, connection_identity
 from marimo._cli.pair.delivery import DeliveryTarget, ProcessHandle
-from marimo._cli.pair.forwarder import ForwarderConfig
+from marimo._cli.pair.forwarder import ForwarderConfig, run_forwarder
 from marimo._cli.pair.harnesses.codex import CodexHarness
 from tests._cli._pair_server import emit_agent_message, pair_test_server
 
@@ -49,6 +51,77 @@ def wait_messages(path: Path, count: int) -> list[dict[str, str]]:
     raise AssertionError(
         "The detached forwarder did not deliver the expected messages."
     )
+
+
+@pytest.mark.parametrize("departing", [0, 1])
+def test_forwarders_with_one_identity_detach_independently(
+    tmp_path: Path, departing: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("marimo._cli.pair.forwarder._LIVENESS_SECONDS", 0.1)
+    with pair_test_server(tmp_path) as server, ThreadPoolExecutor() as pool:
+        host = resolve_host(server.url)
+        stopped = threading.Event()
+        messages = [queue.Queue[str](), queue.Queue[str]()]
+        forwarders = []
+        try:
+            for index, inbox in enumerate(messages):
+                ready = threading.Event()
+                target = DeliveryTarget("codex", str(index), f"Agent {index}")
+                config = ForwarderConfig(
+                    host.url, server.notebook_id, "shared", host.token, target
+                )
+                harness = Mock(inbox_bytes=8192)
+                harness.alive.side_effect = lambda: not stopped.is_set()
+                harness.send.side_effect = inbox.put
+                forwarders.append(
+                    pool.submit(
+                        run_forwarder, config, harness, ready=ready.set
+                    )
+                )
+                assert ready.wait(5)
+
+            emit_agent_message(host, server.notebook_id, "both", to="shared")
+            for inbox in messages:
+                assert inbox.get(timeout=5).endswith("\nboth")
+
+            with closing(
+                open_events(
+                    url=host.url,
+                    notebook=server.notebook_id,
+                    token=host.token,
+                    identity="observer",
+                    name="Observer",
+                    kind="human",
+                    kinds="attachment",
+                    read_timeout=5,
+                )
+            ) as stream:
+                for event in iter_sse(stream):
+                    if event.name == "ready":
+                        pytest.fail("Missing forwarder attachment")
+                    attachment = json.loads(event.data)["attachment"]
+                    if attachment["name"] == f"Agent {departing}":
+                        break
+                else:
+                    pytest.fail("Attachment stream closed")
+                detach = urllib.request.Request(
+                    f"{server.url}/api/pair/notebooks/{server.stable_session_id}/attachments/detach",
+                    data=msgspec.json.encode(
+                        {"attachment_id": attachment["id"]}
+                    ),
+                    headers={"Content-Type": "application/json"},
+                )
+                with urllib.request.urlopen(detach, timeout=5) as response:
+                    assert response.status == 204
+            forwarders[departing].result(timeout=5)
+            emit_agent_message(
+                host, server.notebook_id, "remaining", to="shared"
+            )
+            assert (
+                messages[1 - departing].get(timeout=5).endswith("\nremaining")
+            )
+        finally:
+            stopped.set()
 
 
 def test_cell_publishes_without_agents(tmp_path: Path) -> None:

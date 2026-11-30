@@ -119,7 +119,7 @@ export function SendErrorReportButton({
         {agents.map(({ id, name }) => (
           <DropdownMenuItem key={id} onSelect={() => send(id)}>
             {agents.some((other) => other.id !== id && other.name === name)
-              ? `${name} (${id.slice(-6)})`
+              ? `${name} (${id})`
               : name}
           </DropdownMenuItem>
         ))}

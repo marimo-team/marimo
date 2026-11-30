@@ -246,6 +246,23 @@ describe("SendErrorReportButton", () => {
     expect(getContent).toHaveBeenCalledOnce();
   });
 
+  it("distinguishes agents whose names and ID suffixes match", async () => {
+    renderButton({
+      attachments: [
+        { ...AGENT, name: "Lens", identity: "lens-a-thread" },
+        { ...OTHER_AGENT, name: "Lens", identity: "lens-b-thread" },
+      ],
+    });
+    openRecipients();
+    expect(
+      screen.getByRole("menuitem", { name: "Lens (lens-a-thread)" }),
+    ).toBeVisible();
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Lens (lens-b-thread)" }),
+    );
+    expect(await sentEvent()).toEqual(errorEvent(REPORT, "lens-b-thread"));
+  });
+
   it("publishes a broadcast with a null recipient", async () => {
     renderButton({ attachments: [AGENT, OTHER_AGENT] });
     openRecipients();
