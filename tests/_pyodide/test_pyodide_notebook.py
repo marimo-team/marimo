@@ -15,7 +15,13 @@ if TYPE_CHECKING:
 from marimo._ast.app_config import _AppConfig
 from marimo._ast.cell import CellConfig
 from marimo._config.config import DEFAULT_CONFIG
-from marimo._core.calls import EditCall, dispatch
+from marimo._core import protocol
+from marimo._core.handlers import (
+    Context,
+    HostHandlers,
+    NotebookHandlers,
+    dispatch,
+)
 from marimo._messaging.notebook import CreateCell, Transaction
 from marimo._messaging.notification import (
     ModelLifecycleNotification,
@@ -150,11 +156,16 @@ async def test_snapshot_edit_and_retry(bridge):
     assert await send(bridge, request) == response
     assert len(events) == count
     # A call dispatched directly shares the worker's retry receipts.
+    served: protocol.api.Api[Context] = protocol.api.Api(
+        host=HostHandlers(), notebook=NotebookHandlers(bridge.notebook)
+    )
     direct = await dispatch(
         bridge.notebook.mutations,
-        bridge.notebook,
-        msgspec.json.decode(json.dumps(request), type=EditCall),
-        request=None,
+        served,
+        msgspec.json.decode(
+            json.dumps(request), type=protocol.api.Notebook.Edit.Call
+        ),
+        Context(),
     )
     assert msgspec.json.decode(msgspec.json.encode(direct)) == [
         response["status"],
