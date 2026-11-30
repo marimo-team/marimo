@@ -216,6 +216,18 @@ def ended(frame: Frame) -> bool:
     )
 
 
+def check_execution_item_owners(snapshot: list[Frame]) -> None:
+    """Check a fresh snapshot that selected executions and their items."""
+    executions = {record["id"] for record in objects(snapshot, "execution")}
+    for frame in snapshot:
+        if frame.event in ("output", "console", "input", "variable"):
+            item = frame.message()[frame.event]
+            assert item["execution_id"] in executions, (
+                f"{frame.event} {item['id']} has missing execution "
+                f"{item['execution_id']} at ready"
+            )
+
+
 def document_state(
     snapshot: list[Frame],
 ) -> tuple[dict[str, Any], dict[str, Any]]:

@@ -10,7 +10,14 @@ from urllib.parse import quote
 from uuid import uuid4
 
 import pytest
-from contract import accepted, document_state, ended, objects, problem
+from contract import (
+    accepted,
+    check_execution_item_owners,
+    document_state,
+    ended,
+    objects,
+    problem,
+)
 
 
 def notebook_path(notebook):
@@ -138,6 +145,7 @@ async def test_notebook_document(host, catalog):
     path = notebook_path(notebooks[0])
     snapshot = await host.snapshot(path + "/events")
     document_state(snapshot)
+    check_execution_item_owners(snapshot)
     assert objects(snapshot, "attachment"), "notebook stream has no attachment"
     filtered = await host.snapshot(
         path + "/events", params={"kinds": "cell,document"}
@@ -492,6 +500,7 @@ async def test_run_cells(host, scratch):
         )
         _, executions = await finish_run(watch, run, key, "succeeded")
         assert any(e["cell_id"] == "check_a" for e in executions)
+        check_execution_item_owners(await host.snapshot(path + "/events"))
         response = await host.request(
             "POST",
             path + "/runtime/runs",

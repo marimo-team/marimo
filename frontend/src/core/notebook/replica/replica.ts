@@ -459,6 +459,18 @@ export function createNotebookReplica(
         return;
       }
       const after = store.get(streamAtom);
+      if (
+        event.event === "ready" &&
+        before.resources.executions.pendingItems?.size
+      ) {
+        Logger.warn(
+          "Dropped notebook items at ready because their executions were missing",
+          {
+            missingExecutionCount:
+              before.resources.executions.pendingItems.size,
+          },
+        );
+      }
       if (event.event === "ready" && before.phase === "snapshot") {
         for (const execution of after.resources.executions.executions.values()) {
           observeExecution(execution.record, true);
