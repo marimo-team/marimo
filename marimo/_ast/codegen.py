@@ -603,12 +603,19 @@ def _extract_header_comments(ir: NotebookSerializationV1) -> str | None:
             # YAML dict means frontmatter metadata; extract script preamble
             header = parsed.get("header", None)
             pyproject = parsed.get("pyproject", None)
-            if header:
-                return str(header)
             if pyproject:
                 from marimo._environments.script_metadata import wrap_block
 
-                return wrap_block(pyproject)
+                block = wrap_block(pyproject)
+                rest = str(header or "")
+                # A shebang only takes effect on the first line.
+                if rest.startswith("#!"):
+                    shebang, _, rest = rest.partition("\n")
+                    block = f"{shebang}\n{block}"
+                rest = rest.strip()
+                return f"{block}\n\n{rest}" if rest else block
+            if header:
+                return str(header)
             return None
     except (yaml.YAMLError, AssertionError):
         pass
