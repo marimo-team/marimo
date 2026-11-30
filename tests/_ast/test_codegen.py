@@ -2494,6 +2494,53 @@ def test_format_markdown_preserves_string_value(
     )
 
 
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        # Two or more trailing spaces are a Markdown hard line break
+        ('mo.md("""\n    a  \n    b\n""")', 'mo.md("""\na  \nb\n""")'),
+        ('mo.md("""\n    a   \n    b\n""")', 'mo.md("""\na   \nb\n""")'),
+        # A single trailing space, a tab and whitespace-only lines are noise
+        ('mo.md("""\n    a \n    b\n""")', 'mo.md("""\na\nb\n""")'),
+        ('mo.md("""\n    a\t\n    b\n""")', 'mo.md("""\na\nb\n""")'),
+        ('mo.md("""\n    a\n      \n    b\n""")', 'mo.md("""\na\n\nb\n""")'),
+    ],
+)
+def test_format_markdown_trailing_whitespace(code: str, expected: str) -> None:
+    assert codegen.format_markdown(compile_cell(code)) == expected
+
+
+def test_markdown_hard_line_break_survives_save(tmp_path: Path) -> None:
+    import marimo as mo
+
+    path = tmp_path / "notebook.py"
+    path.write_text(
+        wrap_generate_filecontents(
+            [
+                "import marimo as mo",
+                'mo.md(r"""\nfirst line  \nsecond line\n""")',
+            ]
+        )
+    )
+    app = load.load_app(path)
+    assert app is not None
+    saved = codegen.generate_filecontents(
+        codes=list(app._cell_manager.codes()),
+        names=list(app._cell_manager.names()),
+        cell_configs=list(app._cell_manager.configs()),
+    )
+    assert "    first line  \n    second line\n" in saved
+
+    path.write_text(saved)
+    reloaded = load.load_app(path)
+    assert reloaded is not None
+    markdown = compiler.extract_markdown(
+        list(reloaded._cell_manager.codes())[1]
+    )
+    assert markdown == "first line  \nsecond line"
+    assert "<br" in mo.md(markdown).text
+
+
 def test_format_markdown_keeps_cell_with_escaped_newline() -> None:
     # Dedenting the physical lines would leave `bar` indented but not `baz`.
     code = 'mo.md("""foo\\n    bar\n    baz""")'

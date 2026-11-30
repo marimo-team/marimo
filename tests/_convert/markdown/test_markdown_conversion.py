@@ -759,6 +759,19 @@ def test_markdown_with_both_triple_quotes_round_trips(body: str) -> None:
     assert convert_from_py_to_md(md_to_py(md)) == md
 
 
+@pytest.mark.parametrize(
+    "filename", ["notebook.md", "notebook.qmd", "notebook.mdx"]
+)
+def test_markdown_hard_line_break_round_trips(filename: str) -> None:
+    cell = "    first line  \n    second line\n"
+    py = md_to_py("first line  \nsecond line")
+    assert cell in py
+
+    md = MarimoConvert.from_py(py).to_markdown(filename=filename)
+    assert "\nfirst line  \nsecond line" in md
+    assert cell in md_to_py(md)
+
+
 def test_markdown_empty() -> None:
     assert md_to_py("") == ""
 

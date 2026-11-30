@@ -193,10 +193,18 @@ def _extract_markdown(tree: ast.Module) -> str | None:
     return dedent_markdown(text)
 
 
+def _strip_trailing_whitespace(line: str) -> str:
+    # Two or more trailing spaces after content are a Markdown hard line
+    # break, so stripping them would change what the cell renders.
+    if line.strip() and line.endswith("  "):
+        return line
+    return line.rstrip()
+
+
 def dedent_markdown(text: str) -> str:
     # Dedent behavior is a little different that in marimo js, so handle
     # accordingly.
-    lines = [line.rstrip() for line in text.split("\n")]
+    lines = [_strip_trailing_whitespace(line) for line in text.split("\n")]
     md = (
         textwrap.dedent(lines[0])
         + "\n"
