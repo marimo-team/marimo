@@ -400,6 +400,39 @@ def test_mystmd_exported_config_directive_round_trips() -> None:
     assert 'dependencies = ["polars"]' in round_tripped.header.value
 
 
+@pytest.mark.parametrize(
+    ("preamble", "expected_header"),
+    [("", None), ("import os", "import os")],
+)
+def test_qmd_export_moves_script_metadata_to_pyproject(
+    preamble: str, expected_header: str | None
+) -> None:
+    from marimo._utils import yaml
+
+    script_block = (
+        '# /// script\n# dependencies = [\n#     "sympy",\n# ]\n# ///'
+    )
+    notebook = NotebookSerializationV1(
+        app=AppInstantiation(options={}),
+        cells=[CellDef(name="__", code="x = 1", options={})],
+        header=Header(value=f"{script_block}\n{preamble}".strip()),
+        filename="notebook.py",
+    )
+
+    markdown = convert_from_ir_to_markdown(
+        notebook, filename="notebook.qmd", flavor="qmd"
+    )
+    frontmatter = yaml.load(markdown.split("---")[1])
+
+    assert frontmatter["pyproject"] == 'dependencies = [\n    "sympy",\n]'
+    assert frontmatter.get("header") == expected_header
+
+    python = MarimoConvert.from_md(markdown).to_py()
+    assert python.startswith(f"{script_block}\n")
+    if preamble:
+        assert f"\n{preamble}\n" in python
+
+
 def test_mystmd_exported_config_uses_longer_fence_for_backticks() -> None:
     header = '"""\n# Header\n\n```\ninside\n```\n"""'
     notebook = NotebookSerializationV1(

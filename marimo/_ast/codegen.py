@@ -603,12 +603,13 @@ def _extract_header_comments(ir: NotebookSerializationV1) -> str | None:
             # YAML dict means frontmatter metadata; extract script preamble
             header = parsed.get("header", None)
             pyproject = parsed.get("pyproject", None)
-            if header:
-                return str(header)
             if pyproject:
                 from marimo._environments.script_metadata import wrap_block
 
-                return wrap_block(pyproject)
+                block = wrap_block(pyproject)
+                return f"{block}\n\n{header}" if header else block
+            if header:
+                return str(header)
             return None
     except (yaml.YAMLError, AssertionError):
         pass

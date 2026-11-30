@@ -1,6 +1,7 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, ClassVar, Literal, Protocol
@@ -10,6 +11,12 @@ if TYPE_CHECKING:
 
 MarkdownFlavorName = Literal["pymdown", "qmd", "mystmd", "mdx"]
 
+# PEP 723 script metadata blocks embedded in exported notebook headers.
+_SCRIPT_METADATA_RE = re.compile(
+    r"(?m)^# /// (?P<type>[a-zA-Z0-9-]+)$\s"
+    r"(?P<content>(^#(| .*)$\s)+)^# ///$"
+)
+
 
 def _escape_attribute(value: str) -> str:
     return (
@@ -17,6 +24,30 @@ def _escape_attribute(value: str) -> str:
         .replace('"', "&quot;")
         .replace("<", "&lt;")
         .replace(">", "&gt;")
+    )
+
+
+def _split_script_metadata(header: str) -> tuple[str, str]:
+    """Split a notebook header into its remaining text and script TOML."""
+    pyproject = ""
+
+    def replace(match: re.Match[str]) -> str:
+        nonlocal pyproject
+        if match.group("type") != "script":
+            return match.group(0)
+        if not pyproject:
+            pyproject = _uncomment_script_metadata(
+                match.group("content")
+            ).strip()
+        return ""
+
+    return _SCRIPT_METADATA_RE.sub(replace, header).strip(), pyproject
+
+
+def _uncomment_script_metadata(content: str) -> str:
+    return "".join(
+        line[2:] if line.startswith("# ") else line[1:]
+        for line in content.splitlines(keepends=True)
     )
 
 
