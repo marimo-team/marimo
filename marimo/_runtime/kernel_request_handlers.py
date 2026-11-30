@@ -317,6 +317,9 @@ class KernelRequestHandlers:
         self, request: UpdateAgentAttachmentsCommand
     ) -> None:
         self._kernel.agent_connections.update(request.attachments)
+        if self._kernel.lazy() and self._kernel.state_updates:
+            with self._run_context():
+                await self._kernel._run_cells(set())
 
     async def _handle_stop(self, request: StopKernelCommand) -> None:
         del request
