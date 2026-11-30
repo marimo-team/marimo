@@ -10,11 +10,8 @@ jobs:
     if: github.event.label.name == 'agent-review'
     concurrency:
       group: agent-review-${{ github.event.pull_request.number }}
-    # Upper bound for the reusable workflow; each of its jobs narrows this further.
     permissions:
       contents: read
-      pull-requests: read
+      pull-requests: write # inline comments and the summary
       id-token: write # Doppler OIDC
-    uses: marimo-team/.github/.github/workflows/agent-review.yml@c341868567d1eabdf32e814e697b83956ecb3147
-    with:
-      policy-ref: c341868567d1eabdf32e814e697b83956ecb3147
+    uses: marimo-team/.github/.github/workflows/agent-review.yml@83bd69d6b5ffdf5491e353fe6c233aa3170688bf
