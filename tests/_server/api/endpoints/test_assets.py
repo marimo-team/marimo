@@ -1033,8 +1033,8 @@ def test_asset_cache_and_compression(tmp_path, filename, immutable, encoding):
 
     from marimo._server.static_assets import static_assets
 
-    content = "const value = 123;\n" * 1000
-    (tmp_path / filename).write_text(content)
+    content = b"const value = 123;\n" * 1000
+    (tmp_path / filename).write_bytes(content)
     app = Starlette(
         routes=[
             Mount(
@@ -1047,7 +1047,7 @@ def test_asset_cache_and_compression(tmp_path, filename, immutable, encoding):
         response = client.get(
             f"/assets/{filename}", headers={"Accept-Encoding": encoding}
         )
-        assert response.text == content
+        assert response.content == content
         if encoding == "gzip":
             assert int(response.headers["content-length"]) < len(content)
             assert "Accept-Encoding" in response.headers["vary"]
