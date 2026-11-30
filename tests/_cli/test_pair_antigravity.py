@@ -80,12 +80,14 @@ def session_env(
 
 
 @pytest.fixture
-def agy_owner(monkeypatch: pytest.MonkeyPatch) -> ProcessHandle:
+def agy_owner(
+    session_env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> ProcessHandle:
     import psutil
 
     process = psutil.Process()
     ancestor = Mock(spec=psutil.Process, pid=process.pid)
-    ancestor.name.return_value = "agy"
+    ancestor.exe.return_value = session_env["ANTIGRAVITY_AGENTAPI_EXE"]
     monkeypatch.setattr(psutil.Process, "parents", lambda _self: [ancestor])
     return ProcessHandle.capture(process.pid)
 
@@ -99,12 +101,7 @@ def test_detect_ready_session(
 
 
 @pytest.mark.parametrize(
-    "key",
-    [
-        "ANTIGRAVITY_LS_ADDRESS",
-        "ANTIGRAVITY_CSRF_TOKEN",
-        "ANTIGRAVITY_AGENTAPI_EXE",
-    ],
+    "key", ["ANTIGRAVITY_LS_ADDRESS", "ANTIGRAVITY_CSRF_TOKEN"]
 )
 def test_missing_session_variable(
     session_env: dict[str, str], agy_owner: ProcessHandle, key: str
@@ -116,6 +113,44 @@ def test_missing_session_variable(
     assert harness.detect(session_env, check_ready=False) == replace(
         _TARGET, process=agy_owner
     )
+
+
+@pytest.mark.usefixtures("agy_owner")
+def test_missing_executable(session_env: dict[str, str]) -> None:
+    del session_env["ANTIGRAVITY_AGENTAPI_EXE"]
+    harness = AntigravityHarness()
+    for check_ready in (True, False):
+        with pytest.raises(PairInputError, match="ANTIGRAVITY_AGENTAPI_EXE"):
+            harness.detect(session_env, check_ready=check_ready)
+
+
+def test_owner_is_the_agentapi_executable(
+    session_env: dict[str, str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import psutil
+
+    other = tmp_path / "other"
+    other.touch()
+    shell = Mock(spec=psutil.Process, pid=1)
+    shell.exe.return_value = str(other)
+    unreadable = Mock(spec=psutil.Process, pid=1)
+    unreadable.exe.side_effect = psutil.AccessDenied()
+    server = Mock(spec=psutil.Process, pid=os.getpid())
+    server.exe.return_value = session_env["ANTIGRAVITY_AGENTAPI_EXE"]
+    monkeypatch.setattr(
+        psutil.Process, "parents", lambda _self: [shell, unreadable, server]
+    )
+    target = AntigravityHarness().detect(session_env)
+    assert target is not None
+    assert target.process == ProcessHandle.capture(os.getpid())
+
+    monkeypatch.setattr(
+        psutil.Process, "parents", lambda _self: [shell, unreadable]
+    )
+    with pytest.raises(PairInputError, match="native Antigravity session"):
+        AntigravityHarness().detect(session_env)
 
 
 def test_reject_unknown_conversation(
@@ -211,6 +246,7 @@ def test_nested_harnesses(
     codex.name.return_value = "codex"
     agy = Mock(spec=psutil.Process, pid=os.getpid())
     agy.name.return_value = "agy"
+    agy.exe.return_value = session_env["ANTIGRAVITY_AGENTAPI_EXE"]
     monkeypatch.setattr(psutil.Process, "parents", lambda _self: [agy, codex])
     session_env["CODEX_THREAD_ID"] = "codex-thread"
     with pytest.raises(PairInputError, match="Nested harnesses detected"):

@@ -4,7 +4,6 @@ from __future__ import annotations
 import os
 import subprocess
 from dataclasses import dataclass
-from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
 from marimo._cli.pair.client import PairError, PairInputError
@@ -12,6 +11,8 @@ from marimo._cli.pair.delivery import DeliveryTarget, ProcessHandle
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+
+    import psutil
 
 _AGENTAPI_EXE = "ANTIGRAVITY_AGENTAPI_EXE"
 _NATIVE_SESSION_REQUIRED = "Run connect inside a native Antigravity session."
@@ -33,7 +34,18 @@ def _run_agentapi(
     ).returncode
 
 
+def _is_executable(process: psutil.Process, executable: str) -> bool:
+    import psutil
+
+    try:
+        return os.path.samefile(process.exe(), executable)
+    except (OSError, psutil.AccessDenied):
+        return False
+
+
 class AntigravityHarness:
+    """Discover an Antigravity conversation and verify that it is live."""
+
     kind = "antigravity"
 
     def identity(self, env: Mapping[str, str]) -> str | None:
@@ -59,9 +71,16 @@ class AntigravityHarness:
             return None
         owner = process
         if owner is None:
+            executable = env.get(_AGENTAPI_EXE)
+            if not executable:
+                raise PairInputError(
+                    f"Antigravity did not export {_AGENTAPI_EXE}."
+                )
+            # The CLI and the desktop app serve sessions from different
+            # binaries. Each one names itself as the agentapi executable.
             try:
                 for ancestor in psutil.Process().parents():
-                    if Path(ancestor.name()).stem.lower() == "agy":
+                    if _is_executable(ancestor, executable):
                         owner = ProcessHandle.capture(ancestor.pid)
                         break
             except psutil.Error as error:
@@ -114,6 +133,12 @@ class AntigravityHarness:
 
 @dataclass(frozen=True)
 class AntigravityInbox:
+    """Send messages to one Antigravity conversation while its owner is alive.
+
+    The session server address and credential come from the process
+    environment, so the sender must inherit the environment of the session.
+    """
+
     target: DeliveryTarget
     inbox_bytes: ClassVar[int] = 8 * 1024
 
