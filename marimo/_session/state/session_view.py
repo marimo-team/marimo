@@ -377,6 +377,8 @@ class SessionView:
         if isinstance(notification, ExecutionNotification):
             self._observe_execution(notification)
         elif isinstance(notification, CellNotification):
+            # Retained output is mutable; consumers share the incoming notification.
+            notification = copy.deepcopy(notification)
             owner = self.current_execution_id(notification.cell_id)
             if (
                 owner is not None
@@ -545,8 +547,9 @@ class SessionView:
             prev_connections = self.data_connectors.connections
             connections = {c.name: c for c in prev_connections}
 
+            # SQL previews mutate this tree; queued notifications must keep their snapshot.
             for c in notification.connections:
-                connections[c.name] = c
+                connections[c.name] = copy.deepcopy(c)
 
             self.data_connectors = DataSourceConnectionsNotification(
                 connections=list(connections.values())
@@ -570,7 +573,7 @@ class SessionView:
                 update_table_in_connection(
                     table_preview_connections,
                     sql_metadata,
-                    sql_table_preview.table,
+                    copy.deepcopy(sql_table_preview.table),
                 )
 
         elif isinstance(notification, SQLSchemaListPreviewNotification):
@@ -581,7 +584,7 @@ class SessionView:
                 update_schema_list_in_connection(
                     schema_list_connections,
                     sql_db_metadata,
-                    sql_schema_list_preview.schemas,
+                    copy.deepcopy(sql_schema_list_preview.schemas),
                 )
 
         elif isinstance(notification, SQLTableListPreviewNotification):
@@ -591,7 +594,7 @@ class SessionView:
             update_table_list_in_connection(
                 table_list_connections,
                 sql_metadata,
-                sql_table_list_preview.tables,
+                copy.deepcopy(sql_table_list_preview.tables),
             )
 
         elif isinstance(notification, UIElementMessageNotification):

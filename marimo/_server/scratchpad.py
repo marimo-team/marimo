@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from marimo._messaging.notebook.document import (
         NotebookCell,
     )
+    from marimo._messaging.notification import NotificationMessage
     from marimo._messaging.types import KernelMessage
     from marimo._session.session import Session
     from marimo._types.encodable import Encodable
@@ -114,8 +115,14 @@ class ScratchCellListener(EventAwareExtension):
     def on_notification_sent(
         self, session: Session, notification: KernelMessage
     ) -> None:
-        del session
-        msg = deserialize_kernel_message(notification)
+        self.on_notification_decoded(
+            session, notification, deserialize_kernel_message(notification)
+        )
+
+    def on_notification_decoded(
+        self, session: Session, raw: KernelMessage, msg: NotificationMessage
+    ) -> None:
+        del session, raw
 
         # Completion sentinel: the `CompletedRunNotification` tagged
         # with OUR run_id means the scratchpad's full cascade (including

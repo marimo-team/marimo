@@ -483,8 +483,16 @@ class SessionViewExtension(EventAwareExtension):
     def on_notification_sent(
         self, session: Session, notification: KernelMessage
     ) -> None:
-        """Retain a notification before consumers receive it."""
         session.session_view.add_raw_notification(notification)
+
+    def on_notification_decoded(
+        self,
+        session: Session,
+        raw: KernelMessage,
+        notification: NotificationMessage,
+    ) -> None:
+        del raw
+        session.session_view.add_notification(notification)
 
 
 class QueueExtension(EventAwareExtension):

@@ -517,7 +517,14 @@ class SessionBackend(SessionConsumer):
         self._observe(report)
 
     def notify(self, notification: KernelMessage) -> None:
-        message = deserialize_kernel_message(notification)
+        self.notify_decoded(
+            notification, deserialize_kernel_message(notification)
+        )
+
+    def notify_decoded(
+        self, raw: KernelMessage, message: NotificationMessage
+    ) -> None:
+        del raw
         with self._sink.deferred():
             event = notification_event(self._notebook_id, message)
             if event is not None:
