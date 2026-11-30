@@ -2,25 +2,29 @@
 
 import type { TopLevelSpec } from "vega-lite";
 import type { TimeUnit } from "vega-lite/types_unstable/timeunit.js";
-import type { CellId } from "@/core/cells/ids";
-import type { CellRun } from "@/core/cells/runs";
+import type {
+  ExecutionId,
+  ExecutionStateOutput,
+  ExecutionOutcomeOutput,
+} from "@marimo-team/client/protocol";
 import type { ResolvedTheme } from "@/theme/useTheme";
 
-export const REACT_HOVERED_CELLID = "hoveredCellId";
-export const VEGA_HOVER_SIGNAL = "cellHover";
+const REACT_HOVER_SIGNAL = "hoveredExecutionId";
+export const VEGA_HOVER_SIGNAL = "executionHover";
 
 export type ChartPosition = "sideBySide" | "above";
 export interface ChartValues {
-  cell: CellId;
+  executionId: ExecutionId;
   cellNum: number;
   startTimestamp: string;
   endTimestamp: string;
-  elapsedTime: string;
-  status: CellRun["status"];
+  status:
+    | Exclude<ExecutionStateOutput["status"], "completed">
+    | ExecutionOutcomeOutput["kind"];
 }
 
 const cellNumField = "cellNum" satisfies keyof ChartValues;
-const cellField = "cell" satisfies keyof ChartValues;
+const executionField = "executionId" satisfies keyof ChartValues;
 const startTimestampField = "startTimestamp" satisfies keyof ChartValues;
 const endTimestampField = "endTimestamp" satisfies keyof ChartValues;
 const statusField = "status" satisfies keyof ChartValues;
@@ -42,7 +46,7 @@ export function createGanttBaseSpec(
     },
     params: [
       {
-        name: REACT_HOVERED_CELLID,
+        name: REACT_HOVER_SIGNAL,
         bind: { element: `#${hiddenInputElementId}` },
       },
       {
@@ -50,7 +54,7 @@ export function createGanttBaseSpec(
         select: {
           type: "point",
           on: "mouseover",
-          fields: [cellField],
+          fields: [executionField],
           clear: "mouseout",
         },
       },
@@ -91,19 +95,19 @@ export function createGanttBaseSpec(
       ],
       size: {
         value: {
-          expr: `${REACT_HOVERED_CELLID} == toString(datum.${cellField}) ? 19.5 : 18`,
+          expr: `${REACT_HOVER_SIGNAL} === datum.${executionField} ? 19.5 : 18`,
         },
       },
       color: {
         field: statusField,
         scale: {
           domain: [
-            "success",
-            "error",
+            "succeeded",
+            "failed",
             "queued",
             "running",
             "skipped",
-            "interrupted",
+            "cancelled",
           ],
           range: ["#37BE5F", "red", "grey", "steelblue", "grey", "darkorange"],
         },
