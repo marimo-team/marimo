@@ -550,6 +550,11 @@ For In-Memory DuckDB, marimo offers a Validate mode that will validate your SQL 
 
 Under the hood, this runs a debounced query in EXPLAIN mode and returns the parsed errors.
 
+Validate mode accepts a single statement and adds its own `EXPLAIN`. It skips
+queries that need an unloaded extension. When Quack is loaded, switch to Default
+mode for syntax checks. Quack can execute remote SQL while DuckDB prepares an
+execution plan.
+
 ## Interactive tutorial
 
 For an interactive tutorial, run
