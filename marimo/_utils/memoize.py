@@ -1,7 +1,9 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, ParamSpec, TypeVar, cast
+from copy import deepcopy
+from functools import lru_cache, wraps
+from typing import TYPE_CHECKING, ParamSpec, Protocol, TypeVar, cast
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -45,3 +47,45 @@ def memoize_last_value(func: Callable[P, T]) -> Callable[P, T]:
         return result
 
     return wrapper
+
+
+T_co = TypeVar("T_co", covariant=True)
+
+
+class CopyingCache(Protocol[P, T_co]):
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> T_co: ...
+
+    cache_clear: Callable[[], None]
+
+
+def lru_cache_with_copy(
+    *, maxsize: int, copy_result: Callable[[T], T] = deepcopy
+) -> Callable[[Callable[P, T]], CopyingCache[P, T]]:
+    """Cache owned results and return an isolated result on every call.
+
+    Arguments must be hashable and include all inputs that affect the result.
+    Results must have no external mutable aliases. `maxsize` must be positive.
+    `copy_result` must isolate mutable state. It defaults to `deepcopy`.
+    If copying exceeds the recursion limit, recompute a fresh result.
+    Function exceptions are not cached. `cache_clear()` releases cached results.
+    """
+    if maxsize <= 0:
+        raise ValueError("maxsize must be positive")
+
+    def decorate(func: Callable[P, T]) -> CopyingCache[P, T]:
+        cached = lru_cache(maxsize=maxsize)(func)
+        call = cast("Callable[P, T]", cached)
+
+        @wraps(func)
+        def wrapper(*args: P.args, **kwargs: P.kwargs) -> T:
+            value = call(*args, **kwargs)
+            try:
+                return copy_result(value)
+            except RecursionError:
+                return func(*args, **kwargs)
+
+        result = cast(CopyingCache[P, T], wrapper)
+        result.cache_clear = cached.cache_clear
+        return result
+
+    return decorate

@@ -1,6 +1,8 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import ast
+from copy import deepcopy
 from dataclasses import replace
 from enum import Enum
 from typing import TYPE_CHECKING, Literal, get_args
@@ -19,6 +21,7 @@ from marimo._ast.visitor import AnnotationData, Name, VariableData
 from marimo._runtime.dataflow import topological_sort
 from marimo._runtime.dataflow.topology import GraphTopology
 from marimo._types.ids import CellId_t
+from marimo._utils.memoize import lru_cache_with_copy
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -73,6 +76,32 @@ class TopLevelType(Enum):
     UNRESOLVED = "unresolved"
 
 
+def _copy_cell_for_serialization(cell: CellImpl) -> CellImpl:
+    # Traceback tools attach parent links to shared AST operator/context nodes.
+    # Copy their syntax only, without following links into unrelated trees.
+    memo = {
+        id(node): type(node)()
+        for node in ast.walk(cell.mod)
+        if isinstance(
+            node,
+            (
+                ast.expr_context,
+                ast.operator,
+                ast.unaryop,
+                ast.boolop,
+                ast.cmpop,
+            ),
+        )
+    }
+    return deepcopy(cell, memo)
+
+
+@lru_cache_with_copy(maxsize=4096, copy_result=_copy_cell_for_serialization)
+def _compile_for_serialization(code: str, cell_id: CellId_t) -> CellImpl:
+    # Local names are mangled with the cell ID, so it belongs in the key.
+    return compile_cell(code, cell_id=cell_id)
+
+
 class TopLevelStatus:
     """Status of a cell during serialization"""
 
@@ -122,8 +151,8 @@ class TopLevelStatus:
 
         if self._cell is None:
             try:
-                self._cell = compile_cell(
-                    self.code, cell_id=self.cell_id
+                self._cell = _compile_for_serialization(
+                    self.code, self.cell_id
                 ).configure(self.cell_config)
             except SyntaxError:
                 # Keep default

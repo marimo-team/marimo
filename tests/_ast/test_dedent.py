@@ -7,6 +7,7 @@ from marimo._ast.dedent import (
     smart_dedent,
     split_source_lines,
 )
+from tests.utils import assert_call_counts
 
 
 class TestSplitSourceLines:
@@ -174,3 +175,22 @@ class TestFixedDedent:
             "\ndef apply_adjustments():\n    value = 1\n"
             "    return value\n\n apply_adjustments():\n"
         )
+
+
+def test_fixed_dedent_reuses_tokenization():
+    target = "marimo._ast.dedent.tokenize.generate_tokens"
+    with assert_call_counts({target: 0}):
+        assert fixed_dedent("x = 1\n\ny = 2\n") == "x = 1\n\ny = 2"
+    with assert_call_counts({target: 1}):
+        assert fixed_dedent('    x = """a\nb\n"""\n\n    y = 2') == (
+            'x = """a\nb\n"""\n\ny = 2'
+        )
+
+
+def test_fixed_dedent_invalid_source_whitespace():
+    # Tokenization of invalid strings differs across Python versions.
+    assert fixed_dedent('x = "unterminated\n  \n') == smart_dedent(
+        'x = "unterminated\n  '
+    )
+    assert fixed_dedent("x = (\n  \n") == "x = (\n"
+    assert fixed_dedent("    x = 1\r    y = 2\r") == "x = 1\ny = 2"

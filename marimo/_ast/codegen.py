@@ -8,6 +8,7 @@ import re
 import sys
 import textwrap
 import tokenize
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Literal
 
 from marimo import _loggers
@@ -387,8 +388,9 @@ def to_functiondef(
         sql_defs = (
             {
                 name
-                for name, value in variable_data.items()
-                if value.language == "sql"
+                for name in cell.defs
+                if (value := variable_data.get(name)) is not None
+                and value.language == "sql"
             }
             if variable_data
             else set()
@@ -515,18 +517,25 @@ def serialize_cell(
         raise ValueError("Unknown cell status, please report this issue.")
 
 
+@lru_cache(maxsize=4096)
+def _validate_serialized_cell(code: str) -> bool:
+    try:
+        ast_parse(code)
+    except SyntaxError as e:
+        LOGGER.debug("Invalid serialized cell: %s", e)
+        return False
+    return True
+
+
 def safe_serialize_cell(
     extraction: TopLevelExtraction, status: TopLevelStatus
 ) -> str:
     """Additional defensive layer- we should _never_ generate invalid code."""
     code = serialize_cell(extraction, status)
-    try:
-        ast_parse(code)
-    except SyntaxError as e:
+    if not _validate_serialized_cell(code):
         LOGGER.warning(
             f"Generated code for cell {status.name} is invalid, "
-            "falling back to unparsable cell. Please report this error. "
-            f"Error: {e}"
+            "falling back to unparsable cell. Please report this error."
         )
         return generate_unparsable_cell(
             code=status.code, config=status.cell_config, name=status.name

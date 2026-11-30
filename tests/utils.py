@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import inspect
 import time
+from contextlib import ExitStack, contextmanager
+from pkgutil import resolve_name
 from typing import TYPE_CHECKING, Any
+from unittest.mock import patch
 
 from marimo._messaging.msgspec_encoder import (
     asdict,
@@ -11,7 +14,7 @@ from marimo._messaging.msgspec_encoder import (
 from marimo._utils.parse_dataclass import parse_raw
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
     import msgspec
 
@@ -108,3 +111,24 @@ def host_openapi(*, experimental: bool = False) -> dict[str, Any]:
     )
     document: dict[str, Any] = json.loads(printed.stdout)
     return document
+
+
+@contextmanager
+def assert_call_counts(expected: dict[str, int]) -> Iterator[None]:
+    """Check call counts while running the real functions.
+
+    Patch names where the caller uses them. Restore patches on every exit.
+    """
+    stack = ExitStack()
+    try:
+        spies = {
+            target: stack.enter_context(
+                patch(target, wraps=resolve_name(target))
+            )
+            for target in expected
+        }
+        yield
+        actual = {target: spy.call_count for target, spy in spies.items()}
+        assert actual == expected
+    finally:
+        stack.close()
