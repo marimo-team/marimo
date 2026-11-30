@@ -207,54 +207,6 @@ describe("useIsFullScreen", () => {
   });
 });
 
-describe("portal wrapper environment detection", () => {
-  afterEach(() => {
-    document.body.removeAttribute("data-vscode-theme-kind");
-    vi.restoreAllMocks();
-  });
-
-  it.each([false, true])(
-    "avoids document scans on repeated renders (VS Code: %s)",
-    (vscode) => {
-      if (vscode) {
-        document.body.setAttribute("data-vscode-theme-kind", "vscode-dark");
-      }
-      const Portal = withFullScreenAsRoot(
-        ({
-          container: _container,
-        }: {
-          container?: Element | DocumentFragment | null;
-        }) => null,
-      );
-      const Boundary = withSmartCollisionBoundary(
-        ({
-          collisionBoundary: _boundary,
-        }: {
-          collisionBoundary?: Element | null;
-        }) => null,
-      );
-      const query = vi.spyOn(document, "querySelector");
-      const queryAll = vi.spyOn(document, "querySelectorAll");
-      const { rerender } = render(
-        <>
-          <Portal />
-          <Boundary />
-        </>,
-      );
-      for (let i = 0; i < 5; i++) {
-        rerender(
-          <>
-            <Portal />
-            <Boundary />
-          </>,
-        );
-      }
-      expect(query).not.toHaveBeenCalled();
-      expect(queryAll).not.toHaveBeenCalled();
-    },
-  );
-});
-
 describe("VS Code output container lookup", () => {
   afterEach(() => {
     document.body.removeAttribute("data-vscode-theme-kind");

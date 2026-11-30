@@ -1,16 +1,7 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 import { act, render } from "@testing-library/react";
 import { Profiler } from "react";
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DocumentWrapper } from "@/__mocks__/document";
 import { MockExecutions } from "@/__mocks__/executions";
 import { MockRequestClient } from "@/__mocks__/requests";
@@ -25,24 +16,6 @@ import { defaultUserConfig } from "@/core/config/config-schema";
 import { requestClientAtom } from "@/core/network/requests";
 import { invariant } from "@/utils/invariant";
 import { Cell } from "../notebook-cell";
-
-const rangeRects = Object.getOwnPropertyDescriptor(
-  Range.prototype,
-  "getClientRects",
-);
-beforeAll(() => {
-  Object.defineProperty(Range.prototype, "getClientRects", {
-    configurable: true,
-    value: () => [],
-  });
-});
-afterAll(() => {
-  if (rangeRects) {
-    Object.defineProperty(Range.prototype, "getClientRects", rangeRects);
-  } else {
-    Reflect.deleteProperty(Range.prototype, "getClientRects");
-  }
-});
 
 const stops: Array<() => void> = [];
 beforeEach(() => vi.useFakeTimers());

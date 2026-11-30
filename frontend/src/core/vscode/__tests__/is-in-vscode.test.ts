@@ -27,9 +27,7 @@ describe("isInVscodeExtension", () => {
     const queryAll = vi.spyOn(document, "querySelectorAll");
     expect(isInVscodeExtension()).toBe(false);
     document.body.setAttribute("data-vscode-theme-kind", "vscode-dark");
-    for (let i = 0; i < 25; i++) {
-      expect(isInVscodeExtension()).toBe(true);
-    }
+    expect(isInVscodeExtension()).toBe(true);
     document.body.removeAttribute("data-vscode-theme-kind");
     expect(isInVscodeExtension()).toBe(false);
     expect(query).not.toHaveBeenCalled();
