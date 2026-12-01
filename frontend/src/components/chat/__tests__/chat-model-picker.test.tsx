@@ -72,7 +72,7 @@ describe("ChatModelPicker", () => {
     renderPicker(false);
     const priced = screen.getByRole("option", { name: "GPT-6.1 Sol (OpenAI)" });
     const priceDescription =
-      "Catalog price in USD per 1M tokens. Input $2, output $10.";
+      "Reference pricing in USD per million tokens. Input $2, output $10. Your provider’s rates may differ.";
     expect(within(priced).getByTitle(priceDescription)).toHaveTextContent(
       "$2 / $10",
     );
