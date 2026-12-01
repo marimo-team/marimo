@@ -67,6 +67,8 @@ from tests.conftest import ExecReqProvider, MockedKernel, mock_pyodide
 if TYPE_CHECKING:
     from collections.abc import Coroutine, Sequence
 
+    from marimo._ast.cell import CellImpl
+
 
 def _check_edges(error: Error, expected_edges: Sequence[EdgeWithVar]) -> None:
     assert isinstance(error, CycleError)
@@ -5068,6 +5070,46 @@ async def test_annotation_walrus_in_lambda_stays_local(
 
 class TestMarkdownHandling:
     """Test markdown cell handling during kernel instantiation."""
+
+    async def test_markdown_output_during_startup_compilation(
+        self, mocked_kernel: MockedKernel
+    ) -> None:
+        requests = (
+            ExecuteCellCommand(cell_id="intro", code='mo.md("Intro")'),
+            ExecuteCellCommand(cell_id="mo", code="import marimo as mo"),
+            ExecuteCellCommand(cell_id="body", code='mo.md("Body")'),
+            ExecuteCellCommand(cell_id="tail", code="x = 1"),
+        )
+        outputs_before_compile: dict[CellId_t, list[CellId_t]] = {}
+
+        def observe(code: str, cell_id: CellId_t, **kwargs: Any) -> CellImpl:
+            outputs_before_compile[cell_id] = [
+                op.cell_id
+                for op in mocked_kernel.stream.cell_notifications
+                if op.output is not None
+            ]
+            return compile_cell(code, cell_id=cell_id, **kwargs)
+
+        with patch(
+            "marimo._runtime.runtime.compile_cell", side_effect=observe
+        ):
+            await mocked_kernel.k.instantiate(
+                CreateNotebookCommand(
+                    execution_requests=requests,
+                    cell_ids=tuple(r.cell_id for r in requests),
+                    auto_run=False,
+                    set_ui_element_value_request=UpdateUIElementCommand(
+                        object_ids=[], values=[]
+                    ),
+                )
+            )
+
+        assert outputs_before_compile == {
+            "intro": [],
+            "mo": [],
+            "body": ["intro"],
+            "tail": ["intro", "body"],
+        }
 
     @pytest.mark.parametrize("auto_run", [True, False])
     @pytest.mark.parametrize("with_markdown", [True, False])
