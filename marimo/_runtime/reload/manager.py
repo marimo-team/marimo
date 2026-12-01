@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from marimo._runtime.runner.hook_context import (
         OnFinishHookContext,
         PreExecutionHookContext,
+        PreparationHookContext,
     )
     from marimo._runtime.runtime import Kernel
     from marimo._types.ids import CellId_t
@@ -33,7 +34,9 @@ class AutoreloadManager:
         self._reloader: ModuleReloader | None = None
         self._watcher: ModuleWatcher | None = None
         self._running_cell: CellId_t | None = None
+        self._run_scanned = False
 
+        kernel._hooks.add_preparation(self._preparation_hook)
         kernel._hooks.add_pre_execution(self._pre_execution_hook)
         # Re-arm the watcher after every kernel run, regardless of trigger.
         kernel._hooks.add_on_finish(self._on_finish_hook)
@@ -88,6 +91,10 @@ class AutoreloadManager:
         if self._reloader is not None:
             self._reloader.forget_cell(cell_id)
 
+    def _preparation_hook(self, ctx: PreparationHookContext) -> None:
+        del ctx
+        self._run_scanned = False
+
     def _pre_execution_hook(
         self, cell: CellImpl, ctx: PreExecutionHookContext
     ) -> None:
@@ -109,9 +116,19 @@ class AutoreloadManager:
         # Hold the lock across both so the watcher cannot see the reload
         # before the run record.
         with self._reloader.lock:
-            self._reloader.check(
-                modules=sys.modules, reload=True, skip_non_user_modules=True
-            )
+            # A run's cells share one scan. Edits made mid-run reach later
+            # cells once the watcher records them in `stale_modules`.
+            if (
+                cell_id is None
+                or not self._run_scanned
+                or self._reloader.stale_modules
+            ):
+                self._reloader.check(
+                    modules=sys.modules,
+                    reload=True,
+                    skip_non_user_modules=True,
+                )
+                self._run_scanned = cell_id is not None
             if cell_id is not None:
                 self._reloader.record_cell_run(cell_id)
                 # Ensure watcher queue is consistent with kernel state.

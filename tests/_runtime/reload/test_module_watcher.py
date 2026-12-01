@@ -28,11 +28,14 @@ from marimo._runtime.reload.module_watcher import (
     _get_excluded_modules,
 )
 from marimo._runtime.runtime import Kernel
+from tests._runtime._helpers.performance import assert_call_budget
 from tests.conftest import ExecReqProvider, MockedKernel
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from contextlib import AbstractContextManager
+
+    from marimo._types.ids import CellId_t
 
 INTERVAL = 0.2
 
@@ -1902,3 +1905,116 @@ async def test_reload_output_goes_to_the_cell(
     update_file(py_file, "value = !\n")
     await k.run([exec_req.get_with_id(er.cell_id, er.code)])
     assert "SyntaxError" in "".join(mocked_kernel.stderr.messages)
+
+
+@pytest.mark.parametrize("n_cells", [2, 20])
+async def test_run_scans_modules_once(
+    execution_kernel: Kernel, exec_req: ExecReqProvider, n_cells: int
+) -> None:
+    """One scan per run, plus each cell's check of the modules it imported."""
+    k = execution_kernel
+    config = copy.deepcopy(DEFAULT_CONFIG)
+    config.runtime.auto_reload = "lazy"
+    k.set_user_config(UpdateUserConfigCommand(config=config.to_dict()))
+
+    with assert_call_budget({ModuleReloader._check: n_cells + 1}):
+        await k.run([exec_req.get(f"x{i} = {i}") for i in range(n_cells)])
+    assert k.globals[f"x{n_cells - 1}"] == n_cells - 1
+
+
+def _edit_before_cell(
+    monkeypatch: pytest.MonkeyPatch,
+    k: Kernel,
+    cell_id: CellId_t,
+    edit: Callable[[], None],
+) -> None:
+    """Run `edit` once, mid-run, just before `cell_id` enters its scope."""
+    manager = k.autoreload_manager
+    real_cell_scope = manager.cell_scope
+    done = threading.Event()
+
+    def cell_scope() -> AbstractContextManager[None]:
+        if manager._running_cell == cell_id and not done.is_set():
+            done.set()
+            edit()
+        return real_cell_scope()
+
+    monkeypatch.setattr(manager, "cell_scope", cell_scope)
+
+
+async def test_mid_run_edit_seen_by_watcher_reloads_for_later_cells(
+    tmp_path: pathlib.Path,
+    py_modname: str,
+    execution_kernel: Kernel,
+    exec_req: ExecReqProvider,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    k = execution_kernel
+    monkeypatch.syspath_prepend(str(tmp_path))
+    py_file = tmp_path / pathlib.Path(py_modname + ".py")
+    py_file.write_text("def foo():\n    return 1\n")
+
+    config = copy.deepcopy(DEFAULT_CONFIG)
+    config.runtime.auto_reload = "lazy"
+    k.set_user_config(UpdateUserConfigCommand(config=config.to_dict()))
+    er_1 = exec_req.get(f"from {py_modname} import foo")
+    er_2 = exec_req.get("x = foo()")
+    await k.run([er_1, er_2])
+    assert k.globals["x"] == 1
+
+    reloader = k.autoreload_manager.reloader
+    assert reloader is not None
+
+    def edit() -> None:
+        update_file(py_file, "def foo():\n    return 2\n")
+        for _ in range(50):
+            if py_modname in reloader.stale_modules:
+                return
+            time.sleep(INTERVAL / 2)
+        raise AssertionError("watcher did not record the edit")
+
+    _edit_before_cell(monkeypatch, k, er_2.cell_id, edit)
+    await k.run([er_1, er_2])
+    assert k.globals["x"] == 2
+
+
+async def test_mid_run_edit_missed_by_run_leaves_later_cells_stale(
+    tmp_path: pathlib.Path,
+    py_modname: str,
+    execution_kernel: Kernel,
+    exec_req: ExecReqProvider,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A cell that runs before the watcher sees an edit is marked stale
+    once it does."""
+    k = execution_kernel
+    monkeypatch.syspath_prepend(str(tmp_path))
+    py_file = tmp_path / pathlib.Path(py_modname + ".py")
+    py_file.write_text("def foo():\n    return 1\n")
+
+    config = copy.deepcopy(DEFAULT_CONFIG)
+    config.runtime.auto_reload = "lazy"
+    k.set_user_config(UpdateUserConfigCommand(config=config.to_dict()))
+    er_1 = exec_req.get(f"from {py_modname} import foo")
+    er_2 = exec_req.get("x = foo()")
+    await k.run([er_1, er_2])
+
+    reloader = k.autoreload_manager.reloader
+    assert reloader is not None
+    parked, release = _park_watcher(monkeypatch, reloader, py_modname)
+    assert await _wait_for(parked.is_set)
+
+    _edit_before_cell(
+        monkeypatch,
+        k,
+        er_2.cell_id,
+        lambda: update_file(py_file, "def foo():\n    return 2\n"),
+    )
+    await k.run([er_1, er_2])
+
+    release.set()
+    assert await _wait_for(
+        lambda: k.globals["x"] == 2 or k.graph.cells[er_2.cell_id].stale
+    )
+    await k.run_stale_cells()
+    assert k.globals["x"] == 2
