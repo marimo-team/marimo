@@ -1141,25 +1141,6 @@ class Kernel:
                 # and it is no longer stale.
                 previous_cell.set_stale(False)
 
-            # For any newly imported namespaces, add them to the metadata
-            #
-            # TODO(akshayka): Consider using the module watcher to discover
-            # packages used by a notebook; that would have the benefit of
-            # discovering transitive dependencies, ie if a notebook used a
-            # local module that in turn used packages available on PyPI.
-            if self.packages_callbacks.should_update_script_metadata():
-                cell = self.graph.cells.get(cell_id, None)
-                if cell:
-                    prev_imports: set[Name] = (
-                        {im.namespace for im in previous_cell.imports}
-                        if previous_cell
-                        else set()
-                    )
-                    to_add = cell.imported_namespaces - prev_imports
-                    self.packages_callbacks.update_script_metadata(
-                        import_namespaces_to_add=list(to_add)
-                    )
-
         LOGGER.debug(
             "graph:\n\tcell id %s\n\tparents %s\n\tchildren %s",
             cell_id,
@@ -1398,6 +1379,19 @@ class Kernel:
             self.module_registry.missing_modules()
         )
 
+        # Newly imported namespaces, in registration order, to add to the
+        # script metadata once for the whole batch: each update can spawn a
+        # package-listing subprocess.
+        #
+        # TODO(akshayka): Consider using the module watcher to discover
+        # packages used by a notebook; that would have the benefit of
+        # discovering transitive dependencies, ie if a notebook used a
+        # local module that in turn used packages available on PyPI.
+        update_script_metadata = (
+            self.packages_callbacks.should_update_script_metadata()
+        )
+        namespaces_to_add: dict[Name, None] = {}
+
         # Register and delete cells
         for er in execution_requests:
             # Edit-only batches must also retire source that a later run
@@ -1405,6 +1399,11 @@ class Kernel:
             pending = self._pending_execution_requests.pop(er.cell_id, None)
             metadata = self.cell_metadata.setdefault(
                 er.cell_id, CellMetadata()
+            )
+            previous_cell = (
+                self.graph.cells.get(er.cell_id)
+                if update_script_metadata
+                else None
             )
             old_children, error = self._maybe_register_cell(
                 er.cell_id,
@@ -1419,6 +1418,26 @@ class Kernel:
                 registered_cell_ids.add(er.cell_id)
             else:
                 syntax_errors[er.cell_id] = error
+            if (
+                update_script_metadata
+                and (cell := self.graph.cells.get(er.cell_id)) is not None
+                and cell is not previous_cell
+            ):
+                prev_imports = (
+                    previous_cell.imported_namespaces
+                    if previous_cell is not None
+                    else set()
+                )
+                namespaces_to_add.update(
+                    dict.fromkeys(cell.imported_namespaces - prev_imports)
+                )
+
+        # `from . import ...` contributes an empty namespace.
+        namespaces_to_add.pop("", None)
+        if namespaces_to_add:
+            self.packages_callbacks.update_script_metadata(
+                import_namespaces_to_add=list(namespaces_to_add)
+            )
 
         for dr in deletion_requests:
             self._pending_execution_requests.pop(dr.cell_id, None)
@@ -1982,7 +2001,8 @@ class Kernel:
         #                 redirected to frontend (it's printed to console),
         #                 which is incorrect
         try:
-            await runner.run_all()
+            with self.autoreload_manager.run_scope():
+                await runner.run_all()
         finally:
             for workspace in workspaces:
                 workspace.carried_values.clear()
@@ -2430,7 +2450,8 @@ class Kernel:
             executor=self._executor,
         )
 
-        await runner.run_all()
+        with self.autoreload_manager.run_scope():
+            await runner.run_all()
 
         # Flush any state updates queued during scratchpad execution
         # (e.g., from widget .observe() callbacks that call mo.state

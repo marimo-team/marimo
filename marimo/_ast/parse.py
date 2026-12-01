@@ -28,6 +28,7 @@ from marimo._schemas.serialization import (
     UnparsableCell,
     Violation,
 )
+from marimo._utils.gc_pause import gc_paused
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -1080,6 +1081,7 @@ def is_run_guard(node: Node | None) -> bool:
     return bool(node and is_equal_ast(basis, node))
 
 
+@gc_paused()
 def parse_notebook(
     contents: str, filepath: str = "<marimo>"
 ) -> NotebookSerialization | None:

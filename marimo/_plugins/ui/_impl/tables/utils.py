@@ -25,13 +25,20 @@ MANAGERS: list[TableManagerFactory] = [
     IbisTableManagerFactory(),
 ]
 
+# Exact types, not `isinstance`: a subclass could implement a dataframe protocol.
+_NEVER_TABLE_TYPES: frozenset[type] = frozenset(
+    {type(None), bool, int, float, complex, str, bytes}
+)
+
 
 def get_table_manager(data: Any) -> TableManager[Any]:
     return get_table_manager_or_none(data) or DefaultTableManager(data)
 
 
 def get_table_manager_or_none(data: Any) -> TableManager[Any] | None:
-    if data is None:
+    data_type = type(data)
+    # Custom metaclasses can override hashing and equality.
+    if type(data_type) is type and data_type in _NEVER_TABLE_TYPES:
         return None
 
     # Try to find a manager specifically for the data type

@@ -192,11 +192,14 @@ def load_notebook_ir(
                 cells, manager.match_ids(previous, codes), strict=True
             )
         ]
-    for cell_def, cell in zip(notebook.cells, cells, strict=True):
-        if isinstance(cell_def, UnparsableCell):
-            app._unparsable_source(cell_def.code, cell)
-            continue
-        manager.register_ir_cell(cell_def, cell, InternalApp(app), previous)
+    with manager.batch_registration():
+        for cell_def, cell in zip(notebook.cells, cells, strict=True):
+            if isinstance(cell_def, UnparsableCell):
+                app._unparsable_source(cell_def.code, cell)
+                continue
+            manager.register_ir_cell(
+                cell_def, cell, InternalApp(app), previous
+            )
     if notebook.header and notebook.header.value:
         app._header = notebook.header.value
     return app
