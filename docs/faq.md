@@ -487,7 +487,7 @@ For Python 3.12+, marimo additionally implements annotation scoping.
 
 ### How do I use dotenv?
 
-The package `dotenv`'s `loadenv()` function does not work out-of-the box in
+The package `python-dotenv`'s `load_dotenv()` function does not work out-of-the box in
 marimo. Instead, use `dotenv.load_dotenv(dotenv.find_dotenv(usecwd=True))`.
 
 <a name="faq-packages"></a>
