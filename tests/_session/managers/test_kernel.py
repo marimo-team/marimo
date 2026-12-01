@@ -208,3 +208,36 @@ def test_close_kernel_with_profile_path_reports_profile(
         f"Writing profile statistics to {profile_path} ..."
         in capsys.readouterr().out
     )
+
+
+@pytest.mark.parametrize(
+    "kernel_exits", [False, True], ids=["timeout", "kernel-exits"]
+)
+def test_close_kernel_with_missing_profile_still_cleans_up(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kernel_exits: bool
+) -> None:
+    kill_process = Mock()
+    monkeypatch.setattr(
+        "marimo._session.managers.kernel.try_kill_process_and_group",
+        kill_process,
+    )
+    clock = Mock(spec=time)
+    clock.monotonic.side_effect = [0.0, 0.0, 0.1 if kernel_exits else 60.0]
+    clock.sleep.side_effect = [
+        None,
+        AssertionError("Profile wait did not stop"),
+    ]
+    monkeypatch.setattr("marimo._session.managers.kernel.time", clock)
+
+    queue_manager = Mock()
+    manager = _make_manager(queue_manager)
+    manager._profile_path = str(tmp_path / "missing.prof")
+    fake_task = Mock(spec=multiprocessing.Process)
+    fake_task.is_alive.side_effect = [True, True, True, not kernel_exits]
+    manager.kernel_task = fake_task
+
+    manager.close_kernel()
+
+    clock.sleep.assert_called_once_with(0.1)
+    queue_manager.close_queues.assert_called_once()
+    kill_process.assert_called_once_with(fake_task)

@@ -41,6 +41,7 @@ if TYPE_CHECKING:
 LOGGER = _loggers.marimo_logger()
 
 _HANDSHAKE_TIMEOUT_SECONDS = 5
+_PROFILE_FLUSH_TIMEOUT_SECONDS = 10.0
 
 
 def _handshake(
@@ -330,19 +331,22 @@ class KernelManagerImpl(KernelManager):
         # pending work (cache writes, export manifest) before we kill it. The
         # join below is what makes this opt-in: it blocks the caller, and the
         # live server closes sessions on the event loop, which must not stall.
-        wants_clean_stop = graceful or self.profile_path is not None
+        profile_path = self.profile_path
+        wants_clean_stop = graceful or profile_path is not None
         if wants_clean_stop and self.kernel_task.is_alive():
             self.queue_manager.put_control_request(
                 commands.StopKernelCommand()
             )
 
-        if self.profile_path is not None and self.kernel_task.is_alive():
-            # Hack: Wait for kernel to exit and write out profile;
-            # joining the process hangs, but not sure why.
-            print_(f"\tWriting profile statistics to {self.profile_path} ...")
-            while not os.path.exists(self.profile_path):
+        if profile_path is not None and self.kernel_task.is_alive():
+            print_(f"\tWriting profile statistics to {profile_path} ...")
+            # Poll for the profile because process exit can hang during cleanup.
+            deadline = time.monotonic() + _PROFILE_FLUSH_TIMEOUT_SECONDS
+            while time.monotonic() < deadline and self.kernel_task.is_alive():
+                if os.path.exists(profile_path):
+                    time.sleep(1)
+                    break
                 time.sleep(0.1)
-            time.sleep(1)
 
         self.queue_manager.close_queues()
         # Give the kernel time for a clean shutdown (flush caches, etc.)

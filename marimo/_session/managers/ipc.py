@@ -701,8 +701,7 @@ class IPCKernelManagerImpl(KernelManager):
             if self.is_alive():
                 self.queue_manager.request_kernel_stop()
             # A clean stop lets the kernel flush pending work (the
-            # profile dump, cache writes) before we kill it. Unlike the
-            # multiprocessing manager, every wait here is bounded.
+            # profile dump, cache writes) before we kill it.
             if self.profile_path is not None and self.is_alive():
                 from marimo._cli.print import echo
 
