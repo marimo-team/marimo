@@ -48,16 +48,14 @@ def _header_for_script(ir: NotebookSerialization) -> str:
 def convert_from_ir_to_script(ir: NotebookSerialization) -> str:
     app = InternalApp(load_notebook_ir(with_marimo_import(ir)))
 
-    # Check if any code is async, if so, raise an error
-    for cell in app.cell_manager.cells():
-        if not cell:
-            continue
-        if cell._is_coroutine:
-            raise UnsupportedAsyncCodeError(
-                "Cannot export a notebook with async code to a flat script"
-            )
-
     graph = app.graph
+    # Checking each cell's own code suffices: an async ancestor is itself
+    # a cell in the graph, so walking ancestors would only repeat work.
+    if any(cell.is_coroutine() for cell in graph.cells.values()):
+        raise UnsupportedAsyncCodeError(
+            "Cannot export a notebook with async code to a flat script"
+        )
+
     header = _header_for_script(ir)
     codes: list[str] = [
         "# %%\n" + graph.cells[cid].code
