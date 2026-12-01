@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 from marimo import __version__
+from marimo._server.api.endpoints.health import _is_gpu_available
 from marimo._types.ids import SessionId
 from tests._server.api.endpoints.ws_helpers import receive_notification
 from tests._server.host.drive import socket_snapshot
@@ -173,6 +174,35 @@ def test_connections(client: TestClient) -> None:
     response = client.get("/api/status/connections", headers=token_header())
     assert response.status_code == 200, response.text
     assert response.json()["active"] == 0
+
+
+@pytest.mark.parametrize("windows", [True, False])
+def test_amd_smi_availability(windows: bool) -> None:
+    with (
+        patch(
+            "marimo._server.api.endpoints.health.is_windows",
+            return_value=windows,
+        ),
+        patch(
+            "marimo._server.api.endpoints.health.DependencyManager.which",
+            side_effect=lambda command: command == "amd-smi",
+        ),
+        patch("subprocess.run") as run,
+    ):
+        _is_gpu_available.cache_clear()
+        try:
+            assert _is_gpu_available() == (False if windows else "amd")
+            if windows:
+                run.assert_not_called()
+            else:
+                run.assert_called_once_with(
+                    ["amd-smi", "monitor", "--vram-usage", "--json"],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+        finally:
+            _is_gpu_available.cache_clear()
 
 
 def test_usage_no_gpu(client: TestClient) -> None:
