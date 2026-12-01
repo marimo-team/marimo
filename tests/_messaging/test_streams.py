@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import weakref
+from collections import deque
 from contextvars import Context, ContextVar
 from queue import Queue
 from types import SimpleNamespace
@@ -20,6 +21,7 @@ import pytest
 from marimo._messaging import streams as messaging_streams
 from marimo._messaging.cell_output import CellChannel, CellOutput
 from marimo._messaging.command_output import command_console
+from marimo._messaging.console_output_worker import ConsoleMsg, FlushMarker
 from marimo._messaging.context import execution_id_context
 from marimo._messaging.input import InputReply
 from marimo._messaging.notification import (
@@ -48,9 +50,11 @@ from marimo._runtime.redirect_streams import redirect_streams
 from marimo._runtime.runtime import Kernel
 from marimo._runtime.scratch import SCRATCH_CELL_ID
 from marimo._session.state.session_view import SessionView
+from marimo._types.ids import CellId_t
 from marimo._utils.signals import SigintHandler
 from tests._runtime._helpers.streams import MockStream
 from tests.conftest import ExecReqProvider, MockedKernel
+from tests.utils import assert_call_counts
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -199,6 +203,102 @@ def test_callback_media_interleaves_with_buffered_stdout() -> None:
                 ("stdout", "after"),
             ]
         )
+    finally:
+        stream.stop()
+
+
+def _console_data(messages: Queue[KernelMessage]) -> str:
+    msg = deserialize_kernel_message(messages.get(timeout=2))
+    assert isinstance(msg, CellNotification)
+    assert isinstance(msg.console, CellOutput)
+    assert isinstance(msg.console.data, str)
+    return msg.console.data
+
+
+def test_flush_console_without_new_output_skips_the_writer() -> None:
+    messages = Queue[KernelMessage]()
+    stream = ThreadSafeStream(
+        QueuePipe(messages), Queue(), True, cell_id=CellId_t("cell")
+    )
+    out = ThreadSafeStdout(stream, forward_os_streams=False)
+    try:
+        with assert_call_counts({"marimo._messaging.streams.FlushMarker": 2}):
+            out.write("first")
+            stream.flush_console()
+            assert messages.qsize() == 1
+            for _ in range(3):
+                stream.flush_console()
+            out.write("second")
+            stream.flush_console()
+            assert messages.qsize() == 2
+        assert [_console_data(messages) for _ in range(2)] == [
+            "first",
+            "second",
+        ]
+    finally:
+        stream.stop()
+
+
+def test_flush_console_without_new_output_waits_for_a_pending_flush() -> None:
+    events: list[str] = []
+    sending = threading.Event()
+    release = threading.Event()
+
+    class _GatedPipe:
+        def send(self, obj: KernelMessage) -> None:
+            del obj
+            sending.set()
+            release.wait(timeout=5)
+            events.append("sent")
+
+    stream = ThreadSafeStream(
+        _GatedPipe(), Queue(), True, cell_id=CellId_t("cell")
+    )
+    out = ThreadSafeStdout(stream, forward_os_streams=False)
+    background = threading.Thread(target=stream.flush_console)
+    try:
+        out.write("from a thread")
+        background.start()
+        assert sending.wait(timeout=5)
+
+        def flush_before_idle() -> None:
+            stream.flush_console()
+            events.append("flushed")
+
+        cell = threading.Thread(target=flush_before_idle)
+        cell.start()
+        cell.join(timeout=0.05)
+        release.set()
+        cell.join(timeout=5)
+        assert events == ["sent", "flushed"]
+    finally:
+        release.set()
+        background.join(timeout=5)
+        stream.stop()
+
+
+def test_flush_console_drains_output_after_interrupted_enqueue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class InterruptingDeque(deque[ConsoleMsg | FlushMarker | None]):
+        def append(self, item: ConsoleMsg | FlushMarker | None, /) -> None:
+            super().append(item)
+            if isinstance(item, ConsoleMsg):
+                raise KeyboardInterrupt
+
+    monkeypatch.setattr(messaging_streams, "deque", InterruptingDeque)
+    messages = Queue[KernelMessage]()
+    stream = ThreadSafeStream(
+        QueuePipe(messages), Queue(), True, cell_id=CellId_t("cell")
+    )
+    out = ThreadSafeStdout(stream, forward_os_streams=False)
+    try:
+        stream.flush_console()
+        with pytest.raises(KeyboardInterrupt):
+            out.write("before interrupt")
+        with assert_call_counts({"marimo._messaging.streams.FlushMarker": 1}):
+            stream.flush_console()
+        assert _console_data(messages) == "before interrupt"
     finally:
         stream.stop()
 
