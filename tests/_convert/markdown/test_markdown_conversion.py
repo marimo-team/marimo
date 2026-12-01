@@ -6,6 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 from textwrap import dedent
+from types import SimpleNamespace
 
 import pytest
 
@@ -1052,58 +1053,98 @@ def test_md_to_python_code_injection() -> None:
     snapshot("unsafe-doc.md.txt", maybe_unsafe_md)
 
 
-def test_sql_f_string_markdown_round_trip_unicode_braces_and_backslashes() -> (
-    None
-):
-    import ast
+def _evaluate_sql_cell(code: str, table: str = "orders") -> str:
+    """Run a `mo.sql(f"...")` cell against a fake `mo` that echoes the query."""
+    namespace: dict[str, object] = {
+        "mo": SimpleNamespace(sql=lambda query, **_: query),
+        "table": table,
+    }
+    exec(code, namespace)
+    return str(namespace["_df"])
 
-    sql_cell_code = (
-        "_df = mo.sql(\n"
-        '    f"""\n'
-        "    SELECT 'café' AS name, '🎉' AS emoji, '{{literal}}' AS braces,\n"
-        "    'C:\\\\Users\\\\test\\\\data.csv' AS path FROM {table}\n"
-        '    """\n'
-        ")"
+
+@pytest.mark.parametrize(
+    ("fstring_prefix", "sql", "exported_fragment"),
+    [
+        pytest.param(
+            "f",
+            "SELECT 'café' AS name, '🎉' AS emoji FROM {table}",
+            "'café' AS name, '🎉' AS emoji FROM {table}",
+            id="unicode",
+        ),
+        pytest.param(
+            "f",
+            "SELECT '{{literal}}' AS braces FROM {table}",
+            "'{{literal}}'",
+            id="literal-braces",
+        ),
+        pytest.param(
+            "f",
+            "SELECT * FROM 'C:\\\\Users\\\\data.csv' WHERE a = {table}",
+            "'C:\\\\Users\\\\data.csv'",
+            id="windows-path",
+        ),
+        pytest.param(
+            "rf",
+            "SELECT regexp_matches(c, '\\d+') FROM {table}",
+            "'\\\\d+'",
+            id="raw-f-string-regex",
+        ),
+    ],
+)
+def test_sql_f_string_markdown_round_trip(
+    fstring_prefix: str, sql: str, exported_fragment: str
+) -> None:
+    cell_code = (
+        f'_df = mo.sql(\n    {fstring_prefix}"""\n    ' + sql + '\n    """\n)'
     )
     notebook = NotebookSerializationV1(
         app=AppInstantiation(options={}),
-        cells=[CellDef(name="__", code=sql_cell_code, options={})],
+        cells=[CellDef(name="__", code=cell_code, options={})],
         filename="notebook.py",
     )
 
-    markdown = convert_from_ir_to_markdown(
-        notebook, filename="notebook.md", flavor="pymdown"
-    )
-    assert "'café'" in markdown
-    assert "'🎉'" in markdown
-    assert "'{{literal}}'" in markdown
-    assert r"'C:\\Users\\test\\data.csv'" in markdown
-    assert "FROM {table}" in markdown
+    markdown = convert_from_ir_to_markdown(notebook, filename="notebook.md")
+    assert exported_fragment in markdown
 
     round_tripped = convert_from_md_to_marimo_ir(markdown)
     assert len(round_tripped.cells) == 1
-    reimported_code = round_tripped.cells[0].code
-    # Must parse as valid Python (no truncated \U escape SyntaxError)
-    tree = ast.parse(reimported_code)
-    assert tree is not None
-
-    # Evaluating both original and re-imported f-strings reproduces the exact same SQL
-    mock_mo = type("MockMo", (), {"sql": staticmethod(lambda q, **_: q)})()
-    ns_orig: dict[str, object] = {"table": "orders", "mo": mock_mo}
-    ns_rt: dict[str, object] = {"table": "orders", "mo": mock_mo}
-    exec(compile(ast.parse(sql_cell_code), "<orig>", "exec"), ns_orig)
-    exec(compile(tree, "<roundtrip>", "exec"), ns_rt)
-    assert ns_rt["_df"] == ns_orig["_df"]
-    assert dedent(str(ns_rt["_df"])).strip() == (
-        "SELECT 'café' AS name, '🎉' AS emoji, '{literal}' AS braces,\n"
-        "'C:\\Users\\test\\data.csv' AS path FROM orders"
+    assert _evaluate_sql_cell(round_tripped.cells[0].code) == (
+        _evaluate_sql_cell(cell_code)
+    )
+    assert (
+        convert_from_ir_to_markdown(round_tripped, filename="notebook.md")
+        == markdown
     )
 
-    # Second export is idempotent
-    markdown_again = convert_from_ir_to_markdown(
-        round_tripped, filename="notebook.md", flavor="pymdown"
+
+def test_sql_markdown_authored_invalid_escapes_are_normalized() -> None:
+    # `\d` is an invalid escape in the `f"""` body the Markdown is pasted
+    # into, so the first export doubles it. The evaluated SQL is unchanged and
+    # later exports are stable.
+    authored = dedent(
+        """\
+        ---
+        marimo-version: 0.0.0
+        ---
+
+        ```sql {.marimo query="_df"}
+        SELECT regexp_matches(c, '\\d+') FROM {table}
+        ```
+        """
     )
-    assert markdown_again == markdown
+    first_ir = convert_from_md_to_marimo_ir(authored)
+    exported = convert_from_ir_to_markdown(first_ir, filename="notebook.md")
+    assert r"'\\d+'" in exported
+
+    second_ir = convert_from_md_to_marimo_ir(exported)
+    assert _evaluate_sql_cell(second_ir.cells[0].code) == _evaluate_sql_cell(
+        first_ir.cells[0].code
+    )
+    assert (
+        convert_from_ir_to_markdown(second_ir, filename="notebook.md")
+        == exported
+    )
 
 
 def remove_empty_lines(s: str) -> str:

@@ -3,12 +3,15 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable
+from contextlib import contextmanager
 from typing import (
     TYPE_CHECKING,
     ParamSpec,
     TypeAlias,
     TypeVar,
 )
+
+from msgspec.structs import replace as structs_replace
 
 from marimo import _loggers
 from marimo._ast.cell import Cell, CellConfig
@@ -40,7 +43,7 @@ from marimo._types.ids import CellId_t
 from marimo._utils.cell_matching import match_cell_ids_by_similarity
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Iterator
     from types import FrameType
 
     from marimo._ast.app import InternalApp
@@ -77,6 +80,9 @@ class CellManager:
         """
         self._document = NotebookDocument()
         self._compiled_cells: dict[CellId_t, Cell | None] = {}
+        self._pending_registrations: (
+            list[tuple[CreateCell, Cell | None]] | None
+        ) = None
         self.prefix = prefix
         self.unparsable = False
         self._cell_id_generator = notebook_cell_ids(prefix)
@@ -229,21 +235,53 @@ class CellManager:
         else:
             self._cell_id_generator.seen_ids.add(cell_id)
 
-        resolved_config = config or CellConfig()
+        pending = self._pending_registrations
+        if config is None:
+            config = CellConfig()
+        elif pending is not None:
+            # Preserve the registration-time config if the caller reuses it.
+            config = structs_replace(config)
+
+        change = CreateCell(
+            cell_id=cell_id,
+            code=code,
+            name=name,
+            config=config,
+        )
+        if pending is not None:
+            pending.append((change, cell))
+            return
+
+        self._document.apply(
+            Transaction(changes=(change,), source="cell-manager")
+        )
+        self._compiled_cells[cell_id] = cell
+
+    @contextmanager
+    def batch_registration(self) -> Iterator[None]:
+        """Register the block's cells in one transaction on successful exit.
+
+        Inside the block, queries see previously committed cells.
+        Batches cannot be nested.
+        """
+        if self._pending_registrations is not None:
+            raise RuntimeError("A registration batch is already active")
+
+        pending: list[tuple[CreateCell, Cell | None]] = []
+        self._pending_registrations = pending
+        try:
+            yield
+        finally:
+            self._pending_registrations = None
         self._document.apply(
             Transaction(
-                changes=(
-                    CreateCell(
-                        cell_id=cell_id,
-                        code=code,
-                        name=name,
-                        config=resolved_config,
-                    ),
-                ),
+                changes=tuple(change for change, _ in pending),
                 source="cell-manager",
             )
         )
-        self._compiled_cells[cell_id] = cell
+        self._compiled_cells.update(
+            (change.cell_id, cell) for change, cell in pending
+        )
 
     def register_ir_cell(
         self,

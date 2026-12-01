@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import inspect
+import subprocess
+import sys
 import time
 from contextlib import ExitStack, contextmanager
 from pkgutil import resolve_name
@@ -132,3 +134,22 @@ def assert_call_counts(expected: dict[str, int]) -> Iterator[None]:
         assert actual == expected
     finally:
         stack.close()
+
+
+def modules_imported_by(statement: str) -> frozenset[str]:
+    """Return the modules that `statement` loads in a fresh interpreter.
+
+    Use this to guard startup cost: assert that `import marimo` does not
+    load a package that is meant to be imported on first use.
+    """
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            f"{statement}\nimport sys\nprint('\\n'.join(sys.modules))",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return frozenset(result.stdout.split())

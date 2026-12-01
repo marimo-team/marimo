@@ -70,12 +70,11 @@ class SQLVisitor(ast.NodeVisitor):
 
 def _extract_raw_f_string(node: ast.JoinedStr) -> str:
     """
-    Reconstruct the raw contents of an f-string AST node.
+    Reconstruct the body of an f-string AST node as source text.
 
-    Preserves Unicode characters, backslashes, and leading/trailing SQL quotes
-    without re-encoding through `unicode_escape` or stripping quote characters,
-    escaping literal braces and backslashes so the result remains a valid
-    f-string body on round-trip.
+    Literal parts have backslashes and braces escaped, because callers such as
+    the Markdown exporter paste the result back into a triple-quoted f-string.
+    As a consequence, an invalid escape sequence is written back doubled.
     """
     parts: list[str] = []
     for part in node.values:

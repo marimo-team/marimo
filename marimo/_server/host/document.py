@@ -183,9 +183,11 @@ def apply_to_document(
     codes: dict[CellId_t, str] = {}
     configs: dict[CellId_t, dict[str, Any]] = {}
     previous: CellId_t | None = None
+    # Reversed so the first cell with an id wins, as in `NotebookDocument.get`.
+    by_id = {cell.id: cell for cell in reversed(current.cells)}
     for cell in document:
         cell_id = CellId_t(cell.id)
-        existing = current.get(cell_id)
+        existing = by_id.get(cell_id)
         config = _cell_config(cell.config)
         if existing is None:
             changes.append(
