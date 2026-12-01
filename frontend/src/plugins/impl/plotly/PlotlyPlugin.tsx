@@ -135,6 +135,9 @@ export const PlotlyComponent = memo(
 
       return {
         displaylogo: false,
+        // plotly.js 4 enables "Share chart" by default, which uploads the
+        // figure's data to cloud.plotly.com
+        showSendToCloud: false,
         // Prioritize user's config
         ...configMemo,
         modeBarButtonsToAdd: mergeModeBarButtonsToAdd(
