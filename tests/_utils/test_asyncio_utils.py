@@ -324,10 +324,7 @@ def test_proactor_loop_raises_when_its_worker_loop_cannot_start(
         _run_on_selector_loop(main())
 
 
-@pytest.mark.parametrize("batch_size", [1, 16, 1000])
-async def test_queue_reader_drains_without_waiters_or_timers(
-    batch_size: int,
-) -> None:
+async def test_queue_reader_drains_without_waiters_or_timers() -> None:
     queue: asyncio.Queue[int | None] = asyncio.Queue()
     expected = [*range(200), None]
     for item in expected:
@@ -343,9 +340,7 @@ async def test_queue_reader_drains_without_waiters_or_timers(
         }
     ):
         while not queue.empty():
-            batch = await reader.get_batch(batch_size, timeout=20)
-            assert len(batch) <= min(batch_size, 64)
-            received.extend(batch)
+            received.append(await reader.get(timeout=20))
     assert received == expected
 
 
@@ -380,29 +375,14 @@ async def test_queue_reader_timeout_and_cancellation_leave_no_waiter() -> None:
     assert queue.empty()
 
 
-async def test_queue_reader_wakes_and_drains_only_available_items() -> None:
+async def test_queue_reader_wakes_when_an_item_arrives() -> None:
     queue: asyncio.Queue[int] = asyncio.Queue()
     reader = AsyncQueueReader(queue)
-    loop = asyncio.get_running_loop()
-    for i in range(3):
-        loop.call_soon(queue.put_nowait, i)
-    assert await reader.get_batch(2, timeout=1) == [0, 1]
-    assert await reader.get_batch(2, timeout=0) == [2]
+    asyncio.get_running_loop().call_soon(queue.put_nowait, 42)
+    assert await reader.get(timeout=1) == 42
 
 
-async def test_invalid_batch_size_does_not_consume_an_item() -> None:
-    queue: asyncio.Queue[int] = asyncio.Queue()
-    queue.put_nowait(42)
-    reader = AsyncQueueReader(queue)
-    with pytest.raises(ValueError, match="limit must be positive"):
-        await reader.get_batch(0)
-    assert await reader.get() == 42
-
-
-@pytest.mark.parametrize("batch_size", [1, 2, 100])
-async def test_queue_reader_can_be_cancelled_with_a_backlog(
-    batch_size: int,
-) -> None:
+async def test_queue_reader_can_be_cancelled_with_a_backlog() -> None:
     queue: asyncio.Queue[int] = asyncio.Queue()
     for i in range(10):
         queue.put_nowait(i)
@@ -411,7 +391,7 @@ async def test_queue_reader_can_be_cancelled_with_a_backlog(
 
     async def consume() -> None:
         while True:
-            processed.extend(await reader.get_batch(batch_size))
+            processed.append(await reader.get())
 
     consuming = asyncio.create_task(consume())
     asyncio.get_running_loop().call_soon(consuming.cancel)

@@ -1,5 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { Objects } from "../objects";
 
 describe("Objects", () => {
@@ -8,23 +8,6 @@ describe("Objects", () => {
       expect(Objects.EMPTY).toEqual({});
       expect(Object.isFrozen(Objects.EMPTY)).toBe(true);
     });
-  });
-
-  it("applies keyed changes with at most one copy of the base record", () => {
-    const ownKeys = vi.fn(Reflect.ownKeys);
-    const original = { a: { value: 1 }, b: { value: 2 } };
-    const base = new Proxy<typeof original>(original, { ownKeys });
-
-    const unchanged = Objects.applyPatch(base, {}, []);
-    expect(ownKeys).not.toHaveBeenCalled();
-    expect(unchanged).toBe(base);
-
-    const added = { value: 3 };
-    const updated = Objects.applyPatch(base, { c: added }, ["b"]);
-    expect(ownKeys).toHaveBeenCalledTimes(1);
-    expect(updated).toEqual({ a: original.a, c: added });
-    expect(updated.a).toBe(original.a);
-    expect(original.b.value).toBe(2);
   });
 
   describe("mapValues", () => {

@@ -25,7 +25,6 @@ from marimo._server.codes import WebSocketCloseReason, WebSocketCodes
 from marimo._server.host.events import (
     EditorNotifications,
     MarimoEvent,
-    SessionFrameEncoder,
     serialize_event,
     serialize_sse_event,
 )
@@ -208,8 +207,8 @@ class SessionEventStream(SessionHandler):
             self._events.put_nowait(None)
 
     async def stream(
-        self, *, batch_size: int = 1
-    ) -> AsyncGenerator[list[RoutedEvent] | _Close | None, None]:
+        self,
+    ) -> AsyncGenerator[RoutedEvent | _Close | None, None]:
         """Broker the session and deliver its host events until disconnect."""
         try:
             if self.notebook is not None:
@@ -221,45 +220,29 @@ class SessionEventStream(SessionHandler):
                 reader = AsyncQueueReader(self._events)
                 while True:
                     try:
-                        events = await reader.get_batch(
-                            batch_size, timeout=self.heartbeat_seconds
+                        event = await reader.get(
+                            timeout=self.heartbeat_seconds
                         )
                     except TimeoutError:
                         yield None
                         continue
-                    batch: list[RoutedEvent] = []
-                    for event in events:
-                        if event is None or isinstance(event, _Close):
-                            if batch:
-                                yield batch
-                            if event is None:
-                                await listening
-                            else:
-                                yield event
-                            return
-                        if isinstance(event.event, MarimoEvent):
-                            viewer = self.params.kiosk
-                            if self._session is not None:
-                                viewer = self._is_viewer(self._session)
-                            if should_filter_operation(
-                                event.event.data.marimo.name,
-                                is_kiosk=viewer,
-                            ):
-                                continue
-                        if isinstance(
-                            event.event,
-                            (protocol.ReadyEvent, protocol.ResetEvent),
+                    if event is None:
+                        await listening
+                        return
+                    if isinstance(event, _Close):
+                        yield event
+                        return
+                    if isinstance(event.event, MarimoEvent):
+                        viewer = self.params.kiosk
+                        if self._session is not None:
+                            viewer = self._is_viewer(self._session)
+                        if should_filter_operation(
+                            event.event.data.marimo.name, is_kiosk=viewer
                         ):
-                            if batch:
-                                yield batch
-                                batch = []
-                            yield [event]
-                            if isinstance(event.event, protocol.ReadyEvent):
-                                self._ready_sent.set()
-                        else:
-                            batch.append(event)
-                    if batch:
-                        yield batch
+                            continue
+                    yield event
+                    if isinstance(event.event, protocol.ReadyEvent):
+                        self._ready_sent.set()
         finally:
             self._stream_finished = True
             if self._unsubscribe is not None:
@@ -267,17 +250,18 @@ class SessionEventStream(SessionHandler):
             if self.notebook is not None and self._attachment is not None:
                 self.notebook.detach(self._attachment.id)
 
+    def _serialize(self, event: RoutedEvent) -> str:
+        return serialize_event(
+            event, include_code=self.manager.should_send_code_to_frontend()
+        )
+
     async def start(self) -> None:
         """Deliver the host stream over a WebSocket."""
         websocket = self.connection
         assert isinstance(websocket, WebSocket)
-        compact = websocket.query_params.get("frames") == "compact-v1"
-        encoder = SessionFrameEncoder()
         await websocket.accept()
         try:
-            async with aclosing(
-                self.stream(batch_size=64 if compact else 1)
-            ) as events:
+            async with aclosing(self.stream()) as events:
                 async for event in events:
                     if isinstance(event, _Close):
                         if (
@@ -286,20 +270,7 @@ class SessionEventStream(SessionHandler):
                         ):
                             await websocket.close(event.code, event.reason)
                     elif event is not None:
-                        include_code = (
-                            self.manager.should_send_code_to_frontend()
-                        )
-                        if compact:
-                            for frame in encoder.frames(
-                                event, include_code=include_code
-                            ):
-                                await websocket.send_text(frame)
-                        else:
-                            await websocket.send_text(
-                                serialize_event(
-                                    event[0], include_code=include_code
-                                )
-                            )
+                        await websocket.send_text(self._serialize(event))
         except WebSocketDisconnect:
             pass
 
@@ -313,7 +284,7 @@ class SessionEventStream(SessionHandler):
                     yield HEARTBEAT_EVENT
                 else:
                     yield serialize_sse_event(
-                        event[0],
+                        event,
                         include_code=self.manager.should_send_code_to_frontend(),
                     )
 

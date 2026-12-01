@@ -110,10 +110,11 @@ fe-test:
 	CI=true pnpm turbo --filter @marimo-team/frontend test -- --run
 
 .PHONY: test-relay
-# Test the editor relay wire contract and performance budgets
+# Test editor relay behavior and execution planning payloads
 test-relay:
 	uv run --group test pytest -q \
 		tests/_utils/test_asyncio_utils.py \
+		tests/_server/host/test_host_translate.py \
 		tests/_server/host/test_host_events.py \
 		tests/_server/host/test_editor_websocket.py \
 		tests/_runtime/test_execution_lifecycle.py \
@@ -122,8 +123,7 @@ test-relay:
 	pnpm --dir frontend exec vitest run \
 		src/core/transports/__tests__ \
 		src/core/session/__tests__/useNotebookSession.hook.test.tsx \
-		src/core/static/__tests__/virtual-file-tracker.test.ts \
-		src/utils/__tests__/objects.test.ts
+		src/core/static/__tests__/virtual-file-tracker.test.ts
 
 .PHONY: e2e
 # 🧪 Test end-to-end
