@@ -7,8 +7,12 @@ const { worker, page } = JSON.parse(readFileSync(0, "utf8"));
 const APP_SCOPE = "https://example.com/app/";
 const PUBLIC_FILE = `${APP_SCOPE}public/file`;
 
-function replyingClient(reply) {
-  return { postMessage: (_, ports) => ports[0].postMessage(reply) };
+function windowClient(postMessage, frameType = "top-level") {
+  return { type: "window", frameType, postMessage };
+}
+
+function replyingClient(reply, frameType) {
+  return windowClient((_, ports) => ports[0].postMessage(reply), frameType);
 }
 
 function assertReleased(sw) {
@@ -41,26 +45,29 @@ function startWorker({
   const timers = new Map();
   const requests = [];
   const channels = [];
+  // Insertion order stands in for focus order.
   const clients = new Map([
     [
       "first",
-      { postMessage: (data, ports) => pageListeners.message({ data, ports }) },
+      windowClient((data, ports) => pageListeners.message({ data, ports })),
     ],
     ["second", replyingClient({ notebookId: "other.py" })],
-    ["silent", { postMessage() {} }],
+    ["silent", windowClient(() => {})],
     [
       "closed",
-      {
-        postMessage() {
-          throw new Error("Client closed");
-        },
-      },
+      windowClient(() => {
+        throw new Error("Client closed");
+      }),
     ],
   ]);
   runInNewContext(worker, {
     self: {
       registration: { scope },
-      clients: { get: async (id) => clients.get(id) },
+      clients: {
+        get: async (id) => clients.get(id),
+        matchAll: async ({ type }) =>
+          [...clients.values()].filter((client) => client.type === type),
+      },
       addEventListener: (type, listener) => {
         listeners[type] = listener;
       },
@@ -111,31 +118,67 @@ function startWorker({
 test("fresh workers resolve concurrent requests from the correct notebook", async () => {
   for (const scope of ["https://example.com/", APP_SCOPE]) {
     // Fresh worker instances have received no page-load message.
-    for (let restart = 0; restart < 2; restart++) {
-      const sw = startWorker({ scope });
-      const url = `${scope}public/logo.png?click=${restart}`;
-      const results = await Promise.all([
-        sw.dispatch(url, "first", {
-          mode: "no-cors",
-          credentials: "include",
-          cache: "reload",
-        }).response,
-        sw.dispatch(url, "second", { headers: { Range: "bytes=0-10" } })
-          .response,
-      ]);
-      assert.equal(
-        results[0].headers.get("X-Notebook-Id"),
-        "path%2Fnotebook.py",
-      );
-      assert.equal(results[0].url, url);
-      assert.equal(results[0].mode, "same-origin");
-      assert.equal(results[0].credentials, "include");
-      assert.equal(results[0].cache, "reload");
-      assert.equal(results[1].headers.get("X-Notebook-Id"), "other.py");
-      assert.equal(results[1].headers.get("Range"), "bytes=0-10");
-      assertReleased(sw);
-    }
+    const sw = startWorker({ scope });
+    const url = `${scope}public/logo.png`;
+    const results = await Promise.all([
+      sw.dispatch(url, "first", {
+        mode: "no-cors",
+        credentials: "include",
+        cache: "reload",
+      }).response,
+      sw.dispatch(url, "second", { headers: { Range: "bytes=0-10" } }).response,
+    ]);
+    assert.equal(results[0].headers.get("X-Notebook-Id"), "path%2Fnotebook.py");
+    assert.equal(results[0].url, url);
+    assert.equal(results[0].mode, "same-origin");
+    assert.equal(results[0].credentials, "include");
+    assert.equal(results[0].cache, "reload");
+    assert.equal(results[1].headers.get("X-Notebook-Id"), "other.py");
+    assert.equal(results[1].headers.get("Range"), "bytes=0-10");
+    assertReleased(sw);
   }
+});
+
+test("frames, workers, and navigations use the most recently focused tab", async () => {
+  const sw = startWorker();
+  let askedNonWindow = false;
+  const ask = () => {
+    askedNonWindow = true;
+  };
+  sw.clients.set("frame", windowClient(ask, "nested"));
+  sw.clients.set("worker", {
+    type: "worker",
+    frameType: "none",
+    postMessage: ask,
+  });
+  for (const clientId of ["frame", "worker", "", "missing"]) {
+    const forwarded = await sw.dispatch(PUBLIC_FILE, clientId).response;
+    assert.equal(forwarded.headers.get("X-Notebook-Id"), "path%2Fnotebook.py");
+  }
+  assert.equal(askedNonWindow, false);
+  assertReleased(sw);
+});
+
+test("the fallback skips tabs that cannot answer", async () => {
+  const sw = startWorker();
+  const second = sw.clients.get("second");
+  sw.clients.delete("first");
+  sw.clients.delete("second");
+  async function navigate() {
+    const { request, response } = sw.dispatch(PUBLIC_FILE, "");
+    await new Promise(setImmediate);
+    for (const expire of sw.timers.values()) expire();
+    return { request, forwarded: await response };
+  }
+
+  const unanswered = await navigate();
+  assert.equal(unanswered.forwarded, unanswered.request);
+
+  // Silent and closed tabs are now focused more recently than this one.
+  sw.clients.set("second", second);
+  const { forwarded } = await navigate();
+  assert.equal(forwarded.headers.get("X-Notebook-Id"), "other.py");
+  assertReleased(sw);
 });
 
 test("only intercepts the app public route on the same origin", () => {
@@ -156,7 +199,7 @@ test("only intercepts the app public route on the same origin", () => {
   assert.equal(sw.requests.length, 0);
 });
 
-test("missing clients and failed or malformed replies fall back without a header", async () => {
+test("closed tabs and malformed replies fall back without a header", async () => {
   const sw = startWorker();
   for (const reply of [
     null,
@@ -170,22 +213,20 @@ test("missing clients and failed or malformed replies fall back without a header
     const { request, response } = sw.dispatch(PUBLIC_FILE, "malformed");
     assert.equal(await response, request);
   }
-  for (const id of ["", "missing", "closed"]) {
-    const { request, response } = sw.dispatch(PUBLIC_FILE, id);
-    assert.equal(await response, request);
-    assertReleased(sw);
-  }
+  const { request, response } = sw.dispatch(PUBLIC_FILE, "closed");
+  assert.equal(await response, request);
   assertReleased(sw);
 });
 
 test("a silent tab times out independently and late replies cannot refetch", async () => {
   const sw = startWorker();
   let replyPort;
-  sw.clients.set("delayed", {
-    postMessage: (_, ports) => {
+  sw.clients.set(
+    "delayed",
+    windowClient((_, ports) => {
       replyPort = ports[0];
-    },
-  });
+    }),
+  );
   const { request, response } = sw.dispatch(PUBLIC_FILE, "delayed");
   const other = await sw.dispatch(PUBLIC_FILE, "second").response;
   assert.equal(other.headers.get("X-Notebook-Id"), "other.py");
@@ -230,7 +271,7 @@ test("preserves method, body, headers, redirect policy, and cancellation", async
 });
 
 test("network errors reject promptly and HTTP errors pass through", async () => {
-  for (const client of ["first", "missing"]) {
+  for (const client of ["first", "closed"]) {
     const error = new TypeError("Network unavailable");
     const failed = startWorker({
       fetchResponse: async () => {
