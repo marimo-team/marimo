@@ -7,7 +7,6 @@ import {
 } from "@marimo-team/client";
 import { createStore } from "jotai/vanilla";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import sessionFrames from "../../../../../tests/fixtures/session-frames.json";
 import { createNotebookReplica } from "../../notebook/replica/replica";
 import {
   fakeBackend,
@@ -136,19 +135,18 @@ describe("websocket", () => {
     const [first] = FakeSocket.opened;
     first.open();
     first.receive(
-      '[{"event":"marimo","id":"6","data":{"marimo":{}}},{"event":"marimo","id":"7","data":{"marimo":{"value":NaN}}}]',
+      '{"event":"marimo","id":"7","data":{"marimo":{"value":NaN}}}',
     );
     first.close();
     await vi.advanceTimersByTimeAsync(2000);
     expect(FakeSocket.opened.map((socket) => socket.url))
       .toMatchInlineSnapshot(`
       [
-        "ws://localhost/ws?session_id=s1&frames=compact-v1",
-        "ws://localhost/ws?session_id=s1&frames=compact-v1&cursor=7",
+        "ws://localhost/ws?session_id=s1",
+        "ws://localhost/ws?session_id=s1&cursor=7",
       ]
     `);
     expect(received).toEqual([
-      { event: "marimo", id: "6", data: { marimo: {} } },
       { event: "marimo", id: "7", data: { marimo: { value: Number.NaN } } },
     ]);
     events.close();
@@ -412,23 +410,3 @@ describe.each(["websocket", "sse"] as const)(
     });
   },
 );
-
-it("expands compact records in order, including cleanup and both retirement cursors", async () => {
-  vi.stubGlobal("WebSocket", FakeSocket);
-  const events = new NotebookEvents(
-    websocket(() => "ws://localhost/ws"),
-    { kinds: ["marimo", "analysis", "execution"] },
-  );
-  const received = collect(events);
-  await vi.waitFor(() => expect(FakeSocket.opened).toHaveLength(1));
-  const [socket] = FakeSocket.opened;
-  socket.open();
-  for (const { events: expected, frames, cursor } of sessionFrames) {
-    for (const frame of frames) {
-      socket.receive(JSON.stringify(frame));
-    }
-    expect(received.splice(0)).toEqual(expected);
-    expect(events.cursor).toBe(cursor);
-  }
-  events.close();
-});

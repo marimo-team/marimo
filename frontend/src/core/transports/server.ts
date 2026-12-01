@@ -7,7 +7,6 @@ import {
   type StreamUrl,
 } from "@marimo-team/client";
 import { jsonParseWithSpecialChar } from "@/utils/json/json-parser";
-import { SessionFrameDecoder } from "./session-frames";
 import { classifyCloseEvent } from "./connection-state";
 
 /** The server can be slow to accept when many notebooks are open. */
@@ -98,7 +97,6 @@ export function websocket(url: StreamUrl): NotebookTransport {
     url,
     (target) =>
       async ({ cursor, signal }, { open, message }) => {
-        target.searchParams.set("frames", "compact-v1");
         if (cursor !== null) {
           target.searchParams.set("cursor", cursor);
         }
@@ -111,20 +109,11 @@ export function websocket(url: StreamUrl): NotebookTransport {
             clearTimeout(timeout);
             open();
           });
-          const decoder = new SessionFrameDecoder();
-          socket.addEventListener("message", ({ data }) => {
-            const frame = jsonParseWithSpecialChar(String(data));
-            if (Array.isArray(frame)) {
-              try {
-                decoder.decode(frame, message);
-              } catch (error) {
-                reject(error);
-                socket.close();
-              }
-            } else {
-              message(frame);
-            }
-          });
+          socket.addEventListener("message", ({ data }) =>
+            // marimo's parser reads `NaN`. A message it cannot read arrives as an
+            // empty object, which `NotebookEvents` rejects as not an event.
+            message(jsonParseWithSpecialChar(String(data))),
+          );
           socket.addEventListener("close", (event) => {
             clearTimeout(timeout);
             signal.removeEventListener("abort", abort);

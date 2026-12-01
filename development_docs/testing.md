@@ -71,12 +71,7 @@ uv run --group test pytest tests/_ast/test_large_notebook_perf.py -q
 ```
 
 Run `make test-relay` to check the editor relay across Python and TypeScript.
-The encoder and decoder share `tests/fixtures/session-frames.json`. Each case
-pairs ordered host events with the frames that carry them on one connection.
-When changing the wire format, update both sides and the fixture together.
-
 For queue and runtime hot paths, `tests.performance.assert_call_budget`
 checks upper bounds on calls to Python functions or bound methods without
 replacing them. For example, a queue with a backlog should create zero
-timeout contexts while it drains. Frame and payload tests measure the
-serialized output at 4 and 500 cells.
+timeout contexts while it drains. The execution planning test checks payload size at 4 and 500 cells.
