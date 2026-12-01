@@ -61,14 +61,7 @@ const CellActionsDropdownInternal = (
 ) => {
   const [open, setOpen] = useState(false);
   const pendingAction = useRef<(() => void) | null>(null);
-  const closePopover = () => setOpen(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
-  const actions = useCellActionButtons({ cell: props, closePopover });
-
-  const visibleActions = actions
-    .map((group) => group.filter((action) => !action.redundant))
-    .filter((group) => group.length > 0);
-
   // store the last focused element so we can restore it when the popover closes
   const restoreFocus = useRestoreFocus();
 
@@ -119,66 +112,13 @@ const CellActionsDropdownInternal = (
         }
       }}
     >
-      <Command>
-        <CommandInput
-          placeholder="Search actions..."
-          className="h-6 m-1"
-          {...getCellForDomProps(props.cellId)}
-        />
-        <CommandList>
-          <CommandEmpty>No results</CommandEmpty>
-          {visibleActions.map((group, i) => (
-            <Fragment key={i}>
-              <CommandGroup key={i}>
-                {group.map((action) => {
-                  let body = (
-                    <div className="flex items-center flex-1">
-                      {action.icon && (
-                        <div className="mr-2 w-5 text-muted-foreground">
-                          {action.icon}
-                        </div>
-                      )}
-                      <div className="flex-1">{action.label}</div>
-                      <div className="shrink-0 text-sm">
-                        {action.hotkey && renderMinimalShortcut(action.hotkey)}
-                        {action.rightElement}
-                      </div>
-                    </div>
-                  );
-
-                  if (action.tooltip) {
-                    body = (
-                      <Tooltip content={action.tooltip} delayDuration={100}>
-                        {body}
-                      </Tooltip>
-                    );
-                  }
-
-                  return (
-                    <CommandItem
-                      key={action.label}
-                      // Disable with classname instead of disabled prop
-                      // otherwise the tooltip doesn't work
-                      className={cn(action.disabled && "opacity-50!")}
-                      onSelect={() => {
-                        if (action.disableClick || action.disabled) {
-                          return;
-                        }
-                        pendingAction.current = action.handle;
-                        setOpen(false);
-                      }}
-                      variant={action.variant}
-                    >
-                      {body}
-                    </CommandItem>
-                  );
-                })}
-              </CommandGroup>
-              {i < visibleActions.length - 1 && <CommandSeparator />}
-            </Fragment>
-          ))}
-        </CommandList>
-      </Command>
+      <CellActionsCommand
+        cell={props}
+        closePopover={(action) => {
+          pendingAction.current = action ?? null;
+          setOpen(false);
+        }}
+      />
     </PopoverContent>
   );
 
@@ -212,6 +152,82 @@ const CellActionsDropdownInternal = (
     </Popover>
   );
 };
+
+function CellActionsCommand({
+  cell,
+  closePopover,
+}: {
+  cell: CellActionButtonProps;
+  closePopover: (action?: () => void) => void;
+}) {
+  const actions = useCellActionButtons({ cell, closePopover });
+
+  const visibleActions = actions
+    .map((group) => group.filter((action) => !action.redundant))
+    .filter((group) => group.length > 0);
+
+  return (
+    <Command>
+      <CommandInput
+        placeholder="Search actions..."
+        className="h-6 m-1"
+        {...getCellForDomProps(cell.cellId)}
+      />
+      <CommandList>
+        <CommandEmpty>No results</CommandEmpty>
+        {visibleActions.map((group, i) => (
+          <Fragment key={i}>
+            <CommandGroup key={i}>
+              {group.map((action) => {
+                let body = (
+                  <div className="flex items-center flex-1">
+                    {action.icon && (
+                      <div className="mr-2 w-5 text-muted-foreground">
+                        {action.icon}
+                      </div>
+                    )}
+                    <div className="flex-1">{action.label}</div>
+                    <div className="shrink-0 text-sm">
+                      {action.hotkey && renderMinimalShortcut(action.hotkey)}
+                      {action.rightElement}
+                    </div>
+                  </div>
+                );
+
+                if (action.tooltip) {
+                  body = (
+                    <Tooltip content={action.tooltip} delayDuration={100}>
+                      {body}
+                    </Tooltip>
+                  );
+                }
+
+                return (
+                  <CommandItem
+                    key={action.label}
+                    // Disable with classname instead of disabled prop
+                    // otherwise the tooltip doesn't work
+                    className={cn(action.disabled && "opacity-50!")}
+                    onSelect={() => {
+                      if (action.disableClick || action.disabled) {
+                        return;
+                      }
+                      closePopover(action.handle);
+                    }}
+                    variant={action.variant}
+                  >
+                    {body}
+                  </CommandItem>
+                );
+              })}
+            </CommandGroup>
+            {i < visibleActions.length - 1 && <CommandSeparator />}
+          </Fragment>
+        ))}
+      </CommandList>
+    </Command>
+  );
+}
 
 export const CellActionsDropdown = React.memo(
   React.forwardRef(CellActionsDropdownInternal),
