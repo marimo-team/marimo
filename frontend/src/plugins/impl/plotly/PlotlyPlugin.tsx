@@ -47,7 +47,7 @@ type T =
       };
       // These are kept in the state to persist selections across re-renders
       // on the frontend, but likely not used in the backend.
-      selections?: unknown[];
+      selections?: Plotly.Layout["selections"];
       dragmode?: Plotly.Layout["dragmode"];
       xaxis?: Partial<Plotly.LayoutAxis>;
       yaxis?: Partial<Plotly.LayoutAxis>;
@@ -232,7 +232,9 @@ export const PlotlyComponent = memo(
           setValue((prev) => ({
             ...prev,
             selections:
-              "selections" in evt ? (evt.selections as unknown[]) : [],
+              "selections" in evt
+                ? (evt.selections as Plotly.Layout["selections"])
+                : [],
             points: extractPoints(evt.points),
             indices: extractIndices(evt.points),
             range: evt.range,
