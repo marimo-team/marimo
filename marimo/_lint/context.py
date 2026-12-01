@@ -186,13 +186,14 @@ class LintContext:
             app = App(
                 **self.notebook.app.options, _filename=self.notebook.filename
             )
-            self._graph = app._graph
+            graph = app._graph
+            cell_ids: list[CellId_t | None] = []
 
             # Process each cell individually to capture logs per-cell
             for i, cell in enumerate(self.notebook.cells):
                 if isinstance(cell, UnparsableCell):
                     app._unparsable_cell(cell.code, **cell.options)
-                    self._cell_ids.append(None)
+                    cell_ids.append(None)
                     continue
 
                 # Capture logs during this specific cell's compilation
@@ -202,7 +203,7 @@ class LintContext:
                         cell_id = CellId_t(SETUP_CELL_NAME)
                     else:
                         cell_id = app._cell_manager.create_cell_id()
-                    self._cell_ids.append(cell_id)
+                    cell_ids.append(cell_id)
                     filename = self.notebook.filename
                     cell_config = CellConfig.from_dict(cell.options)
 
@@ -242,9 +243,13 @@ class LintContext:
             # Initialize the app to register cells in the graph
             cell_manager: CellManager = app._cell_manager
             for cell_id, cell_impl in cell_manager.valid_cells():
-                self._graph.register_cell(cell_id, cell_impl._cell)
+                graph.register_cell(cell_id, cell_impl._cell)
 
-            return self._graph
+            # Publish last: readers that skip the lock must see a complete
+            # graph, and `_graph` is what tells them it is ready.
+            self._cell_ids = cell_ids
+            self._graph = graph
+            return graph
 
     def get_compiled_cells(self) -> list[CellImpl | None]:
         """Get the graph's compiled cells, aligned with `notebook.cells`.

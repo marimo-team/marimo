@@ -285,9 +285,11 @@ class ReusableDefinitionOrderRule(UnsafeFixRule):
     def _compile(index: int, cell: CellDef) -> CellImpl | None:
         from marimo._ast.cell import CellConfig
 
+        # The compiler only accepts `lazy import` under the setup cell's id.
+        cell_id = SETUP_CELL_NAME if cell.name == SETUP_CELL_NAME else index
         try:
             return compile_cell(
-                cell.code, cell_id=CellId_t(str(index))
+                cell.code, cell_id=CellId_t(str(cell_id))
             ).configure(CellConfig.from_dict(cell.options))
         except SyntaxError:
             return None
