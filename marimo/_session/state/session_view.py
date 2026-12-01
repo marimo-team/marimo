@@ -256,6 +256,7 @@ class SessionView:
         self.ui_element_messages: dict[
             UIElementId, list[UIElementMessageNotification]
         ] = {}
+        self._ui_message_ids_by_cell: dict[CellId_t, list[UIElementId]] = {}
 
         # Startup logs for startup command - only one at a time
         self.startup_logs: StartupLogsNotification | None = None
@@ -607,17 +608,22 @@ class SessionView:
             ui_element_id = notification.ui_element
             if ui_element_id not in self.ui_element_messages:
                 self.ui_element_messages[ui_element_id] = []
+                # IDs end in "-<counter>"; cell IDs can contain hyphens.
+                cell_id, separator, _ = ui_element_id.rpartition("-")
+                if separator:
+                    self._ui_message_ids_by_cell.setdefault(
+                        CellId_t(cell_id), []
+                    ).append(ui_element_id)
             self.ui_element_messages[ui_element_id].append(notification)
 
         elif isinstance(notification, RemoveUIElementsNotification):
-            # Mirrors the frontend registry: ids are `<cell_id>-<n>`, and
-            # reruns reuse them, so old messages would replay to new elements.
-            prefix = f"{notification.cell_id}-"
-            self.ui_element_messages = {
-                ui_element_id: messages
-                for ui_element_id, messages in self.ui_element_messages.items()
-                if not ui_element_id.startswith(prefix)
-            }
+            # Reruns reuse element IDs, so drop the previous run's messages.
+            element_ids = self._ui_message_ids_by_cell.pop(
+                notification.cell_id, None
+            )
+            if element_ids is not None:
+                for ui_element_id in element_ids:
+                    del self.ui_element_messages[ui_element_id]
 
         elif isinstance(notification, ModelLifecycleNotification):
             model_id = notification.model_id
