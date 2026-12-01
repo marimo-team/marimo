@@ -49,7 +49,7 @@ export type PanelSection = "sidebar" | "developer-panel";
 export interface PanelDescriptor {
   type: PanelType;
   Icon: LucideIcon;
-  /** Short label for developer panel tabs */
+  /** Name shown on panel tabs and in the command palette. */
   label: string;
   /** Descriptive tooltip for sidebar icons */
   tooltip: string;
@@ -115,7 +115,7 @@ export const PANELS: PanelDescriptor[] = [
     label: "Docs",
     tooltip: "View live docs",
     defaultSection: "sidebar",
-    additionalKeywords: ["reference", "api"],
+    additionalKeywords: ["documentation", "reference", "api"],
   },
   {
     type: "dependencies",
@@ -145,10 +145,10 @@ export const PANELS: PanelDescriptor[] = [
   {
     type: "tracing",
     Icon: ActivityIcon,
-    label: "Tracing",
-    tooltip: "View tracing",
+    label: "Runs",
+    tooltip: "View run history",
     defaultSection: "developer-panel",
-    additionalKeywords: ["profiling", "performance"],
+    additionalKeywords: ["tracing", "profiling", "performance"],
   },
   {
     type: "secrets",

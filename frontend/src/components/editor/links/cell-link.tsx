@@ -1,6 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import type { JSX } from "react"; /* Copyright 2026 Marimo. All rights reserved. */
+import type { JSX, PropsWithChildren } from "react";
 import { useCellIds, useCellNames } from "@/core/cells/cells";
 import { useCellActions } from "@/core/cells/actions";
 import { type CellId, HTMLCellId, SCRATCH_CELL_ID } from "@/core/cells/ids";
@@ -13,29 +13,56 @@ import { Events } from "@/utils/events";
 import { Logger } from "../../../utils/Logger";
 import { focusCell } from "../navigation/focus-utils";
 
-interface Props {
+interface CellNavigationProps {
   cellId: CellId;
   className?: string;
-  shouldScroll?: boolean;
   skipScroll?: boolean;
+  /** Called after the destination cell has been found and focused. */
   onClick?: () => void;
-  formatCellName?: (name: string) => string;
   variant?: "destructive" | "focus";
 }
 
-/* Component that adds a link to a cell, with styling. */
-export const CellLink = (props: Props): JSX.Element => {
-  const { className, cellId, variant, onClick, formatCellName, skipScroll } =
-    props;
+interface CellLinkProps extends CellNavigationProps {
+  formatCellName?: (name: string) => string;
+  /** @deprecated Use `skipScroll` to focus a cell without scrolling. */
+  shouldScroll?: boolean;
+}
+
+/** Link to a cell using its display name or a caller-supplied name formatter. */
+export const CellLink = ({
+  cellId,
+  formatCellName,
+  ...props
+}: CellLinkProps): JSX.Element => {
   const cellName = useCellNames()[cellId] ?? "";
   const cellIndex = useCellIds().indexOf(cellId);
-  const { showCellIfHidden } = useCellActions();
-  const formatName = formatCellName ?? ((name: string) => name);
-
+  const label = displayCellName(cellName, cellIndex);
   return (
-    // Reveal hidden cells before scrolling and focusing the destination.
+    <CellLinkAnchor cellId={cellId} {...props}>
+      {formatCellName ? formatCellName(label) : label}
+    </CellLinkAnchor>
+  );
+};
+
+/**
+ * Reveal and focus the destination cell when activated. Pass the link text as
+ * children. An optional full label supplies the tooltip and accessible name.
+ */
+export function CellLinkAnchor({
+  cellId,
+  className,
+  variant,
+  onClick,
+  skipScroll,
+  label,
+  children,
+}: PropsWithChildren<CellNavigationProps & { label?: string }>) {
+  const { showCellIfHidden } = useCellActions();
+  return (
     // react-doctor-disable-next-line react-doctor/no-prevent-default
     <a
+      aria-label={label}
+      title={label}
       href={
         cellId === SCRATCH_CELL_ID ? undefined : `#${HTMLCellId.create(cellId)}`
       }
@@ -47,8 +74,7 @@ export const CellLink = (props: Props): JSX.Element => {
         if (e.defaultPrevented || e.button !== 0 || Events.hasModifier(e)) {
           return;
         }
-        // Scratch causes a crash since scratch is not registered like a
-        // normal cell.
+        // The scratchpad has no notebook cell to focus.
         if (cellId === SCRATCH_CELL_ID) {
           return false;
         }
@@ -64,14 +90,14 @@ export const CellLink = (props: Props): JSX.Element => {
         });
       }}
     >
-      {formatName(displayCellName(cellName, cellIndex))}
+      {children}
     </a>
   );
-};
+}
 
 /* Component that adds a link to a cell, for use in a MarimoError. */
 export const CellLinkError = (
-  props: Pick<Props, "className" | "cellId">,
+  props: Pick<CellNavigationProps, "className" | "cellId">,
 ): JSX.Element => {
   return <CellLink {...props} variant={"destructive"} />;
 };

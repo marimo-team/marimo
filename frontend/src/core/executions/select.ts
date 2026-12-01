@@ -287,6 +287,18 @@ export function executionView({
   };
 }
 
+/** Whether a running execution has at least one input prompt awaiting a reply. */
+export function isWaitingForInput(execution: Execution): boolean {
+  if (execution.record.state.status === "running") {
+    for (const item of execution.items.values()) {
+      if (item.kind === "input" && item.status === "pending") {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /** Executions the host has not completed, cells and scratch alike. */
 function unfinished(executions: Executions): Execution[] {
   return [...executions.executions.values()].filter(

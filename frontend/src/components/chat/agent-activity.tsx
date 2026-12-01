@@ -3,7 +3,8 @@
 import { ChevronRightIcon } from "lucide-react";
 import React from "react";
 import { cn } from "@/utils/cn";
-import { formatDuration, type TurnTiming } from "./turn-timing";
+import { formatDuration } from "@/utils/time";
+import type { TurnTiming } from "./turn-timing";
 
 interface AgentActivityProps {
   running: boolean;
