@@ -33,24 +33,39 @@ describe("fragmentTargetId", () => {
 describe("useScrollToUrlFragment", () => {
   const originalHref = window.location.href;
   let scrollIntoView: Mock<Element["scrollIntoView"]>;
+  let container: HTMLElement;
 
-  function addHeading(id: string): HTMLElement {
+  // jsdom has no layout, so each heading reports the top it is given.
+  function addHeading(id: string, top = 0): HTMLElement {
     const heading = document.createElement("h2");
     heading.id = id;
-    document.body.append(heading);
+    setTop(heading, top);
+    container.append(heading);
     return heading;
   }
 
-  // MutationObserver callbacks run as microtasks.
-  const flushMutations = () => new Promise((resolve) => setTimeout(resolve));
+  function setTop(element: HTMLElement, top: number) {
+    element.getBoundingClientRect = () => ({ top }) as DOMRect;
+  }
+
+  // Lets MutationObserver callbacks and animation frames run.
+  const settle = () => new Promise((resolve) => setTimeout(resolve));
 
   beforeEach(() => {
     scrollIntoView = vi.fn<Element["scrollIntoView"]>();
     Element.prototype.scrollIntoView = scrollIntoView;
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      queueMicrotask(() => cb(0));
+      return 1;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockReturnValue(undefined);
+    container = document.createElement("div");
+    document.body.append(container);
     window.history.replaceState(null, "", "/?file=notebook.py#later-section");
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     window.history.replaceState(null, "", originalHref);
     document.body.innerHTML = "";
   });
@@ -67,38 +82,62 @@ describe("useScrollToUrlFragment", () => {
     expect(scrollIntoView).not.toHaveBeenCalled();
 
     addHeading("other-section");
-    await flushMutations();
+    await settle();
     expect(scrollIntoView).not.toHaveBeenCalled();
 
     const heading = addHeading("later-section");
-    await flushMutations();
+    await settle();
     expect(scrollIntoView).toHaveBeenCalledOnce();
     expect(scrollIntoView.mock.contexts[0]).toBe(heading);
   });
 
-  it("scrolls only once", async () => {
+  it("does not scroll again while the heading stays in place", async () => {
+    renderHook(() => useScrollToUrlFragment());
+    addHeading("later-section");
+    await settle();
+    container.append(document.createElement("p"));
+    await settle();
+    expect(scrollIntoView).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the heading in place while outputs above it render", async () => {
     renderHook(() => useScrollToUrlFragment());
     const heading = addHeading("later-section");
-    await flushMutations();
-    heading.remove();
-    document.body.append(heading);
-    await flushMutations();
-    expect(scrollIntoView).toHaveBeenCalledOnce();
+    await settle();
+
+    setTop(heading, 285);
+    container.prepend(document.createElement("table"));
+    await settle();
+    expect(scrollIntoView).toHaveBeenCalledTimes(2);
   });
 
   it("leaves the page alone once the reader scrolls", async () => {
     renderHook(() => useScrollToUrlFragment());
     window.dispatchEvent(new WheelEvent("wheel"));
     addHeading("later-section");
-    await flushMutations();
+    await settle();
     expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+
+  it("stops keeping the heading in place once the reader scrolls it away", async () => {
+    renderHook(() => useScrollToUrlFragment());
+    const heading = addHeading("later-section");
+    await settle();
+
+    // A scroll through the scrollbar moves a container by itself.
+    Object.defineProperty(container, "scrollTop", { value: 500 });
+    container.dispatchEvent(new Event("scroll"));
+    setTop(heading, -500);
+    container.prepend(document.createElement("table"));
+    await settle();
+    expect(scrollIntoView).toHaveBeenCalledOnce();
   });
 
   it("stops waiting when unmounted", async () => {
     const { unmount } = renderHook(() => useScrollToUrlFragment());
     unmount();
     addHeading("later-section");
-    await flushMutations();
+    await settle();
     expect(scrollIntoView).not.toHaveBeenCalled();
   });
 
@@ -106,7 +145,7 @@ describe("useScrollToUrlFragment", () => {
     window.history.replaceState(null, "", "/#scrollTo=later-section");
     renderHook(() => useScrollToUrlFragment());
     addHeading("later-section");
-    await flushMutations();
+    await settle();
     expect(scrollIntoView).not.toHaveBeenCalled();
   });
 });
