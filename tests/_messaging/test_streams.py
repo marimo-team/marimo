@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import weakref
+from collections import deque
 from contextvars import Context, ContextVar
 from queue import Queue
 from types import SimpleNamespace
@@ -20,6 +21,7 @@ import pytest
 from marimo._messaging import streams as messaging_streams
 from marimo._messaging.cell_output import CellChannel, CellOutput
 from marimo._messaging.command_output import command_console
+from marimo._messaging.console_output_worker import ConsoleMsg, FlushMarker
 from marimo._messaging.context import execution_id_context
 from marimo._messaging.input import InputReply
 from marimo._messaging.notification import (
@@ -272,6 +274,32 @@ def test_flush_console_without_new_output_waits_for_a_pending_flush() -> None:
     finally:
         release.set()
         background.join(timeout=5)
+        stream.stop()
+
+
+def test_flush_console_drains_output_after_interrupted_enqueue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class InterruptingDeque(deque[ConsoleMsg | FlushMarker | None]):
+        def append(self, item: ConsoleMsg | FlushMarker | None, /) -> None:
+            super().append(item)
+            if isinstance(item, ConsoleMsg):
+                raise KeyboardInterrupt
+
+    monkeypatch.setattr(messaging_streams, "deque", InterruptingDeque)
+    messages = Queue[KernelMessage]()
+    stream = ThreadSafeStream(
+        QueuePipe(messages), Queue(), True, cell_id=CellId_t("cell")
+    )
+    out = ThreadSafeStdout(stream, forward_os_streams=False)
+    try:
+        stream.flush_console()
+        with pytest.raises(KeyboardInterrupt):
+            out.write("before interrupt")
+        with assert_call_counts({"marimo._messaging.streams.FlushMarker": 1}):
+            stream.flush_console()
+        assert _console_data(messages) == "before interrupt"
+    finally:
         stream.stop()
 
 

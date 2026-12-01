@@ -134,9 +134,8 @@ class ThreadSafeStream(Stream):
             self.console_msg_queue: deque[ConsoleMsg | FlushMarker | None] = (
                 deque()
             )
-            # Guarded by `console_msg_cv`. An empty flush reuses the last
-            # marker, which is drained in order, instead of waking the writer.
-            self._console_dirty = False
+            # Guarded by `console_msg_cv`. Reuse the marker until more output
+            # is queued, even if the writer hasn't reached it yet.
             self._last_flush_marker: FlushMarker | None = None
             self.buffered_console_thread = threading.Thread(
                 target=buffered_writer,
@@ -213,9 +212,11 @@ class ThreadSafeStream(Stream):
                 message.destination = owner.command[1]
         with self.console_msg_cv:
             if not self._console_stopped.is_set():
-                self.console_msg_queue.append(message)
-                self._console_dirty = True
+                # Invalidate and wake first so an interrupt after append
+                # can't strand output. The writer waits for this lock.
+                self._last_flush_marker = None
                 self.console_msg_cv.notify()
+                self.console_msg_queue.append(message)
 
     def flush_console(self, *, clear_cell_id: CellId_t | None = None) -> None:
         """Force the buffered console writer to flush immediately.
@@ -249,14 +250,18 @@ class ThreadSafeStream(Stream):
         with self.console_msg_cv:
             if self._console_stopped.is_set():
                 return
-            if self._console_dirty or self._last_flush_marker is None:
-                marker = FlushMarker()
-                self.console_msg_queue.append(marker)
-                self.console_msg_cv.notify()
-                self._console_dirty = False
-                self._last_flush_marker = marker
-            else:
+            marker = self._last_flush_marker
+        if marker is None:
+            # Allocation can trigger a GC finalizer that writes to the console.
+            new_marker = FlushMarker()
+            with self.console_msg_cv:
+                if self._console_stopped.is_set():
+                    return
                 marker = self._last_flush_marker
+                if marker is None:
+                    self.console_msg_cv.notify()
+                    self.console_msg_queue.append(new_marker)
+                    self._last_flush_marker = marker = new_marker
         # Bounded wait: if the writer dies or stalls, don't block the
         # caller indefinitely.
         if not marker.done.wait(timeout=_FLUSH_CONSOLE_TIMEOUT_S):
