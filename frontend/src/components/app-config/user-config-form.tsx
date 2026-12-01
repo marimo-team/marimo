@@ -1333,7 +1333,7 @@ export const UserConfigForm: React.FC = () => {
                 <TabsTrigger
                   key={category.id}
                   value={category.id}
-                  className="justify-start px-3 py-2 text-left font-normal hover:bg-muted/60 hover:text-foreground data-[state=active]:bg-muted data-[state=active]:font-medium data-[state=active]:shadow-none"
+                  className="justify-start px-3 py-2 text-left font-normal hover:bg-muted/60 hover:text-foreground focus-visible:ring-inset focus-visible:ring-offset-0 data-[state=active]:bg-muted data-[state=active]:font-medium data-[state=active]:shadow-none"
                 >
                   {category.label}
                 </TabsTrigger>
