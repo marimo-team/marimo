@@ -52,6 +52,28 @@ afterEach(() => {
 });
 
 describe("NotebookClient", () => {
+  it("replaces breakpoints for its notebook below the configured host base", async () => {
+    const cells = { c1: [2, 5] };
+    const record = { runtime_id: "r1", cells };
+    const { notebook, sent } = connect(
+      () => json(200, record),
+      "https://example.com/prefix/api/marimo/v1/notebooks/n%201/?workspace=demo",
+    );
+    const result = await notebook.extensions.breakpoints.replace({
+      body: { cells },
+      options: { idempotencyKey: "set-lines" },
+    });
+    expect(result).toEqual({ ok: true, status: 200, data: record });
+    const request = sent();
+    expect(request.method).toBe("PUT");
+    expect(request.url).toBe(
+      "https://example.com/prefix/api/marimo/v1/extensions/marimo.breakpoints/notebooks/n%201?workspace=demo",
+    );
+    expect(request.headers.get("Authorization")).toBe("Bearer secret");
+    expect(request.headers.get("Idempotency-Key")).toBe("set-lines");
+    expect(await request.json()).toEqual({ cells });
+  });
+
   it("rejects non-JSON event data before sending it", async () => {
     const { notebook, fetch } = connect(
       () => new Response(null, { status: 204 }),

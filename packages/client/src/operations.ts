@@ -324,6 +324,24 @@ export const operations = {
       501: [Protocol.UnsupportedOperationProblem],
     },
   },
+  /** Replace the current runtime's debugger breakpoints. */
+  "notebook.extensions.breakpoints.replace": {
+    method: "PUT",
+    path: "/extensions/marimo.breakpoints/notebooks/{notebook_id}",
+    query: {},
+    headers: { "idempotency-key": true },
+    body: Protocol.ReplaceBreakpointsRequest,
+    responses: { 200: Protocol.Breakpoints },
+    problems: {
+      400: [Protocol.InvalidRequestProblem],
+      401: [Protocol.UnauthorizedProblem],
+      403: [Protocol.ForbiddenProblem],
+      404: [Protocol.NotFoundProblem],
+      409: [Protocol.ConflictProblem, Protocol.NoRuntimeProblem],
+      500: [Protocol.InternalProblem],
+      501: [Protocol.UnsupportedOperationProblem],
+    },
+  },
 } as const;
 
 /** An operation id, such as `notebook.edit`. */
@@ -332,5 +350,7 @@ export type OperationId = keyof typeof operations;
 export function notebookExtensions(
   bind: ReturnType<typeof bindNotebookExtension>,
 ) {
-  return {};
+  return {
+    breakpoints: { replace: bind("notebook.extensions.breakpoints.replace") },
+  };
 }

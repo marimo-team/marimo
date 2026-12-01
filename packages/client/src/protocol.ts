@@ -1477,6 +1477,66 @@ export const AnalysisEvent = zod
 export type AnalysisEvent = zod.input<typeof AnalysisEvent>;
 export type AnalysisEventOutput = zod.output<typeof AnalysisEvent>;
 
+export const BreakpointLine = zod.int().min(1);
+
+export type BreakpointLine = zod.input<typeof BreakpointLine>;
+export type BreakpointLineOutput = zod.output<typeof BreakpointLine>;
+
+export const Breakpoints = zod
+  .object({
+    runtime_id: RuntimeId,
+    cells: zod
+      .record(CellId, zod.array(BreakpointLine))
+      .describe("One-based breakpoint lines by cell id."),
+  })
+  .describe(
+    "The breakpoint set requested for the live runtime. Reconnecting restores the set. A replacement runtime starts with an empty set.",
+  );
+
+export type Breakpoints = zod.input<typeof Breakpoints>;
+export type BreakpointsOutput = zod.output<typeof Breakpoints>;
+
+export const MarimoBreakpointsMessage = zod
+  .object({
+    request_id: zod
+      .string()
+      .optional()
+      .describe(
+        "The `Idempotency-Key` of the request that caused this event. Omitted when no request did, and on snapshots unless that request's work is still in progress.",
+      ),
+    time: Timestamp.optional().describe(
+      "When the host published this event. Present on live and replayed events; omitted on snapshots.",
+    ),
+    "marimo.breakpoints": Breakpoints,
+  })
+  .describe(
+    "The data of the `marimo.breakpoints` event. The marimo.breakpoints as it now is.",
+  );
+
+export type MarimoBreakpointsMessage = zod.input<
+  typeof MarimoBreakpointsMessage
+>;
+export type MarimoBreakpointsMessageOutput = zod.output<
+  typeof MarimoBreakpointsMessage
+>;
+
+export const MarimoBreakpointsEvent = zod
+  .object({
+    event: zod.enum(["marimo.breakpoints"]),
+    id: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe("The resume cursor. Omitted on snapshot and reset events."),
+    data: MarimoBreakpointsMessage,
+  })
+  .describe("The `marimo.breakpoints` event, carried by the notebook stream.");
+
+export type MarimoBreakpointsEvent = zod.input<typeof MarimoBreakpointsEvent>;
+export type MarimoBreakpointsEventOutput = zod.output<
+  typeof MarimoBreakpointsEvent
+>;
+
 export const JsonValue = zod.json();
 
 export type JsonValue = zod.input<typeof JsonValue>;
@@ -1926,6 +1986,7 @@ export const Event = zod
     InputEvent,
     VariableEvent,
     AnalysisEvent,
+    MarimoBreakpointsEvent,
     CustomEvent,
     ProjectRemovedEvent,
     NotebookRemovedEvent,
@@ -1979,6 +2040,7 @@ export const NotebookStreamEvent = zod
     InputEvent,
     VariableEvent,
     AnalysisEvent,
+    MarimoBreakpointsEvent,
     CustomEvent,
     NotebookRemovedEvent,
     CellRemovedEvent,
@@ -2012,10 +2074,11 @@ export const ObjectKind = zod
     "input",
     "variable",
     "analysis",
+    "marimo.breakpoints",
     "custom",
   ])
   .describe(
-    "The kinds a stream carries, and the values `kinds` accepts. The catalog stream carries host, project, notebook, runtime, and attachment. A notebook's stream carries notebook, document, cell, runtime, attachment, run, execution, output, console, input, variable, analysis, and custom. Custom events describe occurrences rather than object state.",
+    "The kinds a stream carries, and the values `kinds` accepts. The catalog stream carries host, project, notebook, runtime, and attachment. A notebook's stream carries notebook, document, cell, runtime, attachment, run, execution, output, console, input, variable, analysis, marimo.breakpoints, and custom. Custom events describe occurrences rather than object state.",
   );
 
 export type ObjectKind = zod.input<typeof ObjectKind>;
@@ -2321,6 +2384,19 @@ export const UnknownProblem = zod
 
 export type UnknownProblem = zod.input<typeof UnknownProblem>;
 export type UnknownProblemOutput = zod.output<typeof UnknownProblem>;
+
+export const ReplaceBreakpointsRequest = zod.strictObject({
+  cells: zod
+    .record(CellId, zod.array(BreakpointLine))
+    .describe("One-based breakpoint lines by cell id."),
+});
+
+export type ReplaceBreakpointsRequest = zod.input<
+  typeof ReplaceBreakpointsRequest
+>;
+export type ReplaceBreakpointsRequestOutput = zod.output<
+  typeof ReplaceBreakpointsRequest
+>;
 
 export const EmitRequest = zod
   .strictObject({
