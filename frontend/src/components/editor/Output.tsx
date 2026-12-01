@@ -28,7 +28,8 @@ import { useEventListener } from "@/hooks/useEventListener";
 import { useIframeCapabilities } from "@/hooks/useIframeCapabilities";
 import { useOverflowDetection } from "@/hooks/useOverflowDetection";
 import { LazyRestored } from "@/plugins/core/lazy-restored";
-import { OutputCellContext } from "@/plugins/core/output-cell";
+import { OutputCellContext, useOutputCell } from "@/plugins/core/output-cell";
+import { createEmbedLoader } from "@/plugins/impl/vega/loader";
 import { renderHTML } from "@/plugins/core/RenderHTML";
 import { Banner } from "@/plugins/impl/common/error-banner";
 import type { TopLevelFacetedUnitSpec } from "@/plugins/impl/data-explorer/queries/types";
@@ -88,6 +89,7 @@ export const OutputRenderer: React.FC<{
     renderFallback,
   } = props;
   const { theme } = useTheme();
+  const outputCell = useOutputCell();
 
   // Memoize parsing the json data
   const parsedJsonData = useMemo(() => {
@@ -104,6 +106,18 @@ export const OutputRenderer: React.FC<{
         return;
     }
   }, [message.mimetype, message.data]);
+
+  const vegaLoader = useMemo(() => {
+    switch (message.mimetype) {
+      case "application/vnd.vegalite.v5+json":
+      case "application/vnd.vega.v5+json":
+      case "application/vnd.vegalite.v6+json":
+      case "application/vnd.vega.v6+json":
+        return createEmbedLoader(parsedJsonData ?? {}, outputCell);
+      default:
+        return undefined;
+    }
+  }, [message.mimetype, parsedJsonData, outputCell]);
 
   const { channel, data, mimetype } = message;
 
@@ -223,6 +237,7 @@ export const OutputRenderer: React.FC<{
               spec={parsedJsonData as TopLevelFacetedUnitSpec}
               data-container-width={getContainerWidth(parsedJsonData)}
               options={{
+                loader: vegaLoader,
                 theme: theme === "dark" ? "dark" : undefined,
                 mode: "vega-lite",
                 tooltip: tooltipHandler.call,

@@ -1,7 +1,9 @@
 /* Copyright 2026 Marimo. All rights reserved. */
-import { act, render } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
+import { Provider as SlotzProvider, Slot } from "@marimo-team/react-slotz";
 import { Provider } from "jotai";
 import type { ReactNode } from "react";
+import { z } from "zod";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MockExecutions } from "@/__mocks__/executions";
 import { cellId } from "@/__tests__/branded";
@@ -17,6 +19,10 @@ import {
 import { store } from "@/core/state/jotai";
 import { HostOutputCell } from "../host-output-cell";
 import { OutputCellContext, useOutputCell } from "../output-cell";
+import { SlotNames, slotsController } from "@/core/slots/slots";
+import { initializeSidebarElement } from "../sidebar-element";
+import { registerReactComponent } from "../registerReactComponent";
+import { resolveTrustedDataFetchUrl } from "../trusted-url";
 import { renderHTML } from "../RenderHTML";
 
 const HTML = { mimetype: "text/html", data: "<p>out</p>" };
@@ -45,6 +51,45 @@ function setAutoInstantiate(value: boolean) {
 }
 
 describe("output HTML of a restored cell", () => {
+  it("gives a sidebar plugin the cell of the output that holds it", async () => {
+    initializeSidebarElement();
+    const Probe = () => {
+      const cell = useOutputCell();
+      return (
+        <span>
+          {cell}:{resolveTrustedDataFetchUrl("/sidebar-data", cell)}
+        </span>
+      );
+    };
+    registerReactComponent({
+      tagName: "marimo-sidebar-cell-probe",
+      validator: z.object({}),
+      render: () => <Probe />,
+    });
+    // The sidebar slot sits outside the output, as in the app.
+    const view = render(
+      <Provider store={store}>
+        <SlotzProvider controller={slotsController}>
+          <OutputCellContext value={b}>
+            {renderHTML({
+              html: "<marimo-sidebar><marimo-sidebar-cell-probe></marimo-sidebar-cell-probe></marimo-sidebar>",
+              alwaysSanitizeHtml: false,
+            })}
+          </OutputCellContext>
+          <div data-testid="sidebar-slot">
+            <Slot name={SlotNames.SIDEBAR} />
+          </div>
+        </SlotzProvider>
+      </Provider>,
+    );
+    await waitFor(() => {
+      const plugin = view
+        .getByTestId("sidebar-slot")
+        .querySelector("marimo-sidebar-cell-probe");
+      expect(plugin?.shadowRoot?.textContent).toContain("b:/sidebar-data");
+    });
+  });
+
   beforeEach(() => {
     setAutoInstantiate(false);
     store.set(initialModeAtom, "edit");

@@ -69,6 +69,26 @@ function clearTrustSignals() {
 }
 
 describe("isTrustedVirtualFileUrl", () => {
+  it("allows a live cell's inline assets while another cell remains restored", () => {
+    seedRestoredOutput();
+    try {
+      for (const url of [
+        "data:text/javascript;base64,ZXhwb3J0IHt9",
+        "data:text/css;base64,Ym9keXt9",
+      ]) {
+        expect(isTrustedVirtualFileUrl(url, cellId("b"))).toBe(true);
+        expect(isTrustedVirtualFileUrl(url, cellId("a"))).toBe(false);
+        expect(isTrustedVirtualFileUrl(url)).toBe(false);
+        store.set(hasRunAnyCellAtom, false);
+        setAutoInstantiate(true);
+        store.set(initialModeAtom, "read");
+        expect(isTrustedVirtualFileUrl(url, cellId("b"))).toBe(false);
+        store.set(hasRunAnyCellAtom, true);
+      }
+    } finally {
+      clearRestoredOutput();
+    }
+  });
   let windowWithExportContext: ExportContextWindow;
   let trustStateSnapshot: ReturnType<typeof snapshotTrustState>;
 

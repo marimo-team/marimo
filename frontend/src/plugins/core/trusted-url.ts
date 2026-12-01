@@ -2,7 +2,10 @@
 
 import { hasRunAnyCellAtom } from "@/components/editor/cell/useRunCells";
 import type { CellId } from "@/core/cells/ids";
-import { anyCellShowsRestoredOutputAtom } from "@/core/executions";
+import {
+  anyCellShowsRestoredOutputAtom,
+  cellShowsRestoredOutputAtom,
+} from "@/core/executions";
 import { getRuntimeManager } from "@/core/runtime/config";
 import {
   hasTrustedExportContext,
@@ -30,14 +33,17 @@ import { store } from "@/core/state/jotai";
  * notebook export context. Both cases already imply trust in notebook-authored
  * code, so loading the matching data URL is not a new attack surface.
  */
-export function isTrustedVirtualFileUrl(url: unknown): url is string {
+export function isTrustedVirtualFileUrl(
+  url: unknown,
+  cellId: CellId | null = null,
+): url is string {
   if (typeof url !== "string" || url.length === 0) {
     return false;
   }
   if (/^(\.?\/)?@file\/[^?#]+$/.test(url)) {
     return true;
   }
-  if (isSafeDataUrl(url)) {
+  if (isSafeDataUrl(url, cellId)) {
     return true;
   }
   return false;
@@ -113,10 +119,14 @@ function resolveAgainstRuntime(url: string): URL {
  * A run does not vouch for outputs restored from the session file, and the
  * callers do not know their cell, so none may be on the page.
  */
-function hasNotebookTrustedDataUrlContext(): boolean {
+function hasNotebookTrustedDataUrlContext(cellId: CellId | null): boolean {
   return (
     (store.get(hasRunAnyCellAtom) &&
-      !store.get(anyCellShowsRestoredOutputAtom)) ||
+      !store.get(
+        cellId === null
+          ? anyCellShowsRestoredOutputAtom
+          : cellShowsRestoredOutputAtom(cellId),
+      )) ||
     hasTrustedExportContext()
   );
 }
@@ -126,7 +136,7 @@ function hasNotebookTrustedDataUrlContext(): boolean {
  * other MIME types (HTML, SVG, octet-stream, etc.) are refused because they
  * broaden the surface for attacker-controlled inline content.
  */
-function isSafeDataUrl(url: string): boolean {
+function isSafeDataUrl(url: string, cellId: CellId | null): boolean {
   const isSafeKind =
     url.startsWith("data:text/javascript;base64,") ||
     url.startsWith("data:application/javascript;base64,") ||
@@ -134,5 +144,5 @@ function isSafeDataUrl(url: string): boolean {
   if (!isSafeKind) {
     return false;
   }
-  return hasNotebookTrustedDataUrlContext();
+  return hasNotebookTrustedDataUrlContext(cellId);
 }

@@ -11,6 +11,8 @@ const IDLE_BATCH = 6;
 const QUIET_MS = 500;
 /** Mount the rest at the latest this long after the first deferral. */
 const MAX_WAIT_MS = 5000;
+/** Each later batch mounts at the latest this long after the previous one. */
+const BATCH_MAX_WAIT_MS = 1000;
 
 /** Elements that are cheap, static display, and are never deferred. */
 const NEVER_DEFERRED = new Set(["marimo-tex"]);
@@ -29,9 +31,13 @@ const pending = new Map<Element, () => void>();
 let observer: IntersectionObserver | null = null;
 let draining = false;
 
-function requestIdle(callback: (deadline?: IdleDeadline) => void): void {
+/** Runs `callback` in idle time, or after `timeout` ms if the page stays busy. */
+function requestIdle(
+  callback: (deadline?: IdleDeadline) => void,
+  timeout: number,
+): void {
   if (typeof requestIdleCallback === "function") {
-    requestIdleCallback(callback);
+    requestIdleCallback(callback, { timeout });
   } else {
     setTimeout(callback, 1);
   }
@@ -71,7 +77,7 @@ function drainBatch(): void {
     mounted++;
   }
   if (pending.size > 0) {
-    requestIdle(drainBatch);
+    requestIdle(drainBatch, BATCH_MAX_WAIT_MS);
   } else {
     draining = false;
   }
@@ -98,13 +104,17 @@ function scheduleDrain(): void {
     if (now - quietSince >= QUIET_MS || now - start >= MAX_WAIT_MS) {
       drainBatch();
     } else {
-      requestIdle(tick);
+      requestIdle(tick, MAX_WAIT_MS - (now - start));
     }
   };
-  requestIdle(tick);
+  requestIdle(tick, MAX_WAIT_MS);
 }
 
 export function defer(element: Element, onMount: () => void): () => void {
+  if (typeof IntersectionObserver === "undefined") {
+    onMount();
+    return () => undefined;
+  }
   pending.set(element, onMount);
   getObserver().observe(element);
   scheduleDrain();
