@@ -93,6 +93,36 @@ function ModelForm({
 }
 
 describe("AddModelForm discovery", () => {
+  it("cancels the confirmation timer when the form unmounts", async ({
+    onTestFinished,
+  }) => {
+    const { unmount } = render(
+      <Provider store={createStore()}>
+        <ModelForm
+          providerName="gateway"
+          savedConfig={defaultUserConfig()}
+          onSubmit={vi.fn()}
+        />
+      </Provider>,
+    );
+    await openAddModel("Anthropic");
+    fireEvent.change(screen.getByLabelText("Model"), {
+      target: { value: "custom-model" },
+    });
+
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Add$/ }));
+    act(() => vi.advanceTimersByTime(1999));
+    expect(screen.getByText("✓ Model added")).toBeInTheDocument();
+    expect(vi.getTimerCount()).toBe(1);
+
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it.each(["gateway", "openrouter"])(
     "waits for %s changes to be saved and only saves a selected model on Add",
     async (providerName) => {

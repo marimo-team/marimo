@@ -10,7 +10,7 @@ import {
   PlusIcon,
   Trash2Icon,
 } from "lucide-react";
-import React, { useId, useMemo, useState } from "react";
+import React, { useEffect, useId, useMemo, useState } from "react";
 import {
   Button as AriaButton,
   Tree,
@@ -47,6 +47,7 @@ import { CopilotConfig } from "@/core/codemirror/copilot/copilot-config";
 import { resolvedMarimoConfigAtom } from "@/core/config/config";
 import { DEFAULT_AI_MODEL, type UserConfig } from "@/core/config/config-schema";
 import { isWasm } from "@/core/wasm/utils";
+import { useDebouncedCallback } from "@/hooks/useDebounce";
 import { cn } from "@/utils/cn";
 import { Events } from "@/utils/events";
 import { Objects } from "@/utils/objects";
@@ -1680,6 +1681,8 @@ export const AddModelForm: React.FC<{
   const [provider, setProvider] = useState<ProviderId | "custom" | null>(null);
   const [customProviderName, setCustomProviderName] = useState("");
   const [modelName, setModelName] = useState("");
+  const hideModelAdded = useDebouncedCallback(() => setModelAdded(false), 2000);
+  useEffect(() => () => hideModelAdded.cancel(), [hideModelAdded]);
 
   const providerSelectId = useId();
   const customProviderInputId = useId();
@@ -1724,9 +1727,8 @@ export const AddModelForm: React.FC<{
     onSubmit(form.getValues());
     resetForm();
 
-    // Show model added message for 2 seconds
     setModelAdded(true);
-    setTimeout(() => setModelAdded(false), 2000);
+    hideModelAdded();
   };
 
   const providerClassName = "w-40 truncate";
