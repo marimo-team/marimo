@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import gc
 from typing import TYPE_CHECKING
 from unittest.mock import patch
 
@@ -9,9 +10,11 @@ import pytest
 
 from marimo._ast import codegen, toplevel
 from marimo._ast.cell import CellConfig
+from marimo._ast.parse import parse_notebook
 from marimo._ast.toplevel import TopLevelStatus
 from marimo._ast.visitor import VariableData
 from marimo._types.ids import CellId_t
+from tests._runtime._helpers.performance import assert_gc_budget
 from tests.utils import assert_call_counts
 
 if TYPE_CHECKING:
@@ -205,3 +208,17 @@ def test_save_ignores_metadata_on_shared_ast_nodes(monkeypatch) -> None:
     toplevel._compile_for_serialization.cache_clear()
     with assert_call_counts({"marimo._ast.toplevel.compile_cell": 1}):
         assert codegen.generate_filecontents(codes, names, configs) == expected
+
+
+def test_parse_notebook_pauses_gc() -> None:
+    size = 500
+    contents = codegen.generate_filecontents(
+        [f"x_{i} = [{i}]" for i in range(size)],
+        ["_"] * size,
+        [CellConfig() for _ in range(size)],
+    )
+    with assert_gc_budget(10):
+        notebook = parse_notebook(contents)
+    assert notebook is not None
+    assert len(notebook.cells) == size
+    assert gc.isenabled()

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import cProfile
+import gc
 from contextlib import contextmanager
 from inspect import unwrap
 from typing import TYPE_CHECKING, Any
@@ -34,3 +35,31 @@ def assert_call_budget(
         assert count <= limit, (
             f"{function.__qualname__}: {count} calls exceeds budget of {limit}"
         )
+
+
+@contextmanager
+def assert_gc_budget(collections: int) -> Iterator[None]:
+    """Bound cyclic garbage collections during an operation.
+
+    Use this to check that allocation-heavy work runs under `gc_paused()`.
+    The threshold is lowered so that unpaused work collects many times;
+    budget for the few collections that allocations around the pause cause.
+    """
+    count = 0
+
+    def on_collection(phase: str, info: dict[str, int]) -> None:
+        nonlocal count
+        del info
+        count += phase == "start"
+
+    threshold = gc.get_threshold()
+    gc.set_threshold(10)
+    gc.callbacks.append(on_collection)
+    try:
+        yield
+    finally:
+        gc.callbacks.remove(on_collection)
+        gc.set_threshold(*threshold)
+    assert count <= collections, (
+        f"{count} garbage collections exceeds budget of {collections}"
+    )
