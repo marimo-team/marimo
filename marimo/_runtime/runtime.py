@@ -46,7 +46,6 @@ from marimo._config.types import ExecutionType, OnCellChangeType
 from marimo._core.protocol import ExecutionId, Revision
 from marimo._dependencies.dependencies import DependencyManager
 from marimo._entrypoints.registry import EntryPointRegistry
-from marimo._lint.validate_graph import check_for_errors
 from marimo._messaging.cell_output import CellChannel
 from marimo._messaging.command_output import command_console
 from marimo._messaging.context import (
@@ -1370,6 +1369,8 @@ class Kernel:
         Returns:
         - set of cells that must be run to return kernel to consistent state
         """
+        from marimo._lint.validate_graph import check_for_errors
+
         LOGGER.debug("Mutating graph.")
         LOGGER.debug("Current set of errors: %s", self.errors)
         # Invalidate the cached notebook→source position map so that
