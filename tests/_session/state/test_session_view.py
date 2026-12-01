@@ -49,6 +49,7 @@ from marimo._messaging.notification import (
     PackageStatusType,
     PdbInputNotification,
     PdbOutputNotification,
+    RemoveUIElementsNotification,
     SQLDatabaseMetadata,
     SQLMetadata,
     SQLSchemaListPreviewNotification,
@@ -56,6 +57,7 @@ from marimo._messaging.notification import (
     SQLTablePreviewNotification,
     StartupLogsNotification,
     StartupProgressNotification,
+    UIElementMessageNotification,
     VariableDeclarationNotification,
     VariableRemoval,
     VariablesNotification,
@@ -80,7 +82,13 @@ from marimo._session.state.session_view import (
     SnapshotScope,
 )
 from marimo._sql.engines.duckdb import INTERNAL_DUCKDB_ENGINE
-from marimo._types.ids import CellId_t, RequestId, VariableName, WidgetModelId
+from marimo._types.ids import (
+    CellId_t,
+    RequestId,
+    UIElementId,
+    VariableName,
+    WidgetModelId,
+)
 from marimo._utils.parse_dataclass import parse_raw
 
 cell_id = CellId_t("cell_1")
@@ -445,6 +453,36 @@ def test_model_update_without_open_ignored(
         )
     )
     assert model_id not in session_view.model_states
+
+
+def test_remove_ui_elements_drops_their_messages(
+    session_view: SessionView,
+) -> None:
+    def message(ui_element: str) -> UIElementMessageNotification:
+        return UIElementMessageNotification(
+            ui_element=UIElementId(ui_element),
+            message={"type": "stream_chunk"},
+        )
+
+    removal = RemoveUIElementsNotification(cell_id=CellId_t("Hbol"))
+    # Elements are numbered per run, so a rerun reuses `Hbol-0`.
+    for _ in range(3):
+        session_view.add_notification(removal)
+        session_view.add_notification(message("Hbol-0"))
+    session_view.add_notification(message("Hbol-1"))
+    session_view.add_notification(message("Hbolx-0"))
+
+    assert session_view.ui_element_messages == {
+        UIElementId("Hbol-0"): [message("Hbol-0")],
+        UIElementId("Hbol-1"): [message("Hbol-1")],
+        UIElementId("Hbolx-0"): [message("Hbolx-0")],
+    }
+
+    session_view.add_notification(removal)
+
+    assert session_view.ui_element_messages == {
+        UIElementId("Hbolx-0"): [message("Hbolx-0")],
+    }
 
 
 def test_model_multiple_models(session_view: SessionView) -> None:

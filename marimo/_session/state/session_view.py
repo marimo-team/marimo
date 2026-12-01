@@ -33,6 +33,7 @@ from marimo._messaging.notification import (
     NotificationMessage,
     PdbInputNotification,
     PdbOutputNotification,
+    RemoveUIElementsNotification,
     SQLSchemaListPreviewNotification,
     SQLTableListPreviewNotification,
     SQLTablePreviewNotification,
@@ -607,6 +608,16 @@ class SessionView:
             if ui_element_id not in self.ui_element_messages:
                 self.ui_element_messages[ui_element_id] = []
             self.ui_element_messages[ui_element_id].append(notification)
+
+        elif isinstance(notification, RemoveUIElementsNotification):
+            # Mirrors the frontend registry: ids are `<cell_id>-<n>`, and
+            # reruns reuse them, so old messages would replay to new elements.
+            prefix = f"{notification.cell_id}-"
+            self.ui_element_messages = {
+                ui_element_id: messages
+                for ui_element_id, messages in self.ui_element_messages.items()
+                if not ui_element_id.startswith(prefix)
+            }
 
         elif isinstance(notification, ModelLifecycleNotification):
             model_id = notification.model_id
