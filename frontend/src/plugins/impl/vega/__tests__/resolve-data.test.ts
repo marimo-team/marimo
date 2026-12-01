@@ -1,13 +1,11 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-// @ts-expect-error vega-loader has no types
-import { loader as createVegaLoader } from "vega-loader";
 import { hasRunAnyCellAtom } from "@/components/editor/cell/useRunCells";
 import { userConfigAtom } from "@/core/config/config";
 import { parseUserConfig } from "@/core/config/config-schema";
 import { initialModeAtom } from "@/core/mode";
 import { store } from "@/core/state/jotai";
-import { vegaLoader, withTrustedDataUrls } from "../loader";
+import { createEmbedLoader, vegaLoadData, vegaLoader } from "../loader";
 import { resolveVegaSpecData } from "../resolve-data";
 import type { VegaLiteSpec } from "../types";
 
@@ -292,19 +290,92 @@ describe("data URLs before the notebook is trusted", () => {
     expect(Object.values(result.datasets ?? {})).toEqual([[{ a: 1 }]]);
   });
 
-  it("refuses URLs that Vega loads itself", async () => {
-    const embedLoader = withTrustedDataUrls(createVegaLoader());
+  // `fetch` resolves these against the page, so they reach the server
+  const serverUrls = [
+    download,
+    "http:/api/files/download?path=/etc/passwd",
+    "http:api/files/download?path=/etc/passwd",
+    "HTTP:/api/files/download?path=/etc/passwd",
+    `//${window.location.host}/api/files/download?path=/etc/passwd`,
+  ];
+  const virtualFile = "./@file/123-data.csv";
+  const virtualFileHref = new URL(virtualFile, document.baseURI).href;
+  const dataflow = { context: "dataflow", response: "csv" } as const;
+
+  it.each(serverUrls)("vegaLoadData refuses %s", async (url) => {
+    const load = vi.spyOn(vegaLoader, "load");
+    const fetch = vi.spyOn(globalThis, "fetch");
+    await expect(vegaLoadData(url, { type: "csv" })).rejects.toThrow(
+      "Run the notebook to load data",
+    );
+    await expect(vegaLoadData(url, { type: "arrow" })).rejects.toThrow(
+      "Run the notebook to load data",
+    );
+    expect(load).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("vegaLoadData fetches the URL it checked", async () => {
+    const load = vi.spyOn(vegaLoader, "load").mockResolvedValue("a\n1");
+    await expect(vegaLoadData(virtualFile, { type: "csv" })).resolves.toEqual([
+      { a: 1 },
+    ]);
+    expect(load).toHaveBeenCalledWith(virtualFileHref);
+
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockRejectedValue(new Error("offline"));
+    const arrowFile = "./@file/123-data.arrow";
+    await expect(vegaLoadData(arrowFile, { type: "arrow" })).rejects.toThrow(
+      "offline",
+    );
+    expect(fetch).toHaveBeenCalledWith(
+      new URL(arrowFile, document.baseURI).href,
+    );
+  });
+
+  it.each(serverUrls)("the embed loader refuses %s", async (url) => {
+    const embedLoader = createEmbedLoader({});
     const http = vi.spyOn(embedLoader, "http").mockResolvedValue("a\n1");
     const file = vi.spyOn(embedLoader, "file").mockResolvedValue("a\n1");
 
-    await expect(embedLoader.load(download)).rejects.toThrow(
+    await expect(embedLoader.load(url)).rejects.toThrow(
       "Run the notebook to load data",
     );
     expect(http).not.toHaveBeenCalled();
     expect(file).not.toHaveBeenCalled();
+  });
 
-    await expect(embedLoader.load("./@file/123-data.csv")).resolves.toBe(
-      "a\n1",
+  // Vega fetches the `href` that `sanitize` returns
+  it("the embed loader returns the URL it checked", async () => {
+    const embedLoader = createEmbedLoader({});
+    await expect(
+      embedLoader.sanitize(virtualFile, dataflow),
+    ).resolves.toMatchObject({
+      href: virtualFileHref,
+    });
+  });
+
+  it("the embed loader keeps the chart's loader options", async () => {
+    const embedLoader = createEmbedLoader({
+      usermeta: {
+        embedOptions: { loader: { baseURL: "https://example.com/data/" } },
+      },
+    });
+    await expect(
+      embedLoader.sanitize("cars.csv", dataflow),
+    ).resolves.toMatchObject({
+      href: "https://example.com/data/cars.csv",
+    });
+  });
+
+  it("the embed loader leaves link URLs to Vega", async () => {
+    const embedLoader = createEmbedLoader({});
+    await expect(
+      embedLoader.sanitize("#details", { context: "href" }),
+    ).resolves.toMatchObject({ href: "#details" });
+    await expect(embedLoader.sanitize(download, dataflow)).rejects.toThrow(
+      "Run the notebook to load data",
     );
   });
 });

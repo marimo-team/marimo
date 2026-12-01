@@ -1,7 +1,7 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import { hasRunAnyCellAtom } from "@/components/editor/cell/useRunCells";
-import { asRemoteURL } from "@/core/runtime/config";
+import { getRuntimeManager } from "@/core/runtime/config";
 import {
   hasTrustedExportContext,
   hasTrustedNotebookContext,
@@ -42,36 +42,57 @@ export function isTrustedVirtualFileUrl(url: unknown): url is string {
 }
 
 /**
- * Whether a plugin may fetch data (e.g. a Vega `data.url`) from `url`.
+ * The URL a plugin may fetch data (e.g. a Vega `data.url`) from, or `null` if
+ * it may not. Callers must fetch the returned URL, not the original string.
  *
  * Before the notebook is trusted, outputs on screen may come from a session
  * cache, and the HTML sanitizer lets `<marimo-*>` elements through, so their
  * URLs are untrusted. A same-origin URL could read marimo's authenticated API
  * (e.g. `/api/files/download`), so until then the only marimo server URLs
  * allowed are virtual files. Other origins and inline `data:`/`blob:` URLs
- * cannot reach the server.
+ * cannot reach the server. The check compares origins, so loopback aliases of
+ * the server (`127.0.0.1` vs `localhost`, `[::1]`) count as other origins;
+ * the browser sends no cookies with those requests, so they are
+ * unauthenticated.
+ *
+ * Before trust, the result is the absolute `href` of `url` resolved against
+ * the runtime URL, so the URL that is checked is the URL that is fetched
+ * (e.g. `http:/api/...` resolves against the server, not to host `api`).
  */
-export function isTrustedDataFetchUrl(url: string): boolean {
+export function resolveTrustedDataFetchUrl(url: string): string | null {
   if (hasTrustedNotebookContext()) {
-    return true;
+    return url;
   }
   let resolved: URL;
   try {
-    resolved = asRemoteURL(url);
+    resolved = resolveAgainstRuntime(url);
   } catch {
-    return false;
+    return null;
   }
   if (resolved.protocol === "data:" || resolved.protocol === "blob:") {
-    return true;
+    return resolved.href;
   }
   if (resolved.protocol !== "http:" && resolved.protocol !== "https:") {
-    return false;
+    return null;
   }
-  const virtualFileRoot = asRemoteURL("./@file/");
+  const virtualFileRoot = resolveAgainstRuntime("./@file/");
   if (resolved.origin === virtualFileRoot.origin) {
-    return resolved.pathname.startsWith(virtualFileRoot.pathname);
+    return resolved.pathname.startsWith(virtualFileRoot.pathname)
+      ? resolved.href
+      : null;
   }
-  return resolved.origin !== window.location.origin;
+  return resolved.origin === window.location.origin ? null : resolved.href;
+}
+
+/**
+ * Unlike `asRemoteURL`, always resolves with the runtime URL as the base, the
+ * way `fetch` resolves with the page URL as the base.
+ */
+function resolveAgainstRuntime(url: string): URL {
+  const base = getRuntimeManager()
+    .httpURL.toString()
+    .replace(/^blob:/, "");
+  return new URL(url, base);
 }
 
 /**

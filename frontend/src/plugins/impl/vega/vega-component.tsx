@@ -8,7 +8,7 @@ import useEvent from "react-use-event-hook";
 import { useVegaEmbed } from "react-vega";
 import type { View } from "vega";
 // @ts-expect-error vega-typings does not include formats
-import { formats, loader as createVegaLoader } from "vega-loader";
+import { formats } from "vega-loader";
 import { tooltipHandler } from "@/components/charts/tooltip";
 import type { SignalListener } from "@/components/charts/types";
 import { Alert, AlertTitle } from "@/components/ui/alert";
@@ -24,7 +24,7 @@ import { Objects } from "@/utils/objects";
 import { ErrorBanner } from "../common/error-banner";
 import { fixRelativeUrl } from "./fix-relative-url";
 import { arrow } from "./formats";
-import { withTrustedDataUrls } from "./loader";
+import { createEmbedLoader } from "./loader";
 import { makeSelectable } from "./make-selectable";
 import { getSelectionParamNames, ParamNames } from "./params";
 import { resolveVegaSpecData } from "./resolve-data";
@@ -34,9 +34,6 @@ import { getContainerWidth } from "./utils";
 
 // register arrow reader under type 'arrow'
 formats("arrow", arrow);
-
-const embedLoader = withTrustedDataUrls(createVegaLoader());
-
 export interface Data {
   spec: VegaLiteSpec;
   chartSelection: boolean | "point" | "interval";
@@ -142,6 +139,7 @@ const LoadedVegaComponent = ({
       fieldSelection,
     });
   }, [specMemo, chartSelection, fieldSelection]);
+  const embedLoader = useMemo(() => createEmbedLoader(specMemo), [specMemo]);
   const names = useMemo(
     () => getSelectionParamNames(selectableSpec),
     [selectableSpec],

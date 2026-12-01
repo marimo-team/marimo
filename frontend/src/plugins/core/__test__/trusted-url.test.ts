@@ -5,7 +5,10 @@ import { userConfigAtom } from "@/core/config/config";
 import { parseUserConfig } from "@/core/config/config-schema";
 import { initialModeAtom } from "@/core/mode";
 import { store } from "@/core/state/jotai";
-import { isTrustedDataFetchUrl, isTrustedVirtualFileUrl } from "../trusted-url";
+import {
+  isTrustedVirtualFileUrl,
+  resolveTrustedDataFetchUrl,
+} from "../trusted-url";
 
 type ExportContextWindow = Window & {
   __MARIMO_EXPORT_CONTEXT__?: {
@@ -203,7 +206,7 @@ describe("isTrustedVirtualFileUrl", () => {
   });
 });
 
-describe("isTrustedDataFetchUrl", () => {
+describe("resolveTrustedDataFetchUrl", () => {
   let trustStateSnapshot: ReturnType<typeof snapshotTrustState>;
 
   beforeEach(() => {
@@ -222,7 +225,9 @@ describe("isTrustedDataFetchUrl", () => {
     "https://cdn.jsdelivr.net/npm/vega-datasets@2/data/cars.json",
     "data:text/csv;base64,YQox",
   ])("accepts %s before the notebook is trusted", (url) => {
-    expect(isTrustedDataFetchUrl(url)).toBe(true);
+    expect(resolveTrustedDataFetchUrl(url)).toBe(
+      new URL(url, document.baseURI).href,
+    );
   });
 
   it.each([
@@ -233,12 +238,19 @@ describe("isTrustedDataFetchUrl", () => {
     "./@file/%2e%2e/api/files/download?path=/etc/passwd",
     "data.csv",
     "file:///etc/passwd",
+    // `fetch` resolves these against the page, so they reach the server
+    "http:/api/files/download?path=/etc/passwd",
+    "http:api/files/download?path=/etc/passwd",
+    "HTTP:/api/files/download?path=/etc/passwd",
+    `//${window.location.host}/api/files/download?path=/etc/passwd`,
   ])("rejects %s before the notebook is trusted", (url) => {
-    expect(isTrustedDataFetchUrl(url)).toBe(false);
+    expect(resolveTrustedDataFetchUrl(url)).toBeNull();
   });
 
-  it("accepts same-origin URLs once the user has run a cell", () => {
+  it("returns same-origin URLs unchanged once the user has run a cell", () => {
     store.set(hasRunAnyCellAtom, true);
-    expect(isTrustedDataFetchUrl("public/data.csv")).toBe(true);
+    expect(resolveTrustedDataFetchUrl("public/data.csv")).toBe(
+      "public/data.csv",
+    );
   });
 });

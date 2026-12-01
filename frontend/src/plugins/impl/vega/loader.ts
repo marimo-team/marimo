@@ -2,7 +2,9 @@
 
 import { tableFromIPC } from "@uwdata/flechette";
 import type { Loader as VegaLoader } from "vega";
-import { isTrustedDataFetchUrl } from "@/plugins/core/trusted-url";
+// @ts-expect-error vega-loader has no types
+import { loader as createVegaLoader } from "vega-loader";
+import { resolveTrustedDataFetchUrl } from "@/plugins/core/trusted-url";
 import { Logger } from "@/utils/Logger";
 import { Objects } from "@/utils/objects";
 import { batchedArrowLoader, createBatchedLoader } from "./batched";
@@ -147,25 +149,46 @@ typeParsers.boolean = customBooleanParser;
 
 export const vegaLoader = createBatchedLoader();
 
-function assertTrustedDataUrl(url: string): void {
-  if (!isTrustedDataFetchUrl(url)) {
+function trustedDataUrl(url: string): string {
+  const href = resolveTrustedDataFetchUrl(url);
+  if (href === null) {
     throw new Error(`Run the notebook to load data from ${url}`);
   }
+  return href;
 }
 
 /**
  * Vega fetches some URLs itself (e.g. lookup transforms, Vega specs, image
  * marks), so its loader must apply the same check as `vegaLoadData`.
+ * Link URLs (`context: "href"`) are navigated to, not fetched, so they are
+ * left to the wrapped loader.
  */
-export function withTrustedDataUrls(loader: VegaLoader): VegaLoader {
+function withTrustedDataUrls(loader: VegaLoader): VegaLoader {
   return {
     ...loader,
     async sanitize(uri, options) {
       const result = await loader.sanitize(uri, options);
-      assertTrustedDataUrl(result.href);
+      if (options?.context !== "href") {
+        result.href = trustedDataUrl(result.href);
+      }
       return result;
     },
   };
+}
+
+/**
+ * The loader for vega-embed. vega-embed ignores the spec's
+ * `usermeta.embedOptions.loader` options when it is given a loader, so the
+ * loader is built from those options.
+ */
+export function createEmbedLoader(spec: { usermeta?: unknown }): VegaLoader {
+  const usermeta = spec.usermeta as
+    | { embedOptions?: { loader?: unknown } }
+    | undefined;
+  const options = usermeta?.embedOptions?.loader;
+  return withTrustedDataUrls(
+    createVegaLoader(typeof options === "object" ? options : undefined),
+  );
 }
 
 /**
@@ -188,11 +211,11 @@ export async function vegaLoadData<T = object>(
   } = {},
 ): Promise<T[]> {
   const { handleBigIntAndNumberLike = false, replacePeriod = false } = opts;
-  assertTrustedDataUrl(url);
+  const href = trustedDataUrl(url);
 
   // Handle arrow data
   if (url.endsWith(".arrow") || format?.type === "arrow") {
-    const arrow = await batchedArrowLoader(url);
+    const arrow = await batchedArrowLoader(href);
     return tableFromIPC(arrow, {
       useProxy: true,
       useDate: true,
@@ -211,7 +234,7 @@ export async function vegaLoadData<T = object>(
 
   // Load the data
   try {
-    let csvOrJsonData = await vegaLoader.load(url);
+    let csvOrJsonData = await vegaLoader.load(href);
     if (!format) {
       // Infer by trying to parse
       if (typeof csvOrJsonData === "string") {
