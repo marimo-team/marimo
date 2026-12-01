@@ -7,8 +7,9 @@ import { MockExecutions } from "@/__mocks__/executions";
 import { MockNotebook } from "@/__mocks__/notebook";
 import { cellId } from "@/__tests__/branded";
 import { HtmlOutput } from "@/components/editor/output/HtmlOutput";
-import { cellIdsAtom, notebookAtom } from "@/core/cells/cells";
+import { cellIdsAtom, notebookAtom, notebookOutline } from "@/core/cells/cells";
 import type { CellId } from "@/core/cells/ids";
+import { cellOutlineAtom, cellOutputAtom } from "@/core/executions";
 import { useCellOutput } from "@/core/executions/hooks";
 import { FloatingOutline } from "../floating-outline";
 
@@ -49,28 +50,39 @@ function mountOutline(firstHtml: string, secondHtml = "") {
     notebookAtom,
     MockNotebook.notebookState({ cellData: { [first]: {}, [second]: {} } }),
   );
-  const executions = (a: string, b: string) => [
-    MockExecutions.shown(first, { mimetype: "text/html", data: a }),
-    MockExecutions.shown(second, { mimetype: "text/html", data: b }),
-  ];
+  const executions = (a: string, b: string, elapsedMs = 1500) => {
+    const execution = MockExecutions.took(first, elapsedMs);
+    return [
+      [
+        execution,
+        MockExecutions.output(execution, {
+          mimetype: "text/markdown",
+          data: a,
+        }),
+      ],
+      MockExecutions.shown(second, { mimetype: "text/html", data: b }),
+    ];
+  };
   const replica = MockExecutions.seed(store, executions(firstHtml, secondHtml));
 
-  render(
+  const view = render(
     <Provider store={store}>
       <Notebook />
     </Provider>,
   );
 
   return {
-    show(a: string, b = secondHtml) {
-      const next = MockExecutions.inputs(executions(a, b));
-      act(() => {
+    store,
+    unmount: view.unmount,
+    async show(a: string, b = secondHtml, elapsedMs = 1500) {
+      const next = MockExecutions.inputs(executions(a, b, elapsedMs));
+      await act(() => {
         store.set(replica.executionsAtom, next.executions);
         store.set(replica.resultsAtom, next.results);
       });
     },
-    moveSecondBeforeFirst() {
-      act(() => {
+    async moveSecondBeforeFirst() {
+      await act(() => {
         store.set(notebookAtom, (state) => ({
           ...state,
           cellIds: [second, first],
@@ -83,10 +95,12 @@ function mountOutline(firstHtml: string, secondHtml = "") {
 function trackPageSearches() {
   const cssAll = vi.spyOn(document, "querySelectorAll");
   const css = vi.spyOn(document, "querySelector");
+  const id = vi.spyOn(document, "getElementById");
   const xpath = vi.spyOn(document, "evaluate");
 
   return (expected: number) => {
     expect(cssAll.mock.calls.length + css.mock.calls.length).toBe(expected);
+    expect(id).not.toHaveBeenCalled();
     expect(xpath).not.toHaveBeenCalled();
     cssAll.mockClear();
     css.mockClear();
@@ -105,6 +119,7 @@ class TestIntersectionObserver extends IntersectionObserver {
   }
 
   public override observe = vi.fn<(element: Element) => void>();
+  public override disconnect = vi.fn();
 
   public emit(changes: [Element, boolean][]) {
     this.notify(
@@ -133,6 +148,112 @@ afterEach(() => {
 });
 
 describe("floating outline", () => {
+  it("reuses heading values and targets after a timestamp-only rerun", async () => {
+    vi.stubGlobal("IntersectionObserver", TestIntersectionObserver);
+    const html = "<h1>First</h1><h2>Second</h2>";
+    const expectSearches = trackPageSearches();
+    const { store, show } = mountOutline(html);
+    expectSearches(1);
+
+    const initialOutput = store.get(cellOutputAtom(first));
+    const initialCell = store.get(cellOutlineAtom(first));
+    const initialNotebook = store.get(notebookOutline);
+    const parseHtml = vi.spyOn(DOMParser.prototype, "parseFromString");
+    const heading = screen.getByText("Second", { selector: "h2" });
+    const button = screen.getByRole("button", { name: "Second" });
+    const [observer] = observers;
+
+    await show(html, "", 3000);
+
+    expect(store.get(cellOutputAtom(first))).toEqual({
+      ...initialOutput,
+      timestamp: Date.parse(MockExecutions.T0) / 1000 + 3,
+    });
+    expect(store.get(cellOutlineAtom(first))).toBe(initialCell);
+    expect(store.get(notebookOutline)).toBe(initialNotebook);
+    expect(parseHtml).not.toHaveBeenCalled();
+    expect(screen.getByText("Second", { selector: "h2" })).toBe(heading);
+    expect(observers).toEqual([observer]);
+    expectSearches(0);
+
+    fireEvent.mouseEnter(button);
+    act(() => button.focus());
+    await act(() => observer.emit([[heading, true]]));
+    expect(button).toHaveClass("bg-foreground");
+    expectSearches(0);
+
+    await show(`${html}<p>New paragraph</p>`);
+    expect(screen.getByText("New paragraph")).toBeInTheDocument();
+    expect(store.get(cellOutlineAtom(first))).toBe(initialCell);
+    expect(store.get(notebookOutline)).toBe(initialNotebook);
+    expect(observers).toEqual([observer]);
+    expectSearches(0);
+  });
+
+  it("refreshes navigation and active tracking after an identical subtree replacement", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("IntersectionObserver", TestIntersectionObserver);
+    const expectSearches = trackPageSearches();
+    const { store, unmount } = mountOutline(
+      "<h2><em>Results</em></h2>",
+      "<h2><em>Results</em></h2>",
+    );
+    expectSearches(1);
+
+    const initial = store.get(notebookOutline);
+    const [firstHeading, oldHeading] = screen
+      .getAllByText("Results", {
+        selector: "h2 em",
+      })
+      .map((label) => label.parentElement!);
+    const oldScroll = vi.fn();
+    oldHeading.scrollIntoView = oldScroll;
+    const replacement = document.createElement("h2");
+    replacement.innerHTML = oldHeading.innerHTML;
+    const newScroll = vi.fn();
+    replacement.scrollIntoView = newScroll;
+    const wrapper = document.createElement("section");
+    wrapper.append(replacement);
+    const [oldObserver] = observers;
+    const [firstButton, secondButton] = screen.getAllByRole("button");
+    fireEvent.mouseEnter(secondButton);
+    const [, secondLink] = screen.getAllByRole("link");
+    act(() => secondLink.focus());
+    act(() => oldObserver.emit([[firstHeading, true]]));
+    expect(firstButton).toHaveClass("bg-foreground");
+    expectSearches(0);
+
+    await act(async () => oldHeading.replaceWith(wrapper));
+
+    expect(store.get(notebookOutline)).toBe(initial);
+    expectSearches(1);
+    const [, newObserver] = observers;
+    expect(oldObserver.disconnect).toHaveBeenCalledOnce();
+    expect(newObserver.observe.mock.calls.flat()).toEqual([
+      firstHeading,
+      replacement,
+    ]);
+    expect(secondLink).toHaveFocus();
+
+    fireEvent.click(secondButton);
+    fireEvent.click(secondLink);
+    fireEvent.keyDown(secondLink, { key: "Enter" });
+    expect(newScroll).toHaveBeenCalledTimes(3);
+    expect(oldScroll).not.toHaveBeenCalled();
+
+    act(() => newObserver.emit([[replacement, true]]));
+    act(() => oldObserver.emit([[firstHeading, true]]));
+    expect(secondButton).toHaveClass("bg-foreground");
+    expect(secondLink).toHaveClass("text-accent-foreground");
+    expect(firstButton).not.toHaveClass("bg-foreground");
+    expectSearches(0);
+
+    unmount();
+    expect(newObserver.disconnect).toHaveBeenCalledOnce();
+    await act(() => replacement.remove());
+    expectSearches(0);
+  });
+
   it("uses the same exact, ordered targets for navigation and active tracking", () => {
     vi.useFakeTimers();
     vi.stubGlobal("IntersectionObserver", TestIntersectionObserver);
@@ -219,7 +340,7 @@ describe("floating outline", () => {
     { count: 100, role: "button" },
   ])(
     "resolves added, renamed, reordered, and removed headings in one pass with $count extra headings",
-    ({ count, role }) => {
+    async ({ count, role }) => {
       vi.stubGlobal("IntersectionObserver", TestIntersectionObserver);
       const extra = Array.from({ length: count }, (_, i) => `Extra ${i}`);
       const extraHtml = extra.map((name) => `<h4>${name}</h4>`).join("");
@@ -242,16 +363,16 @@ describe("floating outline", () => {
       const focused = screen.getByRole(role, { name: "Second ID" });
       act(() => focused.focus());
 
-      notebook.show(`<h1>Renamed</h1><h2>Added</h2>${extraHtml}`);
+      await notebook.show(`<h1>Renamed</h1><h2>Added</h2>${extraHtml}`);
       expectSearches(1);
       expectOrder(["Renamed", "Added", ...extra, "First ID", "Second ID"]);
       expect(focused).toHaveFocus();
 
-      notebook.moveSecondBeforeFirst();
+      await notebook.moveSecondBeforeFirst();
       expectSearches(1);
       expectOrder(["First ID", "Second ID", "Renamed", "Added", ...extra]);
 
-      notebook.show(`<h1>Renamed</h1>${extraHtml}`);
+      await notebook.show(`<h1>Renamed</h1>${extraHtml}`);
       expectSearches(1);
       expectOrder(["First ID", "Second ID", "Renamed", ...extra]);
       expect(screen.getByRole(role, { name: "Second ID" })).toBe(focused);

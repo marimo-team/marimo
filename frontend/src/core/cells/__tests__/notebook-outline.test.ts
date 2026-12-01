@@ -56,6 +56,16 @@ describe("notebookOutline", () => {
     });
   });
 
+  it("returns an empty outline in a runtime without DOMParser", () => {
+    vi.stubGlobal("DOMParser", undefined);
+    try {
+      const { store } = setup();
+      expect(store.get(notebookOutline)).toEqual({ items: [] });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("does not notify outline subscribers when cell code changes", () => {
     const { store } = setup();
     const initial = store.get(notebookOutline);

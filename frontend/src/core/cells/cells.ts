@@ -2,6 +2,7 @@
 
 import type { EditorView } from "@codemirror/view";
 import type * as Protocol from "@marimo-team/client/protocol";
+import { dequal } from "dequal";
 import { type Atom, atom, useAtom, useAtomValue } from "jotai";
 import { atomFamily, selectAtom, splitAtom } from "jotai/utils";
 import { createRef, type ReducerWithoutAction } from "react";
@@ -17,6 +18,7 @@ import {
   releaseCellOutputAtoms,
 } from "@/core/executions";
 import type { CellColumnId } from "./layout";
+import { Functions } from "@/utils/functions";
 import { invariant } from "@/utils/invariant";
 import { Logger } from "@/utils/Logger";
 import { Objects } from "@/utils/objects";
@@ -491,8 +493,14 @@ export const cellOutlinesAtom = createDeepEqualAtom(
 );
 
 /** The notebook's table of contents, in document order. */
-export const notebookOutline = atom((get) =>
-  mergeOutlines(get(cellIdsAtom).map((cellId) => get(cellOutlineAtom(cellId)))),
+export const notebookOutline = selectAtom(
+  atom((get) =>
+    mergeOutlines(
+      get(cellIdsAtom).map((cellId) => get(cellOutlineAtom(cellId))),
+    ),
+  ),
+  Functions.identity,
+  dequal,
 );
 
 export const cellErrorCount = atom((get) => get(cellErrorsAtom).length);

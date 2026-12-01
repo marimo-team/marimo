@@ -7,7 +7,6 @@ import { dequal } from "dequal";
 import { atom, type Atom, type createStore } from "jotai";
 import { atomFamily, selectAtom } from "jotai/utils";
 import type { CellId } from "@/core/cells/ids";
-import type { Outline } from "@/core/cells/outline";
 import { parseOutline } from "@/core/dom/outline";
 import {
   ConnectionState,
@@ -22,6 +21,7 @@ import {
   activeNotebookReplicaAtom,
   activeNotebookFrameAtom,
 } from "@/core/session/active-notebook";
+import { Functions } from "@/utils/functions";
 import { type CellFreshnessInputs, freshnessOf } from "./freshness";
 import {
   type CellOutputInputs,
@@ -388,9 +388,15 @@ export const cellFreshnessForAtom = atomFamily((id: Protocol.CellId) =>
 );
 
 /** The headings in a cell's output, for the table of contents and folding. */
-export const cellOutlineAtom = atomFamily((cellId: CellId) =>
-  atom((get): Outline | null => parseOutline(get(cellOutputAtom(cellId)))),
-);
+export const cellOutlineAtom = atomFamily((cellId: CellId) => {
+  const content = selectAtom(
+    cellOutputAtom(cellId),
+    Functions.identity,
+    (previous, next) =>
+      previous?.mimetype === next?.mimetype && previous?.data === next?.data,
+  );
+  return selectAtom(content, parseOutline, dequal);
+});
 
 /** Drop the cached atoms of a cell that left the document. */
 export function releaseCellOutputAtoms(cellId: CellId): void {

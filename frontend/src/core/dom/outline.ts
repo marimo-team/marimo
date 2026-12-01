@@ -7,7 +7,15 @@ import type { Outline, OutlineItem } from "../cells/outline";
 import type { CellOutput } from "@/core/executions/output";
 import type { OutputMessage } from "../kernel/messages";
 
-const HEADER_TAGS = "h1, h2, h3, h4, h5, h6";
+export const OUTLINE_HEADING_TAGS: ReadonlySet<string> = new Set([
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+]);
+const HEADER_TAGS = [...OUTLINE_HEADING_TAGS].join(", ");
 const OUTSIDE_WIDGETS =
   ":not(:is(marimo-carousel, marimo-tabs, marimo-accordion, marimo-sidebar) *)";
 const OUTLINE_HEADINGS = `:is(${HEADER_TAGS})${OUTSIDE_WIDGETS}`;
