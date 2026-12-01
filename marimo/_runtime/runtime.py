@@ -2913,60 +2913,12 @@ class Kernel:
     def _handle_markdown_cells_on_instantiate(
         self, execution_requests: dict[CellId_t, ExecuteCellCommand]
     ) -> None:
-        """Handle markdown cells during kernel-ready initialization.
-        Mutates the execution_requests to remove markdown cells.
-
-        For cells that contain only markdown (mo.md calls), this method:
-        1. Compiles the cells to extract markdown content
-        2. Renders the markdown to HTML
-        3. Broadcasts the rendered output immediately, as an execution
-        4. Marks the cells as completed (not stale)
-        5. Removes them from pending requests
-
-        NOTE: If 'mo' is not available in the graph definitions, all cells are
-        marked as stale. Regular cells are marked as stale as usual.
-        """
-        # If 'mo' is not available in the graph, mark all cells as stale
-        markdown_cells: dict[CellId_t, str] = {}
-        exports_mo = False
-        for cid, er in execution_requests.items():
-            # Check if cell already exists in graph (to avoid recompilation)
-            cell = self.graph.cells.get(cid)
-            error = None
-
-            # If cell doesn't exist in graph, try to compile it
-            if cell is None:
-                cell, error = self._try_compiling_cell(cid, er.code, [])
-                # Reuse startup compilation when the cell enters the graph,
-                # including when auto-run is disabled.
-                self._startup_cell_cache.store(cid, er.code, cell, error)
-
-            if cell is None or error is not None:
-                continue
-
-            # Check if this is a markdown cell
-            if cell.markdown is not None:
-                # Remove from pending requests since it's effectively "run"
-                markdown_cells[cid] = cell.markdown
-            else:
-                # Regular cell - mark as stale
-                exports_mo |= "mo" in cell.defs
-
-        # Handle as default if no cells export 'mo'
-        if not exports_mo:
-            return
-
-        # Since markdown cell, render and broadcast output
-        # Remove cell from outstanding requests
+        """Render eligible Markdown cells and remove them from pending runs."""
         from marimo._output.md import md
 
-        # Remove markdown cells from pending requests
-        for cell_id, content in markdown_cells.items():
-            html_obj = md(content)
-            mimetype, html_content = html_obj._mime_()
-
-            # The rendered markdown is the cell's result, so it is reported
-            # as an execution like any other.
+        requests = tuple(execution_requests.values())
+        for cell_id, content in self._startup_markdown(requests):
+            mimetype, html_content = md(content)._mime_()
             request = execution_requests.pop(cell_id)
             self._startup_cell_cache.invalidate(cell_id)
             execution = ExecutionAttempt.plan(
@@ -2982,6 +2934,28 @@ class Kernel:
                     status="idle",
                 )
             execution.finish()
+
+    def _startup_markdown(
+        self, requests: Iterable[ExecuteCellCommand]
+    ) -> Iterator[tuple[CellId_t, str]]:
+        """Cache startup compilation and yield static Markdown once `mo` is defined."""
+        waiting: list[tuple[CellId_t, str]] = []
+        exports_mo = False
+        for request in requests:
+            cell_id = request.cell_id
+            cell, error = self._try_compiling_cell(cell_id, request.code, [])
+            self._startup_cell_cache.store(cell_id, request.code, cell, error)
+            if cell is None or error is not None:
+                continue
+            if cell.markdown is not None:
+                if exports_mo:
+                    yield cell_id, cell.markdown
+                else:
+                    waiting.append((cell_id, cell.markdown))
+            elif not exports_mo and "mo" in cell.defs:
+                exports_mo = True
+                yield from waiting
+                waiting.clear()
 
     def load_dotenv(self) -> None:
         dotenvs = default_if_unset(self.user_config.runtime.dotenv, [])
