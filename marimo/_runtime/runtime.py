@@ -701,6 +701,7 @@ class Kernel:
             sys.path.insert(0, "")
 
         self.graph = dataflow.DirectedGraph()
+        self._last_variables_version: int | None = None
         self._last_variables: list[VariableDeclarationNotification] | None = (
             None
         )
@@ -1271,6 +1272,7 @@ class Kernel:
         self,
         cell_id: CellId_t,
         exclude_defs: set[Name] | None = None,
+        *,
         deletion: bool = False,
     ) -> None:
         """Cleanup state associated with this cell.
@@ -1304,10 +1306,21 @@ class Kernel:
 
         cell.set_output(None)
         ctx.cell_lifecycle_registry.dispose(cell_id, deletion=deletion)
-        for descendent in self.graph.descendants(cell_id):
-            ctx.cell_lifecycle_registry.dispose(descendent, deletion=deletion)
+        if deletion:
+            # Traverse before the cell and its outgoing edges disappear.
+            self._dispose_descendants({cell_id}, deletion=True)
         # Also clears frontend virtual files and cached widget values.
         broadcast_notification(RemoveUIElementsNotification(cell_id=cell_id))
+
+    def _dispose_descendants(
+        self, invalidated: set[CellId_t], *, deletion: bool = False
+    ) -> None:
+        # The roots already disposed their own items during invalidation.
+        registry = get_context().cell_lifecycle_registry
+        for cid in dataflow.transitive_closure(
+            self.graph, invalidated, inclusive=False
+        ):
+            registry.dispose(cid, deletion=deletion)
 
     def _deactivate_cell(self, cell_id: CellId_t) -> set[CellId_t]:
         """Deactivate: remove from graph, invalidate state, but keep metadata
@@ -1535,12 +1548,14 @@ class Kernel:
         # Invalidate state defined by error-ed cells, with the exception of
         # names that were defined by valid cells (relevant for multiple
         # definition errors)
-        for cid in all_errors:
-            if cid not in self.graph.cells:
-                # error is a registration error
-                continue
-            self.graph.cells[cid].set_run_result_status("marimo-error")
-            self._invalidate_cell_state(cid, exclude_defs=keep_alive_defs)
+        errored_cells = [cid for cid in all_errors if cid in self.graph.cells]
+        for cid in errored_cells:
+            with self._state_lock:
+                self.graph.cells[cid].set_run_result_status("marimo-error")
+                self._invalidate_cell_state(cid, exclude_defs=keep_alive_defs)
+        if errored_cells:
+            with self._state_lock:
+                self._dispose_descendants(set(errored_cells))
 
         self.errors = all_errors
         for cid in self.errors:
@@ -1568,27 +1583,7 @@ class Kernel:
                 )
             execution.finish()
 
-        # The session uses kernel declarations to prune its runtime resources.
-        if not get_context().is_embedded():
-            variables = [
-                VariableDeclarationNotification(
-                    name=VariableName(variable),
-                    declared_by=sorted(declared_by),
-                    used_by=sorted(
-                        self.graph.get_referring_cells(
-                            variable, language="python"
-                        )
-                    ),
-                )
-                for variable, declared_by in sorted(
-                    self.graph.definitions.items()
-                )
-            ]
-            if variables != self._last_variables:
-                broadcast_notification(
-                    VariablesNotification(variables=variables),
-                )
-                self._last_variables = variables
+        self._broadcast_variables_if_changed()
 
         stale_cells = (
             set(
@@ -1620,7 +1615,40 @@ class Kernel:
         else:
             return cells_registered_without_error.union(stale_cells)
 
-    async def _run_cells(self, cell_ids: set[CellId_t]) -> None:
+    def _broadcast_variables_if_changed(self) -> None:
+        # The session uses kernel declarations to prune its runtime resources.
+        version = self.graph.topology.node_version
+        if (
+            version == self._last_variables_version
+            or get_context().is_embedded()
+        ):
+            return
+        variables = self._variable_declarations()
+        if variables != self._last_variables:
+            broadcast_notification(VariablesNotification(variables=variables))
+            self._last_variables = variables
+        self._last_variables_version = version
+
+    def _variable_declarations(self) -> list[VariableDeclarationNotification]:
+        declarations = {
+            name: VariableDeclarationNotification(
+                name=VariableName(name),
+                declared_by=sorted(declared_by),
+                used_by=[],
+            )
+            for name, declared_by in sorted(self.graph.definitions.items())
+        }
+        for cid in sorted(self.graph.cells):
+            for name in self.graph.cells[cid].refs:
+                if name in declarations:
+                    declarations[name].used_by.append(cid)
+        return list(declarations.values())
+
+    async def _run_cells(
+        self,
+        cell_ids: set[CellId_t],
+        disabled_cells: frozenset[CellId_t] | None = None,
+    ) -> None:
         """Run cells and any state updates they trigger"""
 
         with run_id_context(RUN_ID_CTX.get(None)):
@@ -1633,18 +1661,22 @@ class Kernel:
                 # Snapshot disabled cells that are in an error/cancelled state
                 # BEFORE running, so we can clear them after the run if their
                 # ancestor recovered.
+                if disabled_cells is None:
+                    disabled_cells = self.graph.disabled_cells()
                 pre_run_errored_disabled = {
                     cid
-                    for cid, cell in self.graph.cells.items()
-                    if self.graph.is_disabled(cid)
-                    and cell.run_result_status
+                    for cid in disabled_cells
+                    if self.graph.cells[cid].run_result_status
                     in ("exception", "marimo-error", "cancelled")
                 }
-                while cell_ids := await self._run_cells_internal(cell_ids):
+                while cell_ids := await self._run_cells_internal(
+                    cell_ids, disabled_cells
+                ):
                     LOGGER.debug("Running state updates ...")
                     if self.lazy() and cell_ids:
                         self.graph.set_stale(cell_ids, prune_imports=True)
                         break
+                    disabled_cells = self.graph.disabled_cells()
                 LOGGER.debug("Finished run.")
                 # Clear stale error state from disabled cells whose ancestor
                 # recovered. Uses pre-run snapshot since run_result_status is
@@ -1905,7 +1937,9 @@ class Kernel:
             if isinstance(error, MarimoStrictExecutionError):
                 self.errors[cell_id] = (error,)
 
-    async def _run_cells_internal(self, roots: set[CellId_t]) -> set[CellId_t]:
+    async def _run_cells_internal(
+        self, roots: set[CellId_t], disabled_cells: frozenset[CellId_t]
+    ) -> set[CellId_t]:
         """Run cells, send outputs to frontends
 
         Returns set of cells that need to be re-run due to state updates.
@@ -1922,17 +1956,18 @@ class Kernel:
 
         def invalidate_state(ctx: hook_context.PreparationHookContext) -> None:
             for cid in ctx.cells_to_run:
-                source = self.graph.cells[cid]
-                workspace = ctx.graph.cells[cid].import_workspace
-                workspaces.append(workspace)
                 with self._state_lock:
+                    cell = self.graph.cells[cid]
+                    workspace = cell.import_workspace
+                    workspaces.append(workspace)
                     carried = (
-                        self._imported_values(source)
-                        or source.import_workspace.carried_values
+                        self._imported_values(cell) or workspace.carried_values
                     )
-                    source.import_workspace.carried_values = {}
+                    workspace.carried_values = {}
                     self._invalidate_cell_state(cid)
                     workspace.carried_values = carried
+            with self._state_lock:
+                self._dispose_descendants(set(ctx.cells_to_run))
 
         def finish_cell_execution(
             cell_impl: CellImpl,
@@ -1981,7 +2016,7 @@ class Kernel:
         #                 redirected to frontend (it's printed to console),
         #                 which is incorrect
         try:
-            await runner.run_all()
+            await runner.run_all(disabled_cells)
         finally:
             for workspace in workspaces:
                 workspace.carried_values.clear()
@@ -2450,8 +2485,9 @@ class Kernel:
             )
             self._pending_execution_requests = {}
 
+        disabled_cells = self.graph.disabled_cells()
         for cid, cell_impl in self.graph.cells.items():
-            if cell_impl.stale and not self.graph.is_disabled(cid):
+            if cell_impl.stale and cid not in disabled_cells:
                 cells_to_run.add(cid)
 
         await self._run_cells(
@@ -2459,7 +2495,8 @@ class Kernel:
                 self.graph,
                 cells_to_run,
                 relatives=dataflow.get_import_block_relatives(self.graph),
-            )
+            ),
+            disabled_cells,
         )
 
     @kernel_tracer.start_as_current_span("set_cell_config")

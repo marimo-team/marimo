@@ -61,6 +61,7 @@ from marimo._types.ids import CellId_t
 from marimo._utils.parse_dataclass import parse_raw
 from tests._messaging.mocks import MockStderr, MockStream
 from tests._runtime._helpers.factories import default_app_metadata
+from tests._runtime._helpers.performance import assert_call_budget
 from tests._runtime._helpers.session import mocked_kernel_session
 from tests.conftest import ExecReqProvider, MockedKernel, mock_pyodide
 
@@ -81,6 +82,23 @@ HAS_SQL = DependencyManager.duckdb.has() and DependencyManager.polars.has()
 
 
 class TestExecution:
+    async def test_shared_descendant_disposed_once(
+        self, any_kernel: Kernel, exec_req: ExecReqProvider
+    ) -> None:
+        left = exec_req.get("x = 1")
+        right = exec_req.get("y = 2")
+        leaf = exec_req.get("z = x + y")
+        await any_kernel.run([left, right, leaf])
+
+        item = Mock()
+        item.dispose.return_value = False  # Retry on the next lifecycle.
+        ctx = get_context()
+        ctx.cell_lifecycle_registry.inject(leaf.cell_id, item)
+        for expected_calls in (1, 2):
+            await any_kernel.run([left, right])
+            assert item.dispose.call_count == expected_calls
+            item.dispose.assert_called_with(context=ctx, deletion=False)
+
     async def test_expected_gloals(self, any_kernel: Kernel):
         k = any_kernel
         await k.run(
@@ -5829,7 +5847,6 @@ def test_missing_package_alert_after_mutation(
 @pytest.mark.parametrize("size", [10, 100])
 async def test_per_run_work_budget(k: Kernel, size: int) -> None:
     from marimo._runtime.executor import resolve_executor
-    from tests._runtime._helpers.performance import assert_call_budget
 
     requests = [
         ExecuteCellCommand(cell_id=CellId_t(str(i)), code=f"x_{i} = {i}")
@@ -5855,6 +5872,47 @@ async def test_per_run_work_budget(k: Kernel, size: int) -> None:
     with assert_call_budget({k.module_registry.missing_modules: 0}):
         for request in requests:
             k._invalidate_cell_state(request.cell_id)
+
+
+@pytest.mark.parametrize("size", [8, 64])
+async def test_dependency_chain_rerun_budget(k: Kernel, size: int) -> None:
+    requests = [
+        ExecuteCellCommand(
+            cell_id=CellId_t(str(i)),
+            code=f"x_{i} = x_{i - 1} + 1" if i else "x_0 = 0",
+        )
+        for i in range(size)
+    ]
+    await k.run(requests)
+    midpoint = requests[size // 2].cell_id
+    await k.set_cell_config(
+        UpdateCellConfigCommand(configs={midpoint: {"disabled": True}})
+    )
+
+    with assert_call_budget(
+        {
+            k.graph.disabled_cells: 1,
+            k.graph.is_disabled: 0,
+            k._dispose_descendants: 1,
+            k.graph.descendants: 0,
+            get_context().cell_lifecycle_registry.dispose: size,
+            k._variable_declarations: 0,
+        }
+    ):
+        await k.run(requests[:1])
+
+    assert k.globals[f"x_{size // 2 - 1}"] == size // 2 - 1
+    assert f"x_{size - 1}" not in k.globals
+    assert k.graph.cells[requests[-1].cell_id].disabled_transitively
+
+    # A changed declaration needs one rebuild, regardless of the name count.
+    with assert_call_budget(
+        {k._variable_declarations: 1, k.graph.get_referring_cells: 0}
+    ):
+        await k.run(
+            [ExecuteCellCommand(cell_id=CellId_t("new"), code="y = x_0")]
+        )
+    assert k.globals["y"] == 0
 
 
 def test_executor_cache_is_owned_by_each_kernel() -> None:
