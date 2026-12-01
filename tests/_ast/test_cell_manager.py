@@ -115,6 +115,20 @@ class TestCellManager:
         cell_manager.register_cell(TEST_CELL2, "y = 2", CellConfig())
         assert cell_manager.document.version == 2
 
+    def test_batch_registration_applies_on_exit(
+        self, cell_manager: CellManager
+    ) -> None:
+        with cell_manager.batch_registration():
+            cell_manager.register_cell(TEST_CELL1, "x = 1", CellConfig())
+            cell_manager.register_cell(TEST_CELL2, "y = 2", CellConfig())
+            assert len(cell_manager.document) == 0
+        assert cell_manager.document.version == 1
+        assert list(cell_manager.cell_ids()) == [TEST_CELL1, TEST_CELL2]
+        cell_manager.register_cell(
+            CellId_t("test_cell3"), "z = 3", CellConfig()
+        )
+        assert cell_manager.document.version == 2
+
     def test_ensure_one_cell(self, cell_manager: CellManager) -> None:
         assert len(list(cell_manager.cell_ids())) == 0
         cell_manager.ensure_one_cell()

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable
+from contextlib import contextmanager
 from typing import (
     TYPE_CHECKING,
     ParamSpec,
@@ -40,7 +41,7 @@ from marimo._types.ids import CellId_t
 from marimo._utils.cell_matching import match_cell_ids_by_similarity
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Iterator
     from types import FrameType
 
     from marimo._ast.app import InternalApp
@@ -77,6 +78,7 @@ class CellManager:
         """
         self._document = NotebookDocument()
         self._compiled_cells: dict[CellId_t, Cell | None] = {}
+        self._deferred: list[DocumentChange] | None = None
         self.prefix = prefix
         self.unparsable = False
         self._cell_id_generator = notebook_cell_ids(prefix)
@@ -230,7 +232,7 @@ class CellManager:
             self._cell_id_generator.seen_ids.add(cell_id)
 
         resolved_config = config or CellConfig()
-        self._document.apply(
+        self._apply_or_defer(
             Transaction(
                 changes=(
                     CreateCell(
@@ -244,6 +246,28 @@ class CellManager:
             )
         )
         self._compiled_cells[cell_id] = cell
+
+    def _apply_or_defer(self, tx: Transaction) -> None:
+        if self._deferred is None:
+            self._document.apply(tx)
+        else:
+            self._deferred.extend(tx.changes)
+
+    @contextmanager
+    def batch_registration(self) -> Iterator[None]:
+        """Register the block's cells in one transaction when it exits.
+
+        Inside the block, registered cells are not yet in `document`.
+        """
+        deferred: list[DocumentChange] = []
+        self._deferred = deferred
+        try:
+            yield
+        finally:
+            self._deferred = None
+        self._document.apply(
+            Transaction(changes=tuple(deferred), source="cell-manager")
+        )
 
     def register_ir_cell(
         self,
