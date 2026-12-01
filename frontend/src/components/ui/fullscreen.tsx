@@ -4,9 +4,13 @@ import type { Popover } from "radix-ui";
 
 type PopoverContentProps = Popover.PopoverContentProps;
 
-import React, { type RefObject, useState, useSyncExternalStore } from "react";
+import React, {
+  type RefObject,
+  useLayoutEffect,
+  useSyncExternalStore,
+} from "react";
+import { createSharedSubscription } from "@/utils/shared-resource";
 import { isInVscodeExtension } from "@/core/vscode/is-in-vscode";
-import { useEventListener } from "@/hooks/useEventListener";
 
 const VSCODE_OUTPUT_CONTAINER_SELECTOR = "[data-vscode-output-container]";
 
@@ -14,47 +18,52 @@ const VSCODE_OUTPUT_CONTAINER_SELECTOR = "[data-vscode-output-container]";
 // Otherwise, we give a 30px buffer to the max-height.
 export const MAX_HEIGHT_OFFSET = isInVscodeExtension() ? 0 : 30;
 
+// An explicit class avoids document-wide :has(:fullscreen) style invalidation.
+export function useFullScreenClass() {
+  useLayoutEffect(() => {
+    const syncFullScreenClass = () => {
+      document.documentElement.classList.toggle(
+        "marimo-fullscreen",
+        Boolean(document.fullscreenElement),
+      );
+    };
+
+    syncFullScreenClass();
+    const unsubscribe = subscribeToFullScreen(syncFullScreenClass);
+    return () => {
+      unsubscribe();
+      document.documentElement.classList.remove("marimo-fullscreen");
+    };
+  }, []);
+}
+
+/**
+ * The element that is actually full screen.
+ *
+ * `document.fullscreenElement` is retargeted to the outermost shadow host, so
+ * for a target inside a plugin's shadow root it reports the plugin host.
+ * Portalling into the host appends to its light DOM, which is not rendered and
+ * which the host observes to rebuild its children.
+ */
+export function getFullScreenElement(): Element | null {
+  let element = document.fullscreenElement;
+  while (element?.shadowRoot?.fullscreenElement) {
+    element = element.shadowRoot.fullscreenElement;
+  }
+  return element;
+}
+
 /**
  * Get the full screen element if we are in full screen mode
  */
 export function useFullScreenElement() {
-  const [fullScreenElement, setFullScreenElement] = useState<Element | null>(
-    document.fullscreenElement,
-  );
-  useEventListener(document, "fullscreenchange", () => {
-    setFullScreenElement(document.fullscreenElement);
-  });
-  return fullScreenElement;
+  return useSyncExternalStore(subscribeToFullScreen, getFullScreenElement);
 }
 
-const fullScreenSubscribers = new Set<() => void>();
-
-function notifyFullScreenSubscribers() {
-  for (const subscriber of fullScreenSubscribers) {
-    subscriber();
-  }
-}
-
-/**
- * One document listener serves every subscriber, so the cost of a full screen
- * transition does not grow with the number of mounted components.
- */
-function subscribeToFullScreen(onStoreChange: () => void) {
-  if (fullScreenSubscribers.size === 0) {
-    document.addEventListener("fullscreenchange", notifyFullScreenSubscribers);
-  }
-  fullScreenSubscribers.add(onStoreChange);
-
-  return () => {
-    fullScreenSubscribers.delete(onStoreChange);
-    if (fullScreenSubscribers.size === 0) {
-      document.removeEventListener(
-        "fullscreenchange",
-        notifyFullScreenSubscribers,
-      );
-    }
-  };
-}
+const subscribeToFullScreen = createSharedSubscription((notify) => {
+  document.addEventListener("fullscreenchange", notify);
+  return () => document.removeEventListener("fullscreenchange", notify);
+});
 
 /**
  * Whether the given element is the full screen element.
@@ -69,6 +78,29 @@ export function useIsFullScreen(ref: RefObject<Element | null>): boolean {
   });
 }
 
+/** Resolve once per mount; both portal HOCs share the same shadow-DOM lookup. */
+function VscodeOutputContainer({
+  children,
+}: {
+  children: (container: Element | null) => React.ReactNode;
+}) {
+  const [container, setContainer] = React.useState<Element | null>(null);
+  const ref = React.useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (ref.current) {
+      setContainer(
+        closestThroughShadowDOMs(ref.current, VSCODE_OUTPUT_CONTAINER_SELECTOR),
+      );
+    }
+  }, []);
+  return (
+    <>
+      <div ref={ref} className="contents invisible" />
+      {children(container)}
+    </>
+  );
+}
+
 /**
  * HOC wrapping a Portal component to use the
  * full screen element as the container if we are in full screen mode
@@ -78,37 +110,17 @@ export function withFullScreenAsRoot<
     container?: Element | DocumentFragment | null;
   },
 >(Component: React.ComponentType<T>) {
-  const FindClosestVscodeOutputContainer = (props: T) => {
-    const [closest, setClosest] = React.useState<Element | null>(null);
-    const el = React.useRef<HTMLDivElement>(null);
-
-    React.useLayoutEffect(() => {
-      if (!el.current) {
-        return;
-      }
-
-      const found = closestThroughShadowDOMs(
-        el.current,
-        VSCODE_OUTPUT_CONTAINER_SELECTOR,
-      );
-      setClosest(found);
-    }, []);
-
-    return (
-      <>
-        <div ref={el} className="contents invisible" />
-        <Component {...props} container={closest} />
-      </>
-    );
-  };
-
   const Comp = (props: T) => {
     const fullScreenElement = useFullScreenElement();
 
     // If we are in the VSCode extension, we use the VSCode output container
     const vscodeOutputContainer = isInVscodeExtension();
     if (vscodeOutputContainer) {
-      return <FindClosestVscodeOutputContainer {...props} />;
+      return (
+        <VscodeOutputContainer>
+          {(container) => <Component {...props} container={container} />}
+        </VscodeOutputContainer>
+      );
     }
 
     if (!fullScreenElement) {
@@ -131,35 +143,17 @@ export function withSmartCollisionBoundary<
     collisionBoundary?: PopoverContentProps["collisionBoundary"];
   },
 >(Component: React.ComponentType<T>) {
-  const FindClosestVscodeOutputContainer = (props: T) => {
-    const [closest, setClosest] = React.useState<Element | null>(null);
-    const el = React.useRef<HTMLDivElement>(null);
-
-    React.useLayoutEffect(() => {
-      if (!el.current) {
-        return;
-      }
-
-      const found = closestThroughShadowDOMs(
-        el.current,
-        VSCODE_OUTPUT_CONTAINER_SELECTOR,
-      );
-      setClosest(found);
-    }, []);
-
-    return (
-      <>
-        <div ref={el} className="contents invisible" />
-        <Component {...props} collisionBoundary={closest} />
-      </>
-    );
-  };
-
   const Comp = (props: T) => {
     // If we are in the VSCode extension, we use the VSCode output container
     const vscodeOutputContainer = isInVscodeExtension();
     if (vscodeOutputContainer) {
-      return <FindClosestVscodeOutputContainer {...props} />;
+      return (
+        <VscodeOutputContainer>
+          {(container) => (
+            <Component {...props} collisionBoundary={container} />
+          )}
+        </VscodeOutputContainer>
+      );
     }
 
     return <Component {...props} />;

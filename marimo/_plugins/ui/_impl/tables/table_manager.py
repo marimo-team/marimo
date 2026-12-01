@@ -34,6 +34,20 @@ RowId = str
 FieldType = DataType
 FieldTypes = list[tuple[ColumnName, tuple[FieldType, ExternalDataType]]]
 
+_REGEX_METACHARACTERS = frozenset(r"\.^$|?*+()[]{}")
+
+
+def regex_literal(text: str) -> str:
+    """Escape `text` so a regex engine matches it as a literal.
+
+    Only the metacharacters that Python `re`, Rust `regex`, and RE2 all
+    treat as special are escaped. `re.escape` also escapes spaces and
+    punctuation such as `#`, which some of those engines reject.
+    """
+    return "".join(
+        f"\\{char}" if char in _REGEX_METACHARACTERS else char for char in text
+    )
+
 
 class TableCoordinate(NamedTuple):
     row_id: int | str
@@ -101,6 +115,7 @@ class TableManager(abc.ABC, Generic[T]):
         self,
         format_mapping: FormatMapping | None = None,
         separator: str | None = None,
+        decimal_comma: bool = False,
     ) -> str:
         pass
 
@@ -109,11 +124,12 @@ class TableManager(abc.ABC, Generic[T]):
         format_mapping: FormatMapping | None = None,
         encoding: str | None = "utf-8",
         separator: str | None = None,
+        decimal_comma: bool = False,
     ) -> bytes:
         resolved_encoding = encoding or "utf-8"
-        return self.to_csv_str(format_mapping, separator=separator).encode(
-            resolved_encoding
-        )
+        return self.to_csv_str(
+            format_mapping, separator=separator, decimal_comma=decimal_comma
+        ).encode(resolved_encoding)
 
     def to_arrow_ipc(self) -> bytes:
         raise NotImplementedError("Arrow format not supported")
@@ -169,7 +185,12 @@ class TableManager(abc.ABC, Generic[T]):
             return 0
         n = min(total_rows, sample_rows)
         try:
-            sample = self.take(n, 0).to_json_str(
+            from marimo._plugins.ui._impl.tables.geometry_export import (
+                prepare_geometry_text_export,
+            )
+
+            sample_manager = prepare_geometry_text_export(self.take(n, 0))
+            sample = sample_manager.to_json_str(
                 strict_json=True, ensure_ascii=True
             )
         except Exception:

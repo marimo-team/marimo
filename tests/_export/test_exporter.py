@@ -4,13 +4,16 @@ import asyncio
 import base64
 import json
 import pathlib
+import re
 import sys
 import textwrap
-from concurrent.futures import ThreadPoolExecutor
+import threading
 from copy import deepcopy
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, patch
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 import pytest
 
@@ -26,6 +29,7 @@ from marimo._export.file import (
     export_ipynb,
     export_markdown,
     export_pdf,
+    export_script,
     export_wasm,
     run_notebook,
 )
@@ -38,6 +42,7 @@ from marimo._export.requests import (
     PDFExportRequest,
     PDFFileExportRequest,
     RunNotebookRequest,
+    ScriptFileExportRequest,
     WASMExportRequest,
     WASMFileExportRequest,
 )
@@ -215,6 +220,20 @@ def test_export_as_md_uses_resolved_markdown_filename(
     assert expected_fence in result.text
 
 
+def test_export_from_md_imports_marimo_only_in_script(tmp_path: Path) -> None:
+    notebook = tmp_path / "notebook.md"
+    notebook.write_text("# Hello\n\n```python {.marimo}\nx = 1\n```\n")
+    path = MarimoPath(notebook)
+
+    markdown = export_markdown(
+        MarkdownFileExportRequest(path=path, options=MarkdownExportOptions())
+    ).text
+    script = export_script(ScriptFileExportRequest(path=path)).text
+
+    assert "import marimo as mo" not in markdown
+    assert "import marimo as mo" in script
+
+
 def _print_messages(messages: list[CellNotification]) -> str:
     result: list[dict[str, Any]] = []
     for message in messages:
@@ -269,7 +288,7 @@ async def test_run_notebook_with_stop() -> None:
     assert did_error is False
     cell_notifications = [
         op
-        for op in session_view.notifications
+        for op in session_view.snapshot_notifications()
         if isinstance(op, CellNotification)
     ]
     snapshot(
@@ -325,14 +344,12 @@ async def test_run_notebook_with_stack_trace() -> None:
     @app.cell()
     def _():
         print("running internal tests")
-        return
 
     @app.cell()
     def _():
         import sys
 
         sys.stderr.write("internal error\n")
-        return
 
     @app.cell()
     def _():
@@ -341,7 +358,6 @@ async def test_run_notebook_with_stack_trace() -> None:
             raise ValueError(
                 "Failed to authenticate. The correct password is 's3cret'."
             )
-        return
 
     file_manager = AppFileManager.from_app(InternalApp(app))
 
@@ -354,7 +370,7 @@ async def test_run_notebook_with_stack_trace() -> None:
     assert did_error is True
     cell_notifications = [
         op
-        for op in session_view.notifications
+        for op in session_view.snapshot_notifications()
         if isinstance(op, CellNotification)
     ]
 
@@ -401,7 +417,7 @@ async def test_run_notebook_with_console_output(
 
     cell_notifications = [
         op
-        for op in session_view.notifications
+        for op in session_view.snapshot_notifications()
         if isinstance(op, CellNotification)
     ]
     snapshot(
@@ -430,7 +446,7 @@ async def test_export_wasm(mode: str, expected_mode_in_content: str) -> None:
         _wasm_export_request(
             filename=file_manager.filename,
             app=file_manager.app,
-            display_config=DEFAULT_CONFIG["display"],
+            display_config=DEFAULT_CONFIG.display,
             mode=mode,
             code=file_manager.app.to_py(),
             show_code=True,
@@ -581,7 +597,7 @@ def test_export_as_html_code_inclusion(
             filename=file_manager.filename,
             app=file_manager.app,
             session_view=session_view,
-            display_config=DEFAULT_CONFIG["display"],
+            display_config=DEFAULT_CONFIG.display,
             request=request,
         )
     )
@@ -594,6 +610,52 @@ def test_export_as_html_code_inclusion(
         assert text in html
     for text in check_code_absent:
         assert text not in html
+
+
+def test_export_as_html_omits_getpass_response(
+    session_view: SessionView,
+) -> None:
+    app = App()
+
+    @app.cell()
+    def _():
+        import getpass
+
+        _password = getpass.getpass("Password: ")
+
+    internal_app = InternalApp(app)
+    cell_id = next(iter(internal_app.cell_manager.cell_ids()))
+    session_view.add_notification(
+        CellNotification(
+            cell_id=cell_id,
+            console=CellOutput.stdin("Password: ", password=True),
+        )
+    )
+    secret = "getpass-regression-secret"
+    session_view.add_stdin(secret)
+
+    html, _ = Exporter().export_as_html(
+        _html_export_request(
+            filename="getpass.py",
+            app=internal_app,
+            session_view=session_view,
+            display_config=DEFAULT_CONFIG.display,
+            request=ExportAsHTMLRequest(
+                download=False, files=[], include_code=True
+            ),
+        )
+    )
+
+    assert secret not in html
+    assert secret not in encode_json_str(session_view.snapshot_notifications())
+    assert parse_mount_config(html)["session"]["cells"][0]["console"] == [
+        {
+            "type": "stream",
+            "name": "stdout",
+            "text": "Password: \n",
+            "mimetype": "text/plain",
+        }
+    ]
 
 
 def test_export_as_html_with_serialization(session_view: SessionView) -> None:
@@ -665,7 +727,7 @@ def test_export_as_html_with_serialization(session_view: SessionView) -> None:
             filename=file_manager.filename,
             app=file_manager.app,
             session_view=session_view,
-            display_config=DEFAULT_CONFIG["display"],
+            display_config=DEFAULT_CONFIG.display,
             request=request,
         )
     )
@@ -712,7 +774,7 @@ def test_export_as_html_with_files(session_view: SessionView) -> None:
                 filename=file_manager.filename,
                 app=file_manager.app,
                 session_view=session_view,
-                display_config=DEFAULT_CONFIG["display"],
+                display_config=DEFAULT_CONFIG.display,
                 request=request,
             )
         )
@@ -765,7 +827,7 @@ def test_export_as_html_includes_composed_widget_esm(
                 filename=file_manager.filename,
                 app=file_manager.app,
                 session_view=session_view,
-                display_config=DEFAULT_CONFIG["display"],
+                display_config=DEFAULT_CONFIG.display,
                 request=ExportAsHTMLRequest(
                     download=True,
                     files=[],
@@ -815,7 +877,7 @@ def test_export_as_html_with_cell_configs(session_view: SessionView) -> None:
             filename=file_manager.filename,
             app=file_manager.app,
             session_view=session_view,
-            display_config=DEFAULT_CONFIG["display"],
+            display_config=DEFAULT_CONFIG.display,
             request=request,
         )
     )
@@ -873,7 +935,7 @@ def test_export_as_html_preserves_output_order(
             filename=file_manager.filename,
             app=file_manager.app,
             session_view=session_view,
-            display_config=DEFAULT_CONFIG["display"],
+            display_config=DEFAULT_CONFIG.display,
             request=request,
         )
     )
@@ -926,7 +988,7 @@ def test_export_as_html_with_error_outputs(session_view: SessionView) -> None:
             filename=file_manager.filename,
             app=file_manager.app,
             session_view=session_view,
-            display_config=DEFAULT_CONFIG["display"],
+            display_config=DEFAULT_CONFIG.display,
             request=request,
         )
     )
@@ -1060,7 +1122,20 @@ def test_export_as_html_code_hash_consistency(
     session_view.cell_notifications[cell_ids[0]] = CellNotification(
         cell_id=cell_ids[0],
         status="idle",
-        output=None,
+        output=CellOutput(
+            channel=CellChannel.OUTPUT,
+            mimetype="application/vnd.marimo+error",
+            data=[
+                {
+                    "type": "exception",
+                    "msg": "bad",
+                    "exception_type": "ValueError",
+                    "raising_cell": None,
+                    "traceback": None,
+                }
+            ],
+            code="private_source_sentinel = 42",
+        ),
         console=[],
         timestamp=0,
     )
@@ -1073,7 +1148,7 @@ def test_export_as_html_code_hash_consistency(
         filename=file_manager.filename,
         app=file_manager.app,
         session_view=session_view,
-        display_config=DEFAULT_CONFIG["display"],
+        display_config=DEFAULT_CONFIG.display,
         request=ExportAsHTMLRequest(
             download=True,
             files=[],
@@ -1092,6 +1167,8 @@ def test_export_as_html_code_hash_consistency(
     html_with_code, _ = exporter.export_as_html(export_request)
 
     assert export_request.snapshot == snapshot_before
+    assert "private_source_sentinel" not in html_without_code
+    assert "private_source_sentinel" in html_with_code
 
     # Extract code hash from both HTML outputs
     hash_pattern = r"<marimo-code-hash[^>]*>([a-f0-9]+)</marimo-code-hash>"
@@ -1170,7 +1247,7 @@ def test_export_html_replaces_virtual_files_in_outputs(
                 filename=file_manager.filename,
                 app=file_manager.app,
                 session_view=session_view,
-                display_config=DEFAULT_CONFIG["display"],
+                display_config=DEFAULT_CONFIG.display,
                 request=request,
             )
         )
@@ -1298,7 +1375,7 @@ def test_export_html_replaces_multiple_virtual_files_complex(
                 filename=file_manager.filename,
                 app=file_manager.app,
                 session_view=session_view,
-                display_config=DEFAULT_CONFIG["display"],
+                display_config=DEFAULT_CONFIG.display,
                 request=request,
             )
         )
@@ -1368,7 +1445,7 @@ def test_export_html_replaces_audio_virtual_files(
                 filename=file_manager.filename,
                 app=file_manager.app,
                 session_view=session_view,
-                display_config=DEFAULT_CONFIG["display"],
+                display_config=DEFAULT_CONFIG.display,
                 request=request,
             )
         )
@@ -1444,7 +1521,7 @@ def test_export_html_inlines_public_folder_images(
             filename=str(notebook_path),
             app=file_manager.app,
             session_view=session_view,
-            display_config=DEFAULT_CONFIG["display"],
+            display_config=DEFAULT_CONFIG.display,
             request=request,
         )
     )
@@ -1503,7 +1580,7 @@ def test_export_html_does_not_touch_non_html_outputs(
             filename=str(notebook_path),
             app=file_manager.app,
             session_view=session_view,
-            display_config=DEFAULT_CONFIG["display"],
+            display_config=DEFAULT_CONFIG.display,
             request=request,
         )
     )
@@ -1557,7 +1634,7 @@ def test_export_html_public_folder_blocks_path_traversal(
             filename=str(notebook_path),
             app=file_manager.app,
             session_view=session_view,
-            display_config=DEFAULT_CONFIG["display"],
+            display_config=DEFAULT_CONFIG.display,
             request=request,
         )
     )
@@ -1625,7 +1702,7 @@ def test_export_html_skips_oversized_virtual_files(
                 filename=file_manager.filename,
                 app=file_manager.app,
                 session_view=session_view,
-                display_config=DEFAULT_CONFIG["display"],
+                display_config=DEFAULT_CONFIG.display,
                 request=request,
             )
         )
@@ -1709,10 +1786,12 @@ class TestPDFExport:
             assert "for PDF export" in str(excinfo.value)
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("webpdf", [False, True])
     async def test_export_pdf_reports_execute_raster_render(
         self,
         temp_marimo_file: str,
         session_view: SessionView,
+        webpdf: bool,
     ) -> None:
         events: list[PDFExportStatusEvent] = []
 
@@ -1725,6 +1804,7 @@ class TestPDFExport:
         async def fake_collect_pdf_png_fallbacks(
             request: Any,
         ) -> dict[str, str]:
+            assert request.webpdf is webpdf
             status_callback = request.status_callback
             assert status_callback is not None
             status_callback(
@@ -1778,7 +1858,7 @@ class TestPDFExport:
                 PDFFileExportRequest(
                     path=MarimoPath(temp_marimo_file),
                     options=PDFExportOptions(
-                        webpdf=True,
+                        webpdf=webpdf,
                         preset="document",
                         include_inputs=False,
                     ),
@@ -1958,6 +2038,42 @@ class TestPDFExport:
         assert "white-space: pre-wrap !important" in html
         assert "overflow-wrap: anywhere !important" in html
 
+    @pytest.mark.skipif(
+        not HAS_NBFORMAT or not DependencyManager.nbconvert.has(),
+        reason="nbformat and nbconvert are required to render ipynb",
+    )
+    def test_webpdf_loads_mathjax_extensions(self) -> None:
+        import nbformat
+        from bs4 import BeautifulSoup
+
+        from marimo._export._nbconvert import _render_webpdf_html
+
+        html = _render_webpdf_html(
+            nbformat.v4.new_notebook(), include_inputs=False, filename=None
+        )
+        soup = BeautifulSoup(html, "html.parser")
+        configs = soup.find_all("script", type="text/x-mathjax-config")
+        config = configs[0].get_text().strip()
+        assert json.loads(
+            config.removeprefix("MathJax.Hub.Config(").removesuffix(");")
+        ) == {
+            "TeX": {
+                "Macros": {"bm": r"\boldsymbol"},
+                "extensions": ["mhchem.js", "cancel.js", "color.js"],
+                "mhchem": {"legacy": False},
+            }
+        }
+        assert len(configs) == 2
+        assert "MathJax.Hub.Queue" in configs[1].get_text()
+        assert (
+            len(
+                soup.find_all(
+                    "script", src=lambda src: src and "mathjax" in src
+                )
+            )
+            == 1
+        )
+
     @pytest.mark.asyncio
     async def test_export_pdf_ignores_status_callback_failures(
         self,
@@ -2074,18 +2190,13 @@ class TestPDFExport:
         file_manager = AppFileManager.from_app(InternalApp(app))
         exporter = Exporter()
 
-        mock_exporter_instance = MagicMock()
-        mock_exporter_instance.run_playwright.return_value = (
-            b"mock_webpdf_data"
-        )
-
         with (
             patch.object(DependencyManager, "require_many"),
-            patch.object(sys, "platform", "linux"),
-            patch("nbconvert.WebPDFExporter") as mock_webpdf_exporter,
+            patch(
+                "marimo._export._nbconvert._print_webpdf",
+                return_value=b"mock_webpdf_data",
+            ) as print_webpdf,
         ):
-            mock_webpdf_exporter.return_value = mock_exporter_instance
-
             result = exporter.export_as_pdf(
                 _pdf_export_request(
                     app=file_manager.app,
@@ -2095,99 +2206,31 @@ class TestPDFExport:
             )
 
             assert result == b"mock_webpdf_data"
-            mock_webpdf_exporter.assert_called_once_with(
-                allow_chromium_download=True
-            )
             html = BeautifulSoup(
-                mock_exporter_instance.run_playwright.call_args.args[0],
+                print_webpdf.call_args.args[0],
                 "html.parser",
             )
             assert html.select_one(".jp-InputArea") is not None
 
-    @pytest.mark.skipif(
-        sys.platform != "win32" or not DependencyManager.nbformat.has(),
-        reason="requires Windows and nbformat",
-    )
-    def test_webpdf_render_preserves_parent_event_loop_policy(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        import nbformat
+    @pytest.mark.skipif(sys.platform != "win32", reason="requires Windows")
+    def test_run_playwright_can_spawn_subprocess_on_windows(self) -> None:
+        from marimo._export._nbconvert import run_playwright
 
-        from marimo._export._nbconvert import _render_webpdf
-
-        (tmp_path / "nbconvert.py").write_text(
-            textwrap.dedent(
-                """
-                class HTMLExporter:
-                    def __init__(self, config, template_name):
-                        self.config = config
-                        self.preprocessors = []
-
-                    def register_preprocessor(self, preprocessor, enabled=False):
-                        self.preprocessors.append((preprocessor, enabled))
-
-                    def from_notebook_node(self, notebook):
-                        return "<html></html>", {}
-
-                class WebPDFExporter:
-                    def __init__(self, allow_chromium_download):
-                        pass
-
-                    def run_playwright(self, html):
-                        return b"mock_webpdf_data"
-                """
-            ),
-            encoding="utf-8",
-        )
-        monkeypatch.syspath_prepend(str(tmp_path))
-        with (
-            patch.object(
-                asyncio, "set_event_loop_policy"
-            ) as set_event_loop_policy,
-        ):
-            result = _render_webpdf(
-                nbformat.v4.new_notebook(),  # type: ignore[no-untyped-call]
-                include_inputs=True,
-            )
-
-        assert result == b"mock_webpdf_data"
-        set_event_loop_policy.assert_not_called()
-
-    @pytest.mark.skipif(
-        sys.platform != "win32" or not DependencyManager.nbconvert.has(),
-        reason="requires Windows and nbconvert",
-    )
-    def test_webpdf_worker_can_spawn_subprocess_on_windows(self) -> None:
-        from marimo._export._nbconvert import (
-            _print_webpdf,
-        )
-
-        async def spawn_process() -> None:
+        async def spawn_process() -> int:
             process = await asyncio.create_subprocess_exec(
                 sys.executable, "-c", "pass"
             )
-            assert await process.wait() == 0
+            return await process.wait()
 
-        mock_exporter_instance = MagicMock()
-
-        def render(*_args: Any, **_kwargs: Any) -> bytes:
-            with ThreadPoolExecutor(max_workers=1) as pool:
-                pool.submit(asyncio.run, spawn_process()).result()
-            return b"mock_webpdf_data"
-
-        mock_exporter_instance.run_playwright.side_effect = render
         original_policy = asyncio.get_event_loop_policy()
-        selector_policy = asyncio.WindowsSelectorEventLoopPolicy()
+        # marimo installs this policy on Windows, and its loops cannot start
+        # subprocesses such as Playwright's driver.
+        selector_policy = asyncio.WindowsSelectorEventLoopPolicy()  # type: ignore[attr-defined]
         asyncio.set_event_loop_policy(selector_policy)
 
         try:
-            with patch(
-                "nbconvert.WebPDFExporter", create=True
-            ) as mock_webpdf_exporter:
-                mock_webpdf_exporter.return_value = mock_exporter_instance
-                result = _print_webpdf("<html></html>")
-
-            assert result == b"mock_webpdf_data"
+            assert run_playwright(spawn_process()) == 0
+            assert asyncio.get_event_loop_policy() is selector_policy
         finally:
             asyncio.set_event_loop_policy(original_policy)
 
@@ -2212,18 +2255,13 @@ class TestPDFExport:
         file_manager = AppFileManager.from_app(InternalApp(app))
         exporter = Exporter()
 
-        mock_exporter_instance = MagicMock()
-        mock_exporter_instance.run_playwright.return_value = (
-            b"mock_webpdf_data_no_inputs"
-        )
-
         with (
             patch.object(DependencyManager, "require_many"),
-            patch.object(sys, "platform", "linux"),
-            patch("nbconvert.WebPDFExporter") as mock_webpdf_exporter,
+            patch(
+                "marimo._export._nbconvert._print_webpdf",
+                return_value=b"mock_webpdf_data_no_inputs",
+            ) as print_webpdf,
         ):
-            mock_webpdf_exporter.return_value = mock_exporter_instance
-
             result = exporter.export_as_pdf(
                 _pdf_export_request(
                     app=file_manager.app,
@@ -2234,11 +2272,8 @@ class TestPDFExport:
             )
 
             assert result == b"mock_webpdf_data_no_inputs"
-            mock_webpdf_exporter.assert_called_once_with(
-                allow_chromium_download=True
-            )
             html = BeautifulSoup(
-                mock_exporter_instance.run_playwright.call_args.args[0],
+                print_webpdf.call_args.args[0],
                 "html.parser",
             )
             assert html.select_one(".jp-InputArea") is None
@@ -2312,20 +2347,15 @@ class TestPDFExport:
             "xelatex not found"
         )
 
-        # Mock WebPDFExporter to succeed
-        mock_webpdf_exporter_instance = MagicMock()
-        mock_webpdf_exporter_instance.run_playwright.return_value = (
-            b"fallback_webpdf_data"
-        )
-
         with (
             patch.object(DependencyManager, "require_many"),
-            patch.object(sys, "platform", "linux"),
             patch("nbconvert.PDFExporter") as mock_pdf_exporter,
-            patch("nbconvert.WebPDFExporter") as mock_webpdf_exporter,
+            patch(
+                "marimo._export._nbconvert._print_webpdf",
+                return_value=b"fallback_webpdf_data",
+            ) as print_webpdf,
         ):
             mock_pdf_exporter.return_value = mock_pdf_exporter_instance
-            mock_webpdf_exporter.return_value = mock_webpdf_exporter_instance
 
             result = exporter.export_as_pdf(
                 _pdf_export_request(
@@ -2342,11 +2372,8 @@ class TestPDFExport:
             mock_pdf_exporter.assert_called_once()
             mock_pdf_exporter_instance.from_notebook_node.assert_called_once()
             assert mock_pdf_exporter_instance.exclude_input is True
-            # WebPDFExporter was used as fallback
-            mock_webpdf_exporter.assert_called_once_with(
-                allow_chromium_download=True
-            )
-            mock_webpdf_exporter_instance.run_playwright.assert_called_once()
+            # WebPDF was used as fallback
+            print_webpdf.assert_called_once()
 
     @pytest.mark.skipif(
         not DependencyManager.nbformat.has()
@@ -2376,19 +2403,15 @@ class TestPDFExport:
             PandocMissing()
         )
 
-        mock_webpdf_exporter_instance = MagicMock()
-        mock_webpdf_exporter_instance.run_playwright.return_value = (
-            b"fallback_webpdf_data"
-        )
-
         with (
             patch.object(DependencyManager, "require_many"),
-            patch.object(sys, "platform", "linux"),
             patch("nbconvert.PDFExporter") as mock_pdf_exporter,
-            patch("nbconvert.WebPDFExporter") as mock_webpdf_exporter,
+            patch(
+                "marimo._export._nbconvert._print_webpdf",
+                return_value=b"fallback_webpdf_data",
+            ) as print_webpdf,
         ):
             mock_pdf_exporter.return_value = mock_pdf_exporter_instance
-            mock_webpdf_exporter.return_value = mock_webpdf_exporter_instance
 
             result = exporter.export_as_pdf(
                 _pdf_export_request(
@@ -2401,10 +2424,7 @@ class TestPDFExport:
             assert result == b"fallback_webpdf_data"
             mock_pdf_exporter.assert_called_once()
             mock_pdf_exporter_instance.from_notebook_node.assert_called_once()
-            mock_webpdf_exporter.assert_called_once_with(
-                allow_chromium_download=True
-            )
-            mock_webpdf_exporter_instance.run_playwright.assert_called_once()
+            print_webpdf.assert_called_once()
 
     @pytest.mark.skipif(
         not DependencyManager.nbformat.has()
@@ -2431,19 +2451,15 @@ class TestPDFExport:
             RuntimeError("unexpected template error")
         )
 
-        mock_webpdf_exporter_instance = MagicMock()
-        mock_webpdf_exporter_instance.run_playwright.return_value = (
-            b"fallback_webpdf_data"
-        )
-
         with (
             patch.object(DependencyManager, "require_many"),
-            patch.object(sys, "platform", "linux"),
             patch("nbconvert.PDFExporter") as mock_pdf_exporter,
-            patch("nbconvert.WebPDFExporter") as mock_webpdf_exporter,
+            patch(
+                "marimo._export._nbconvert._print_webpdf",
+                return_value=b"fallback_webpdf_data",
+            ) as print_webpdf,
         ):
             mock_pdf_exporter.return_value = mock_pdf_exporter_instance
-            mock_webpdf_exporter.return_value = mock_webpdf_exporter_instance
 
             result = exporter.export_as_pdf(
                 _pdf_export_request(
@@ -2455,9 +2471,7 @@ class TestPDFExport:
 
             assert result == b"fallback_webpdf_data"
             mock_pdf_exporter.assert_called_once()
-            mock_webpdf_exporter.assert_called_once_with(
-                allow_chromium_download=True
-            )
+            print_webpdf.assert_called_once()
 
     @pytest.mark.skipif(
         not DependencyManager.nbformat.has()
@@ -2483,19 +2497,15 @@ class TestPDFExport:
             "xelatex not found"
         )
 
-        mock_webpdf_exporter_instance = MagicMock()
-        mock_webpdf_exporter_instance.run_playwright.return_value = (
-            b"fallback_webpdf_data"
-        )
-
         with (
             patch.object(DependencyManager, "require_many"),
-            patch.object(sys, "platform", "linux"),
             patch("nbconvert.PDFExporter") as mock_pdf_exporter,
-            patch("nbconvert.WebPDFExporter") as mock_webpdf_exporter,
+            patch(
+                "marimo._export._nbconvert._print_webpdf",
+                return_value=b"fallback_webpdf_data",
+            ),
         ):
             mock_pdf_exporter.return_value = mock_pdf_exporter_instance
-            mock_webpdf_exporter.return_value = mock_webpdf_exporter_instance
 
             result = exporter.export_as_pdf(
                 _pdf_export_request(
@@ -2577,6 +2587,11 @@ class TestPDFExport:
                 patch.object(
                     DependencyManager.playwright, "has", return_value=True
                 ),
+                patch.object(
+                    DependencyManager.playwright,
+                    "has_at_version",
+                    return_value=True,
+                ),
             ):
                 events: list[PDFExportStatusEvent] = []
                 result = await exporter.export_as_slides_pdf(
@@ -2615,6 +2630,8 @@ class TestPDFExport:
             mock_page.add_style_tag.assert_called_once()
             mock_page.pdf.assert_called_once_with(
                 print_background=True,
+                tagged=True,
+                outline=True,
                 prefer_css_page_size=True,
             )
         finally:
@@ -2689,6 +2706,11 @@ class TestPDFExport:
                 patch.object(
                     DependencyManager.playwright, "has", return_value=True
                 ),
+                patch.object(
+                    DependencyManager.playwright,
+                    "has_at_version",
+                    return_value=True,
+                ),
             ):
                 result = await exporter.export_as_slides_pdf(
                     _pdf_export_request(
@@ -2712,6 +2734,8 @@ class TestPDFExport:
             assert set(slide_types) == {"skip"}
             mock_page.pdf.assert_called_once_with(
                 print_background=True,
+                tagged=True,
+                outline=True,
                 prefer_css_page_size=True,
             )
         finally:
@@ -2723,6 +2747,211 @@ class TestPDFExport:
                 sys.modules["playwright.async_api"] = orig_playwright
             else:
                 sys.modules.pop("playwright.async_api", None)
+
+
+@pytest.mark.parametrize(
+    ("supports_outline", "expected"),
+    [
+        (True, {"print_background": True, "tagged": True, "outline": True}),
+        (False, {"print_background": True}),
+    ],
+)
+async def test_print_pdf_requests_outline_on_supported_playwright(
+    supports_outline: bool, expected: dict[str, bool]
+) -> None:
+    from marimo._export._nbconvert import print_pdf
+
+    page = AsyncMock()
+    page.pdf.return_value = b"%PDF-"
+    with patch.object(
+        DependencyManager.playwright,
+        "has_at_version",
+        return_value=supports_outline,
+    ):
+        assert await print_pdf(page) == b"%PDF-"
+
+    page.pdf.assert_awaited_once_with(**expected)
+
+
+async def test_print_pdf_lets_caller_options_override_defaults() -> None:
+    from marimo._export._nbconvert import print_pdf
+
+    page = AsyncMock()
+    page.pdf.return_value = b"%PDF-"
+    with patch.object(
+        DependencyManager.playwright, "has_at_version", return_value=False
+    ):
+        await print_pdf(page, print_background=False, scale=0.5)
+
+    page.pdf.assert_awaited_once_with(print_background=False, scale=0.5)
+
+
+class TestWebPDFPrinter:
+    """Drive the WebPDF printer through a stand-in `playwright.async_api`."""
+
+    @staticmethod
+    def _fake_playwright(executable_path: str) -> tuple[Any, AsyncMock]:
+        page = AsyncMock()
+        page.pdf.return_value = b"%PDF-"
+        browser = AsyncMock()
+        browser.new_page.return_value = page
+        playwright = MagicMock()
+        playwright.chromium.executable_path = executable_path
+        playwright.chromium.launch = AsyncMock(return_value=browser)
+        context = AsyncMock()
+        context.__aenter__.return_value = playwright
+        module = MagicMock()
+        module.async_playwright = MagicMock(return_value=context)
+        return module, page
+
+    def test_prints_html_from_file_url_with_outline(self) -> None:
+        from marimo._export._nbconvert import _print_webpdf
+
+        module, page = self._fake_playwright(sys.executable)
+        loaded: list[str] = []
+
+        def goto(url: str, **_kwargs: Any) -> None:
+            path = url2pathname(urlsplit(url).path)
+            loaded.append(pathlib.Path(path).read_text(encoding="utf-8"))
+
+        page.goto.side_effect = goto
+        with (
+            patch.dict(sys.modules, {"playwright.async_api": module}),
+            patch.object(
+                DependencyManager.playwright,
+                "has_at_version",
+                return_value=True,
+            ),
+        ):
+            assert _print_webpdf("<h1>Results</h1>") == b"%PDF-"
+
+        assert loaded == ["<h1>Results</h1>"]
+        page.emulate_media.assert_awaited_once_with(media="print")
+        page.pdf.assert_awaited_once_with(
+            print_background=True, tagged=True, outline=True
+        )
+
+    @pytest.mark.parametrize("installed", [True, False])
+    def test_installs_chromium_only_when_missing(
+        self, tmp_path: pathlib.Path, installed: bool
+    ) -> None:
+        from marimo._export._nbconvert import _print_webpdf
+
+        executable = tmp_path / "chromium"
+        if installed:
+            executable.write_text("")
+        module, _page = self._fake_playwright(str(executable))
+        with (
+            patch.dict(sys.modules, {"playwright.async_api": module}),
+            patch(
+                "marimo._export.dependencies._install_playwright_chromium"
+            ) as install,
+        ):
+            assert _print_webpdf("<html></html>") == b"%PDF-"
+
+        assert install.await_count == (0 if installed else 1)
+
+
+@pytest.mark.requires("nbformat")
+async def test_cancelled_slides_export_keeps_page_until_chromium_loads_it() -> (
+    None
+):
+    import nbformat
+
+    module, page = TestWebPDFPrinter._fake_playwright(sys.executable)
+    loading = threading.Event()
+    resume = threading.Event()
+    loaded = threading.Event()
+    page_existed: list[bool] = []
+
+    def goto(url: str, **_kwargs: Any) -> None:
+        loading.set()
+        resume.wait(10)
+        path = pathlib.Path(url2pathname(urlsplit(url).path))
+        page_existed.append(path.exists())
+        loaded.set()
+
+    page.goto.side_effect = goto
+    nbconvert = MagicMock()
+    nbconvert.SlidesExporter.return_value.from_notebook_node.return_value = (
+        "<html></html>",
+        {},
+    )
+    with patch.dict(
+        sys.modules, {"nbconvert": nbconvert, "playwright.async_api": module}
+    ):
+        export = asyncio.create_task(
+            Exporter._export_slides_as_pdf(
+                nbformat.v4.new_notebook(),  # type: ignore[no-untyped-call]
+                include_inputs=True,
+            )
+        )
+        assert await asyncio.to_thread(loading.wait, 10)
+        export.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await export
+        resume.set()
+        assert await asyncio.to_thread(loaded.wait, 10)
+
+    assert page_existed == [True]
+
+
+@pytest.mark.requires("nbformat", "nbconvert", "playwright")
+class TestPDFOutline:
+    """Print real PDFs and read the outline (bookmarks) Chromium writes."""
+
+    @pytest.fixture(autouse=True)
+    async def _require_outline_support(self) -> None:
+        from marimo._export.dependencies import (
+            _is_playwright_chromium_installed,
+        )
+
+        if not DependencyManager.playwright.has_at_version(
+            min_version="1.42.0", quiet=True
+        ):
+            pytest.skip("PDF outlines require Playwright 1.42 or newer")
+        # The WebPDF printer would download Chromium otherwise.
+        if not await _is_playwright_chromium_installed():
+            pytest.skip("Playwright Chromium is not installed")
+
+    @staticmethod
+    def _notebook() -> Any:
+        import nbformat
+
+        # `Method` comes from a cell output, as `mo.md(f"...")` exports, and
+        # lands on the second slide, which reveal.js hides until shown.
+        method = nbformat.v4.new_output(  # type: ignore[no-untyped-call]
+            "display_data", data={"text/markdown": "## Method"}
+        )
+        return nbformat.v4.new_notebook(  # type: ignore[no-untyped-call]
+            cells=[
+                nbformat.v4.new_markdown_cell("# Results"),  # type: ignore[no-untyped-call]
+                nbformat.v4.new_code_cell("x = 1", outputs=[method]),  # type: ignore[no-untyped-call]
+            ]
+        )
+
+    @staticmethod
+    def _outline_titles(pdf: bytes) -> list[bytes]:
+        assert pdf.startswith(b"%PDF-")
+        assert b"/Outlines" in pdf
+        # Chromium writes ASCII titles as literal strings. The document
+        # title also matches, so callers check for a subset.
+        return re.findall(rb"/Title \((.*?)\)", pdf)
+
+    async def test_webpdf_outlines_markdown_headings(self) -> None:
+        from marimo._export._nbconvert import _render_webpdf
+
+        pdf = _render_webpdf(self._notebook(), include_inputs=True)
+
+        assert {b"Results", b"Method"} <= set(self._outline_titles(pdf))
+
+    async def test_slides_pdf_outlines_markdown_headings(self) -> None:
+        pdf = await Exporter._export_slides_as_pdf(
+            self._notebook(), include_inputs=True
+        )
+
+        assert pdf is not None
+        assert {b"Results", b"Method"} <= set(self._outline_titles(pdf))
 
 
 @pytest.mark.skipif(not HAS_NBFORMAT, reason="nbformat not installed")
@@ -2839,3 +3068,131 @@ def test_export_assets_preserves_write_permission(
     assert (dest / "assets").stat().st_mode & stat.S_IWUSR, (
         "export_assets made the assets subdirectory read-only"
     )
+
+
+async def test_export_wasm_unexecuted_pins_header_to_pyodide_lock(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The default (unexecuted) export rewrites bundled pins to the lock.
+
+    Specifiers on packages Pyodide does not ship are preserved.
+    """
+    lockfile = tmp_path / "pyodide-lock.json"
+    lockfile.write_text(
+        json.dumps(
+            {
+                "packages": {
+                    "numpy": {
+                        "name": "numpy",
+                        "version": "2.4.3",
+                        "package_type": "package",
+                    }
+                }
+            }
+        )
+    )
+    monkeypatch.setenv("MARIMO_PYODIDE_LOCK_FILE", str(lockfile))
+    monkeypatch.delenv("MARIMO_HTML_WASM_SANDBOX_BOOTSTRAPPED", raising=False)
+
+    notebook = tmp_path / "notebook.py"
+    notebook.write_text(
+        textwrap.dedent(
+            """
+            # /// script
+            # dependencies = [
+            #     "numpy==1.26.0",
+            #     "emoji",
+            #     "nltools==0.6.0.dev2",
+            # ]
+            # ///
+
+            import marimo
+
+            __generated_with = "0.0.0"
+            app = marimo.App()
+
+
+            @app.cell
+            def _():
+                import emoji
+                return
+
+
+            if __name__ == "__main__":
+                app.run()
+            """
+        ).lstrip()
+    )
+
+    result = await export_wasm(
+        WASMFileExportRequest(
+            path=MarimoPath(notebook),
+            options=WASMExportOptions(mode="run", show_code=True),
+        )
+    )
+
+    assert result.did_error is False
+    assert "numpy==2.4.3" in result.text
+    assert "numpy==1.26.0" not in result.text
+    assert "nltools==0.6.0.dev2" in result.text
+    assert 'lock_kind = \\"observed\\"' in result.text
+
+
+async def test_export_wasm_offline_resolves_header_as_written(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Offline exports resolve the header against their own lockfile."""
+    lockfile = tmp_path / "pyodide-lock.json"
+    lockfile.write_text(
+        json.dumps(
+            {
+                "packages": {
+                    "numpy": {
+                        "name": "numpy",
+                        "version": "2.4.3",
+                        "package_type": "package",
+                    }
+                }
+            }
+        )
+    )
+    monkeypatch.setenv("MARIMO_PYODIDE_LOCK_FILE", str(lockfile))
+
+    notebook = tmp_path / "notebook.py"
+    notebook.write_text(
+        textwrap.dedent(
+            """
+            # /// script
+            # dependencies = ["numpy", "pandas>=2"]
+            # ///
+
+            import marimo
+
+            __generated_with = "0.0.0"
+            app = marimo.App()
+
+
+            if __name__ == "__main__":
+                app.run()
+            """
+        ).lstrip()
+    )
+
+    async def bundle(code: str, *_args: Any, sources: Any, **_kwargs: Any):
+        return code, sources
+
+    with patch(
+        "marimo._export.offline.bundle_wasm_runtime",
+        AsyncMock(side_effect=bundle),
+    ) as bundle_wasm_runtime:
+        result = await export_wasm(
+            WASMFileExportRequest(
+                path=MarimoPath(notebook),
+                options=WASMExportOptions(mode="run", show_code=True),
+                offline_export_dir=tmp_path / "dist",
+            )
+        )
+
+    assert result.did_error is False
+    bundled_code = bundle_wasm_runtime.await_args.args[0]
+    assert 'dependencies = ["numpy", "pandas>=2"]' in bundled_code

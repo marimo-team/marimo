@@ -3,9 +3,12 @@ from __future__ import annotations
 
 import ast
 import json
+import sys
+import warnings
 from functools import partial
 from inspect import cleandoc
 from pathlib import Path
+from runpy import run_path
 from textwrap import dedent
 from typing import Any
 from unittest.mock import patch
@@ -19,7 +22,7 @@ from marimo._ast import codegen, compiler, load
 from marimo._ast.app import App, InternalApp
 from marimo._ast.app_config import _AppConfig
 from marimo._ast.cell import CellConfig
-from marimo._ast.names import is_internal_cell_name
+from marimo._ast.names import SETUP_CELL_NAME, is_internal_cell_name
 from marimo._schemas.notebook import NotebookV1
 
 compile_cell = partial(compiler.compile_cell, cell_id="0")
@@ -99,11 +102,27 @@ async def get_idempotent_marimo_source(name: str) -> str:
 
 class TestGeneration:
     @staticmethod
+    def test_unparsable_cell_name_is_not_an_importable_binding() -> None:
+        contents = wrap_generate_filecontents(
+            ["x =", "def f():\n    return x"], ["x", "_"]
+        )
+        assert "app._unparsable_cell(" in contents
+        assert "@app.cell" in contents
+        assert "@app.function" not in contents
+
+    @staticmethod
     def test_generate_filecontents_empty() -> None:
         contents = wrap_generate_filecontents([], [])
         assert contents == get_expected_filecontents(
             "test_generate_filecontents_empty"
         )
+
+    @staticmethod
+    def test_definition_ending_in_a_line_continuation_is_saved() -> None:
+        code = "def one():\n    return 1 \\\n\n"
+        contents = wrap_generate_filecontents([code], ["_"])
+        ast.parse(contents)
+        assert "return 1 \\" in contents
 
     @staticmethod
     def test_generate_filecontents_empty_with_config() -> None:
@@ -274,7 +293,7 @@ app._unparsable_cell(
     r"""
     x = 1
     """,
-    name="my_cell"
+    name="my_cell",
 )\
 '''
         )
@@ -336,7 +355,11 @@ app._unparsable_cell(
     r"""
     x = 1
     """,
-    column=1, disabled=True, hide_code=True, expand_output=True, name="named_cell"
+    column=1,
+    disabled=True,
+    hide_code=True,
+    expand_output=True,
+    name="named_cell",
 )\
 '''
         )
@@ -720,43 +743,29 @@ app._unparsable_cell(
         assert fndef == expected
 
     def test_safe_serialize_cell_handles_syntax_error(self) -> None:
-        """Test that safe_serialize_cell falls back when ast_parse fails.
-
-        This test mocks ast_parse to fail, exercising the except block in
-        safe_serialize_cell that falls back to generate_unparsable_cell.
-        Goes through the full codegen path via generate_filecontents.
-        """
-        # Create a simple cell that would normally serialize fine
-        code = "x = 1"
-        name = "test_cell"
-
-        # Mock ast_parse to raise SyntaxError and mock the logger
-        with (
-            patch("marimo._ast.codegen.ast_parse") as mock_ast_parse,
-            patch("marimo._ast.codegen.LOGGER.warning") as mock_warning,
-        ):
-            mock_ast_parse.side_effect = SyntaxError("Mock syntax error")
-
-            # Go through the full codegen path
-            result = wrap_generate_filecontents([code], [name])
-
-            # Verify ast_parse was called
-            assert mock_ast_parse.called
-
-            # Verify the result contains an unparsable cell format
-            # (it should contain the original code)
-            assert "x = 1" in result
-            # Unparsable cells use app._unparsable_cell wrapper
-            assert "app._unparsable_cell" in result
-            # Verify it has the cell name
-            assert name in result
-
-            # Verify warning was logged with the correct message
-            assert mock_warning.called
-            warning_message = mock_warning.call_args[0][0]
-            assert "falling back to unparsable cell" in warning_message
-            assert name in warning_message
-            assert "Mock syntax error" in warning_message
+        """Invalid serialized output stays recoverable on cache hits."""
+        codegen._validate_serialized_cell.cache_clear()
+        try:
+            with (
+                patch(
+                    "marimo._ast.codegen.ast_parse",
+                    side_effect=SyntaxError("Mock syntax error"),
+                ) as mock_ast_parse,
+                patch("marimo._ast.codegen.LOGGER.warning") as mock_warning,
+            ):
+                for _ in range(2):
+                    result = wrap_generate_filecontents(
+                        ["x = 1"], ["test_cell"]
+                    )
+                    assert "x = 1" in result
+                    assert "app._unparsable_cell" in result
+                    assert "test_cell" in result
+                mock_ast_parse.assert_called_once()
+                warning_message = mock_warning.call_args[0][0]
+                assert "falling back to unparsable cell" in warning_message
+                assert "test_cell" in warning_message
+        finally:
+            codegen._validate_serialized_cell.cache_clear()
 
     @staticmethod
     def test_generate_app_constructor_with_auto_download() -> None:
@@ -788,6 +797,28 @@ app._unparsable_cell(
         config = _AppConfig(auto_download=["html"])
         result = codegen.generate_app_constructor(config)
         assert result == 'app = marimo.App(auto_download=["html"])'
+
+    @staticmethod
+    @pytest.mark.parametrize(
+        "title",
+        ['He said "hi"', "it's", "both \"double\" and 'single'", "two\nlines"],
+    )
+    def test_generate_app_constructor_quotes_strings(title: str) -> None:
+        result = codegen.generate_app_constructor(_AppConfig(app_title=title))
+        (call,) = ast.parse(result).body
+        assert isinstance(call, ast.Assign)
+        assert isinstance(call.value, ast.Call)
+        (keyword,) = call.value.keywords
+        assert keyword.arg == "app_title"
+        assert ast.literal_eval(keyword.value) == title
+
+    @staticmethod
+    def test_generate_app_constructor_prefers_double_quotes() -> None:
+        config = _AppConfig(app_title="plain", css_file=r"a\b.css")
+        result = codegen.generate_app_constructor(config)
+        assert result == (
+            'app = marimo.App(app_title="plain", css_file="a\\\\b.css")'
+        )
 
     @staticmethod
     def test_generate_file_contents_overwrite_default_cell_names() -> None:
@@ -876,9 +907,7 @@ class TestToFunctionDef:
         code = "y + 1"
         cell = compile_cell(code)
         fndef = codegen.to_functiondef(cell, "foo")
-        expected = "\n".join(
-            ["@app.cell", "def foo(y):", "    y + 1", "    return"]
-        )
+        expected = "\n".join(["@app.cell", "def foo(y):", "    y + 1"])
         assert fndef == expected
 
     def test_tofunctiondef_empty_cells(self) -> None:
@@ -906,10 +935,53 @@ class TestToFunctionDef:
         code = "print(y)"
         cell = compile_cell(code)
         fndef = codegen.to_functiondef(cell, "foo")
-        expected = "\n".join(
-            ["@app.cell", "def foo(y):", "    print(y)", "    return"]
-        )
+        expected = "\n".join(["@app.cell", "def foo(y):", "    print(y)"])
         assert fndef == expected
+
+    def test_bare_return_stripped_unused_def(self) -> None:
+        # cell defines x, but x is not referenced by any other cell
+        # (used_refs=set()) -> defs=() -> bare return stripped
+        code = "x = 1"
+        cell = compile_cell(code)
+        fndef = codegen.to_functiondef(cell, "foo", used_refs=set())
+        assert "return" not in fndef
+        expected = "\n".join(["@app.cell", "def foo():", "    x = 1"])
+        assert fndef == expected
+
+    def test_bare_return_kept_single_trailing_newline(self) -> None:
+        # cell.code ends with \n → blank line before return → keep return
+        code = "x = 1\n"
+        cell = compile_cell(code)
+        fndef = codegen.to_functiondef(cell, "foo", used_refs=set())
+        assert fndef.endswith("    return")
+
+    def test_bare_return_kept_multiple_trailing_newlines(self) -> None:
+        # cell.code ends with \n\n → multiple blank lines before return → keep return
+        code = "x = 1\n\n"
+        cell = compile_cell(code)
+        fndef = codegen.to_functiondef(cell, "foo", used_refs=set())
+        assert fndef.endswith("    return")
+
+    def test_bare_return_kept_only_comments(self) -> None:
+        # only comments, no AST statements → keep return (function must have a body)
+        code = "# just a comment"
+        cell = compile_cell(code)
+        fndef = codegen.to_functiondef(cell, "foo")
+        assert fndef.endswith("    return")
+
+    def test_bare_return_kept_empty_cell(self) -> None:
+        # empty cell → keep return (function must have a body)
+        code = ""
+        cell = compile_cell(code)
+        fndef = codegen.to_functiondef(cell, "foo")
+        assert fndef.endswith("    return")
+
+    def test_bare_return_kept_single_funcdef(self) -> None:
+        # single function def → keep return to prevent toplevel reclassification
+        code = "def helper():\n    pass"
+        cell = compile_cell(code)
+        fndef = codegen.to_functiondef(cell, "foo", used_refs=set())
+        assert "    return" in fndef
 
     def test_tofunctiondef_refs_and_defs(self) -> None:
         code = "\n".join(["y = x", "z = x", "z = w + y"])
@@ -1032,7 +1104,6 @@ class TestToFunctionDef:
                     "@app.cell",
                     "def cell2(cars_df, empty):",
                     "    result = cars_df.filter(lambda x: x > 0); empty",
-                    "    return",
                 ]
             )
             in expected
@@ -1520,16 +1591,29 @@ def test_get_header_comments_invalid() -> None:
     assert comments is None, "Comments found when there should be none"
 
 
-def test_sqls() -> None:
-    code = dedent(
-        """
-    db.sql("SELECT * FROM foo")
-    db.sql("ATTACH TABLE bar")
-    """
+@pytest.mark.parametrize("method", ["sql", "execute"])
+def test_sqls(method: str) -> None:
+    cell = compile_cell(
+        f'_db.{method}("SELECT * FROM foo")\n'
+        f'_db.{method}(f"SELECT * FROM bar WHERE id = {{_value}}")'
     )
-    cell = compile_cell(code)
-    sqls = cell.sqls
-    assert sqls == ["SELECT * FROM foo", "ATTACH TABLE bar"]
+    with patch("ast.parse", side_effect=AssertionError("Unexpected parse")):
+        assert cell.sqls == [
+            "SELECT * FROM foo",
+            "SELECT * FROM bar WHERE id = 1",
+        ]
+        assert cell.raw_sqls == [
+            "SELECT * FROM foo",
+            "SELECT * FROM bar WHERE id = {_value}",
+        ]
+
+
+def test_no_sql_skips_visitor() -> None:
+    cell = compile_cell("x = 1")
+    with patch("marimo._ast.cell.SQLVisitor") as visitor:
+        assert cell.sqls == []
+        assert cell.raw_sqls == []
+        visitor.assert_not_called()
 
 
 def test_is_internal_cell_name() -> None:
@@ -1654,17 +1738,17 @@ def test_needs_trailing_blank_line(code: str, expected: bool) -> None:
 @pytest.mark.parametrize(
     ("code", "expected_pattern", "unexpected_pattern"),
     [
-        # Import only - blank line before return
+        # Import only - return stripped (no blank line added)
         (
             "import datetime",
+            "    import datetime",
             "    import datetime\n\n    return",
-            None,
         ),
-        # Import then assignment - no blank line
+        # Import then assignment - return stripped (last stmt is assignment)
         (
             "import datetime\nx = 1",
+            "    import datetime\n    x = 1",
             "    import datetime\n    x = 1\n    return",
-            None,
         ),
         # Function def - blank line before return
         (
@@ -1678,11 +1762,11 @@ def test_needs_trailing_blank_line(code: str, expected: bool) -> None:
             "    # comment\n    return",
             "    # comment\n\n    return",
         ),
-        # Multiline import - blank line before return
+        # Multiline import - return stripped (no blank line added)
         (
             "from module import (\n    a,\n    b,\n)",
+            "    from module import (\n        a,\n        b,\n    )",
             "    )\n\n    return",
-            None,
         ),
     ],
     ids=[
@@ -2220,8 +2304,7 @@ def _(x):
 
 @app.cell
 def _(foo):
-    foo()
-    return\
+    foo()\
 """
         )
 
@@ -2301,3 +2384,162 @@ def test_format_markdown_preserves_surrounding_source(
     code: str, expected: str
 ) -> None:
     assert codegen.format_markdown(compile_cell(code)) == expected
+
+
+@pytest.mark.skipif(
+    sys.version_info < (3, 15), reason="`lazy import` requires Python 3.15"
+)
+class TestLazyImports:
+    @staticmethod
+    def test_lazy_import_in_regular_cell_saves_as_unparsable_cell(
+        tmp_path: Path,
+    ) -> None:
+        contents = wrap_generate_filecontents(
+            ["lazy import json", "x = 1"], ["one", "two"]
+        )
+        assert "app._unparsable_cell" in contents
+        assert "lazy import json" in contents
+        compile(contents, "<notebook>", "exec")
+        path = tmp_path / "notebook.py"
+        path.write_text(contents)
+        app = load.load_app(path)
+        assert app is not None
+        assert list(app._cell_manager.codes()) == ["lazy import json", "x = 1"]
+
+    @staticmethod
+    def test_lazy_import_in_setup_cell_serializes(tmp_path: Path) -> None:
+        contents = wrap_generate_filecontents(
+            ["lazy import json\nX = 1", "y = json.dumps(X)"],
+            [SETUP_CELL_NAME, "two"],
+        )
+        assert "with app.setup:" in contents
+        assert "    lazy import json" in contents
+        assert "app._unparsable_cell" not in contents
+        compile(contents, "<notebook>", "exec")
+        path = tmp_path / "notebook.py"
+        path.write_text(contents)
+        app = load.load_app(path)
+        assert app is not None
+        assert list(app._cell_manager.codes()) == [
+            "lazy import json\nX = 1",
+            "y = json.dumps(X)",
+        ]
+        _, defs = run_path(str(path))["app"].run()
+        assert defs["y"] == "1"
+
+
+def _markdown_value(code: str) -> str:
+    (stmt,) = ast.parse(code).body
+    (arg,) = stmt.value.args  # type: ignore[attr-defined]
+    if isinstance(arg, ast.JoinedStr):
+        (arg,) = arg.values
+    assert isinstance(arg, ast.Constant)
+    assert isinstance(arg.value, str)
+    return arg.value
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        # Raw string: a doubled quote is content, not an escape
+        (
+            'mo.md(\n    r"""\n    !!! tip ""\n    """\n)',
+            'mo.md(r"""\n!!! tip ""\n""")',
+        ),
+        # Raw string: a code sample with an empty JS string stays terminated
+        (
+            'mo.md(\n    r"""\n    const myVar = "";\n    """\n)',
+            'mo.md(r"""\nconst myVar = "";\n""")',
+        ),
+        # Non-raw string: an escaped backslash stays escaped
+        (
+            'mo.md(\n    """\n    `field=\'value\\\\.data\'`\n    """\n)',
+            'mo.md("""\n`field=\'value\\\\.data\'`\n""")',
+        ),
+        # Non-raw string: escape sequences are kept as written
+        ('mo.md("tab\\there")', 'mo.md("""\ntab\\there\n""")'),
+        # f-string: doubled braces stay doubled
+        ('mo.md(f"{{x}}")', 'mo.md(f"""\n{{x}}\n""")'),
+        # A bare triple quote in the body cannot move into """ quotes
+        ('mo.md(r\'has """\')', "mo.md(r'''\nhas \"\"\"\n''')"),
+        ('mo.md(\'has """\')', "mo.md('''\nhas \"\"\"\n''')"),
+    ],
+)
+def test_format_markdown_preserves_string_value(
+    code: str, expected: str
+) -> None:
+    formatted = codegen.format_markdown(compile_cell(code))
+    assert formatted == expected
+    with warnings.catch_warnings():
+        # An invalid escape sequence is only a SyntaxWarning
+        warnings.simplefilter("error")
+        compile(formatted, "<cell>", "exec")
+    assert (
+        _markdown_value(formatted)
+        == "\n" + dedent(_markdown_value(code)).strip() + "\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        # Two or more trailing spaces are a Markdown hard line break
+        ('mo.md("""\n    a  \n    b\n""")', 'mo.md("""\na  \nb\n""")'),
+        ('mo.md("""\n    a   \n    b\n""")', 'mo.md("""\na   \nb\n""")'),
+        # A hard break at the end of the cell renders nothing, so it is dropped
+        ('mo.md("""\n    a  \n    b  \n""")', 'mo.md("""\na  \nb\n""")'),
+        # A single trailing space, a tab and whitespace-only lines are noise
+        ('mo.md("""\n    a \n    b\n""")', 'mo.md("""\na\nb\n""")'),
+        ('mo.md("""\n    a\t\n    b\n""")', 'mo.md("""\na\nb\n""")'),
+        ('mo.md("""\n    a\n      \n    b\n""")', 'mo.md("""\na\n\nb\n""")'),
+    ],
+)
+def test_format_markdown_trailing_whitespace(code: str, expected: str) -> None:
+    assert codegen.format_markdown(compile_cell(code)) == expected
+
+
+def test_markdown_hard_line_break_survives_save(tmp_path: Path) -> None:
+    import marimo as mo
+
+    path = tmp_path / "notebook.py"
+    path.write_text(
+        wrap_generate_filecontents(
+            [
+                "import marimo as mo",
+                'mo.md(r"""\nfirst line  \nsecond line\n""")',
+            ]
+        )
+    )
+    app = load.load_app(path)
+    assert app is not None
+    saved = codegen.generate_filecontents(
+        codes=list(app._cell_manager.codes()),
+        names=list(app._cell_manager.names()),
+        cell_configs=list(app._cell_manager.configs()),
+    )
+    assert "    first line  \n    second line\n" in saved
+
+    path.write_text(saved)
+    reloaded = load.load_app(path)
+    assert reloaded is not None
+    markdown = compiler.extract_markdown(
+        list(reloaded._cell_manager.codes())[1]
+    )
+    assert markdown == "first line  \nsecond line"
+    assert "<br" in mo.md(markdown).text
+
+
+def test_format_markdown_keeps_cell_with_escaped_newline() -> None:
+    # Dedenting the physical lines would leave `bar` indented but not `baz`.
+    code = 'mo.md("""foo\\n    bar\n    baz""")'
+    assert codegen.format_markdown(compile_cell(code)) == code
+
+
+def test_trailing_comment_on_final_expression_round_trips() -> None:
+    from marimo._convert.converters import MarimoConvert
+
+    source = wrap_generate_filecontents(
+        ["x = 1", "x  # Uses the default renderer"], ["a", "b"]
+    )
+    assert "    x  # Uses the default renderer\n" in source
+    assert MarimoConvert.from_py(source).to_py() == source

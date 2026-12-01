@@ -66,13 +66,9 @@ export function focusInputAndMoveToEnd(
  * https://github.com/marimo-team/marimo/issues/10222
  */
 export function scrollOwnerCell(view: EditorView): void {
-  const cell = view.dom.closest(".marimo-cell");
-  if (!cell) {
-    return;
-  }
-
+  // Look the cell up in the frame: a freshly built editor is attached later.
   requestAnimationFrame(() => {
-    cell.scrollIntoView({
+    view.dom.closest(".marimo-cell")?.scrollIntoView({
       behavior: "instant",
       block: "nearest",
       inline: "nearest",
@@ -122,6 +118,7 @@ export function hasNewLines(tr: Transaction | ViewUpdate): boolean {
 
   let hasNewLines = false;
   // Iterate through all changes in the transaction
+  // oxlint-disable-next-line marimo/prefer-object-params -- CodeMirror supplies positional change ranges and inserted text.
   tr.changes.iterChanges((fromA, toA, fromB, toB, inserted) => {
     // Check if the inserted text contains line breaks
     if (inserted.toString().includes("\n")) {

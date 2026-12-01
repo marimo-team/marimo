@@ -140,14 +140,15 @@ export async function exportAsHTMLAndTakeScreenshot(page: Page) {
   ]);
 
   // Wait for the download process to complete and save the downloaded file somewhere.
-  const path = `e2e-tests/exports/${download.suggestedFilename()}`;
-  await download.saveAs(path);
+  const exportPath = `e2e-tests/exports/${download.suggestedFilename()}`;
+  await download.saveAs(exportPath);
 
   // Open a new page and take a screenshot
   const exportPage = await page.context().newPage();
-  await openExportedHTML({ page: exportPage, exportPath: path });
+  await openExportedHTML({ page: exportPage, exportPath });
   await expect(exportPage.locator(".marimo-cell").first()).toBeAttached();
-  await takeScreenshot(exportPage, path);
+  await expect(exportPage.getByTestId("static-notebook-banner")).toBeVisible();
+  await takeScreenshot(exportPage, exportPath);
 
   // Toggle code
   if (await exportPage.isVisible("[data-testid=show-code]")) {
@@ -157,7 +158,7 @@ export async function exportAsHTMLAndTakeScreenshot(page: Page) {
   }
 
   // Take screenshot of code
-  await takeScreenshot(exportPage, `code-${path}`);
+  await takeScreenshot(exportPage, `code-${exportPath}`);
 }
 
 export async function exportAsPNG(page: Page) {

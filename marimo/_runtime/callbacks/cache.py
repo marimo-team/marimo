@@ -1,21 +1,17 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from marimo import _loggers
-from marimo._messaging.notification import (
-    CacheClearedNotification,
-    CacheInfoNotification,
-)
+from marimo._messaging.notification import CacheInfoNotification
 from marimo._messaging.notification_utils import broadcast_notification
 from marimo._runtime.commands import ClearCacheCommand, GetCacheInfoCommand
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
-    from typing import Any
+    from collections.abc import Callable
 
-    from marimo._config.config import MarimoConfig
+    from marimo._config.config_schema import MarimoConfig
     from marimo._runtime.callbacks.protocol import GlobalsView
     from marimo._runtime.request_router import RequestRouter
     from marimo._save.cache import CacheContext
@@ -38,8 +34,7 @@ def _cache_loader(context: CacheContext) -> Loader | None:
 
 def cache_cells_enabled(user_config: MarimoConfig) -> bool:
     """Whether `[tool.marimo.runtime] cache_cells` is on (default `False`)."""
-    runtime = cast("Mapping[str, Any]", user_config.get("runtime", {}))
-    return bool(runtime.get("cache_cells", False))
+    return user_config.runtime.cache_cells
 
 
 class CacheCallbacks:
@@ -88,12 +83,9 @@ class CacheCallbacks:
         del request
         from marimo._save.cache import CacheContext
 
-        saved = 0
         for obj in self._scope.globals.values():
             if isinstance(obj, CacheContext):
                 obj.loader.clear()
-
-        broadcast_notification(CacheClearedNotification(bytes_freed=saved))
 
     def _disk_usage(self, loaders: list[Loader]) -> tuple[int, int]:
         """Bytes the caches in scope hold, and bytes a purge frees.

@@ -15,6 +15,7 @@ from marimo._types.ids import ConsumerId, SessionId
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
+    from marimo._messaging.notification import NotificationMessage
     from marimo._runtime import commands
     from marimo._session.session import Session
 
@@ -30,12 +31,10 @@ class SessionEventListener:
     async def on_session_created(self, session: Session) -> None:
         """Called when a session is created."""
         del session
-        return
 
     async def on_session_closed(self, session: Session) -> None:
         """Called when a session is closed."""
         del session
-        return
 
     async def on_session_resumed(
         self, session: Session, old_id: SessionId
@@ -43,7 +42,6 @@ class SessionEventListener:
         """Called when a session is resumed with a new ID."""
         del session
         del old_id
-        return
 
     async def on_session_notebook_renamed(
         self, session: Session, old_path: str | None
@@ -51,7 +49,6 @@ class SessionEventListener:
         """Called when a session notebook is renamed."""
         del session
         del old_path
-        return
 
     def on_notification_sent(
         self, session: Session, notification: KernelMessage
@@ -59,7 +56,16 @@ class SessionEventListener:
         """Called before a session notification is broadcast to consumers."""
         del session
         del notification
-        return
+
+    def on_notification_decoded(
+        self,
+        session: Session,
+        raw: KernelMessage,
+        notification: NotificationMessage,
+    ) -> None:
+        """Observe a shared notification without mutating it, before delivery."""
+        del notification
+        self.on_notification_sent(session, raw)
 
     def on_received_command(
         self,
@@ -71,13 +77,6 @@ class SessionEventListener:
         del session
         del request
         del from_consumer_id
-        return
-
-    def on_received_stdin(self, session: Session, stdin: str) -> None:
-        """Called when stdin is received."""
-        del session
-        del stdin
-        return
 
 
 class SessionEventBus:
@@ -167,13 +166,20 @@ class SessionEventBus:
         )
 
     def emit_notification_sent(
-        self, session: Session, notification: KernelMessage
+        self,
+        session: Session,
+        notification: KernelMessage,
+        decoded: NotificationMessage | None = None,
     ) -> None:
         """Notify listeners before broadcasting to session consumers."""
         self._emit(
             "notification_sent",
-            lambda listener: listener.on_notification_sent(
-                session, notification
+            lambda listener: (
+                listener.on_notification_decoded(
+                    session, notification, decoded
+                )
+                if decoded is not None
+                else listener.on_notification_sent(session, notification)
             ),
         )
 
@@ -189,11 +195,4 @@ class SessionEventBus:
             lambda listener: listener.on_received_command(
                 session, request, from_consumer_id
             ),
-        )
-
-    def emit_received_stdin(self, session: Session, stdin: str) -> None:
-        """Emit a received stdin event."""
-        self._emit(
-            "received_stdin",
-            lambda listener: listener.on_received_stdin(session, stdin),
         )

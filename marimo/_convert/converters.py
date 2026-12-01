@@ -11,6 +11,7 @@ from marimo._schemas.serialization import (
 )
 
 if TYPE_CHECKING:
+    from marimo._ast.type_inference import TypeInferenceMode
     from marimo._convert.markdown.flavor.base import (
         MarkdownFlavor,
         MarkdownFlavorName,
@@ -39,11 +40,15 @@ class MarimoConverterIntermediate:
 
         return convert_from_ir_to_markdown(self.ir, filename, flavor=flavor)
 
-    def to_py(self) -> str:
-        """Convert to python format."""
+    def to_py(
+        self, *, infer_types: TypeInferenceMode = "off", line_length: int = 79
+    ) -> str:
+        """Convert the notebook to Python."""
         from marimo._ast.codegen import generate_filecontents_from_ir
 
-        return generate_filecontents_from_ir(self.ir)
+        return generate_filecontents_from_ir(
+            self.ir, infer_types=infer_types, line_length=line_length
+        )
 
     def to_ir(self) -> NotebookSerialization:
         """Convert to notebook IR."""
@@ -122,11 +127,14 @@ class MarimoConvert:
         Args:
             source: Markdown source code string
         """
+        from marimo._convert.common.format import with_marimo_import
         from marimo._convert.markdown.to_ir import (
             convert_from_md_to_marimo_ir,
         )
 
-        return MarimoConvert.from_ir(convert_from_md_to_marimo_ir(source))
+        return MarimoConvert.from_ir(
+            with_marimo_import(convert_from_md_to_marimo_ir(source))
+        )
 
     @staticmethod
     def from_ipynb(source: str) -> MarimoConverterIntermediate:

@@ -4,13 +4,17 @@
 from __future__ import annotations
 
 import os
+import secrets
+import sys
 import threading
 import time
-from multiprocessing import connection, get_context
+from functools import partial
+from multiprocessing import AuthenticationError, connection, get_context
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from marimo import _loggers
+from marimo._config.config import parse_config
 from marimo._config.settings import GLOBAL_SETTINGS
 from marimo._messaging.types import KernelMessage
 from marimo._output.formatters.formatters import register_formatters
@@ -26,13 +30,54 @@ from marimo._utils.subprocess import (
 from marimo._utils.typed_connection import TypedConnection
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from marimo._ast.cell import CellConfig
-    from marimo._config.manager import MarimoConfigReader
+    from marimo._config.manager import MarimoConfigManager
     from marimo._runtime.commands import AppMetadata
     from marimo._runtime.virtual_file import VirtualFileStorageType
     from marimo._types.ids import CellId_t
 
 LOGGER = _loggers.marimo_logger()
+
+_HANDSHAKE_TIMEOUT_SECONDS = 5
+_PROFILE_FLUSH_TIMEOUT_SECONDS = 10.0
+
+
+def _handshake(
+    conn: connection.Connection, authkey: bytes, verified: threading.Event
+) -> None:
+    try:
+        connection.deliver_challenge(conn, authkey)
+        connection.answer_challenge(conn, authkey)
+    except (AuthenticationError, EOFError, OSError):
+        return
+    verified.set()
+
+
+def _accept_kernel(
+    listener: connection.Listener, authkey: bytes
+) -> connection.Connection:
+    # Listener's own handshake has no timeout, so a peer that connects to
+    # the port but never answers would block startup indefinitely.
+    while True:
+        conn = listener.accept()
+        verified = threading.Event()
+        thread = threading.Thread(
+            target=_handshake, args=(conn, authkey, verified), daemon=True
+        )
+        thread.start()
+        thread.join(timeout=_HANDSHAKE_TIMEOUT_SECONDS)
+        if verified.is_set():
+            return conn
+        conn.close()
+
+
+def _await_kernel_ready(
+    read_conn: connection.Connection,
+) -> connection.Connection:
+    read_conn.recv_bytes()
+    return read_conn
 
 
 class KernelManagerImpl(KernelManager):
@@ -49,7 +94,7 @@ class KernelManagerImpl(KernelManager):
         mode: SessionMode,
         configs: dict[CellId_t, CellConfig],
         app_metadata: AppMetadata,
-        config_manager: MarimoConfigReader,
+        config_manager: MarimoConfigManager,
         virtual_file_storage: VirtualFileStorageType | None,
         redirect_console_to_browser: bool,
     ) -> None:
@@ -70,11 +115,30 @@ class KernelManagerImpl(KernelManager):
         # with a SIGINT; we don't mind the additional memory consumption,
         # since there's only one client session
         is_edit_mode = self.mode == SessionMode.EDIT
-        listener = None
+        resolved = self.config_manager.get_config_with_sources(
+            hide_secrets=False
+        )
+        user_config = parse_config(resolved.config)
+        listener: connection.Listener | None = None
+        write_conn: connection.Connection | None = None
+        connect: Callable[[], connection.Connection] | None = None
         if is_edit_mode:
-            # Need to use a socket for windows compatibility
-            listener = connection.Listener(family="AF_INET")
-            self.kernel_task = get_context("spawn").Process(
+            context = get_context("spawn")
+            stream_target: connection.Connection | runtime.StreamSocket
+            if sys.platform == "win32":
+                # The server reads the stream with a selector event loop,
+                # which on Windows can only watch sockets.
+                authkey = secrets.token_bytes(32)
+                listener = connection.Listener(family="AF_INET")
+                stream_target = runtime.StreamSocket(listener.address, authkey)
+                connect = partial(_accept_kernel, listener, authkey)
+            else:
+                # A pipe needs no extra port, so restricted sandboxes that
+                # only allow the server's own port can still start kernels.
+                read_conn, write_conn = context.Pipe(duplex=False)
+                stream_target = write_conn
+                connect = partial(_await_kernel_ready, read_conn)
+            self.kernel_task = context.Process(
                 target=runtime.launch_kernel,
                 args=(
                     self.queue_manager.control_queue,
@@ -83,11 +147,11 @@ class KernelManagerImpl(KernelManager):
                     self.queue_manager.input_queue,
                     # stream queue unused
                     None,
-                    listener.address,
+                    stream_target,
                     is_edit_mode,
                     self.configs,
                     self.app_metadata,
-                    self.config_manager.get_config(hide_secrets=False),
+                    user_config,
                     self._virtual_file_storage,
                     self.redirect_console_to_browser,
                     self.queue_manager.win32_interrupt_queue,
@@ -97,6 +161,7 @@ class KernelManagerImpl(KernelManager):
                     False,
                     # PID
                     os.getpid(),
+                    resolved.override_paths,
                 ),
                 # The process can't be a daemon, because daemonic processes
                 # can't create children
@@ -115,10 +180,9 @@ class KernelManagerImpl(KernelManager):
             ) -> None:
                 runtime.launch_kernel(*args)
 
-            # install formatter import hooks, which will be shared by all
-            # threads (in edit mode, the single kernel process installs
-            # formatters ...)
-            register_formatters(theme=self.config_manager.theme)
+            # Install formatter import hooks once in the host process. Every
+            # kernel thread shares them.
+            register_formatters()
 
             if self.redirect_console_to_browser:
                 from marimo._messaging.thread_local_streams import (
@@ -143,7 +207,7 @@ class KernelManagerImpl(KernelManager):
                     is_edit_mode,
                     self.configs,
                     self.app_metadata,
-                    self.config_manager.get_config(hide_secrets=False),
+                    user_config,
                     self._virtual_file_storage,
                     self.redirect_console_to_browser,
                     # win32 interrupt queue
@@ -152,6 +216,9 @@ class KernelManagerImpl(KernelManager):
                     None,
                     # log level
                     GLOBAL_SETTINGS.LOG_LEVEL,
+                    False,
+                    None,
+                    resolved.override_paths,
                 ),
                 # daemon threads can create child processes, unlike
                 # daemon processes
@@ -159,39 +226,44 @@ class KernelManagerImpl(KernelManager):
             )
 
         self.kernel_task.start()  # type: ignore
-        if listener is not None:
-            # Listener.accept() has no timeout. Run it on a helper thread so
-            # the main path can watchdog kernel_task liveness; otherwise a
-            # child that dies before connecting leaves us blocked forever.
+        if write_conn is not None:
+            # The kernel holds its own copy; closing ours lets the reader see
+            # EOF once the kernel exits.
+            write_conn.close()
+        if connect is not None:
+            # Neither accepting the kernel's socket nor waiting on its pipe has
+            # a timeout. Run it on a helper thread so the main path can
+            # watchdog kernel_task liveness; otherwise a child that dies
+            # before connecting leaves us blocked forever.
             result: dict[str, Any] = {}
+            connect_kernel = connect
 
-            def _accept() -> None:
+            def _connect() -> None:
                 try:
-                    result["conn"] = listener.accept()
+                    result["conn"] = connect_kernel()
                 except Exception as e:
                     result["error"] = e
 
-            accept_thread = threading.Thread(
-                target=_accept, name="kernel-accept", daemon=True
+            connect_thread = threading.Thread(
+                target=_connect, name="kernel-connect", daemon=True
             )
-            accept_thread.start()
-            while True:
-                accept_thread.join(timeout=0.5)
-                if not accept_thread.is_alive():
-                    break
-                if not self.kernel_task.is_alive():  # type: ignore[attr-defined]
-                    # Closing the listener unblocks accept() in the helper
-                    # thread so it can exit cleanly instead of leaking.
-                    listener.close()
-                    accept_thread.join(timeout=1.0)
-                    raise RuntimeError(
-                        "marimo kernel subprocess exited before "
-                        "connecting (exitcode="
-                        f"{getattr(self.kernel_task, 'exitcode', None)})"
-                        "; check subprocess stderr for the cause"
-                    )
-            if "error" in result:
-                raise result["error"]
+            connect_thread.start()
+            while connect_thread.is_alive() and self.kernel_task.is_alive():  # type: ignore[attr-defined]
+                connect_thread.join(timeout=0.5)
+            if listener is not None:
+                # Closing the listener unblocks accept() in the helper thread
+                # so it can exit cleanly instead of leaking.
+                listener.close()
+            if "conn" not in result:
+                connect_thread.join(timeout=1.0)
+                if self.kernel_task.is_alive():  # type: ignore[attr-defined]
+                    raise result["error"]
+                raise RuntimeError(
+                    "marimo kernel subprocess exited before "
+                    "connecting (exitcode="
+                    f"{getattr(self.kernel_task, 'exitcode', None)})"
+                    "; check subprocess stderr for the cause"
+                ) from result.get("error")
             self._read_conn = TypedConnection[KernelMessage].of(result["conn"])
 
     @property
@@ -259,23 +331,22 @@ class KernelManagerImpl(KernelManager):
         # pending work (cache writes, export manifest) before we kill it. The
         # join below is what makes this opt-in: it blocks the caller, and the
         # live server closes sessions on the event loop, which must not stall.
-        wants_clean_stop = graceful or self.profile_path is not None
+        profile_path = self.profile_path
+        wants_clean_stop = graceful or profile_path is not None
         if wants_clean_stop and self.kernel_task.is_alive():
             self.queue_manager.put_control_request(
                 commands.StopKernelCommand()
             )
 
-        if self.profile_path is not None and self.kernel_task.is_alive():
-            # Hack: Wait for kernel to exit and write out profile;
-            # joining the process hangs, but not sure why.
-            print_(
-                "\tWriting profile statistics to",
-                self.profile_path,
-                " ...",
-            )
-            while not os.path.exists(self.profile_path):
+        if profile_path is not None and self.kernel_task.is_alive():
+            print_(f"\tWriting profile statistics to {profile_path} ...")
+            # Poll for the profile because process exit can hang during cleanup.
+            deadline = time.monotonic() + _PROFILE_FLUSH_TIMEOUT_SECONDS
+            while time.monotonic() < deadline and self.kernel_task.is_alive():
+                if os.path.exists(profile_path):
+                    time.sleep(1)
+                    break
                 time.sleep(0.1)
-            time.sleep(1)
 
         self.queue_manager.close_queues()
         # Give the kernel time for a clean shutdown (flush caches, etc.)

@@ -3,18 +3,69 @@ from __future__ import annotations
 
 from textwrap import dedent
 
+import pytest
+
 from marimo import __version__
+from marimo._ast.cell import CellImpl
 from marimo._convert.converters import MarimoConvert
-from marimo._convert.script import _header_for_script
+from marimo._convert.script import (
+    UnsupportedAsyncCodeError,
+    _header_for_script,
+    convert_from_ir_to_script,
+)
 from marimo._export.exporter import export_markdown, export_script
 from marimo._export.requests import (
     MarkdownExportRequest,
     ScriptExportRequest,
 )
+from marimo._runtime.runner import by_refs
 from marimo._schemas.export_options import MarkdownExportOptions
+from marimo._schemas.serialization import (
+    AppInstantiation,
+    CellDef,
+    NotebookSerialization,
+)
+from tests._runtime._helpers.performance import assert_call_budget
 from tests.mocks import snapshotter
 
 snapshot = snapshotter(__file__)
+
+
+def _notebook(*codes: str) -> NotebookSerialization:
+    return NotebookSerialization(
+        app=AppInstantiation(),
+        cells=[CellDef(code=code, name="_") for code in codes],
+    )
+
+
+@pytest.mark.parametrize(
+    "codes",
+    [
+        ("import asyncio\nawait asyncio.sleep(0)\nx = 1", "y = x + 1"),
+        ("x = 1", "import asyncio\nawait asyncio.sleep(x)"),
+        ("y = (", "import asyncio\nawait asyncio.sleep(0)"),
+    ],
+    ids=["async-ancestor", "async-leaf", "async-beside-unparsable"],
+)
+def test_script_export_rejects_async_cells(codes: tuple[str, ...]) -> None:
+    with pytest.raises(UnsupportedAsyncCodeError):
+        convert_from_ir_to_script(_notebook(*codes))
+
+
+def test_script_export_allows_async_function_definitions() -> None:
+    script = convert_from_ir_to_script(
+        _notebook("async def f():\n    return 1", "g = f")
+    )
+    assert "async def f()" in script
+
+
+@pytest.mark.parametrize("size", [10, 500])
+def test_script_export_checks_async_without_ancestor_walks(size: int) -> None:
+    codes = ["x_0 = 0"] + [f"x_{i} = x_{i - 1} + 1" for i in range(1, size)]
+    with assert_call_budget(
+        {by_refs._get_ancestors: 0, CellImpl.is_coroutine: size}
+    ):
+        convert_from_ir_to_script(_notebook(*codes))
 
 
 def test_basic_marimo_example_jupytext_compatibility():
@@ -148,9 +199,10 @@ def test_unparsable_cell_with_escaped_quotes():
     def identity(x: str) -> str:
         return MarimoConvert.from_py(x).to_py()
 
-    assert identity(marimo_script) == marimo_script
-    assert identity(identity(marimo_script)) == marimo_script
-    assert identity(identity(identity(marimo_script))) == marimo_script
+    expected = marimo_script.replace('    name="_"\n', '    name="_",\n')
+    assert identity(marimo_script) == expected
+    assert identity(identity(marimo_script)) == expected
+    assert identity(identity(identity(marimo_script))) == expected
     snapshot(
         "unparsable_cell_with_escaped_quotes.py.txt", identity(marimo_script)
     )

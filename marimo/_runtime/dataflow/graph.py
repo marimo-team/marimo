@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal
 
 from marimo import _loggers
@@ -46,15 +46,6 @@ class DirectedGraph(GraphTopology):
         default_factory=DefinitionRegistry
     )
     cycle_tracker: CycleTracker = field(default_factory=CycleTracker)
-
-    # Cell ids whose last post-execution broadcast advertised a top-level
-    # reusability hint. Tracked here (not on the per-run CellImpl, which is
-    # replaced when a cell's code changes) so the hint can be cleared exactly
-    # on the top-level -> non-top-level transition. Not topology; broadcast
-    # bookkeeping that needs to survive cell re-registration.
-    cells_serving_serialization_hint: set[CellId_t] = field(
-        default_factory=set
-    )
 
     # This lock must be acquired during methods that mutate the graph; it's
     # only needed because a graph is shared between the kernel and the code
@@ -101,18 +92,7 @@ class DirectedGraph(GraphTopology):
             LOGGER.debug("Acquired graph lock.")
             assert cell_id not in self.topology.cells
 
-            # Add the cell to topology
-            self.topology.add_node(cell_id, cell)
-
-            # Process definitions and build sibling relationships FIRST
-            # This must happen before computing edges because edge computation
-            # needs to look up definitions
-            for name, variable_data in cell.variable_data.items():
-                self.definition_registry.register_definition(
-                    cell_id, name, variable_data
-                )
-            # Now compute edges (which can now find the definitions)
-            parents, children = edges.compute_edges_for_cell(
+            parents, children = edges.register_cell_dependencies(
                 cell_id, cell, self.topology, self.definition_registry
             )
 
@@ -375,7 +355,7 @@ class DirectedGraph(GraphTopology):
         return processed - refs
 
     def copy(self, filename: str | None = None) -> DirectedGraph:
-        """Return a deep copy of the graph by recompiling all cells.
+        """Recompile the graph while preserving runtime import state.
 
         This is mainly useful in the case where recompilation must be done
         due to a dynamically changing notebook, where the line cache must be
@@ -391,11 +371,10 @@ class DirectedGraph(GraphTopology):
                     cell_id=cid,
                     filename=filename,
                 )
-                # Carry over import data manually
-                imported_defs = old_cell.import_workspace.imported_defs
-                is_import_block = old_cell.import_workspace.is_import_block
-                cell.import_workspace.imported_defs = imported_defs
-                cell.import_workspace.is_import_block = is_import_block
+                # Recompilation changes source locations, not runtime imports.
+                cell = replace(
+                    cell, import_workspace=old_cell.import_workspace
+                )
                 # Reregister
                 graph.register_cell(cid, cell)
         return graph

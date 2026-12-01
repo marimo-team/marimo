@@ -12,12 +12,33 @@ if TYPE_CHECKING:
     from marimo._ast.sql_visitor import SQLRef
     from marimo._ast.visitor import Name
     from marimo._runtime.dataflow.definitions import DefinitionRegistry
-    from marimo._runtime.dataflow.topology import GraphTopology
+    from marimo._runtime.dataflow.topology import (
+        GraphTopology,
+        MutableGraphTopology,
+    )
     from marimo._types.ids import CellId_t
 
 from marimo._ast.sql_visitor import SQLTypes
 
 LOGGER = _loggers.marimo_logger()
+
+
+def register_cell_dependencies(
+    cell_id: CellId_t,
+    cell: CellImpl,
+    topology: MutableGraphTopology,
+    definitions: DefinitionRegistry,
+) -> tuple[set[CellId_t], set[CellId_t]]:
+    """Add a compiled cell to the dependency indexes and resolve its edges.
+
+    The caller applies the returned parent/child edges. Cell runtime state
+    is never modified.
+    """
+    topology.add_node(cell_id, cell)
+    # Definitions must be indexed before resolving references to this cell.
+    for name, variable_data in cell.variable_data.items():
+        definitions.register_definition(cell_id, name, variable_data)
+    return compute_edges_for_cell(cell_id, cell, topology, definitions)
 
 
 def get_referring_cells(
@@ -115,6 +136,83 @@ def _resolve_variable_name(
     return name
 
 
+def resolve_cell_references(
+    cell_id: CellId_t,
+    cell: CellImpl,
+    topology: GraphTopology,
+    definitions: DefinitionRegistry,
+) -> dict[Name, set[CellId_t]]:
+    """Resolve each reference to its defining cells using language semantics.
+
+    Keys name the resolved bindings, including SQL qualification.
+    Unresolved names and references to the cell itself are excluded.
+    """
+    resolved: dict[Name, set[CellId_t]] = {}
+    for name in cell.refs:
+        # First, for each referenced variable, we add cells that define
+        # that variable as parents
+        other_ids_defining_name: set[CellId_t] = definitions.definitions.get(
+            name, set()
+        ) - {cell_id}
+
+        # Handle SQL matching for hierarchical references
+        sql_matches: list[tuple[set[CellId_t], Name]] = []
+        sql_ref = cell.sql_refs.get(name)
+        if sql_ref:
+            sql_matches = definitions.find_sql_hierarchical_matches(sql_ref)
+            for matching_cell_ids, _ in sql_matches:
+                if cell_id in matching_cell_ids:
+                    LOGGER.debug("Cell %s is referencing itself", cell_id)
+                    continue
+                other_ids_defining_name.update(matching_cell_ids)
+
+        # If other_ids_defining_name is empty, the user will get a
+        # NameError at runtime (unless the symbol is a builtin).
+        for other_id in other_ids_defining_name:
+            if other_id == cell_id:
+                LOGGER.error("Cell %s is referencing itself", cell_id)
+                continue
+            if not _is_valid_cell_reference(other_id, name, topology):
+                continue
+            other_cell = topology.cells[other_id]
+
+            variable_name = _resolve_variable_name(
+                name, other_cell, sql_ref, sql_matches
+            )
+
+            # If we don't have a matching variable name, skip
+            if variable_name not in other_cell.variable_data:
+                LOGGER.error(
+                    "Variable %s is not defined in cell %s",
+                    variable_name,
+                    other_id,
+                )
+                continue
+
+            other_variable_data = other_cell.variable_data[variable_name][-1]
+            language = other_variable_data.language
+            if language == "sql" and cell.language == "python":
+                # SQL table/db def -> Python ref is not an edge
+                continue
+            if language == "sql" and cell.language == "sql":
+                # Edges between SQL cells need to respect hierarchy.
+                if sql_ref:
+                    other_sql_ref = other_variable_data.sql_ref
+                    qualified_name = (
+                        other_sql_ref.qualified_name if other_sql_ref else name
+                    )
+                    if not sql_ref.matches_hierarchical_ref(
+                        variable_name,
+                        qualified_name,
+                        kind=cast(SQLTypes, other_variable_data.kind),
+                    ):
+                        continue
+            binding_name = other_variable_data.binding_name(variable_name)
+            resolved.setdefault(binding_name, set()).add(other_id)
+
+    return resolved
+
+
 def compute_edges_for_cell(
     cell_id: CellId_t,
     cell: CellImpl,
@@ -155,74 +253,17 @@ def compute_edges_for_cell(
 
         children.update(referring_cells)
 
+    for defining_cells in resolve_cell_references(
+        cell_id, cell, topology, definitions
+    ).values():
+        parents.update(defining_cells)
+
     # Next, process the cells references. The cell becomes a child
     # of cells that define its referenced variables. We also have
     # special logic for handling references that are deleted by this cell,
     # since cells that delete variables that were defined elsewhere
     # are made children of cells that reference that variable.
     for name in cell.refs:
-        # First, for each referenced variable, we add cells that define
-        # that variable as parents
-        other_ids_defining_name: set[CellId_t] = definitions.definitions.get(
-            name, set()
-        ) - {cell_id}
-
-        variable_name: Name = name
-
-        # Handle SQL matching for hierarchical references
-        sql_matches: list[tuple[set[CellId_t], Name]] = []
-        sql_ref = cell.sql_refs.get(name)
-        if sql_ref:
-            sql_matches = definitions.find_sql_hierarchical_matches(sql_ref)
-            for matching_cell_ids, _ in sql_matches:
-                if cell_id in matching_cell_ids:
-                    LOGGER.debug("Cell %s is referencing itself", cell_id)
-                    continue
-                other_ids_defining_name.update(matching_cell_ids)
-
-        # If other_ids_defining_name is empty, the user will get a
-        # NameError at runtime (unless the symbol is a builtin).
-        for other_id in other_ids_defining_name:
-            if other_id == cell_id:
-                LOGGER.error("Cell %s is referencing itself", cell_id)
-                continue
-            if not _is_valid_cell_reference(other_id, variable_name, topology):
-                continue
-            other_cell = topology.cells[other_id]
-
-            variable_name = _resolve_variable_name(
-                variable_name, other_cell, sql_ref, sql_matches
-            )
-
-            # If we don't have a matching variable name, skip
-            if variable_name not in other_cell.variable_data:
-                LOGGER.error(
-                    "Variable %s is not defined in cell %s",
-                    variable_name,
-                    other_id,
-                )
-                continue
-
-            other_variable_data = other_cell.variable_data[variable_name][-1]
-            language = other_variable_data.language
-            if language == "sql" and cell.language == "python":
-                # SQL table/db def -> Python ref is not an edge
-                continue
-            if language == "sql" and cell.language == "sql":
-                # Edges between SQL cells need to respect hierarchy.
-                if sql_ref:
-                    other_sql_ref = other_variable_data.sql_ref
-                    qualified_name = (
-                        other_sql_ref.qualified_name if other_sql_ref else name
-                    )
-                    if not sql_ref.matches_hierarchical_ref(
-                        variable_name,
-                        qualified_name,
-                        kind=cast(SQLTypes, other_variable_data.kind),
-                    ):
-                        continue
-            parents.add(other_id)
-
         # Next, any cell that deletes this referenced variable is made
         # a child of this cell. In particular, if a cell deletes a
         # variable, it becomes a child of all other cells that

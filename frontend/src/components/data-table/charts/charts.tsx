@@ -3,7 +3,7 @@
 import { useAtom } from "jotai";
 import { XIcon } from "lucide-react";
 import type { JSX } from "react";
-import React, { Suspense, useRef, useState } from "react";
+import React, { Suspense, useState } from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -21,7 +21,12 @@ import {
 import type { ChartPanel } from "./chart-panel";
 import { ChartInfoState, ChartLoadingState } from "./components/chart-states";
 import { type ChartSchemaType, getChartDefaults } from "./schemas";
-import { getChartTabName, type TabName, tabsStorageAtom } from "./storage";
+import {
+  createTabId,
+  getChartTabName,
+  type TabName,
+  tabsStorageAtom,
+} from "./storage";
 import type { ChartType } from "./types";
 
 const LazyChartPanel = reactLazyWithPreload<
@@ -32,18 +37,20 @@ function preloadChartPanel() {
   void LazyChartPanel.preload().catch((error) => Logger.warn(error));
 }
 
+// Each React.lazy instance needs its own promise when sharing a preloaded import.
+const createLazyChartPanel = () =>
+  React.lazy(async () => LazyChartPanel.preload());
+
 const ChartPanelLoader: React.FC<React.ComponentProps<typeof ChartPanel>> = (
   props,
 ) => {
-  const [Component, setComponent] = useState(() =>
-    React.lazy(LazyChartPanel.preload),
-  );
+  const [Component, setComponent] = useState(createLazyChartPanel);
 
   return (
     <ErrorBoundary
       onReset={() => {
         // React.lazy also caches rejections; retry with a fresh lazy component.
-        setComponent(() => React.lazy(LazyChartPanel.preload));
+        setComponent(createLazyChartPanel);
       }}
       fallbackRender={({ resetErrorBoundary }) => (
         <ChartInfoState>
@@ -112,26 +119,28 @@ export const TablePanel: React.FC<TablePanelProps> = ({
 
   const [selectedTab, setSelectedTab] = useState(DEFAULT_TAB_NAME);
   const [tabCounter, setTabCounter] = useState(tabs.length);
-  const prevDisplayHeader = useRef(displayHeader);
+  const [prevDisplayHeader, setPrevDisplayHeader] = useState(displayHeader);
+
+  if (displayHeader !== prevDisplayHeader) {
+    setPrevDisplayHeader(displayHeader);
+  }
 
   // Auto-create a default chart tab when chart builder opens with no tabs
-  if (
-    displayHeader &&
-    !prevDisplayHeader.current &&
-    tabs.length === 0 &&
-    cellId
-  ) {
-    prevDisplayHeader.current = displayHeader;
+  if (displayHeader && !prevDisplayHeader && tabs.length === 0 && cellId) {
     const tabName = getChartTabName(0, NEW_CHART_TYPE);
     const newTabs = new Map(tabsMap);
     newTabs.set(cellId, [
-      { tabName, chartType: NEW_CHART_TYPE, config: getChartDefaults() },
+      {
+        id: createTabId(),
+        tabName,
+        chartType: NEW_CHART_TYPE,
+        config: getChartDefaults(),
+      },
     ]);
     saveTabsMap(newTabs);
     setTabCounter(1);
     setSelectedTab(tabName);
   }
-  prevDisplayHeader.current = displayHeader;
 
   if (!displayHeader || (tabs.length === 0 && !displayHeader)) {
     return dataTable;
@@ -147,6 +156,7 @@ export const TablePanel: React.FC<TablePanelProps> = ({
     newTabs.set(cellId, [
       ...tabs,
       {
+        id: createTabId(),
         tabName,
         chartType: NEW_CHART_TYPE,
         config: getChartDefaults(),
@@ -249,9 +259,9 @@ export const TablePanel: React.FC<TablePanelProps> = ({
         >
           Table
         </TabsTrigger>
-        {tabs.map((tab, idx) => (
+        {tabs.map((tab) => (
           <TabsTrigger
-            key={idx}
+            key={tab.id}
             className="text-xs"
             value={tab.tabName}
             onClick={() => setSelectedTab(tab.tabName)}
@@ -283,7 +293,7 @@ export const TablePanel: React.FC<TablePanelProps> = ({
       <TabsContent className="mt-1 overflow-hidden" value={DEFAULT_TAB_NAME}>
         {dataTable}
       </TabsContent>
-      {tabs.map((tab, idx) => {
+      {tabs.map((tab) => {
         const saveChart = (formValues: ChartSchemaType) => {
           saveTabChart({
             tabName: tab.tabName,
@@ -295,7 +305,11 @@ export const TablePanel: React.FC<TablePanelProps> = ({
           saveTabChartType(tab.tabName, chartType);
         };
         return (
-          <TabsContent key={idx} value={tab.tabName} className="h-[400px] mt-0">
+          <TabsContent
+            key={tab.id}
+            value={tab.tabName}
+            className="h-[400px] mt-0"
+          >
             <ChartPanelLoader
               tableData={data}
               chartConfig={tab.config}

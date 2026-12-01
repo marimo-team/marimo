@@ -14,12 +14,15 @@ import { requestClientAtom } from "@/core/network/requests";
 import type { EnvironmentInfo } from "@/core/network/types";
 import { filenameAtom } from "@/core/saving/file-state";
 import { store } from "@/core/state/jotai";
-import { WebSocketState } from "@/core/websocket/types";
+import { ConnectionState } from "@/core/session/types";
+import { reloadSafe } from "@/utils/reload-safe";
 import { ErrorBoundary } from "../ErrorBoundary";
 
 vi.mock("@/utils/copy", () => ({
   copyToClipboard: vi.fn().mockResolvedValue(undefined),
 }));
+
+vi.mock("@/utils/reload-safe", () => ({ reloadSafe: vi.fn() }));
 
 const environment: EnvironmentInfo = {
   marimo: "1.2.3",
@@ -144,7 +147,7 @@ function resetSharedState() {
   store.set(requestClientAtom, null);
   store.set(notebookAtom, initialNotebookState());
   store.set(viewStateAtom, { mode: "edit", cellAnchor: null });
-  store.set(connectionAtom, { state: WebSocketState.OPEN });
+  store.set(connectionAtom, { state: ConnectionState.OPEN });
   store.set(filenameAtom, "/project/example.py");
 }
 
@@ -281,6 +284,7 @@ describe("ErrorBoundary report dialog", () => {
 
     expect(screen.getByText("recovered child")).toBeVisible();
     expect(screen.queryByText("Something went wrong")).not.toBeInTheDocument();
+    expect(reloadSafe).not.toHaveBeenCalled();
   });
 
   it("does not read notebook source when opened with fresh inclusion preferences", async () => {

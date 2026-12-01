@@ -4,7 +4,6 @@
 from marimo._messaging.notification import (
     AlertNotification,
     BannerNotification,
-    CacheClearedNotification,
     CacheInfoNotification,
     CellNotification,
     ColumnPreview,
@@ -30,7 +29,6 @@ from marimo._messaging.notification import (
     QueryParamsClearNotification,
     QueryParamsDeleteNotification,
     QueryParamsSetNotification,
-    ReconnectedNotification,
     ReloadNotification,
     RemoveUIElementsNotification,
     SecretKeysResultNotification,
@@ -50,7 +48,6 @@ from marimo._messaging.notification import (
 __all__ = [
     "AlertNotification",
     "BannerNotification",
-    "CacheClearedNotification",
     "CacheInfoNotification",
     "CellNotification",
     "ColumnPreview",
@@ -76,7 +73,6 @@ __all__ = [
     "QueryParamsClearNotification",
     "QueryParamsDeleteNotification",
     "QueryParamsSetNotification",
-    "ReconnectedNotification",
     "ReloadNotification",
     "RemoveUIElementsNotification",
     "SQLMetadata",

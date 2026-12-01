@@ -12,16 +12,19 @@ const explorer = reactLazyWithPreload<TableExplorerPanelProps<unknown>>(() =>
   })),
 );
 
+// Each React.lazy instance needs its own promise when sharing a preloaded import.
+const createLazyExplorer = () => lazy(async () => explorer.preload());
+
 export const LazyTableExplorerPanel = (
   props: TableExplorerPanelProps<unknown>,
 ) => {
-  const [Component, setComponent] = useState(() => lazy(explorer.preload));
+  const [Component, setComponent] = useState(createLazyExplorer);
 
   return (
     <ErrorBoundary
       onReset={() => {
         // React.lazy caches rejections, so retries need a fresh component.
-        setComponent(() => lazy(explorer.preload));
+        setComponent(createLazyExplorer);
       }}
       fallbackRender={({ resetErrorBoundary }) => (
         <div className="p-4 flex flex-col items-start gap-2">

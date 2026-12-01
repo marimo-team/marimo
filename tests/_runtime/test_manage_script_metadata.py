@@ -19,6 +19,7 @@ from marimo._messaging.notification import (
 )
 from marimo._runtime.commands import (
     CommandMessage,
+    ExecuteCellCommand,
     InstallPackagesCommand,
 )
 from marimo._runtime.packages.package_manager import PackageManager
@@ -43,9 +44,11 @@ HAS_UV = DependencyManager.which("uv")
     new=property(lambda _: False),
 )
 async def test_manage_script_metadata_uv(
-    tmp_path: pathlib.Path, mocked_kernel: MockedKernel
+    tmp_path: pathlib.Path,
+    mocked_kernel: MockedKernel,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    GLOBAL_SETTINGS.MANAGE_SCRIPT_METADATA = True
+    monkeypatch.setattr(GLOBAL_SETTINGS, "MANAGE_SCRIPT_METADATA", True)
     filename = str(tmp_path / "notebook.py")
     # Create empty file
     with open(filename, "w") as f:  # noqa: ASYNC230
@@ -63,7 +66,14 @@ async def test_manage_script_metadata_uv(
         )
     )
     # Add marimo, skip os
-    k._maybe_register_cell("0", "import marimo as mo\nimport os", stale=False)
+    k.mutate_graph(
+        [
+            ExecuteCellCommand(
+                cell_id="0", code="import marimo as mo\nimport os"
+            )
+        ],
+        [],
+    )
 
     with open(filename) as f:  # noqa: ASYNC230
         contents = f.read()
@@ -72,7 +82,9 @@ async def test_manage_script_metadata_uv(
         assert '"os",' not in contents
 
     # Add markdown
-    k._maybe_register_cell("1", "import markdown", stale=False)
+    k.mutate_graph(
+        [ExecuteCellCommand(cell_id="1", code="import markdown")], []
+    )
 
     with open(filename) as f:  # noqa: ASYNC230
         contents = f.read()
@@ -81,7 +93,7 @@ async def test_manage_script_metadata_uv(
         assert '"markdown==' in contents
 
     # Remove marimo, it's still in requirements
-    k._maybe_register_cell("0", "import os", stale=False)
+    k.mutate_graph([ExecuteCellCommand(cell_id="0", code="import os")], [])
 
     with open(filename) as f:  # noqa: ASYNC230
         contents = f.read()
@@ -95,10 +107,63 @@ async def test_manage_script_metadata_uv(
     "marimo._runtime.packages.pypi_package_manager.UvPackageManager.is_in_uv_project",
     new=property(lambda _: False),
 )
-async def test_manage_script_metadata_uv_deletion(
-    tmp_path: pathlib.Path, mocked_kernel: MockedKernel
+async def test_manage_script_metadata_updates_once_per_batch(
+    tmp_path: pathlib.Path,
+    mocked_kernel: MockedKernel,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    GLOBAL_SETTINGS.MANAGE_SCRIPT_METADATA = True
+    monkeypatch.setattr(GLOBAL_SETTINGS, "MANAGE_SCRIPT_METADATA", True)
+    filename = str(tmp_path / "notebook.py")
+    with open(filename, "w") as f:  # noqa: ASYNC230
+        f.write("")
+
+    k = mocked_kernel.k
+    await k.rename_file(filename)
+    k._update_runtime_from_user_config(
+        merge_default_config({"package_management": {"manager": "uv"}})
+    )
+    manager = k.packages_callbacks.package_manager
+    assert manager is not None
+
+    with patch.object(
+        manager,
+        "update_notebook_script_metadata",
+        wraps=manager.update_notebook_script_metadata,
+    ) as update:
+        k.mutate_graph(
+            [
+                ExecuteCellCommand(cell_id="0", code="import marimo as mo"),
+                ExecuteCellCommand(cell_id="1", code="import markdown"),
+                ExecuteCellCommand(cell_id="2", code="import os, markdown"),
+                ExecuteCellCommand(cell_id="3", code="x = 1"),
+            ],
+            [],
+        )
+
+    update.assert_called_once()
+    assert update.call_args.kwargs["import_namespaces_to_add"] == [
+        "marimo",
+        "markdown",
+        "os",
+    ]
+    with open(filename) as f:  # noqa: ASYNC230
+        contents = f.read()
+        assert '"marimo' in contents
+        assert '"markdown==' in contents
+        assert '"os",' not in contents
+
+
+@pytest.mark.skipif(not HAS_UV, reason="uv not installed")
+@patch(
+    "marimo._runtime.packages.pypi_package_manager.UvPackageManager.is_in_uv_project",
+    new=property(lambda _: False),
+)
+async def test_manage_script_metadata_uv_deletion(
+    tmp_path: pathlib.Path,
+    mocked_kernel: MockedKernel,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(GLOBAL_SETTINGS, "MANAGE_SCRIPT_METADATA", True)
     filename = str(tmp_path / "notebook.py")
     # Create empty file
     with open(filename, "w") as f:  # noqa: ASYNC230
@@ -117,7 +182,14 @@ async def test_manage_script_metadata_uv_deletion(
     )
 
     # Add marimo, skip os
-    k._maybe_register_cell("0", "import marimo as mo\nimport os", stale=False)
+    k.mutate_graph(
+        [
+            ExecuteCellCommand(
+                cell_id="0", code="import marimo as mo\nimport os"
+            )
+        ],
+        [],
+    )
 
     with open(filename) as f:  # noqa: ASYNC230
         contents = f.read()
@@ -125,7 +197,9 @@ async def test_manage_script_metadata_uv_deletion(
         assert '"os",' not in contents
 
     # Add markdown
-    k._maybe_register_cell("1", "import markdown", stale=False)
+    k.mutate_graph(
+        [ExecuteCellCommand(cell_id="1", code="import markdown")], []
+    )
 
     with open(filename) as f:  # noqa: ASYNC230
         contents = f.read()
@@ -154,9 +228,11 @@ async def test_manage_script_metadata_uv_deletion(
 
 @pytest.mark.skipif(not HAS_UV, reason="uv not installed")
 async def test_manage_script_metadata_uv_off(
-    tmp_path: pathlib.Path, mocked_kernel: MockedKernel
+    tmp_path: pathlib.Path,
+    mocked_kernel: MockedKernel,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    GLOBAL_SETTINGS.MANAGE_SCRIPT_METADATA = False
+    monkeypatch.setattr(GLOBAL_SETTINGS, "MANAGE_SCRIPT_METADATA", False)
     filename = str(tmp_path / "notebook.py")
     # Create empty file
     with open(filename, "w") as f:  # noqa: ASYNC230
@@ -175,7 +251,14 @@ async def test_manage_script_metadata_uv_off(
     )
 
     # Add
-    k._maybe_register_cell("0", "import marimo as mo\nimport os", stale=False)
+    k.mutate_graph(
+        [
+            ExecuteCellCommand(
+                cell_id="0", code="import marimo as mo\nimport os"
+            )
+        ],
+        [],
+    )
 
     with open(filename) as f:  # noqa: ASYNC230
         assert "" == f.read()
@@ -183,9 +266,11 @@ async def test_manage_script_metadata_uv_off(
 
 @pytest.mark.skipif(not HAS_UV, reason="uv not installed")
 async def test_manage_script_metadata_uv_no_filename(
-    tmp_path: pathlib.Path, mocked_kernel: MockedKernel
+    tmp_path: pathlib.Path,
+    mocked_kernel: MockedKernel,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    GLOBAL_SETTINGS.MANAGE_SCRIPT_METADATA = True
+    monkeypatch.setattr(GLOBAL_SETTINGS, "MANAGE_SCRIPT_METADATA", True)
     filename = str(tmp_path / "notebook.py")
     # Create empty file
     with open(filename, "w") as f:  # noqa: ASYNC230
@@ -203,16 +288,25 @@ async def test_manage_script_metadata_uv_no_filename(
     )
 
     # Add
-    k._maybe_register_cell("0", "import marimo as mo\nimport os", stale=False)
+    k.mutate_graph(
+        [
+            ExecuteCellCommand(
+                cell_id="0", code="import marimo as mo\nimport os"
+            )
+        ],
+        [],
+    )
 
     with open(filename) as f:  # noqa: ASYNC230
         assert "" == f.read()
 
 
 async def test_manage_script_metadata_pip_noop(
-    tmp_path: pathlib.Path, mocked_kernel: MockedKernel
+    tmp_path: pathlib.Path,
+    mocked_kernel: MockedKernel,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    GLOBAL_SETTINGS.MANAGE_SCRIPT_METADATA = True
+    monkeypatch.setattr(GLOBAL_SETTINGS, "MANAGE_SCRIPT_METADATA", True)
     filename = str(tmp_path / "notebook.py")
     # Create empty file
     with open(filename, "w") as f:  # noqa: ASYNC230
@@ -231,7 +325,14 @@ async def test_manage_script_metadata_pip_noop(
     )
 
     # Add
-    k._maybe_register_cell("0", "import marimo as mo\nimport os", stale=False)
+    k.mutate_graph(
+        [
+            ExecuteCellCommand(
+                cell_id="0", code="import marimo as mo\nimport os"
+            )
+        ],
+        [],
+    )
 
     with open(filename) as f:  # noqa: ASYNC230
         assert "" == f.read()

@@ -5,7 +5,6 @@ import { codecovVitePlugin } from "@codecov/vite-plugin";
 import react from "@vitejs/plugin-react";
 import { JSDOM } from "jsdom";
 import { defineConfig, type Plugin } from "vite";
-import wasm from "vite-plugin-wasm";
 import { bundleBudget } from "./vite-plugins/bundle-budget";
 import { createViteLogger, reactCompilerConfig } from "./vite.shared.mts";
 
@@ -251,14 +250,6 @@ export default defineConfig({
           origin: TARGET,
         },
       },
-      "/ws_sync": {
-        target: `ws://${HOST}:${SERVER_PORT}`,
-        ws: true,
-        changeOrigin: true,
-        headers: {
-          origin: TARGET,
-        },
-      },
       "/lsp": {
         target: `ws://${HOST}:${SERVER_PORT}`,
         ws: true,
@@ -323,7 +314,7 @@ export default defineConfig({
     format: "es",
   },
   plugins: [
-    !isDev && bundleBudget({ name: "App", maxGzipKiB: 1280 }),
+    !isDev && bundleBudget({ name: "App", maxGzipKiB: 1365 }),
     htmlDevPlugin(),
     react({
       // React Compiler backed by Oxc (oxc-transform-react)
@@ -334,6 +325,5 @@ export default defineConfig({
       bundleName: "marimo",
       uploadToken: process.env.CODECOV_TOKEN,
     }),
-    wasm(),
   ],
 });

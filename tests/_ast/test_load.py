@@ -7,7 +7,6 @@ import textwrap
 
 import pytest
 
-from marimo import _loggers
 from marimo._ast import load
 from marimo._ast.parse import MarimoFileError, NonMarimoPythonScriptError
 
@@ -341,7 +340,6 @@ class TestGetCodes:
     def test_get_bad_kwargs(load_app, caplog) -> None:
         # Should be stderr since warn level
         with caplog.at_level(logging.WARNING):
-            _loggers.marimo_logger().propagate = True
             app = load_app(get_filepath("test_get_bad_kwargs"))
             assert app is not None
 
@@ -493,3 +491,99 @@ def test_extensionless_non_marimo_file_still_rejected(tmp_path):
 
     with pytest.raises(ValueError, match="No notebook serializer"):
         load.get_notebook_status(str(path))
+
+
+_SOURCES = textwrap.dedent(
+    '''
+    import marimo
+
+    app = marimo.App()
+
+    with app.setup:
+        import math
+
+
+    @app.function
+    def double(x):
+        return 2 * x
+
+
+    @app.cell(hide_code=True)
+    def named():
+        y = double(math.pi)
+        return (y,)
+
+
+    app._unparsable_cell(
+        r"""
+        z = (
+        """,
+        name="broken"
+    )
+    '''
+)
+
+
+def test_source_cells_identify_cells_as_a_loaded_app_does(tmp_path) -> None:
+    path = tmp_path / "notebook.py"
+    path.write_text(_SOURCES, encoding="utf-8")
+    notebook = load.read_notebook(path)
+    assert notebook is not None
+
+    cells = load.source_cells(notebook)
+
+    assert [(cell.id, cell.name) for cell in cells] == [
+        ("setup", "setup"),
+        ("Hbol", "*double"),
+        ("MJUe", "named"),
+        ("vblA", "broken"),
+    ]
+    assert cells[2].config.hide_code
+    assert cells[3].code == "z = ("
+    app = load.load_app(path)
+    assert app is not None
+    assert [
+        (data.cell_id, data.code, data.name, data.config)
+        for data in app._cell_manager.cell_data()
+    ] == [(cell.id, cell.code, cell.name, cell.config) for cell in cells]
+
+
+def test_a_cell_that_does_not_compile_keeps_its_source_name(tmp_path) -> None:
+    path = tmp_path / "notebook.py"
+    path.write_text(
+        textwrap.dedent(
+            """
+            import marimo
+
+            app = marimo.App()
+
+
+            @app.function
+            def repeated(a, a):
+                return a
+            """
+        ),
+        encoding="utf-8",
+    )
+    notebook = load.read_notebook(path)
+    assert notebook is not None
+
+    app = load.load_notebook_ir(notebook)
+
+    [data] = app._cell_manager.cell_data()
+    [cell] = load.source_cells(notebook)
+    assert data.cell is None
+    assert (
+        (data.cell_id, data.name)
+        == (cell.id, cell.name)
+        == ("Hbol", "*repeated")
+    )
+
+
+def test_ids_continue_after_the_loaded_cells(tmp_path) -> None:
+    path = tmp_path / "notebook.py"
+    path.write_text(_SOURCES, encoding="utf-8")
+    app = load.load_app(path)
+    assert app is not None
+
+    assert app._cell_manager.create_cell_id() == "bkHC"

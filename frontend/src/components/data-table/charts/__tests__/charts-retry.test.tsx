@@ -6,7 +6,7 @@ import { expect, it, vi } from "vitest";
 import { CellId } from "@/core/cells/ids";
 import { TablePanel } from "../charts";
 import { getChartDefaults } from "../schemas";
-import { getChartTabName, tabsStorageAtom } from "../storage";
+import { createTabId, getChartTabName, tabsStorageAtom } from "../storage";
 import { ChartType } from "../types";
 
 vi.mock("../chart-panel", () => ({
@@ -42,6 +42,7 @@ it("keeps table tabs usable after a chunk failure and retries the chart", async 
         cellId,
         [
           {
+            id: createTabId(),
             tabName,
             chartType: ChartType.BAR,
             config: getChartDefaults(),

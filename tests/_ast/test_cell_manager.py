@@ -86,7 +86,7 @@ class TestCellManager:
         self, cell_manager: CellManager
     ) -> None:
         # Externally-supplied ids (e.g. from frontend save round-trip /
-        # InternalApp.with_data) must be tracked so subsequent
+        # InternalApp.apply_data) must be tracked so subsequent
         # create_cell_id() calls don't produce a colliding id.
         explicit_id = CellId_t("test_external")
         cell_manager.register_cell(
@@ -114,6 +114,53 @@ class TestCellManager:
         assert cell_manager.document.version == 1
         cell_manager.register_cell(TEST_CELL2, "y = 2", CellConfig())
         assert cell_manager.document.version == 2
+
+    def test_batch_registration_applies_on_exit(
+        self, cell_manager: CellManager
+    ) -> None:
+        with cell_manager.batch_registration():
+            cell_manager.register_cell(TEST_CELL1, "x = 1", CellConfig())
+            cell_manager.register_cell(TEST_CELL2, "y = 2", CellConfig())
+            assert len(cell_manager.document) == 0
+        assert cell_manager.document.version == 1
+        assert list(cell_manager.cell_ids()) == [TEST_CELL1, TEST_CELL2]
+        cell_manager.register_cell(
+            CellId_t("test_cell3"), "z = 3", CellConfig()
+        )
+        assert cell_manager.document.version == 2
+
+    def test_rejected_batch_preserves_compiled_cell(
+        self, cell_manager: CellManager
+    ) -> None:
+        code = "x = 1"
+        cell = Cell(_name="_", _cell=compile_cell(code, TEST_CELL1))
+        cell_manager.register_cell(TEST_CELL1, code, None, cell=cell)
+
+        with (
+            pytest.raises(ValueError, match="already exists"),
+            cell_manager.batch_registration(),
+        ):
+            cell_manager.register_cell(TEST_CELL1, "x = (", None)
+
+        assert dict(cell_manager.valid_cells()) == {TEST_CELL1: cell}
+        assert cell_manager.code_map() == {TEST_CELL1: code}
+        assert cell_manager.document.version == 1
+
+    def test_nested_batch_preserves_outer_batch(
+        self, cell_manager: CellManager
+    ) -> None:
+        with cell_manager.batch_registration():
+            cell_manager.register_cell(TEST_CELL1, "x = 1", None)
+            with (
+                pytest.raises(RuntimeError, match="already active"),
+                cell_manager.batch_registration(),
+            ):
+                pass
+            cell_manager.register_cell(TEST_CELL2, "y = 2", None)
+            assert len(cell_manager.document) == 0
+
+        assert list(cell_manager.cell_ids()) == [TEST_CELL1, TEST_CELL2]
+        assert cell_manager.document.version == 1
 
     def test_ensure_one_cell(self, cell_manager: CellManager) -> None:
         assert len(list(cell_manager.cell_ids())) == 0

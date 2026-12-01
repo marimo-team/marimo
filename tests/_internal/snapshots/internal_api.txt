@@ -8,6 +8,7 @@ commands
   DebugCellCommand
   DeleteCellCommand
   DiscoverDataSourcesCommand
+  EditCellsCommand
   ExecuteCellCommand
   ExecuteCellsCommand
   ExecuteScratchpadCommand
@@ -60,7 +61,6 @@ ipc
 notifications
   AlertNotification
   BannerNotification
-  CacheClearedNotification
   CacheInfoNotification
   CellNotification
   ColumnPreview
@@ -86,7 +86,6 @@ notifications
   QueryParamsClearNotification
   QueryParamsDeleteNotification
   QueryParamsSetNotification
-  ReconnectedNotification
   ReloadNotification
   RemoveUIElementsNotification
   SQLMetadata

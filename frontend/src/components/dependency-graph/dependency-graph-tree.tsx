@@ -28,12 +28,14 @@ import {
 import { lastFocusedCellIdAtom } from "@/core/cells/focus";
 import type { CellId } from "@/core/cells/ids";
 import type { CellData } from "@/core/cells/types";
+import { notebookAnalysisAtom } from "@/core/session/active-notebook";
 import { store } from "@/core/state/jotai";
 import type { Variables } from "@/core/variables/types";
 import { Events } from "@/utils/events";
 import { Tooltip } from "../ui/tooltip";
 import {
   computeDefsByCell,
+  reusableCellIds,
   type NodeData,
   nodeDimensions,
   TreeElementsBuilder,
@@ -80,18 +82,30 @@ export const DependencyGraphTree: React.FC<PropsWithChildren<Props>> = ({
   layoutDirection,
   settings,
 }) => {
+  const hiddenReusable = useAtomValue(
+    useMemo(
+      () =>
+        atom((get) =>
+          settings.hideReusableFunctions
+            ? reusableCellIds(cellIds, get(notebookAnalysisAtom)?.cells)
+            : new Set<CellId>(),
+        ),
+      [cellIds, settings.hideReusableFunctions],
+    ),
+  );
+
   // Cells whose node is expanded to show its full code (toggled by double-click).
   const [expandedIds, setExpandedIds] = useState<Set<CellId>>(() => new Set());
 
   // oxlint-disable-next-line react/hook-use-state
   const [initial] = useState(() => {
-    const elements = elementsBuilder.createElements(
+    const elements = elementsBuilder.createElements({
       cellIds,
       cellAtoms,
       variables,
-      settings.hidePureMarkdown,
-      settings.hideReusableFunctions,
-    );
+      hidePureMarkdown: settings.hidePureMarkdown,
+      hiddenReusable,
+    });
     return layoutElements({
       nodes: withExpansion(elements.nodes, expandedIds),
       edges: elements.edges,
@@ -163,13 +177,13 @@ export const DependencyGraphTree: React.FC<PropsWithChildren<Props>> = ({
 
   // Rebuild + re-layout when the graph inputs or the expand/collapse set change.
   useEffect(() => {
-    const elements = elementsBuilder.createElements(
+    const elements = elementsBuilder.createElements({
       cellIds,
       cellAtoms,
       variables,
-      settings.hidePureMarkdown,
-      settings.hideReusableFunctions,
-    );
+      hidePureMarkdown: settings.hidePureMarkdown,
+      hiddenReusable,
+    });
     syncChanges({
       nodes: withExpansion(elements.nodes, expandedIds),
       edges: elements.edges,
@@ -180,7 +194,7 @@ export const DependencyGraphTree: React.FC<PropsWithChildren<Props>> = ({
     cellAtoms,
     syncChanges,
     settings.hidePureMarkdown,
-    settings.hideReusableFunctions,
+    hiddenReusable,
     expandedIds,
     sizeSignature,
   ]);

@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING, Any, Literal
 import msgspec
 
 from marimo import _loggers
-from marimo._ast.parse import ast_parse
 from marimo._ast.sql_visitor import SQLRef, SQLVisitor
 from marimo._ast.visitor import ImportData, Language, Name, VariableData
 from marimo._messaging.msgspec_encoder import asdict
@@ -27,6 +26,7 @@ if TYPE_CHECKING:
     from types import CodeType
 
     from marimo._ast.app import InternalApp
+    from marimo._core.protocol import Revision
     from marimo._messaging.types import Stream
     from marimo._output.hypertext import Html
 
@@ -140,6 +140,14 @@ class RunResultStatus:
     exception: Exception | None = None
 
 
+@dataclasses.dataclass(frozen=True)
+class ImportedValue:
+    """An imported value whose revision may survive reevaluation."""
+
+    value: object
+    revision: Revision
+
+
 @dataclasses.dataclass
 class ImportWorkspace:
     """A workspace for runtimes to use to manage a cell's imports."""
@@ -148,6 +156,10 @@ class ImportWorkspace:
     is_import_block: bool = False
     # Defs that have been imported by the runtime
     imported_defs: set[Name] = dataclasses.field(default_factory=set)
+    # Candidates carried across invalidation, consumed by the next evaluation.
+    carried_values: dict[Name, ImportedValue] = dataclasses.field(
+        default_factory=dict
+    )
 
 
 def _is_coroutine(code: CodeType | None) -> bool:
@@ -244,9 +256,12 @@ class CellImpl:
         return self._run_result_status.state
 
     def _get_sqls(self, raw: bool = False) -> list[str]:
+        # SQL lives in `.sql(...)` / `.execute(...)` calls.
+        if "sql" not in self.code and "execute" not in self.code:
+            return []
         try:
             visitor = SQLVisitor(raw=raw)
-            visitor.visit(ast_parse(self.code))
+            visitor.visit(self.mod)
             return visitor.get_sqls()
         except Exception:
             return []
@@ -318,29 +333,20 @@ class CellImpl:
     @property
     def toplevel_variable(self) -> VariableData | None:
         """Return the single, scoped, toplevel variable defined if found."""
-        try:
-            tree = ast_parse(self.code)
-        except SyntaxError:
+        body = self.mod.body
+        if len(body) != 1 or not isinstance(
+            body[0], (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+        ):
             return None
-
         variables = self.defs | self.temporaries
         if len(variables) != 1:
-            return None
-
-        if not (
-            len(tree.body) == 1
-            and isinstance(
-                tree.body[0],
-                (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef),
-            )
-        ):
             return None
 
         # Depends on cell, JIT import
         from marimo._ast.variables import unmangle_local
 
         # Check that def matches the single definition
-        name = tree.body[0].name
+        name = body[0].name
         ast_name = unmangle_local(variables.pop()).name
         if name != ast_name:
             return None
@@ -394,16 +400,8 @@ class CellImpl:
         self._run_result_status.state = run_result_status
         self._run_result_status.exception = exception
 
-    def set_stale(
-        self, stale: bool, stream: Stream | None = None, broadcast: bool = True
-    ) -> None:
-        from marimo._messaging.notification_utils import CellNotificationUtils
-
+    def set_stale(self, stale: bool) -> None:
         self._stale.state = stale
-        if broadcast:
-            CellNotificationUtils.broadcast_stale(
-                cell_id=self.cell_id, stale=stale, stream=stream
-            )
 
     def set_output(self, output: Any) -> None:
         self._output.output = output

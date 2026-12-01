@@ -48,9 +48,12 @@ function createLineDecoration(
 
 class CurrentLineHighlighter implements PluginValue {
   private unsubscribe: () => void;
-  decorations: DecorationSet;
+  public decorations: DecorationSet;
 
-  constructor(view: EditorView, lineObservable: Observable<number | null>) {
+  public constructor(
+    view: EditorView,
+    lineObservable: Observable<number | null>,
+  ) {
     this.decorations = createLineDecoration(view.state, lineObservable.get());
     this.unsubscribe = lineObservable.sub((line) => {
       this.decorations = createLineDecoration(view.state, line);
@@ -59,14 +62,20 @@ class CurrentLineHighlighter implements PluginValue {
     });
   }
 
-  update(update: ViewUpdate) {
+  public update(update: ViewUpdate) {
     this.decorations = this.decorations.map(update.changes);
   }
 
-  destroy() {
+  public destroy() {
     this.unsubscribe();
   }
 }
+
+const debuggerLineTheme = EditorView.theme({
+  ".cm-debugger-current-line": {
+    backgroundColor: "color-mix(in srgb, var(--amber-4) 50%, transparent)",
+  },
+});
 
 /** Highlight the line a cell's frame watcher is currently executing. */
 export function debuggerLineHighlighter(
@@ -77,18 +86,14 @@ export function debuggerLineHighlighter(
       (view) => new CurrentLineHighlighter(view, lineObservable),
       { decorations: (plugin) => plugin.decorations },
     ),
-    EditorView.theme({
-      ".cm-debugger-current-line": {
-        backgroundColor: "color-mix(in srgb, var(--amber-4) 50%, transparent)",
-      },
-    }),
+    debuggerLineTheme,
   ];
 }
 
 // --- Breakpoint gutter ------------------------------------------------------
 
 class BreakpointMarker extends GutterMarker {
-  override toDOM() {
+  public override toDOM() {
     const dot = document.createElement("div");
     dot.className = "cm-breakpoint-marker";
     return dot;
@@ -130,7 +135,10 @@ function buildBreakpointMarkers(state: EditorState): RangeSet<GutterMarker> {
 class BreakpointSync implements PluginValue {
   private unsubscribe: () => void;
 
-  constructor(view: EditorView, observable: Observable<ReadonlySet<number>>) {
+  public constructor(
+    view: EditorView,
+    observable: Observable<ReadonlySet<number>>,
+  ) {
     const apply = (lines: ReadonlySet<number>) => {
       view.dispatch({ effects: setBreakpointLines.of(lines) });
     };
@@ -144,10 +152,24 @@ class BreakpointSync implements PluginValue {
     this.unsubscribe = observable.sub(apply);
   }
 
-  destroy() {
+  public destroy() {
     this.unsubscribe();
   }
 }
+
+const breakpointGutterTheme = EditorView.theme({
+  ".cm-breakpoint-gutter": {
+    width: "14px",
+    cursor: "pointer",
+  },
+  ".cm-breakpoint-marker": {
+    width: "8px",
+    height: "8px",
+    borderRadius: "50%",
+    backgroundColor: "var(--red-9)",
+    margin: "4px auto",
+  },
+});
 
 /** A clickable gutter for toggling breakpoints on a cell's lines. */
 export function breakpointGutter(
@@ -171,18 +193,6 @@ export function breakpointGutter(
         },
       },
     }),
-    EditorView.theme({
-      ".cm-breakpoint-gutter": {
-        width: "14px",
-        cursor: "pointer",
-      },
-      ".cm-breakpoint-marker": {
-        width: "8px",
-        height: "8px",
-        borderRadius: "50%",
-        backgroundColor: "var(--red-9)",
-        margin: "4px auto",
-      },
-    }),
+    breakpointGutterTheme,
   ];
 }

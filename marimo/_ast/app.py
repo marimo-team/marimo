@@ -70,6 +70,7 @@ if TYPE_CHECKING:
 
     from typing_extensions import TypeIs
 
+    from marimo._messaging.notebook.document import NotebookCell
     from marimo._messaging.notification import HumanReadableStatus
     from marimo._plugins.core.web_component import JSONType
     from marimo._runtime.context.types import ExecutionContext
@@ -215,11 +216,12 @@ class AppKernelRunnerRegistry:
         return len(self._runners)
 
     def get_runner(self, app: App) -> AppKernelRunner:
-        app_runners = self._runners.setdefault(threading.get_ident(), {})
-        runner = app_runners.get(app, None)
+        tid = threading.get_ident()
+        runner = self._runners.get(tid, {}).get(app)
         if runner is None:
             runner = AppKernelRunner(InternalApp(app))
-            app_runners[app] = runner
+            # App finalizers can remove the thread's entry during construction.
+            self._runners.setdefault(tid, {})[app] = runner
         return runner
 
     def remove_runner(self, app: App) -> None:
@@ -299,56 +301,47 @@ class App:
         app = App()
         app._filename = self._filename
         app._cell_manager = CellManager(prefix=external_prefix())
-        for cell_id, code, name, config in zip(
-            self._cell_manager.cell_ids(),
-            self._cell_manager.codes(),
-            self._cell_manager.names(),
-            self._cell_manager.configs(),
-            strict=False,
-        ):
-            cell = None
-            cell_data = self._cell_manager.get_cell_data(cell_id)
-            new_cell_id = app._cell_manager.create_cell_id()
-            # If the cell exists, the cell data should be set (ie not None).
-            if cell_data is not None:
+        with app._cell_manager.batch_registration():
+            for cell_data in self._cell_manager.cell_data():
+                new_cell_id = app._cell_manager.create_cell_id()
                 cell = cell_data.cell
-                if cell is not None:
-                    cell_impl = cell._cell
-                    new_cell = Cell(
-                        _name=cell.name,
-                        # CellImpl has mutable fields and cannot safely be shallow copied.
-                        _cell=CellImpl(
-                            cell_id=new_cell_id,
-                            key=cell_impl.key,
-                            code=cell_impl.code,
-                            mod=cell_impl.mod,
-                            defs=cell_impl.defs,
-                            refs=cell_impl.refs,
-                            sql_refs=cell_impl.sql_refs,
-                            temporaries=cell_impl.temporaries,
-                            closed_over_temporaries=cell_impl.closed_over_temporaries,
-                            variable_data=cell_impl.variable_data,
-                            deleted_refs=cell_impl.deleted_refs,
-                            body=cell_impl.body,
-                            last_expr=cell_impl.last_expr,
-                            language=cell_impl.language,
-                            markdown=cell_impl.markdown,
-                            config=CellConfig.from_dict(
-                                cell_impl.config.asdict()
-                            ),
-                            import_workspace=ImportWorkspace(
-                                is_import_block=cell_impl.import_workspace.is_import_block
-                            ),
-                        ),
-                        _app=InternalApp(app),
-                    )
-                    app._cell_manager.register_cell(
+                if cell is None:
+                    continue
+
+                cell_impl = cell._cell
+                new_cell = Cell(
+                    _name=cell.name,
+                    # CellImpl has mutable fields and cannot safely be shallow copied.
+                    _cell=CellImpl(
                         cell_id=new_cell_id,
-                        code=code,
-                        name=name,
-                        config=config,
-                        cell=new_cell,
-                    )
+                        key=cell_impl.key,
+                        code=cell_impl.code,
+                        mod=cell_impl.mod,
+                        defs=cell_impl.defs,
+                        refs=cell_impl.refs,
+                        sql_refs=cell_impl.sql_refs,
+                        temporaries=cell_impl.temporaries,
+                        closed_over_temporaries=cell_impl.closed_over_temporaries,
+                        variable_data=cell_impl.variable_data,
+                        deleted_refs=cell_impl.deleted_refs,
+                        body=cell_impl.body,
+                        last_expr=cell_impl.last_expr,
+                        language=cell_impl.language,
+                        markdown=cell_impl.markdown,
+                        config=CellConfig.from_dict(cell_impl.config.asdict()),
+                        import_workspace=ImportWorkspace(
+                            is_import_block=cell_impl.import_workspace.is_import_block
+                        ),
+                    ),
+                    _app=InternalApp(app),
+                )
+                app._cell_manager.register_cell(
+                    cell_id=new_cell_id,
+                    code=cell_data.code,
+                    name=cell_data.name,
+                    config=cell_data.config,
+                    cell=new_cell,
+                )
         return app
 
     # Overloads are required to preserve the wrapped function's signature.
@@ -589,6 +582,17 @@ class App:
             code,
             name,
             CellConfig.from_dict(config),
+        )
+        self._unparsable_code.append(code)
+        self._unparsable = True
+
+    def _unparsable_source(self, code: str, source: NotebookCell) -> None:
+        """Register an unparsable cell that a file's reader already identified."""
+        self._cell_manager.register_cell(
+            cell_id=source.id,
+            code=source.code,
+            config=source.config,
+            name=source.name,
         )
         self._unparsable_code.append(code)
         self._unparsable = True
@@ -1029,33 +1033,6 @@ class InternalApp:
     def update_config(self, updates: dict[str, Any]) -> _AppConfig:
         return self.config.update(updates)
 
-    def with_data(
-        self,
-        *,
-        cell_ids: Iterable[CellId_t],
-        codes: Iterable[str],
-        names: Iterable[str],
-        configs: Iterable[CellConfig],
-    ) -> InternalApp:
-        """Rewrite the cell list from textual fields, in place.
-
-        Mutates `self._app._cell_manager` rather than replacing it,
-        so any caller holding `app.cell_manager` or
-        `app.cell_manager.document` (notably `Session.document`)
-        continues to see live state without rebinding.
-
-        Cells that survive the rewrite keep their compiled `Cell`;
-        callers from save flows pass the frontend's snapshot, which
-        renames/reorders/reconfigures cells but doesn't recompile.
-        """
-        self.apply_data(
-            cell_ids=cell_ids,
-            codes=codes,
-            names=names,
-            configs=configs,
-        )
-        return self
-
     def apply_data(
         self,
         *,
@@ -1064,20 +1041,32 @@ class InternalApp:
         names: Iterable[str],
         configs: Iterable[CellConfig],
     ) -> Transaction:
-        """Rewrite the cell list and return the applied transaction."""
+        """Rewrite the cell list from textual fields, in place.
+
+        Mutates `self._app._cell_manager` rather than replacing it,
+        so any caller holding `app.cell_manager` or
+        `app.cell_manager.document` (notably `Session.document`)
+        continues to see live state without rebinding.
+
+        Cells that survive the rewrite keep their compiled `Cell`. The
+        editor's save passes its snapshot, which renames, reorders, and
+        reconfigures cells without recompiling. Returns the applied
+        transaction.
+        """
         cm = self._app._cell_manager
         prev_compiled = dict(cm._compiled_cells)
         rebuilt = CellManager(prefix=cm.prefix)
-        for cell_id, code, name, config in zip(
-            cell_ids, codes, names, configs, strict=False
-        ):
-            rebuilt.register_cell(
-                cell_id=cell_id,
-                code=code,
-                name=name,
-                config=config,
-                cell=prev_compiled.get(cell_id),
-            )
+        with rebuilt.batch_registration():
+            for cell_id, code, name, config in zip(
+                cell_ids, codes, names, configs, strict=False
+            ):
+                rebuilt.register_cell(
+                    cell_id=cell_id,
+                    code=code,
+                    name=name,
+                    config=config,
+                    cell=prev_compiled.get(cell_id),
+                )
 
         transaction, _changed_cell_ids = cm.apply_diff_from(
             rebuilt, source="cell-manager"

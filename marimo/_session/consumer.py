@@ -8,6 +8,7 @@ from marimo._session.extensions.types import SessionExtension
 from marimo._types.ids import ConsumerId
 
 if TYPE_CHECKING:
+    from marimo._messaging.notification import NotificationMessage
     from marimo._messaging.types import KernelMessage
     from marimo._session.model import ConnectionState
 
@@ -28,6 +29,13 @@ class SessionConsumer(ABC, SessionExtension):
     def notify(self, notification: KernelMessage) -> None:
         """Enqueue a notification, including startup progress before attach."""
         ...
+
+    def notify_decoded(
+        self, raw: KernelMessage, notification: NotificationMessage
+    ) -> None:
+        """Deliver a shared notification without mutating it; default to raw delivery."""
+        del notification
+        self.notify(raw)
 
     @abstractmethod
     def connection_state(self) -> ConnectionState: ...

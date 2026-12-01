@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from functools import cache
 from typing import TYPE_CHECKING
 
 import msgspec
@@ -25,10 +26,15 @@ def deserialize_kernel_message(message: KernelMessage) -> NotificationMessage:
     """
     Deserialize a KernelMessage to a NotificationMessage.
     """
+    return _notification_decoder().decode(message)
+
+
+@cache
+def _notification_decoder() -> msgspec.json.Decoder[NotificationMessage]:
     # Import here to avoid circular dependency
     from marimo._messaging.notification import NotificationMessage
 
-    return msgspec.json.decode(message, strict=True, type=NotificationMessage)  # type: ignore[no-any-return]
+    return msgspec.json.Decoder(NotificationMessage, strict=True)
 
 
 class _NotificationName(msgspec.Struct):

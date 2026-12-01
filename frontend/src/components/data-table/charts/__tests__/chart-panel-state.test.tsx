@@ -12,7 +12,7 @@ import { useController, useFormContext } from "react-hook-form";
 import { afterEach, expect, it, vi } from "vitest";
 import { CellId } from "@/core/cells/ids";
 import { TablePanel } from "../charts";
-import { getChartTabName, tabsStorageAtom } from "../storage";
+import { createTabId, getChartTabName, tabsStorageAtom } from "../storage";
 import { ChartPanel } from "../chart-panel";
 import { type ChartSchemaType, getChartDefaults } from "../schemas";
 import { ChartType } from "../types";
@@ -148,7 +148,14 @@ it("keeps edits across tab switches without restoring a deleted chart", async ()
     new Map([
       [
         cellId,
-        [{ tabName, chartType: ChartType.BAR, config: getChartDefaults() }],
+        [
+          {
+            id: createTabId(),
+            tabName,
+            chartType: ChartType.BAR,
+            config: getChartDefaults(),
+          },
+        ],
       ],
     ]),
   );

@@ -13,7 +13,6 @@ import json
 import os
 import shutil
 import signal
-import socket
 import subprocess
 import sys
 import tempfile
@@ -21,8 +20,9 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import click
 import pytest
@@ -36,14 +36,24 @@ from marimo._cli.cli import (
     _split_run_paths_and_args,
     main as cli_main,
 )
+from marimo._cli.containers.engine import (
+    CleanupComplete,
+    ContainerIdentity,
+    EngineFailure,
+    LaunchRequest,
+    StartFailure,
+    WorkloadExit,
+)
 from marimo._config.manager import get_default_config_manager
 from marimo._dependencies.dependencies import DependencyManager
 from marimo._server.workspace import (
     DirectoryWorkspace,
+    EmptyWorkspace,
     FixedFilesWorkspace,
 )
 from marimo._templates import get_version
 from marimo._utils.env import is_env_true
+from marimo._utils.net import find_free_port
 from marimo._utils.platform import is_windows
 from marimo._utils.toml import toml_reader
 
@@ -54,6 +64,9 @@ HAS_UV = DependencyManager.which("uv")
 HAS_ZMQ = DependencyManager.zmq.has()
 
 DIR_PATH = os.path.dirname(os.path.realpath(__file__))
+
+# Match the CLI's default IPv4 binding so probes don't try IPv6 first.
+DEFAULT_HOST = "127.0.0.1"
 
 
 def _is_win32() -> bool:
@@ -113,7 +126,7 @@ def _check_shutdown(
 
 def _try_fetch(
     port: int,
-    host: str = "localhost",
+    host: str = DEFAULT_HOST,
     token: str | None = None,
     *,
     timeout: float = 60,
@@ -151,7 +164,6 @@ def _try_fetch(
     [(0, 0), (15, 0), (None, 0), (None, 5)],
 )
 def test_try_fetch_waits_for_startup(
-    monkeypatch: pytest.MonkeyPatch,
     ready_after: int | None,
     request_duration: int,
 ) -> None:
@@ -162,7 +174,7 @@ def test_try_fetch_waits_for_startup(
         elapsed += seconds
 
     def open_url(url: str, *, timeout: float = 5) -> Any:
-        assert url == "http://localhost:2718?access_token=secret"
+        assert url == f"http://{DEFAULT_HOST}:2718?access_token=secret"
         assert 0 < timeout <= 5
         if request_duration:
             sleep(min(request_duration, timeout))
@@ -171,9 +183,14 @@ def test_try_fetch_waits_for_startup(
             raise urllib.error.URLError("Connection refused")
         return response
 
-    monkeypatch.setattr(time, "monotonic", lambda: elapsed)
-    monkeypatch.setattr(time, "sleep", sleep)
-    with patch("urllib.request.build_opener") as build_opener:
+    with (
+        patch.object(
+            sys.modules[__name__],
+            "time",
+            SimpleNamespace(monotonic=lambda: elapsed, sleep=sleep),
+        ),
+        patch("urllib.request.build_opener") as build_opener,
+    ):
         response = build_opener.return_value.open.return_value
         response.__enter__.return_value = response
         response.read.return_value = b"ready"
@@ -188,7 +205,7 @@ def test_try_fetch_waits_for_startup(
         assert ready_after <= elapsed < ready_after + 0.6
 
 
-def _check_started(port: int, host: str = "localhost") -> bytes | None:
+def _check_started(port: int, host: str = DEFAULT_HOST) -> bytes | None:
     assert _try_fetch(port, host) is not None
 
 
@@ -216,16 +233,7 @@ def _check_contents(
 
 
 def _get_port() -> int:
-    port = 2718
-    max_tries = 25
-    for _ in range(max_tries):
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            in_use = s.connect_ex(("localhost", port)) == 0
-        if in_use:
-            port += 1
-        else:
-            return port
-    raise OSError("Could not find an unused port.")
+    return find_free_port(2718, attempts=25, addr=DEFAULT_HOST)
 
 
 def _read_toml(filepath: Path) -> dict[str, Any] | None:
@@ -460,7 +468,8 @@ def test_cli_missing_argument_uses_compact_error() -> None:
     assert "Options:" not in result.output
 
 
-def test_cli_edit_checks_for_updates_after_preflight() -> None:
+@pytest.mark.parametrize("source", ["default", "file", "environment", "cli"])
+def test_cli_edit_checks_for_updates_after_preflight(source: str) -> None:
     from click.testing import CliRunner
 
     from marimo._cli.cli import main
@@ -470,9 +479,9 @@ def test_cli_edit_checks_for_updates_after_preflight() -> None:
 
     with (
         runner.isolated_filesystem(),
-        patch.dict(os.environ, {"MARIMO_SKIP_UPDATE_CHECK": "0"}),
+        patch.dict(os.environ),
         patch(
-            "marimo._cli.cli.prompt_run_in_docker_container",
+            "marimo._cli.cli.prompt_run_in_container",
             return_value=False,
         ),
         patch(
@@ -488,13 +497,28 @@ def test_cli_edit_checks_for_updates_after_preflight() -> None:
             side_effect=lambda *_args, **_kwargs: events.append("start"),
         ),
     ):
-        result = runner.invoke(
-            main,
-            ["edit", "notebook.py", "--headless", "--no-token"],
-        )
+        from marimo._config.utils import get_user_config_path
+
+        get_user_config_path.cache_clear()
+        os.environ.pop("MARIMO_SKIP_UPDATE_CHECK", None)
+        os.environ.pop("MARIMO_SERVER_SKIP_UPDATE_CHECK", None)
+        if source == "environment":
+            os.environ["MARIMO_SERVER_SKIP_UPDATE_CHECK"] = "true"
+        Path(".marimo.toml").write_text("")
+        if source == "file":
+            os.environ.pop("MARIMO_SERVER_SKIP_UPDATE_CHECK", None)
+            Path(".marimo.toml").write_text(
+                "[server]\nskip_update_check = true\n"
+            )
+        args = ["edit", "notebook.py", "--headless", "--no-token"]
+        if source == "cli":
+            args.append("--skip-update-check")
+        result = runner.invoke(main, args)
 
     assert result.exit_code == 0
-    assert events == ["update", "start"]
+    assert events == (
+        ["update", "start"] if source == "default" else ["start"]
+    )
 
 
 def test_cli_edit_none() -> None:
@@ -538,7 +562,7 @@ def test_cli_edit_token() -> None:
             "--skip-update-check",
         ]
     )
-    contents = _try_fetch(port, "localhost", "secret")
+    contents = _try_fetch(port, token="secret")
     _check_contents(p, b'"mode": "home"', contents)
     _check_contents(
         p,
@@ -568,7 +592,7 @@ def test_cli_edit_token_password_file_stdin() -> None:
         p.stdin.write(b"secret_from_stdin")
         p.stdin.close()
 
-    contents = _try_fetch(port, "localhost", "secret_from_stdin")
+    contents = _try_fetch(port, token="secret_from_stdin")
     _check_contents(p, b'"mode": "home"', contents)
     _check_contents(
         p,
@@ -628,7 +652,7 @@ def test_cli_run_token_password_file_stdin(tmp_path: Path) -> None:
         p.stdin.write(b"run_secret")
         p.stdin.close()
 
-    contents = _try_fetch(port, "localhost", "run_secret")
+    contents = _try_fetch(port, token="run_secret")
     _check_contents(p, b'"appConfig":', contents)
 
 
@@ -655,7 +679,7 @@ def test_cli_edit_token_password_file_path() -> None:
             ],
         )
 
-        contents = _try_fetch(port, "localhost", "file_secret")
+        contents = _try_fetch(port, token="file_secret")
         _check_contents(p, b'"mode": "home"', contents)
         _check_contents(
             p,
@@ -826,8 +850,8 @@ def test_cli_edit_with_additional_args(temp_marimo_file: str) -> None:
 def test_cli_edit_update_check(tmp_path: Path) -> None:
     port = _get_port()
     env = {**os.environ, "XDG_STATE_HOME": str(tmp_path)}
-    # pop off MARIMO_SKIP_UPDATE_CHECK
     env.pop("MARIMO_SKIP_UPDATE_CHECK", None)
+    env.pop("MARIMO_SERVER_SKIP_UPDATE_CHECK", None)
     p = subprocess.Popen(
         ["marimo", "edit", "-p", str(port), "--headless", "--no-token"],
         env=env,
@@ -868,6 +892,28 @@ def test_cli_edit_skip_update_check(tmp_path: Path) -> None:
     )
 
 
+@pytest.mark.parametrize("stdin", ["", "Plot a sine wave"])
+def test_cli_new_creates_empty_notebook(stdin: str) -> None:
+    with patch("marimo._cli.cli.start") as start:
+        result = CliRunner().invoke(
+            cli_main, ["new", "--no-sandbox", "--headless"], input=stdin
+        )
+
+    assert result.exit_code == 0, result.output
+    start.assert_called_once()
+    assert isinstance(start.call_args.kwargs["workspace"], EmptyWorkspace)
+
+
+@pytest.mark.parametrize("prompt", ["Plot a sine wave", "prompt.txt"])
+def test_cli_new_rejects_prompt(prompt: str) -> None:
+    with patch("marimo._cli.cli.start") as start:
+        result = CliRunner().invoke(cli_main, ["new", prompt])
+
+    assert result.exit_code == 2
+    assert "unexpected extra argument" in result.output.lower()
+    start.assert_not_called()
+
+
 def test_cli_new() -> None:
     port = _get_port()
     p = subprocess.Popen(
@@ -895,7 +941,7 @@ def test_cli_kernel_killed_when_server_killed() -> None:
     try:
         assert _try_fetch(port) is not None
         # Opening a WebSocket causes the server to spawn a kernel process.
-        with connect(f"ws://localhost:{port}/ws?session_id=s1"):
+        with connect(f"ws://{DEFAULT_HOST}:{port}/ws?session_id=s1"):
             server = psutil.Process(p.pid)
             deadline = time.time() + 10
             kernel_pids: list[int] = []
@@ -1051,7 +1097,7 @@ def test_cli_run_directory_gallery_can_open_file() -> None:
         assert contents is not None
         assert b'"mode": "gallery"' in contents
 
-        url = f"http://localhost:{port}/?file=run.py"
+        url = f"http://{DEFAULT_HOST}:{port}/?file=run.py"
         notebook_contents = urllib.request.urlopen(url).read()
         assert b'"mode": "read"' in notebook_contents
     finally:
@@ -1111,7 +1157,7 @@ def test_cli_run_directory_gallery_sandbox_can_open_file() -> None:
         assert b'"mode": "gallery"' in contents
 
         # Open a specific notebook from gallery
-        url = f"http://localhost:{port}/?file=run.py"
+        url = f"http://{DEFAULT_HOST}:{port}/?file=run.py"
         notebook_contents = urllib.request.urlopen(url).read()
         assert b'"mode": "read"' in notebook_contents
     finally:
@@ -1534,14 +1580,19 @@ def test_editor_sandbox_supplies_server_tools(
                     **({"file": str(notebook)} if entry == "folder" else {}),
                 }
             )
-            with connect(f"ws://localhost:{port}/ws?{query}") as websocket:
+            with connect(
+                f"ws://{DEFAULT_HOST}:{port}/ws?{query}"
+            ) as websocket:
                 while True:
-                    message = json.loads(websocket.recv(timeout=60))
+                    event = json.loads(websocket.recv(timeout=60))
+                    if event["event"] != "marimo":
+                        continue
+                    message = event["data"]["marimo"]
                     assert message["op"] != "kernel-startup-error", message
                     if message["op"] == "kernel-ready":
                         break
                 request = urllib.request.Request(
-                    f"http://localhost:{port}/api/kernel/format",
+                    f"http://{DEFAULT_HOST}:{port}/api/kernel/format",
                     data=json.dumps(
                         {
                             "codes": {"cell": "x=  1"},
@@ -1957,7 +2008,7 @@ def test_cli_run_double_dash_passes_notebook_argv(tmp_path: Path) -> None:
 
     with (
         patch(
-            "marimo._cli.cli.prompt_run_in_docker_container",
+            "marimo._cli.cli.prompt_run_in_container",
             return_value=False,
         ),
         patch("marimo._cli.cli.check_app_correctness"),
@@ -2002,7 +2053,7 @@ def test_cli_with_custom_pyproject_config(tmp_path: Path) -> None:
 
     with (
         patch(
-            "marimo._cli.cli.prompt_run_in_docker_container",
+            "marimo._cli.cli.prompt_run_in_container",
             return_value=False,
         ),
         patch(
@@ -2021,9 +2072,9 @@ def test_cli_with_custom_pyproject_config(tmp_path: Path) -> None:
     # Verify that the custom config from pyproject.toml is loaded
     config_manager = get_default_config_manager(current_path=str(marimo_file))
     config = config_manager.get_config()
-    assert config["formatting"]["line_length"] == 111
-    assert config["runtime"]["auto_instantiate"] is False
-    assert config["package_management"]["manager"] == "pip"
+    assert config.formatting.line_length == 111
+    assert config.runtime.auto_instantiate is False
+    assert config.package_management.manager == "pip"
 
 
 # Test sandbox with config for vscode compatibility
@@ -2139,8 +2190,262 @@ def test_shell_completion(
 HAS_DOCKER = DependencyManager.which("docker")
 
 
+@pytest.mark.parametrize("mode", ["edit", "run"])
+@pytest.mark.parametrize("startup_fails", [False, True])
+def test_cli_stages_only_the_local_notebook(
+    mode: str,
+    startup_fails: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.chdir(tmp_path)
+    project = Path("project with spaces")
+    project.mkdir()
+    source = project / "local notebook.py"
+    source.write_text("original source", encoding="utf-8")
+    (project / "adjacent.txt").write_text("adjacent file", encoding="utf-8")
+    staged: list[Path] = []
+
+    def start(request: LaunchRequest) -> StartFailure | Mock:
+        (mount,) = request.mounts
+        staging = Path(mount.source)
+        staged.append(staging)
+        assert staging.parent == home
+        assert {path.name for path in staging.iterdir()} == {source.name}
+        assert not mount.read_only
+        assert request.argv[-1] == f"{mount.target}/{source.name}"
+        assert request.working_directory == mount.target
+        copy = staging / source.name
+        assert copy.read_text(encoding="utf-8") == "original source"
+        copy.write_text("changed copy", encoding="utf-8")
+        if startup_fails:
+            return StartFailure(
+                EngineFailure("Docker", "start", "test failure")
+            )
+        session = Mock()
+        session.identity = ContainerIdentity("Docker", "owned")
+        session.logs.return_value = iter(())
+        session.exit_result.return_value = WorkloadExit(0)
+        session.close.return_value = CleanupComplete("removed")
+        return session
+
+    with patch("marimo._cli.containers.launcher.resolve_engine") as resolve:
+        resolve.return_value.start.side_effect = start
+        result = CliRunner().invoke(
+            cli_main, [mode, str(source), "--untrusted"]
+        )
+
+    assert result.exit_code == int(startup_fails), result.exception
+    (staging,) = staged
+    assert not staging.exists()
+    assert source.read_text(encoding="utf-8") == "original source"
+    assert ("save and download" in result.output.lower()) == (mode == "edit")
+
+
+@pytest.mark.parametrize("mode", ["edit", "run"])
+@pytest.mark.parametrize("form", ["directory", "missing", "multiple", "html"])
+def test_cli_rejects_unsupported_container_inputs_before_host_execution(
+    mode: str, form: str, tmp_path: Path
+) -> None:
+    source = tmp_path / "notebook.py"
+    source.touch()
+    html = tmp_path / "regular.html"
+    html.write_text("<html>Not a notebook</html>", encoding="utf-8")
+    paths = {
+        "directory": [str(tmp_path)],
+        "missing": [str(tmp_path / "missing.py")],
+        "multiple": [str(source), str(source)],
+        "html": [str(html)],
+    }[form]
+    with (
+        patch("marimo._cli.cli.validate_name") as validate_host,
+        patch("marimo._cli.containers.launcher.resolve_engine") as resolve,
+    ):
+        result = CliRunner().invoke(cli_main, [mode, "--untrusted", *paths])
+    assert result.exit_code == 2, result.output
+    assert "notebook" in result.output
+    validate_host.assert_not_called()
+    resolve.assert_not_called()
+
+
+@pytest.mark.parametrize("mode", ["edit", "run"])
+@pytest.mark.parametrize(
+    ("option", "expected"),
+    [
+        ([], "docker"),
+        (["--container-engine", " podman "], "podman"),
+        (["--container-engine", "nerdctl"], "nerdctl"),
+        (["--container-engine", "container"], "container"),
+        (
+            ["--container-engine", "/path to engine/finch"],
+            "/path to engine/finch",
+        ),
+        (["--container-engine", "custom-engine"], "custom-engine"),
+    ],
+)
+def test_cli_forwards_container_engine(
+    mode: str, option: list[str], expected: str
+) -> None:
+    with patch("marimo._cli.cli.run_in_container") as launch:
+        result = CliRunner().invoke(
+            cli_main,
+            [
+                mode,
+                "https://example.com/notebook.py",
+                "--untrusted",
+                *option,
+                "--port",
+                "9123",
+            ],
+        )
+
+    assert result.exit_code == 0, result.output
+    launch.assert_called_once()
+    assert launch.call_args.kwargs["container_engine"] == expected
+    assert launch.call_args.kwargs["port"] == 9123
+
+
+@pytest.mark.parametrize("mode", ["edit", "run"])
+def test_cli_rejects_empty_container_engine(mode: str) -> None:
+    result = CliRunner().invoke(
+        cli_main,
+        [
+            mode,
+            "https://example.com/notebook.py",
+            "--untrusted",
+            "--container-engine",
+            "  ",
+        ],
+    )
+    assert result.exit_code == 2
+    assert "Must not be empty" in result.output
+
+
+def test_cli_does_not_fall_back_when_container_engine_is_missing(
+    tmp_path: Path,
+) -> None:
+    executable = tmp_path / "missing engine"
+    result = CliRunner().invoke(
+        cli_main,
+        [
+            "run",
+            "https://example.com/notebook.py",
+            "--untrusted",
+            "--container-engine",
+            str(executable),
+        ],
+    )
+    assert result.exit_code == 1
+    assert str(executable) in result.output
+    assert "availability check failed" in result.output
+
+
+@pytest.mark.parametrize("mode", ["edit", "run"])
+def test_cli_container_startup_reports_engine_error(mode: str) -> None:
+    with patch("subprocess.run") as run:
+
+        def docker_command(
+            args: list[str], **_kwargs: object
+        ) -> subprocess.CompletedProcess[str]:
+            if args[:2] in (["docker", "run"], ["docker", "create"]):
+                raise subprocess.CalledProcessError(
+                    125, args, stderr="image pull denied"
+                )
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        run.side_effect = docker_command
+        result = CliRunner().invoke(
+            cli_main, [mode, "https://example.com/notebook.py", "--untrusted"]
+        )
+
+    assert result.exit_code == 1
+    assert "image pull denied" in result.output
+    assert "Container removed." not in result.output
+    assert "Container is already absent." not in result.output
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        subprocess.CalledProcessError(1, "info", stderr="Service unavailable"),
+        subprocess.TimeoutExpired("info", 10),
+        PermissionError("Permission denied"),
+    ],
+)
+def test_cli_container_reports_failed_engine_availability(
+    error: Exception,
+) -> None:
+    with patch("subprocess.run", side_effect=error) as run:
+        result = CliRunner().invoke(
+            cli_main,
+            [
+                "edit",
+                "https://example.com/notebook.py",
+                "--untrusted",
+                "--container-engine",
+                "podman",
+            ],
+        )
+
+    assert result.exit_code == 1, result.output
+    assert "Podman availability check failed" in result.output
+    run.assert_called_once()
+    assert run.call_args.args[0] == ["podman", "info"]
+    assert run.call_args.kwargs["timeout"] == 10
+
+
+@pytest.mark.parametrize("status", [0, 7])
+def test_cli_container_reports_cleanup_failure(status: int) -> None:
+    session = Mock()
+    session.identity = ContainerIdentity("Docker", "owned")
+    session.logs.return_value = iter(["final output\n"])
+    session.exit_result.return_value = WorkloadExit(status)
+    session.close.return_value = EngineFailure(
+        "Docker", "remove", "permission denied", "owned"
+    )
+    with patch("marimo._cli.containers.launcher.resolve_engine") as resolve:
+        resolve.return_value.start.return_value = session
+        result = CliRunner().invoke(
+            cli_main, ["run", "https://example.com/notebook.py", "--untrusted"]
+        )
+
+    assert result.exit_code == 1
+    assert "final output" in result.output
+    assert (
+        "Docker remove failed for container owned: permission denied"
+        in result.output
+    )
+    if status:
+        assert result.output.index(
+            "Notebook exited with status 7"
+        ) < result.output.index("permission denied")
+    session.close.assert_called_once()
+
+
+def test_cli_container_closes_session_on_interrupt() -> None:
+    session = Mock()
+    session.identity = ContainerIdentity("Docker", "owned")
+    session.logs.side_effect = KeyboardInterrupt
+    session.close.return_value = CleanupComplete("removed")
+    with patch("marimo._cli.containers.launcher.resolve_engine") as resolve:
+        resolve.return_value.start.return_value = session
+        result = CliRunner().invoke(
+            cli_main,
+            ["edit", "https://example.com/notebook.py", "--untrusted"],
+        )
+
+    assert result.exit_code == 0
+    assert "Received keyboard interrupt." in result.output
+    assert "Container removed." in result.output
+    session.close.assert_called_once()
+
+
 @pytest.mark.parametrize("backend", ["uv", "pixi"])
-def test_cli_edit_remote_sandbox_prompts_for_docker_once(
+def test_cli_edit_remote_sandbox_names_container_engine_once(
     backend: str, temp_marimo_file: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from marimo._config.settings import GLOBAL_SETTINGS
@@ -2149,6 +2454,8 @@ def test_cli_edit_remote_sandbox_prompts_for_docker_once(
         "edit",
         "https://example.com/notebook.py",
         f"--sandbox={backend}",
+        "--container-engine",
+        "finch",
         "--headless",
         "--skip-update-check",
     ]
@@ -2159,9 +2466,9 @@ def test_cli_edit_remote_sandbox_prompts_for_docker_once(
     monkeypatch.setattr(GLOBAL_SETTINGS, "MANAGE_SCRIPT_METADATA", False)
 
     with (
-        patch("marimo._cli.run_docker.sys") as terminal,
+        patch("marimo._cli.containers.launcher.sys") as terminal,
         patch(
-            "marimo._cli.run_docker.click.confirm", return_value=False
+            "marimo._cli.containers.launcher.click.confirm", return_value=False
         ) as confirm,
         patch(
             "marimo._cli.cli.validate_name",
@@ -2184,6 +2491,7 @@ def test_cli_edit_remote_sandbox_prompts_for_docker_once(
         outer = runner.invoke(cli_main, args)
         assert outer.exit_code == 0, outer.output
         confirm.assert_called_once()
+        assert "using finch" in confirm.call_args.args[0]
         start_server.assert_not_called()
 
         plan = wait.call_args.args[0]
@@ -2207,7 +2515,7 @@ def test_cli_edit_remote_sandbox_prompts_for_docker_once(
 @pytest.mark.skipif(
     HAS_DOCKER, reason="docker is required to be not installed"
 )
-def test_cli_run_docker_remote_url():
+def test_cli_run_container_remote_url():
     remote_url = "https://example.com/notebook.py"
     p = subprocess.Popen(
         [
@@ -2390,3 +2698,34 @@ def test_cli_edit_with_session_ttl() -> None:
     finally:
         p.kill()
         p.wait(timeout=5)
+
+
+@pytest.mark.parametrize("bad_port", ["-1", "65536", "70000"])
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        ["edit"],
+        ["run"],
+        ["new"],
+        ["tutorial", "intro"],
+    ],
+)
+def test_cli_port_out_of_range(cmd: list[str], bad_port: str) -> None:
+    runner = CliRunner()
+    result = runner.invoke(cli_main, [*cmd, "--port", bad_port])
+    assert result.exit_code == 2
+    assert "not in the range 0<=x<=65535" in result.output
+
+
+@pytest.mark.parametrize("bad_port", ["-1", "65536"])
+def test_cli_development_preview_port_out_of_range(
+    tmp_path: Path, bad_port: str
+) -> None:
+    nb = tmp_path / "app.py"
+    nb.write_text("")
+    runner = CliRunner()
+    result = runner.invoke(
+        cli_main, ["development", "preview", str(nb), "--port", bad_port]
+    )
+    assert result.exit_code == 2
+    assert "not in the range 0<=x<=65535" in result.output

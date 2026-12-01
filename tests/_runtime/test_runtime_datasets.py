@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from marimo._data.models import DataTable
 from marimo._dependencies.dependencies import DependencyManager
 from marimo._messaging.notification import (
     DataSourceConnectionsNotification,
@@ -24,7 +25,7 @@ from marimo._runtime.commands import (
 )
 from marimo._sql.engines.duckdb import INTERNAL_DUCKDB_ENGINE
 from marimo._sql.parse import SqlCatalogCheckResult, SqlParseResult
-from marimo._types.ids import CellId_t, RequestId
+from marimo._types.ids import CellId_t, RequestId, VariableName
 from tests.conftest import MockedKernel
 
 HAS_SQL = DependencyManager.duckdb.has() and DependencyManager.polars.has()
@@ -83,6 +84,43 @@ async def connection_requests() -> list[ExecuteCellCommand]:
 
 @pytest.mark.skipif(not HAS_SQL, reason="SQL deps not available")
 class TestPreviewSQLTable:
+    async def test_internal_duckdb_nested_table(
+        self, mocked_kernel: MockedKernel
+    ) -> None:
+        import duckdb
+
+        from marimo._sql.utils import is_duckdb_v2
+
+        if not is_duckdb_v2():
+            pytest.skip("Nested schemas require DuckDB 2")
+        try:
+            duckdb.execute(
+                "CREATE SCHEMA preview_nested; CREATE SCHEMA preview_nested.reports; CREATE TABLE preview_nested.reports.sales (amount INT)"
+            )
+            await mocked_kernel.k.handle_message(
+                PreviewSQLTableCommand(
+                    request_id=RequestId("nested"),
+                    engine=INTERNAL_DUCKDB_ENGINE,
+                    database="memory",
+                    schema="reports",
+                    schema_path=["preview_nested", "reports"],
+                    table_name="sales",
+                )
+            )
+            results = [
+                op
+                for op in mocked_kernel.stream.operations
+                if isinstance(op, SQLTablePreviewNotification)
+            ]
+            assert len(results) == 1
+            assert results[0].error is None
+            assert results[0].table is not None
+            assert results[0].table.columns[0].name == "amount"
+        finally:
+            duckdb.execute(
+                "DROP SCHEMA IF EXISTS memory.preview_nested CASCADE"
+            )
+
     async def test_non_existent_engine(
         self, mocked_kernel: MockedKernel
     ) -> None:
@@ -360,13 +398,21 @@ class TestPreviewSQLTableList:
         k = mocked_kernel.k
         stream = mocked_kernel.stream
 
-        await k.run(connection_requests)
+        await k.run(
+            [
+                *connection_requests,
+                ExecuteCellCommand(
+                    cell_id=CellId_t("4"),
+                    code=f"{DUCKDB_CONN}.execute('CREATE TABLE example (id INTEGER)')",
+                ),
+            ]
+        )
 
         preview_sql_table_list_request = ListSQLTablesCommand(
             request_id=RequestId("0"),
             engine=DUCKDB_CONN,
-            database="test",
-            schema="test",
+            database="memory",
+            schema="main",
         )
         await k.handle_message(preview_sql_table_list_request)
 
@@ -378,10 +424,21 @@ class TestPreviewSQLTableList:
         assert preview_sql_table_list_results == [
             SQLTableListPreviewNotification(
                 request_id=RequestId("0"),
-                tables=[],
+                tables=[
+                    DataTable(
+                        name="example",
+                        source="memory",
+                        source_type="connection",
+                        engine=VariableName(DUCKDB_CONN),
+                        num_rows=None,
+                        num_columns=None,
+                        columns=[],
+                        variable_name=None,
+                    )
+                ],
                 error=None,
                 metadata=SQLMetadata(
-                    connection=DUCKDB_CONN, database="test", schema="test"
+                    connection=DUCKDB_CONN, database="memory", schema="main"
                 ),
             )
         ]
@@ -591,6 +648,58 @@ class TestSQLValidate:
         assert latest_validate_sql_result.error is None
 
         stream.operations.clear()
+
+    @pytest.mark.parametrize(
+        ("query", "only_parse"),
+        [
+            ("SELECT * FROM df", True),
+            ("SELECT * FROM", True),
+            ("SELECT * FROM df", False),
+            ("SELECT * FROM missing_table", False),
+        ],
+    )
+    async def test_validation_does_not_block_default_engine_cells(
+        self, mocked_kernel: MockedKernel, query: str, only_parse: bool
+    ) -> None:
+        """The editor validates SQL while typing, and the next run must work.
+
+        Validation queries the default DuckDB connection, which cells on the
+        default engine share. DuckDB 2 rejects queries on a connection while
+        an earlier result from it is unfinished.
+        """
+        k = mocked_kernel.k
+        await k.run(
+            [
+                ExecuteCellCommand(
+                    cell_id=CellId_t("0"),
+                    code="import marimo as mo\nimport polars as pl",
+                ),
+                ExecuteCellCommand(
+                    cell_id=CellId_t("1"),
+                    code="df = pl.DataFrame({'a': [1, 2, 3]})",
+                ),
+            ]
+        )
+
+        await k.handle_message(
+            ValidateSQLCommand(
+                request_id=RequestId("validate"),
+                query=query,
+                only_parse=only_parse,
+                engine=None if only_parse else INTERNAL_DUCKDB_ENGINE,
+                dialect="duckdb" if only_parse else None,
+            )
+        )
+        await k.run(
+            [
+                ExecuteCellCommand(
+                    cell_id=CellId_t("2"),
+                    code="result = mo.sql('SELECT * FROM df')",
+                )
+            ]
+        )
+
+        assert k.globals["result"].shape == (3, 1)
 
     async def test_other_engine_and_valid_query(
         self,

@@ -93,6 +93,88 @@ def test_sql_with_variable() -> None:
     assert visitor.get_sqls() == []
 
 
+def test_raw_sql_f_string_preserves_unicode() -> None:
+    source_code = (
+        "mo.sql(f\"\"\"SELECT 'café' as name, '🎉' as celebration, "
+        '\'日本語\' as lang FROM {table}""")'
+    )
+    tree = ast.parse(source_code)
+    visitor = SQLVisitor(raw=True)
+    visitor.visit(tree)
+    assert visitor.get_sqls() == [
+        "SELECT 'café' as name, '🎉' as celebration, '日本語' as lang FROM {table}"
+    ]
+
+
+def test_raw_sql_f_string_preserves_backslashes() -> None:
+    source_code = r"""mo.sql(rf"SELECT * FROM 'C:\Users\test\data.csv' WHERE id = {id}")"""
+    tree = ast.parse(source_code)
+    visitor = SQLVisitor(raw=True)
+    visitor.visit(tree)
+    assert visitor.get_sqls() == [
+        r"SELECT * FROM 'C:\\Users\\test\\data.csv' WHERE id = {id}"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("source_code", "expected"),
+    [
+        (
+            """mo.sql(f"'value' AND {col}")""",
+            "'value' AND {col}",
+        ),
+        (
+            """mo.sql(f'"value" AND {col}')""",
+            '"value" AND {col}',
+        ),
+        (
+            """mo.sql(f"{col} AND 'value'")""",
+            "{col} AND 'value'",
+        ),
+        (
+            """mo.sql(f'{col} AND "value"')""",
+            '{col} AND "value"',
+        ),
+        (
+            """mo.sql(f"SELECT '{{foo}}', {col!r}, {val:.2f}, {x:{width}}")""",
+            "SELECT '{{foo}}', {col!r}, {val:.2f}, {x:{width}}",
+        ),
+        (
+            """mo.sql(f"{ {'a': 1} }")""",
+            "{ {'a': 1}}",
+        ),
+        (
+            'mo.sql(f"")',
+            "",
+        ),
+    ],
+)
+def test_raw_sql_f_string_quotes_and_expressions(
+    source_code: str, expected: str
+) -> None:
+    tree = ast.parse(source_code)
+    visitor = SQLVisitor(raw=True)
+    visitor.visit(tree)
+    assert visitor.get_sqls() == [expected]
+
+
+def test_raw_sql_f_string_dedents_multiline() -> None:
+    source_code = (
+        "mo.sql(\n"
+        '    f"""\n'
+        "    SELECT * FROM cars\n"
+        "    WHERE origin = '{origin}'\n"
+        '    """\n'
+        ")\n"
+    )
+    tree = ast.parse(source_code)
+    visitor = SQLVisitor(raw=True)
+    visitor.visit(tree)
+    assert visitor.get_sqls() == [
+        "\nSELECT * FROM cars\nWHERE origin = '{origin}'\n"
+    ]
+
+
 @pytest.mark.skipif(not HAS_DUCKDB, reason="Missing DuckDB")
 class TestFindSQLDefs:
     @staticmethod
@@ -172,6 +254,80 @@ class TestFindSQLDefs:
 
         sql = "CREATE OR REPLACE VIEW test_view (id INT);"
         assert find_sql_defs(sql) == SQLDefs(views=[SQLRef(table="test_view")])
+
+    @staticmethod
+    @pytest.mark.parametrize(
+        "modifier",
+        ["", "OR REPLACE ", "TEMP ", "TEMPORARY ", "OR REPLACE TEMPORARY "],
+    )
+    def test_find_sql_defs_secure_view(modifier: str) -> None:
+        sql = (
+            f"CREATE {modifier}SECURE /* view modifier */ VIEW "
+            '"memory"."main"."Secure View" AS SELECT * FROM source_table'
+        )
+        assert find_sql_defs(sql) == SQLDefs(
+            views=[
+                SQLRef(table="secure view", schema="main", catalog="memory")
+            ],
+        )
+
+    @staticmethod
+    def test_find_sql_defs_secure_only_modifies_views() -> None:
+        assert find_sql_defs("CREATE SECURE TABLE t (id INT)") == SQLDefs()
+        assert find_sql_defs('CREATE VIEW "secure" AS SELECT 1') == SQLDefs(
+            views=[SQLRef(table="secure")]
+        )
+
+    @staticmethod
+    def test_find_sql_defs_unicode_comment_select() -> None:
+        assert find_sql_defs("-- комментарий\nSELECT 1 AS x") == SQLDefs()
+
+    @staticmethod
+    @pytest.mark.parametrize("text", ["тест", "测试", "🚀"])
+    @pytest.mark.parametrize(
+        "prefix", ["-- {text}\n", "/* {text} */", "SELECT '{text}';"]
+    )
+    def test_find_sql_defs_after_unicode(prefix: str, text: str) -> None:
+        prefix = prefix.format(text=text)
+        assert (
+            find_sql_defs(prefix + "SELECT a FROM t WHERE x = 1") == SQLDefs()
+        )
+        assert find_sql_defs(
+            prefix + "CREATE TABLE t(id INT); CREATE VIEW v AS SELECT * FROM t"
+        ) == SQLDefs(tables=[SQLRef(table="t")], views=[SQLRef(table="v")])
+
+    @staticmethod
+    @pytest.mark.parametrize("quote", ["", '"'])
+    def test_find_sql_defs_unicode_identifiers(quote: str) -> None:
+        catalog = f"{quote}каталог{quote}"
+        schema = f"{quote}схема{quote}"
+        table = f"{quote}表{quote}"
+        view = f"{quote}представление{quote}"
+        sql = (
+            f"CREATE SCHEMA {catalog}.{schema};"
+            f"CREATE TABLE {catalog}.{schema}.{table}(id INT);"
+            f"CREATE VIEW {catalog}.{schema}.{view} AS SELECT '🚀';"
+        )
+        assert find_sql_defs(sql) == SQLDefs(
+            tables=[SQLRef(table="表", catalog="каталог", schema="схема")],
+            views=[
+                SQLRef(
+                    table="представление", catalog="каталог", schema="схема"
+                )
+            ],
+            schemas=["схема"],
+            reffed_catalogs=["каталог", "каталог", "каталог"],
+            reffed_schemas=["схема", "схема"],
+        )
+
+    @staticmethod
+    @pytest.mark.parametrize("quote", ["'", '"', "e'"])
+    @pytest.mark.parametrize("alias", ["", ' AS "каталог🚀"'])
+    def test_find_sql_defs_unicode_attach(quote: str, alias: str) -> None:
+        sql = f"ATTACH {quote}данные数据库.db{quote[-1]}{alias}"
+        assert find_sql_defs(sql) == SQLDefs(
+            catalogs=["каталог🚀" if alias else "данные数据库"]
+        )
 
     @staticmethod
     def test_find_sql_defs_temporary() -> None:
@@ -293,6 +449,18 @@ class TestFindSQLDefs:
                 name VARCHAR
             ) -- Comment at the end
             """,
+            """
+            CREATE/* after CREATE */TABLE/* after TABLE */
+            IF/* after IF */NOT/* after NOT */EXISTS
+            -- Before the table name
+            my_table (id INT)
+            """,
+            """
+            CREATE -- Before OR
+            OR /* Before REPLACE */ REPLACE
+            /* Before TEMP */ TEMP -- Before TABLE
+            TABLE /* Before the table name */ my_table (id INT)
+            """,
         ],
     )
     def test_find_sql_defs_many_comments(
@@ -390,10 +558,18 @@ class TestFindSQLDefs:
         )
 
     @staticmethod
-    def test_find_sql_defs_with_catalog_and_schema() -> None:
-        sql = """
-        CREATE TABLE my_catalog.my_schema.my_table (id INT);
-        """
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "CREATE TABLE my_catalog.my_schema.my_table (id INT);",
+            """
+            CREATE TABLE my_catalog /* Before the schema */ . my_schema
+            -- Before the table
+            . my_table (id INT);
+            """,
+        ],
+    )
+    def test_find_sql_defs_with_catalog_and_schema(sql: str) -> None:
         assert find_sql_defs(sql) == SQLDefs(
             tables=[
                 SQLRef(
@@ -1095,6 +1271,89 @@ class TestFindSQLRefs:
         assert find_sql_refs(sql) == {
             SQLRef(table="source_table"),
             SQLRef(table="target_table"),
+        }
+
+    @pytest.mark.parametrize(
+        "statement",
+        [
+            "INSERT INTO items VALUES (1) RETURNING *",
+            "UPDATE items SET id = 2 RETURNING *",
+            "DELETE FROM items RETURNING *",
+        ],
+    )
+    def test_dml_cte_reference(self, statement: str) -> None:
+        sql = f"WITH changed AS ({statement}) SELECT * FROM changed"
+        assert find_sql_refs(sql) == {SQLRef(table="items")}
+
+    @pytest.mark.parametrize(
+        "statement",
+        [
+            "INSERT INTO changed (id) VALUES (1) RETURNING *",
+            "UPDATE changed SET id = 2 RETURNING *",
+            "DELETE FROM changed RETURNING *",
+        ],
+    )
+    def test_dml_cte_name_matches_target(self, statement: str) -> None:
+        sql = f"WITH changed AS ({statement}) SELECT * FROM changed"
+        assert find_sql_refs(sql) == {SQLRef(table="changed")}
+
+    def test_nested_dml_cte_scope(self) -> None:
+        sql = """
+        SELECT * FROM changed
+        JOIN (
+            WITH changed AS (INSERT INTO items VALUES (1) RETURNING *),
+                 local_rows AS (SELECT * FROM changed)
+            SELECT * FROM local_rows
+        ) sub ON changed.id = sub.id
+        """
+        assert find_sql_refs(sql) == {
+            SQLRef(table="changed"),
+            SQLRef(table="items"),
+        }
+
+    def test_dml_cte_schema_qualified_reference(self) -> None:
+        sql = """
+        WITH changed AS (DELETE FROM items RETURNING *)
+        SELECT * FROM archive.changed a JOIN changed c ON a.id = c.id
+        """
+        assert find_sql_refs(sql) == {
+            SQLRef(table="items"),
+            SQLRef(table="changed", schema="archive"),
+        }
+
+    def test_dml_cte_reads_table_with_same_name(self) -> None:
+        sql = """
+        WITH changed AS (
+            INSERT INTO items SELECT * FROM changed RETURNING *
+        )
+        SELECT * FROM changed
+        """
+        assert find_sql_refs(sql) == {
+            SQLRef(table="items"),
+            SQLRef(table="changed"),
+        }
+
+    def test_dml_cte_with_recursive_source(self) -> None:
+        sql = """
+        WITH RECURSIVE nums AS (
+            SELECT 1 AS id
+            UNION ALL
+            SELECT id + 1 FROM nums WHERE id < 3
+        ), changed AS (INSERT INTO items SELECT * FROM nums RETURNING *)
+        SELECT * FROM changed
+        """
+        assert find_sql_refs(sql) == {SQLRef(table="items")}
+
+    def test_dml_cte_cannot_reference_later_recursive_cte(self) -> None:
+        sql = """
+        WITH RECURSIVE changed AS (
+            INSERT INTO items SELECT * FROM later RETURNING *
+        ), later AS (SELECT 1 AS id)
+        SELECT * FROM changed
+        """
+        assert find_sql_refs(sql) == {
+            SQLRef(table="items"),
+            SQLRef(table="later"),
         }
 
     def test_multiple_statements_with_optimize_error(self) -> None:

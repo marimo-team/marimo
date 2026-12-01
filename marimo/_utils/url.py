@@ -6,12 +6,13 @@ Don't want to include the entire package as a dependency.
 
 from __future__ import annotations
 
+import functools
 import re
 
 ip_middle_octet = r"(?:\.(?:1?\d{1,2}|2[0-4]\d|25[0-5]))"
 ip_last_octet = r"(?:\.(?:0|[1-9]\d?|1\d\d|2[0-4]\d|25[0-5]))"
 
-regex = re.compile(
+_URL_REGEX = (
     r"^"
     # protocol identifier
     r"(?:(?:https?|ftp)://)"
@@ -82,17 +83,20 @@ regex = re.compile(
     r"[a-z\u00a1-\uffff\U00010000-\U0010ffff]{2,}))"
     r")"
     # port number
-    r"(?::\d{2,5})?"
+    r"(?::\d{1,5})?"
     # resource path
     r"(?:/[-a-z\u00a1-\uffff\U00010000-\U0010ffff0-9._~%!$&'()*+,;=:@/]*)?"
     # query string
     r"(?:\?\S*)?"
     # fragment
-    r"(?:#\S*)?$",
-    re.UNICODE | re.IGNORECASE,
+    r"(?:#\S*)?$"
 )
 
-pattern = re.compile(regex)
+
+@functools.cache
+def _url_pattern() -> re.Pattern[str]:
+    # Compiling takes tens of milliseconds, so defer it out of `import marimo`.
+    return re.compile(_URL_REGEX, re.UNICODE | re.IGNORECASE)
 
 
 def is_url(value: str, public: bool = False) -> bool:
@@ -131,7 +135,7 @@ def is_url(value: str, public: bool = False) -> bool:
     :param value: URL address string to validate
     :param public: (default=False) Set True to only allow a public IP address
     """
-    result = pattern.match(value)
+    result = _url_pattern().match(value)
     if not public:
         return result is not None
 

@@ -12,7 +12,6 @@ from marimo import _loggers
 from marimo._ast.app import InternalApp
 from marimo._ast.errors import CycleError, MultipleDefinitionError
 from marimo._ast.load import load_app
-from marimo._config.config import RuntimeConfig
 from marimo._config.manager import (
     get_default_config_manager,
 )
@@ -111,9 +110,13 @@ def _as_ir(path: MarimoPath) -> NotebookSerialization:
         converter = MarimoConvert.from_py(py_contents)
         return _with_filename(converter.ir, path.short_name)
     elif path.is_markdown():
+        from marimo._convert.markdown.to_ir import (
+            convert_from_md_to_marimo_ir,
+        )
+
         md_contents = path.read_text(encoding="utf-8")
-        converter = MarimoConvert.from_md(md_contents)
-        return _with_filename(converter.ir, path.short_name)
+        notebook = convert_from_md_to_marimo_ir(md_contents)
+        return _with_filename(notebook, path.short_name)
     raise ValueError(f"Unsupported file type: {path.path.suffix}")
 
 
@@ -207,6 +210,12 @@ async def export_ipynb(
 async def _prepare_wasm_export(
     code: str, request: WASMFileExportRequest
 ) -> tuple[str, WASMExportOptions]:
+    if request.offline_export_dir is None:
+        # Pin Pyodide-bundled deps to the lockfile version: micropip installs
+        # those builds regardless of the header's specifier, and rejects the
+        # whole install when the two disagree. Offline exports resolve the
+        # header against their own lockfile and pin it while bundling.
+        code = pin_pep723_dependencies_for_wasm(code, request.path)
     if request.code_transform is not None:
         code = request.code_transform(code)
     options = request.options
@@ -251,18 +260,17 @@ async def export_wasm(
         )
         resolved = config.get_config()
 
-        code = app.to_py()
-        code, options = await _prepare_wasm_export(code, request)
+        code, options = await _prepare_wasm_export(app.to_py(), request)
 
         result = Exporter().export_as_wasm(
             WASMExportRequest(
                 filename=request.path.short_name,
                 app_config=app.config,
-                display_config=resolved["display"],
+                display_config=resolved.display,
                 code=code,
                 options=options,
                 layout=layout,
-                sharing_config=resolved.get("sharing"),
+                sharing_config=resolved.sharing,
             )
         )
         return ExportResult(
@@ -335,6 +343,7 @@ async def export_pdf(
                     filename=request.path.short_name,
                     filepath=request.path.absolute_name,
                     options=request.rasterization,
+                    webpdf=request.options.webpdf,
                     live_page_url=request.live_page_url,
                     status_callback=request.status_callback,
                 )
@@ -393,7 +402,7 @@ async def export_html(
 
     config = get_default_config_manager(current_path=file_manager.path)
     resolved = config.get_config()
-    display_config = resolved["display"]
+    display_config = resolved.display
     # Export the session as HTML
     html, filename = Exporter().export_as_html(
         HTMLExportRequest(
@@ -410,9 +419,7 @@ async def export_html(
             options=request.options,
             layout=layout,
             sharing_config=(
-                resolved.get("sharing")
-                if request.execution is not None
-                else None
+                resolved.sharing if request.execution is not None else None
             ),
         )
     )
@@ -502,7 +509,7 @@ async def _export_wasm_with_execution(
 
     config = get_default_config_manager(current_path=file_manager.path)
     resolved = config.get_config()
-    display_config = resolved["display"]
+    display_config = resolved.display
 
     from marimo._runtime.callbacks.cache import cache_cells_enabled
 
@@ -546,10 +553,9 @@ async def _export_wasm_with_execution(
         drop_virtual_file_outputs=True,
     )
 
-    code = pin_pep723_dependencies_for_wasm(
-        file_manager.app.to_py(), request.path
+    code, options = await _prepare_wasm_export(
+        file_manager.app.to_py(), request
     )
-    code, options = await _prepare_wasm_export(code, request)
 
     html, filename = Exporter().export_as_wasm(
         WASMExportRequest(
@@ -561,7 +567,7 @@ async def _export_wasm_with_execution(
             layout=layout,
             session_snapshot=snapshot.session,
             notebook_snapshot=snapshot.notebook,
-            sharing_config=resolved.get("sharing"),
+            sharing_config=resolved.sharing,
         )
     )
     return ExportResult(
@@ -672,10 +678,7 @@ async def run_notebook(
         runtime_overrides["cache_cells"] = True
     config_manager = get_default_config_manager(
         current_path=file_manager.path
-    ).with_overrides(
-        # We cast because we don't want to override the other config values.
-        {"runtime": cast(RuntimeConfig, runtime_overrides)}
-    )
+    ).with_overrides({"runtime": runtime_overrides})
 
     # Create a session
     session_consumer = RunUntilCompletionSessionConsumer()

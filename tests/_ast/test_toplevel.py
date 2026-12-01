@@ -603,26 +603,26 @@ class GenericTypeParameter[T]:
         status = TopLevelStatus.from_cell(cell, BUILTINS)
         assert status.type == TopLevelType.TOPLEVEL, status.hint
 
-
-class TestTopLevelHook:
     @staticmethod
-    def test_toplevel_hook(app) -> None:
-        @app.class_definition
-        class Example: ...
+    @pytest.mark.skipif(
+        sys.version_info < (3, 12),
+        reason="Requires Python 3.12+ for generic type parameter syntax",
+    )
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "class Box[T]:\n    item: T",
+            "class Box[T](list[T]): ...",
+        ],
+    )
+    def test_class_generic_type_parameter_in_body_and_bases(
+        code: str,
+    ) -> None:
+        from marimo._ast.compiler import compile_cell
 
-        @app.cell()
-        def f():
-            def f():
-                return Example()
-
-        extraction = TopLevelExtraction.from_graph(
-            InternalApp(app).graph,
-            cell=f._cell,
-        )
-        assert [
-            TopLevelType.TOPLEVEL,
-            TopLevelType.TOPLEVEL,
-        ] == [s.type for s in extraction], [s.hint for s in extraction]
+        cell = compile_cell(code, cell_id="test")
+        status = TopLevelStatus.from_cell(cell, BUILTINS)
+        assert status.type == TopLevelType.TOPLEVEL, status.hint
 
     @staticmethod
     def test_class_builtin_ignored(app) -> None:
@@ -632,7 +632,6 @@ class TestTopLevelHook:
                 @staticmethod
                 def method() -> None:
                     print(__class__)
-                    return
 
         status = TopLevelStatus.from_cell(cell._cell, BUILTINS)
         assert status.type == TopLevelType.TOPLEVEL

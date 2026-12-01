@@ -1,0 +1,34 @@
+{
+  "notebook_id": "n1",
+  "document_etag": "e59d9c2af02f5814",
+  "cells": {
+    "c1": {
+      "defs": [
+        "mo"
+      ],
+      "refs": [],
+      "diagnostics": [],
+      "parents": []
+    },
+    "c3": {
+      "defs": [
+        "x"
+      ],
+      "refs": [],
+      "diagnostics": [],
+      "parents": []
+    },
+    "k7f2": {
+      "defs": [
+        "y"
+      ],
+      "refs": [
+        "x"
+      ],
+      "diagnostics": [],
+      "parents": [
+        "c3"
+      ]
+    }
+  }
+}

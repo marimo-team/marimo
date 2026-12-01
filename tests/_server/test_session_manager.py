@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import subprocess
 import sys
 from textwrap import dedent
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
 
@@ -25,7 +27,8 @@ from marimo._session.room import Room
 from marimo._types.ids import SessionId
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
+    from contextvars import Context
     from pathlib import Path
 
 
@@ -106,6 +109,7 @@ async def test_create_session_new(
         query_params={},
         file_key=NEW_FILE,
         auto_instantiate=False,
+        main=True,
     )
     assert session_id in session_manager.sessions
     assert session_manager.get_session(session_id) is session
@@ -124,6 +128,7 @@ async def test_create_session_absolute_url(
         query_params={},
         file_key=temp_marimo_file,
         auto_instantiate=False,
+        main=True,
     )
     assert session_id in session_manager.sessions
     assert session_manager.get_session(session_id) is session
@@ -264,20 +269,17 @@ async def test_create_session_with_script_config_overrides(
         query_params={},
         file_key=str(tmp_path / "test.py"),
         auto_instantiate=False,
+        main=True,
     )
     assert session_id in session_manager.sessions
     assert session_manager.get_session(session_id) is session
 
     # Verify that the session's config is affected by the script config
-    assert (
-        session.config_manager.get_config()["formatting"]["line_length"] == 999
-    )
+    assert session.config_manager.get_config().formatting.line_length == 999
 
     # Verify that the session manager's config is not affected by the script config
     assert (
-        session_manager._config_manager.get_config()["formatting"][
-            "line_length"
-        ]
+        session_manager._config_manager.get_config().formatting.line_length
         != 999
     )
 
@@ -416,6 +418,71 @@ def test_session_manager_auth_token_run_mode_without_provided_token(
     )
 
 
+def test_session_manager_run_mode_token_keyed_by_session_secret(
+    tmp_path: Path,
+) -> None:
+    """Run-mode tokens match across processes only with a session secret."""
+    file_path = tmp_path / "notebook.py"
+    file_path.write_text(
+        "import marimo\napp = marimo.App()\n\n@app.cell\ndef _():\n    return\n"
+    )
+    script = dedent(
+        """\
+        import sys
+        from unittest.mock import MagicMock
+        from marimo._config.manager import get_default_config_manager
+        from marimo._server.lsp import LspServer
+        from marimo._server.session_manager import SessionManager
+        from marimo._server.workspace import infer_workspace
+        from marimo._session.model import SessionMode
+
+        path = sys.argv[1]
+        config_manager = get_default_config_manager(current_path=path)
+        for secret in (None, "shared", "other"):
+            manager = SessionManager(
+                workspace=infer_workspace(path),
+                mode=SessionMode.RUN,
+                quiet=True,
+                include_code=True,
+                lsp_server=MagicMock(spec=LspServer),
+                config_manager=config_manager.with_overrides(
+                    {"server": {"session_secret": secret}}
+                ),
+                cli_args={},
+                argv=None,
+                auth_token=None,
+                redirect_console_to_browser=False,
+                ttl_seconds=None,
+            )
+            print(manager.auth_token)
+        """
+    )
+    env = {
+        **os.environ,
+        "PYTHONHASHSEED": "0",
+        "HOME": str(tmp_path),
+        "XDG_CONFIG_HOME": str(tmp_path),
+    }
+    env.pop("MARIMO_SESSION_SECRET", None)
+
+    def start_server() -> list[str]:
+        return subprocess.check_output(
+            [sys.executable, "-c", script, str(file_path)],
+            cwd=tmp_path,
+            env=env,
+            text=True,
+        ).split()
+
+    first, second = start_server(), start_server()
+    # Without a secret, each server start gets a fresh token, even under a
+    # fixed hash seed.
+    assert first[0] != second[0]
+    # Servers with the same secret produce the same token, and a different
+    # secret produces a different token.
+    assert first[1] == second[1]
+    assert first[1] != first[2]
+
+
 def test_recents_listener_subscribed_to_event_bus(
     session_manager: SessionManager,
 ) -> None:
@@ -471,6 +538,7 @@ async def test_recents_touch_called_on_session_create(
         query_params={},
         file_key=str(tmp_file),
         auto_instantiate=False,
+        main=True,
     )
 
     # Allow async event to process
@@ -509,7 +577,7 @@ async def test_concurrent_startup_survives_disconnected_waiter(
 
     async def connect() -> Session:
         return await session_manager.create_session(
-            session_id, mock_session_consumer, {}, NEW_FILE, False
+            session_id, mock_session_consumer, {}, NEW_FILE, False, main=True
         )
 
     first = asyncio.create_task(connect())
@@ -558,7 +626,7 @@ async def test_shutdown_waits_for_pending_startup_cleanup(
     monkeypatch.setattr(SessionImpl, "create", create)
     startup = asyncio.create_task(
         session_manager.create_session(
-            session_id, mock_session_consumer, {}, NEW_FILE, False
+            session_id, mock_session_consumer, {}, NEW_FILE, False, main=True
         )
     )
     await asyncio.wait_for(entered.wait(), 5)
@@ -569,7 +637,12 @@ async def test_shutdown_waits_for_pending_startup_cleanup(
         assert not session_manager.sessions
         with pytest.raises(KernelStartupError, match="shut down"):
             await session_manager.create_session(
-                session_id, mock_session_consumer, {}, NEW_FILE, False
+                session_id,
+                mock_session_consumer,
+                {},
+                NEW_FILE,
+                False,
+                main=True,
             )
     finally:
         release.set()
@@ -590,7 +663,6 @@ async def test_connections_share_starting_notebook(
         ConnectionParams,
     )
     from marimo._server.api.endpoints.ws.ws_session_connector import (
-        ConnectionType,
         SessionConnector,
     )
     from marimo._session.session import SessionImpl
@@ -616,31 +688,42 @@ async def test_connections_share_starting_notebook(
     def connector(sid: str) -> SessionConnector:
         return SessionConnector(
             manager=session_manager,
-            handler=MagicMock(),
+            handler=MagicMock(
+                _before_session=AsyncMock(), _prepare_session=AsyncMock()
+            ),
             params=ConnectionParams(
                 session_id=SessionId(sid),
                 file_key=NEW_FILE,
                 kiosk=False,
                 auto_instantiate=False,
-                rtc_enabled=True,
             ),
-            connection=HTTPConnection({"type": "http", "query_string": b""}),
+            connection=HTTPConnection(
+                {
+                    "type": "http",
+                    "path": "/ws",
+                    "query_string": b"",
+                    "headers": [],
+                }
+            ),
         )
 
-    first = asyncio.create_task(connector("first").connect())
+    first_connector = connector("first")
+    second_connector = connector("second")
+    first = asyncio.create_task(first_connector.connect())
     try:
         await asyncio.wait_for(entered.wait(), 5)
-        second = asyncio.create_task(connector("second").connect())
+        second = asyncio.create_task(second_connector.connect())
         # Scheduling the second connection before releasing preparation
         # exercises its decision against an initially empty repository.
         release.set()
-        assert await asyncio.wait_for(first, 5) == (
-            mock_session,
-            ConnectionType.NEW,
+        await asyncio.wait_for(first, 5)
+        await asyncio.wait_for(second, 5)
+        mock_session.connect_consumer.assert_called_once_with(
+            first_connector.handler, main=True
         )
-        assert await asyncio.wait_for(second, 5) == (
-            mock_session,
-            ConnectionType.RTC_EXISTING,
+        first_connector.handler._write_kernel_ready.assert_called_once()
+        second_connector.handler._connect_kiosk.assert_called_once_with(
+            mock_session
         )
         assert launches == 1
     finally:
@@ -669,7 +752,6 @@ async def test_refresh_reuses_pending_startup(
         ConnectionParams,
     )
     from marimo._server.api.endpoints.ws.ws_session_connector import (
-        ConnectionType,
         SessionConnector,
     )
     from marimo._session.session import SessionImpl
@@ -707,7 +789,11 @@ async def test_refresh_reuses_pending_startup(
     monkeypatch.setattr(SessionImpl, "create", create)
 
     def connector(sid: str) -> SessionConnector:
-        handler = MagicMock(consumer_id=sid)
+        handler = MagicMock(
+            consumer_id=sid,
+            _before_session=AsyncMock(),
+            _prepare_session=AsyncMock(),
+        )
         return SessionConnector(
             manager=session_manager,
             handler=handler,
@@ -716,9 +802,15 @@ async def test_refresh_reuses_pending_startup(
                 file_key=NEW_FILE,
                 kiosk=False,
                 auto_instantiate=False,
-                rtc_enabled=False,
             ),
-            connection=HTTPConnection({"type": "http", "query_string": b""}),
+            connection=HTTPConnection(
+                {
+                    "type": "http",
+                    "path": "/ws",
+                    "query_string": b"",
+                    "headers": [],
+                }
+            ),
         )
 
     first = connector("first")
@@ -761,10 +853,7 @@ async def test_refresh_reuses_pending_startup(
             ],
         ]
         release.set()
-        assert await asyncio.wait_for(next_connection, 5) == (
-            mock_session,
-            ConnectionType.NEW,
-        )
+        await asyncio.wait_for(next_connection, 5)
         assert launches == 1
         assert (
             session_manager.get_session(SessionId(replacement_id))
@@ -818,6 +907,7 @@ async def test_abandoned_completed_startup_expires(
             {},
             NEW_FILE,
             False,
+            main=True,
         )
     )
     try:
@@ -846,6 +936,19 @@ async def test_startup_retention_ignores_long_session_ttl(
     entered = asyncio.Event()
     session_manager.ttl_seconds = 3600
     mock_session.app_file_manager = AppFileManager(filename=None)
+    loop = asyncio.get_running_loop()
+    call_later = loop.call_later
+    scheduled_delays: dict[asyncio.TimerHandle, float] = {}
+
+    def record_timer(
+        delay: float,
+        callback: Callable[..., object],
+        *args: object,
+        context: Context | None = None,
+    ) -> asyncio.TimerHandle:
+        handle = call_later(delay, callback, *args, context=context)
+        scheduled_delays[handle] = delay
+        return handle
 
     async def create(**_kwargs: object) -> Session:
         entered.set()
@@ -860,18 +963,20 @@ async def test_startup_retention_ignores_long_session_ttl(
             {},
             NEW_FILE,
             False,
+            main=True,
         )
     )
     try:
         await asyncio.wait_for(entered.wait(), 5)
-        connection.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await connection
+        with monkeypatch.context() as patch:
+            patch.setattr(loop, "call_later", record_timer)
+            connection.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await connection
         key = session_manager._connection_key(session_id, NEW_FILE)
         handle = session_manager._pending[key].close_handle
         assert handle is not None
-        remaining = handle.when() - asyncio.get_running_loop().time()
-        assert 0 < remaining <= _STARTUP_RECONNECT_SECONDS
+        assert 0 < scheduled_delays[handle] <= _STARTUP_RECONNECT_SECONDS
     finally:
         await session_manager.shutdown()
 
@@ -901,8 +1006,74 @@ async def test_startup_never_hands_out_a_session_owned_by_another_consumer(
                 {},
                 NEW_FILE,
                 False,
+                main=True,
             )
         assert mock_session.room.main_consumer is other
+        assert not session_manager.is_session_starting(session_id, NEW_FILE)
+    finally:
+        await session_manager.shutdown()
+
+
+async def test_secondary_consumer_joins_beside_the_main_one(
+    session_manager: SessionManager,
+    mock_session: Session,
+    mock_session_consumer: SessionConsumer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from marimo._session.session import SessionImpl
+
+    mock_session.app_file_manager = AppFileManager(filename=None)
+    other = Mock(spec=SessionConsumer)
+    other.consumer_id = "other_consumer_id"
+    mock_session.room.add_consumer(other, main=True)
+
+    async def create(**_kwargs: object) -> Session:
+        return mock_session
+
+    monkeypatch.setattr(SessionImpl, "create", create)
+    try:
+        session = await session_manager.create_session(
+            session_id,
+            mock_session_consumer,
+            {},
+            NEW_FILE,
+            False,
+            main=False,
+        )
+        assert session is mock_session
+        assert mock_session.room.main_consumer is other
+        assert mock_session.room.size == 2
+        assert not session_manager.is_session_starting(session_id, NEW_FILE)
+    finally:
+        await session_manager.shutdown()
+
+
+async def test_secondary_consumer_leaves_the_main_seat_open(
+    session_manager: SessionManager,
+    mock_session: Session,
+    mock_session_consumer: SessionConsumer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from marimo._session.session import SessionImpl
+
+    mock_session.app_file_manager = AppFileManager(filename=None)
+
+    async def create(**_kwargs: object) -> Session:
+        return mock_session
+
+    monkeypatch.setattr(SessionImpl, "create", create)
+    try:
+        await session_manager.create_session(
+            session_id,
+            mock_session_consumer,
+            {},
+            NEW_FILE,
+            False,
+            main=False,
+        )
+        assert mock_session.room.main_consumer is None
+        assert mock_session.room.size == 1
+        # A secondary consumer completes startup, preventing expiration.
         assert not session_manager.is_session_starting(session_id, NEW_FILE)
     finally:
         await session_manager.shutdown()
@@ -941,6 +1112,7 @@ async def test_retry_waits_for_expired_startup_cleanup(
             {},
             NEW_FILE,
             False,
+            main=True,
         )
     )
     try:
@@ -956,6 +1128,7 @@ async def test_retry_waits_for_expired_startup_cleanup(
                 {},
                 NEW_FILE,
                 False,
+                main=True,
             )
         )
         await asyncio.sleep(0)
@@ -990,7 +1163,7 @@ async def test_closed_startup_cannot_be_attached(
     monkeypatch.setattr(SessionImpl, "create", create)
     first = asyncio.create_task(
         session_manager.create_session(
-            session_id, mock_session_consumer, {}, NEW_FILE, False
+            session_id, mock_session_consumer, {}, NEW_FILE, False, main=True
         )
     )
     try:
@@ -1032,7 +1205,12 @@ async def test_closed_startup_cannot_be_attached(
         monkeypatch.setattr(SessionImpl, "create", restart)
         assert (
             await session_manager.create_session(
-                session_id, mock_session_consumer, {}, NEW_FILE, False
+                session_id,
+                mock_session_consumer,
+                {},
+                NEW_FILE,
+                False,
+                main=True,
             )
             is replacement
         )

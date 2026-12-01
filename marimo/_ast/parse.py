@@ -28,6 +28,7 @@ from marimo._schemas.serialization import (
     UnparsableCell,
     Violation,
 )
+from marimo._utils.gc_pause import gc_paused
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -318,6 +319,10 @@ class Extractor:
                 else:
                     end_lineno = node.body[-1].lineno - 1
                     end_col_offset = None
+        else:
+            # The last statement's own end offset stops short of a comment
+            # that shares its line.
+            end_col_offset = len(self.lines[end_lineno - 1])
 
         # NB. node.[end_]lineno only captures the starting line of the
         # captured node, same with col_offset.
@@ -354,9 +359,11 @@ class Extractor:
                 new_end -= 1
                 break
             if new_end > end_lineno:
-                cell_code += "\n".join(
+                trailing_code = "\n".join(
                     self.lines[end_lineno : new_end + 1]
                 ).rstrip()
+                if trailing_code:
+                    cell_code += "\n" + trailing_code
                 end_lineno = new_end - 1
 
         if end_col_offset is None:
@@ -1074,6 +1081,7 @@ def is_run_guard(node: Node | None) -> bool:
     return bool(node and is_equal_ast(basis, node))
 
 
+@gc_paused()
 def parse_notebook(
     contents: str, filepath: str = "<marimo>"
 ) -> NotebookSerialization | None:

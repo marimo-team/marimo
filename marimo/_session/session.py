@@ -9,17 +9,21 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import secrets
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from marimo import _loggers
-from marimo._config.manager import MarimoConfigManager, ScriptConfigManager
+from marimo._config.manager import MarimoConfigManager, ScriptConfigReader
+from marimo._core.ids import mint
+from marimo._messaging.input import InputReply, deliver_reply
 from marimo._messaging.notebook.document import NotebookDocument
 from marimo._messaging.notification import (
     NotificationMessage,
 )
-from marimo._messaging.serde import serialize_kernel_message
+from marimo._messaging.serde import (
+    deserialize_kernel_message,
+    serialize_kernel_message,
+)
 from marimo._messaging.types import KernelMessage
 from marimo._runtime import commands
 from marimo._runtime.commands import (
@@ -67,7 +71,7 @@ from marimo._types.ids import ConsumerId, StableSessionId
 from marimo._utils.repr import format_repr
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Sequence
 
     from marimo._environments.sandbox import NotebookSandbox
     from marimo._runtime.virtual_file import VirtualFileStorageType
@@ -77,15 +81,8 @@ if TYPE_CHECKING:
 LOGGER = _loggers.marimo_logger()
 
 _DEFAULT_TTL_SECONDS = 120
-_SESSION_ID_ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz"
 
 __all__ = ["Session", "SessionImpl"]
-
-
-def _new_stable_session_id() -> StableSessionId:
-    """Match Hub's session IDs: sess- plus 80 random bits in Crockford Base32."""
-    body = "".join(secrets.choice(_SESSION_ID_ALPHABET) for _ in range(16))
-    return StableSessionId(f"sess-{body}")
 
 
 class SessionImpl(Session):
@@ -122,14 +119,15 @@ class SessionImpl(Session):
         # its masked get_config() would turn runtime.dotenv into [] and that
         # empty list would then win the merge the kernel reads unmasked.
         config_manager = config_manager.with_partial(
-            ScriptConfigManager(app_file_manager.path)
+            ScriptConfigReader(app_file_manager.path)
         )
+        config = config_manager.get_config(hide_secrets=False)
+        configured_venv = config.venv.path
 
         configs = app_file_manager.app.cell_manager.config_map()
 
         # Create kernel manager
         # AppHost path handles multi-app run mode (both sandbox and non-sandbox).
-        # Sandboxed edit sessions use IPC kernels.
         queue_manager: QueueManager
         kernel_manager: KernelManager
         if app_host_context is not None and mode == SessionMode.RUN:
@@ -157,8 +155,7 @@ class SessionImpl(Session):
                 config_manager=config_manager,
                 redirect_console_to_browser=redirect_console_to_browser,
             )
-        elif sandbox:
-            # IPC kernel path — edit mode with sandbox
+        elif sandbox or (mode == SessionMode.EDIT and configured_venv):
             # (AppHostPool is never created in edit mode)
             from marimo._ipc import QueueManager as IPCQueueManager
             from marimo._session.managers import (
@@ -169,6 +166,7 @@ class SessionImpl(Session):
             ipc_queue_manager, connection_info = IPCQueueManager.create()
             queue_manager = IPCQueueManagerImpl.from_ipc(ipc_queue_manager)
             kernel_manager = IPCKernelManagerImpl(
+                sandbox=sandbox,
                 queue_manager=queue_manager,
                 connection_info=connection_info,
                 mode=mode,
@@ -198,9 +196,7 @@ class SessionImpl(Session):
             cache_enabled = not auto_instantiate
             cache_mode = CacheMode.READ_WRITE
         else:
-            cache_enabled = config_manager.get_config()["runtime"].get(
-                "serve_cached_sessions_in_apps", False
-            )
+            cache_enabled = config_manager.get_config().runtime.serve_cached_sessions_in_apps
             cache_mode = CacheMode.READ
 
         extensions = [
@@ -250,10 +246,14 @@ class SessionImpl(Session):
         """Initialize kernel and client connection to it."""
         # The notebook's creation key is used to find resumable sessions.
         self.initialization_id = initialization_id
-        self._stable_id = _new_stable_session_id()
+        self._stable_id = mint(StableSessionId, "sess")
         self.app_file_manager = app_file_manager
+        # Read configuration on each save to pick up later edits.
+        self.app_file_manager.config_reader = config_manager
         self.room = Room()
+        self.connection_generation = 0
         self._kernel_manager = kernel_manager
+        self._instantiated = False
         self.ttl_seconds = (
             ttl_seconds if ttl_seconds is not None else _DEFAULT_TTL_SECONDS
         )
@@ -391,7 +391,7 @@ class SessionImpl(Session):
         task = self._kernel_manager.kernel_task
         if task is None or task.is_alive():
             return None
-        # ``exitcode`` is provided by multiprocessing.Process; threads don't
+        # `exitcode` is provided by multiprocessing.Process; threads don't
         # have one, so we treat absence as "unknown".
         exitcode = getattr(task, "exitcode", None)
         return classify_kernel_exit(exitcode)
@@ -434,9 +434,12 @@ class SessionImpl(Session):
             self.room.get_capabilities(consumer), type(request)
         )
 
-    def put_input(self, text: str) -> None:
-        """Put an input() request in the input queue."""
-        self._event_bus.emit_received_stdin(self, text)
+    def reply_input(self, reply: InputReply) -> None:
+        queue = self.extensions.get(QueueExtension)
+        if queue is None or self._closed:
+            raise RuntimeError("The session waiting for input has closed")
+        deliver_reply(queue.queue_manager.input_queue, reply)
+        self.session_view.add_stdin(reply.value, input_id=reply.input_id)
 
     def disconnect_consumer(self, session_consumer: SessionConsumer) -> None:
         """
@@ -468,6 +471,8 @@ class SessionImpl(Session):
         self.extensions.add(session_consumer)
         session_consumer.on_attach(self, self._event_bus)
         self.room.add_consumer(session_consumer, main=main)
+        if main:
+            self.connection_generation += 1
 
     def get_current_state(self) -> SessionView:
         """Return the current state of the session."""
@@ -489,12 +494,16 @@ class SessionImpl(Session):
         """Broadcast a notification to session consumers."""
         if isinstance(operation, bytes):
             notification = operation
+            decoded = deserialize_kernel_message(operation)
         else:
+            decoded = operation
             notification = serialize_kernel_message(operation)
 
         # Consumers must observe a view that already includes this notification.
-        self._event_bus.emit_notification_sent(self, notification)
-        self.room.broadcast(notification, except_consumer=from_consumer_id)
+        self._event_bus.emit_notification_sent(self, notification, decoded)
+        self.room.broadcast(
+            notification, decoded=decoded, except_consumer=from_consumer_id
+        )
 
     def close(self, *, graceful: bool = False) -> None:
         """
@@ -523,28 +532,26 @@ class SessionImpl(Session):
         request: InstantiateNotebookRequest,
         *,
         http_request: HTTPRequest | None,
+        execution_requests: Sequence[ExecuteCellCommand] | None = None,
     ) -> None:
-        """Instantiate the app."""
+        """Submit initialization once per kernel. Retry failed submissions."""
+        if self._instantiated:
+            return
         app = self.app_file_manager.app
 
-        # If codes are provided, use them instead of the file codes
-        # This is used when the frontend has local edits that should be
-        # used instead of the stored file (e.g. local editing before connecting).
-        codes = request.codes or app.cell_manager.code_map()
-
-        execution_requests = tuple(
-            ExecuteCellCommand(
-                cell_id=cell_id,
-                code=code,
-                request=http_request,
-            )
-            for cell_id, code in codes.items()
-        )
+        if execution_requests is None:
+            codes = request.codes or app.cell_manager.code_map()
+            execution_requests = [
+                ExecuteCellCommand(
+                    cell_id=cell_id, code=code, request=http_request
+                )
+                for cell_id, code in codes.items()
+            ]
 
         self.put_control_request(
             CreateNotebookCommand(
-                execution_requests=execution_requests,
-                cell_ids=tuple(app.cell_manager.cell_ids()),
+                execution_requests=tuple(execution_requests),
+                cell_ids=(),
                 set_ui_element_value_request=UpdateUIElementCommand(
                     object_ids=request.object_ids,
                     values=request.values,
@@ -556,6 +563,8 @@ class SessionImpl(Session):
             ),
             from_consumer_id=None,
         )
+
+        self._instantiated = True
 
     def __repr__(self) -> str:
         return format_repr(

@@ -1,13 +1,14 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any, Literal
-from unittest.mock import patch
 
 import msgspec
 import pytest
 
 from marimo._ast.cell import RuntimeStateType
+from marimo._core.protocol import ExecutionId, Revision
 from marimo._data.models import (
     Database,
     DataSourceConnection,
@@ -16,9 +17,15 @@ from marimo._data.models import (
     Schema,
 )
 from marimo._messaging.cell_output import CellChannel, CellOutput
+from marimo._messaging.command_output import (
+    CommandOutput,
+    console_notification,
+)
 from marimo._messaging.errors import UnknownError
 from marimo._messaging.msgspec_encoder import asdict as serialize
 from marimo._messaging.notification import (
+    BreakpointsNotification,
+    CallbackOutputNotification,
     CellNotification,
     DatasetsNotification,
     DataSourceConnectionsNotification,
@@ -27,7 +34,9 @@ from marimo._messaging.notification import (
     EnvironmentOperationNotification,
     EnvironmentOperationStatus,
     EnvironmentState,
+    EnvironmentStateNotification,
     EsmSpec,
+    ExecutionNotification,
     ModelClose,
     ModelCustom,
     ModelLifecycleNotification,
@@ -38,13 +47,19 @@ from marimo._messaging.notification import (
     OperationRunning,
     OperationSucceeded,
     PackageStatusType,
+    PdbInputNotification,
+    PdbOutputNotification,
+    RemoveUIElementsNotification,
     SQLDatabaseMetadata,
     SQLMetadata,
     SQLSchemaListPreviewNotification,
     SQLTableListPreviewNotification,
     SQLTablePreviewNotification,
     StartupLogsNotification,
+    StartupProgressNotification,
+    UIElementMessageNotification,
     VariableDeclarationNotification,
+    VariableRemoval,
     VariablesNotification,
     VariableValue,
     VariableValuesNotification,
@@ -61,9 +76,19 @@ from marimo._runtime.commands import (
     UpdateUIElementCommand,
 )
 from marimo._runtime.layout.layout import LayoutConfig
-from marimo._session.state.session_view import ModelReplayState, SessionView
+from marimo._session.state.session_view import (
+    ModelReplayState,
+    SessionView,
+    SnapshotScope,
+)
 from marimo._sql.engines.duckdb import INTERNAL_DUCKDB_ENGINE
-from marimo._types.ids import CellId_t, RequestId, VariableName, WidgetModelId
+from marimo._types.ids import (
+    CellId_t,
+    RequestId,
+    UIElementId,
+    VariableName,
+    WidgetModelId,
+)
 from marimo._utils.parse_dataclass import parse_raw
 
 cell_id = CellId_t("cell_1")
@@ -78,6 +103,18 @@ updated_output = CellOutput(
     data="Updated output",
     mimetype="text/plain",
 )
+
+
+@pytest.fixture
+def fixed_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = SimpleNamespace(time=lambda: 123)
+    for module in (
+        "marimo._messaging.cell_output",
+        "marimo._messaging.notification",
+        "marimo._session.state.session_view",
+    ):
+        monkeypatch.setattr(f"{module}.time", clock)
+
 
 initial_status: RuntimeStateType = "running"
 updated_status: RuntimeStateType = "running"
@@ -100,55 +137,102 @@ def test_session_view_cell_notification(session_view: SessionView) -> None:
     assert session_view.cell_notifications[cell_id].status == updated_status
 
 
-def test_session_view_serialization_hint_survives_status_updates(
+def test_replaced_execution_cannot_write_to_retained_cell(
     session_view: SessionView,
 ) -> None:
-    # A top-level definition advertises its reusability hint.
+    for execution_id in ("old", "new"):
+        session_view.add_notification(
+            ExecutionNotification(execution_id, cell_id, "run", "planned")
+        )
+        session_view.add_notification(
+            CellNotification(
+                cell_id,
+                execution_id=execution_id,
+                console=CellOutput.stdout(execution_id),
+            )
+        )
     session_view.add_notification(
-        CellNotification(cell_id=cell_id, serialization="Valid")
+        CellNotification(
+            cell_id,
+            output=initial_output,
+            execution_id="old",
+            console=CellOutput.stdout("late"),
+        )
     )
-    assert session_view.cell_notifications[cell_id].serialization == "Valid"
+    assert session_view.get_cell_outputs([cell_id]) == {}
+    assert [
+        entry.data
+        for entry in session_view.get_cell_console_outputs([cell_id])[cell_id]
+    ] == ["new"]
 
-    # Subsequent lifecycle updates omit serialization (UNSET) and must not
-    # wipe the hint — otherwise a reconnect snapshot loses the badge.
-    for status in ("queued", "running", "idle"):
-        status_update = CellNotification(cell_id=cell_id, status=status)
-        assert status_update.serialization is msgspec.UNSET
-        session_view.add_notification(status_update)
-        assert (
-            session_view.cell_notifications[cell_id].serialization == "Valid"
+
+def test_rerun_keeps_display_until_a_new_output_or_clear(
+    session_view: SessionView,
+) -> None:
+    session_view.add_notification(
+        CellNotification(cell_id, execution_id="first", output=initial_output)
+    )
+    session_view.add_notification(
+        ExecutionNotification("second", cell_id, "run", "planned")
+    )
+    assert session_view.get_cell_outputs([cell_id]) == {
+        cell_id: initial_output
+    }
+    session_view.add_notification(
+        CellNotification(
+            cell_id, execution_id="second", status="running", console=[]
+        )
+    )
+    assert session_view.get_cell_outputs([cell_id]) == {
+        cell_id: initial_output
+    }
+    assert session_view.current_execution_id(cell_id) == "second"
+    assert session_view.current_execution_output(cell_id) is None
+    assert session_view.cell_notifications[cell_id].execution_id is None
+    for output in (updated_output, CellOutput.empty()):
+        session_view.add_notification(
+            CellNotification(cell_id, execution_id="second", output=output)
+        )
+        assert session_view.get_cell_outputs([cell_id]) == {cell_id: output}
+        assert session_view.current_execution_output(cell_id) == output
+
+
+def test_clear_hides_only_closed_inputs_until_execution_replaced(
+    session_view: SessionView,
+) -> None:
+    def send(console: CellOutput | list[CellOutput]) -> None:
+        session_view.add_notification(
+            CellNotification(cell_id, execution_id="first", console=console)
         )
 
-
-def test_session_view_serialization_hint_explicit_clear(
-    session_view: SessionView,
-) -> None:
     session_view.add_notification(
-        CellNotification(cell_id=cell_id, serialization="Valid")
+        ExecutionNotification("first", cell_id, "run", "planned")
     )
-    # An explicit None clears the hint (cell is no longer a top-level def).
+    send(CellOutput.stdin("password?", password=True, input_id="password"))
+    session_view.add_stdin("secret", input_id="password")
+    send(CellOutput.stdin("next?", input_id="next"))
+    session_view.add_notification(CallbackOutputNotification(cell_id, []))
+    hint = session_view.cleared_console_inputs(cell_id, "first")
+    assert hint is not None
+    assert hint.input_ids == ["password"]
+    assert hint in session_view.snapshot_notifications(scope="editor")
+    assert hint not in session_view.snapshot_notifications(scope="host")
+    assert [
+        entry.input_id
+        for entry in session_view.cell_console(
+            cell_id, include_callbacks=False
+        )
+    ] == ["next"]
+    session_view.add_stdin("reply", input_id="next")
+    send([])
+    hint = session_view.cleared_console_inputs(cell_id, "first")
+    assert hint is not None
+    assert hint.input_ids == ["password", "next"]
     session_view.add_notification(
-        CellNotification(cell_id=cell_id, serialization=None)
+        ExecutionNotification("second", cell_id, "run", "planned")
     )
-    assert session_view.cell_notifications[cell_id].serialization is None
-
-
-def test_cell_notification_serialization_wire_encoding() -> None:
-    # UNSET is omitted (unchanged), None is sent explicitly (clear), a string
-    # is sent verbatim (set).
-    assert "serialization" not in serialize(CellNotification(cell_id=cell_id))
-    assert (
-        serialize(CellNotification(cell_id=cell_id, serialization=None))[
-            "serialization"
-        ]
-        is None
-    )
-    assert (
-        serialize(CellNotification(cell_id=cell_id, serialization="Valid"))[
-            "serialization"
-        ]
-        == "Valid"
-    )
+    assert session_view.cleared_console_inputs(cell_id, "first") is None
+    assert hint not in session_view.snapshot_notifications(scope="editor")
 
 
 # Test adding Variables to SessionView
@@ -210,6 +294,31 @@ def test_session_view_variable_values(session_view: SessionView) -> None:
     variables_names = session_view.variable_values.keys()
     # var1 was removed, var2 was not changed, var3 has no value yet
     assert list(variables_names) == ["var2"]
+
+
+def test_variable_removals_only_remove_the_named_binding(
+    session_view: SessionView,
+) -> None:
+    value = VariableValue(
+        name="x", value="1", datatype="int", execution_id="new"
+    )
+    session_view.add_notification(
+        VariableValuesNotification(variables=[value])
+    )
+    for execution_id in ("old", "new", "new"):
+        session_view.add_raw_notification(
+            serialize_kernel_message(
+                VariableValuesNotification(
+                    variables=[],
+                    removed=[
+                        VariableRemoval(name="x", execution_id=execution_id)
+                    ],
+                )
+            )
+        )
+        assert session_view.variable_values == (
+            {"x": value} if execution_id == "old" else {}
+        )
 
 
 def test_ui_values(session_view: SessionView) -> None:
@@ -344,6 +453,53 @@ def test_model_update_without_open_ignored(
         )
     )
     assert model_id not in session_view.model_states
+
+
+def test_remove_ui_elements_drops_their_messages(
+    session_view: SessionView,
+) -> None:
+    def message(
+        ui_element: str, chunk: int = 0
+    ) -> UIElementMessageNotification:
+        return UIElementMessageNotification(
+            ui_element=UIElementId(ui_element),
+            message={"type": "stream_chunk", "chunk": chunk},
+        )
+
+    def replayed_messages() -> list[UIElementMessageNotification]:
+        return [
+            notification
+            for notification in session_view.snapshot_notifications()
+            if isinstance(notification, UIElementMessageNotification)
+        ]
+
+    removal = RemoveUIElementsNotification(cell_id=CellId_t("Hbol"))
+    sibling_messages = [message("Hbolx-0"), message("Hbol-details-0")]
+    for notification in sibling_messages:
+        session_view.add_notification(notification)
+    # Elements are numbered per run, so a rerun reuses `Hbol-0`.
+    for run in range(3):
+        session_view.add_notification(removal)
+        session_view.add_notification(message("Hbol-0", run))
+    session_view.add_notification(message("Hbol-0", 3))
+    session_view.add_notification(message("Hbol-1"))
+
+    assert replayed_messages() == [
+        *sibling_messages,
+        message("Hbol-0", 2),
+        message("Hbol-0", 3),
+        message("Hbol-1"),
+    ]
+
+    session_view.add_notification(removal)
+
+    assert replayed_messages() == sibling_messages
+
+    session_view.add_notification(
+        RemoveUIElementsNotification(cell_id=CellId_t("Hbol-details"))
+    )
+
+    assert replayed_messages() == [message("Hbolx-0")]
 
 
 def test_model_multiple_models(session_view: SessionView) -> None:
@@ -691,8 +847,9 @@ class TestModelReplayState:
 def test_last_run_code(session_view: SessionView) -> None:
     session_view.add_control_request(
         ExecuteCellsCommand(
-            cell_ids=[cell_id],
-            codes=["print('hello')"],
+            execution_requests=[
+                ExecuteCellCommand(cell_id=cell_id, code="print('hello')")
+            ]
         )
     )
     assert session_view.last_executed_code[cell_id] == "print('hello')"
@@ -700,8 +857,14 @@ def test_last_run_code(session_view: SessionView) -> None:
     # Can overwrite values and add multiple
     session_view.add_control_request(
         ExecuteCellsCommand(
-            cell_ids=[cell_id, "cell_2"],
-            codes=["print('hello world')", "print('hello world')"],
+            execution_requests=[
+                ExecuteCellCommand(
+                    cell_id=cell_id, code="print('hello world')"
+                ),
+                ExecuteCellCommand(
+                    cell_id="cell_2", code="print('hello world')"
+                ),
+            ]
         )
     )
     assert session_view.last_executed_code[cell_id] == "print('hello world')"
@@ -723,10 +886,25 @@ def test_last_run_code(session_view: SessionView) -> None:
     assert session_view.last_executed_code[cell_id] == "print('hello')"
 
 
-def test_serialize_parse_variable_value() -> None:
+@pytest.mark.parametrize("execution_id", [None, "execution-1"])
+def test_serialize_parse_variable_value(execution_id: str | None) -> None:
     original = create_variable_value(name="var1", value=1)
+    original.execution_id = execution_id
+    original.revision = (
+        Revision(ExecutionId(execution_id), 2) if execution_id else None
+    )
     serialized = serialize(original)
-    assert serialized == {"datatype": "int", "name": "var1", "value": "1"}
+    assert serialized == {
+        "datatype": "int",
+        "name": "var1",
+        "value": "1",
+        "execution_id": execution_id,
+        "revision": (
+            {"execution_id": execution_id, "update": 2}
+            if execution_id
+            else None
+        ),
+    }
     parsed = parse_raw(serialized, VariableValue)
     assert parsed == original
 
@@ -1011,7 +1189,9 @@ def test_add_data_source_connections(session_view: SessionView) -> None:
     assert INTERNAL_DUCKDB_ENGINE in names
 
     # Check connectors in operations
-    assert session_view.data_connectors in session_view.notifications
+    assert (
+        session_view.data_connectors in session_view.snapshot_notifications()
+    )
 
     # Filter out connections from variables
     session_view.add_raw_notification(
@@ -1208,12 +1388,8 @@ def test_add_cell_notification(session_view: SessionView) -> None:
     assert session_view.cell_notifications[cell_id].status == initial_status
 
 
-# patch time
-@patch("time.time", return_value=123)
-def test_combine_console_outputs(
-    time_mock: Any, session_view: SessionView
-) -> None:
-    del time_mock
+@pytest.mark.usefixtures("fixed_time")
+def test_combine_console_outputs(session_view: SessionView) -> None:
     session_view.add_notification(
         CellNotification(
             cell_id=cell_id,
@@ -1230,7 +1406,7 @@ def test_combine_console_outputs(
     )
 
     # Consecutive text/plain stdout outputs are merged
-    assert session_view.cell_notifications[cell_id].console == [
+    assert session_view.cell_console(cell_id, include_callbacks=False) == [
         CellOutput.stdout("onetwo"),
     ]
 
@@ -1243,7 +1419,7 @@ def test_combine_console_outputs(
         )
     )
 
-    assert session_view.cell_notifications[cell_id].console == [
+    assert session_view.cell_console(cell_id, include_callbacks=False) == [
         CellOutput.stdout("onetwo"),
     ]
 
@@ -1270,12 +1446,11 @@ def test_combine_console_outputs(
     ]
 
 
-@patch("time.time", return_value=123)
+@pytest.mark.usefixtures("fixed_time")
 def test_explicit_empty_console_clears_mid_run(
-    time_mock: Any, session_view: SessionView
+    session_view: SessionView,
 ) -> None:
     """An explicit `console=[]` clears the session view, even while running."""
-    del time_mock
     session_view.add_notification(
         CellNotification(
             cell_id=cell_id,
@@ -1290,7 +1465,7 @@ def test_explicit_empty_console_clears_mid_run(
             status="running",
         )
     )
-    assert session_view.cell_notifications[cell_id].console == [
+    assert session_view.cell_console(cell_id, include_callbacks=False) == [
         CellOutput.stdout("secret code"),
     ]
 
@@ -1315,9 +1490,8 @@ def test_explicit_empty_console_clears_mid_run(
     assert session_view.cell_notifications[cell_id].console == []
 
 
-@patch("time.time", return_value=123)
-def test_stdin(time_mock: Any, session_view: SessionView) -> None:
-    del time_mock
+@pytest.mark.usefixtures("fixed_time")
+def test_stdin(session_view: SessionView) -> None:
     session_view.add_notification(
         CellNotification(
             cell_id=cell_id,
@@ -1346,12 +1520,42 @@ def test_stdin(time_mock: Any, session_view: SessionView) -> None:
     ]
 
 
-@patch("time.time", return_value=123)
+@pytest.mark.usefixtures("fixed_time")
+def test_stdin_merging_preserves_prompt_identity(
+    session_view: SessionView,
+) -> None:
+    for prompt, input_id in (
+        ("First", "first"),
+        (": ", "first"),
+        ("Second", "second"),
+    ):
+        session_view.add_notification(
+            CellNotification(
+                cell_id=cell_id,
+                console=CellOutput.stdin(prompt, input_id=input_id),
+            )
+        )
+    assert session_view.cell_notifications[cell_id].console == [
+        CellOutput.stdin("First: ", input_id="first"),
+        CellOutput.stdin("Second", input_id="second"),
+    ]
+    session_view.add_stdin("reply", input_id="second")
+    assert session_view.cell_notifications[cell_id].console == [
+        CellOutput.stdin("First: ", input_id="first"),
+        CellOutput(
+            channel=CellChannel.STDOUT,
+            mimetype="text/plain",
+            data="Second reply\n",
+            input_id="second",
+        ),
+    ]
+
+
+@pytest.mark.usefixtures("fixed_time")
 def test_merge_consecutive_text_plain_outputs(
-    time_mock: Any, session_view: SessionView
+    session_view: SessionView,
 ) -> None:
     """Test that consecutive text/plain outputs with same channel are merged."""
-    del time_mock
 
     # Add multiple consecutive stdout outputs
     session_view.add_notification(
@@ -1377,23 +1581,16 @@ def test_merge_consecutive_text_plain_outputs(
     )
 
     # Should be merged into a single output
-    assert len(session_view.cell_notifications[cell_id].console) == 1
-    assert (
-        session_view.cell_notifications[cell_id].console[0].data
-        == "Hello World!"
-    )
-    assert (
-        session_view.cell_notifications[cell_id].console[0].channel
-        == CellChannel.STDOUT
-    )
+    assert session_view.cell_console(cell_id, include_callbacks=False) == [
+        CellOutput.stdout("Hello World!")
+    ]
 
 
-@patch("time.time", return_value=123)
+@pytest.mark.usefixtures("fixed_time")
 def test_merge_different_channels_not_merged(
-    time_mock: Any, session_view: SessionView
+    session_view: SessionView,
 ) -> None:
     """Test that outputs with different channels are not merged."""
-    del time_mock
 
     session_view.add_notification(
         CellNotification(
@@ -1422,12 +1619,11 @@ def test_merge_different_channels_not_merged(
     )
 
 
-@patch("time.time", return_value=123)
+@pytest.mark.usefixtures("fixed_time")
 def test_merge_different_mimetypes_not_merged(
-    time_mock: Any, session_view: SessionView
+    session_view: SessionView,
 ) -> None:
     """Test that outputs with different mimetypes are not merged."""
-    del time_mock
 
     session_view.add_notification(
         CellNotification(
@@ -1456,12 +1652,11 @@ def test_merge_different_mimetypes_not_merged(
     )
 
 
-@patch("time.time", return_value=123)
+@pytest.mark.usefixtures("fixed_time")
 def test_merge_with_non_string_data_not_merged(
-    time_mock: Any, session_view: SessionView
+    session_view: SessionView,
 ) -> None:
     """Test that outputs with non-string data are not merged."""
-    del time_mock
 
     session_view.add_notification(
         CellNotification(
@@ -1486,9 +1681,8 @@ def test_merge_with_non_string_data_not_merged(
     assert len(session_view.cell_notifications[cell_id].console) == 2
 
 
-@patch("time.time", return_value=123)
-def test_get_cell_outputs(time_mock: Any, session_view: SessionView) -> None:
-    del time_mock
+@pytest.mark.usefixtures("fixed_time")
+def test_get_cell_outputs(session_view: SessionView) -> None:
     cell_2_id = "cell_2"
     session_view.add_notification(
         CellNotification(
@@ -1533,11 +1727,8 @@ def test_get_cell_outputs(time_mock: Any, session_view: SessionView) -> None:
     }
 
 
-@patch("time.time", return_value=123)
-def test_get_cell_console_outputs(
-    time_mock: Any, session_view: SessionView
-) -> None:
-    del time_mock
+@pytest.mark.usefixtures("fixed_time")
+def test_get_cell_console_outputs(session_view: SessionView) -> None:
     cell_2_id = "cell_2"
     session_view.add_notification(
         CellNotification(
@@ -1830,7 +2021,7 @@ def test_session_view_startup_logs_operations_exclude_done(
     session_view.add_notification(start_log)
 
     # Should include in operations while in progress
-    operations = session_view.notifications
+    operations = session_view.snapshot_notifications()
     startup_ops = [
         op for op in operations if isinstance(op, StartupLogsNotification)
     ]
@@ -1842,7 +2033,7 @@ def test_session_view_startup_logs_operations_exclude_done(
     session_view.add_notification(done_log)
 
     # Should not include done startup logs in operations
-    operations = session_view.notifications
+    operations = session_view.snapshot_notifications()
     startup_ops = [
         op for op in operations if isinstance(op, StartupLogsNotification)
     ]
@@ -2428,3 +2619,121 @@ def test_preparation_remains_available_after_package_changes(
             logs={},
         ),
     ]
+
+
+@pytest.mark.parametrize("scope", ["full", "editor", "host"])
+def test_only_full_snapshots_replay_variable_notifications(
+    session_view: SessionView, scope: SnapshotScope
+) -> None:
+    declarations = VariablesNotification(
+        variables=[
+            VariableDeclarationNotification(
+                name="x", declared_by=[cell_id], used_by=[]
+            )
+        ]
+    )
+    values = VariableValuesNotification(
+        variables=[create_variable_value(name="x", value=1)]
+    )
+    session_view.add_notification(declarations)
+    session_view.add_notification(values)
+
+    replayed = [
+        notification
+        for notification in session_view.snapshot_notifications(scope=scope)
+        if isinstance(
+            notification, (VariablesNotification, VariableValuesNotification)
+        )
+    ]
+    assert replayed == ([declarations, values] if scope == "full" else [])
+
+
+def test_host_snapshot_omits_private_cell_state(
+    session_view: SessionView,
+) -> None:
+    initial = session_view.snapshot_notifications(scope="host")
+    output = CellOutput.stdout("result")
+    for message in (
+        CellNotification(cell_id="cell", console=output),
+        CallbackOutputNotification("cell", [output]),
+        PdbOutputNotification("cell", [output]),
+        PdbInputNotification("cell", "question"),
+    ):
+        session_view.add_notification(message)
+    assert session_view.snapshot_notifications(scope="host") == initial
+
+
+def test_snapshot_notifications_preserve_replay_order(
+    session_view: SessionView,
+) -> None:
+    progress = StartupProgressNotification(
+        phase="starting-kernel", logs="Ready\n", log_mode="replace"
+    )
+    model = ModelLifecycleNotification(
+        model_id=WidgetModelId("model"),
+        message=ModelOpen(state={"value": 1}, buffer_paths=[], buffers=[]),
+    )
+    cell = CellNotification(
+        cell_id=cell_id,
+        output=CellOutput(
+            channel=CellChannel.OUTPUT,
+            mimetype="text/plain",
+            data="old output",
+        ),
+        status="idle",
+    )
+    # The output can arrive before its widget model exists.
+    for notification in (cell, model, progress):
+        session_view.add_notification(notification)
+
+    notifications = session_view.snapshot_notifications()
+    assert notifications == [
+        EnvironmentStateNotification(
+            source="kernel",
+            state=EnvironmentState(restart_required=False, operations=[]),
+        ),
+        EnvironmentStateNotification(
+            source="server",
+            state=EnvironmentState(restart_required=False, operations=[]),
+        ),
+        progress,
+        BreakpointsNotification(breakpoints={}),
+        model,
+        cell,
+    ]
+    captured = msgspec.json.encode(notifications)
+    session_view.update_cell_outputs({cell_id: ("text/plain", "new output")})
+    session_view.add_notification(
+        StartupProgressNotification(
+            phase="starting-kernel", logs="More logs\n", log_mode="append"
+        )
+    )
+    assert msgspec.json.encode(notifications) == captured
+    assert (
+        msgspec.json.encode(session_view.snapshot_notifications()) != captured
+    )
+
+
+@pytest.mark.parametrize(
+    "kind", [PdbOutputNotification, CallbackOutputNotification]
+)
+def test_command_writes_keep_their_identity_on_replay(
+    kind: CommandOutput,
+) -> None:
+    view = SessionView()
+    cell = CellId_t("cell")
+    row = CellOutput.stdout("identical")
+    live = console_notification(cell, [row, row], destination=kind)
+    assert isinstance(
+        live, (PdbOutputNotification, CallbackOutputNotification)
+    )
+    view.add_notification(live)
+    [replayed] = [
+        msg
+        for msg in view.snapshot_notifications(scope="editor")
+        if isinstance(msg, (PdbOutputNotification, CallbackOutputNotification))
+    ]
+    assert type(replayed) is kind
+    assert replayed.entries == live.entries
+    assert all(isinstance(entry.command_id, str) for entry in replayed.entries)
+    assert replayed.entries[0].command_id != replayed.entries[1].command_id

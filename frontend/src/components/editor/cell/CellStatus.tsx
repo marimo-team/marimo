@@ -7,24 +7,33 @@ import {
 } from "lucide-react";
 import { useDateFormatter } from "react-aria";
 import { MultiIcon } from "@/components/icons/multi-icon";
+import type {
+  CellExecutionView,
+  CellFreshness,
+  CellRunStatus,
+} from "@/core/executions";
 import { Logger } from "@/utils/Logger";
-import type { CellRuntimeState } from "../../../core/cells/types";
 import { useElapsedTime } from "../../../hooks/useElapsedTime";
 import { Tooltip } from "../../ui/tooltip";
 
 import "./cell-status.css";
 import { formatDistanceToNow } from "date-fns";
-import { formatElapsedTime, Time } from "@/utils/time";
+import { formatElapsedTime, type Milliseconds, Time } from "@/utils/time";
 
-export interface CellStatusComponentProps extends Pick<
-  CellRuntimeState,
-  "status" | "runStartTimestamp" | "interrupted" | "lastRunStartTimestamp"
-> {
+export interface CellStatusComponentProps {
   editing: boolean;
-  edited: boolean;
   disabled: boolean;
-  staleInputs: boolean;
-  elapsedTime: number | null;
+  /** Whether a cell it depends on is disabled. */
+  blocked: CellExecutionView["shownBlock"];
+  /** Whether the cell's result is current. */
+  freshness: CellFreshness;
+  status: CellRunStatus;
+  /** Whether the cell's last run was interrupted. */
+  interrupted: boolean;
+  /** How long the last run took, once it has ended. */
+  elapsedTime: Milliseconds | null;
+  /** When the current run started, or the last one, since the epoch. */
+  startedAt: Milliseconds | null;
   uninstantiated: boolean;
 }
 
@@ -32,20 +41,22 @@ export const CellStatusComponent: React.FC<CellStatusComponentProps> = ({
   editing,
   status,
   disabled,
-  staleInputs,
-  edited,
+  blocked,
+  freshness,
   interrupted,
   elapsedTime,
-  runStartTimestamp,
-  lastRunStartTimestamp,
+  startedAt,
   uninstantiated,
 }) => {
   if (!editing) {
     return null;
   }
+  const edited = freshness.sourceChanged;
+  const staleInputs = freshness.inputsChanged;
 
-  const start = runStartTimestamp ?? lastRunStartTimestamp;
-  const lastRanTime = start ? <LastRanTime lastRanTime={start} /> : null;
+  const lastRanTime = startedAt ? (
+    <LastRanTime lastRanTime={startedAt} />
+  ) : null;
 
   // unexpected states
   if (disabled && status === "running") {
@@ -102,15 +113,20 @@ export const CellStatusComponent: React.FC<CellStatusComponentProps> = ({
     );
   }
 
-  // disabled from parent
-  if (!staleInputs && status === "disabled-transitively") {
+  // A live run takes precedence over a badge from an earlier revision.
+  if (blocked === "current" || (blocked === "stale" && status === "idle")) {
+    let message = "An ancestor of this cell is disabled, so it can't be run";
+    if (blocked === "stale") {
+      message = "Blocked in the last analysis";
+    } else if (staleInputs) {
+      message =
+        "This cell is stale, but an ancestor is disabled so it can't be run";
+    }
     return (
       <Tooltip
         content={
           <div className="flex flex-col gap-1">
-            <span>
-              An ancestor of this cell is disabled, so it can't be run
-            </span>
+            <span>{message}</span>
             {lastRanTime}
           </div>
         }
@@ -119,38 +135,14 @@ export const CellStatusComponent: React.FC<CellStatusComponentProps> = ({
         <div
           className="cell-status-icon cell-status-stale"
           data-testid="cell-status"
-          data-status="disabled-transitively"
+          data-status={staleInputs ? "stale" : "disabled-transitively"}
         >
-          <MultiIcon layerTop={true}>
-            <WorkflowIcon className="h-5 w-5" strokeWidth={1.5} />
-            <BanIcon className="h-3 w-3" strokeWidth={2.5} />
-          </MultiIcon>
-        </div>
-      </Tooltip>
-    );
-  }
-
-  // stale from parent being disabled
-  if (staleInputs && status === "disabled-transitively") {
-    return (
-      <Tooltip
-        content={
-          <div className="flex flex-col gap-1">
-            <span>
-              This cell is stale, but an ancestor is disabled so it can't be run
-            </span>
-            {lastRanTime}
-          </div>
-        }
-        usePortal={true}
-      >
-        <div
-          className="cell-status-icon cell-status-stale"
-          data-testid="cell-status"
-          data-status="stale"
-        >
-          <MultiIcon>
-            <RefreshCwIcon className="h-5 w-5" strokeWidth={1} />
+          <MultiIcon layerTop={!staleInputs}>
+            {staleInputs ? (
+              <RefreshCwIcon className="h-5 w-5" strokeWidth={1} />
+            ) : (
+              <WorkflowIcon className="h-5 w-5" strokeWidth={1.5} />
+            )}
             <BanIcon className="h-3 w-3" strokeWidth={2.5} />
           </MultiIcon>
         </div>
@@ -175,9 +167,7 @@ export const CellStatusComponent: React.FC<CellStatusComponentProps> = ({
           data-testid="cell-status"
           data-status="running"
         >
-          <CellTimer
-            startTime={Time.fromSeconds(runStartTimestamp) || Time.now()}
-          />
+          <CellTimer startTime={startedAt ?? Time.now().toMilliseconds()} />
         </div>
       </Tooltip>
     );
@@ -307,7 +297,7 @@ export const ElapsedTime = (props: { elapsedTime: string }) => {
   );
 };
 const LastRanTime = (props: { lastRanTime: number }) => {
-  const date = new Date(props.lastRanTime * 1000);
+  const date = new Date(props.lastRanTime);
   const today = new Date();
 
   // Looks like HH:MM:SS.SSS AM/PM
@@ -348,7 +338,7 @@ const LastRanTime = (props: { lastRanTime: number }) => {
   );
 };
 
-const CellTimer = (props: { startTime: Time }) => {
-  const time = useElapsedTime(props.startTime.toMilliseconds());
+const CellTimer = (props: { startTime: Milliseconds }) => {
+  const time = useElapsedTime(props.startTime);
   return <span>{formatElapsedTime(time)}</span>;
 };

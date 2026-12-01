@@ -6,6 +6,7 @@ from __future__ import annotations
 import re
 import time
 from typing import (
+    Annotated,
     Any,
     ClassVar,
     Literal,
@@ -16,7 +17,8 @@ import msgspec
 
 from marimo import _loggers as loggers
 from marimo._ast.app_config import _AppConfig
-from marimo._ast.cell import CellConfig, RuntimeStateType
+from marimo._ast.cell import RuntimeStateType
+from marimo._core.protocol import Revision
 from marimo._data._external_storage.models import (
     StorageEntry,
     StorageNamespace,
@@ -32,7 +34,7 @@ from marimo._data.models import (
 from marimo._dependencies.dependencies import DependencyManager
 from marimo._messaging.cell_output import CellOutput
 from marimo._messaging.completion_option import CompletionOption
-from marimo._messaging.context import RUN_ID_CTX, RunId_t
+from marimo._messaging.context import RUN_ID_CTX, RunId_t, execution_id_for
 from marimo._messaging.notebook.changes import Transaction
 from marimo._plugins.core.web_component import JSONType
 from marimo._runtime.layout.layout import LayoutConfig
@@ -42,11 +44,12 @@ from marimo._sql.parse import SqlCatalogCheckResult, SqlParseResult
 from marimo._types.ids import (
     CellId_t,
     RequestId,
+    StableSessionId,
     UIElementId,
     VariableName,
     WidgetModelId,
 )
-from marimo._utils.msgspec_basestruct import BaseStruct
+from marimo._utils.msgspec_basestruct import BaseStruct, MsgspecSchema
 from marimo._utils.platform import is_pyodide, is_windows
 
 LOGGER = loggers.marimo_logger()
@@ -84,22 +87,42 @@ class Notification(msgspec.Struct, tag_field="op"):
     name: ClassVar[str]
 
 
-class CellNotification(Notification, tag="cell-op"):
-    """Updates a cell's state in the frontend.
+class ExecutionNotification(Notification, tag="execution"):
+    """An attempt's lifecycle, independent of a cell's displayed status.
 
-    This is a partial update: each field carries its own "unchanged" semantics,
-    documented per field below. Most fields treat None as "unchanged"; fields
-    that need to distinguish "unchanged" from "clear" use msgspec.UNSET for the
-    former and None for the latter.
+    `planned` includes the execution ID and code fingerprint before any output.
+    `code` is null when source is withheld.
+    `running` means evaluation began. `completed` follows the final output
+    and errors, including for attempts that never ran. Buffered and background
+    console output may still arrive with the completed attempt's identity.
+    A completed attempt that never ran and reported no error names why in
+    `skipped`, such as `superseded` when a newer attempt replaced it.
+    """
+
+    name: ClassVar[str] = "execution"
+    execution_id: str
+    cell_id: CellId_t
+    run_id: str | None
+    phase: Literal["planned", "running", "completed"]
+    code: str | None = None
+    code_fingerprint: str | None = None
+    caused_by: str | None = None
+    depends_on: dict[str, Revision | None] | None = None
+    skipped: str | None = None
+    # Exact session-cache source identity when run mode withholds the code.
+    code_hash: str | None = None
+
+
+class CellNotification(Notification, tag="cell-op"):
+    """A partial update to the kernel session view.
 
     Attributes:
         cell_id: Unique identifier of the cell being updated.
         output: Cell's output. Use CellOutput.empty() to clear.
         console: Console messages. Single/list appends, [] clears, None unchanged.
         status: Execution status (idle/running/stale/queued/disabled-transitively).
-        stale_inputs: Whether cell has stale inputs from changed dependencies.
         run_id: Execution run ID for tracing. Auto-set from context.
-        serialization: Top-level reusability hint. UNSET unchanged, None clears, str sets.
+        execution_id: Evaluation of this cell producing the update, when known.
         timestamp: Creation timestamp, auto-set.
     """
 
@@ -108,21 +131,14 @@ class CellNotification(Notification, tag="cell-op"):
     output: CellOutput | None = None
     console: CellOutput | list[CellOutput] | None = None
     status: RuntimeStateType | None = None
-    stale_inputs: bool | None = None
     run_id: RunId_t | None = None
-    # Tri-state partial update: UNSET (omitted on the wire) leaves the cell's
-    # serialization hint unchanged; None explicitly clears it (cell is no
-    # longer a top-level definition); a string sets it.
-    serialization: str | msgspec.UnsetType | None = msgspec.UNSET
+    execution_id: str | None = None
     timestamp: float = msgspec.field(default_factory=lambda: time.time())
 
     def __post_init__(self) -> None:
+        if self.execution_id is None:
+            self.execution_id = execution_id_for(self.cell_id)
         if self.run_id is not None:
-            return
-
-        # We currently don't support tracing for replayed cell ops (previous session runs)
-        if self.status == "idle":
-            self.run_id = None
             return
 
         try:
@@ -328,21 +344,18 @@ class InterruptedNotification(Notification, tag="interrupted"):
     """Kernel was interrupted by user (SIGINT/Ctrl+C)."""
 
     name: ClassVar[str] = "interrupted"
+    run_id: str | None = msgspec.field(
+        default_factory=lambda: RUN_ID_CTX.get(None)
+    )
 
 
 class CompletedRunNotification(Notification, tag="completed-run"):
-    """Run of submitted cells and descendants completed.
-
-    Attributes:
-        run_id: Correlation ID echoed from the command that triggered
-            this completion. `None` for handlers that don't take a
-            `run_id` (everything except `handle_execute_scratchpad`
-            today). Consumers that want to wait for a specific command's
-            completion filter on this field.
-    """
+    """The command's reactive cycle ended, after its console was flushed."""
 
     name: ClassVar[str] = "completed-run"
     run_id: str | None = None
+    outcome: Literal["succeeded", "failed", "interrupted"] = "succeeded"
+    error: str | None = None
 
 
 class KernelCapabilitiesNotification(msgspec.Struct):
@@ -368,7 +381,7 @@ class KernelCapabilitiesNotification(msgspec.Struct):
         self.terminal = not is_windows() and not is_pyodide()
         self.pylsp = DependencyManager.pylsp.has()
         self.basedpyright = DependencyManager.basedpyright.has()
-        self.ty = DependencyManager.ty.has()
+        self.ty = DependencyManager.ty.has() or DependencyManager.which("ty")
         self.pyrefly = DependencyManager.pyrefly.has()
 
 
@@ -421,36 +434,25 @@ class KernelReadyNotification(Notification, tag="kernel-ready"):
     """Kernel ready for execution. First notification sent at startup.
 
     Attributes:
-        cell_ids: Cell IDs in order.
-        codes: Source code for each cell.
-        names: Cell names/titles.
         layout: Notebook layout config.
-        configs: Per-cell configuration.
         resumed: Whether resumed from previous session.
         ui_values: Previous UI element values if resumed.
-        last_executed_code: Last executed code per cell if resumed.
-        last_execution_time: Last execution time per cell if resumed.
         app_config: Application configuration.
         kiosk: Whether running in kiosk mode.
         capabilities: Available kernel capabilities.
-        auto_instantiated: Whether cells already executed (run mode).
+        stable_session_id: Server-owned Session identity that survives
+            browser reconnects. None where no server Session exists.
     """
 
     name: ClassVar[str] = "kernel-ready"
-    cell_ids: tuple[CellId_t, ...]
-    codes: tuple[str, ...]
-    names: tuple[str, ...]
     layout: LayoutConfig | None
-    configs: tuple[CellConfig, ...]
     resumed: bool
     ui_values: dict[str, JSONType] | None
-    last_executed_code: dict[CellId_t, str] | None
-    last_execution_time: dict[CellId_t, float] | None
     app_config: _AppConfig
     kiosk: bool
     capabilities: KernelCapabilitiesNotification
     consumer_capabilities: ConsumerCapabilities
-    auto_instantiated: bool = False
+    stable_session_id: StableSessionId | None = None
 
 
 class CompletionResultNotification(Notification, tag="completion-result"):
@@ -604,12 +606,6 @@ class EnvironmentOperationNotification(
     log_mode: Literal["append", "replace"]
 
 
-class ReconnectedNotification(Notification, tag="reconnected"):
-    """WebSocket reconnection confirmed."""
-
-    name: ClassVar[str] = "reconnected"
-
-
 class StartupLogsNotification(Notification, tag="startup-logs"):
     """Streaming kernel startup logs.
 
@@ -696,6 +692,8 @@ class VariableValue(BaseStruct):
     name: str
     value: str | None
     datatype: str | None
+    execution_id: str | None = None
+    revision: Annotated[Revision, MsgspecSchema] | None = None
 
 
 class VariablesNotification(Notification, tag="variables"):
@@ -709,15 +707,27 @@ class VariablesNotification(Notification, tag="variables"):
     variables: list[VariableDeclarationNotification]
 
 
+class VariableRemoval(BaseStruct):
+    """A binding removed from the runtime's namespace."""
+
+    name: str
+    execution_id: str
+
+
 class VariableValuesNotification(Notification, tag="variable-values"):
     """Current variable values.
 
     Attributes:
         variables: Variables with current values and types.
+        removed: Bindings that no longer exist, identified by their producer.
+        exempt_cell: The cell these updates do not outdate. It is the cell
+            whose own code made them, when it does not run again for them.
     """
 
     name: ClassVar[str] = "variable-values"
     variables: list[VariableValue]
+    removed: list[VariableRemoval] = msgspec.field(default_factory=list)
+    exempt_cell: CellId_t | None = None
 
 
 class DatasetsNotification(Notification, tag="datasets"):
@@ -1012,6 +1022,71 @@ class FocusCellNotification(Notification, tag="focus-cell"):
     cell_id: CellId_t
 
 
+class PdbOutputNotification(Notification, tag="pdb-output"):
+    """Show debugger output in the cell that failed.
+
+    Append live entries. When `replace` is true, replace the debugger's
+    transcript for this cell with the supplied entries. The editor's
+    `after_seq` gives the preceding execution item sequence for each entry,
+    or -1 before the first item.
+    """
+
+    name: ClassVar[str] = "pdb-output"
+    cell_id: CellId_t
+    entries: list[CellOutput]
+    replace: bool = False
+    after_seq: list[int] | msgspec.UnsetType = msgspec.UNSET
+
+
+class CallbackOutputNotification(Notification, tag="callback-output"):
+    """Show a widget callback or registered function's output in its defining cell.
+
+    Append live entries. When `replace` is true, replace the callback
+    transcript for this cell with the supplied entries. The editor's
+    `after_seq` gives the preceding execution item sequence for each entry,
+    or -1 before the first item.
+    """
+
+    name: ClassVar[str] = "callback-output"
+    cell_id: CellId_t
+    entries: list[CellOutput]
+    replace: bool = False
+    after_seq: list[int] | msgspec.UnsetType = msgspec.UNSET
+
+    @property
+    def clears_cell_console(self) -> bool:
+        return not self.entries and not self.replace
+
+
+class ConsoleInputsClearedNotification(
+    Notification, tag="console-inputs-cleared"
+):
+    """The settled input rows hidden by clear_console() in this execution."""
+
+    name: ClassVar[str] = "console-inputs-cleared"
+    cell_id: CellId_t
+    execution_id: str
+    input_ids: list[str]
+
+
+class PdbInputNotification(Notification, tag="pdb-input"):
+    """Identify the debugger prompt waiting for a command in a failed cell.
+
+    A null input ID closes the prompt.
+    """
+
+    name: ClassVar[str] = "pdb-input"
+    cell_id: CellId_t
+    input_id: str | None
+
+
+class BreakpointsNotification(Notification, tag="breakpoints"):
+    """The session's complete breakpoint set, restored on connection."""
+
+    name: ClassVar[str] = "breakpoints"
+    breakpoints: dict[CellId_t, list[int]]
+
+
 class ActiveLineNotification(Notification, tag="active-line"):
     """Reports the line a cell's frame watcher is currently executing.
 
@@ -1042,17 +1117,6 @@ class SecretKeysResultNotification(Notification, tag="secret-keys-result"):
     secrets: list[SecretKeysWithProvider]
 
 
-class CacheClearedNotification(Notification, tag="cache-cleared"):
-    """Execution cache cleared result.
-
-    Attributes:
-        bytes_freed: Bytes freed by clearing cache.
-    """
-
-    name: ClassVar[str] = "cache-cleared"
-    bytes_freed: int
-
-
 class CacheInfoNotification(Notification, tag="cache-info"):
     """Execution cache statistics.
 
@@ -1075,27 +1139,19 @@ class CacheInfoNotification(Notification, tag="cache-info"):
 class NotebookDocumentTransactionNotification(
     Notification, tag="notebook-document-transaction"
 ):
-    """Broadcasts an applied transaction to the frontend.
-
-    Sent by the session when the document changes (from any source).
-    The frontend applies the ops to update its local state.
-    """
+    """Carry a document transaction between the kernel and its session."""
 
     name: ClassVar[str] = "notebook-document-transaction"
     transaction: Transaction
 
 
-NotificationMessage = (
-    # Cell operations
-    CellNotification
-    | FunctionCallResultNotification
+EditorNotification = (
+    FunctionCallResultNotification
     | UIElementMessageNotification
     | ModelLifecycleNotification
     | RemoveUIElementsNotification
     # Notebook lifecycle
     | ReloadNotification
-    | ReconnectedNotification
-    | InterruptedNotification
     | CompletedRunNotification
     | KernelReadyNotification
     # Editor
@@ -1109,9 +1165,6 @@ NotificationMessage = (
     | StartupLogsNotification
     | StartupProgressNotification
     | KernelStartupErrorNotification
-    # Variables
-    | VariablesNotification
-    | VariableValuesNotification
     # Query params
     | QueryParamsSetNotification
     | QueryParamsAppendNotification
@@ -1133,14 +1186,26 @@ NotificationMessage = (
     # Secrets
     | SecretKeysResultNotification
     # Cache
-    | CacheClearedNotification
     | CacheInfoNotification
     # Kiosk
     | FocusCellNotification
     # Debugger
+    | CallbackOutputNotification
+    | PdbOutputNotification
+    | ConsoleInputsClearedNotification
+    | PdbInputNotification
+    | BreakpointsNotification
     | ActiveLineNotification
-    # Document
-    | NotebookDocumentTransactionNotification
     # Consumer
     | ConsumerCapabilitiesNotification
+)
+
+NotificationMessage = (
+    EditorNotification
+    | CellNotification
+    | ExecutionNotification
+    | InterruptedNotification
+    | VariablesNotification
+    | VariableValuesNotification
+    | NotebookDocumentTransactionNotification
 )

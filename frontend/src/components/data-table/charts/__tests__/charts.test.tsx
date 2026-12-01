@@ -12,7 +12,7 @@ import { expect, it, vi } from "vitest";
 import { CellId } from "@/core/cells/ids";
 import { TablePanel } from "../charts";
 import { getChartDefaults } from "../schemas";
-import { getChartTabName, tabsStorageAtom } from "../storage";
+import { createTabId, getChartTabName, tabsStorageAtom } from "../storage";
 import { ChartType } from "../types";
 
 const chartModule = vi.hoisted(() => ({
@@ -35,7 +35,14 @@ it("preloads charts on hover without replacing the table and keeps tabs usable w
     new Map([
       [
         cellId,
-        [{ tabName, chartType: ChartType.BAR, config: getChartDefaults() }],
+        [
+          {
+            id: createTabId(),
+            tabName,
+            chartType: ChartType.BAR,
+            config: getChartDefaults(),
+          },
+        ],
       ],
     ]),
   );

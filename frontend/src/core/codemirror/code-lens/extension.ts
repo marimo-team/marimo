@@ -11,7 +11,7 @@ import {
   type ViewUpdate,
   WidgetType,
 } from "@codemirror/view";
-import { type DebouncedFunc, debounce } from "lodash-es";
+import { createDebouncedEditorUpdate } from "../debounced-editor-update";
 import type { CellId } from "@/core/cells/ids";
 import { getFeatureFlag } from "@/core/config/feature-flag";
 import { dataConnectionsMapAtom } from "@/core/datasets/data-source-connections";
@@ -56,12 +56,12 @@ class LensHoverController {
   private showTimer: number | undefined;
   private hideTimer: number | undefined;
 
-  constructor(view: EditorView) {
+  public constructor(view: EditorView) {
     this.view = view;
   }
 
   /** Pointer entered a lens icon */
-  enterLens(spec: CodeLensSpec, icon: HTMLElement): void {
+  public enterLens(spec: CodeLensSpec, icon: HTMLElement): void {
     this.clearTimers();
     dismissEditorHoverTooltips(this.view, icon);
     const hovered = this.view.state.field(codeLensHoverField, false);
@@ -76,7 +76,7 @@ class LensHoverController {
   }
 
   /** Pointer left a lens icon or the popover */
-  leave(): void {
+  public leave(): void {
     this.clearTimers();
     this.hideTimer = window.setTimeout(() => {
       this.hideTimer = undefined;
@@ -85,19 +85,19 @@ class LensHoverController {
   }
 
   /** Pointer entered the popover */
-  enterPopover(): void {
+  public enterPopover(): void {
     window.clearTimeout(this.hideTimer);
     this.hideTimer = undefined;
   }
 
-  hide(): void {
+  public hide(): void {
     this.clearTimers();
     if (this.view.state.field(codeLensHoverField, false)) {
       this.view.dispatch({ effects: setHoveredLens.of(null) });
     }
   }
 
-  destroy(): void {
+  public destroy(): void {
     this.clearTimers();
   }
 
@@ -135,18 +135,18 @@ function dismissEditorHoverTooltips(
 class CodeLensWidget extends WidgetType {
   private readonly spec: CodeLensSpec;
 
-  constructor(spec: CodeLensSpec) {
+  public constructor(spec: CodeLensSpec) {
     super();
     this.spec = spec;
   }
 
-  override eq(other: CodeLensWidget): boolean {
+  public override eq(other: CodeLensWidget): boolean {
     // `pos` is captured by the DOM hover/click handlers, so a reused widget
     // whose anchor moved must not be treated as equal
     return specEquals(this.spec, other.spec);
   }
 
-  override toDOM(view: EditorView): HTMLElement {
+  public override toDOM(view: EditorView): HTMLElement {
     const { spec } = this;
     const element = document.createElement("span");
     element.className = "mo-code-lens";
@@ -188,7 +188,7 @@ class CodeLensWidget extends WidgetType {
     return element;
   }
 
-  override ignoreEvent(): boolean {
+  public override ignoreEvent(): boolean {
     // The widget handles its own events
     return true;
   }
@@ -277,16 +277,14 @@ class CodeLensPlugin {
   private readonly includeCache: boolean;
   private readonly unsubscribes: Array<() => void>;
 
-  // Delay (in ms) before recomputing lenses after user changes or store updates
-  private readonly debounceMs = 300;
-  private readonly scheduleUpdate: DebouncedFunc<() => void>;
+  private readonly lensUpdate: ReturnType<typeof createDebouncedEditorUpdate>;
 
-  constructor(view: EditorView, cellId: CellId, includeCache: boolean) {
+  public constructor(view: EditorView, cellId: CellId, includeCache: boolean) {
     this.view = view;
     this.cellId = cellId;
     this.includeCache = includeCache;
-    this.scheduleUpdate = debounce(() => this.run(), this.debounceMs);
-    const onStoreChange = () => this.scheduleUpdate();
+    this.lensUpdate = createDebouncedEditorUpdate(view, () => this.run());
+    const onStoreChange = () => this.lensUpdate.schedule();
     this.unsubscribes = [
       store.sub(datasetTablesAtom, onStoreChange),
       store.sub(dataConnectionsMapAtom, onStoreChange),
@@ -294,26 +292,30 @@ class CodeLensPlugin {
       // The declaring-cell filter depends on variables
       store.sub(variablesAtom, onStoreChange),
     ];
-    this.scheduleUpdate();
+    this.lensUpdate.schedule();
   }
 
-  update(update: ViewUpdate) {
+  public update(update: ViewUpdate) {
     // Recompute on edits, and when the cell's language changes (e.g. Python ->
     // SQL) so stale Python-only icons are cleared even if the text is unchanged
     const adapterChanged =
       update.startState.field(languageAdapterState, false)?.type !==
       update.state.field(languageAdapterState, false)?.type;
+    this.documentChanged ||= update.docChanged;
     if (update.docChanged || adapterChanged) {
-      this.scheduleUpdate();
+      this.lensUpdate.schedule();
     }
   }
 
-  destroy() {
-    this.scheduleUpdate.cancel();
+  public destroy() {
+    this.lensUpdate.destroy();
     for (const unsubscribe of this.unsubscribes) {
       unsubscribe();
     }
   }
+
+  private previousLenses: CodeLensSpec[] = [];
+  private documentChanged = false;
 
   private run() {
     const { state } = this.view;
@@ -346,10 +348,16 @@ class CodeLensPlugin {
       }
     }
 
-    // Defer dispatch to avoid triggering during an editor update cycle
-    queueMicrotask(() => {
-      this.view.dispatch({ effects: setCodeLenses.of(lenses) });
-    });
+    if (
+      !this.documentChanged &&
+      lenses.length === this.previousLenses.length &&
+      lenses.every((lens, i) => specEquals(lens, this.previousLenses[i]))
+    ) {
+      return;
+    }
+    this.previousLenses = lenses;
+    this.documentChanged = false;
+    return { effects: setCodeLenses.of(lenses) };
   }
 }
 

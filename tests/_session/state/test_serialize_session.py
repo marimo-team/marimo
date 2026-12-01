@@ -6,6 +6,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import msgspec
 import pytest
 
 from marimo import __version__
@@ -13,12 +14,22 @@ from marimo._ast.cell import CellConfig, RuntimeStateType
 from marimo._ast.cell_manager import CellManager
 from marimo._messaging.cell_output import CellChannel, CellOutput
 from marimo._messaging.errors import MarimoExceptionRaisedError, UnknownError
+from marimo._messaging.msgspec_encoder import asdict
 from marimo._messaging.notebook.document import NotebookCell, NotebookDocument
 from marimo._messaging.notification import (
+    CallbackOutputNotification,
     CellNotification,
+    ExecutionNotification,
+    PdbOutputNotification,
     StartupProgressNotification,
 )
-from marimo._runtime.commands import ExecuteCellsCommand
+from marimo._output.hypertext import Html
+from marimo._runtime import execution as kernel_execution
+from marimo._runtime.commands import (
+    ExecuteCellCommand,
+    ExecuteCellsCommand,
+    SyncGraphCommand,
+)
 from marimo._schemas.session import NotebookSessionV1
 from marimo._session.state.serialize import (
     SessionCacheKey,
@@ -119,6 +130,137 @@ def test_serialize_session_with_error(session_view: SessionView):
     snapshot("error_session.json", json.dumps(result, indent=2))
 
 
+@pytest.mark.parametrize("dictionary", [False, True])
+def test_exception_type_survives_cache_round_trip(
+    session_view: SessionView, *, dictionary: bool
+) -> None:
+    error = MarimoExceptionRaisedError(
+        msg="bad value",
+        exception_type="ValueError",
+        raising_cell=None,
+    )
+    session_view.cell_notifications[CELL1] = _make_cell_notification(
+        CELL1,
+        output=CellOutput.errors(
+            [asdict(error) if dictionary else error],  # type: ignore[list-item]
+        ),
+    )
+    session_view.last_executed_code[CELL1] = "raise ValueError('bad value')"
+    saved = serialize_session_view(
+        session_view, [CELL1], drop_virtual_file_outputs=False
+    )
+    assert saved["cells"][0]["outputs"] == [
+        {
+            "type": "error",
+            "ename": "ValueError",
+            "evalue": "bad value",
+            "traceback": [],
+        }
+    ]
+    restored = deserialize_session(
+        saved, _build_code_hash_to_cell_id_mapping(saved)
+    )
+    output = restored.cell_notifications[CELL1].output
+    assert output is not None
+    assert output.data == [error]
+
+
+@pytest.mark.parametrize("dictionary", [False, True])
+@pytest.mark.parametrize("traceback_format", ["text", "html"])
+def test_error_evidence_survives_cache_round_trip(
+    session_view: SessionView, *, dictionary: bool, traceback_format: str
+) -> None:
+    code = "raise ValueError('failed code')"
+    traceback = (
+        '<span class="codehilite"><pre>ValueError: failed code\n</pre></span>'
+    )
+    error = MarimoExceptionRaisedError(
+        msg="failed code",
+        exception_type="ValueError",
+        raising_cell=None,
+        traceback=traceback,
+    )
+    output = CellOutput.errors(
+        [asdict(error) if dictionary else error],  # type: ignore[list-item]
+        code=code,
+    )
+    session_view.add_notification(
+        _make_cell_notification(
+            CELL1,
+            output=output,
+            console=[
+                CellOutput(
+                    channel=CellChannel.STDERR,
+                    mimetype="application/vnd.marimo+traceback",
+                    data=traceback,
+                    code=code,
+                    traceback_format=traceback_format,  # type: ignore[arg-type]
+                )
+            ],
+        )
+    )
+    session_view.add_notification(
+        CellNotification(cell_id=CELL1, status="queued")
+    )
+    session_view.last_executed_code[CELL1] = "newer code"
+    saved = serialize_session_view(
+        session_view, [CELL1], drop_virtual_file_outputs=False
+    )
+    saved_error = saved["cells"][0]["outputs"][0]
+    assert saved_error["type"] == "error"
+    assert saved_error["code"] == code
+    assert saved_error["traceback"] == [traceback]
+    restored = deserialize_session(
+        saved, _build_code_hash_to_cell_id_mapping(saved)
+    )
+    notification = restored.cell_notifications[CELL1]
+    assert notification.output is not None
+    assert notification.output.code == code
+    assert notification.output.data == [error]
+    assert isinstance(notification.console, list)
+    assert notification.console[0].code == code
+    assert notification.console[0].data == traceback
+    assert notification.console[0].traceback_format == traceback_format
+
+
+@pytest.mark.parametrize(
+    ("entries", "expected"),
+    [
+        ([], None),
+        (["Traceback", "ValueError: bad"], "Traceback\nValueError: bad"),
+        (["Traceback\n", "ValueError: bad"], "Traceback\nValueError: bad"),
+        (["<pre>ValueError: bad\n</pre>"], "<pre>ValueError: bad\n</pre>"),
+        ("<pre>ValueError: bad\n</pre>", "<pre>ValueError: bad\n</pre>"),
+    ],
+)
+def test_restored_legacy_traceback_preserves_boundaries(
+    session_view: SessionView,
+    entries: list[str] | str,
+    expected: str | None,
+) -> None:
+    session_view.cell_notifications[CELL1] = _make_cell_notification(
+        CELL1, output=CellOutput.errors([UnknownError(msg="bad")])
+    )
+    session_view.last_executed_code[CELL1] = "legacy code"
+    saved = serialize_session_view(
+        session_view, [CELL1], drop_virtual_file_outputs=False
+    )
+    error = saved["cells"][0]["outputs"][0]
+    assert error["type"] == "error"
+    error["ename"] = "exception"
+    error["traceback"] = entries  # type: ignore[typeddict-item]
+    restored = deserialize_session(
+        saved, _build_code_hash_to_cell_id_mapping(saved)
+    )
+    output = restored.cell_notifications[CELL1].output
+    assert output is not None
+    assert output.code is msgspec.UNSET
+    assert isinstance(output.data, list)
+    assert isinstance(output.data[0], MarimoExceptionRaisedError)
+    assert output.data[0].exception_type == "exception"
+    assert output.data[0].traceback == expected
+
+
 def test_serialize_session_with_console(session_view: SessionView):
     """Test serialization of a session with console output"""
     view = session_view
@@ -143,6 +285,280 @@ def test_serialize_session_with_console(session_view: SessionView):
         view, cell_ids=[CELL1], drop_virtual_file_outputs=False
     )
     snapshot("console_session.json", json.dumps(result, indent=2))
+
+
+def test_export_orders_execution_and_callback_writes_before_merging(
+    session_view: SessionView,
+) -> None:
+    def write(data: str, timestamp: float) -> CellOutput:
+        return CellOutput(CellChannel.STDOUT, "text/plain", data, timestamp)
+
+    session_view.add_notification(
+        CellNotification(CELL1, console=[write("A", 1), write("C", 3)])
+    )
+    session_view.add_notification(
+        CallbackOutputNotification(CELL1, [write("B", 2)])
+    )
+    for include_callbacks, expected in [(True, "ABC"), (False, "AC")]:
+        saved = serialize_session_view(
+            session_view,
+            [CELL1],
+            for_display=include_callbacks,
+            drop_virtual_file_outputs=False,
+        )
+        assert [row["text"] for row in saved["cells"][0]["console"]] == [
+            expected
+        ]
+
+
+def test_export_keeps_callback_between_writes_with_the_same_timestamp(
+    session_view: SessionView,
+) -> None:
+    def write(data: str) -> CellOutput:
+        return CellOutput(CellChannel.STDOUT, "text/plain", data, 1)
+
+    session_view.add_notification(CellNotification(CELL1, console=write("A")))
+    session_view.add_notification(
+        CallbackOutputNotification(CELL1, [write("B")])
+    )
+    session_view.add_notification(CellNotification(CELL1, console=write("C")))
+
+    assert [
+        entry.data
+        for entry in session_view.cell_console(CELL1, include_callbacks=True)
+    ] == ["ABC"]
+
+
+@pytest.mark.parametrize(
+    ("producing_source", "next_source", "errored", "export_previous"),
+    [
+        ("1+1", "1+1", False, True),
+        ("1+1", "3+3", False, False),
+        (None, "3+3", False, False),
+        ("raise ValueError", "3+3", True, False),
+    ],
+)
+def test_pending_export_reopens_only_results_of_its_source(
+    session_view: SessionView,
+    tmp_path: Path,
+    producing_source: str | None,
+    next_source: str,
+    errored: bool,
+    export_previous: bool,
+) -> None:
+    output = (
+        CellOutput.errors([UnknownError("old error")], code="raise ValueError")
+        if errored
+        else CellOutput(CellChannel.OUTPUT, "text/plain", "2")
+    )
+    if producing_source is not None:
+        session_view.add_control_request(
+            ExecuteCellsCommand([ExecuteCellCommand(CELL1, producing_source)])
+        )
+    session_view.add_notification(
+        ExecutionNotification(
+            "first", CELL1, "run", "planned", code=producing_source
+        )
+    )
+    session_view.add_notification(
+        CellNotification(
+            CELL1,
+            execution_id="first",
+            output=output,
+            console=CellOutput.stdout("first run"),
+        )
+    )
+    session_view.add_control_request(
+        ExecuteCellsCommand([ExecuteCellCommand(CELL1, next_source)])
+    )
+    before_planning = serialize_session_view(
+        session_view, [CELL1], drop_virtual_file_outputs=True
+    )["cells"][0]
+    assert (before_planning["outputs"], before_planning["console"]) == ([], [])
+    session_view.add_notification(
+        ExecutionNotification(
+            "second", CELL1, "run", "planned", code=next_source
+        )
+    )
+    session_view.add_notification(
+        CellNotification(
+            CELL1, execution_id="second", console=CellOutput.stdout("running")
+        )
+    )
+    assert session_view.get_cell_outputs([CELL1]) == {CELL1: output}
+    for for_display in (True, False):
+        saved = serialize_session_view(
+            session_view,
+            [CELL1],
+            for_display=for_display,
+            drop_virtual_file_outputs=False,
+        )
+        [cell] = saved["cells"]
+        assert cell["code_hash"] == _hash_code(next_source)
+        assert [entry["text"] for entry in cell["console"]] == ["running"]
+        path = tmp_path / "notebook.py"
+        cache = get_session_cache_file(path)
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_text(json.dumps(saved))
+        restored = SessionCacheManager(
+            SessionView(), _make_document(CELL1), path, 1
+        ).read_session_view(
+            SessionCacheKey(
+                codes=(next_source,),
+                marimo_version=__version__,
+                cell_ids=(CELL1,),
+            )
+        )
+        assert [
+            entry.data
+            for entry in restored.cell_console(CELL1, include_callbacks=False)
+        ] == ["running"]
+        result = restored.current_execution_output(CELL1)
+        if for_display and export_previous:
+            assert result is not None
+            assert result.data == "2"
+        else:
+            assert result is None
+
+    # Submitting another version before its first plan must not relabel restored stdout.
+    restored.add_control_request(
+        ExecuteCellsCommand([ExecuteCellCommand(CELL1, "edited")])
+    )
+    resaved = serialize_session_view(
+        restored, [CELL1], drop_virtual_file_outputs=True
+    )
+    assert resaved["cells"] == [
+        {
+            "id": CELL1,
+            "code_hash": _hash_code("edited"),
+            "outputs": [],
+            "console": [],
+        }
+    ]
+
+
+@pytest.mark.parametrize("with_source", [True, False])
+@pytest.mark.parametrize("submit_before_first_plan", [True, False])
+def test_late_result_after_file_save_cannot_be_exported_as_the_saved_code(
+    session_view: SessionView,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    with_source: bool,
+    submit_before_first_plan: bool,
+) -> None:
+    # Same AST, different line numbers and exact source hashes.
+    before = "import sys\nprint(sys._getframe().f_lineno)"
+    after = "import sys\n\nprint(sys._getframe().f_lineno)"
+    monkeypatch.setattr(
+        kernel_execution, "get_mode", lambda: "edit" if with_source else "run"
+    )
+    monkeypatch.setattr(
+        kernel_execution,
+        "broadcast_notification",
+        session_view.add_notification,
+    )
+
+    def plan(code: str) -> str:
+        return kernel_execution.ExecutionAttempt.plan(CELL1, code).id
+
+    def publish(execution: str, value: str) -> None:
+        session_view.add_notification(
+            CellNotification(
+                CELL1,
+                execution_id=execution,
+                output=CellOutput(CellChannel.OUTPUT, "text/plain", value),
+                console=CellOutput.stdout(value),
+            )
+        )
+
+    def reopened(for_display: bool) -> tuple[object, list[str]]:
+        stored = serialize_session_view(
+            session_view,
+            [CELL1],
+            for_display=for_display,
+            drop_virtual_file_outputs=False,
+        )
+        document_hash = _hash_code(after)
+        assert document_hash is not None
+        restored = deserialize_session(stored, {document_hash: CELL1})
+        cell = restored.cell_notifications[CELL1]
+        return (
+            cell.output.data if cell.output else None,
+            [
+                str(entry.data)
+                for entry in restored.cell_console(
+                    CELL1, include_callbacks=for_display
+                )
+            ],
+        )
+
+    session_view.add_control_request(
+        ExecuteCellsCommand([ExecuteCellCommand(CELL1, before)])
+    )
+    if not submit_before_first_plan:
+        first = plan(before)
+    session_view.add_control_request(
+        SyncGraphCommand(cells={CELL1: after}, run_ids=[CELL1], delete_ids=[])
+    )
+    if submit_before_first_plan:
+        first = plan(before)
+    publish(first, "2")
+    for mode in (True, False):
+        assert reopened(mode) == (None, [])
+
+    publish(plan(after), "3")
+    for mode in (True, False):
+        assert reopened(mode) == ("3", ["3"])
+
+    # A dependent can rerun without a fresh user submission for this cell.
+    publish(plan(after), "3 again")
+    for mode in (True, False):
+        assert reopened(mode) == ("3 again", ["3 again"])
+
+
+def test_export_retains_callbacks_and_excludes_debugger_output(
+    session_view: SessionView,
+) -> None:
+    callback = CellOutput.stdout("callback")
+    session_view.add_notification(
+        PdbOutputNotification(CELL1, [CellOutput.stdout("debugger")])
+    )
+    assert session_view.is_empty()
+    session_view.add_notification(
+        CallbackOutputNotification(CELL1, [callback])
+    )
+    assert not session_view.is_empty()
+    assert session_view.get_cell_console_outputs([CELL1]) == {
+        CELL1: [callback]
+    }
+
+    export = serialize_session_view(
+        session_view,
+        [CELL1],
+        for_display=True,
+        drop_virtual_file_outputs=False,
+    )
+    assert export["cells"] == [
+        {
+            "id": CELL1,
+            "code_hash": None,
+            "outputs": [],
+            "console": [
+                {
+                    "type": "stream",
+                    "name": "stdout",
+                    "text": "callback",
+                    "mimetype": "text/plain",
+                }
+            ],
+        }
+    ]
+    cache = serialize_session_view(
+        session_view, [CELL1], drop_virtual_file_outputs=True
+    )
+    assert cache["cells"] == [
+        {"id": CELL1, "code_hash": None, "outputs": [], "console": []}
+    ]
 
 
 def test_serialize_session_with_mime_bundle(session_view: SessionView):
@@ -455,6 +871,72 @@ def test_session_round_trip_drops_nested_virtual_file_urls(
     assert restored.cell_notifications[CELL1].output is None
 
 
+_WIDGET_HTML = (
+    "<marimo-ui-element object-id='Hbol-0' random-id='r'>"
+    "<marimo-anywidget "
+    "data-initial-value='{&quot;model_id&quot;:&quot;abc123&quot;}' "
+    "data-label='null' data-model-id='&quot;abc123&quot;'>"
+    "</marimo-anywidget></marimo-ui-element>"
+)
+_VSTACK_WIDGET_HTML = (
+    "<div style='display: flex;flex-direction: column'>"
+    f'<span class="markdown">hello</span>{_WIDGET_HTML}</div>'
+)
+
+
+def _widget_output_view(view: SessionView, html: str) -> SessionView:
+    view.cell_notifications[CELL1] = _make_cell_notification(
+        CELL1,
+        output=CellOutput(
+            channel=CellChannel.OUTPUT,
+            mimetype="text/html",
+            data=html,
+        ),
+    )
+    view.last_executed_code[CELL1] = "widget"
+    return view
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        _VSTACK_WIDGET_HTML,
+        # `callout` escapes its child into an attribute value.
+        Html(_WIDGET_HTML).callout().text,
+        Html(_WIDGET_HTML).callout().callout().text,
+    ],
+    ids=["vstack", "callout", "nested-callout"],
+)
+def test_session_round_trip_drops_widget_model_outputs(
+    session_view: SessionView, html: str
+):
+    # The output only names the widget's model id. A new kernel never
+    # opens that model, so the replayed widget would show
+    # "Model not found" instead of rendering.
+    view = _widget_output_view(session_view, html)
+
+    serialized = serialize_session_view(
+        view, cell_ids=[CELL1], drop_virtual_file_outputs=True
+    )
+    code_hash_to_cell_id = _build_code_hash_to_cell_id_mapping(serialized)
+    restored = deserialize_session(serialized, code_hash_to_cell_id)
+
+    assert restored.cell_notifications[CELL1].output is None
+
+
+def test_export_keeps_widget_model_outputs(session_view: SessionView):
+    # Same-process exports embed the live model state next to the output.
+    view = _widget_output_view(session_view, _VSTACK_WIDGET_HTML)
+
+    serialized = serialize_session_view(
+        view, cell_ids=[CELL1], drop_virtual_file_outputs=False
+    )
+
+    assert serialized["cells"][0]["outputs"] == [
+        {"type": "data", "data": {"text/html": _VSTACK_WIDGET_HTML}}
+    ]
+
+
 def test_drop_virtual_file_outputs_ignores_literal_prefix_in_text(
     session_view: SessionView,
 ):
@@ -635,6 +1117,47 @@ def test_deserialize_session_with_console():
     assert console_outputs[1].channel == CellChannel.STDERR
     assert console_outputs[1].data == "stderr message"
     assert console_outputs[1].mimetype == "text/plain"
+
+
+def test_deserialize_session_discards_cached_password_response():
+    session = NotebookSessionV1(
+        version="1",
+        metadata={"marimo_version": "0.23.0"},
+        cells=[
+            {
+                "id": "cell1",
+                "code_hash": "123",
+                "outputs": [],
+                "console": [
+                    {
+                        "type": "stream",
+                        "name": "stdout",
+                        "text": "Password: cached-secret\n",
+                        "mimetype": "text/password",
+                    },
+                    {
+                        "type": "stream",
+                        "name": "stdout",
+                        "text": "Name: marimo\n",
+                        "mimetype": "text/plain",
+                    },
+                ],
+            }
+        ],
+    )
+
+    view = deserialize_session(session, {"123": CELL1})
+    restored = serialize_session_view(
+        view, [CELL1], drop_virtual_file_outputs=True
+    )
+    assert restored["cells"][0]["console"] == [
+        {
+            "type": "stream",
+            "name": "stdout",
+            "text": "Name: marimo\n",
+            "mimetype": "text/plain",
+        }
+    ]
 
 
 async def test_session_cache_writer(session_view: SessionView):
@@ -961,9 +1484,9 @@ def test_serialize_session_with_mixed_error_formats(session_view: SessionView):
     # Check first error (dictionary with explicit no traceback)
     error1 = cell["outputs"][0]
     assert error1["type"] == "error"
-    assert error1["ename"] == "exception"
+    assert error1["ename"] == "ValueError"
     assert error1["evalue"] == "Invalid value"
-    assert error1["traceback"] is None
+    assert error1["traceback"] == []
 
     # Check second error (object format)
     error2 = cell["outputs"][1]
@@ -1069,6 +1592,55 @@ class TestSessionCacheManager:
             )
             assert loaded_view.cell_notifications is not None
 
+    @pytest.mark.parametrize(
+        ("code", "rewrites"), [("a", False), ("edited", True)]
+    )
+    async def test_a_cache_that_was_read_is_not_written_back_unchanged(
+        self, session_view: SessionView, code: str, rewrites: bool
+    ):
+        # The writer takes each cell's code hash from the code the session
+        # ran, and a session that has just read its cache has run nothing.
+        view = session_view
+        doc = _make_document(CELL1)
+        view.cell_notifications[CELL1] = _make_cell_notification(
+            CELL1,
+            output=CellOutput(
+                channel=CellChannel.OUTPUT,
+                mimetype="text/plain",
+                data="test data",
+            ),
+        )
+        view.add_control_request(
+            ExecuteCellsCommand(
+                execution_requests=[
+                    ExecuteCellCommand(cell_id=CELL1, code="a")
+                ]
+            )
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "notebook.py"
+            cache_file = get_session_cache_file(path)
+            cache_file.parent.mkdir(parents=True)
+            cache_file.write_text(
+                json.dumps(
+                    serialize_session_view(
+                        view, cell_ids=[CELL1], drop_virtual_file_outputs=False
+                    )
+                )
+            )
+
+            manager = SessionCacheManager(SessionView(), doc, path, 0.1)
+            loaded_view = manager.read_session_view(
+                SessionCacheKey(
+                    codes=(code,),
+                    marimo_version=__version__,
+                    cell_ids=(CELL1,),
+                )
+            )
+
+            assert loaded_view.needs_export("session") is rewrites
+
     async def test_read_session_view_cache_miss_code(
         self, session_view: SessionView
     ):
@@ -1084,7 +1656,11 @@ class TestSessionCacheManager:
             ),
         )
         view.add_control_request(
-            ExecuteCellsCommand(cell_ids=[CELL1], codes=["a"])
+            ExecuteCellsCommand(
+                execution_requests=[
+                    ExecuteCellCommand(cell_id=CELL1, code="a")
+                ]
+            )
         )
 
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -1118,7 +1694,12 @@ class TestSessionCacheManager:
         id1, id2 = CellId_t("1"), CellId_t("2")
         doc = _make_document(id1, id2)
         view.add_control_request(
-            ExecuteCellsCommand(cell_ids=[id1, id2], codes=["a", "b"])
+            ExecuteCellsCommand(
+                execution_requests=[
+                    ExecuteCellCommand(cell_id=id1, code="a"),
+                    ExecuteCellCommand(cell_id=id2, code="b"),
+                ]
+            )
         )
 
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -1154,7 +1735,12 @@ class TestSessionCacheManager:
         id1, id2 = CellId_t("1"), CellId_t("2")
         doc = _make_document(id1, id2)
         view.add_control_request(
-            ExecuteCellsCommand(cell_ids=[id1, id2], codes=["a", "b"])
+            ExecuteCellsCommand(
+                execution_requests=[
+                    ExecuteCellCommand(cell_id=id1, code="a"),
+                    ExecuteCellCommand(cell_id=id2, code="b"),
+                ]
+            )
         )
 
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -1203,7 +1789,12 @@ class TestSessionCacheManager:
         )
 
         view.add_control_request(
-            ExecuteCellsCommand(cell_ids=[CELL1, CELL2], codes=["a", "b"])
+            ExecuteCellsCommand(
+                execution_requests=[
+                    ExecuteCellCommand(cell_id=CELL1, code="a"),
+                    ExecuteCellCommand(cell_id=CELL2, code="b"),
+                ]
+            )
         )
 
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -1238,3 +1829,75 @@ class TestSessionCacheManager:
             assert loaded_view.startup_progress == progress
             # cache hit: codes and version match
             assert len(loaded_view.cell_notifications) == 2
+            assert (
+                serialize_session_view(
+                    loaded_view,
+                    [CELL1, CELL2],
+                    drop_virtual_file_outputs=False,
+                )["cells"]
+                == data["cells"]
+            )
+
+
+@pytest.mark.parametrize("restored_id", [CELL1, CELL2])
+def test_cached_outputs_survive_repeated_serialization(restored_id: CellId_t):
+    view = SessionView()
+    view.last_executed_code[CELL1] = "print(42)"
+    view.cell_notifications[CELL1] = _make_cell_notification(
+        CELL1,
+        output=CellOutput(
+            channel=CellChannel.OUTPUT, mimetype="text/plain", data="42"
+        ),
+        console=[
+            CellOutput(
+                channel=CellChannel.STDOUT, mimetype="text/plain", data="42\n"
+            )
+        ],
+    )
+    serialized = serialize_session_view(
+        view, [CELL1], drop_virtual_file_outputs=True
+    )
+    code_hash = serialized["cells"][0]["code_hash"]
+    assert code_hash is not None
+    expected = [{**serialized["cells"][0], "id": restored_id}]
+    for _ in range(3):
+        view = deserialize_session(serialized, {code_hash: restored_id})
+        assert view.last_executed_code == {}
+        serialized = serialize_session_view(
+            view, [restored_id], drop_virtual_file_outputs=True
+        )
+        assert serialized["cells"] == expected
+    # Changed source must not inherit the old output, even at the same cell ID.
+    changed_hash = _hash_code("print(43)")
+    assert changed_hash is not None
+    assert not deserialize_session(
+        serialized, {changed_hash: restored_id}
+    ).cell_notifications
+    assert not deserialize_session(serialized, {}).cell_notifications
+
+
+@pytest.mark.parametrize("code", ["print(43)", ""])
+def test_execution_replaces_cached_output_hash(code: str):
+    view = SessionView()
+    view.last_executed_code[CELL1] = "print(42)"
+    view.cell_notifications[CELL1] = _make_cell_notification(CELL1)
+    view.last_executed_code[CELL2] = "other"
+    view.cell_notifications[CELL2] = _make_cell_notification(CELL2)
+    serialized = serialize_session_view(
+        view, [CELL1, CELL2], drop_virtual_file_outputs=True
+    )
+    restored = deserialize_session(
+        serialized, _build_code_hash_to_cell_id_mapping(serialized)
+    )
+    restored.add_control_request(
+        ExecuteCellsCommand(
+            execution_requests=[ExecuteCellCommand(cell_id=CELL1, code=code)]
+        )
+    )
+    result = serialize_session_view(
+        restored, [CELL1, CELL2], drop_virtual_file_outputs=True
+    )
+    assert result["cells"] == [
+        {**serialized["cells"][0], "code_hash": _hash_code(code)},
+        serialized["cells"][1],
+    ]

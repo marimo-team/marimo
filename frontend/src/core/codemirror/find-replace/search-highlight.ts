@@ -57,8 +57,10 @@ export function clearGlobalSearchQuery() {
 export const searchState: StateField<QueryType> = StateField.define<QueryType>({
   create() {
     const state = store.get(findReplaceAtom);
+    // Editors are built on demand, so one built after the panel closed must
+    // not highlight the previous search.
     const search = new SearchQuery({
-      search: state.findText,
+      search: state.isOpen ? state.findText : "",
       caseSensitive: state.caseSensitive,
       regexp: state.regexp,
       replace: state.replaceText,
@@ -90,15 +92,15 @@ const HighlightMargin = 250;
 
 export const searchHighlighter = ViewPlugin.fromClass(
   class {
-    decorations: DecorationSet;
-    readonly view: EditorView;
+    public decorations: DecorationSet;
+    public readonly view: EditorView;
 
-    constructor(view: EditorView) {
+    public constructor(view: EditorView) {
       this.view = view;
       this.decorations = this.highlight(view.state.field(searchState));
     }
 
-    update(update: ViewUpdate) {
+    public update(update: ViewUpdate) {
       const state = update.state.field(searchState);
       if (
         state !== update.startState.field(searchState) ||
@@ -110,7 +112,7 @@ export const searchHighlighter = ViewPlugin.fromClass(
       }
     }
 
-    highlight(query: QueryType) {
+    public highlight(query: QueryType) {
       if (!query.spec.valid) {
         return Decoration.none;
       }

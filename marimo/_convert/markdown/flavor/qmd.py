@@ -9,6 +9,7 @@ from marimo._convert.markdown.flavor.base import (
     MarkdownExportDocument,
     MarkdownFlavor,
     _escape_attribute,
+    _split_script_metadata,
 )
 
 
@@ -24,7 +25,19 @@ class QmdMarkdownFlavor(MarkdownFlavor):
     def prepare_metadata(
         self, metadata: dict[str, str | list[str]]
     ) -> dict[str, str | list[str]]:
-        return metadata.copy()
+        # quarto-marimo reads dependencies from `pyproject` and runs `header`
+        # as Python, so the PEP 723 block must move out of the header.
+        metadata = metadata.copy()
+        header, pyproject = _split_script_metadata(
+            str(metadata.get("header") or "")
+        )
+        if header:
+            metadata["header"] = header
+        else:
+            metadata.pop("header", None)
+        if pyproject and not metadata.get("pyproject"):
+            metadata["pyproject"] = pyproject
+        return metadata
 
     def render_preamble(self, document: MarkdownExportDocument) -> list[str]:
         from marimo._utils import yaml

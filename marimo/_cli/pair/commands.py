@@ -7,38 +7,105 @@ import os
 import re
 import shlex
 import sys
-from dataclasses import dataclass, field
+from collections.abc import Callable
 from pathlib import Path
+from typing import TypeVar
 
 import click
+import msgspec
 
 from marimo._cli.help_formatter import ColoredCommand, ColoredGroup
 from marimo._cli.pair.client import (
-    AmbiguousSessionError,
-    NoSessionError,
+    AmbiguousNotebookError,
+    InboxConnectionError,
+    NoNotebookError,
+    NoRuntimeError,
+    NotebookUnsupportedError,
+    PairConnectionError,
     PairError,
     PairInputError,
-    StaleSessionError,
+    RunConflictError,
+    StaleNotebookError,
     display_url,
     execute as execute_code,
     list_sessions,
     load_token,
-    registry_urls,
-    resolve_session,
+)
+from marimo._cli.pair.connection import ConnectionStore
+from marimo._cli.pair.discovery import list_running_notebooks
+from marimo._cli.pair.forwarder import ensure_connection
+from marimo._cli.pair.harnesses import (
+    environment_identity,
+    registered_harnesses,
 )
 from marimo._cli.pair.prompts import render_prompt
+from marimo._cli.pair.target import ExecutionTarget, resolve_target
 from marimo._server.ai.skills import utils as skills_utils
-from marimo._utils.env import is_env_true
-
-SKILL_NAME = "marimo-pair"
-SKILL_FILE = "SKILL.md"
 
 _REFERENCES_DIR = (
     Path(skills_utils.__file__).parent / "marimo-pair" / "references"
 )
+_HARNESS_CHOICE = click.Choice(
+    [harness.kind for harness in registered_harnesses()]
+)
 
 
 _cached_token_dir: Path | None = None
+
+F = TypeVar("F", bound=Callable[..., object])
+
+
+def url_option(
+    *,
+    required: bool = False,
+    multiple: bool = False,
+    help_text: str = "Restrict notebook selection to this server.",
+) -> Callable[[F], F]:
+    return click.option(
+        "--url",
+        "urls" if multiple else "url",
+        required=required,
+        multiple=multiple,
+        metavar="URL",
+        help=help_text,
+    )
+
+
+def notebook_option(
+    *,
+    required: bool = False,
+    help_text: str = "Notebook ID from `marimo pair list`.",
+) -> Callable[[F], F]:
+    return click.option(
+        "--notebook",
+        "notebook_id",
+        required=required,
+        metavar="ID",
+        help=help_text,
+    )
+
+
+def session_option(
+    *,
+    help_text: str = (
+        "Legacy selector, kept for compatibility. Accepts a notebook ID "
+        "or an existing stable session ID."
+    ),
+) -> Callable[[F], F]:
+    return click.option(
+        "--session", "session_id", metavar="ID", help=help_text
+    )
+
+
+token_option = click.option(
+    "--token", help="Server token. Overrides MARIMO_TOKEN and local discovery."
+)
+token_file_option = click.option(
+    "--token-file",
+    type=click.Path(path_type=Path, dir_okay=False),
+    metavar="PATH",
+    help="Read the server token from a local file.",
+)
 
 
 def _token_dir() -> Path:
@@ -48,136 +115,6 @@ def _token_dir() -> Path:
     if _cached_token_dir is None:
         _cached_token_dir = Path(tempfile.mkdtemp(prefix="marimo-pair-"))
     return _cached_token_dir
-
-
-@dataclass(frozen=True)
-class AgentConfig:
-    name: str
-    skill_dirs: list[Path] = field(default_factory=list)
-
-    def has_skill(self) -> bool:
-        for directory in self.skill_dirs:
-            try:
-                if (directory / SKILL_NAME / SKILL_FILE).exists():
-                    return True
-            except OSError:
-                # Skill detection is advisory. An inaccessible directory must
-                # not prevent marimo from generating the pairing prompt.
-                continue
-        return False
-
-
-def _claude_skill_dirs() -> list[Path]:
-    """Return all directories where a Claude Code skill may be installed.
-
-    Skills can be installed directly or bundled in a marketplace plugin in
-    both the global (`~/.claude`) and local (`.claude`) config directories.
-    """
-    roots = [Path.home() / ".claude", Path.cwd() / ".claude"]
-    subdirs = ["skills", "plugins", str(Path("plugins") / "marketplaces")]
-    return [
-        *[root / sub for root in roots for sub in subdirs],
-        *[
-            skill_dir
-            for root in roots
-            for skill_dir in _plugin_skill_dirs(root)
-        ],
-    ]
-
-
-def _plugin_skill_dirs(root: Path) -> list[Path]:
-    """Return skill directories from marketplace and cached plugins."""
-    plugins = root / "plugins"
-    return [
-        *plugins.glob("marketplaces/*/skills"),
-        *plugins.glob(f"cache/*/{SKILL_NAME}/*/skills"),
-    ]
-
-
-def _codex_skill_dirs() -> list[Path]:
-    """Return directories where a Codex skill may be installed.
-
-    Codex loads repository skills from `.agents/skills` directories between
-    the current directory and repository root. It also loads user and admin
-    skills from `~/.agents/skills` and `/etc/codex/skills`, respectively.
-
-    Keep checking `.codex` for existing direct and plugin installations.
-    """
-    cwd = Path.cwd()
-    home = Path.home()
-    roots = [home / ".codex", cwd / ".codex"]
-    return [
-        *_codex_repository_skill_dirs(cwd),
-        home / ".agents" / "skills",
-        Path("/etc/codex/skills"),
-        *[root / "skills" for root in roots],
-        *[
-            skill_dir
-            for root in roots
-            for skill_dir in _plugin_skill_dirs(root)
-        ],
-    ]
-
-
-def _codex_repository_skill_dirs(cwd: Path) -> list[Path]:
-    """Return Codex skill directories from `cwd` through the repository root."""
-    skill_dirs: list[Path] = []
-    for directory in (cwd, *cwd.parents):
-        skill_dirs.append(directory / ".agents" / "skills")
-        try:
-            is_repository_root = (directory / ".git").exists()
-        except OSError:
-            # Do not search above an ancestor whose repository status cannot
-            # be determined. The global user and admin paths remain available.
-            return skill_dirs
-        if is_repository_root:
-            return skill_dirs
-
-    # Outside a Git repository, Codex still checks the current directory.
-    return skill_dirs[:1]
-
-
-def _opencode_skill_dirs() -> list[Path]:
-    """Return directories where an opencode skill (or compatible layout) may live.
-
-    https://opencode.ai/docs/skills/
-    Checked roots are the parent of `<skill-name>/SKILL.md` for:
-
-    - Project opencode: `.opencode/skills/`
-    - Global opencode: `~/.config/opencode/skills/`
-    - Project Claude-compatible: `.claude/skills/`
-    - Global Claude-compatible: `~/.claude/skills/`
-    - Project agent-compatible: `.agents/skills/`
-    - Global agent-compatible: `~/.agents/skills/`
-    """
-    cwd = Path.cwd()
-    home = Path.home()
-    return [
-        cwd / ".opencode" / "skills",
-        home / ".config" / "opencode" / "skills",
-        cwd / ".claude" / "skills",
-        home / ".claude" / "skills",
-        cwd / ".agents" / "skills",
-        home / ".agents" / "skills",
-    ]
-
-
-def pair_agents() -> dict[str, AgentConfig]:
-    """Return agent configs; paths use `Path.cwd()` at call time."""
-    return {
-        "claude": AgentConfig(
-            name="Claude Code",
-            skill_dirs=_claude_skill_dirs(),
-        ),
-        "codex": AgentConfig(
-            name="Codex",
-            skill_dirs=_codex_skill_dirs(),
-        ),
-        "opencode": AgentConfig(
-            name="opencode",
-            skill_dirs=_opencode_skill_dirs(),
-        ),
-    }
 
 
 def _doc_topics() -> dict[str, str]:
@@ -206,40 +143,52 @@ class _DocsCommand(ColoredCommand):
 
     \b
     Authentication:
-      If a token-file path is supplied, add --token-file <PATH> to every
-      execute and notebook list command. Pass the path, not the file contents.
-      Otherwise, these commands use MARIMO_TOKEN when set.
+      Local discovery and execution use private credentials automatically.
+      For explicit server access, pass --token or --token-file, or set
+      MARIMO_TOKEN. Explicit credentials override local discovery.
 
     \b
     Workflow:
-      If you do not have the server URL or notebook file:
-        marimo pair notebook list
-      marimo pair execute --url <URL> --file <FILE> --code-file - <<'PY'
-      import marimo._code_mode as cm
-      async with cm.get_context() as ctx:
-          ctx.packages.add("pandas")
-          cid = ctx.create_cell("import pandas as pd")
-          ctx.run_cell(cid)
-      PY
-      marimo pair execute --url <URL> --file <FILE> --code-file - <<'PY'
-      import marimo._code_mode as cm
-      async with cm.get_context() as ctx:
-          cell = ctx.cells["<CELL_ID>"]
-          print(cell.status, cell.errors, [o.data for o in cell.console_outputs])
-      PY
+      Start a notebook if needed:
+        marimo edit <notebook.py>
+      Execute in the selected notebook:
+        marimo pair execute --notebook <ID> --code 'print("hello")'
+      For multiline Python, use --file <PATH>, or --file - for stdin:
+        marimo pair execute --notebook <ID> --file - <<'PY'
+        import marimo._code_mode as cm
+        async with cm.get_context() as ctx:
+            for cell in ctx.cells.values():
+                print(cell.id, cell.code, cell.status)
+        PY
 
     \b
     Target selection:
-      If the notebook file is known, use --file <FILE> without --session.
-      This resolves the notebook's current session after a page reload.
-      If no file is known, use the supplied --session <SESSION>.
-      If --file matches multiple sessions, use the supplied session for the intended notebook.
-      If the intended session is unclear, run marimo pair notebook list again.
-      Session IDs change when the page reloads. If execute reports a stale
-      session, run marimo pair notebook list again.
-      If both options are supplied, --session takes precedence over --file.
-      Do not switch sessions after authentication or connection errors,
+      Use `marimo pair list` if you need to find the notebook ID.
+      Pass the notebook ID with --notebook.
+      Local notebook IDs resolve their URL automatically.
+      --session is a legacy selector, kept for compatibility. It accepts a
+      notebook ID or an existing stable session ID. Stable session IDs
+      require --url, and pair connect does not accept them.
+      With either selector, --url restricts discovery to that server.
+      With --url alone, the server must have exactly one running notebook.
+      If several notebooks are open, ask the user which one.
+      Do not switch notebooks after authentication or connection errors,
       or when execution is unconfirmed.
+
+    \b
+    Agent messages (preview):
+      Execute automatically attempts an inbox connection in supported harnesses.
+      After identifying the notebook and conversation, setup is attempted once per owner process.
+      In a supported harness, retry once. If it fails, continue without messaging:
+        marimo pair connect --notebook <ID>
+      Codex must use its shared daemon and support codex queue.
+      Claude Code requires its native inbox on macOS or Linux.
+      OpenCode 2.0 requires its registered local service.
+      Inbound message settings still apply; messages can be held or refused.
+      Notebook agent messages arrive here as messages from marimo.
+      Oversized agent messages include a complete JSON file on this machine.
+      Files remain after detach. Cleanup removes owned files older than 24 hours.
+      Use pair detach --notebook <NOTEBOOK> to stop the inbox.
 
     \b
     Rules:
@@ -250,6 +199,7 @@ class _DocsCommand(ColoredCommand):
       the project; confirm when the user did not ask.
       If an empty cell exists, edit_cell it instead of creating one.
       delete_cell drops the cell's variables. Ask before deleting.
+      Do not edit the notebook file directly. Code mode is the only write path.
 
     \b
     Code-mode API:
@@ -261,51 +211,75 @@ class _DocsCommand(ColoredCommand):
       ctx.delete_cell(cid)
       ctx.packages.add("pandas>=2")  # queued, installs on exit
       If a cm call fails, run help(cm):
-        marimo pair execute --url <URL> --file <FILE> -c 'import marimo._code_mode as cm; help(cm)'
+        marimo pair execute --notebook <ID> --code 'import marimo._code_mode as cm; help(cm)'
     """,
 )
 def pair() -> None:
     pass
 
 
+def _validate_target_options(
+    url: str | None,
+    notebook_id: str | None,
+    session_id: str | None,
+    token: str | None,
+    token_file: Path | None,
+) -> None:
+    if notebook_id is not None and session_id is not None:
+        raise click.UsageError("Pass --session or --notebook, not both.")
+    if session_id == "" or notebook_id == "":
+        raise click.UsageError("The session ID must not be empty.")
+    if token is not None and token_file is not None:
+        raise click.UsageError("Pass --token or --token-file, not both.")
+    if token == "":
+        raise click.UsageError("The token must not be empty.")
+    if url is None and session_id is None and notebook_id is None:
+        raise click.UsageError(
+            "Pass --notebook <ID> from `marimo pair list`, or --url <URL>."
+        )
+
+
+def _resolve_cli_target(
+    *,
+    url: str | None,
+    notebook_id: str | None,
+    session_id: str | None,
+    token: str | None,
+    token_file: Path | None,
+    require_notebook: bool = False,
+) -> ExecutionTarget:
+    credential = (
+        token if token is not None else load_token(token_file, os.environ)
+    )
+    return resolve_target(
+        url=url,
+        notebook_id=notebook_id,
+        session_id=session_id,
+        token=credential,
+        require_notebook=require_notebook,
+    )
+
+
 @click.command(
     cls=ColoredCommand,
     help="""Run Python in the selected live notebook kernel's scratchpad.""",
-    short_help="""Run Python in a live notebook session.""",
+    short_help="""Run Python in a live notebook.""",
 )
+@url_option()
+@notebook_option()
+@session_option()
+@token_option
+@token_file_option
 @click.option(
-    "--url",
-    required=True,
-    metavar="URL",
-    help="Server URL.",
-)
-@click.option(
-    "--session",
-    "session_id",
-    required=False,
-    metavar="ID",
-    help="Current session ID. Resolved from --file when omitted.",
-)
-@click.option(
-    "--file",
-    "file_path",
-    required=False,
-    metavar="PATH",
-    help="Notebook path or file key. Used to resolve --session when omitted.",
-)
-@click.option(
-    "--token-file",
-    type=click.Path(path_type=Path, dir_okay=False),
-    metavar="PATH",
-    help="Read the server token from a local file. Otherwise use MARIMO_TOKEN, if set.",
-)
-@click.option(
+    "--code",
     "-c",
-    "code",
     help="Inline Python.",
 )
 @click.option(
+    "--file",
     "--code-file",
+    "-f",
+    "code_file",
     metavar="PATH",
     help="Read Python from a UTF-8 file, or from stdin when PATH is '-'. Supply exactly one input option.",
 )
@@ -318,16 +292,18 @@ def pair() -> None:
 @click.pass_context
 def execute(
     ctx: click.Context,
-    url: str,
+    url: str | None,
+    notebook_id: str | None,
     session_id: str | None,
-    file_path: str | None,
     token_file: Path | None,
+    token: str | None,
     code: str | None,
     code_file: str | None,
     stream: bool,
 ) -> None:
+    _validate_target_options(url, notebook_id, session_id, token, token_file)
     if (code is None) == (code_file is None):
-        raise click.UsageError("Specify -c or --code-file.")
+        raise click.UsageError("Specify exactly one of --code or --file.")
 
     if code_file == "-":
         code = sys.stdin.read()
@@ -340,14 +316,32 @@ def execute(
     if not code:
         raise click.UsageError("Code must not be empty.")
 
+    selector = "--notebook" if notebook_id is not None else "--session"
     try:
-        token = load_token(token_file, os.environ)
-        if session_id is None:
-            session_id = resolve_session(url=url, token=token, file=file_path)
-        result = execute_code(
+        target = _resolve_cli_target(
             url=url,
             session_id=session_id,
+            notebook_id=notebook_id,
             token=token,
+            token_file=token_file,
+        )
+        url = target.url
+        notebook_id = target.notebook_id
+        session_id = target.id if notebook_id is None else None
+        try:
+            ensure_connection(target, ConnectionStore(), automatic=True)
+        except InboxConnectionError:
+            click.echo(
+                "Notebook messaging unavailable. Retry once. "
+                "If it fails, continue without messaging.",
+                err=True,
+            )
+        except (PairError, OSError):
+            pass
+        result = execute_code(
+            url=target.url,
+            session_id=target.id,
+            token=target.token,
             code=code,
             stdout=sys.stdout,
             stderr=sys.stderr,
@@ -355,20 +349,32 @@ def execute(
         )
     except PairError as error:
         error_text, next_text = _failure_guidance(
-            error, url=url, session_id=session_id
+            error,
+            url=url or "",
+            notebook_id=notebook_id or session_id,
+            selector=selector,
         )
         _emit_failure(
-            error_text, next_text, session_id=session_id, stream=stream
+            error_text,
+            next_text,
+            notebook_id=notebook_id,
+            session_id=session_id if notebook_id is None else None,
+            stream=stream,
         )
         ctx.exit(2)
     except KeyboardInterrupt:
         click.echo("Interrupted.", err=True)
         ctx.exit(1)
 
+    target_id = notebook_id or session_id
+    assert target_id is not None
     next_text = None
     if not result.success:
         next_text = _kernel_next(
-            result.stderr, url=display_url(url), session_id=session_id
+            result.stderr,
+            url=display_url(url),
+            notebook_id=target_id,
+            selector=selector,
         )
 
     if stream:
@@ -377,7 +383,7 @@ def execute(
                 _emit_failure(
                     "Execution failed.",
                     next_text,
-                    session_id=session_id,
+                    notebook_id=notebook_id,
                     stream=True,
                 )
             ctx.exit(1)
@@ -385,10 +391,13 @@ def execute(
 
     payload: dict[str, object] = {
         "success": result.success,
+        "outcome": result.outcome,
         "output": result.output,
         "stdout": result.stdout,
         "stderr": result.stderr,
-        "session": {"id": session_id},
+        ("session" if notebook_id is None else "notebook"): {
+            "id": session_id if notebook_id is None else notebook_id
+        },
     }
     if next_text:
         payload["next"] = next_text
@@ -397,27 +406,22 @@ def execute(
         ctx.exit(1)
 
 
-_TOKEN_NEXT = (
-    "Pass --token-file <path> or set MARIMO_TOKEN. "
-    'Check it with `test -n "$MARIMO_TOKEN"`. Never print the token. '
-    "If you have no token, ask the user."
-)
 _HEADLESS_NEXT = (
     "A headless server has no session until a browser opens the notebook."
 )
 
 
-def _execute_prefix(url: str, session_id: str) -> str:
-    """Shell-safe start of an execute command that targets one session."""
+def _execute_prefix(url: str, notebook_id: str, selector: str) -> str:
+    """Shell-safe start of an execute command that targets one notebook."""
     return (
         "marimo pair execute "
-        f"--url {shlex.quote(url)} --session {shlex.quote(session_id)}"
+        f"--url {shlex.quote(url)} {selector} {shlex.quote(notebook_id)}"
     )
 
 
-def _inspect_command(url: str, session_id: str) -> str:
+def _inspect_command(url: str, notebook_id: str, selector: str) -> str:
     return (
-        f"{_execute_prefix(url, session_id)} --code-file - <<'PY'\n"
+        f"{_execute_prefix(url, notebook_id, selector)} --file - <<'PY'\n"
         "import marimo._code_mode as cm\n"
         "async with cm.get_context() as ctx:\n"
         "    for cell in ctx.cells.values():\n"
@@ -426,9 +430,11 @@ def _inspect_command(url: str, session_id: str) -> str:
     )
 
 
-def _read_cell_command(url: str, session_id: str, cell_id: str) -> str:
+def _read_cell_command(
+    url: str, notebook_id: str, cell_id: str, selector: str
+) -> str:
     return (
-        f"{_execute_prefix(url, session_id)} --code-file - <<'PY'\n"
+        f"{_execute_prefix(url, notebook_id, selector)} --file - <<'PY'\n"
         "import marimo._code_mode as cm\n"
         "async with cm.get_context() as ctx:\n"
         f"    cell = ctx.cells[{cell_id!r}]\n"
@@ -438,14 +444,16 @@ def _read_cell_command(url: str, session_id: str, cell_id: str) -> str:
     )
 
 
-def _help_cm_command(url: str, session_id: str) -> str:
+def _help_cm_command(url: str, notebook_id: str, selector: str) -> str:
     return (
-        f"{_execute_prefix(url, session_id)} "
-        "-c 'import marimo._code_mode as cm; help(cm)'"
+        f"{_execute_prefix(url, notebook_id, selector)} "
+        "--code 'import marimo._code_mode as cm; help(cm)'"
     )
 
 
-def _kernel_next(stderr: str, *, url: str, session_id: str) -> str | None:
+def _kernel_next(
+    stderr: str, *, url: str, notebook_id: str, selector: str
+) -> str | None:
     """Recovery guidance for the code-mode mistakes agents make most.
 
     Matches the traceback text the kernel returned. Unknown failures get
@@ -466,7 +474,7 @@ def _kernel_next(stderr: str, *, url: str, session_id: str) -> str | None:
             f"Edits apply when the async with block exits, so '{cell_id}' "
             "does not exist yet in this block. "
             "Read it in a separate execute:\n"
-            + _read_cell_command(url, session_id, cell_id)
+            + _read_cell_command(url, notebook_id, cell_id, selector)
         )
     match = re.search(
         r"AttributeError: '?([\w.]+)'? (?:object )?has no attribute '(\w+)'",
@@ -479,51 +487,86 @@ def _kernel_next(stderr: str, *, url: str, session_id: str) -> str | None:
             hint = " Use ctx.cells[cid] or ctx.cells.values()."
         return (
             f"'{owner}' has no attribute '{name}'.{hint} For the full API:\n"
-            + _help_cm_command(url, session_id)
+            + _help_cm_command(url, notebook_id, selector)
         )
     return None
 
 
 def _failure_guidance(
-    error: PairError, *, url: str, session_id: str | None
+    error: PairError, *, url: str, notebook_id: str | None, selector: str
 ) -> tuple[str, str | None]:
     """Error text and one `next` step for a failure before the kernel ran."""
     safe_url = display_url(url)
-    if isinstance(error, AmbiguousSessionError):
+    if isinstance(error, NoRuntimeError):
+        return str(
+            error
+        ), "Open the saved notebook and start its kernel, then retry."
+    if isinstance(error, RunConflictError):
+        return (
+            str(error),
+            "Check the notebook's kernel state, then retry.",
+        )
+    if isinstance(error, AmbiguousNotebookError):
+        if not error.url:
+            return str(error), (
+                "Run `marimo pair list` and pass --url to select the server."
+            )
         lines = [
-            "Pass --session to choose one. Never switch sessions silently."
+            f"Pass {selector} to choose one. Never switch notebooks silently."
         ]
         lines.extend(
-            f"{session_id}: marimo pair execute --url "
-            f"{display_url(error.url)} --session {session_id} ..."
-            for session_id in error.candidates
+            f"{notebook_id}: marimo pair execute --url "
+            f"{display_url(error.url)} {selector} {shlex.quote(notebook_id)} ..."
+            for notebook_id in error.candidates
         )
         return str(error), "\n".join(lines)
-    if isinstance(error, NoSessionError):
+    if isinstance(error, NoNotebookError):
+        if not error.url:
+            return (
+                str(error),
+                "Run `marimo pair list` to find running local notebooks. Legacy session IDs require --url.",
+            )
         return str(error), (
             f"{_HEADLESS_NEXT} Ask the user to open it, then:\n"
-            f"marimo pair notebook list --url {display_url(error.url)}"
+            f"marimo pair list --url {display_url(error.url)}"
         )
-    if isinstance(error, StaleSessionError):
-        return "The session is stale.", (
-            "Sessions change when the page reloads. List them again:\n"
-            f"marimo pair notebook list --url {safe_url}"
+    if isinstance(error, NotebookUnsupportedError):
+        return (
+            (
+                f"Server {safe_url} runs a marimo version without "
+                "notebook_id. Upgrade marimo on the server."
+            ),
+            None,
+        )
+    if isinstance(error, StaleNotebookError):
+        return (
+            (
+                f"No notebook {notebook_id or '<ID>'} on {safe_url}. "
+                "Run pair list to find the current notebook."
+            ),
+            f"marimo pair list --url {safe_url}",
         )
     message = str(error)
     if message == "Authentication failed.":
-        return message, _TOKEN_NEXT
+        return (
+            message,
+            (
+                "Run `marimo pair list` to refresh local discovery, or pass "
+                "--token / --token-file for explicit server authentication."
+            ),
+        )
     if message.startswith("The server URL"):
-        return message, ("Use the url field from:\nmarimo pair notebook list")
-    if message == "Could not connect to the server.":
+        return message, ("Use the url field from:\nmarimo pair list")
+    if isinstance(error, PairConnectionError):
         return f"Could not connect to {safe_url}.", (
-            "Check the URL. To find live servers: marimo pair notebook list"
+            "Check the URL. To find live servers: marimo pair list"
         )
     if message == (
         "The execution response ended before completion was confirmed."
     ):
         return "Outcome unknown. The code may have run. Do not retry it.", (
             "Inspect the notebook first:\n"
-            + _inspect_command(safe_url, session_id or "<SESSION>")
+            + _inspect_command(safe_url, notebook_id or "<ID>", selector)
         )
     return message, None
 
@@ -532,8 +575,9 @@ def _emit_failure(
     error_text: str,
     next_text: str | None,
     *,
-    session_id: str | None,
+    notebook_id: str | None,
     stream: bool,
+    session_id: str | None = None,
 ) -> None:
     if stream:
         click.echo(f"error: {error_text}", err=True)
@@ -554,7 +598,9 @@ def _emit_failure(
             "output": None,
             "stdout": None,
             "stderr": None,
-            "session": {"id": session_id},
+            ("session" if session_id is not None else "notebook"): {
+                "id": session_id if session_id is not None else notebook_id
+            },
         }
     )
     click.echo(json.dumps(payload, indent=2))
@@ -589,44 +635,14 @@ def docs(topic: str | None) -> None:
     cls=ColoredCommand,
     help="""Generate a prompt for pair programming on a running marimo notebook.""",
 )
-@click.option(
-    "--url",
-    required=True,
-    type=str,
-    help="URL of the running marimo kernel.",
+@url_option(required=True, help_text="URL to include in the prompt.")
+@notebook_option(help_text="Notebook ID to include in the prompt.")
+@session_option(
+    help_text="Notebook ID or stable session ID to include in the prompt."
 )
-@click.option(
-    "--file",
-    "file_path",
-    default=None,
-    type=str,
-    help="Notebook path or file key from the page URL.",
-)
-@click.option(
-    "--session",
-    "session_id",
-    default=None,
-    type=str,
-    help="Current session ID to include in the prompt.",
-)
-@click.option(
-    "--claude",
-    is_flag=True,
-    default=False,
-    help="Validate that the marimo-pair Claude Code skill is installed.",
-)
-@click.option(
-    "--codex",
-    is_flag=True,
-    default=False,
-    help="Validate that the marimo-pair Codex skill is installed.",
-)
-@click.option(
-    "--opencode",
-    is_flag=True,
-    default=False,
-    help="Validate that the marimo-pair opencode skill is installed.",
-)
+@click.option("--claude", is_flag=True, hidden=True, expose_value=False)
+@click.option("--codex", is_flag=True, hidden=True, expose_value=False)
+@click.option("--opencode", is_flag=True, hidden=True, expose_value=False)
 @click.option(
     "--with-token",
     is_flag=True,
@@ -635,50 +651,13 @@ def docs(topic: str | None) -> None:
 )
 def prompt(
     url: str,
-    file_path: str | None,
+    notebook_id: str | None,
     session_id: str | None,
-    claude: bool,
-    codex: bool,
-    opencode: bool,
     with_token: bool,
 ) -> None:
-    """
-    Generate a prompt for pair programming.
-
-    Example usage:
-
-        claude "$(uvx marimo@latest pair prompt --url 'https://localhost:8000' --claude)"
-        codex "$(uvx marimo@latest pair prompt --url 'https://localhost:8000' --codex)"
-        opencode "$(uvx marimo@latest pair prompt --url 'https://localhost:8000' --opencode)"
-
-        # Connect to a specific notebook
-        claude "$(uvx marimo@latest pair prompt --url 'https://localhost:8000' --file 'notebooks/example.py' --claude)"
-
-        # With an auth token
-        claude "$(uvx marimo@latest pair prompt --url 'https://localhost:8000' --claude --with-token)"
-    """
-    preview = is_env_true("MARIMO_PAIR_NEXT")
-    if not preview:
-        selected_agents = {
-            "claude": claude,
-            "codex": codex,
-            "opencode": opencode,
-        }
-        for key, agent in pair_agents().items():
-            if not selected_agents[key]:
-                continue
-            if not agent.has_skill():
-                click.echo(
-                    f"The marimo-pair skill for {agent.name} could not be found.\n\n"
-                    "Please install it with:\n\n"
-                    "  npx skills add marimo-team/marimo-pair\n\n"
-                    "or\n\n"
-                    "  uvx deno -A npm:skills add marimo-team/marimo-pair\n\n"
-                    "More instructions at "
-                    "https://github.com/marimo-team/marimo-pair",
-                    err=True,
-                )
-
+    """Generate CLI instructions for one Notebook or Session."""
+    if notebook_id is not None and session_id is not None:
+        raise click.UsageError("Pass --session or --notebook, not both.")
     token_file: Path | None = None
     if with_token:
         token = click.prompt(
@@ -702,47 +681,13 @@ def prompt(
             finally:
                 os.close(fd)
 
-    if preview:
-        click.echo(
-            render_prompt(
-                url=url,
-                file_path=file_path,
-                session_id=session_id,
-                token_file=token_file,
-            )
-        )
-        return
-
-    # Preserve the file key exactly as supplied. Relative keys are resolved by
-    # the server workspace and may refer to a remote or non-POSIX filesystem.
-    # Shell-quote dynamic values because this command is copy-pasted into a
-    # shell and paths may contain spaces or metacharacters.
-    execute_cmd = f"execute-code.sh --url {shlex.quote(url)}"
-    # The legacy script accepts only one selector. Match execute's precedence.
-    if session_id:
-        execute_cmd += f" --session {shlex.quote(session_id)}"
-    elif file_path:
-        execute_cmd += f" --file {shlex.quote(file_path)}"
-
-    token_hint = ""
-    if token_file is not None:
-        token_hint = (
-            f"\n\nAn auth token is stored at {token_file}. "
-            f"Pass it via `{execute_cmd} "
-            f"--token \"$(cat '{token_file}')\"`."
-        )
-
-    file_hint = f" (file {file_path})" if file_path else ""
-
-    # Output the prompt to the wrapper agent CLI
     click.echo(
-        "Use the /marimo-pair skill to pair-program on a running "
-        "marimo notebook.\n\n"
-        f"Connect to the notebook at: {url}{file_hint}\n\n"
-        f"Use `{execute_cmd}` from the marimo-pair "
-        "skill to execute code in the notebook."
-        f"{token_hint}\n\n"
-        "Once you are connected, send a fun toast (mo.status.toast(...)) to the user inside marimo letting them know you're ready to pair."
+        render_prompt(
+            url=url,
+            notebook_id=notebook_id,
+            session_id=session_id,
+            token_file=token_file,
+        )
     )
 
 
@@ -760,7 +705,7 @@ def _group_notebooks(
     url: str, sessions: dict[str, dict[str, str | None]]
 ) -> list[dict[str, object]]:
     grouped: dict[str | None, dict[str, object]] = {}
-    for session_id, session in sessions.items():
+    for routing_id, session in sessions.items():
         key = session.get("path") or session.get("filename")
         notebook = grouped.setdefault(
             key,
@@ -768,12 +713,15 @@ def _group_notebooks(
                 "server": {"url": url},
                 "name": session.get("filename"),
                 "path": session.get("path"),
+                "notebook_id": session.get("notebook_id"),
                 "sessions": [],
             },
         )
         notebook_sessions = notebook["sessions"]
         assert isinstance(notebook_sessions, list)
-        notebook_sessions.append({"id": session_id})
+        notebook_sessions.append(
+            {"id": routing_id, "session_id": session["session_id"]}
+        )
 
     for notebook in grouped.values():
         notebook_sessions = notebook["sessions"]
@@ -782,40 +730,35 @@ def _group_notebooks(
     return list(grouped.values())
 
 
-@click.group(
-    cls=ColoredGroup,
-    help="Find active notebooks and their sessions.",
-    short_help="""Find active notebooks and their sessions.""",
-)
-def notebook() -> None:
-    pass
-
-
 @click.command(
     name="list",
     cls=ColoredCommand,
-    help="List active notebooks and their session IDs.",
-    short_help="""List active notebooks and their session IDs.""",
+    help="List active notebooks and their host IDs.",
+    short_help="""List active notebooks and their host IDs.""",
 )
-@click.option(
-    "--url",
-    "urls",
-    multiple=True,
-    metavar="URL",
-    help="Server URL. Repeat to list more than one server.",
+@url_option(
+    multiple=True, help_text="Server URL. Repeat to list more than one server."
 )
-@click.option(
-    "--token-file",
-    type=click.Path(path_type=Path, dir_okay=False),
-    metavar="PATH",
-    help="Read the server token from a local file. Otherwise use MARIMO_TOKEN, if set.",
-)
+@token_file_option
 def list_notebooks(urls: tuple[str, ...], token_file: Path | None) -> None:
     try:
         token = load_token(token_file, os.environ) if urls else None
     except PairInputError as error:
         raise click.UsageError(str(error)) from error
-    selected_urls = list(urls) if urls else registry_urls()
+    if not urls:
+        local_listing = list_running_notebooks()
+        payload = msgspec.to_builtins(local_listing)
+        if not local_listing.notebooks:
+            payload["next"] = (
+                "No running notebooks found. Open a notebook with "
+                "`marimo edit <notebook.py>`, then run `marimo pair list` again."
+                if not local_listing.warnings
+                else "Some local servers could not be listed. Check the warnings, "
+                "then run `marimo pair list` again."
+            )
+        click.echo(json.dumps(payload, indent=2))
+        return
+    selected_urls = list(urls)
     notebooks: list[dict[str, object]] = []
     warnings: list[str] = []
 
@@ -825,10 +768,16 @@ def list_notebooks(urls: tuple[str, ...], token_file: Path | None) -> None:
         except PairError as error:
             if isinstance(error, PairInputError) and urls:
                 raise click.UsageError(str(error)) from error
-            message = str(error).rstrip(".")
-            warnings.append(
-                f"Server {display_url(url)} could not be read: {message}."
-            )
+            if isinstance(error, NotebookUnsupportedError):
+                warnings.append(
+                    f"Server {display_url(url)} runs a marimo version "
+                    "without notebook_id. Upgrade marimo on the server."
+                )
+            else:
+                message = str(error).rstrip(".")
+                warnings.append(
+                    f"Server {display_url(url)} could not be read: {message}."
+                )
         else:
             notebooks.extend(_group_notebooks(display_url(url), sessions))
 
@@ -836,20 +785,108 @@ def list_notebooks(urls: tuple[str, ...], token_file: Path | None) -> None:
     listing: dict[str, object] = {"notebooks": notebooks, "warnings": warnings}
     if any("Authentication failed" in warning for warning in warnings):
         listing["next"] = (
-            "Pass --token-file <path> or set MARIMO_TOKEN, then run notebook "
-            "list --url again. Never print the token."
+            "Pass --token-file <path>, then run pair list --url again. "
+            "If no file exists, check for MARIMO_TOKEN with "
+            '`test -n "$MARIMO_TOKEN"`. Never print the token.'
         )
     elif not notebooks:
         listing["next"] = (
-            f"No sessions found. {_HEADLESS_NEXT} If you know the server "
-            "URL, pass --url. If the server needs a token, pass --token-file "
-            "or set MARIMO_TOKEN."
+            "No sessions found. If a server is running, pass --url, and "
+            "--token-file <path> if it needs a token. Otherwise start one in "
+            "the background: `marimo edit <notebook.py>`, then run "
+            "`marimo pair list` again."
         )
     click.echo(json.dumps(listing, indent=2))
 
 
-notebook.add_command(list_notebooks)
+@click.command(
+    cls=ColoredCommand,
+    help=(
+        "Connect this harness inbox to a live notebook.\n\n"
+        "Supported harnesses: Codex, Claude Code, OpenCode (macOS/Linux), and Antigravity.\n\n"
+        "OpenCode 2.0 requires its registered local service.\n\n"
+        "For other harnesses, use pair execute to work with the notebook."
+    ),
+)
+@url_option()
+@notebook_option()
+@session_option()
+@token_option
+@token_file_option
+@click.option(
+    "--harness",
+    type=_HARNESS_CHOICE,
+    help="Select the inbox harness.",
+)
+@click.option(
+    "--pid",
+    type=click.IntRange(min=1),
+    help=(
+        "Process to track for connection lifetime. Defaults to the current harness. "
+        "Its start time is captured automatically."
+    ),
+)
+def connect(
+    url: str | None,
+    notebook_id: str | None,
+    session_id: str | None,
+    token: str | None,
+    token_file: Path | None,
+    harness: str | None,
+    pid: int | None,
+) -> None:
+    _validate_target_options(url, notebook_id, session_id, token, token_file)
+    try:
+        selected = _resolve_cli_target(
+            url=url,
+            session_id=session_id,
+            notebook_id=notebook_id,
+            token=token,
+            token_file=token_file,
+            require_notebook=True,
+        )
+        assert selected.notebook_id is not None
+        connection = ensure_connection(
+            selected, ConnectionStore(), harness=harness, pid=pid
+        )
+        assert connection is not None
+        click.echo(
+            f"Connected as {connection.harness_kind}. Agent messages from this notebook arrive here as messages from marimo."
+        )
+    except (PairError, OSError) as error:
+        raise click.ClickException(str(error)) from error
+
+
+@click.command(
+    cls=ColoredCommand,
+    help="Stop the forwarder and detach its notebook inbox.",
+)
+@notebook_option(required=True, help_text="Notebook ID to disconnect.")
+@click.option(
+    "--harness",
+    type=_HARNESS_CHOICE,
+    help="Select the harness to disconnect.",
+)
+def detach(notebook_id: str, harness: str | None) -> None:
+    try:
+        store = ConnectionStore()
+        kind, conversation = environment_identity(os.environ, kind=harness)
+        selected = store.select(
+            notebook_id, kind=kind, conversation=conversation
+        )
+        if selected is not None:
+            with store.locked(selected.identity):
+                store.stop(selected.identity)
+        click.echo(
+            "Detached." if selected is not None else "No matching connection."
+        )
+    except (PairError, OSError) as error:
+        raise click.ClickException(str(error)) from error
+
+
+pair.add_command(connect)
+pair.add_command(detach)
 pair.add_command(execute)
 pair.add_command(docs)
-pair.add_command(notebook)
+pair.add_command(list_notebooks)
 pair.add_command(prompt)

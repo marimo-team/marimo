@@ -9,6 +9,9 @@
   `except CancelledError` dance, in one place.
 - `run_coroutine_blocking`: `asyncio.run` that also works when the
   calling thread already has a running loop.
+- `ProactorLoop` / `run_on_proactor_loop`: run coroutines that start
+  subprocesses, such as Playwright calls, on Windows, where marimo's
+  SelectorEventLoop cannot.
 """
 
 from __future__ import annotations
@@ -16,18 +19,23 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import contextlib
+import functools
 import sys
 import threading
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, ParamSpec, TypeVar
 
 from marimo import _loggers
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Coroutine
+    from contextlib import AbstractAsyncContextManager
+    from types import TracebackType
+    from typing import Self
 
 LOGGER = _loggers.marimo_logger()
 
 T = TypeVar("T")
+P = ParamSpec("P")
 
 # Strong refs for fire_and_forget tasks; the loop only holds weak refs,
 # so without this the task can be GC'd mid-flight.
@@ -132,6 +140,37 @@ def fire_and_forget(
     return supervised_task(coro, name=name, registry=_BACKGROUND_TASKS)
 
 
+class AsyncQueueReader(Generic[T]):
+    """Read queued items without per-item tasks or timers.
+
+    Each reader serves one consumer. After `burst_limit` ready reads, it
+    yields to the event loop for fairness and cancellation. The `timeout`
+    limits waits on an empty queue.
+    """
+
+    def __init__(
+        self, queue: asyncio.Queue[T], *, burst_limit: int = 64
+    ) -> None:
+        if burst_limit < 1:
+            raise ValueError("burst_limit must be positive")
+        self._queue = queue
+        self._burst_limit = burst_limit
+        self._ready_reads = 0
+
+    async def get(self, *, timeout: float | None = None) -> T:
+        if self._ready_reads == self._burst_limit:
+            self._ready_reads = 0
+            await asyncio.sleep(0)
+        try:
+            item = self._queue.get_nowait()
+        except asyncio.QueueEmpty:
+            self._ready_reads = 0
+            async with asyncio.timeout(timeout):
+                return await self._queue.get()
+        self._ready_reads += 1
+        return item
+
+
 async def cancel_and_wait(task: asyncio.Task[Any]) -> None:
     """Cancel `task` and await its completion, suppressing `CancelledError`.
 
@@ -202,10 +241,157 @@ def run_coroutine_blocking(
     return future.result()
 
 
+class ProactorLoop:
+    """Run coroutines that start subprocesses, such as Playwright calls.
+
+    On Windows, marimo's SelectorEventLoop cannot create subprocesses, so
+    `run` executes each coroutine on a ProactorEventLoop in a worker thread
+    while the caller's loop keeps serving marimo sessions. Objects those
+    coroutines create, such as a Playwright page, are bound to the worker
+    loop: use them only inside coroutines passed to `run`. On other
+    platforms, `run` awaits on the caller's loop.
+
+    ```python
+    async with ProactorLoop() as browser_loop:
+        page = await browser_loop.enter_async_context(open_page())
+        await browser_loop.run(page.goto(url))
+    ```
+    """
+
+    def __init__(self) -> None:
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._thread: threading.Thread | None = None
+        self._contexts = contextlib.AsyncExitStack()
+
+    async def __aenter__(self) -> Self:
+        if sys.platform != "win32":
+            return self
+        ready: concurrent.futures.Future[asyncio.AbstractEventLoop] = (
+            concurrent.futures.Future()
+        )
+
+        def serve() -> None:
+            # Built here, because a ProactorEventLoop created on the main
+            # thread takes over its signal wakeup fd.
+            try:
+                # Closing the runner cancels and awaits the tasks left on it.
+                with asyncio.Runner(
+                    loop_factory=asyncio.ProactorEventLoop
+                ) as runner:
+                    loop = runner.get_loop()
+                    if ready.set_running_or_notify_cancel():
+                        ready.set_result(loop)
+                        loop.run_forever()
+            except BaseException as exc:
+                if ready.done():
+                    raise
+                ready.set_exception(exc)
+
+        self._thread = threading.Thread(
+            target=serve, name="marimo-proactor-loop", daemon=True
+        )
+        self._thread.start()
+        try:
+            loop = await asyncio.wrap_future(ready)
+        except BaseException:
+            # The worker may have started its loop before the cancellation.
+            if not ready.cancel():
+                loop = ready.result()
+                loop.call_soon_threadsafe(loop.stop)
+            raise
+        self._loop = loop
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        try:
+            await self.run(self._contexts.__aexit__(exc_type, exc, traceback))
+        finally:
+            if self._loop is not None and self._thread is not None:
+                self._loop.call_soon_threadsafe(self._loop.stop)
+                await asyncio.to_thread(self._thread.join)
+
+    async def run(self, coro: Coroutine[Any, Any, T]) -> T:
+        """Await `coro` on the loop that can start subprocesses.
+
+        Cancelling the call cancels `coro` and waits for it to unwind.
+        """
+        loop = self._loop
+        if loop is None:
+            return await coro
+        done: concurrent.futures.Future[T] = concurrent.futures.Future()
+        tasks: list[asyncio.Task[T]] = []
+
+        def start() -> None:
+            task = loop.create_task(coro)
+            task.add_done_callback(functools.partial(_copy_task_state, done))
+            tasks.append(task)
+
+        # Callbacks run in order on the worker, so `start` precedes a cancel.
+        loop.call_soon_threadsafe(start)
+        waiter = asyncio.wrap_future(done)
+        try:
+            return await asyncio.shield(waiter)
+        except asyncio.CancelledError:
+            loop.call_soon_threadsafe(lambda: tasks[0].cancel())
+            # Let `coro` unwind, as it would on the caller's loop, then discard
+            # its outcome. After Ctrl+C that is often a closed-browser error.
+            await asyncio.wait([waiter])
+            if not waiter.cancelled() and (error := waiter.exception()):
+                LOGGER.debug(
+                    "Cancelled call failed while unwinding: %r", error
+                )
+            raise
+
+    async def enter_async_context(
+        self, context: AbstractAsyncContextManager[T]
+    ) -> T:
+        """Enter `context` with `run`, and exit it when the block exits."""
+        return await self.run(self._contexts.enter_async_context(context))
+
+
+def _copy_task_state(
+    future: concurrent.futures.Future[T], task: asyncio.Task[T]
+) -> None:
+    if task.cancelled():
+        future.cancel()
+    elif (exc := task.exception()) is not None:
+        future.set_exception(exc)
+    else:
+        future.set_result(task.result())
+
+
+def run_on_proactor_loop(
+    func: Callable[P, Coroutine[Any, Any, T]],
+) -> Callable[P, Coroutine[Any, Any, T]]:
+    """Decorate an async function so that each call runs in a `ProactorLoop`.
+
+    The arguments and result must not be bound to the caller's loop, and
+    callbacks passed in run on the worker thread. On platforms other than
+    Windows, `func` is returned unchanged.
+    """
+    if sys.platform != "win32":
+        return func
+
+    @functools.wraps(func)
+    async def wrapper(*args: P.args, **kwargs: P.kwargs) -> T:
+        async with ProactorLoop() as loop:
+            return await loop.run(func(*args, **kwargs))
+
+    return wrapper
+
+
 __all__ = [
+    "AsyncQueueReader",
+    "ProactorLoop",
     "cancel_and_wait",
     "fire_and_forget",
     "initialize_asyncio",
     "run_coroutine_blocking",
+    "run_on_proactor_loop",
     "supervised_task",
 ]

@@ -1,5 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import { focusCellEditor } from "@/components/editor/navigation/focus-utils";
 import { getNotebook } from "@/core/cells/cells";
 import type { CellId } from "@/core/cells/ids";
 import { useOnMount } from "@/hooks/useLifecycle";
@@ -22,6 +23,14 @@ export function useFocusFirstEditor() {
         // Skip auto-focus if the document doesn't have focus to avoid
         // stealing focus from outside (e.g., when embedded in an iframe)
         if (!document.hasFocus()) {
+          return;
+        }
+
+        // A user may have focused an input while initial rendering was pending.
+        if (
+          document.activeElement &&
+          document.activeElement !== document.body
+        ) {
           return;
         }
 
@@ -52,7 +61,7 @@ function focusFirstEditor() {
   const { cellIds, cellData, cellHandles } = getNotebook();
 
   // Focus on the first cell if it's been mounted and is not hidden
-  for (const cellId of cellIds.iterateTopLevelIds) {
+  for (const cellId of cellIds) {
     const handle = cellHandles[cellId];
     const hidden = cellData[cellId]?.config.hide_code;
     if (!hidden && handle?.current?.editorView) {
@@ -90,7 +99,6 @@ function focusCellByName(cellName: string) {
       cellElement.focus();
 
       // Look for an editor to focus
-      const { cellHandles } = getNotebook();
       const cellId = extractCellIdFromDomElement(cellElement);
 
       if (!cellId) {
@@ -98,10 +106,7 @@ function focusCellByName(cellName: string) {
         return;
       }
 
-      const editor = cellHandles[cellId]?.current?.editorView;
-      if (editor) {
-        editor.focus();
-      }
+      focusCellEditor(cellId);
     }
   } else {
     Logger.warn(

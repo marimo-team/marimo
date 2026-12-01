@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 from weakref import WeakValueDictionary
 
 from marimo import _loggers
+from marimo._ast.load import read_notebook
 from marimo._config.manager import MarimoConfigManager
 from marimo._runtime.commands import (
     SerializedCLIArgs,
@@ -46,17 +47,19 @@ from marimo._session.file_watcher_integration import (
 )
 from marimo._session.managers.ipc import KernelStartupError
 from marimo._session.model import ConnectionState, SessionMode
+from marimo._session.notebook.file_manager import app_config
 from marimo._session.session import Session, SessionImpl
 from marimo._session.session_repository import SessionRepository
 from marimo._session.startup import SessionStartup
 from marimo._session.types import KernelState
-from marimo._types.ids import ConsumerId, SessionId
+from marimo._types.ids import ConsumerId, SessionId, StableSessionId
 from marimo._utils.asyncio_utils import fire_and_forget
 from marimo._utils.file_watcher import FileWatcherManager
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from marimo._ast.app_config import _AppConfig
     from marimo._session.notebook import AppFileManager
 
 LOGGER = _loggers.marimo_logger()
@@ -151,11 +154,14 @@ class SessionManager:
             mode=mode,
             auth_token=auth_token,
             source_code=source_code,
+            session_secret=config_manager.get_config(
+                hide_secrets=False
+            ).server.session_secret,
         )
 
         # Initialize resume strategy
         self._resume_strategy = create_resume_strategy(
-            mode, self._repository, self._resolve_file_key
+            mode, self._repository, self.resolve_file_key
         )
 
         # Add recents tracking listener
@@ -167,6 +173,11 @@ class SessionManager:
         self._watcher_manager = FileWatcherManager()
         self.watch = watch
         self._file_change_coordinator = self._create_file_change_coordinator()
+
+    @property
+    def event_bus(self) -> SessionEventBus:
+        """Session lifecycle notifications."""
+        return self._event_bus
 
     @property
     def auth_token(self) -> AuthToken:
@@ -182,6 +193,27 @@ class SessionManager:
     def sessions(self) -> Mapping[SessionId, Session]:
         """Get all sessions as a dict."""
         return self._repository.sessions
+
+    def notebook_path(self, key: MarimoFileKey) -> str | None:
+        """The file that `key` names, or `None` for a notebook without one.
+
+        Raises:
+            HTTPException: If the workspace does not serve the file.
+        """
+        if self.mode is SessionMode.EDIT and not key.startswith(NEW_FILE):
+            self.workspace.register_allowed_path(key)
+        return self.workspace.resolve(key)
+
+    def app_config(self, key: MarimoFileKey) -> _AppConfig:
+        """The app config of the notebook that `key` names.
+
+        The file is parsed and no cell is compiled.
+
+        Raises:
+            HTTPException: If the workspace does not serve the file.
+        """
+        defaults = AppDefaults.from_config_manager(self._config_manager)
+        return app_config(read_notebook(self.notebook_path(key)), defaults)
 
     def app_manager(self, key: MarimoFileKey) -> AppFileManager:
         """Get the app manager for the given key."""
@@ -207,7 +239,7 @@ class SessionManager:
         self, session_id: SessionId, file_key: MarimoFileKey
     ) -> str:
         if self.mode == SessionMode.EDIT:
-            return self._resolve_file_key(file_key) or file_key
+            return self.resolve_file_key(file_key) or file_key
         return session_id
 
     async def create_session(
@@ -217,8 +249,15 @@ class SessionManager:
         query_params: SerializedQueryParams,
         file_key: MarimoFileKey,
         auto_instantiate: bool,
+        *,
+        main: bool,
     ) -> Session:
-        """Return a ready session, retaining ownership during startup."""
+        """Return a ready session, retaining ownership during startup.
+
+        `main=True` assigns the editing connection to the consumer.
+        Secondary consumers receive updates alongside the editing client
+        and can connect before an editing client arrives.
+        """
         if self._closed:
             raise KernelStartupError("Session manager is shut down")
         key = self._connection_key(session_id, file_key)
@@ -237,6 +276,7 @@ class SessionManager:
                 query_params,
                 file_key,
                 auto_instantiate,
+                main=main,
             )
         if pending is None:
             startup = SessionStartup()
@@ -282,7 +322,7 @@ class SessionManager:
                 if self._pending.get(key) is pending:
                     self._pending.pop(key)
                 raise KernelStartupError("Session closed during startup")
-            if session.room.main_consumer is not None:
+            if main and session.room.main_consumer is not None:
                 # The connection lock serializes attachment per key, so a
                 # second main consumer means a caller bypassed it. The session
                 # is in use either way, so its startup bookkeeping is done.
@@ -293,7 +333,7 @@ class SessionManager:
                 self._repository.update_session_id_sync(
                     previous_id, session_id
                 )
-            session.connect_consumer(session_consumer, main=True)
+            session.connect_consumer(session_consumer, main=main)
             attached = True
             return session
         finally:
@@ -481,15 +521,28 @@ class SessionManager:
         # Search for kiosk sessions by consumer ID
         return self._repository.get_by_consumer_id(ConsumerId(session_id))
 
+    def get_session_by_stable_id(
+        self, stable_session_id: StableSessionId
+    ) -> Session | None:
+        """Get a session by its stable ID."""
+        return next(
+            (
+                session
+                for session in self._repository.get_all()
+                if session.stable_id == stable_session_id
+            ),
+            None,
+        )
+
     def get_session_by_file_key(
         self, file_key: MarimoFileKey
     ) -> Session | None:
         """Get a session by file key."""
         return self._repository.get_by_file_key(
-            file_key, resolved_path=self._resolve_file_key(file_key)
+            file_key, resolved_path=self.resolve_file_key(file_key)
         )
 
-    def _resolve_file_key(self, file_key: MarimoFileKey) -> str | None:
+    def resolve_file_key(self, file_key: MarimoFileKey) -> str | None:
         """Best-effort canonical absolute path for a file key.
 
         File keys can be workspace-relative, so resolving against the server
