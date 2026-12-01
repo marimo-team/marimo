@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createNotebookReplica } from "../../notebook/replica/replica";
 import {
   fakeBackend,
+  fixtureEvents,
   fixtureMessages,
 } from "../../notebook/replica/__tests__/fixtures";
 import { ConnectionState } from "../../notebook/replica/connection";
@@ -135,18 +136,19 @@ describe("websocket", () => {
     const [first] = FakeSocket.opened;
     first.open();
     first.receive(
-      '{"event":"marimo","id":"7","data":{"marimo":{"value":NaN}}}',
+      '[{"event":"marimo","id":"6","data":{"marimo":{}}},{"event":"marimo","id":"7","data":{"marimo":{"value":NaN}}}]',
     );
     first.close();
     await vi.advanceTimersByTimeAsync(2000);
     expect(FakeSocket.opened.map((socket) => socket.url))
       .toMatchInlineSnapshot(`
       [
-        "ws://localhost/ws?session_id=s1",
-        "ws://localhost/ws?session_id=s1&cursor=7",
+        "ws://localhost/ws?session_id=s1&frames=compact-v1",
+        "ws://localhost/ws?session_id=s1&frames=compact-v1&cursor=7",
       ]
     `);
     expect(received).toEqual([
+      { event: "marimo", id: "6", data: { marimo: {} } },
       { event: "marimo", id: "7", data: { marimo: { value: Number.NaN } } },
     ]);
     events.close();
@@ -410,3 +412,72 @@ describe.each(["websocket", "sse"] as const)(
     });
   },
 );
+
+it("expands compact records in order, including cleanup and both retirement cursors", async () => {
+  vi.stubGlobal("WebSocket", FakeSocket);
+  const events = new NotebookEvents(
+    websocket(() => "ws://localhost/ws"),
+    { kinds: ["marimo", "analysis", "execution"] },
+  );
+  const received = collect(events);
+  await vi.waitFor(() => expect(FakeSocket.opened).toHaveLength(1));
+  const [socket] = FakeSocket.opened;
+  socket.open();
+  const cell = { defs: ["x"], diagnostics: [], refs: [] };
+  const base = {
+    notebook_id: "n1",
+    document_etag: "old",
+    cells: { a: cell, b: cell },
+  };
+  const analysis = { ...base, document_etag: "new", cells: { c: cell } };
+  const [running, completed] = fixtureEvents("run-cancelled.sse").filter(
+    (frame) => frame.event === "execution",
+  );
+  const { execution, ...metadata } = completed.data;
+  const removal = {
+    event: "execution.removed",
+    id: "134",
+    data: { id: "previous" },
+  };
+  socket.receive(
+    JSON.stringify([
+      { event: "analysis", data: { analysis: base } },
+      {
+        event: "analysis.patch",
+        id: "130",
+        removed: ["b"],
+        data: { analysis, request_id: "edit" },
+      },
+      running,
+      { event: "cleanup", cells: ["a", "b"] },
+      {
+        event: "execution.state",
+        id: completed.id,
+        execution_id: execution.id,
+        state: execution.state,
+        ...metadata,
+        removal,
+      },
+    ]),
+  );
+  expect(received).toEqual([
+    { event: "analysis", data: { analysis: base } },
+    {
+      event: "analysis",
+      id: "130",
+      data: {
+        request_id: "edit",
+        analysis: { ...analysis, cells: { a: cell, c: cell } },
+      },
+    },
+    running,
+    ...["a", "b"].map((cell_id) => ({
+      event: "marimo",
+      data: { marimo: { op: "remove-ui-elements", cell_id } },
+    })),
+    completed,
+    removal,
+  ]);
+  expect(events.cursor).toBe(removal.id);
+  events.close();
+});

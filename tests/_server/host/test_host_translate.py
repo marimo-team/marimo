@@ -832,7 +832,8 @@ def test_every_cell_in_a_cycle_describes_it_in_the_same_order() -> None:
 
 def test_a_sql_error_keeps_its_hint_and_counts_its_column_in_utf16() -> None:
     t = RunTranslator(RunId("r1"))
-    t.feed(planned("c", 'x = "𝄞"; mo.sql("select * from t")'))
+    code = 'x = "𝄞"; mo.sql("select * from t")'
+    t.feed(msgspec.structs.replace(planned("c", code), code=None))
     t.feed(running("c"))
     error = MarimoSQLError(
         msg="no such table: t",
@@ -841,7 +842,7 @@ def test_a_sql_error_keeps_its_hint_and_counts_its_column_in_utf16() -> None:
         node_lineno=1,
         node_col_offset=len('x = "𝄞"; '.encode()),
     )
-    t.feed(cell_output("c", CellOutput.errors([error])))
+    t.feed(cell_output("c", CellOutput.errors([error], code=code)))
 
     completed = t.finish()[0]
     assert isinstance(completed, Completed)

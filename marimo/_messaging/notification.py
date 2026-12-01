@@ -91,7 +91,7 @@ class ExecutionNotification(Notification, tag="execution"):
     """An attempt's lifecycle, independent of a cell's displayed status.
 
     `planned` includes the execution ID and code fingerprint before any output.
-    `code` is null when source is withheld.
+    Only scratch attempts in edit mode include `code`.
     `running` means evaluation began. `completed` follows the final output
     and errors, including for attempts that never ran. Buffered and background
     console output may still arrive with the completed attempt's identity.
@@ -109,7 +109,7 @@ class ExecutionNotification(Notification, tag="execution"):
     caused_by: str | None = None
     depends_on: dict[str, Revision | None] | None = None
     skipped: str | None = None
-    # Exact session-cache source identity when run mode withholds the code.
+    # Exact session-cache source identity when the plan omits code.
     code_hash: str | None = None
 
 
