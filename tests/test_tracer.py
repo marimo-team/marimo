@@ -411,6 +411,18 @@ class TestMockTracer:
             with tracer.start_as_current_span("span"):
                 raise ValueError("boom")
 
+    def test_start_span_returns_a_span(self) -> None:
+        from marimo._tracer import MockSpan, MockTracer
+
+        tracer = MockTracer()
+        span = tracer.start_span("span")
+        assert isinstance(span, MockSpan)
+        span.set_attribute("key", "value")
+        span.end()
+
+        with tracer.start_span("span") as entered:
+            assert isinstance(entered, MockSpan)
+
     def test_kernel_hooks_are_not_wrapped_when_tracing_is_off(self) -> None:
         from marimo._runtime.runner.hooks_post_execution import (
             FINALIZATION_HOOKS,

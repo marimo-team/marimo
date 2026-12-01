@@ -16,6 +16,7 @@ LOGGER = _loggers.marimo_logger()
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping, Sequence
     from pathlib import Path
+    from typing import Self
 
     from opentelemetry import trace
     from opentelemetry.sdk.resources import Resource
@@ -24,6 +25,12 @@ _F = TypeVar("_F", bound="Callable[..., Any]")
 
 
 class MockSpan:
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        del args
+
     @contextmanager
     def as_current_span(self, *args: Any, **kwargs: Any) -> Any:
         del args, kwargs
@@ -85,10 +92,8 @@ class _MockSpanContext:
 
 
 class MockTracer:
-    @contextmanager
-    def start_span(self, *args: Any, **kwargs: Any) -> Any:
+    def start_span(self, *args: Any, **kwargs: Any) -> MockSpan:
         del args, kwargs
-
         return MockSpan()
 
     def start_as_current_span(
