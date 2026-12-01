@@ -546,15 +546,22 @@ def test_get_datasets_from_variables_skips_builtin_scalars() -> None:
     class Name(str):
         pass
 
+    class UnhashableType(type):
+        __hash__ = None
+
+    class CustomName(str, metaclass=UnhashableType):
+        pass
+
     scalars: list[object] = [None, True, 1, 1.5, 1j, "s", b"b"]
     variables = [
         (VariableName(f"v{i}"), value) for i, value in enumerate(scalars)
     ]
     # Subclasses still go through the full check.
     variables.append((VariableName("name"), Name("x")))
+    variables.append((VariableName("custom_name"), CustomName("x")))
 
     with assert_call_counts(
-        {"marimo._plugins.ui._impl.tables.utils.can_narwhalify": 1}
+        {"marimo._plugins.ui._impl.tables.utils.can_narwhalify": 2}
     ):
         assert get_datasets_from_variables(variables) == []
 

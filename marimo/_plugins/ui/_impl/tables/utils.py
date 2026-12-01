@@ -36,7 +36,9 @@ def get_table_manager(data: Any) -> TableManager[Any]:
 
 
 def get_table_manager_or_none(data: Any) -> TableManager[Any] | None:
-    if type(data) in _NEVER_TABLE_TYPES:
+    data_type = type(data)
+    # Custom metaclasses can override hashing and equality.
+    if type(data_type) is type and data_type in _NEVER_TABLE_TYPES:
         return None
 
     # Try to find a manager specifically for the data type
