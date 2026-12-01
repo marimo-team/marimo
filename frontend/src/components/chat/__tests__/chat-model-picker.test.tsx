@@ -68,6 +68,27 @@ beforeEach(() => {
 });
 
 describe("ChatModelPicker", () => {
+  it("shows catalog input and output prices and omits unknown prices", () => {
+    renderPicker(false);
+    expect(
+      screen.getByText("Input / output · USD per 1M tokens"),
+    ).toBeVisible();
+    const priced = screen.getByRole("option", { name: "GPT-6.1 Sol (OpenAI)" });
+    expect(within(priced).getByText("$2 / $10")).toBeVisible();
+    expect(priced).toHaveAccessibleDescription(
+      "Catalog prices per million tokens. Input $2, output $10, in US dollars.",
+    );
+    expect(
+      screen.getByRole("option", { name: "custom-model (OpenAI)" }),
+    ).not.toHaveAccessibleDescription();
+  });
+
+  it("shows zero catalog prices", () => {
+    renderPicker(true, "opencode-go/beam-free");
+    const model = screen.getByRole("option", { name: /^Beam Free \(/ });
+    expect(within(model).getByText("$0 / $0")).toBeVisible();
+  });
+
   it("scrolls the active provider into view without resetting on option changes", () => {
     renderPicker(true, "wandb/reflection/Beam-1.0-501B-A23B");
     const providers = screen.getByRole("navigation", {
