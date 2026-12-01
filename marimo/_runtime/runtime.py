@@ -1549,13 +1549,12 @@ class Kernel:
         # names that were defined by valid cells (relevant for multiple
         # definition errors)
         errored_cells = [cid for cid in all_errors if cid in self.graph.cells]
+        # Finalizers and dispose hooks can join threads that need _state_lock.
         for cid in errored_cells:
-            with self._state_lock:
-                self.graph.cells[cid].set_run_result_status("marimo-error")
-                self._invalidate_cell_state(cid, exclude_defs=keep_alive_defs)
+            self.graph.cells[cid].set_run_result_status("marimo-error")
+            self._invalidate_cell_state(cid, exclude_defs=keep_alive_defs)
         if errored_cells:
-            with self._state_lock:
-                self._dispose_descendants(set(errored_cells))
+            self._dispose_descendants(set(errored_cells))
 
         self.errors = all_errors
         for cid in self.errors:

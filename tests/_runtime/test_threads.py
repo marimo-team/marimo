@@ -4,6 +4,8 @@ import asyncio
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import cast
+from unittest.mock import Mock
+from weakref import finalize
 
 import pytest
 
@@ -449,3 +451,57 @@ async def test_thread_of_deleted_cell_cannot_create_lifecycle_items(
     assert isinstance(outcome.get("error"), NoOwningCellError), outcome
     assert spawn.cell_id not in ctx.cell_lifecycle_registry.registry
     assert not ctx.virtual_file_registry.registry
+
+
+@pytest.mark.parametrize("cleanup", ["output", "descendant"])
+async def test_semantic_error_cleanup_can_join_state_setter(
+    k: Kernel, exec_req: ExecReqProvider, cleanup: str
+) -> None:
+    owner = exec_req.get("x = 1")
+    child = exec_req.get("y = x")
+    await k.run(
+        [
+            exec_req.get("import threading; import marimo as mo"),
+            exec_req.get(
+                """
+                state, set_state = mo.state(0)
+                gate = threading.Event()
+                def update():
+                    gate.wait()
+                    set_state(1)
+                worker = mo.Thread(target=update)
+                worker.start()
+                """
+            ),
+            owner,
+            child,
+        ]
+    )
+    worker = k.globals["worker"]
+    gate = k.globals["gate"]
+    joined: list[bool] = []
+
+    def join_worker(**_: object) -> bool:
+        gate.set()
+        worker.join(timeout=2)
+        joined.append(not worker.is_alive())
+        return True
+
+    if cleanup == "output":
+        output = Mock()
+        finalize(output, join_worker)
+        k.graph.cells[owner.cell_id].set_output(output)
+        del output
+    else:
+        item = Mock()
+        item.dispose.side_effect = join_worker
+        get_context().cell_lifecycle_registry.inject(child.cell_id, item)
+
+    try:
+        await k.run([owner, exec_req.get("x = 2")])
+        assert owner.cell_id in k.errors
+        assert joined == [True]
+        assert k.globals["state"]() == 1
+    finally:
+        gate.set()
+        worker.join(timeout=2)
