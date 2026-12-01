@@ -2,8 +2,8 @@
 canvas, control placement and attribution rules that plotly.js maps use.
 
 Regenerate by copying those rules from the version of maplibre-gl bundled
-with plotly.js. We include them manually because maplibre-gl
-1) injects its stylesheet at runtime via JS (not available to pull in via CSS)
+with plotly.js. We include them manually because plotly.js
+1) injects maplibre-gl's stylesheet at runtime via JS (not available to pull in via CSS)
 2) adds it to the document head, instead of the shadow DOM
 
 See https://github.com/plotly/plotly.js/issues/1433
@@ -209,4 +209,8 @@ See https://github.com/plotly/plotly.js/issues/1433
 }
 .maplibregl-attrib-empty {
   display: none;
+}
+
+.maplibregl-ctrl-attrib-button:focus {
+  box-shadow: 0 0 2px 2px #0096ff;
 }
