@@ -250,11 +250,21 @@ class CellManager:
         cell_def: CellDef,
         source: NotebookCell,
         app: InternalApp | None = None,
+        previous: CellManager | None = None,
     ) -> None:
-        """Compile and register `cell_def` under the id and name of `source`."""
+        """Compile and register `cell_def` under the id and name of `source`.
+
+        A cell that `previous` compiled under the same id from the same code
+        is reused rather than compiled again.
+        """
         filename = app.filename if app is not None else None
+        reused = (
+            previous.reuse_compiled(source, cell_def.code)
+            if previous is not None
+            else None
+        )
         try:
-            cell = ir_cell_factory(
+            cell = reused or ir_cell_factory(
                 cell_def, cell_id=source.id, filename=filename
             )
         except SyntaxError:
@@ -269,6 +279,24 @@ class CellManager:
             return
         cell._cell.configure(source.config)
         self._register_cell(cell, app=app)
+
+    def reuse_compiled(self, source: NotebookCell, code: str) -> Cell | None:
+        """A copy of the cell compiled under `source.id` from `code`, if any.
+
+        The copy takes the name of `source` and shares no mutable state with
+        the original.
+        """
+        cell = self._compiled_cells.get(source.id)
+        if (
+            cell is None
+            or cell._cell.cell_id != source.id
+            # Compiling replaces non-breaking spaces.
+            or cell._cell.code != code.replace("\u00a0", " ")
+            # Under the debugger, cells are compiled with source positions.
+            or os.environ.get("DEBUGPY_RUNNING")
+        ):
+            return None
+        return Cell(_name=source.name, _cell=cell._cell.as_compiled())
 
     def register_unparsable_cell(
         self,
@@ -301,13 +329,16 @@ class CellManager:
             cell=None,
         )
 
-    def ensure_one_cell(self) -> None:
+    def ensure_one_cell(self, previous: CellManager | None = None) -> None:
         """Ensure at least one cell exists in the manager.
 
-        If no cells exist, creates an empty cell with default configuration.
+        If no cells exist, creates an empty cell with default configuration,
+        under the id of the `previous` cell it matches.
         """
         if len(self._document) == 0:
             cell_id = self.create_cell_id()
+            if previous is not None:
+                [cell_id] = self.match_ids(previous, {cell_id: ""})
             self.register_cell(
                 cell_id=cell_id,
                 code="",
@@ -557,6 +588,17 @@ class CellManager:
 
         for new_id in id_mapping:
             self._cell_id_generator.seen_ids.add(new_id)
+
+    def match_ids(
+        self, previous: CellManager, codes: dict[CellId_t, str]
+    ) -> list[CellId_t]:
+        """The ids for cells with `codes`, keyed by their fresh ids, in order.
+
+        A cell matching a `previous` cell by code similarity takes its id.
+        """
+        ids = list(match_cell_ids_by_similarity(previous.code_lookup(), codes))
+        self._cell_id_generator.seen_ids.update(ids)
+        return ids
 
     def _build_transaction(
         self, *, new: CellManager, source: TransactionSource

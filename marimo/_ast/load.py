@@ -3,13 +3,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
+
+from msgspec.structs import replace as structs_replace
 
 from marimo import _loggers
 from marimo._ast.app import App, InternalApp
 from marimo._ast.app_config import _AppConfig
 from marimo._ast.cell import CellConfig
 from marimo._ast.cell_id import CellIdGenerator, notebook_cell_ids
+from marimo._ast.compiler import ir_cell_factory
 from marimo._ast.dedent import fixed_dedent
 from marimo._ast.names import (
     DEFAULT_CELL_NAME,
@@ -35,6 +38,9 @@ from marimo._schemas.serialization import (
 from marimo._session.notebook.serializer import get_notebook_serializer
 from marimo._types.ids import CellId_t
 from marimo._utils.marimo_path import MarimoPath
+
+if TYPE_CHECKING:
+    from marimo._ast.cell_manager import CellManager
 
 LOGGER = _loggers.marimo_logger()
 
@@ -147,10 +153,27 @@ def source_cells(
     return cells
 
 
+def _registered_code(cell_def: CellDef, cell: NotebookCell) -> str:
+    """The code that registering `cell` gives its document entry."""
+    # Compiling replaces non-breaking spaces, unless the cell fails to compile.
+    if isinstance(cell_def, UnparsableCell) or "\u00a0" not in cell.code:
+        return cell.code
+    try:
+        return ir_cell_factory(cell_def, cell_id=cell.id)._cell.code
+    except SyntaxError:
+        return cell.code
+
+
 def load_notebook_ir(
-    notebook: NotebookSerialization, filepath: str | None = None
+    notebook: NotebookSerialization,
+    filepath: str | None = None,
+    previous: CellManager | None = None,
 ) -> App:
-    """Load a notebook IR into an App."""
+    """Load a notebook IR into an App.
+
+    With `previous`, cells take the ids of the `previous` cells they match,
+    and reuse their compiled cells when the code is unchanged.
+    """
     # Use filepath from notebook if not explicitly provided
     if filepath is None:
         filepath = notebook.filename
@@ -158,11 +181,22 @@ def load_notebook_ir(
     app = App(**app_options(notebook, filepath), _filename=filepath)
     manager = app._cell_manager
     cells = source_cells(notebook, manager._cell_id_generator)
+    if previous is not None and cells:
+        codes = {
+            cell.id: _registered_code(cell_def, cell)
+            for cell_def, cell in zip(notebook.cells, cells, strict=True)
+        }
+        cells = [
+            structs_replace(cell, id=cell_id)
+            for cell, cell_id in zip(
+                cells, manager.match_ids(previous, codes), strict=True
+            )
+        ]
     for cell_def, cell in zip(notebook.cells, cells, strict=True):
         if isinstance(cell_def, UnparsableCell):
             app._unparsable_source(cell_def.code, cell)
             continue
-        manager.register_ir_cell(cell_def, cell, InternalApp(app))
+        manager.register_ir_cell(cell_def, cell, InternalApp(app), previous)
     if notebook.header and notebook.header.value:
         app._header = notebook.header.value
     return app
@@ -271,11 +305,16 @@ def read_notebook(filename: str | Path | None) -> NotebookSerialization | None:
     return notebook_ir
 
 
-def load_app(filename: str | Path | None) -> App | None:
+def load_app(
+    filename: str | Path | None, previous: CellManager | None = None
+) -> App | None:
     """Load and return app from a marimo-generated module.
 
     Args:
         filename: Path to a marimo notebook file (.py or .md)
+        previous: Cell manager of an earlier load of the notebook. Cells
+            take the ids of the cells they match in it, and reuse its
+            compiled cells when the code is unchanged.
 
     Returns:
         The marimo App instance if the file exists and contains valid code,
@@ -291,8 +330,8 @@ def load_app(filename: str | Path | None) -> App | None:
     if notebook_ir is None:
         return None
     try:
-        app = load_notebook_ir(notebook_ir)
-        app._cell_manager.ensure_one_cell()
+        app = load_notebook_ir(notebook_ir, previous=previous)
+        app._cell_manager.ensure_one_cell(previous)
         return app
     except MarimoFileError as e:
         LOGGER.error(FAILED_LOAD_NOTEBOOK_MESSAGE)

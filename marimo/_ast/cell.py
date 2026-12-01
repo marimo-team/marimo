@@ -237,6 +237,24 @@ class CellImpl:
         self.config.configure(update)
         return self
 
+    def as_compiled(self) -> CellImpl:
+        """A copy as the compiler returns it.
+
+        Keeps the analysis of the code and drops the mutable fields: the
+        config and everything a runtime records on the cell.
+        """
+        return dataclasses.replace(
+            self,
+            config=CellConfig(),
+            import_workspace=ImportWorkspace(
+                is_import_block=self.import_workspace.is_import_block
+            ),
+            _status=RuntimeState(),
+            _run_result_status=RunResultStatus(),
+            _stale=CellStaleState(),
+            _output=CellOutput(),
+        )
+
     @property
     def runtime_state(self) -> RuntimeStateType | None:
         """Gets the current runtime state of the cell.
