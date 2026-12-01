@@ -844,7 +844,9 @@ def test_a_sql_error_keeps_its_hint_and_counts_its_column_in_utf16() -> None:
     )
     t.feed(cell_output("c", CellOutput.errors([error], code=code)))
 
-    completed = t.finish()[0]
+    (completed,) = t.feed(
+        msgspec.structs.replace(running("c"), phase="completed")
+    )
     assert isinstance(completed, Completed)
     assert isinstance(completed.outcome, ExecutionFailedOutcome)
     assert (
@@ -853,6 +855,17 @@ def test_a_sql_error_keeps_its_hint_and_counts_its_column_in_utf16() -> None:
     assert completed.outcome.error.range == _point(
         0, len('x = "𝄞"; '.encode("utf-16-le")) // 2
     )
+    assert t._executions[completed.execution_id].code is None
+
+    assert t.finish() == [Done(RunId("r1"), "failed")]
+    late = CellOutput(
+        channel=CellChannel.OUTPUT, mimetype="text/plain", data="late"
+    )
+    assert t.feed(cell_output("c", late)) == [
+        Displayed(
+            completed.execution_id, Media(mimetype="text/plain", data="late")
+        )
+    ]
 
 
 def test_definers_follow_the_document_when_the_translator_knows_it() -> None:
