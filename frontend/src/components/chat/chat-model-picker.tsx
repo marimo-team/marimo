@@ -229,7 +229,7 @@ export function ChatModelPicker({
                   const outputPrice = formatTokenPrice(output);
                   const priceDescription =
                     input !== undefined || output !== undefined
-                      ? `Catalog price in USD per 1M tokens. Input ${input === undefined ? "unknown" : inputPrice}, output ${output === undefined ? "unknown" : outputPrice}.`
+                      ? `Reference pricing in USD per million tokens. Input ${input === undefined ? "unknown" : inputPrice}, output ${output === undefined ? "unknown" : outputPrice}. Your provider’s rates may differ.`
                       : undefined;
                   return (
                     <CommandItem
