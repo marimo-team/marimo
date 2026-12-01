@@ -18,7 +18,6 @@ if TYPE_CHECKING:
     from marimo._runtime.runner.hook_context import (
         OnFinishHookContext,
         PreExecutionHookContext,
-        PreparationHookContext,
     )
     from marimo._runtime.runtime import Kernel
     from marimo._types.ids import CellId_t
@@ -36,7 +35,6 @@ class AutoreloadManager:
         self._running_cell: CellId_t | None = None
         self._run_scanned = False
 
-        kernel._hooks.add_preparation(self._preparation_hook)
         kernel._hooks.add_pre_execution(self._pre_execution_hook)
         # Re-arm the watcher after every kernel run, regardless of trigger.
         kernel._hooks.add_on_finish(self._on_finish_hook)
@@ -91,9 +89,15 @@ class AutoreloadManager:
         if self._reloader is not None:
             self._reloader.forget_cell(cell_id)
 
-    def _preparation_hook(self, ctx: PreparationHookContext) -> None:
-        del ctx
+    @contextlib.contextmanager
+    def run_scope(self) -> Iterator[None]:
+        """Track scans for this runner and restore the outer run on exit."""
+        outer_run_scanned = self._run_scanned
         self._run_scanned = False
+        try:
+            yield
+        finally:
+            self._run_scanned = outer_run_scanned
 
     def _pre_execution_hook(
         self, cell: CellImpl, ctx: PreExecutionHookContext
@@ -128,7 +132,8 @@ class AutoreloadManager:
                     reload=True,
                     skip_non_user_modules=True,
                 )
-                self._run_scanned = cell_id is not None
+                if cell_id is not None:
+                    self._run_scanned = True
             if cell_id is not None:
                 self._reloader.record_cell_run(cell_id)
                 # Ensure watcher queue is consistent with kernel state.
