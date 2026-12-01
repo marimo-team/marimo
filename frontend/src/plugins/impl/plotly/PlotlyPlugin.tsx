@@ -4,6 +4,7 @@ import type * as Plotly from "plotly.js";
 import { z } from "zod";
 import type { IPlugin, IPluginProps, Setter } from "@/plugins/types";
 import { Logger } from "@/utils/Logger";
+import { migrateLegacyMapbox } from "./legacy-mapbox";
 import type { Figure } from "./Plot";
 
 import "./plotly.css";
@@ -58,7 +59,9 @@ export class PlotlyPlugin implements IPlugin<T, Data> {
   public tagName = "marimo-plotly";
 
   public validator = z.object({
-    figure: z.looseObject({}).transform((spec) => spec as unknown as Figure),
+    figure: z
+      .looseObject({})
+      .transform((spec) => migrateLegacyMapbox(spec) as unknown as Figure),
     config: z.looseObject({}),
   });
 
