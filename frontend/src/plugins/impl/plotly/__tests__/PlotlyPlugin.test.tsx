@@ -5,7 +5,7 @@ import { Suspense } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { SetupMocks } from "@/__mocks__/common";
 import type { Setter } from "@/plugins/types";
-import { PlotlyComponent } from "../PlotlyPlugin";
+import { PlotlyComponent, PlotlyPlugin } from "../PlotlyPlugin";
 
 SetupMocks.resizeObserver();
 
@@ -72,6 +72,19 @@ function renderPlotly(config: Record<string, unknown>) {
 }
 
 describe("PlotlyPlugin", () => {
+  it("migrates legacy mapbox figures when validating the plugin data", () => {
+    const { figure } = new PlotlyPlugin().validator.parse({
+      figure: {
+        data: [{ type: "scattermapbox", lat: [1], lon: [2] }],
+        layout: { mapbox: { style: "open-street-map" } },
+      },
+      config: {},
+    });
+
+    expect(figure.data).toEqual([{ type: "scattermap", lat: [1], lon: [2] }]);
+    expect(figure.layout).toEqual({ map: { style: "open-street-map" } });
+  });
+
   it("does not offer to upload the figure to plotly cloud by default", async () => {
     renderPlotly({});
 

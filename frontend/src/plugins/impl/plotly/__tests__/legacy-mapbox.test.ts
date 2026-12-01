@@ -53,6 +53,71 @@ describe("migrateLegacyMapbox", () => {
     ]);
   });
 
+  it("migrates mapbox keypaths in updatemenus and slider args", () => {
+    const figure = migrateLegacyMapbox({
+      data: [],
+      layout: {
+        updatemenus: [
+          {
+            buttons: [
+              {
+                label: "dark",
+                method: "relayout",
+                args: ["mapbox.style", "dark"],
+              },
+              {
+                label: "zoom",
+                method: "relayout",
+                args: [{ "mapbox2.zoom": 3 }],
+              },
+              { label: "size", method: "restyle", args: ["marker.size", [10]] },
+            ],
+          },
+        ],
+        sliders: [
+          { steps: [{ method: "relayout", args: ["mapbox.center.lat", 1] }] },
+        ],
+      },
+    });
+
+    expect(figure.layout).toEqual({
+      updatemenus: [
+        {
+          buttons: [
+            { label: "dark", method: "relayout", args: ["map.style", "dark"] },
+            { label: "zoom", method: "relayout", args: [{ "map2.zoom": 3 }] },
+            { label: "size", method: "restyle", args: ["marker.size", [10]] },
+          ],
+        },
+      ],
+      sliders: [
+        { steps: [{ method: "relayout", args: ["map.center.lat", 1] }] },
+      ],
+    });
+  });
+
+  it("does not treat inherited object keys as legacy trace types", () => {
+    const figure = migrateLegacyMapbox({
+      data: [{ type: "constructor" }],
+      layout: {},
+    });
+
+    expect(figure.data).toEqual([{ type: "constructor" }]);
+  });
+
+  it("does not mutate its input", () => {
+    const original = {
+      data: [{ type: "scattermapbox", subplot: "mapbox" }],
+      layout: { mapbox: { accesstoken: "secret" } },
+      frames: null,
+    };
+    const snapshot = structuredClone(original);
+
+    migrateLegacyMapbox(original);
+
+    expect(original).toEqual(snapshot);
+  });
+
   it("leaves figures without legacy map traces untouched", () => {
     const original = {
       data: [

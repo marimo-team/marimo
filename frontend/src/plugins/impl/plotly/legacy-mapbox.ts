@@ -6,21 +6,31 @@
 
 type Spec = Record<string, unknown>;
 
-const LEGACY_TRACE_TYPES: Record<string, string> = {
-  scattermapbox: "scattermap",
-  choroplethmapbox: "choroplethmap",
-  densitymapbox: "densitymap",
-};
+const LEGACY_TRACE_TYPES = new Map([
+  ["scattermapbox", "scattermap"],
+  ["choroplethmapbox", "choroplethmap"],
+  ["densitymapbox", "densitymap"],
+]);
 
 // "mapbox", "mapbox2", ... -> "map", "map2", ...
 const LEGACY_SUBPLOT_ID = /^mapbox(\d*)$/;
+// "mapbox.style", "mapbox2.zoom", ... -> "map.style", "map2.zoom", ...
+const LEGACY_KEYPATH = /^mapbox(\d*)(?=\.)/;
 
 function toModernSubplotId(id: string): string {
   return id.replace(LEGACY_SUBPLOT_ID, "map$1");
 }
 
+function toModernKeypath(keypath: string): string {
+  return keypath.replace(LEGACY_KEYPATH, "map$1");
+}
+
 function isSpec(value: unknown): value is Spec {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function mapItems(items: unknown, migrate: (item: unknown) => unknown) {
+  return Array.isArray(items) ? items.map(migrate) : items;
 }
 
 function migrateTrace(trace: unknown): unknown {
@@ -31,7 +41,7 @@ function migrateTrace(trace: unknown): unknown {
   return {
     ...rest,
     ...(typeof type === "string" && {
-      type: LEGACY_TRACE_TYPES[type] ?? type,
+      type: LEGACY_TRACE_TYPES.get(type) ?? type,
     }),
     ...(typeof subplot === "string" && {
       subplot: toModernSubplotId(subplot),
@@ -39,8 +49,41 @@ function migrateTrace(trace: unknown): unknown {
   };
 }
 
-function migrateTraces(traces: unknown): unknown {
-  return Array.isArray(traces) ? traces.map(migrateTrace) : traces;
+// Button and slider args are relayout/restyle arguments, e.g. the commonly
+// used style switcher `["mapbox.style", "dark"]` or `[{ "mapbox.zoom": 3 }]`
+function migrateArgs(args: unknown): unknown {
+  return mapItems(args, (arg) => {
+    if (typeof arg === "string") {
+      return toModernKeypath(arg);
+    }
+    if (isSpec(arg)) {
+      return Object.fromEntries(
+        Object.entries(arg).map(([key, value]) => [
+          toModernKeypath(key),
+          value,
+        ]),
+      );
+    }
+    return arg;
+  });
+}
+
+function migrateControl(control: unknown): unknown {
+  return isSpec(control)
+    ? { ...control, args: migrateArgs(control.args) }
+    : control;
+}
+
+function migrateUpdateMenu(menu: unknown): unknown {
+  return isSpec(menu)
+    ? { ...menu, buttons: mapItems(menu.buttons, migrateControl) }
+    : menu;
+}
+
+function migrateSlider(slider: unknown): unknown {
+  return isSpec(slider)
+    ? { ...slider, steps: mapItems(slider.steps, migrateControl) }
+    : slider;
 }
 
 function migrateLayout(layout: unknown): unknown {
@@ -57,21 +100,31 @@ function migrateLayout(layout: unknown): unknown {
     const { accesstoken: _accesstoken, ...subplot } = value;
     migrated[toModernSubplotId(key)] = subplot;
   }
-  return migrated;
+  return {
+    ...migrated,
+    ...("updatemenus" in migrated && {
+      updatemenus: mapItems(migrated.updatemenus, migrateUpdateMenu),
+    }),
+    ...("sliders" in migrated && {
+      sliders: mapItems(migrated.sliders, migrateSlider),
+    }),
+  };
 }
 
 function migrateFrame(frame: unknown): unknown {
-  return isSpec(frame) ? { ...frame, data: migrateTraces(frame.data) } : frame;
+  return isSpec(frame)
+    ? { ...frame, data: mapItems(frame.data, migrateTrace) }
+    : frame;
 }
 
 /** Rewrites `scattermapbox`-style figures to their `scattermap` equivalents. */
 export function migrateLegacyMapbox(figure: Spec): Spec {
   return {
     ...figure,
-    data: migrateTraces(figure.data),
+    data: mapItems(figure.data, migrateTrace),
     layout: migrateLayout(figure.layout),
-    ...(Array.isArray(figure.frames) && {
-      frames: figure.frames.map(migrateFrame),
+    ...("frames" in figure && {
+      frames: mapItems(figure.frames, migrateFrame),
     }),
   };
 }
