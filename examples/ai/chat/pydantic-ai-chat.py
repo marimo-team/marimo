@@ -4,6 +4,7 @@
 #     "httpx==0.28.1",
 #     "marimo>=0.21.1",
 #     "pydantic==2.12.5",
+#     "pydantic-ai-slim[anthropic,google,openai]>=2.34.0,<3.0.0",
 # ]
 # ///
 
