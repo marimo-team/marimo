@@ -1,6 +1,10 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import subprocess
+import sys
+import textwrap
+
 import pytest
 
 from marimo._utils.url import is_url
@@ -17,3 +21,30 @@ from marimo._utils.url import is_url
 )
 def test_is_url_accepts_valid_ports(url: str) -> None:
     assert is_url(url)
+
+
+def test_url_pattern_compiled_on_first_use_only() -> None:
+    # Subprocess, because this test module has already imported `url`.
+    script = textwrap.dedent(
+        """
+        import re
+
+        compiled = []
+        original_compile = re.compile
+
+        def counting_compile(pattern, flags=0):
+            if isinstance(pattern, str) and "private_ip" in pattern:
+                compiled.append(pattern)
+            return original_compile(pattern, flags)
+
+        re.compile = counting_compile
+
+        from marimo._utils.url import is_url
+
+        assert compiled == [], "URL pattern compiled at import"
+        assert is_url("https://marimo.io")
+        assert not is_url("not a url")
+        assert len(compiled) == 1, len(compiled)
+        """
+    )
+    subprocess.run([sys.executable, "-c", script], check=True)
