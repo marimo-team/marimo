@@ -19,6 +19,8 @@ from marimo._core.operations import Reply
 from marimo._core.result import Err, Ok, Result
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from marimo._core.backend import RequestInfo
     from marimo._core.operations import Mutations, NotebookBridge
 
@@ -231,15 +233,32 @@ async def dispatch(
     context: _ContextT,
 ) -> Reply:
     """Serve a call once per idempotency key."""
+    return await dispatch_mutation(
+        mutations,
+        call,
+        notebook_id=None
+        if isinstance(call, api.Host.Create.Call)
+        else call.params.notebook_id,
+        key=call.headers.idempotency_key,
+        handle=lambda: served.handle(call, context),
+    )
+
+
+async def dispatch_mutation(
+    mutations: Mutations,
+    call: msgspec.Struct,
+    *,
+    notebook_id: str | None,
+    key: str,
+    handle: Callable[[], Awaitable[api.Result]],
+) -> Reply:
     try:
         outcome = await mutations.execute(
             str(call.__struct_config__.tag),
-            notebook_id=None
-            if isinstance(call, api.Host.Create.Call)
-            else call.params.notebook_id,
-            key=call.headers.idempotency_key,
+            notebook_id=notebook_id,
+            key=key,
             payload=call,
-            call=lambda: served.handle(call, context),
+            call=handle,
         )
     except HostError as e:
         failure = e.problem()

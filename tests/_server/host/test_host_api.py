@@ -1240,6 +1240,18 @@ async def test_execution_permissions_are_independent(
             assert len(harness.backend().calls) == calls_before
 
 
+async def test_breakpoints_require_a_live_runtime(harness: Harness) -> None:
+    response = await finished(
+        harness.app,
+        "PUT",
+        f"/extensions/marimo.breakpoints/notebooks/{harness.notebook_id}",
+        headers=key("set"),
+        body=b'{"cells":{}}',
+    )
+    assert response.status == 409
+    assert response.json()["type"] == "urn:marimo:problem:no-runtime"
+
+
 async def test_runtime_interrupt_over_http(harness: Harness) -> None:
     app, nid = harness.app, harness.notebook_id
     interrupt = f"/notebooks/{nid}/runtime/interrupt"

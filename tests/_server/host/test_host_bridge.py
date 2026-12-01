@@ -703,7 +703,12 @@ async def test_a_new_session_replaces_a_read_without_host_edits(
 
     assert [cell.code for cell in notebook.document] == ["x = 2"]
     assert notebook.saved_etag == notebook.document.etag
-    assert names(events)[-3:] == ["cell", "document", "runtime"]
+    assert names(events)[-4:] == [
+        "cell",
+        "document",
+        "marimo.breakpoints",
+        "runtime",
+    ]
     assert session.notifications == []
     bridge.close()
 

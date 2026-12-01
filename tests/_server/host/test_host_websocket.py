@@ -79,6 +79,57 @@ def session_host(
     return app, bridge, session
 
 
+def test_host_breakpoint_update_reaches_the_kernel_and_filtered_stream(
+    session_host: tuple[Starlette, SessionBridge, FakeSession],
+) -> None:
+    from marimo._runtime.commands import SetBreakpointsCommand
+
+    app, bridge, session = session_host
+    with TestClient(with_client_address(app)) as client:
+        assert client.portal is not None
+        client.portal.call(bridge.open)
+        try:
+            (notebook_id,) = bridge.host.notebooks
+            path = f"{HOST_API_PATH}/extensions/marimo.breakpoints/notebooks/{notebook_id}"
+            url = f"ws://{AUTHORITY}{HOST_API_PATH}/notebooks/{notebook_id}/events/ws?kinds=marimo.breakpoints"
+            with client.websocket_connect(url, headers=AUTH) as socket:
+                initial, ready = socket_snapshot(socket)
+                assert initial["event"] == "marimo.breakpoints"
+                assert ready["event"] == "ready"
+                before = len(session.commands)
+                headers = {**AUTH, "Idempotency-Key": "set-lines"}
+                for invalid in ({"": [1]}, {"cell": [0]}):
+                    refused = client.put(
+                        f"http://{AUTHORITY}{path}",
+                        headers=headers,
+                        json={"cells": invalid},
+                    )
+                    assert refused.status_code == 400
+                lines = {session.document.cell_ids[0]: [2]}
+                for _ in range(2):
+                    response = client.put(
+                        f"http://{AUTHORITY}{path}",
+                        headers=headers,
+                        json={"cells": lines},
+                    )
+                    assert response.status_code == 200, response.text
+                assert session.commands[before:] == [
+                    SetBreakpointsCommand(breakpoints=lines)
+                ]
+                update = socket.receive_json()
+                data = update["data"]
+                assert data["request_id"] == "set-lines"
+                assert data["marimo.breakpoints"] == response.json()
+            with client.websocket_connect(
+                url, headers={**AUTH, "Last-Event-ID": ready["id"]}
+            ) as resumed:
+                replay, ready = socket_snapshot(resumed)
+                assert replay == update
+                assert ready["event"] == "ready"
+        finally:
+            client.portal.call(bridge.close)
+
+
 def test_snapshot_is_private_and_precedes_updates_during_accept(
     session_host: tuple[Starlette, SessionBridge, FakeSession],
 ) -> None:
