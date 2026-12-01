@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 from pathlib import Path
 from textwrap import dedent
@@ -783,6 +784,69 @@ def test_markdown_empty() -> None:
     ids = list(app.cell_manager.cell_ids())
     assert len(ids) == 1
     assert app.cell_manager.cell_data_at(ids[0]).code == ""
+
+
+def test_md_to_py_runs_with_marimo_import(tmp_path: Path) -> None:
+    md = dedent(
+        """
+        Start a notebook with
+
+        ```python
+        import marimo as mo
+        ```
+
+        ```python {.marimo}
+        print(mo.__name__)
+        ```
+        """
+    )
+    path = tmp_path / "notebook.py"
+    path.write_text(md_to_py(md), encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "marimo\n"
+
+
+@pytest.mark.parametrize(
+    "import_line", ["import marimo as mo", "import math, marimo as mo"]
+)
+def test_md_to_py_keeps_authored_marimo_import(import_line: str) -> None:
+    md = dedent(
+        f"""
+        # Hello
+
+        ```python {{.marimo}}
+        {import_line}
+        ```
+        """
+    )
+    assert md_to_py(md).count("marimo as mo") == 1
+
+
+def test_md_to_py_with_wildcard_import_adds_marimo_import() -> None:
+    md = dedent(
+        """
+        # Stats
+
+        ```python {.marimo}
+        from statsmodels.api import *
+        ```
+        """
+    )
+    assert md_to_py(md).count("import marimo as mo") == 1
+
+
+def test_md_to_py_skips_marimo_import_for_python_cells() -> None:
+    md = dedent(
+        """
+        ```python {.marimo}
+        x = 1
+        ```
+        """
+    )
+    assert "import marimo as mo" not in md_to_py(md)
 
 
 def test_python_to_md_header() -> None:

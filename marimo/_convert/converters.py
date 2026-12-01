@@ -127,11 +127,14 @@ class MarimoConvert:
         Args:
             source: Markdown source code string
         """
+        from marimo._convert.common.format import with_marimo_import
         from marimo._convert.markdown.to_ir import (
             convert_from_md_to_marimo_ir,
         )
 
-        return MarimoConvert.from_ir(convert_from_md_to_marimo_ir(source))
+        return MarimoConvert.from_ir(
+            with_marimo_import(convert_from_md_to_marimo_ir(source))
+        )
 
     @staticmethod
     def from_ipynb(source: str) -> MarimoConverterIntermediate:

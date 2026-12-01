@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from marimo._ast.app import InternalApp
 from marimo._ast.load import load_notebook_ir
+from marimo._convert.common.format import with_marimo_import
 from marimo._runtime.dataflow import topological_sort
 from marimo._schemas.serialization import NotebookSerialization
 from marimo._version import __version__
@@ -45,7 +46,7 @@ def _header_for_script(ir: NotebookSerialization) -> str:
 
 
 def convert_from_ir_to_script(ir: NotebookSerialization) -> str:
-    app = InternalApp(load_notebook_ir(ir))
+    app = InternalApp(load_notebook_ir(with_marimo_import(ir)))
 
     # Check if any code is async, if so, raise an error
     for cell in app.cell_manager.cells():

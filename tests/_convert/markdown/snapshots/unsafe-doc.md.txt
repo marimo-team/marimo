@@ -3,6 +3,10 @@ title: Casually malicious md
 marimo-version: 0.0.0
 ---
 
+```python {.marimo hide_code="true"}
+import marimo as mo
+```
+
 What happens if I just leave a """
 " ' ! @ # $ % ^ & * ( ) + = - _ [ ] { } | \ /
 
