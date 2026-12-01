@@ -14,6 +14,7 @@ from marimo._ast.parse import parse_notebook
 from marimo._ast.toplevel import TopLevelStatus
 from marimo._ast.visitor import VariableData
 from marimo._types.ids import CellId_t
+from tests._runtime._helpers.performance import assert_gc_budget
 from tests.utils import assert_call_counts
 
 if TYPE_CHECKING:
@@ -216,24 +217,8 @@ def test_parse_notebook_pauses_gc() -> None:
         ["_"] * size,
         [CellConfig() for _ in range(size)],
     )
-    collections = 0
-
-    def count(phase: str, info: dict[str, int]) -> None:
-        nonlocal collections
-        del info
-        collections += phase == "start"
-
-    threshold = gc.get_threshold()
-    # A tiny threshold makes unpaused parsing collect about a thousand
-    # times; paused, only the allocations around the pause can.
-    gc.set_threshold(10)
-    gc.callbacks.append(count)
-    try:
+    with assert_gc_budget(10):
         notebook = parse_notebook(contents)
-    finally:
-        gc.callbacks.remove(count)
-        gc.set_threshold(*threshold)
     assert notebook is not None
     assert len(notebook.cells) == size
-    assert collections <= 10
     assert gc.isenabled()
