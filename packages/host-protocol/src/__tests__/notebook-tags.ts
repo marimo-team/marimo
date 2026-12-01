@@ -1,7 +1,7 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import { Schema } from "effect";
-import { HttpApiEndpoint, OpenApi } from "effect/http-api";
+import { HttpApiEndpoint, HttpApiError, OpenApi } from "effect/http-api";
 import * as P from "../api/Parameters.ts";
 import { defineHostExtension } from "../marimo/defineHostExtension.ts";
 import * as Problems from "../Problems.ts";
@@ -21,7 +21,24 @@ const replace = HttpApiEndpoint.put("replaceTags", "/", {
 })
   .annotate(OpenApi.Identifier, "notebook.extensions.tags.replace")
   .annotate(OpenApi.Summary, "Replace the notebook tags");
-const clear = HttpApiEndpoint.post("clearTags", "/clear", common)
+class StaleTagsProblem extends HttpApiError.Problem<StaleTagsProblem>()(
+  "StaleTagsProblem",
+  { type: "urn:marimo:problem:stale-tags", status: 412, title: "Tags changed" },
+  {},
+) {}
+
+const clear = HttpApiEndpoint.post("clearTags", "/:tag_set/clear", {
+  ...common,
+  params: Schema.Struct({
+    notebook_id: P.NotebookId,
+    tag_set: Schema.String.annotate({ identifier: "TagSetId" }),
+  }),
+  headers: Schema.Struct({
+    "idempotency-key": P.IdempotencyKey,
+    "tag-revision": Schema.String.annotate({ identifier: "TagRevision" }),
+  }),
+  error: [...Problems.Mutation.members, StaleTagsProblem],
+})
   .annotate(OpenApi.Identifier, "notebook.extensions.tags.clear")
   .annotate(OpenApi.Summary, "Clear the notebook tags");
 export const notebookTags = defineHostExtension({
