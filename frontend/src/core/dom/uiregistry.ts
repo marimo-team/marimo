@@ -130,13 +130,15 @@ export class UIElementRegistry {
    * @param cellId - stringified cellId
    */
   public removeElementsByCell(cellId: CellId) {
-    const objectIds = [...this.entries.keys()].filter((objectId) =>
-      objectId.startsWith(`${cellId}-`),
-    );
-
-    objectIds.forEach((objectId) => {
-      this.entries.delete(objectId);
-    });
+    const prefix = `${cellId}-`;
+    for (const objectId of this.entries.keys()) {
+      if (
+        objectId.startsWith(prefix) &&
+        objectId.indexOf("-", prefix.length) === -1
+      ) {
+        this.entries.delete(objectId);
+      }
+    }
   }
 
   /**
