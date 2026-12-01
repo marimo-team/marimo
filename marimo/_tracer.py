@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast
 
 from marimo import _loggers
 from marimo._config.settings import GLOBAL_SETTINGS
@@ -14,11 +14,13 @@ from marimo._utils.platform import is_pyodide
 LOGGER = _loggers.marimo_logger()
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping, Sequence
+    from collections.abc import Callable, Iterator, Mapping, Sequence
     from pathlib import Path
 
     from opentelemetry import trace
     from opentelemetry.sdk.resources import Resource
+
+_F = TypeVar("_F", bound="Callable[..., Any]")
 
 
 class MockSpan:
@@ -68,6 +70,20 @@ class MockSpan:
         yield
 
 
+class _MockSpanContext:
+    """No-op span usable both as a context manager and as a decorator."""
+
+    def __enter__(self) -> MockSpan:
+        return MockSpan()
+
+    def __exit__(self, *args: object) -> None:
+        del args
+
+    def __call__(self, func: _F) -> _F:
+        # Return `func` itself so disabled tracing costs nothing per call.
+        return func
+
+
 class MockTracer:
     @contextmanager
     def start_span(self, *args: Any, **kwargs: Any) -> Any:
@@ -75,10 +91,11 @@ class MockTracer:
 
         return MockSpan()
 
-    @contextmanager
-    def start_as_current_span(self, *args: Any, **kwargs: Any) -> Any:
+    def start_as_current_span(
+        self, *args: Any, **kwargs: Any
+    ) -> _MockSpanContext:
         del args, kwargs
-        yield MockSpan()
+        return _MockSpanContext()
 
 
 TRACE_FILENAME = os.path.join("traces", "spans.jsonl")
