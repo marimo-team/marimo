@@ -487,12 +487,20 @@ class _AsyncHTTPClient:
         raise ValueError("Failed to send request")
 
 
+class _UpstreamUnavailableError(ConnectionRefusedError):
+    pass
+
+
 class ProxyMiddleware:
+    websocket_max_retries = 5
+    websocket_retry_delay = 0.25  # seconds
+    websocket_retry_backoff = 1.5
+
     def __init__(
         self,
         app: ASGIApp,
         proxy_path: str,
-        target_url: str | Callable[[str], str],
+        target_url: str | Callable[[str], str | None],
         connection_error_handler: Callable[
             [ConnectionRefusedError, str], Response
         ]
@@ -538,10 +546,14 @@ class ProxyMiddleware:
         )
 
     def _get_target_url(self, path: str) -> str:
-        if callable(self.target_url):
-            return self.target_url(path)
-
-        return self.target_url
+        target_url = (
+            self.target_url(path)
+            if callable(self.target_url)
+            else self.target_url
+        )
+        if target_url is None:
+            raise _UpstreamUnavailableError("Upstream has no address yet")
+        return target_url
 
     def _get_ws_url(self, path: str) -> str:
         url = urljoin(self._get_target_url(path), path)
@@ -606,27 +618,25 @@ class ProxyMiddleware:
                 scope, receive, send
             )
 
-        target_base = self._get_target_url(request.url.path)
         target_path = request.url.path
         target_query = request.url.query.encode("utf-8")
-
-        # Create client if needed (for dynamic target URLs)
-        client = _AsyncHTTPClient(base_url=target_base)
 
         # Construct the URL object with path and query
         url = type("URL", (), {"path": target_path, "query": target_query})()
 
         headers = {k.decode(): v.decode() for k, v in request.headers.raw}
 
-        rp_req = client.build_request(
-            request.method,
-            url,
-            headers=headers,
-            content=request.stream(),
-        )
-
         response: StreamingResponse | Response
         try:
+            client = _AsyncHTTPClient(
+                base_url=self._get_target_url(request.url.path)
+            )
+            rp_req = client.build_request(
+                request.method,
+                url,
+                headers=headers,
+                content=request.stream(),
+            )
             rp_resp = await client.send(rp_req, stream=True)
             response = StreamingResponse(
                 rp_resp.aiter_raw(),
@@ -676,18 +686,17 @@ class ProxyMiddleware:
                 if k != TOKEN_QUERY_PARAM
             ]
             query = f"?{'&'.join(encoded_params)}" if encoded_params else ""
-            ws_url = self._get_ws_url(path) + query
             await websocket.accept()
 
-            # Try to connect to the upstream WebSocket with retries
-            max_retries = 5
-            exponential_backoff = 1.5
+            max_retries = self.websocket_max_retries
 
             async def get_client() -> ClientConnection:
-                retry_delay = 0.25  # seconds
+                retry_delay = self.websocket_retry_delay
 
                 for attempt in range(max_retries):
                     try:
+                        # The target may be assigned while we retry.
+                        ws_url = self._get_ws_url(path) + query
                         ws_client = await connect(
                             ws_url, additional_headers=self.websocket_headers
                         )
@@ -710,7 +719,7 @@ class ProxyMiddleware:
 
                         if attempt < max_retries - 1:
                             await asyncio.sleep(retry_delay)
-                            retry_delay *= exponential_backoff
+                            retry_delay *= self.websocket_retry_backoff
                         else:
                             LOGGER.error(
                                 f"Failed to connect to {path} after {max_retries} attempts. Final error: {e}"
@@ -778,6 +787,11 @@ class ProxyMiddleware:
                             task.cancel()
                     await safe_close()
                     await ws_client.close()
+        except _UpstreamUnavailableError:
+            await safe_close(
+                code=WebSocketCodes.TRY_AGAIN_LATER,
+                reason="Upstream unavailable",
+            )
         except Exception as e:
             LOGGER.error(f"WebSocket proxy error for {path}: {e}")
             # Check if this is a connection error suggesting the LSP server isn't running

@@ -48,6 +48,11 @@ class LspServer(ABC):
         # This credential stays between the proxy and its child process.
         return secrets.token_urlsafe(32)
 
+    @property
+    def url(self) -> str | None:
+        """`None` until a port is assigned."""
+        return f"http://127.0.0.1:{self.port}" if self.port else None
+
     @abstractmethod
     async def start(self) -> AlertNotification | None:
         pass
