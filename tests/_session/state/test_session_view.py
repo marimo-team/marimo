@@ -49,6 +49,7 @@ from marimo._messaging.notification import (
     PackageStatusType,
     PdbInputNotification,
     PdbOutputNotification,
+    RemoveUIElementsNotification,
     SQLDatabaseMetadata,
     SQLMetadata,
     SQLSchemaListPreviewNotification,
@@ -56,6 +57,7 @@ from marimo._messaging.notification import (
     SQLTablePreviewNotification,
     StartupLogsNotification,
     StartupProgressNotification,
+    UIElementMessageNotification,
     VariableDeclarationNotification,
     VariableRemoval,
     VariablesNotification,
@@ -80,7 +82,13 @@ from marimo._session.state.session_view import (
     SnapshotScope,
 )
 from marimo._sql.engines.duckdb import INTERNAL_DUCKDB_ENGINE
-from marimo._types.ids import CellId_t, RequestId, VariableName, WidgetModelId
+from marimo._types.ids import (
+    CellId_t,
+    RequestId,
+    UIElementId,
+    VariableName,
+    WidgetModelId,
+)
 from marimo._utils.parse_dataclass import parse_raw
 
 cell_id = CellId_t("cell_1")
@@ -445,6 +453,53 @@ def test_model_update_without_open_ignored(
         )
     )
     assert model_id not in session_view.model_states
+
+
+def test_remove_ui_elements_drops_their_messages(
+    session_view: SessionView,
+) -> None:
+    def message(
+        ui_element: str, chunk: int = 0
+    ) -> UIElementMessageNotification:
+        return UIElementMessageNotification(
+            ui_element=UIElementId(ui_element),
+            message={"type": "stream_chunk", "chunk": chunk},
+        )
+
+    def replayed_messages() -> list[UIElementMessageNotification]:
+        return [
+            notification
+            for notification in session_view.snapshot_notifications()
+            if isinstance(notification, UIElementMessageNotification)
+        ]
+
+    removal = RemoveUIElementsNotification(cell_id=CellId_t("Hbol"))
+    sibling_messages = [message("Hbolx-0"), message("Hbol-details-0")]
+    for notification in sibling_messages:
+        session_view.add_notification(notification)
+    # Elements are numbered per run, so a rerun reuses `Hbol-0`.
+    for run in range(3):
+        session_view.add_notification(removal)
+        session_view.add_notification(message("Hbol-0", run))
+    session_view.add_notification(message("Hbol-0", 3))
+    session_view.add_notification(message("Hbol-1"))
+
+    assert replayed_messages() == [
+        *sibling_messages,
+        message("Hbol-0", 2),
+        message("Hbol-0", 3),
+        message("Hbol-1"),
+    ]
+
+    session_view.add_notification(removal)
+
+    assert replayed_messages() == sibling_messages
+
+    session_view.add_notification(
+        RemoveUIElementsNotification(cell_id=CellId_t("Hbol-details"))
+    )
+
+    assert replayed_messages() == [message("Hbolx-0")]
 
 
 def test_model_multiple_models(session_view: SessionView) -> None:
