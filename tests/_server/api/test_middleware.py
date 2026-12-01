@@ -786,7 +786,7 @@ def _mock_lsp_server(server_id: str, port: int):
     return MockLspServer(port=port)
 
 
-def _resolved_target(middleware: Middleware) -> str:
+def _resolved_target(middleware: Middleware) -> str | None:
     return middleware.kwargs["target_url"]("")
 
 
@@ -872,6 +872,10 @@ class TestLspProxyAuth:
     def lsp_app(self) -> Starlette:
         return self._make_lsp_app(_mock_lsp_server("test-lsp", 8888))
 
+    @pytest.fixture
+    def no_retry_delay(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(ProxyMiddleware, "websocket_retry_delay", 0)
+
     def test_http_unauthenticated_is_rejected(
         self, lsp_app: Starlette
     ) -> None:
@@ -945,6 +949,50 @@ class TestLspProxyAuth:
             headers=token_header("fake-token"),
         )
         assert response.status_code != 401, response.text
+
+    @pytest.mark.usefixtures("no_retry_delay")
+    def test_proxy_unavailable_before_port_allocation(self) -> None:
+        client = TestClient(
+            self._make_lsp_app(_mock_lsp_server("test-lsp", 0))
+        )
+        headers = token_header("fake-token")
+        assert client.get("/lsp/test-lsp", headers=headers).status_code == 503
+        with client.websocket_connect(
+            "/lsp/test-lsp", headers=headers
+        ) as websocket:
+            with pytest.raises(WebSocketDisconnect) as exc:
+                websocket.receive_text()
+        assert exc.value.code == WebSocketCodes.TRY_AGAIN_LATER
+
+    @pytest.mark.usefixtures("no_retry_delay")
+    def test_websocket_retries_until_lsp_port_is_assigned(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        lsp = _mock_lsp_server("test-lsp", 0)
+        session_manager = get_mock_session_manager(mode=SessionMode.EDIT)
+
+        async def start_lsp_server() -> None:
+            # The first attempt still sees the provider as disabled.
+            if start.await_count == 2:
+                lsp.port = 8888
+
+        start = AsyncMock(side_effect=start_lsp_server)
+        monkeypatch.setattr(session_manager, "start_lsp_server", start)
+        upstream = AsyncMock()
+        upstream.recv.side_effect = ["LSP message", asyncio.CancelledError]
+        connect = AsyncMock(return_value=upstream)
+        monkeypatch.setattr("marimo._server.api.middleware.connect", connect)
+
+        client = TestClient(self._make_lsp_app(lsp, session_manager))
+        with client.websocket_connect(
+            "/lsp/test-lsp", headers=token_header("fake-token")
+        ) as websocket:
+            assert websocket.receive_text() == "LSP message"
+
+        connect.assert_awaited_once_with(
+            "ws://127.0.0.1:8888/lsp/test-lsp",
+            additional_headers={"Marimo-LSP-Token": lsp.auth_token},
+        )
 
     async def test_websocket_injects_private_credential(
         self, monkeypatch: pytest.MonkeyPatch
