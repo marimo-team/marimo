@@ -815,6 +815,10 @@ def _mock_lsp_server(server_id: str, port: int):
     return MockLspServer(port=port)
 
 
+def _resolved_target(middleware: Middleware) -> str:
+    return middleware.kwargs["target_url"]("")
+
+
 class TestLspProxyMiddleware:
     """Test that LSP proxy middleware respects base_url configuration."""
 
@@ -827,7 +831,7 @@ class TestLspProxyMiddleware:
 
         assert len(middlewares) == 1
         assert middlewares[0].kwargs["proxy_path"] == "/lsp/test-lsp"
-        assert middlewares[0].kwargs["target_url"] == "http://127.0.0.1:8888"
+        assert _resolved_target(middlewares[0]) == "http://127.0.0.1:8888"
 
     def test_lsp_proxy_with_base_url(self) -> None:
         middlewares = list(
@@ -838,7 +842,7 @@ class TestLspProxyMiddleware:
 
         assert len(middlewares) == 1
         assert middlewares[0].kwargs["proxy_path"] == "/foo/lsp/test-lsp"
-        assert middlewares[0].kwargs["target_url"] == "http://127.0.0.1:8888"
+        assert _resolved_target(middlewares[0]) == "http://127.0.0.1:8888"
 
     def test_lsp_proxy_multiple_servers(self) -> None:
         middlewares = list(
@@ -853,9 +857,9 @@ class TestLspProxyMiddleware:
 
         assert len(middlewares) == 2
         assert middlewares[0].kwargs["proxy_path"] == "/app/lsp/pylsp"
-        assert middlewares[0].kwargs["target_url"] == "http://127.0.0.1:8888"
+        assert _resolved_target(middlewares[0]) == "http://127.0.0.1:8888"
         assert middlewares[1].kwargs["proxy_path"] == "/app/lsp/copilot"
-        assert middlewares[1].kwargs["target_url"] == "http://127.0.0.1:8889"
+        assert _resolved_target(middlewares[1]) == "http://127.0.0.1:8889"
 
     def test_lsp_proxy_integration(self) -> None:
         """Verify LSP proxy works with create_starlette_app."""
@@ -872,7 +876,7 @@ class TestLspProxyMiddleware:
         ]
 
         assert len(proxy_mw) == 1
-        assert proxy_mw[0].kwargs["target_url"] == "http://127.0.0.1:8888"
+        assert _resolved_target(proxy_mw[0]) == "http://127.0.0.1:8888"
 
 
 class TestLspProxyAuth:
@@ -981,7 +985,6 @@ class TestLspProxyAuth:
             create_server(0, lsp.auth_token) as upstream,
             serve_in_thread(upstream),
         ):
-            lsp.port = upstream.socket.getsockname()[1]
             app = create_starlette_app(
                 base_url="/notebook", lsp_servers=[lsp], skew_protection=False
             )
@@ -1007,6 +1010,7 @@ class TestLspProxyAuth:
                     websocket.send_text("LSP message")
                     assert websocket.receive_text() == "LSP message"
 
+            lsp.port = upstream.socket.getsockname()[1]
             await asyncio.wait_for(asyncio.to_thread(exchange), timeout=10)
 
     def test_proxy_middleware_defaults_require_auth(self) -> None:
