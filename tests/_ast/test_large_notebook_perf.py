@@ -164,9 +164,16 @@ def test_clone_registers_cells_in_one_transaction(
     tmp_path: Path, size: int
 ) -> None:
     app = _loaded_app(tmp_path, size)
-    with assert_call_counts({_VALIDATE: 1}):
+    manager = app._cell_manager
+    with (
+        assert_call_counts({_VALIDATE: 1}),
+        patch.object(
+            manager, "get_cell_data", wraps=manager.get_cell_data
+        ) as lookup,
+    ):
         clone = app.clone()
-    assert list(clone._cell_manager.codes()) == list(app._cell_manager.codes())
+    lookup.assert_not_called()
+    assert list(clone._cell_manager.codes()) == list(manager.codes())
 
 
 @pytest.mark.parametrize("size", [10, 500])

@@ -11,6 +11,8 @@ from typing import (
     TypeVar,
 )
 
+from msgspec.structs import replace as structs_replace
+
 from marimo import _loggers
 from marimo._ast.cell import Cell, CellConfig
 from marimo._ast.cell_id import notebook_cell_ids
@@ -78,7 +80,9 @@ class CellManager:
         """
         self._document = NotebookDocument()
         self._compiled_cells: dict[CellId_t, Cell | None] = {}
-        self._deferred: list[DocumentChange] | None = None
+        self._pending_registrations: (
+            list[tuple[CreateCell, Cell | None]] | None
+        ) = None
         self.prefix = prefix
         self.unparsable = False
         self._cell_id_generator = notebook_cell_ids(prefix)
@@ -231,42 +235,52 @@ class CellManager:
         else:
             self._cell_id_generator.seen_ids.add(cell_id)
 
-        resolved_config = config or CellConfig()
-        self._apply_or_defer(
-            Transaction(
-                changes=(
-                    CreateCell(
-                        cell_id=cell_id,
-                        code=code,
-                        name=name,
-                        config=resolved_config,
-                    ),
-                ),
-                source="cell-manager",
-            )
+        pending = self._pending_registrations
+        if config is None:
+            config = CellConfig()
+        elif pending is not None:
+            # Preserve the registration-time config if the caller reuses it.
+            config = structs_replace(config)
+
+        change = CreateCell(
+            cell_id=cell_id,
+            code=code,
+            name=name,
+            config=config,
+        )
+        if pending is not None:
+            pending.append((change, cell))
+            return
+
+        self._document.apply(
+            Transaction(changes=(change,), source="cell-manager")
         )
         self._compiled_cells[cell_id] = cell
 
-    def _apply_or_defer(self, tx: Transaction) -> None:
-        if self._deferred is None:
-            self._document.apply(tx)
-        else:
-            self._deferred.extend(tx.changes)
-
     @contextmanager
     def batch_registration(self) -> Iterator[None]:
-        """Register the block's cells in one transaction when it exits.
+        """Register the block's cells in one transaction on successful exit.
 
-        Inside the block, registered cells are not yet in `document`.
+        Inside the block, queries see previously committed cells.
+        Batches cannot be nested.
         """
-        deferred: list[DocumentChange] = []
-        self._deferred = deferred
+        if self._pending_registrations is not None:
+            raise RuntimeError("A registration batch is already active")
+
+        pending: list[tuple[CreateCell, Cell | None]] = []
+        self._pending_registrations = pending
         try:
             yield
         finally:
-            self._deferred = None
+            self._pending_registrations = None
         self._document.apply(
-            Transaction(changes=tuple(deferred), source="cell-manager")
+            Transaction(
+                changes=tuple(change for change, _ in pending),
+                source="cell-manager",
+            )
+        )
+        self._compiled_cells.update(
+            (change.cell_id, cell) for change, cell in pending
         )
 
     def register_ir_cell(
