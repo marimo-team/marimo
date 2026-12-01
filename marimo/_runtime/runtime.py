@@ -102,6 +102,7 @@ from marimo._plugins.core.web_component import JSONType
 from marimo._plugins.ui._core.ui_element import MarimoConvertValueException
 from marimo._runtime import dataflow, handlers, marimo_pdb, patches
 from marimo._runtime.agent import Agent
+from marimo._runtime.agent_connections import AgentConnections
 from marimo._runtime.app_meta import AppMeta
 from marimo._runtime.callbacks import (
     CacheCallbacks,
@@ -651,6 +652,7 @@ class Kernel:
             self.external_storage_callbacks,
         ]
 
+        self.agent_connections = AgentConnections()
         self.router = RequestRouter()
         KernelRequestHandlers(self).register(self.router)
         for cb in self._callbacks:

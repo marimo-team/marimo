@@ -30,6 +30,7 @@ from marimo._messaging.notification import (
     PdbInputNotification,
     StartupProgressNotification,
 )
+from marimo._runtime.commands import UpdateAgentAttachmentsCommand
 from marimo._runtime.scratch import SCRATCH_CELL_ID
 from marimo._server.api.deps import AppStateBase
 from marimo._server.host.bridge import SessionBridge
@@ -954,6 +955,8 @@ async def test_an_edit_reaches_the_kernel_as_one_command(
     manager.sessions["browser-1"] = session
     bridge = SessionBridge(manager)  # type: ignore[arg-type]
     await bridge.open()
+    assert session.commands == [UpdateAgentAttachmentsCommand(attachments=())]
+    session.commands.clear()
     record = bridge.index.notebook_for(str(path))
     assert record is not None
     first, second = (await bridge.host.notebook(record.id)).document
@@ -1571,6 +1574,7 @@ async def test_bridge_supplies_metadata_for_the_current_session(
     await bridge.open()
     notebook = bridge.notebook_for_session(session)  # type: ignore[arg-type]
     assert notebook is not None
+    session.submitted.clear()
     run = notebook.run(
         "print(1)", request_id="metadata-test", request=None
     ).unwrap()

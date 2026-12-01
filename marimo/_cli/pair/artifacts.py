@@ -85,9 +85,17 @@ class AgentMessageFiles:
 
 
 def inbox_message(
-    payload: object, *, notebook: str, budget: int, files: AgentMessageFiles
+    payload: object,
+    *,
+    notebook: str,
+    budget: int,
+    files: AgentMessageFiles,
+    sender: str | None = None,
 ) -> str:
     prefix = f"Agent message from marimo (notebook {notebook}).\n"
+    if sender is not None:
+        label = sender.replace("\0", "\\u0000")
+        prefix += f"Sender (unverified): {label}\n"
     text = (
         payload
         if isinstance(payload, str)

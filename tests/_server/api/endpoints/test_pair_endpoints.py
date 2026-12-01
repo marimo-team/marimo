@@ -4,13 +4,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 from unittest.mock import Mock
 
-import msgspec
 import pytest
 
 from marimo._ast.app import App, InternalApp
 from marimo._config.manager import get_default_config_manager
-from marimo._core import protocol
-from marimo._messaging.messages import AGENT_MESSAGE_TYPE
 from marimo._server.host.bridge import SessionBridge
 from marimo._server.host.context import HostContext
 from marimo._server.workspace import SingleFileWorkspace
@@ -76,60 +73,26 @@ def path(session: SessionImpl, operation: str) -> str:
     return f"/api/pair/notebooks/{session.stable_id}/{operation}"
 
 
-@pytest.mark.parametrize(
-    "payload", [{"cell": "x", "text": "λ"}, [1, "a"], "hello", 42, True, None]
-)
-def test_message_is_an_opaque_custom_event(
-    client: TestClient, target: tuple[SessionImpl, Notebook], payload: object
+def test_pair_messages_route_is_removed(
+    client: TestClient, target: tuple[SessionImpl, Notebook]
 ) -> None:
     session, notebook = target
-    notebook.attach(kind="agent", identity="codex", name="Codex")
-    notebook.attach(kind="agent", identity="claude", name="Claude")
-    events = []
-    client.app.state.host_context.bridge.host.subscribe(
-        events.append, notebook_id=notebook.id, kinds={"custom"}
-    )
-    response = client.post(
-        path(session, "messages"),
-        content=msgspec.json.encode(payload),
-        headers=token_header("fake-token"),
-    )
-    assert (response.status_code, response.content) == (202, b"")
-    assert len(events) == 1
-    event = events[0].event
-    assert isinstance(event, protocol.CustomEvent)
-    assert event.data.custom == protocol.Custom(
-        type=AGENT_MESSAGE_TYPE, data=payload
+    notebook.attach(kind="agent", identity="codex")
+    assert (
+        client.post(
+            path(session, "messages"),
+            json="hello",
+            headers=token_header("fake-token"),
+        ).status_code
+        == 404
     )
 
 
-@pytest.mark.parametrize("client_attached", [False, True])
-def test_message_requires_an_agent(
-    client: TestClient,
-    target: tuple[SessionImpl, Notebook],
-    client_attached: bool,
-) -> None:
-    session, notebook = target
-    if client_attached:
-        notebook.attach(kind="client")
-    response = client.post(
-        path(session, "messages"), json={}, headers=token_header("fake-token")
-    )
-    assert (response.status_code, response.json()) == (
-        409,
-        {"detail": "No agent attached"},
-    )
-
-
-def test_no_host_notebook(
+def test_detach_without_host_notebook(
     client: TestClient, target: tuple[SessionImpl, Notebook]
 ) -> None:
     session, _ = target
     client.app.state.host_context = None
-    response = client.post(
-        path(session, "messages"), json={}, headers=token_header("fake-token")
-    )
-    assert response.status_code == 409
     response = client.post(
         path(session, "attachments/detach"),
         json={"attachment_id": "missing"},
@@ -180,26 +143,10 @@ def test_invalid_detach_body(
     )
 
 
-def test_invalid_message_json(
-    client: TestClient, target: tuple[SessionImpl, Notebook]
-) -> None:
-    session, _ = target
-    response = client.post(
-        path(session, "messages"),
-        content=b"{",
-        headers=token_header("fake-token"),
-    )
-    assert (response.status_code, response.json()) == (
-        400,
-        {"detail": "Invalid JSON agent message payload."},
-    )
-
-
-@pytest.mark.parametrize("operation", ["messages", "attachments/detach"])
-def test_missing_session(client: TestClient, operation: str) -> None:
+def test_detach_missing_session(client: TestClient) -> None:
     assert (
         client.post(
-            f"/api/pair/notebooks/missing/{operation}",
+            "/api/pair/notebooks/missing/attachments/detach",
             json={},
             headers=token_header("fake-token"),
         ).status_code
@@ -219,18 +166,16 @@ def test_pair_events_route_is_removed(
     )
 
 
-@pytest.mark.parametrize("operation", ["messages", "attachments/detach"])
-def test_routes_require_authentication(
-    client: TestClient, target: tuple[SessionImpl, Notebook], operation: str
+def test_detach_requires_authentication(
+    client: TestClient, target: tuple[SessionImpl, Notebook]
 ) -> None:
     session, notebook = target
-    response = client.post(path(session, operation), json={})
+    response = client.post(path(session, "attachments/detach"), json={})
     assert (response.status_code, notebook.attachments) == (401, [])
 
 
-@pytest.mark.parametrize("operation", ["messages", "attachments/detach"])
-def test_routes_require_edit_mode(
-    client: TestClient, target: tuple[SessionImpl, Notebook], operation: str
+def test_detach_requires_edit_mode(
+    client: TestClient, target: tuple[SessionImpl, Notebook]
 ) -> None:
     session, _ = target
     manager = get_session_manager(client)
@@ -239,7 +184,7 @@ def test_routes_require_edit_mode(
     assert client.get("/api/version", headers=headers).status_code == 200
     assert (
         client.post(
-            path(session, operation), json={}, headers=headers
+            path(session, "attachments/detach"), json={}, headers=headers
         ).status_code
         == 401
     )

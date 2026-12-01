@@ -1,6 +1,7 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import io
 import json
 import socket
 import subprocess
@@ -12,13 +13,44 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+import msgspec
 import websockets.sync.client
+
+from marimo._cli.pair.client import execute
 
 if TYPE_CHECKING:
     from collections.abc import Generator
     from pathlib import Path
 
     from websockets.sync.client import ClientConnection
+
+    from marimo._cli.pair.client import HostEndpoint
+
+
+def emit_agent_message(
+    host: HostEndpoint,
+    notebook_id: str,
+    message: object,
+    *,
+    to: str | None = None,
+) -> None:
+    request = urllib.request.Request(
+        f"{host.url}/notebooks/{notebook_id}/emit",
+        method="POST",
+        data=msgspec.json.encode(
+            {
+                "type": "marimo.agents.message.v1",
+                "data": {"message": message, "to": to},
+            }
+        ),
+        headers={
+            "Authorization": f"Bearer {host.token}",
+            "Content-Type": "application/json",
+            "Idempotency-Key": str(uuid.uuid4()),
+        },
+    )
+    with urllib.request.urlopen(request, timeout=5) as response:
+        assert response.status == 204
 
 
 @dataclass(frozen=True)
@@ -31,6 +63,19 @@ class PairTestServer:
     _websocket: ClientConnection
     _stderr_path: Path
     _token: str | None = None
+
+    def run_cell(self, code: str, *, session_id: str, token: str) -> str:
+        result = execute(
+            url=self.url,
+            session_id=session_id,
+            token=token,
+            code=code,
+            stdout=io.StringIO(),
+            stderr=io.StringIO(),
+            stream=False,
+        )
+        assert result.success, (result.stdout, result.stderr, result.output)
+        return result.stdout
 
     @property
     def _headers(self) -> dict[str, str]:
@@ -176,6 +221,8 @@ def _start_server(
     stderr_path: Path,
     *,
     token: str | None,
+    base_url: str,
+    skew_protection: bool,
     attempts: int = 3,
 ) -> tuple[subprocess.Popen[bytes], str]:
     for attempt in range(attempts):
@@ -194,7 +241,9 @@ def _start_server(
                         if token
                         else ["--no-token"]
                     ),
-                    "--no-skew-protection",
+                    *([] if skew_protection else ["--no-skew-protection"]),
+                    "--base-url",
+                    base_url,
                     "--port",
                     str(port),
                 ],
@@ -202,7 +251,7 @@ def _start_server(
                 stderr=stderr_file,
                 cwd=notebook.parent,
             )
-        url = f"http://127.0.0.1:{port}"
+        url = f"http://127.0.0.1:{port}{base_url}"
         try:
             _wait_for_server(url, process, stderr_path, token=token)
         except RuntimeError:
@@ -216,13 +265,23 @@ def _start_server(
 
 @contextmanager
 def pair_test_server(
-    tmp_path: Path, *, token: str | None = None
+    tmp_path: Path,
+    *,
+    token: str | None = None,
+    base_url: str = "",
+    skew_protection: bool = False,
 ) -> Generator[PairTestServer, None, None]:
     notebook = tmp_path / "pair-integration.py"
     notebook.write_text("import marimo\napp = marimo.App()\n")
     stderr_path = tmp_path / "marimo-stderr.log"
 
-    process, url = _start_server(notebook, stderr_path, token=token)
+    process, url = _start_server(
+        notebook,
+        stderr_path,
+        token=token,
+        base_url=base_url,
+        skew_protection=skew_protection,
+    )
     try:
         session_id = f"pair_{uuid.uuid4().hex[:8]}"
         websocket = websockets.sync.client.connect(

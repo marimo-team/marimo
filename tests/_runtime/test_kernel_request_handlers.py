@@ -13,13 +13,42 @@ from marimo._runtime.commands import (
     InstallPackagesCommand,
     ModelCommand,
     ModelUpdateMessage,
+    UpdateAgentAttachmentsCommand,
 )
 from marimo._runtime.kernel_request_handlers import KernelRequestHandlers
 from marimo._types.ids import CellId_t, WidgetModelId
 from tests._messaging.mocks import MockStream
 
 if TYPE_CHECKING:
+    from marimo._runtime.runtime import Kernel
     from tests.conftest import MockedKernel
+
+
+async def test_agent_callback_marks_state_reader_stale_in_lazy_mode(
+    lazy_kernel: Kernel,
+) -> None:
+    reader = ExecuteCellCommand(
+        cell_id=CellId_t("reader"), code="displayed = agents()"
+    )
+    await lazy_kernel.run(
+        [
+            ExecuteCellCommand(
+                cell_id=CellId_t("state"),
+                code="import marimo as mo\nagents, set_agents = mo.state(None)",
+            ),
+            reader,
+        ]
+    )
+    lazy_kernel.agent_connections.subscribe(lazy_kernel.globals["set_agents"])
+    assert not lazy_kernel.graph.cells[reader.cell_id].stale
+
+    await lazy_kernel.router.dispatch(
+        UpdateAgentAttachmentsCommand(attachments=())
+    )
+
+    assert lazy_kernel.globals["agents"]() == ()
+    assert lazy_kernel.graph.cells[reader.cell_id].stale
+    assert lazy_kernel.globals["displayed"] is None
 
 
 async def test_nested_commands_complete_the_run_once(
