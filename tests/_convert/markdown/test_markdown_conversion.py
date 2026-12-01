@@ -988,6 +988,60 @@ def test_md_to_python_code_injection() -> None:
     snapshot("unsafe-doc.md.txt", maybe_unsafe_md)
 
 
+def test_sql_f_string_markdown_round_trip_unicode_braces_and_backslashes() -> (
+    None
+):
+    import ast
+
+    sql_cell_code = (
+        "_df = mo.sql(\n"
+        '    f"""\n'
+        "    SELECT 'café' AS name, '🎉' AS emoji, '{{literal}}' AS braces,\n"
+        "    'C:\\\\Users\\\\test\\\\data.csv' AS path FROM {table}\n"
+        '    """\n'
+        ")"
+    )
+    notebook = NotebookSerializationV1(
+        app=AppInstantiation(options={}),
+        cells=[CellDef(name="__", code=sql_cell_code, options={})],
+        filename="notebook.py",
+    )
+
+    markdown = convert_from_ir_to_markdown(
+        notebook, filename="notebook.md", flavor="pymdown"
+    )
+    assert "'café'" in markdown
+    assert "'🎉'" in markdown
+    assert "'{{literal}}'" in markdown
+    assert r"'C:\\Users\\test\\data.csv'" in markdown
+    assert "FROM {table}" in markdown
+
+    round_tripped = convert_from_md_to_marimo_ir(markdown)
+    assert len(round_tripped.cells) == 1
+    reimported_code = round_tripped.cells[0].code
+    # Must parse as valid Python (no truncated \U escape SyntaxError)
+    tree = ast.parse(reimported_code)
+    assert tree is not None
+
+    # Evaluating both original and re-imported f-strings reproduces the exact same SQL
+    mock_mo = type("MockMo", (), {"sql": staticmethod(lambda q, **_: q)})()
+    ns_orig: dict[str, object] = {"table": "orders", "mo": mock_mo}
+    ns_rt: dict[str, object] = {"table": "orders", "mo": mock_mo}
+    exec(compile(ast.parse(sql_cell_code), "<orig>", "exec"), ns_orig)
+    exec(compile(tree, "<roundtrip>", "exec"), ns_rt)
+    assert ns_rt["_df"] == ns_orig["_df"]
+    assert dedent(str(ns_rt["_df"])).strip() == (
+        "SELECT 'café' AS name, '🎉' AS emoji, '{literal}' AS braces,\n"
+        "'C:\\Users\\test\\data.csv' AS path FROM orders"
+    )
+
+    # Second export is idempotent
+    markdown_again = convert_from_ir_to_markdown(
+        round_tripped, filename="notebook.md", flavor="pymdown"
+    )
+    assert markdown_again == markdown
+
+
 def remove_empty_lines(s: str) -> str:
     "Just remove the first and last lines if they are empty"
     lines = s.splitlines()
