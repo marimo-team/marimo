@@ -10,21 +10,21 @@ import {
   sourceForCell,
   startedAt,
 } from "@/core/notebook/replica";
+import { parseHostTimestamp } from "./timestamp";
 
-/** The most runs kept. Past it, the oldest leave first. */
 const MAX_RETAINED_RUNS = 50;
 
-/** An execution's last record, with the source it ran. */
+/** The last record the session observed for an execution. */
 interface RetainedExecution {
   readonly record: Protocol.ExecutionOutput;
-  /** Undefined unless the confirmed cell had the execution's fingerprint while it was reported. */
+  /** Cell source captured while its code fingerprint matched the execution. */
   readonly source: string | undefined;
 }
 
-/** A run and every execution reported for it. */
+/** A run and the executions this session observed, including those the host has retired. */
 export interface RetainedRun {
   readonly id: Protocol.RunId;
-  /** When the run was created, or else the time its first reported execution gives. */
+  /** Run creation time, or the first observed execution's timestamp if unavailable. */
   readonly createdAt: string | null;
   /** The run's last record. Null when only its executions were reported. */
   readonly run: Protocol.RunOutput | null;
@@ -32,20 +32,34 @@ export interface RetainedRun {
 }
 
 /**
- * Runs with executions, newest first, kept after the host removes them.
- *
- * Outputs, console items, and variables still leave with their execution.
+ * Up to 50 runs with executions, newest first. History retains execution records
+ * and matching source. Outputs, console items, and variables stay with the replica.
  */
 export type RunHistory = ReadonlyMap<Protocol.RunId, RetainedRun>;
 
 const EMPTY: RunHistory = new Map();
 
-export const activeRunHistoryAtom = atom<Atom<RunHistory> | null>(null);
+interface SessionRunHistory {
+  readonly historyAtom: Atom<RunHistory>;
+  readonly timeOriginAtom: Atom<number | null>;
+}
+
+/** History and live timing for the mounted editor session, or null when it unmounts. */
+export const activeRunHistoryAtom = atom<SessionRunHistory | null>(null);
+
+/**
+ * Add this value to `performance.now()` to estimate the current host timestamp
+ * in milliseconds. It is null until a queued execution starts on a ready connection.
+ */
+export const hostTimeOriginAtom = atom((get) => {
+  const active = get(activeRunHistoryAtom);
+  return active && get(active.timeOriginAtom);
+});
 
 /** Run history published by the mounted editor session. */
 export const runHistoryAtom = atom((get) => {
   const active = get(activeRunHistoryAtom);
-  return active === null ? EMPTY : get(active);
+  return active === null ? EMPTY : get(active.historyAtom);
 });
 
 function milliseconds(createdAt: string | null): number {
@@ -127,12 +141,17 @@ function retainRuns(
   );
 }
 
-/** Keep run history for the session, including while the panel is closed. */
+/**
+ * Follow a replica until `signal` aborts, even while the Runs panel is closed.
+ * Reconnecting to the same notebook preserves its runs. Switching notebooks
+ * starts a new history. Live timing resumes after the session observes a fresh start.
+ */
 export function followRunHistory(
   store: ReturnType<typeof createStore>,
   replica: NotebookReplica,
   signal: AbortSignal,
-): Atom<RunHistory> {
+): SessionRunHistory {
+  const timeOriginAtom = atom<number | null>(null);
   const historyAtom = atom<RunHistory>(EMPTY);
   // Read together, so a reset never pairs one notebook's id with another's runs.
   const reportedAtom = atom((get) => ({
@@ -140,16 +159,42 @@ export function followRunHistory(
     executions: get(replica.executionsAtom),
     document: get(replica.shownDocumentAtom),
   }));
-  let followed: Protocol.NotebookId | null = null;
-
+  let lastNotebookId: Protocol.NotebookId | null = null;
+  let previousExecutions: Executions["executions"] | undefined;
   function retain() {
     const { notebookId, executions, document } = store.get(reportedAtom);
-    // A null id during reconnect keeps the previous notebook's history.
-    const switched =
-      notebookId !== null && followed !== null && notebookId !== followed;
-    followed = notebookId ?? followed;
+    const notebookChanged =
+      notebookId !== null &&
+      lastNotebookId !== null &&
+      notebookId !== lastNotebookId;
+    const readyExecutions =
+      notebookId === null ? undefined : executions.executions;
+    if (!readyExecutions || notebookChanged) {
+      store.set(timeOriginAtom, null);
+    } else if (
+      previousExecutions &&
+      previousExecutions !== readyExecutions &&
+      store.get(timeOriginAtom) === null
+    ) {
+      // A snapshot or replay can contain an old start time. Sample the local
+      // clock only when this connection observes the transition to running.
+      for (const { record } of readyExecutions.values()) {
+        if (
+          record.state.status === "running" &&
+          previousExecutions.get(record.id)?.record.state.status === "queued"
+        ) {
+          store.set(
+            timeOriginAtom,
+            parseHostTimestamp(record.state.started_at) - performance.now(),
+          );
+          break;
+        }
+      }
+    }
+    previousExecutions = readyExecutions;
+    lastNotebookId = notebookId ?? lastNotebookId;
     store.set(historyAtom, (history) =>
-      retainRuns(switched ? EMPTY : history, executions, document),
+      retainRuns(notebookChanged ? EMPTY : history, executions, document),
     );
   }
 
@@ -157,5 +202,5 @@ export function followRunHistory(
   signal.addEventListener("abort", store.sub(reportedAtom, retain), {
     once: true,
   });
-  return historyAtom;
+  return { historyAtom, timeOriginAtom };
 }

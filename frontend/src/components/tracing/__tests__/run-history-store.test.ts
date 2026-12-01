@@ -21,7 +21,7 @@ function setup() {
   return {
     store,
     replica,
-    read: () => store.get(history),
+    read: () => store.get(history.historyAtom),
     report: (...entries: ExecutionEntries) =>
       store.set(
         replica.executionsAtom,
