@@ -419,7 +419,7 @@ def test_composite_server_probes_loopback_ports():
         server = CompositeLspServer(config_reader, min_port=min_port)
 
     assert find_free_port.call_args_list == [
-        mock.call(port, addr="127.0.0.1") for port in ports
+        mock.call(port, addr="127.0.0.1", exclude=set()) for port in ports
     ]
     assert [lsp.port for lsp in server.servers.values()] == list(ports)[1:]
 
