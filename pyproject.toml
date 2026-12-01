@@ -320,6 +320,9 @@ docs = [
 
 
 [tool.uv]
+# SQLGlot 30.34.0 makes Ibis emit invalid `IS (NOT NULL)` SQL.
+# 30.35.0 fixes this: https://github.com/tobymao/sqlglot/pull/9340
+constraint-dependencies = ["sqlglot!=30.34.0"]
 # Keep targets aligned with .github/workflows/test_be.yaml.
 # For packages without eligible source distributions, require wheels
 # for these targets so resolution can backtrack past incomplete uploads.
