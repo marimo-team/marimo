@@ -2,10 +2,10 @@
 import { historyField } from "@codemirror/commands";
 import { EditorState, type Extension, StateEffect } from "@codemirror/state";
 import { EditorView, ViewPlugin } from "@codemirror/view";
-import { useAtom, useAtomValue, useSetAtom } from "jotai";
+import { useAtomValue, useSetAtom } from "jotai";
 import React, { memo, useEffect, useMemo, useRef } from "react";
 import useEvent from "react-use-event-hook";
-import { aiCompletionCellAtom } from "@/core/ai/state";
+import { aiCompletionCellAtom, useAiCompletionCell } from "@/core/ai/state";
 import { maybeAddMarimoImport } from "@/core/cells/add-missing-import";
 import { useCellActions } from "@/core/cells/actions";
 import {
@@ -119,7 +119,8 @@ const CellEditorInternal = ({
   tooltipParentSelector,
   extensions: extraExtensions,
 }: CellEditorProps) => {
-  const [aiCompletionCell, setAiCompletionCell] = useAtom(aiCompletionCellAtom);
+  const aiCompletionCell = useAiCompletionCell(cellId);
+  const setAiCompletionCell = useSetAtom(aiCompletionCellAtom);
   const serializedEditorState = useRestoredEditorState(cellId);
   const takeRestoredEditorState = useSetAtom(takeRestoredEditorStateAtom);
   const showHiddenCodeNow = useSetAtom(showHiddenCodeAtom);
@@ -378,7 +379,7 @@ const CellEditorInternal = ({
   }, [handleReconfigureEditor, extensions, editorViewRef]);
 
   // An AI edit applies to the editor, which a dormant cell does not have yet.
-  const isAiCompletionTarget = aiCompletionCell?.cellId === cellId;
+  const isAiCompletionTarget = aiCompletionCell !== null;
   useEffect(() => {
     if (isAiCompletionTarget) {
       promote();
@@ -403,10 +404,12 @@ const CellEditorInternal = ({
       aiCompletionCell={aiCompletionCell}
       currentCode={mountedEditorView?.state.doc.toString() ?? code}
       currentLanguageAdapter={languageAdapter}
-      declineChange={useEvent(() => {
-        setAiCompletionCell(null);
-        editorViewRef.current?.focus();
+      close={useEvent(() => {
+        setAiCompletionCell((target) =>
+          target?.cellId === cellId ? null : target,
+        );
       })}
+      focusEditor={useEvent(() => editorViewRef.current?.focus())}
       onChange={useEvent((newCode) => {
         editorViewRef.current?.dispatch({
           changes: {
@@ -415,17 +418,6 @@ const CellEditorInternal = ({
             insert: newCode,
           },
         });
-      })}
-      acceptChange={useEvent((newCode) => {
-        editorViewRef.current?.dispatch({
-          changes: {
-            from: 0,
-            to: editorViewRef.current.state.doc.length,
-            insert: newCode,
-          },
-        });
-        editorViewRef.current?.focus();
-        setAiCompletionCell(null);
       })}
       runCell={handleRunCell}
       outputArea={outputArea}
