@@ -48,7 +48,9 @@ def gc_paused() -> Iterator[None]:
     global _depth, _was_enabled
     lock = _lock
     with lock:
-        if _depth == 0:
+        # `< 1`, not `== 0`: a count that went wrong must not keep GC paused.
+        if _depth < 1:
+            _depth = 0
             _was_enabled = gc.isenabled()
         _depth += 1
         gc.disable()
@@ -59,5 +61,6 @@ def gc_paused() -> Iterator[None]:
         if lock is _lock:
             with lock:
                 _depth -= 1
-                if _depth == 0:
+                if _depth < 1:
+                    _depth = 0
                     _restore_gc()

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from marimo._utils import gc_pause
 from marimo._utils.gc_pause import gc_paused
 
 if TYPE_CHECKING:
@@ -45,6 +46,17 @@ def test_restores_initially_disabled_collector_after_enable() -> None:
     with gc_paused():
         gc.enable()
     assert not gc.isenabled()
+
+
+def test_recovers_from_a_depth_below_zero(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(gc_pause, "_depth", -1)
+    gc.enable()
+    with gc_paused():
+        assert not gc.isenabled()
+    assert gc.isenabled()
+    assert gc_pause._depth == 0
 
 
 def test_restores_on_exception() -> None:
