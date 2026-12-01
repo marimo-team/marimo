@@ -170,6 +170,25 @@ class AsyncQueueReader(Generic[T]):
         self._ready_reads += 1
         return item
 
+    async def get_batch(
+        self, limit: int, *, timeout: float | None = None
+    ) -> list[T]:
+        """Wait for one item, then drain available items within the fairness budget."""
+        if limit < 1:
+            raise ValueError("limit must be positive")
+        batch = [await self.get(timeout=timeout)]
+        if limit == 1:
+            return batch
+        count = min(
+            limit - 1,
+            self._burst_limit - self._ready_reads,
+            self._queue.qsize(),
+        )
+        for _ in range(count):
+            batch.append(self._queue.get_nowait())
+        self._ready_reads += count
+        return batch
+
 
 async def cancel_and_wait(task: asyncio.Task[Any]) -> None:
     """Cancel `task` and await its completion, suppressing `CancelledError`.

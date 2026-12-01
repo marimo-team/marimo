@@ -8,11 +8,12 @@ import type {
   ExecutionRemovedEvent,
   NotebookStreamEvent,
 } from "@marimo-team/client/protocol";
+import { Objects } from "@/utils/objects";
 
+type HostEvent = NotebookStreamEvent | { event: "marimo"; data: unknown };
 type SessionMessage =
-  | NotebookStreamEvent
+  | HostEvent
   | { event: "cleanup"; cells: string[] }
-  | { event: "marimo"; data: unknown }
   | (Omit<AnalysisEvent, "event"> & {
       event: "analysis.patch";
       removed: string[];
@@ -30,7 +31,9 @@ export class SessionFrameDecoder {
   private analysis?: Analysis;
   private pending = new Map<string, Execution>();
 
-  private expand(frame: SessionMessage): unknown {
+  private expand(
+    frame: Exclude<SessionMessage, { event: "cleanup" }>,
+  ): HostEvent {
     switch (frame?.event) {
       case "reset":
         this.analysis = undefined;
@@ -41,13 +44,11 @@ export class SessionFrameDecoder {
           throw new Error("Analysis patch without a base record");
         }
         const { analysis } = frame.data;
-        let cells = this.analysis.cells;
-        if (frame.removed.length || Object.keys(analysis.cells).length) {
-          cells = { ...cells, ...analysis.cells };
-          for (const key of frame.removed) {
-            Reflect.deleteProperty(cells, key);
-          }
-        }
+        const cells = Objects.applyPatch(
+          this.analysis.cells,
+          analysis.cells,
+          frame.removed,
+        );
         this.analysis = { ...analysis, cells };
         return {
           id: frame.id,
@@ -86,7 +87,7 @@ export class SessionFrameDecoder {
     return frame;
   }
 
-  public decode(batch: SessionMessage[], message: (event: unknown) => void) {
+  public decode(batch: SessionMessage[], message: (event: HostEvent) => void) {
     for (const frame of batch) {
       if (frame?.event === "cleanup") {
         for (const cell_id of frame.cells) {

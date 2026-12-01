@@ -219,48 +219,47 @@ class SessionEventStream(SessionHandler):
                 running_task(self._listen(startup)) as listening,
             ):
                 reader = AsyncQueueReader(self._events)
-                batch: list[RoutedEvent] = []
                 while True:
-                    if batch and (
-                        len(batch) >= batch_size or self._events.empty()
-                    ):
-                        yield batch
-                        batch = []
                     try:
-                        event = await reader.get(
-                            timeout=self.heartbeat_seconds
+                        events = await reader.get_batch(
+                            batch_size, timeout=self.heartbeat_seconds
                         )
                     except TimeoutError:
                         yield None
                         continue
-                    if event is None or isinstance(event, _Close):
-                        if batch:
-                            yield batch
-                        if event is None:
-                            await listening
-                        else:
-                            yield event
-                        return
-                    if isinstance(event.event, MarimoEvent):
-                        viewer = self.params.kiosk
-                        if self._session is not None:
-                            viewer = self._is_viewer(self._session)
-                        if should_filter_operation(
-                            event.event.data.marimo.name, is_kiosk=viewer
+                    batch: list[RoutedEvent] = []
+                    for event in events:
+                        if event is None or isinstance(event, _Close):
+                            if batch:
+                                yield batch
+                            if event is None:
+                                await listening
+                            else:
+                                yield event
+                            return
+                        if isinstance(event.event, MarimoEvent):
+                            viewer = self.params.kiosk
+                            if self._session is not None:
+                                viewer = self._is_viewer(self._session)
+                            if should_filter_operation(
+                                event.event.data.marimo.name,
+                                is_kiosk=viewer,
+                            ):
+                                continue
+                        if isinstance(
+                            event.event,
+                            (protocol.ReadyEvent, protocol.ResetEvent),
                         ):
-                            continue
-                    if isinstance(
-                        event.event,
-                        (protocol.ReadyEvent, protocol.ResetEvent),
-                    ):
-                        if batch:
-                            yield batch
-                            batch = []
-                        yield [event]
-                        if isinstance(event.event, protocol.ReadyEvent):
-                            self._ready_sent.set()
-                    else:
-                        batch.append(event)
+                            if batch:
+                                yield batch
+                                batch = []
+                            yield [event]
+                            if isinstance(event.event, protocol.ReadyEvent):
+                                self._ready_sent.set()
+                        else:
+                            batch.append(event)
+                    if batch:
+                        yield batch
         finally:
             self._stream_finished = True
             if self._unsubscribe is not None:

@@ -7,10 +7,10 @@ import {
 } from "@marimo-team/client";
 import { createStore } from "jotai/vanilla";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import sessionFrames from "../../../../../tests/fixtures/session-frames.json";
 import { createNotebookReplica } from "../../notebook/replica/replica";
 import {
   fakeBackend,
-  fixtureEvents,
   fixtureMessages,
 } from "../../notebook/replica/__tests__/fixtures";
 import { ConnectionState } from "../../notebook/replica/connection";
@@ -423,61 +423,12 @@ it("expands compact records in order, including cleanup and both retirement curs
   await vi.waitFor(() => expect(FakeSocket.opened).toHaveLength(1));
   const [socket] = FakeSocket.opened;
   socket.open();
-  const cell = { defs: ["x"], diagnostics: [], refs: [] };
-  const base = {
-    notebook_id: "n1",
-    document_etag: "old",
-    cells: { a: cell, b: cell },
-  };
-  const analysis = { ...base, document_etag: "new", cells: { c: cell } };
-  const [running, completed] = fixtureEvents("run-cancelled.sse").filter(
-    (frame) => frame.event === "execution",
-  );
-  const { execution, ...metadata } = completed.data;
-  const removal = {
-    event: "execution.removed",
-    id: "134",
-    data: { id: "previous" },
-  };
-  socket.receive(
-    JSON.stringify([
-      { event: "analysis", data: { analysis: base } },
-      {
-        event: "analysis.patch",
-        id: "130",
-        removed: ["b"],
-        data: { analysis, request_id: "edit" },
-      },
-      running,
-      { event: "cleanup", cells: ["a", "b"] },
-      {
-        event: "execution.state",
-        id: completed.id,
-        execution_id: execution.id,
-        state: execution.state,
-        ...metadata,
-        removal,
-      },
-    ]),
-  );
-  expect(received).toEqual([
-    { event: "analysis", data: { analysis: base } },
-    {
-      event: "analysis",
-      id: "130",
-      data: {
-        request_id: "edit",
-        analysis: { ...analysis, cells: { a: cell, c: cell } },
-      },
-    },
-    running,
-    ...["a", "b"].map((cell_id) => ({
-      event: "marimo",
-      data: { marimo: { op: "remove-ui-elements", cell_id } },
-    })),
-    completed,
-    removal,
-  ]);
-  expect(events.cursor).toBe(removal.id);
+  for (const { events: expected, frames, cursor } of sessionFrames) {
+    for (const frame of frames) {
+      socket.receive(JSON.stringify(frame));
+    }
+    expect(received.splice(0)).toEqual(expected);
+    expect(events.cursor).toBe(cursor);
+  }
   events.close();
 });
