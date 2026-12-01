@@ -1,9 +1,11 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import { notebookExtensions } from "../extensions.ts";
 import type * as Protocol from "../protocol.ts";
 import type { NotebookKind } from "../kinds.ts";
 import {
   below,
+  bindNotebookExtension,
   type CallTarget,
   type ClientOptions,
   type MutationOptions,
@@ -223,7 +225,7 @@ export class NotebookClient extends NotebookOperations {
   public static unstable_over(
     send: (call: unstable_NotebookCall) => Promise<unknown>,
     { notebookId }: { readonly notebookId: string },
-  ): Omit<NotebookClient, "url" | "events"> {
+  ): Omit<NotebookClient, "url" | "events" | "extensions"> {
     return new NotebookOperations({
       // SAFETY: `request` builds each message from its operation's table
       // entry. Its params fill the path's placeholders, its headers are the
@@ -243,6 +245,11 @@ export class NotebookClient extends NotebookOperations {
    */
   public get url(): URL {
     return new URL(this.#url);
+  }
+
+  /** marimo extensions scoped to this notebook. */
+  public get extensions() {
+    return notebookExtensions(bindNotebookExtension(this.#url, this.#options));
   }
 
   /**

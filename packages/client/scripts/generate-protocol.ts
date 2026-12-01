@@ -154,6 +154,32 @@ export type OperationId = keyof typeof operations;
 `;
 }
 
+function notebookExtensionsModule(spec: OpenApiDocument): string {
+  const groups = new Map<string, string[]>();
+  for (const item of Object.values(spec.paths ?? {})) {
+    for (const value of Object.values(item ?? {})) {
+      const { operationId } = value as Operation;
+      if (!operationId.startsWith("notebook.extensions.")) {
+        continue;
+      }
+      const [, , group, method, ...extra] = operationId.split(".");
+      if (!group || !method || extra.length > 0) {
+        throw new Error(`Invalid notebook extension operation: ${operationId}`);
+      }
+      const methods = groups.get(group) ?? [];
+      methods.push(
+        `${JSON.stringify(method)}: bind(${JSON.stringify(operationId)})`,
+      );
+      groups.set(group, methods);
+    }
+  }
+  return `${header}import type { bindNotebookExtension } from "./request.ts";
+export function notebookExtensions(bind: ReturnType<typeof bindNotebookExtension>) {
+  return { ${Array.from(groups, ([name, methods]) => `${JSON.stringify(name)}: { ${methods.join(",")} }`).join(",")} };
+}
+`;
+}
+
 const temporary = NodeFs.mkdtempSync(
   NodePath.join(NodeOs.tmpdir(), "marimo-host-protocol-"),
 );
@@ -201,6 +227,25 @@ try {
     );
   }
   for (const [name, schema] of Object.entries(schemas)) {
+    // Orval emits every dictionary key as a string, even when OpenAPI
+    // specifies the CellId schema in propertyNames.
+    if (typeof schema === "object" && "properties" in schema) {
+      for (const [field, property] of Object.entries(schema.properties ?? {})) {
+        if (
+          typeof property === "object" &&
+          "propertyNames" in property &&
+          NodeUtil.isDeepStrictEqual(property.propertyNames, schemas.CellId)
+        ) {
+          const keys = new RegExp(
+            `(export const ${name} = [^;]*?"${field}": zod\\.record\\()zod\\.string\\(\\)`,
+          );
+          if (!keys.test(generated)) {
+            throw new Error(`Expected CellId keys for ${name}.${field}`);
+          }
+          generated = generated.replace(keys, "$1CellId");
+        }
+      }
+    }
     if (
       typeof schema === "object" &&
       "additionalProperties" in schema &&
@@ -226,9 +271,17 @@ export type RemovedMessageOutput = zod.output<typeof RemovedMessage>;
   NodeFs.writeFileSync(output, header + generated);
   const table = NodePath.join(temporary, "operations-table.ts");
   NodeFs.writeFileSync(table, operationsModule(spec));
+  const extensions = NodePath.join(temporary, "extensions.ts");
+  NodeFs.writeFileSync(extensions, notebookExtensionsModule(spec));
   NodeChildProcess.execFileSync(
     NodePath.join(root, "node_modules/.bin/oxfmt"),
-    ["--config", NodePath.join(root, ".oxfmtrc.json"), output, table],
+    [
+      "--config",
+      NodePath.join(root, ".oxfmtrc.json"),
+      output,
+      table,
+      extensions,
+    ],
   );
   if (!args.check) {
     NodeFs.mkdirSync(source, { recursive: true });
@@ -236,6 +289,7 @@ export type RemovedMessageOutput = zod.output<typeof RemovedMessage>;
   for (const [generated, name] of [
     [output, "protocol.ts"],
     [table, "operations.ts"],
+    [extensions, "extensions.ts"],
   ] as const) {
     const content = NodeFs.readFileSync(generated, "utf8");
     const destination = NodePath.join(source, name);
