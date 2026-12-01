@@ -208,7 +208,7 @@ referencing the global variable are run automatically_.
 If you have many UI elements or don't know the elements
 you'll create until runtime, use `marimo.ui.array` and `marimo.ui.dictionary`
 to create UI elements that wrap other UI elements (`sliders =
-mo.ui.array([slider(1, 100) for _ in range(n_sliders)])`).
+mo.ui.array([mo.ui.slider(1, 100) for _ in range(n_sliders)])`).
 
 All this and more is explained in the UI tutorial. Run it with
 
