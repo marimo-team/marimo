@@ -1027,6 +1027,140 @@ components:
       - options
       title: CompletionResultNotification
       type: object
+    ConfigurationChange:
+      additionalProperties: false
+      properties:
+        path:
+          items:
+            type: string
+          type: array
+        unset:
+          enum:
+          - true
+        value: {}
+      required:
+      - path
+      title: ConfigurationChange
+      type: object
+    ConfigurationError:
+      properties:
+        code:
+          enum:
+          - invalid_request
+          - permission_denied
+          - persistence_error
+          - read_only_source
+          - unknown_source
+          - unsupported_value
+          - validation_error
+        issues:
+          default: []
+          items:
+            $ref: '#/components/schemas/ConfigurationIssue'
+          type: array
+        message:
+          type: string
+      required:
+      - code
+      - message
+      title: ConfigurationError
+      type: object
+    ConfigurationErrorResponse:
+      properties:
+        error:
+          $ref: '#/components/schemas/ConfigurationError'
+        success:
+          default: false
+          enum:
+          - false
+      required:
+      - error
+      title: ConfigurationErrorResponse
+      type: object
+    ConfigurationIssue:
+      properties:
+        message:
+          type: string
+        path:
+          items:
+            type: string
+          type: array
+      required:
+      - path
+      - message
+      title: ConfigurationIssue
+      type: object
+    ConfigurationProvenance:
+      properties:
+        path:
+          items:
+            type: string
+          type: array
+        sourceId:
+          type: string
+      required:
+      - path
+      - sourceId
+      title: ConfigurationProvenance
+      type: object
+    ConfigurationResponse:
+      properties:
+        configuration:
+          $ref: '#/components/schemas/ConfigurationSnapshot'
+        success:
+          default: true
+          enum:
+          - true
+        warnings:
+          default: []
+          items:
+            $ref: '#/components/schemas/ConfigurationIssue'
+          type: array
+      required:
+      - configuration
+      title: ConfigurationResponse
+      type: object
+    ConfigurationSnapshot:
+      properties:
+        effectiveConfig:
+          $ref: '#/components/schemas/MarimoConfig'
+        provenance:
+          items:
+            $ref: '#/components/schemas/ConfigurationProvenance'
+          type: array
+        sourceConfig:
+          type: object
+        sourceId:
+          type: string
+        sources:
+          items:
+            $ref: '#/components/schemas/ConfigurationSource'
+          type: array
+      required:
+      - effectiveConfig
+      - sourceId
+      - sourceConfig
+      - sources
+      - provenance
+      title: ConfigurationSnapshot
+      type: object
+    ConfigurationSource:
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+        label:
+          type: string
+        writable:
+          type: boolean
+      required:
+      - id
+      - kind
+      - label
+      - writable
+      title: ConfigurationSource
+      type: object
     ConsoleInputsClearedNotification:
       description: The settled input rows hidden by clear_console() in this execution.
       properties:
@@ -4650,7 +4784,8 @@ components:
       title: PackageOperationResponse
       type: object
     PdbInputNotification:
-      description: 'Identify the debugger prompt waiting for a command in a failed cell.
+      description: 'Identify the debugger prompt waiting for a command in a failed
+        cell.
 
 
         A null input ID closes the prompt.'
@@ -4994,6 +5129,14 @@ components:
       required:
       - contents
       title: ReadCodeResponse
+      type: object
+    ReadConfigurationRequest:
+      properties:
+        sourceId:
+          default: user
+          type: string
+      required: []
+      title: ReadConfigurationRequest
       type: object
     RecentFilesResponse:
       properties:
@@ -6514,6 +6657,20 @@ components:
       - cellIdsToOutput
       title: UpdateCellOutputsRequest
       type: object
+    UpdateConfigurationRequest:
+      additionalProperties: false
+      properties:
+        changes:
+          items:
+            $ref: '#/components/schemas/ConfigurationChange'
+          type: array
+        sourceId:
+          type: string
+      required:
+      - sourceId
+      - changes
+      title: UpdateConfigurationRequest
+      type: object
     UpdateManifestRequest:
       properties:
         contents:
@@ -7102,6 +7259,84 @@ paths:
               schema:
                 $ref: '#/components/schemas/SuccessResponse'
           description: Get cache statistics
+  /api/configuration:
+    get:
+      parameters:
+      - in: query
+        name: sourceId
+        required: false
+        schema:
+          type: string
+      - in: header
+        name: Marimo-Session-Id
+        required: false
+        schema:
+          type: string
+      responses:
+        200:
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigurationResponse'
+          description: Effective configuration and the selected source's explicit
+            values.
+        404:
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigurationErrorResponse'
+          description: Unknown configuration source.
+    post:
+      parameters:
+      - in: header
+        name: Marimo-Session-Id
+        required: false
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateConfigurationRequest'
+        required: true
+      responses:
+        200:
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigurationResponse'
+          description: Persisted configuration; activation failures are returned as
+            warnings.
+        400:
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigurationErrorResponse'
+          description: Invalid request.
+        403:
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigurationErrorResponse'
+          description: Configuration source is read-only.
+        404:
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigurationErrorResponse'
+          description: Unknown configuration source.
+        422:
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigurationErrorResponse'
+          description: Configuration was not changed because validation failed.
+        500:
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigurationErrorResponse'
+          description: Configuration could not be persisted.
   /api/datasources/discover:
     post:
       parameters:

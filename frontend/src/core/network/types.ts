@@ -2,6 +2,10 @@
 import type { components, paths } from "@marimo-team/marimo-api";
 
 export type schemas = components["schemas"];
+export type ConfigurationResponse = schemas["ConfigurationResponse"];
+export type ConfigurationErrorResponse = schemas["ConfigurationErrorResponse"];
+export type ReadConfigurationRequest = schemas["ReadConfigurationRequest"];
+export type UpdateConfigurationRequest = schemas["UpdateConfigurationRequest"];
 export type AiCompletionRequest = schemas["AiCompletionRequest"];
 export type BaseResponse = schemas["BaseResponse"];
 export type CellConfig = schemas["CellConfig"];

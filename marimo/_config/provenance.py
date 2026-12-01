@@ -3,12 +3,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, TypeAlias
+from typing import TYPE_CHECKING, Literal, NewType, TypeAlias
 
 if TYPE_CHECKING:
     from marimo._config.config import PartialMarimoConfig
 
 ConfigPath = tuple[str, ...]
+ConfigurationSourceId = NewType("ConfigurationSourceId", str)
 
 # Compatibility aliases scheduled for removal in marimo 1.0.
 DEPRECATED_ENV_VARS: dict[ConfigPath, str] = {
@@ -25,6 +26,7 @@ DEPRECATED_ENV_VARS: dict[ConfigPath, str] = {
 }
 ConfigSource: TypeAlias = (
     Path
+    | ConfigurationSourceId
     | Literal[
         "env_var",
         "deprecated_env_var",

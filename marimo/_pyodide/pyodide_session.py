@@ -11,6 +11,20 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 from marimo import _loggers
 from marimo._config.config import PartialMarimoConfig, merge_config
 from marimo._config.config_schema import MarimoConfig
+from marimo._config.manager import MarimoConfigManager
+from marimo._config.models import (
+    ConfigurationErrorResponse,
+    ConfigurationIssue,
+    ConfigurationResponse,
+)
+from marimo._config.service import (
+    ConfigurationException,
+    ConfigurationService,
+    MemoryUserConfigStore,
+    configuration_result,
+    decode_configuration_read,
+    decode_configuration_update,
+)
 from marimo._export.exporter import Exporter, export_markdown, export_script
 from marimo._export.requests import (
     HTMLExportRequest,
@@ -136,6 +150,8 @@ class PyodideSession:
         mode: SessionMode,
         app_metadata: AppMetadata,
         user_config: MarimoConfig,
+        *,
+        configuration_manager: MarimoConfigManager | None = None,
     ) -> None:
         """Initialize kernel and client connection to it."""
         from marimo._runtime.kernel_lifecycle import make_control_enqueuer
@@ -152,6 +168,12 @@ class PyodideSession:
         """Set once the kernel task has ended, with `exit_reason` if it failed."""
         self.exit_reason: str | None = None
         self._initial_user_config = user_config
+        self.configuration_manager = (
+            configuration_manager
+            or MarimoConfigManager(
+                MemoryUserConfigStore(user_config.to_dict())
+            )
+        )
         self._enqueue_control_request = make_control_enqueuer(
             self._queue_manager.control_queue,
             self._queue_manager.set_ui_element_queue,
@@ -369,9 +391,64 @@ class PyodideBridge:
             cast(PartialMarimoConfig, parsed.config),
         )
         self.session._initial_user_config = config
+        store = self.session.configuration_manager.user_config_mgr
+        if isinstance(store, MemoryUserConfigStore):
+            store.config = merge_config(
+                store.read(), cast(PartialMarimoConfig, parsed.config)
+            ).to_dict()
         self.session.put_control_request(
             UpdateUserConfigCommand(config=config.to_dict())
         )
+
+    def read_configuration(self, request: str = "{}") -> str:
+        try:
+            parsed = decode_configuration_read(request)
+        except ConfigurationException as error:
+            return self._dump(ConfigurationErrorResponse(error=error.error))
+        service = ConfigurationService(
+            self.session.configuration_manager,
+            writable=self.session.mode == SessionMode.EDIT,
+        )
+        return self._dump(
+            configuration_result(lambda: service.read(parsed.source_id))
+        )
+
+    def update_configuration(self, request: str) -> str:
+        service = ConfigurationService(
+            self.session.configuration_manager,
+            writable=self.session.mode == SessionMode.EDIT,
+        )
+        try:
+            parsed = decode_configuration_update(request)
+        except ConfigurationException as error:
+            return self._dump(ConfigurationErrorResponse(error=error.error))
+        result = configuration_result(lambda: service.update(parsed))
+        if isinstance(result, ConfigurationResponse):
+            config = self.session.configuration_manager.get_config(
+                hide_secrets=False
+            )
+            self.session._initial_user_config = config
+            if parsed.changes:
+                try:
+                    self.session.put_control_request(
+                        UpdateUserConfigCommand(
+                            config=config.to_dict(),
+                            edited_paths=tuple(
+                                change.path for change in parsed.changes
+                            ),
+                        )
+                    )
+                except Exception:
+                    LOGGER.exception(
+                        "Configuration was saved, but activation failed"
+                    )
+                    result.warnings.append(
+                        ConfigurationIssue(
+                            path=(),
+                            message="Configuration was saved, but could not be fully activated.",
+                        )
+                    )
+        return self._dump(result)
 
     def rename_file(self, filename: str) -> None:
         self.session.app_manager.rename(filename)
@@ -569,6 +646,8 @@ class PyodideBridge:
         return parse_raw(request, cls)
 
     def _dump(self, response: Any) -> str:
+        if isinstance(response, ConfigurationResponse):
+            return encode_json_str(response.to_dict())
         return encode_json_str(response)
 
 

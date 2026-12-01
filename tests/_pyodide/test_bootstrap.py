@@ -1,6 +1,7 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -73,6 +74,45 @@ async def test_create_session_with_script_config(
     )
 
     # Script config should override default theme
+    assert session._initial_user_config.display.theme == "dark"
+
+
+async def test_configuration_preserves_script_precedence(
+    mock_app_file_with_script_config: Path,
+) -> None:
+    session, bridge = create_session(
+        filename=str(mock_app_file_with_script_config),
+        query_params={},
+        user_config={},
+    )
+    assert (
+        json.loads(bridge.read_configuration())["configuration"][
+            "sourceConfig"
+        ]
+        == {}
+    )
+    result = json.loads(
+        bridge.update_configuration(
+            json.dumps(
+                {
+                    "sourceId": "user",
+                    "changes": [
+                        {"path": ["display", "theme"], "value": "light"}
+                    ],
+                }
+            )
+        )
+    )
+    assert result["configuration"]["sourceConfig"] == {
+        "display": {"theme": "light"}
+    }
+    assert (
+        result["configuration"]["effectiveConfig"]["display"]["theme"]
+        == "dark"
+    )
+    assert {"path": ["display", "theme"], "sourceId": "source-0"} in result[
+        "configuration"
+    ]["provenance"]
     assert session._initial_user_config.display.theme == "dark"
 
 

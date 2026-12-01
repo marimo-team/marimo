@@ -942,6 +942,76 @@ def test_pyodide_bridge_save_user_config(
     assert command.config["ai"]["models"]["chat_model"] == "openai/gpt-4o"
 
 
+def test_pyodide_bridge_configuration(pyodide_bridge: PyodideBridge) -> None:
+    initial = json.loads(pyodide_bridge.read_configuration())
+    assert initial["success"] is True
+    assert (
+        next(
+            source
+            for source in initial["configuration"]["sources"]
+            if source["id"] == "user"
+        )["label"]
+        == "User (memory)"
+    )
+    result = json.loads(
+        pyodide_bridge.update_configuration(
+            json.dumps(
+                {
+                    "sourceId": "user",
+                    "changes": [
+                        {"path": ["display", "theme"], "value": "dark"}
+                    ],
+                }
+            )
+        )
+    )
+    assert (
+        result["configuration"]["effectiveConfig"]["display"]["theme"]
+        == "dark"
+    )
+    command = pyodide_bridge.session._queue_manager.control_queue.get_nowait()
+    assert isinstance(command, UpdateUserConfigCommand)
+    assert command.config["display"]["theme"] == "dark"
+    assert command.edited_paths == (("display", "theme"),)
+
+    removed = json.loads(
+        pyodide_bridge.update_configuration(
+            json.dumps(
+                {
+                    "sourceId": "user",
+                    "changes": [{"path": ["display", "theme"], "unset": True}],
+                }
+            )
+        )
+    )
+    assert "theme" not in removed["configuration"]["sourceConfig"]["display"]
+    assert (
+        removed["configuration"]["effectiveConfig"]["display"]["theme"]
+        == "light"
+    )
+
+
+def test_pyodide_bridge_configuration_rejects_invalid_update(
+    pyodide_bridge: PyodideBridge,
+) -> None:
+    initial = pyodide_bridge.read_configuration()
+    result = json.loads(
+        pyodide_bridge.update_configuration(
+            json.dumps(
+                {
+                    "sourceId": "user",
+                    "changes": [
+                        {"path": ["display", "theme"], "value": "invalid"}
+                    ],
+                }
+            )
+        )
+    )
+    assert result["error"]["code"] == "validation_error"
+    assert pyodide_bridge.session._queue_manager.control_queue.empty()
+    assert pyodide_bridge.read_configuration() == initial
+
+
 def test_pyodide_bridge_rename_file(
     pyodide_bridge: PyodideBridge,
     tmp_path: Path,

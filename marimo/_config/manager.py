@@ -5,9 +5,10 @@ import copy
 import json
 import os
 import re
+import tempfile
 from functools import cached_property, lru_cache
 from pathlib import Path
-from typing import Annotated, Any, cast, get_args, get_origin
+from typing import TYPE_CHECKING, Annotated, Any, cast, get_args, get_origin
 
 import msgspec
 
@@ -63,6 +64,9 @@ from marimo._config.utils import (
 )
 
 LOGGER = _loggers.marimo_logger()
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 def _validate_config(resolved: ResolvedConfig) -> None:
@@ -209,6 +213,21 @@ class MarimoConfigManager:
         self, *, hide_secrets: bool = True
     ) -> ResolvedConfig:
         """Resolve settings and their winning sources without collapsing layers."""
+        layers, overrides = self.read_config_layers()
+        # Record-replacement merges are not associative; retain the grouping.
+        resolved = merge_resolved_configs(
+            resolve_config_with_sources(layers),
+            resolve_config_with_sources(overrides),
+        )
+        _validate_config(resolved)
+        if hide_secrets:
+            resolved.config = redact_secrets_partial(resolved.config)
+        return resolved
+
+    def read_config_layers(
+        self,
+    ) -> tuple[list[ConfigLayer], list[ConfigLayer]]:
+        """Read unmasked base and override layers in resolution order."""
         readers = (*self.partials, *self.security_partials)
         layers = [
             ConfigLayer(
@@ -234,18 +253,7 @@ class MarimoConfigManager:
             )
         )
         layers.append(self.user_config_mgr.read_layer())
-        overrides = resolve_config_with_sources(
-            reader.read_layer() for reader in readers
-        )
-        # Record-replacement merges are not associative. Preserve the existing
-        # grouping of overrides before merging them with user settings.
-        resolved = merge_resolved_configs(
-            resolve_config_with_sources(layers), overrides
-        )
-        _validate_config(resolved)
-        if hide_secrets:
-            resolved.config = redact_secrets_partial(resolved.config)
-        return resolved
+        return layers, [reader.read_layer() for reader in readers]
 
     def save_config(
         self, config: MarimoConfig | PartialMarimoConfig
@@ -699,6 +707,28 @@ class UserConfigStore(ConfigReader):
                 self.save_config(DEFAULT_CONFIG)
         except Exception as e:
             LOGGER.warning("Failed to save config: %s", e)
+
+    def edit_config(self, edit: Callable[[PartialMarimoConfig], None]) -> None:
+        """Validate an edit before atomically replacing the user file."""
+        import tomlkit
+
+        path = Path(self.get_config_path()).resolve()
+        try:
+            document = tomlkit.parse(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            document = tomlkit.document()
+        edit(document)
+        serialized = tomlkit.dumps(document)
+        descriptor, temporary = tempfile.mkstemp(dir=path.parent)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                if path.exists():
+                    os.chmod(temporary, path.stat().st_mode & 0o777)
+                stream.write(serialized)
+            os.replace(temporary, path)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
 
     def read(self) -> PartialMarimoConfig:
         """Read explicit user settings without applying defaults or masking."""

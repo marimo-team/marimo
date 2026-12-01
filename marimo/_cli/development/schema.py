@@ -274,7 +274,7 @@ def generate_server_api_schema() -> dict[str, Any]:
     import marimo._secrets.models as secrets_models
     from marimo._ai._types import ChatMessage
     from marimo._ast.cell import CellConfig, RuntimeStateType
-    from marimo._config import config_schema as config
+    from marimo._config import config_schema as config, models as configuration
     from marimo._messaging.cell_output import CellChannel, CellOutput
     from marimo._messaging.mimetypes import KnownMimeType
     from marimo._metadata import opengraph
@@ -308,6 +308,10 @@ def generate_server_api_schema() -> dict[str, Any]:
         config.BedrockConfig,
         config.AiConfig,
         config.MarimoConfig,
+        configuration.ConfigurationResponse,
+        configuration.ConfigurationErrorResponse,
+        configuration.ReadConfigurationRequest,
+        configuration.UpdateConfigurationRequest,
         config.StoreConfig,
         # Outputs
         CellOutput,

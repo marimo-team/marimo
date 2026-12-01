@@ -5,6 +5,10 @@ import type { UserConfig } from "@/core/config/config-schema";
 import type { ClientCommand } from "@/core/kernel/messages";
 import type {
   CodeCompletionRequest,
+  ConfigurationResponse,
+  ConfigurationErrorResponse,
+  ReadConfigurationRequest,
+  UpdateConfigurationRequest,
   CopyNotebookRequest,
   EnvironmentInfo,
   ExportAsHTMLRequest,
@@ -80,6 +84,12 @@ export interface RawBridge {
   copy(request: CopyNotebookRequest): Promise<string>;
   save_app_config(request: SaveAppConfigurationRequest): Promise<string>;
   save_user_config(request: SaveUserConfigurationRequest): Promise<null>;
+  read_configuration(
+    request: ReadConfigurationRequest,
+  ): Promise<ConfigurationResponse | ConfigurationErrorResponse>;
+  update_configuration(
+    request: UpdateConfigurationRequest,
+  ): Promise<ConfigurationResponse | ConfigurationErrorResponse>;
   rename_file(request: string): Promise<string>;
   list_files(request: FileListRequest): Promise<FileListResponse>;
   file_roots(): Promise<FileRootsResponse>;

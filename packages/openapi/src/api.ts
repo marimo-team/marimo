@@ -405,6 +405,124 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/configuration": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: {
+      parameters: {
+        query?: {
+          sourceId?: string;
+        };
+        header?: {
+          "Marimo-Session-Id"?: string;
+        };
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Effective configuration and the selected source's explicit values. */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["ConfigurationResponse"];
+          };
+        };
+        /** @description Unknown configuration source. */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["ConfigurationErrorResponse"];
+          };
+        };
+      };
+    };
+    put?: never;
+    post: {
+      parameters: {
+        query?: never;
+        header?: {
+          "Marimo-Session-Id"?: string;
+        };
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": components["schemas"]["UpdateConfigurationRequest"];
+        };
+      };
+      responses: {
+        /** @description Persisted configuration; activation failures are returned as warnings. */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["ConfigurationResponse"];
+          };
+        };
+        /** @description Invalid request. */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["ConfigurationErrorResponse"];
+          };
+        };
+        /** @description Configuration source is read-only. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["ConfigurationErrorResponse"];
+          };
+        };
+        /** @description Unknown configuration source. */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["ConfigurationErrorResponse"];
+          };
+        };
+        /** @description Configuration was not changed because validation failed. */
+        422: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["ConfigurationErrorResponse"];
+          };
+        };
+        /** @description Configuration could not be persisted. */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["ConfigurationErrorResponse"];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/datasources/discover": {
     parameters: {
       query?: never;
@@ -4254,6 +4372,73 @@ export interface components {
       options: components["schemas"]["CompletionOption"][];
       prefix_length: number;
     };
+    /** ConfigurationChange */
+    ConfigurationChange: {
+      path: string[];
+      /** @enum {unknown} */
+      unset?: true;
+      value?: unknown;
+    };
+    /** ConfigurationError */
+    ConfigurationError: {
+      /** @enum {unknown} */
+      code:
+        | "invalid_request"
+        | "permission_denied"
+        | "persistence_error"
+        | "read_only_source"
+        | "unknown_source"
+        | "unsupported_value"
+        | "validation_error";
+      /** @default [] */
+      issues?: components["schemas"]["ConfigurationIssue"][];
+      message: string;
+    };
+    /** ConfigurationErrorResponse */
+    ConfigurationErrorResponse: {
+      error: components["schemas"]["ConfigurationError"];
+      /**
+       * @default false
+       * @enum {unknown}
+       */
+      success?: false;
+    };
+    /** ConfigurationIssue */
+    ConfigurationIssue: {
+      message: string;
+      path: string[];
+    };
+    /** ConfigurationProvenance */
+    ConfigurationProvenance: {
+      path: string[];
+      sourceId: string;
+    };
+    /** ConfigurationResponse */
+    ConfigurationResponse: {
+      configuration: components["schemas"]["ConfigurationSnapshot"];
+      /**
+       * @default true
+       * @enum {unknown}
+       */
+      success?: true;
+      /** @default [] */
+      warnings?: components["schemas"]["ConfigurationIssue"][];
+    };
+    /** ConfigurationSnapshot */
+    ConfigurationSnapshot: {
+      effectiveConfig: components["schemas"]["MarimoConfig"];
+      provenance: components["schemas"]["ConfigurationProvenance"][];
+      sourceConfig: Record<string, any>;
+      sourceId: string;
+      sources: components["schemas"]["ConfigurationSource"][];
+    };
+    /** ConfigurationSource */
+    ConfigurationSource: {
+      id: string;
+      kind: string;
+      label: string;
+      writable: boolean;
+    };
     /**
      * ConsoleInputsClearedNotification
      * @description The settled input rows hidden by clear_console() in this execution.
@@ -6631,6 +6816,11 @@ export interface components {
     ReadCodeResponse: {
       contents: string;
     };
+    /** ReadConfigurationRequest */
+    ReadConfigurationRequest: {
+      /** @default user */
+      sourceId?: string;
+    };
     /** RecentFilesResponse */
     RecentFilesResponse: {
       files: components["schemas"]["MarimoFile"][];
@@ -7604,6 +7794,11 @@ export interface components {
           unknown,
         ];
       };
+    };
+    /** UpdateConfigurationRequest */
+    UpdateConfigurationRequest: {
+      changes: components["schemas"]["ConfigurationChange"][];
+      sourceId: string;
     };
     /** UpdateManifestRequest */
     UpdateManifestRequest: {
