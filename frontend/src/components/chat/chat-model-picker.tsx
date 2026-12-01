@@ -42,6 +42,10 @@ import {
 import { chatOptionsAtom } from "@/core/ai/state";
 import { aiAtom, completionAtom } from "@/core/config/config";
 
+function formatTokenPrice(price: number | undefined): string {
+  return price === undefined ? "—" : `$${price}`;
+}
+
 export function ChatModelPicker({
   anchorRef,
 }: {
@@ -97,6 +101,9 @@ export function ChatModelPicker({
     modelsByProvider.find(([provider]) => provider === activeProvider) ??
     modelsByProvider[0] ??
     [];
+  const hasPricing = visibleModels.some(
+    ({ cost }) => cost?.input !== undefined || cost?.output !== undefined,
+  );
   const effort = options.reasoningEffort;
   const effortLabel = reasoningOptions.find(
     (option) => option.value === effort,
@@ -217,24 +224,51 @@ export function ChatModelPicker({
               }
             >
               <CommandEmpty>No models found.</CommandEmpty>
-              <CommandGroup>
+              <CommandGroup
+                heading={
+                  hasPricing ? (
+                    <span
+                      className="block text-right"
+                      title="Catalog pricing. Your provider’s rates may vary."
+                    >
+                      Input / output · USD per 1M tokens
+                    </span>
+                  ) : undefined
+                }
+              >
                 {visibleModels.map((model) => {
                   const modelId: QualifiedModelId = `${model.provider}/${model.model}`;
+                  const { input, output } = model.cost ?? {};
+                  const hasPrice = input !== undefined || output !== undefined;
+                  const inputPrice = formatTokenPrice(input);
+                  const outputPrice = formatTokenPrice(output);
                   return (
                     <CommandItem
                       key={modelId}
                       value={modelId}
                       aria-label={`${model.name} (${getProviderLabel(model.provider)})`}
+                      aria-description={
+                        hasPrice
+                          ? `Catalog prices per million tokens. Input ${input === undefined ? "unknown" : inputPrice}, output ${output === undefined ? "unknown" : outputPrice}, in US dollars.`
+                          : undefined
+                      }
                       keywords={[model.name]}
                       onSelect={() => {
                         void selectModel(modelId);
                       }}
                       className="gap-2 h-9 text-sm"
                     >
-                      <span className="truncate">{model.name}</span>
-                      {modelId === current.id && (
-                        <CheckIcon className="ml-auto size-3.5 shrink-0" />
+                      <span className="flex-1 truncate">{model.name}</span>
+                      {hasPrice && (
+                        <span className="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground">
+                          {inputPrice} / {outputPrice}
+                        </span>
                       )}
+                      <span className="size-3.5 shrink-0" aria-hidden={true}>
+                        {modelId === current.id && (
+                          <CheckIcon className="size-full" />
+                        )}
+                      </span>
                     </CommandItem>
                   );
                 })}
