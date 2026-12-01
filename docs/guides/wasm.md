@@ -151,18 +151,11 @@ metadata works for local sandboxes and WASM exports. See also
 ## Including data
 
 **For notebooks exported to WASM HTML.**
-To include data files in notebooks [exported to WASM
-HTML](exporting/webassembly_html.md), place them in a `public/` folder next to
-your notebook. The export copies this folder and serves it over HTTP alongside
-the notebook ([single-file
-exports](exporting/webassembly_html.md#sharing-a-single-file) don't include
-it). These files aren't on the notebook's file system, so they don't appear in
-the file explorer and `open()` can't read them.
-
-Instead, use [`mo.notebook_location()`][marimo.notebook_location], which
-returns the notebook's URL in WebAssembly and its directory locally. Libraries
-that accept URLs, such as polars and pandas, can read from it once converted
-with `str()`:
+Put data files in a `public/` folder next to your notebook. When you export to
+WASM HTML, marimo copies this folder into the export, but single-file exports
+don't include this folder. In order to read a file from `public/`, you need to
+build its location using [`mo.notebook_location()`][marimo.notebook_location]
+and pass it to your library as a string:
 
 ```python
 import polars as pl
@@ -171,6 +164,20 @@ path_to_csv = mo.notebook_location() / "public" / "data.csv"
 df = pl.read_csv(str(path_to_csv))
 df.head()
 ```
+
+This works locally since `mo.notebook_location()` is the folder that holds
+your notebook. It works in the browser since it's the web address that the
+notebook was loaded from (for example: `https://my-org.github.io/my-repo`).
+Libraries that can read from URLs (like polars and pandas) work locally and in
+the browser.
+
+In the browser, the notebook has its own file system, which is separate from
+the web server, and the files in `public/` stay on the server. Python's
+`open()` never downloads anything, so
+`open(mo.notebook_location() / "public" / "notes.txt")` and
+`open("public/notes.txt")` both raise `FileNotFoundError`. These files don't
+appear in the file explorer because they're on the web server, not in that
+file system.
 
 To read a file with plain Python, fetch its URL when running in WebAssembly:
 
