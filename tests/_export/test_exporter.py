@@ -29,6 +29,7 @@ from marimo._export.file import (
     export_ipynb,
     export_markdown,
     export_pdf,
+    export_script,
     export_wasm,
     run_notebook,
 )
@@ -41,6 +42,7 @@ from marimo._export.requests import (
     PDFExportRequest,
     PDFFileExportRequest,
     RunNotebookRequest,
+    ScriptFileExportRequest,
     WASMExportRequest,
     WASMFileExportRequest,
 )
@@ -216,6 +218,20 @@ def test_export_as_md_uses_resolved_markdown_filename(
 
     assert result.download_filename == filename
     assert expected_fence in result.text
+
+
+def test_export_from_md_imports_marimo_only_in_script(tmp_path: Path) -> None:
+    notebook = tmp_path / "notebook.md"
+    notebook.write_text("# Hello\n\n```python {.marimo}\nx = 1\n```\n")
+    path = MarimoPath(notebook)
+
+    markdown = export_markdown(
+        MarkdownFileExportRequest(path=path, options=MarkdownExportOptions())
+    ).text
+    script = export_script(ScriptFileExportRequest(path=path)).text
+
+    assert "import marimo as mo" not in markdown
+    assert "import marimo as mo" in script
 
 
 def _print_messages(messages: list[CellNotification]) -> str:

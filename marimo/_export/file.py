@@ -110,9 +110,13 @@ def _as_ir(path: MarimoPath) -> NotebookSerialization:
         converter = MarimoConvert.from_py(py_contents)
         return _with_filename(converter.ir, path.short_name)
     elif path.is_markdown():
+        from marimo._convert.markdown.to_ir import (
+            convert_from_md_to_marimo_ir,
+        )
+
         md_contents = path.read_text(encoding="utf-8")
-        converter = MarimoConvert.from_md(md_contents)
-        return _with_filename(converter.ir, path.short_name)
+        notebook = convert_from_md_to_marimo_ir(md_contents)
+        return _with_filename(notebook, path.short_name)
     raise ValueError(f"Unsupported file type: {path.path.suffix}")
 
 

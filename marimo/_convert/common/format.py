@@ -1,13 +1,20 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import ast
 import re
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from marimo._ast import codegen
+from marimo._ast.cell import CellConfig
 from marimo._ast.compiler import extract_markdown
+from marimo._ast.visitor import ScopedVisitor
+from marimo._schemas.serialization import CellDef, NotebookSerialization
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from marimo._ast.cell import Cell, CellImpl
 
 DEFAULT_MARKDOWN_PREFIX = "r"
@@ -86,6 +93,46 @@ def sql_to_marimo(
             ")",
         ]
     )
+
+
+def needs_marimo_import(sources: Sequence[str]) -> bool:
+    """Whether a cell starts with `mo.md(` or calls `mo.sql(` while no cell
+    defines `mo`."""
+
+    def uses_mo(source: str) -> bool:
+        return source.startswith("mo.md(") or "mo.sql(" in source
+
+    def defines_mo(source: str) -> bool:
+        if "mo" not in source:
+            return False
+        visitor = ScopedVisitor()
+        try:
+            visitor.visit(ast.parse(source))
+        except SyntaxError:
+            # IPython magics don't parse, and marimo rejects `import *`.
+            return any(
+                line.startswith(("import ", "from "))
+                and "marimo as mo" in line
+                for line in source.split("\n")
+            )
+        return "mo" in visitor.defs
+
+    return any(uses_mo(source) for source in sources) and not any(
+        defines_mo(source) for source in sources
+    )
+
+
+def with_marimo_import(
+    notebook: NotebookSerialization,
+) -> NotebookSerialization:
+    """Prepend a hidden `import marimo as mo` cell if `needs_marimo_import`."""
+    if not needs_marimo_import([cell.code for cell in notebook.cells]):
+        return notebook
+    import_cell = CellDef(
+        code="import marimo as mo",
+        options=CellConfig(hide_code=True).asdict(),
+    )
+    return replace(notebook, cells=[import_cell, *notebook.cells])
 
 
 def get_markdown_from_cell(cell: CellImpl | Cell, code: str) -> str | None:
