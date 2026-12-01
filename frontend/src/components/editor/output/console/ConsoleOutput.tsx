@@ -27,6 +27,7 @@ import {
 } from "@/hooks/useInputHistory";
 import { useOverflowDetection } from "@/hooks/useOverflowDetection";
 import { useSelectAllContent } from "@/hooks/useSelectAllContent";
+import { OutputCellContext } from "@/plugins/core/output-cell";
 import { cn } from "@/utils/cn";
 import { invariant } from "@/utils/invariant";
 import { NameCellContentEditable } from "../../actions/name-cell-input";
@@ -255,14 +256,14 @@ const ConsoleOutputInternal = (props: Props): React.ReactNode => {
           }
 
           return (
-            <React.Fragment key={key}>
+            <OutputCellContext key={key} value={cellId}>
               <OutputRenderer
                 cellId={cellId}
                 onRefactorWithAI={onRefactorWithAI}
                 message={output}
                 wrapText={wrapText}
               />
-            </React.Fragment>
+            </OutputCellContext>
           );
         })}
         <NameCellContentEditable

@@ -1,9 +1,15 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MockExecutions } from "@/__mocks__/executions";
+import { cellId } from "@/__tests__/branded";
 import { hasRunAnyCellAtom } from "@/components/editor/cell/useRunCells";
 import { userConfigAtom } from "@/core/config/config";
 import { parseUserConfig } from "@/core/config/config-schema";
 import { initialModeAtom } from "@/core/mode";
+import {
+  activeNotebookFrameAtom,
+  activeNotebookReplicaAtom,
+} from "@/core/session/active-notebook";
 import { store } from "@/core/state/jotai";
 import { createEmbedLoader, vegaLoadData, vegaLoader } from "../loader";
 import { resolveVegaSpecData } from "../resolve-data";
@@ -377,5 +383,31 @@ describe("data URLs before the notebook is trusted", () => {
     await expect(embedLoader.sanitize(download, dataflow)).rejects.toThrow(
       "Run the notebook to load data",
     );
+  });
+
+  it("refuses them for a restored output after another cell runs", async () => {
+    const html = { mimetype: "text/html", data: "<p>out</p>" };
+    MockExecutions.seed(store, [
+      MockExecutions.shown("a", html, { run_id: null, runtime_id: null }),
+      MockExecutions.shown("b", html),
+    ]);
+    store.set(hasRunAnyCellAtom, true);
+    try {
+      const load = vi.spyOn(vegaLoader, "load").mockResolvedValue("a\n1");
+      const spec = asSpec({ data: { url: download, format: { type: "csv" } } });
+      await expect(resolveVegaSpecData(spec, cellId("a"))).rejects.toThrow(
+        "Run the notebook to load data",
+      );
+      await expect(
+        createEmbedLoader({}, cellId("a")).load(download),
+      ).rejects.toThrow("Run the notebook to load data");
+      expect(load).not.toHaveBeenCalled();
+      await expect(resolveVegaSpecData(spec, cellId("b"))).resolves.toEqual(
+        expect.objectContaining({ datasets: expect.anything() }),
+      );
+    } finally {
+      store.set(activeNotebookReplicaAtom, null);
+      store.set(activeNotebookFrameAtom, null);
+    }
   });
 });

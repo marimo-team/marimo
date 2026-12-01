@@ -58,6 +58,7 @@ import { Logger } from "../../utils/Logger";
 import { Objects } from "../../utils/objects";
 import type { IPlugin } from "../types";
 import { renderError } from "./BadPlugin";
+import { HostOutputCell } from "./output-cell";
 import { renderHTML } from "./RenderHTML";
 import type { PluginFunctions } from "./rpc";
 
@@ -463,16 +464,18 @@ export function registerReactComponent<T>(plugin: IPlugin<T, unknown>): void {
       this.root.render(
         <Provider store={store}>
           <LocaleProvider>
-            <PluginSlot
-              hostElement={this}
-              plugin={plugin}
-              ref={this.pluginRef}
-              getInitialValue={() => {
-                return parseInitialValue(this, UIElementRegistry.INSTANCE);
-              }}
-            >
-              {this.getChildren()}
-            </PluginSlot>
+            <HostOutputCell host={this}>
+              <PluginSlot
+                hostElement={this}
+                plugin={plugin}
+                ref={this.pluginRef}
+                getInitialValue={() => {
+                  return parseInitialValue(this, UIElementRegistry.INSTANCE);
+                }}
+              >
+                {this.getChildren()}
+              </PluginSlot>
+            </HostOutputCell>
           </LocaleProvider>
         </Provider>,
       );

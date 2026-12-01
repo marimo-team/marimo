@@ -10,15 +10,18 @@ import React, {
   isValidElement,
   type JSX,
   type ReactNode,
+  type Ref,
   useMemo,
   useRef,
 } from "react";
 import { CopyClipboardIcon } from "@/components/icons/copy-icon";
 import { QueryParamPreservingLink } from "@/components/ui/query-param-preserving-link";
 import { Tooltip } from "@/components/ui/tooltip";
+import type { CellId } from "@/core/cells/ids";
 import { DocHoverTarget } from "@/core/documentation/DocHoverTarget";
 import { hasTrustedNotebookContext } from "@/core/static/export-context";
 import { Logger } from "@/utils/Logger";
+import { outputCellRef, useOutputCell } from "./output-cell";
 import { sanitizeHtml, useSanitizeHtml } from "./sanitize";
 
 type ReplacementFn = NonNullable<HTMLReactParserOptions["replace"]>;
@@ -96,7 +99,10 @@ const replaceValidIframes = (domNode: DOMNode) => {
   }
 };
 
-const replaceSrcScripts = (domNode: DOMNode): JSX.Element | undefined => {
+const replaceSrcScripts = (
+  domNode: DOMNode,
+  outputCell: CellId | null,
+): JSX.Element | undefined => {
   if (domNode instanceof Element && domNode.name === "script") {
     // Missing src, we don't handle inline scripts
     const src = domNode.attribs.src;
@@ -110,7 +116,7 @@ const replaceSrcScripts = (domNode: DOMNode): JSX.Element | undefined => {
     // sanitization will normally strip <script> tags already; this is
     // defense-in-depth for flows that reparse children with
     // alwaysSanitizeHtml: false (see registerReactComponent.getChildren).
-    if (!hasTrustedNotebookContext()) {
+    if (!hasTrustedNotebookContext(outputCell)) {
       Logger.warn(
         `[RenderHTML] refusing <script src> in untrusted context: ${src}`,
       );
@@ -336,6 +342,7 @@ const RenderHTML = ({
   additionalReplacements = EMPTY_REPLACEMENTS,
   alwaysSanitizeHtml,
 }: Options) => {
+  const outputCell = useOutputCell();
   const shouldSanitizeHtml = useSanitizeHtml();
 
   const sanitizedHtml = useMemo(() => {
@@ -348,17 +355,22 @@ const RenderHTML = ({
   return parseHtml({
     html: sanitizedHtml,
     additionalReplacements,
+    outputCell,
   });
 };
 
 function parseHtml({
   html,
   additionalReplacements = EMPTY_REPLACEMENTS,
-}: Pick<Options, "html" | "additionalReplacements">) {
+  outputCell = null,
+}: Pick<Options, "html" | "additionalReplacements"> & {
+  /** The cell whose output this is, null when unknown. */
+  outputCell?: CellId | null;
+}) {
   const renderFunctions: ReplacementFn[] = [
     replaceValidTags,
     replaceValidIframes,
-    replaceSrcScripts,
+    (domNode) => replaceSrcScripts(domNode, outputCell),
     ...additionalReplacements,
   ];
 
@@ -394,6 +406,15 @@ function parseHtml({
     },
     transform: (reactNode: ReactNode, domNode: DOMNode, index: number) => {
       let result: ReactNode = reactNode as JSX.Element;
+      // Before other transforms wrap it, so the ref lands on the element.
+      if (
+        outputCell !== null &&
+        domNode instanceof Element &&
+        domNode.name.startsWith("marimo-") &&
+        isValidElement<{ ref?: Ref<HTMLElement> }>(result)
+      ) {
+        result = cloneElement(result, { ref: outputCellRef(outputCell) });
+      }
       for (const transformFunction of transformFunctions) {
         const transformed = transformFunction(result, domNode, index);
         if (transformed) {

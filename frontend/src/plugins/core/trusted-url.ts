@@ -1,6 +1,8 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import { hasRunAnyCellAtom } from "@/components/editor/cell/useRunCells";
+import type { CellId } from "@/core/cells/ids";
+import { anyCellShowsRestoredOutputAtom } from "@/core/executions";
 import { getRuntimeManager } from "@/core/runtime/config";
 import {
   hasTrustedExportContext,
@@ -58,9 +60,14 @@ export function isTrustedVirtualFileUrl(url: unknown): url is string {
  * Before trust, the result is the absolute `href` of `url` resolved against
  * the runtime URL, so the URL that is checked is the URL that is fetched
  * (e.g. `http:/api/...` resolves against the server, not to host `api`).
+ * `cellId` is the cell whose output asks, null when unknown (see
+ * `hasTrustedNotebookContext`).
  */
-export function resolveTrustedDataFetchUrl(url: string): string | null {
-  if (hasTrustedNotebookContext()) {
+export function resolveTrustedDataFetchUrl(
+  url: string,
+  cellId: CellId | null = null,
+): string | null {
+  if (hasTrustedNotebookContext(cellId)) {
     return url;
   }
   let resolved: URL;
@@ -103,9 +110,15 @@ function resolveAgainstRuntime(url: string): URL {
  * strength would let a hostile notebook page smuggle attacker-controlled
  * script into the same origin. Keep this gate tied only to "user actively
  * ran a cell" or "first-party exporter installed a trusted runtime marker".
+ * A run does not vouch for outputs restored from the session file, and the
+ * callers do not know their cell, so none may be on the page.
  */
 function hasNotebookTrustedDataUrlContext(): boolean {
-  return store.get(hasRunAnyCellAtom) || hasTrustedExportContext();
+  return (
+    (store.get(hasRunAnyCellAtom) &&
+      !store.get(anyCellShowsRestoredOutputAtom)) ||
+    hasTrustedExportContext()
+  );
 }
 
 /**

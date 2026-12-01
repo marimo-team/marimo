@@ -27,6 +27,7 @@ import { viewStateAtom } from "@/core/mode";
 import { useEventListener } from "@/hooks/useEventListener";
 import { useIframeCapabilities } from "@/hooks/useIframeCapabilities";
 import { useOverflowDetection } from "@/hooks/useOverflowDetection";
+import { OutputCellContext } from "@/plugins/core/output-cell";
 import { renderHTML } from "@/plugins/core/RenderHTML";
 import { Banner } from "@/plugins/impl/common/error-banner";
 import type { TopLevelFacetedUnitSpec } from "@/plugins/impl/data-explorer/queries/types";
@@ -406,7 +407,9 @@ export const OutputArea = React.memo(
             className,
           )}
         >
-          <OutputRenderer cellId={cellId} message={output} />
+          <OutputCellContext value={cellId}>
+            <OutputRenderer cellId={cellId} message={output} />
+          </OutputCellContext>
         </Container>
       </ErrorBoundary>
     );

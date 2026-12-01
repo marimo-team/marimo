@@ -14,8 +14,10 @@ import {
   type Executions,
   type NotebookReplica,
   type ReplicaFrame,
+  type Result,
   type Results,
 } from "@/core/notebook/replica";
+import { EMBEDDED } from "@/core/cells/session";
 import { atomWithSelectedInputs } from "@/core/state/atom-with-selected-inputs";
 import { arrayShallowEquals } from "@/utils/arrays";
 import {
@@ -392,9 +394,36 @@ export const cellOutlineAtom = atomFamily((cellId: CellId) =>
   atom((get): Outline | null => parseOutline(get(cellOutputAtom(cellId)))),
 );
 
+/**
+ * Whether no runtime produced `showing`: it was restored from the session
+ * file stored beside the notebook, or the page was served with it.
+ */
+function isRestored(showing: Result | null): boolean {
+  const runtimeId = showing?.record.runtime_id;
+  return runtimeId === null || runtimeId === EMBEDDED;
+}
+
+/**
+ * Whether a cell shows a restored output, so the notebook's code did not
+ * produce what is on screen. Turns false once a run of the cell shows
+ * something.
+ */
+export const cellShowsRestoredOutputAtom = atomFamily((cellId: CellId) =>
+  atom((get) => isRestored(shownExecution(get(cellOutputInputsAtom), cellId))),
+);
+
+/** Whether any cell shows a restored output. */
+export const anyCellShowsRestoredOutputAtom = atom((get) => {
+  const inputs = get(cellOutputInputsAtom);
+  return get(outputCellIdsAtom).some((cellId) =>
+    isRestored(shownExecution(inputs, cellId)),
+  );
+});
+
 /** Drop the cached atoms of a cell that left the document. */
 export function releaseCellOutputAtoms(cellId: CellId): void {
   cellOutputAtom.remove(cellId);
+  cellShowsRestoredOutputAtom.remove(cellId);
   cellExecutionAtom.remove(cellId);
   cellFreshnessForAtom.remove(cellId);
   cellOutlineAtom.remove(cellId);

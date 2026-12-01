@@ -1,5 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import type { CellId } from "@/core/cells/ids";
 import { asRemoteURL } from "@/core/runtime/config";
 import { Semaphore } from "@/utils/semaphore";
 import { vegaLoadData } from "./loader";
@@ -27,6 +28,7 @@ const VEGA_DATA_FETCH_CONCURRENCY = 5;
  */
 export async function resolveVegaSpecData(
   spec: VegaLiteSpec,
+  cellId: CellId | null = null,
 ): Promise<VegaLiteSpec> {
   if (!spec) {
     return spec;
@@ -87,7 +89,9 @@ export async function resolveVegaSpecData(
       return spec;
     }
     const format = spec.data.format;
-    const data = await fetchSem.run(() => vegaLoadData(url.href, format));
+    const data = await fetchSem.run(() =>
+      vegaLoadData(url.href, format, { cellId }),
+    );
 
     datasets[url.pathname] = data;
 

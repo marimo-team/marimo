@@ -1,9 +1,15 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { MockExecutions } from "@/__mocks__/executions";
+import { cellId } from "@/__tests__/branded";
 import { hasRunAnyCellAtom } from "@/components/editor/cell/useRunCells";
 import { userConfigAtom } from "@/core/config/config";
 import { parseUserConfig } from "@/core/config/config-schema";
 import { initialModeAtom } from "@/core/mode";
+import {
+  activeNotebookFrameAtom,
+  activeNotebookReplicaAtom,
+} from "@/core/session/active-notebook";
 import { store } from "@/core/state/jotai";
 import {
   isTrustedVirtualFileUrl,
@@ -38,6 +44,22 @@ function setAutoInstantiate(value: boolean) {
     ...cleared,
     runtime: { ...cleared.runtime, auto_instantiate: value },
   });
+}
+
+const HTML = { mimetype: "text/html", data: "<p>out</p>" };
+
+/** Cell a shows a restored output; cell b ran in this session. */
+function seedRestoredOutput() {
+  MockExecutions.seed(store, [
+    MockExecutions.shown("a", HTML, { run_id: null, runtime_id: null }),
+    MockExecutions.shown("b", HTML),
+  ]);
+  store.set(hasRunAnyCellAtom, true);
+}
+
+function clearRestoredOutput() {
+  store.set(activeNotebookReplicaAtom, null);
+  store.set(activeNotebookFrameAtom, null);
 }
 
 function clearTrustSignals() {
@@ -196,6 +218,19 @@ describe("isTrustedVirtualFileUrl", () => {
       expect(isTrustedVirtualFileUrl(url)).toBe(false);
     });
 
+    it("rejects data URLs while a restored output is on the page", () => {
+      seedRestoredOutput();
+      try {
+        expect(
+          isTrustedVirtualFileUrl(
+            "data:text/javascript;base64,ZXhwb3J0IGRlZmF1bHQge30=",
+          ),
+        ).toBe(false);
+      } finally {
+        clearRestoredOutput();
+      }
+    });
+
     it("rejects data URLs when no trust signal is set", () => {
       expect(
         isTrustedVirtualFileUrl(
@@ -252,5 +287,20 @@ describe("resolveTrustedDataFetchUrl", () => {
     expect(resolveTrustedDataFetchUrl("public/data.csv")).toBe(
       "public/data.csv",
     );
+  });
+
+  it("rejects same-origin URLs for a restored output until its cell runs", () => {
+    seedRestoredOutput();
+    try {
+      expect(
+        resolveTrustedDataFetchUrl("public/data.csv", cellId("a")),
+      ).toBeNull();
+      expect(resolveTrustedDataFetchUrl("public/data.csv", cellId("b"))).toBe(
+        "public/data.csv",
+      );
+      expect(resolveTrustedDataFetchUrl("public/data.csv")).toBeNull();
+    } finally {
+      clearRestoredOutput();
+    }
   });
 });
