@@ -42,14 +42,16 @@ No OpenAPI file is checked in. The package prints the document as JSON.
 ```sh
 node packages/host-protocol/scripts/openapi.ts                 # the stable protocol
 node packages/host-protocol/scripts/openapi.ts --experimental  # with experimental features
+node packages/host-protocol/scripts/openapi.ts --marimo        # marimo's host, including its extensions
 ```
 
 The script needs Node and the package's one dependency, which
 `pnpm install --filter @marimo-team/host-protocol --prod` installs.
 
 To build on the stable protocol in another language, save the first output and
-point an OpenAPI generator at it. marimo's own bindings use the second, which
-adds every [experimental feature](experimental/README.md).
+point an OpenAPI generator at it. The second includes the
+[experimental protocol features](experimental/README.md). The third also
+includes [marimo's out-of-band notebook extensions](../../packages/host-protocol/README.md#where-does-a-feature-belong).
 
 ## Changing the stable protocol
 

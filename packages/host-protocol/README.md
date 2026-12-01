@@ -1,20 +1,23 @@
 # Host protocol definitions
 
-[`Host.Api`](src/Host.ts) defines the [host protocol](../../protocols/host/spec.md)
-with Effect's `HttpApi`. The same definition gives server handler types, an
-Effect HTTP client, the [OpenAPI document](../../protocols/host/README.md#get-the-openapi-document),
-and marimo's Python bindings, which [scripts/python.ts](scripts/python.ts) writes.
+The host owns notebook state. Clients read immutable records from a snapshot,
+follow updates on the event stream, and request changes through HTTP operations.
+Each record has an owner and a lifetime. A notebook survives a runtime restart.
+An output belongs to the execution that produced it. Reconnecting a client
+preserves both. See the [notebook model](../../protocols/host/spec.md#the-notebook-model).
 
-[Objects.ts](src/Objects.ts) lists the objects a host publishes and the streams
-that carry them. To include all experimental objects and notebook endpoints,
-use the experimental entrypoint in the examples below:
+## Where does a feature belong?
 
-```ts
-import { Host } from "@marimo-team/host-protocol/experimental";
-```
+| Use | When |
+| --- | --- |
+| [Host protocol](src/Host.ts) | Independent hosts and clients need to rely on the same behavior. Use an RFC to agree on changes to that shared contract. |
+| [Experimental protocol](../../protocols/host/experimental/README.md) | The feature is a candidate for the host protocol. Try it in a host and client to learn what should be standardized. An RFC can start during that work. |
+| [Marimo extension](src/marimo.ts) | The marimo editor needs the feature and there is no current plan to standardize it. Extensions use the same HTTP transport and notebook stream. They are outside the protocol and can change between marimo releases. |
 
-See [experimental features](../../protocols/host/experimental/README.md) for
-how to add a feature.
+For a marimo notebook extension, declare the record and its operations with
+[`defineNotebookExtension`](src/marimo/defineNotebookExtension.ts).
+The [binding generators](../../protocols/host/README.md#change-a-contract)
+use that definition for the TypeScript client.
 
 ## Implement a host
 

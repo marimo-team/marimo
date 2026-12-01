@@ -1,5 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import { Schema } from "effect";
 import { type HttpApiClient, HttpApiEndpoint, OpenApi } from "effect/http-api";
 import { expect, expectTypeOf, it } from "vitest";
 import { Host as ExperimentalHost } from "../experimental.ts";
@@ -9,6 +10,8 @@ import * as P from "../api/Parameters.ts";
 import * as S from "../Schemas.ts";
 import { makeHostContract } from "../contract.ts";
 import { defineFeature } from "../experimental/defineFeature.ts";
+import { defineNotebookExtension } from "../marimo/defineNotebookExtension.ts";
+import { notebookTags } from "./notebook-tags.ts";
 
 const { referencePolicy } = Host;
 const stable = OpenApi.fromApi(Host.Api, { referencePolicy });
@@ -176,4 +179,66 @@ it("composes an endpoint-only feature alongside analysis", () => {
     OpenApi.fromApi(Api, { referencePolicy }).paths[path].post?.security,
   ).toEqual([{ hostToken: [] }]);
   expect(stable.paths).not.toHaveProperty(path);
+});
+
+it("scopes endpoint names to the extension that declares them", () => {
+  const remove = HttpApiEndpoint.delete("delete", "/", { params: P.notebook });
+  const extension = <const Name extends string>(name: Name) =>
+    defineNotebookExtension({
+      name: `marimo.${name}`,
+      record: Schema.Struct({}).annotate({ identifier: name }),
+      endpoints: [
+        remove.annotate(
+          OpenApi.Identifier,
+          `notebook.extensions.${name}.delete`,
+        ),
+      ],
+    });
+  expect(() =>
+    defineNotebookExtension({
+      name: "marimo.tags",
+      record: Schema.Struct({}),
+      endpoints: [remove, remove],
+    }),
+  ).toThrow("Duplicate endpoint: marimo.tags.delete");
+  const { Api } = makeHostContract([extension("tags"), extension("notes")]);
+  type Client = HttpApiClient.ForApi<typeof Api>;
+  type Request = Parameters<Client["marimo.tags"]["delete"]>[0];
+  expectTypeOf<Request["params"]>().toEqualTypeOf<typeof P.notebook.Type>();
+  const { paths } = OpenApi.fromApi(Api, { referencePolicy });
+  expect(paths["/notebooks/{notebook_id}"].delete?.operationId).toBe(
+    "notebook.delete",
+  );
+  for (const name of ["tags", "notes"]) {
+    expect(
+      paths[`/extensions/marimo.${name}/notebooks/{notebook_id}`].delete,
+    ).toMatchObject({
+      operationId: `notebook.extensions.${name}.delete`,
+      security: [{ hostToken: [] }],
+    });
+  }
+});
+
+it("carries an extension record only on the opted-in notebook stream", () => {
+  const { Api } = makeHostContract([notebookTags]);
+  const doc = OpenApi.fromApi(Api, { referencePolicy });
+  const path = "/extensions/marimo.tags/notebooks/{notebook_id}";
+  expect(doc.paths[path].put?.operationId).toBe(
+    "notebook.extensions.tags.replace",
+  );
+  const event = { $ref: "#/components/schemas/MarimoTagsEvent" };
+  expect(doc.components.schemas.NotebookStreamEvent.anyOf).toContainEqual(
+    event,
+  );
+  expect(doc.components.schemas.CatalogStreamEvent.anyOf).not.toContainEqual(
+    event,
+  );
+  for (const portable of [stable, experimental]) {
+    expect(Object.keys(portable.paths)).not.toContainEqual(
+      expect.stringMatching(/^\/extensions\/marimo\./),
+    );
+    expect(portable.components.schemas.ObjectKind.enum).not.toContainEqual(
+      expect.stringMatching(/^marimo\./),
+    );
+  }
 });

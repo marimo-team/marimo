@@ -102,6 +102,7 @@ export const makeApi = <
   NotebookEvent extends Schema.Constraint,
   const CatalogEndpoints extends readonly HttpApiEndpoint.Constraint[],
   NotebookEndpoint extends HttpApiEndpoint.Constraint,
+  const Groups extends readonly HttpApiGroup.Constraint[],
 >(
   events: {
     CatalogStreamEvent: CatalogEvent;
@@ -111,9 +112,14 @@ export const makeApi = <
   },
   catalogEndpoints: CatalogEndpoints,
   notebook: HttpApiGroup.HttpApiGroup<"Notebook", NotebookEndpoint>,
+  ...groups: Groups
 ) =>
   HttpApi.make("Host")
-    .add(group(events.CatalogStreamEvent, ...catalogEndpoints), notebook)
+    .add(
+      group(events.CatalogStreamEvent, ...catalogEndpoints),
+      notebook,
+      ...groups,
+    )
     .middleware(RequestValidation)
     .middleware(HostToken)
     .annotate(HttpApi.PayloadParseOptions, { onExcessProperty: "error" })
