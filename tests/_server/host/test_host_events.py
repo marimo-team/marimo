@@ -4,8 +4,10 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
+import msgspec
 import pytest
 
 from marimo._core import protocol
@@ -287,3 +289,23 @@ def test_compact_completion_keeps_the_removal_cursor() -> None:
     )
     assert end["id"] == stream.cursor_at(2)
     assert end["removal"] == json.loads(serialize_event(batch[2]))
+
+
+def test_compact_encoder_matches_the_editor_wire_fixture() -> None:
+    from marimo._server.host.events import SessionFrameEncoder
+
+    fixture = Path(__file__).parents[2] / "fixtures/session-frames.json"
+    encoder = SessionFrameEncoder()
+    for case in json.loads(fixture.read_text()):
+        events = [
+            RoutedEvent(
+                msgspec.convert(event, type=MarimoEvent)
+                if event["event"] == "marimo"
+                else msgspec.convert(event, type=protocol.Event)
+            )
+            for event in case["events"]
+        ]
+        assert [
+            json.loads(frame)
+            for frame in encoder.frames(events, include_code=True)
+        ] == case["frames"]

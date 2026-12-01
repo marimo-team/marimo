@@ -35,7 +35,7 @@ from marimo._server.sse import (
     wait_for_http_disconnect,
 )
 from marimo._session.managers.ipc import KernelStartupError
-from marimo._utils.asyncio_utils import AsyncQueueReader, cancel_and_wait
+from marimo._utils.asyncio_utils import AsyncQueueReader, running_task
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable
@@ -187,6 +187,26 @@ class SessionEventStream(SessionHandler):
             if not isinstance(event.event, MarimoEvent):
                 self._events.put_nowait(event)
 
+    async def _listen(self, startup: asyncio.Task[None]) -> None:
+        try:
+            await startup
+            self._check_status_update()
+            await self._wait_for_disconnect()
+        except asyncio.CancelledError:
+            return
+        except KernelStartupError as exc:
+            self._serialize_and_notify(
+                KernelStartupErrorNotification(error=str(exc))
+            )
+            self._request_close(
+                WebSocketCodes.UNEXPECTED_ERROR,
+                WebSocketCloseReason.KERNEL_STARTUP_ERROR,
+            )
+        except WebSocketDisconnect as exc:
+            self._request_close(exc.code, exc.reason or "")
+        finally:
+            self._events.put_nowait(None)
+
     async def stream(
         self, *, batch_size: int = 1
     ) -> AsyncGenerator[list[RoutedEvent] | _Close | None, None]:
@@ -194,45 +214,21 @@ class SessionEventStream(SessionHandler):
         try:
             if self.notebook is not None:
                 self._subscribe(self.notebook)
-            async with self._connection_lifetime(self.connection) as startup:
-
-                async def connect_and_listen() -> None:
-                    try:
-                        await startup
-                        self._check_status_update()
-                        await self._wait_for_disconnect()
-                    except asyncio.CancelledError:
-                        return
-                    except KernelStartupError as exc:
-                        self._serialize_and_notify(
-                            KernelStartupErrorNotification(error=str(exc))
-                        )
-                        self._request_close(
-                            WebSocketCodes.UNEXPECTED_ERROR,
-                            WebSocketCloseReason.KERNEL_STARTUP_ERROR,
-                        )
-                    except WebSocketDisconnect as exc:
-                        self._request_close(exc.code, exc.reason or "")
-                    finally:
-                        self._events.put_nowait(None)
-
-                listening = asyncio.create_task(connect_and_listen())
+            async with (
+                self._connection_lifetime(self.connection) as startup,
+                running_task(self._listen(startup)) as listening,
+            ):
                 reader = AsyncQueueReader(self._events)
-                batch: list[RoutedEvent] = []
-                try:
-                    while True:
-                        if batch and (
-                            len(batch) >= batch_size or self._events.empty()
-                        ):
-                            yield batch
-                            batch = []
-                        try:
-                            event = await reader.get(
-                                timeout=self.heartbeat_seconds
-                            )
-                        except TimeoutError:
-                            yield None
-                            continue
+                while True:
+                    try:
+                        events = await reader.get_batch(
+                            batch_size, timeout=self.heartbeat_seconds
+                        )
+                    except TimeoutError:
+                        yield None
+                        continue
+                    batch: list[RoutedEvent] = []
+                    for event in events:
                         if event is None or isinstance(event, _Close):
                             if batch:
                                 yield batch
@@ -246,7 +242,8 @@ class SessionEventStream(SessionHandler):
                             if self._session is not None:
                                 viewer = self._is_viewer(self._session)
                             if should_filter_operation(
-                                event.event.data.marimo.name, is_kiosk=viewer
+                                event.event.data.marimo.name,
+                                is_kiosk=viewer,
                             ):
                                 continue
                         if isinstance(
@@ -261,8 +258,8 @@ class SessionEventStream(SessionHandler):
                                 self._ready_sent.set()
                         else:
                             batch.append(event)
-                finally:
-                    await cancel_and_wait(listening)
+                    if batch:
+                        yield batch
         finally:
             self._stream_finished = True
             if self._unsubscribe is not None:

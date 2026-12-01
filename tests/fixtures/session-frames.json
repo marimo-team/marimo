@@ -1,0 +1,313 @@
+[
+  {
+    "events": [
+      {
+        "event": "analysis",
+        "data": {
+          "analysis": {
+            "notebook_id": "n",
+            "document_etag": "1",
+            "cells": {
+              "a": {
+                "defs": [
+                  "x"
+                ],
+                "refs": [],
+                "diagnostics": []
+              },
+              "b": {
+                "defs": [
+                  "x"
+                ],
+                "refs": [],
+                "diagnostics": []
+              }
+            }
+          }
+        }
+      }
+    ],
+    "frames": [
+      [
+        {
+          "event": "analysis",
+          "data": {
+            "analysis": {
+              "cells": {
+                "a": {
+                  "defs": [
+                    "x"
+                  ],
+                  "diagnostics": [],
+                  "refs": []
+                },
+                "b": {
+                  "defs": [
+                    "x"
+                  ],
+                  "diagnostics": [],
+                  "refs": []
+                }
+              },
+              "document_etag": "1",
+              "notebook_id": "n"
+            }
+          }
+        }
+      ]
+    ],
+    "cursor": null
+  },
+  {
+    "events": [
+      {
+        "event": "analysis",
+        "data": {
+          "analysis": {
+            "notebook_id": "n",
+            "document_etag": "2",
+            "cells": {
+              "b": {
+                "defs": [
+                  "x"
+                ],
+                "refs": [],
+                "diagnostics": []
+              },
+              "c": {
+                "defs": [
+                  "x"
+                ],
+                "refs": [],
+                "diagnostics": []
+              }
+            }
+          },
+          "request_id": "edit"
+        },
+        "id": "1"
+      },
+      {
+        "event": "execution",
+        "id": "2",
+        "data": {
+          "execution": {
+            "id": "e",
+            "cell_id": "a",
+            "run_id": "r",
+            "runtime_id": "rt",
+            "caused_by_id": null,
+            "code_fingerprint": "fp",
+            "created_at": null,
+            "state": {
+              "status": "queued"
+            }
+          },
+          "request_id": "run"
+        }
+      },
+      {
+        "event": "marimo",
+        "data": {
+          "marimo": {
+            "op": "remove-ui-elements",
+            "cell_id": "a"
+          }
+        }
+      },
+      {
+        "event": "marimo",
+        "data": {
+          "marimo": {
+            "op": "remove-ui-elements",
+            "cell_id": "b"
+          }
+        }
+      },
+      {
+        "event": "execution",
+        "id": "3",
+        "data": {
+          "execution": {
+            "id": "e",
+            "cell_id": "a",
+            "run_id": "r",
+            "runtime_id": "rt",
+            "caused_by_id": null,
+            "code_fingerprint": "fp",
+            "created_at": null,
+            "state": {
+              "status": "completed",
+              "started_at": null,
+              "completed_at": null,
+              "outcome": {
+                "kind": "cancelled"
+              },
+              "depends_on": {}
+            }
+          },
+          "request_id": "run"
+        }
+      },
+      {
+        "event": "execution.removed",
+        "id": "4",
+        "data": {
+          "id": "previous"
+        }
+      }
+    ],
+    "frames": [
+      [
+        {
+          "event": "analysis.patch",
+          "data": {
+            "analysis": {
+              "cells": {
+                "c": {
+                  "defs": [
+                    "x"
+                  ],
+                  "diagnostics": [],
+                  "refs": []
+                }
+              },
+              "document_etag": "2",
+              "notebook_id": "n"
+            },
+            "request_id": "edit"
+          },
+          "removed": [
+            "a"
+          ],
+          "id": "1"
+        },
+        {
+          "event": "execution",
+          "data": {
+            "execution": {
+              "caused_by_id": null,
+              "cell_id": "a",
+              "code_fingerprint": "fp",
+              "created_at": null,
+              "id": "e",
+              "run_id": "r",
+              "runtime_id": "rt",
+              "state": {
+                "status": "queued"
+              }
+            },
+            "request_id": "run"
+          },
+          "id": "2"
+        },
+        {
+          "event": "cleanup",
+          "cells": [
+            "a",
+            "b"
+          ]
+        },
+        {
+          "event": "execution.state",
+          "execution_id": "e",
+          "state": {
+            "status": "completed",
+            "completed_at": null,
+            "depends_on": {},
+            "outcome": {
+              "kind": "cancelled"
+            },
+            "started_at": null
+          },
+          "id": "3",
+          "request_id": "run",
+          "removal": {
+            "event": "execution.removed",
+            "data": {
+              "id": "previous"
+            },
+            "id": "4"
+          }
+        }
+      ]
+    ],
+    "cursor": "4"
+  },
+  {
+    "events": [
+      {
+        "event": "reset",
+        "data": {}
+      }
+    ],
+    "frames": [
+      [
+        {
+          "event": "reset",
+          "data": {}
+        }
+      ]
+    ],
+    "cursor": null
+  },
+  {
+    "events": [
+      {
+        "event": "analysis",
+        "data": {
+          "analysis": {
+            "notebook_id": "n",
+            "document_etag": "1",
+            "cells": {
+              "a": {
+                "defs": [
+                  "x"
+                ],
+                "refs": [],
+                "diagnostics": []
+              },
+              "b": {
+                "defs": [
+                  "x"
+                ],
+                "refs": [],
+                "diagnostics": []
+              }
+            }
+          }
+        }
+      }
+    ],
+    "frames": [
+      [
+        {
+          "event": "analysis",
+          "data": {
+            "analysis": {
+              "cells": {
+                "a": {
+                  "defs": [
+                    "x"
+                  ],
+                  "diagnostics": [],
+                  "refs": []
+                },
+                "b": {
+                  "defs": [
+                    "x"
+                  ],
+                  "diagnostics": [],
+                  "refs": []
+                }
+              },
+              "document_etag": "1",
+              "notebook_id": "n"
+            }
+          }
+        }
+      ]
+    ],
+    "cursor": null
+  }
+]

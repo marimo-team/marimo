@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any, Generic, ParamSpec, TypeVar
 from marimo import _loggers
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Coroutine
+    from collections.abc import AsyncIterator, Callable, Coroutine
     from contextlib import AbstractAsyncContextManager
     from types import TracebackType
     from typing import Self
@@ -170,6 +170,25 @@ class AsyncQueueReader(Generic[T]):
         self._ready_reads += 1
         return item
 
+    async def get_batch(
+        self, limit: int, *, timeout: float | None = None
+    ) -> list[T]:
+        """Wait for one item, then drain available items within the fairness budget."""
+        if limit < 1:
+            raise ValueError("limit must be positive")
+        batch = [await self.get(timeout=timeout)]
+        if limit == 1:
+            return batch
+        count = min(
+            limit - 1,
+            self._burst_limit - self._ready_reads,
+            self._queue.qsize(),
+        )
+        for _ in range(count):
+            batch.append(self._queue.get_nowait())
+        self._ready_reads += count
+        return batch
+
 
 async def cancel_and_wait(task: asyncio.Task[Any]) -> None:
     """Cancel `task` and await its completion, suppressing `CancelledError`.
@@ -188,6 +207,18 @@ async def cancel_and_wait(task: asyncio.Task[Any]) -> None:
     task.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await task
+
+
+@contextlib.asynccontextmanager
+async def running_task(
+    coro: Coroutine[Any, Any, T],
+) -> AsyncIterator[asyncio.Task[T]]:
+    """Run a child task for the scope, cancelling and joining it on exit."""
+    task = asyncio.create_task(coro)
+    try:
+        yield task
+    finally:
+        await cancel_and_wait(task)
 
 
 def run_coroutine_blocking(
@@ -393,5 +424,6 @@ __all__ = [
     "initialize_asyncio",
     "run_coroutine_blocking",
     "run_on_proactor_loop",
+    "running_task",
     "supervised_task",
 ]

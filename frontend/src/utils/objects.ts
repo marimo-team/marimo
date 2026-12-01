@@ -94,6 +94,22 @@ export const Objects = {
     );
   },
 
+  /** Apply keyed changes while retaining the base record for an empty patch. */
+  applyPatch<V>(
+    base: Record<string, V>,
+    changed: Readonly<Record<string, V>>,
+    removed: readonly string[],
+  ): Record<string, V> {
+    if (removed.length === 0 && Objects.size(changed) === 0) {
+      return base;
+    }
+    const result = { ...base, ...changed };
+    for (const key of removed) {
+      Reflect.deleteProperty(result, key);
+    }
+    return result;
+  },
+
   omit<V extends object, K extends keyof V>(
     obj: V,
     keys: K[] | Set<K>,
