@@ -4,6 +4,7 @@ from __future__ import annotations
 import subprocess
 import sys
 import textwrap
+from pathlib import Path
 
 import pytest
 
@@ -28,6 +29,7 @@ def test_url_pattern_compiled_on_first_use_only() -> None:
     script = textwrap.dedent(
         """
         import re
+        import sys
 
         compiled = []
         original_compile = re.compile
@@ -39,6 +41,7 @@ def test_url_pattern_compiled_on_first_use_only() -> None:
 
         re.compile = counting_compile
 
+        sys.path.insert(0, sys.argv[1])
         from marimo._utils.url import is_url
 
         assert compiled == [], "URL pattern compiled at import"
@@ -47,4 +50,7 @@ def test_url_pattern_compiled_on_first_use_only() -> None:
         assert len(compiled) == 1, len(compiled)
         """
     )
-    subprocess.run([sys.executable, "-c", script], check=True)
+    repo_root = Path(__file__).resolve().parents[2]
+    subprocess.run(
+        [sys.executable, "-EP", "-c", script, str(repo_root)], check=True
+    )
