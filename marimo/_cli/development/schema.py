@@ -420,7 +420,6 @@ def generate_server_api_schema() -> dict[str, Any]:
         models.MCPStatusResponse,
         models.PreviewDatasetColumnRequest,
         models.PreviewSQLTableRequest,
-        models.SetBreakpointsRequest,
         models.StorageListEntriesRequest,
         models.StorageDownloadRequest,
         models.ReadCodeResponse,

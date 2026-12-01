@@ -258,14 +258,6 @@ export function createNetworkRequests(): EditRequests & RunRequests {
         .POST("/api/kernel/pdb/reply", { body: request, params: getParams() })
         .then(handleResponseReturnNull);
     },
-    sendSetBreakpoints: (request) => {
-      return getClient()
-        .POST("/api/kernel/pdb/breakpoints", {
-          body: request,
-          params: getParams(),
-        })
-        .then(handleResponseReturnNull);
-    },
     getFileRoots: async () => {
       await waitForConnectionOpen();
       return getClient().GET("/api/files/roots").then(handleResponse);

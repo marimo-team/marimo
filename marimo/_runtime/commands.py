@@ -227,11 +227,10 @@ class DebugCellCommand(Command):
 
 
 class SetBreakpointsCommand(Command):
-    """Set the live debugger's breakpoints (session-scoped, not persisted).
+    """Replace the live runtime's debugger breakpoints.
 
-    Replaces the full breakpoint set: the frontend always sends the complete
-    map of cell id -> 1-based line numbers. Only meaningful when the
-    `debugger` experimental feature is enabled.
+    The host sends one-based line numbers for each cell. The frame watcher
+    uses them when the `debugger` experimental feature is enabled.
 
     Attributes:
         breakpoints: Map of cell id to lines that have a breakpoint.

@@ -317,9 +317,6 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
       case "focus-cell":
         focusAndScrollCellOutputIntoView(msg.data.cell_id);
         return;
-      case "breakpoints":
-        // The notebook stream now owns the gutter's breakpoint set.
-        return;
       case "active-line":
         setActiveLine(
           msg.data.line == null

@@ -2137,47 +2137,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  "/api/kernel/pdb/breakpoints": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post: {
-      parameters: {
-        query?: never;
-        header: {
-          "Marimo-Session-Id": string;
-        };
-        path?: never;
-        cookie?: never;
-      };
-      requestBody?: {
-        content: {
-          "application/json": components["schemas"]["SetBreakpointsRequest"];
-        };
-      };
-      responses: {
-        /** @description Set the live debugger's breakpoints for the session. */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            "application/json": components["schemas"]["SuccessResponse"];
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   "/api/kernel/pdb/pm": {
     parameters: {
       query?: never;
@@ -3875,17 +3834,6 @@ export interface components {
       profile_name?: string;
       /** @description the AWS region to use */
       region_name?: string;
-    };
-    /**
-     * BreakpointsNotification
-     * @description The session's complete breakpoint set, restored on connection.
-     */
-    BreakpointsNotification: {
-      breakpoints: {
-        [key: string]: number[];
-      };
-      /** @enum {unknown} */
-      op: "breakpoints";
     };
     /**
      * CacheConfig
@@ -6213,7 +6161,6 @@ export interface components {
       | components["schemas"]["PdbOutputNotification"]
       | components["schemas"]["ConsoleInputsClearedNotification"]
       | components["schemas"]["PdbInputNotification"]
-      | components["schemas"]["BreakpointsNotification"]
       | components["schemas"]["ActiveLineNotification"]
       | components["schemas"]["ConsumerCapabilitiesNotification"];
     /**
@@ -7033,14 +6980,6 @@ export interface components {
     };
     /** Format: session-id */
     SessionId: TypedString<"SessionId">;
-    /** SetBreakpointsRequest */
-    SetBreakpointsRequest: {
-      breakpoints: {
-        [key: string]: number[];
-      };
-      /** @default null */
-      request?: components["schemas"]["HTTPRequest"] | null;
-    };
     /** SetupRootError */
     SetupRootError: {
       edges_with_vars: [string, string[], string][];

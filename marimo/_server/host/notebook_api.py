@@ -216,20 +216,6 @@ def _open_quietly(browser: str, url: str) -> None:
         LOGGER.warning("Could not open the notebook in a browser: %s", e)
 
 
-async def serve_extension(
-    call: extensions.Call, host: HostContext
-) -> Response:
-    """Dispatch a decoded notebook extension call and encode its reply."""
-    status, body = await dispatch_mutation(
-        host.mutations,
-        call,
-        notebook_id=call.params.notebook_id,
-        key=call.headers.idempotency_key,
-        handle=lambda: extensions.handle(call, host.bridge),
-    )
-    return _response(status, body)
-
-
 def _endpoint(
     operation: _Operation,
 ) -> Callable[[Request], Awaitable[Response]]:
@@ -258,19 +244,29 @@ def _endpoint(
             return problem("invalid-request", str(e))
         host = _context(request)
         if isinstance(call, extensions.Call):
-            return await serve_extension(call, host)
-        session = AppState(request).get_current_session()
-        notebook_id = request.path_params.get("notebook_id")
-        context = ServerContext(
-            request=_submitting_request(request),
-            allow_input=(
-                session is not None
-                and notebook_id is not None
-                and host.bridge.session_for_notebook(notebook_id) is session
-            ),
-            app=request.app,
-        )
-        status, body = await dispatch(host.mutations, host.api, call, context)
+            status, body = await dispatch_mutation(
+                host.mutations,
+                call,
+                notebook_id=call.params.notebook_id,
+                key=call.headers.idempotency_key,
+                handle=lambda: extensions.handle(call, host.bridge),
+            )
+        else:
+            session = AppState(request).get_current_session()
+            notebook_id = request.path_params.get("notebook_id")
+            context = ServerContext(
+                request=_submitting_request(request),
+                allow_input=(
+                    session is not None
+                    and notebook_id is not None
+                    and host.bridge.session_for_notebook(notebook_id)
+                    is session
+                ),
+                app=request.app,
+            )
+            status, body = await dispatch(
+                host.mutations, host.api, call, context
+            )
         return _response(status, body)
 
     return handle
