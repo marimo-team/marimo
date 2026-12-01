@@ -77,10 +77,14 @@ async def test_cell_imports_record_transitive_sandbox_dependencies(
     with mocked_kernel_session(
         app_metadata=default_app_metadata(filename=str(notebook))
     ) as session:
-        session.kernel._maybe_register_cell(
-            "0",
-            "import parso\nimport os\nimport click\nimport missing_package",
-            stale=False,
+        session.kernel.mutate_graph(
+            [
+                ExecuteCellCommand(
+                    cell_id="0",
+                    code="import parso\nimport os\nimport click\nimport missing_package",
+                )
+            ],
+            [],
         )
 
         assert set(
@@ -92,8 +96,13 @@ async def test_cell_imports_record_transitive_sandbox_dependencies(
 
         # Registering another import must not rewrite the saved requirement.
         before = notebook.read_bytes()
-        session.kernel._maybe_register_cell(
-            "1", "import parso as other_parso", stale=False
+        session.kernel.mutate_graph(
+            [
+                ExecuteCellCommand(
+                    cell_id="1", code="import parso as other_parso"
+                )
+            ],
+            [],
         )
         assert notebook.read_bytes() == before
 
