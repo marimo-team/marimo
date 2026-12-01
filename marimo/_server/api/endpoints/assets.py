@@ -490,44 +490,25 @@ def _resolve_lsp_workspace(
 
 
 def _inject_service_worker(html: str, file_key: str) -> str:
-    # `file_key` is user-controlled, so emit it as a JSON string literal rather
-    # than interpolating it directly into the JS source. It stays URI-encoded
-    # so it round-trips through the `X-Notebook-Id` header and
-    # `uri_decode_component` on the server.
+    # JSON quoting prevents script injection from user-controlled file keys.
+    # URI encoding keeps the key safe for headers; serve_public_file decodes it.
     return inject_script(
         html,
-        # Register service worker with the notebook ID
-        # Potentially update the service worker and send the notebook ID again.
         f"""
             if ('serviceWorker' in navigator) {{
                 const notebookId = {json_script(uri_encode_component(file_key))};
-                function sendNotebookId(registration) {{
-                    if (registration.active) {{
-                        registration.active.postMessage({{ notebookId }});
-                        return;
+                navigator.serviceWorker.addEventListener('message', (event) => {{
+                    if (event.data?.type === 'marimo:get-notebook-id' && event.ports[0]) {{
+                        event.ports[0].postMessage({{ notebookId }});
                     }}
-                    const worker = registration.installing || registration.waiting;
-                    if (worker) {{
-                        worker.addEventListener('statechange', function() {{
-                            if (worker.state === 'activated') {{
-                                registration.active.postMessage({{ notebookId }});
-                            }}
-                        }});
-                    }}
-                }}
-                navigator.serviceWorker.register('./public-files-sw.js?v=2')
+                }});
+                navigator.serviceWorker.register('./public-files-sw.js?v=3')
                     .then(function(registration) {{
-                        sendNotebookId(registration);
+                        // Older active workers still require the ID at page load.
+                        registration.active?.postMessage({{ notebookId }});
                     }})
                     .catch(function(error) {{
                         console.error('Error registering service worker:', error);
-                    }});
-                navigator.serviceWorker.ready
-                    .then(function(registration) {{
-                        registration.update().then(function() {{ sendNotebookId(registration); }});
-                    }})
-                    .catch(function(error) {{
-                        console.error('Error updating service worker:', error);
                     }});
             }} else {{
                 console.warn(
@@ -686,32 +667,74 @@ def _parse_range_header(
 
 @router.get("/public-files-sw.js")
 async def public_files_service_worker(request: Request) -> Response:
-    """
-    Service worker that adds the notebook ID to the request headers.
-    """
+    """Serve a worker that adds notebook IDs to this app's public-file requests."""
     del request
     return Response(
         content="""
-        let notebookIdPromise = new Promise((resolve) => {
-            self.addEventListener('message', (event) => {
-                if (event.data.notebookId) {
-                    resolve(event.data.notebookId);
+        function requestNotebookId(client) {
+            return new Promise((resolve) => {
+                const channel = new MessageChannel();
+                const finish = (notebookId) => {
+                    clearTimeout(timeout);
+                    channel.port1.close();
+                    channel.port2.close();
+                    resolve(notebookId);
+                };
+                // Closed or unresponsive tabs must not block requests indefinitely.
+                const timeout = setTimeout(() => finish(null), 5000);
+                channel.port1.onmessage = (event) => {
+                    const notebookId = event.data?.notebookId;
+                    finish(typeof notebookId === 'string' ? notebookId : null);
+                };
+                channel.port1.onmessageerror = () => finish(null);
+                try {
+                    client.postMessage(
+                        { type: 'marimo:get-notebook-id' }, [channel.port2]
+                    );
+                } catch {
+                    finish(null);
                 }
             });
-        });
+        }
+
+        function isTopLevelWindow(client) {
+            return client.type === 'window' && client.frameType !== 'nested';
+        }
+
+        async function resolveNotebookId(clientId) {
+            // The requesting tab owns the ID across worker restarts.
+            const client = clientId && await self.clients.get(clientId);
+            if (client && isTopLevelWindow(client)) {
+                return requestNotebookId(client);
+            }
+
+            // Frames, workers, and navigations have no responder of their own.
+            // matchAll lists windows by most recent focus.
+            const windows = await self.clients.matchAll({ type: 'window' });
+            for (const tab of windows.filter(isTopLevelWindow)) {
+                const notebookId = await requestNotebookId(tab);
+                if (notebookId) return notebookId;
+            }
+            return null;
+        }
 
         self.addEventListener('fetch', function(event) {
-            if (event.request.url.includes('/public/')) {
-                event.respondWith(
-                    notebookIdPromise.then(notebookId => {
-                        return fetch(event.request.url, {
-                            headers: {
-                                'X-Notebook-Id': notebookId
-                            }
-                        });
-                    })
-                );
-            }
+            const url = new URL(event.request.url);
+            const publicUrl = new URL('public/', self.registration.scope);
+            if (url.origin !== publicUrl.origin ||
+                !url.pathname.startsWith(publicUrl.pathname)) return;
+
+            event.respondWith((async () => {
+                const notebookId = await resolveNotebookId(event.clientId);
+                if (!notebookId) return fetch(event.request);
+                const headers = new Headers(event.request.headers);
+                headers.set('X-Notebook-Id', notebookId);
+                return fetch(new Request(event.request, {
+                    headers,
+                    // Image requests use no-cors, which strips custom headers.
+                    mode: 'same-origin',
+                }));
+            })());
         });
         """,
         media_type="application/javascript",
