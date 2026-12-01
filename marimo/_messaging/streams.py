@@ -134,6 +134,10 @@ class ThreadSafeStream(Stream):
             self.console_msg_queue: deque[ConsoleMsg | FlushMarker | None] = (
                 deque()
             )
+            # Guarded by `console_msg_cv`. An empty flush reuses the last
+            # marker, which is drained in order, instead of waking the writer.
+            self._console_dirty = False
+            self._last_flush_marker: FlushMarker | None = None
             self.buffered_console_thread = threading.Thread(
                 target=buffered_writer,
                 args=(self.console_msg_queue, self, self.console_msg_cv),
@@ -210,6 +214,7 @@ class ThreadSafeStream(Stream):
         with self.console_msg_cv:
             if not self._console_stopped.is_set():
                 self.console_msg_queue.append(message)
+                self._console_dirty = True
                 self.console_msg_cv.notify()
 
     def flush_console(self, *, clear_cell_id: CellId_t | None = None) -> None:
@@ -241,12 +246,17 @@ class ThreadSafeStream(Stream):
                 _flush_redirected_stream(pipe.stream)
             if active or pipe.cell_id == clear_cell_id:
                 pipe.flush(clear_partial=pipe.cell_id == clear_cell_id)
-        marker = FlushMarker()
         with self.console_msg_cv:
             if self._console_stopped.is_set():
                 return
-            self.console_msg_queue.append(marker)
-            self.console_msg_cv.notify()
+            if self._console_dirty or self._last_flush_marker is None:
+                marker = FlushMarker()
+                self.console_msg_queue.append(marker)
+                self.console_msg_cv.notify()
+                self._console_dirty = False
+                self._last_flush_marker = marker
+            else:
+                marker = self._last_flush_marker
         # Bounded wait: if the writer dies or stalls, don't block the
         # caller indefinitely.
         if not marker.done.wait(timeout=_FLUSH_CONSOLE_TIMEOUT_S):
