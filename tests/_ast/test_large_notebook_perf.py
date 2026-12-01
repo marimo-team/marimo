@@ -8,6 +8,7 @@ from unittest.mock import patch
 import pytest
 
 from marimo._ast import codegen, load, toplevel
+from marimo._ast.app import App, InternalApp
 from marimo._ast.cell import CellConfig
 from marimo._ast.toplevel import TopLevelStatus
 from marimo._ast.visitor import VariableData
@@ -17,6 +18,9 @@ from tests.utils import assert_call_counts
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from contextlib import AbstractContextManager
+    from pathlib import Path
+
+_VALIDATE = "marimo._messaging.notebook.document._validate"
 
 
 @pytest.fixture(autouse=True)
@@ -128,9 +132,7 @@ def test_load_registers_cells_in_one_transaction(tmp_path, size: int) -> None:
     )
     notebook = load.read_notebook(path)
     assert notebook is not None
-    with assert_call_counts(
-        {"marimo._messaging.notebook.document._validate": 1}
-    ):
+    with assert_call_counts({_VALIDATE: 1}):
         app = load.load_notebook_ir(notebook)
     manager = app._cell_manager
     assert manager.document.version == 1
@@ -141,6 +143,49 @@ def test_load_registers_cells_in_one_transaction(tmp_path, size: int) -> None:
         f"x_{size - 1} = {size - 1}",
         "y = (",
     ]
+
+
+def _loaded_app(tmp_path: Path, size: int) -> App:
+    path = tmp_path / "notebook.py"
+    path.write_text(
+        "import marimo\napp = marimo.App()\n"
+        + "".join(
+            f"@app.cell\ndef _():\n    x_{i} = {i}\n" for i in range(size)
+        ),
+        encoding="utf-8",
+    )
+    notebook = load.read_notebook(path)
+    assert notebook is not None
+    return load.load_notebook_ir(notebook)
+
+
+@pytest.mark.parametrize("size", [10, 500])
+def test_clone_registers_cells_in_one_transaction(
+    tmp_path: Path, size: int
+) -> None:
+    app = _loaded_app(tmp_path, size)
+    with assert_call_counts({_VALIDATE: 1}):
+        clone = app.clone()
+    assert list(clone._cell_manager.codes()) == list(app._cell_manager.codes())
+
+
+@pytest.mark.parametrize("size", [10, 500])
+def test_apply_data_rebuilds_cells_in_one_transaction(
+    tmp_path: Path, size: int
+) -> None:
+    internal_app = InternalApp(_loaded_app(tmp_path, size))
+    manager = internal_app.cell_manager
+    codes = list(manager.codes())
+    codes[size // 2] = "y = 1"
+    # One transaction builds the new cell list; one applies its diff.
+    with assert_call_counts({_VALIDATE: 2}):
+        internal_app.apply_data(
+            cell_ids=list(manager.cell_ids()),
+            codes=codes,
+            names=list(manager.names()),
+            configs=list(manager.configs()),
+        )
+    assert list(manager.codes()) == codes
 
 
 @pytest.mark.parametrize(

@@ -301,56 +301,57 @@ class App:
         app = App()
         app._filename = self._filename
         app._cell_manager = CellManager(prefix=external_prefix())
-        for cell_id, code, name, config in zip(
-            self._cell_manager.cell_ids(),
-            self._cell_manager.codes(),
-            self._cell_manager.names(),
-            self._cell_manager.configs(),
-            strict=False,
-        ):
-            cell = None
-            cell_data = self._cell_manager.get_cell_data(cell_id)
-            new_cell_id = app._cell_manager.create_cell_id()
-            # If the cell exists, the cell data should be set (ie not None).
-            if cell_data is not None:
-                cell = cell_data.cell
-                if cell is not None:
-                    cell_impl = cell._cell
-                    new_cell = Cell(
-                        _name=cell.name,
-                        # CellImpl has mutable fields and cannot safely be shallow copied.
-                        _cell=CellImpl(
+        with app._cell_manager.batch_registration():
+            for cell_id, code, name, config in zip(
+                self._cell_manager.cell_ids(),
+                self._cell_manager.codes(),
+                self._cell_manager.names(),
+                self._cell_manager.configs(),
+                strict=False,
+            ):
+                cell = None
+                cell_data = self._cell_manager.get_cell_data(cell_id)
+                new_cell_id = app._cell_manager.create_cell_id()
+                # If the cell exists, the cell data should be set (ie not None).
+                if cell_data is not None:
+                    cell = cell_data.cell
+                    if cell is not None:
+                        cell_impl = cell._cell
+                        new_cell = Cell(
+                            _name=cell.name,
+                            # CellImpl has mutable fields and cannot safely be shallow copied.
+                            _cell=CellImpl(
+                                cell_id=new_cell_id,
+                                key=cell_impl.key,
+                                code=cell_impl.code,
+                                mod=cell_impl.mod,
+                                defs=cell_impl.defs,
+                                refs=cell_impl.refs,
+                                sql_refs=cell_impl.sql_refs,
+                                temporaries=cell_impl.temporaries,
+                                closed_over_temporaries=cell_impl.closed_over_temporaries,
+                                variable_data=cell_impl.variable_data,
+                                deleted_refs=cell_impl.deleted_refs,
+                                body=cell_impl.body,
+                                last_expr=cell_impl.last_expr,
+                                language=cell_impl.language,
+                                markdown=cell_impl.markdown,
+                                config=CellConfig.from_dict(
+                                    cell_impl.config.asdict()
+                                ),
+                                import_workspace=ImportWorkspace(
+                                    is_import_block=cell_impl.import_workspace.is_import_block
+                                ),
+                            ),
+                            _app=InternalApp(app),
+                        )
+                        app._cell_manager.register_cell(
                             cell_id=new_cell_id,
-                            key=cell_impl.key,
-                            code=cell_impl.code,
-                            mod=cell_impl.mod,
-                            defs=cell_impl.defs,
-                            refs=cell_impl.refs,
-                            sql_refs=cell_impl.sql_refs,
-                            temporaries=cell_impl.temporaries,
-                            closed_over_temporaries=cell_impl.closed_over_temporaries,
-                            variable_data=cell_impl.variable_data,
-                            deleted_refs=cell_impl.deleted_refs,
-                            body=cell_impl.body,
-                            last_expr=cell_impl.last_expr,
-                            language=cell_impl.language,
-                            markdown=cell_impl.markdown,
-                            config=CellConfig.from_dict(
-                                cell_impl.config.asdict()
-                            ),
-                            import_workspace=ImportWorkspace(
-                                is_import_block=cell_impl.import_workspace.is_import_block
-                            ),
-                        ),
-                        _app=InternalApp(app),
-                    )
-                    app._cell_manager.register_cell(
-                        cell_id=new_cell_id,
-                        code=code,
-                        name=name,
-                        config=config,
-                        cell=new_cell,
-                    )
+                            code=code,
+                            name=name,
+                            config=config,
+                            cell=new_cell,
+                        )
         return app
 
     # Overloads are required to preserve the wrapped function's signature.
@@ -1065,16 +1066,17 @@ class InternalApp:
         cm = self._app._cell_manager
         prev_compiled = dict(cm._compiled_cells)
         rebuilt = CellManager(prefix=cm.prefix)
-        for cell_id, code, name, config in zip(
-            cell_ids, codes, names, configs, strict=False
-        ):
-            rebuilt.register_cell(
-                cell_id=cell_id,
-                code=code,
-                name=name,
-                config=config,
-                cell=prev_compiled.get(cell_id),
-            )
+        with rebuilt.batch_registration():
+            for cell_id, code, name, config in zip(
+                cell_ids, codes, names, configs, strict=False
+            ):
+                rebuilt.register_cell(
+                    cell_id=cell_id,
+                    code=code,
+                    name=name,
+                    config=config,
+                    cell=prev_compiled.get(cell_id),
+                )
 
         transaction, _changed_cell_ids = cm.apply_diff_from(
             rebuilt, source="cell-manager"
