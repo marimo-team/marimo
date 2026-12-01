@@ -1,6 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import type { JSX } from "react"; /* Copyright 2026 Marimo. All rights reserved. */
+import type { JSX, PropsWithChildren } from "react";
 import { useCellIds, useCellNames } from "@/core/cells/cells";
 import { useCellActions } from "@/core/cells/actions";
 import { type CellId, HTMLCellId, SCRATCH_CELL_ID } from "@/core/cells/ids";
@@ -24,18 +24,37 @@ interface Props {
 }
 
 /* Component that adds a link to a cell, with styling. */
-export const CellLink = (props: Props): JSX.Element => {
-  const { className, cellId, variant, onClick, formatCellName, skipScroll } =
-    props;
+export const CellLink = ({
+  cellId,
+  formatCellName,
+  ...props
+}: Props): JSX.Element => {
   const cellName = useCellNames()[cellId] ?? "";
   const cellIndex = useCellIds().indexOf(cellId);
-  const { showCellIfHidden } = useCellActions();
-  const formatName = formatCellName ?? ((name: string) => name);
+  const label = displayCellName(cellName, cellIndex);
+  return (
+    <CellLinkAnchor cellId={cellId} {...props}>
+      {formatCellName ? formatCellName(label) : label}
+    </CellLinkAnchor>
+  );
+};
 
+export function CellLinkAnchor({
+  cellId,
+  className,
+  variant,
+  onClick,
+  skipScroll,
+  label,
+  children,
+}: PropsWithChildren<Omit<Props, "formatCellName"> & { label?: string }>) {
+  const { showCellIfHidden } = useCellActions();
   return (
     // Reveal hidden cells before scrolling and focusing the destination.
     // react-doctor-disable-next-line react-doctor/no-prevent-default
     <a
+      aria-label={label}
+      title={label}
       href={
         cellId === SCRATCH_CELL_ID ? undefined : `#${HTMLCellId.create(cellId)}`
       }
@@ -64,10 +83,10 @@ export const CellLink = (props: Props): JSX.Element => {
         });
       }}
     >
-      {formatName(displayCellName(cellName, cellIndex))}
+      {children}
     </a>
   );
-};
+}
 
 /* Component that adds a link to a cell, for use in a MarimoError. */
 export const CellLinkError = (

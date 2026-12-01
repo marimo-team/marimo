@@ -1,0 +1,351 @@
+/* Copyright 2026 Marimo. All rights reserved. */
+
+.trace-panel {
+  container: tracing / inline-size;
+}
+
+.trace-history {
+  display: grid;
+  --trace-cell-width: clamp(7rem, 24%, 12rem);
+  --trace-track-margin: 0.5rem;
+  grid-template-columns:
+    [node] 0.75rem [cell] var(--trace-cell-width) [timeline] minmax(0, 1fr)
+    [status] 5.75rem [duration] minmax(3rem, max-content) [action] 1.5rem;
+  column-gap: 0.5rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  --trace-line: var(--slate-8);
+  --trace-grid: var(--border);
+}
+
+.trace-run,
+.trace-run-header,
+.trace-run-toggle,
+.trace-rows,
+.trace-row,
+.trace-detail {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+
+.trace-run-header {
+  grid-row: 1;
+}
+
+.trace-run-toggle,
+.trace-rows {
+  grid-column: node / action;
+}
+
+.trace-run-toggle {
+  align-items: center;
+  min-height: 1.75rem;
+}
+
+.trace-run-summary {
+  grid-column: cell;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: 0.375rem;
+  min-width: 0;
+}
+
+.trace-run-count,
+.trace-run-header .trace-status {
+  color: var(--slate-11);
+}
+
+.trace-run-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.trace-dismiss {
+  grid-column: action;
+  align-self: center;
+  display: grid;
+  place-items: center;
+  height: 1.5rem;
+}
+
+.trace-chart {
+  /* The ruler shares the run header's row and the bars sit directly below. */
+  display: contents;
+}
+
+.trace-axis,
+.trace-grid,
+.trace-overlay {
+  grid-column: timeline;
+  position: relative;
+  pointer-events: none;
+}
+
+.trace-axis {
+  grid-row: 1;
+  align-self: center;
+  height: 1rem;
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--slate-11);
+}
+
+.trace-axis span {
+  position: absolute;
+  translate: -50% 0;
+}
+
+.trace-grid,
+.trace-overlay {
+  grid-row: 2;
+}
+
+.trace-grid {
+  overflow: hidden;
+  border-top: 1px solid var(--trace-grid);
+}
+
+.trace-grid i,
+.trace-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1px solid var(--trace-grid);
+}
+
+.trace-overlay {
+  z-index: 1;
+}
+
+.trace-playhead {
+  border-color: var(--trace-line);
+}
+
+.trace-playhead::before {
+  content: "";
+  position: absolute;
+  top: -2px;
+  left: -2.5px;
+  height: 4px;
+  width: 4px;
+  border-radius: 50%;
+  background: var(--trace-line);
+}
+
+.trace-rows {
+  grid-row: 2;
+  position: relative;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.trace-row {
+  align-items: center;
+  min-height: 1.25rem;
+  border-radius: 3px;
+}
+
+.trace-row:hover,
+.trace-row:focus-within {
+  background: color-mix(in srgb, var(--slate-6) 20%, transparent);
+}
+
+.trace-cell {
+  line-height: 1.25rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.trace-cell a {
+  color: var(--slate-12);
+}
+
+.trace-row .cell-link-number {
+  color: var(--slate-11);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.trace-cell .cell-link-name {
+  margin-inline-start: 0.25rem;
+}
+
+.trace-row[data-status="queued"] .trace-cell a,
+.trace-row[data-status="skipped"] .trace-cell a {
+  color: var(--slate-11);
+  font-weight: 400;
+}
+
+.trace-cell a:hover {
+  color: var(--link);
+}
+
+.trace-code {
+  display: none;
+}
+
+@container tracing (min-width: 52rem) {
+  .trace-history {
+    --trace-cell-width: clamp(19rem, 33%, 26rem);
+  }
+
+  .trace-cell:has(.trace-code) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: baseline;
+    column-gap: 0.75rem;
+  }
+
+  .trace-cell a {
+    justify-self: start;
+  }
+
+  .trace-code {
+    display: block;
+    color: var(--slate-11);
+    font-weight: 400;
+  }
+}
+
+.trace-track {
+  grid-column: timeline;
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 100%;
+  overflow: hidden;
+}
+
+.trace-fill {
+  position: absolute;
+  height: 1rem;
+  min-width: 2px;
+  border-radius: 1px;
+  border: 1px solid var(--slate-9);
+  background: var(--slate-8);
+}
+
+.trace-fill[data-open="true"] {
+  background: var(--slate-4);
+  border-color: var(--slate-7);
+}
+
+.trace-row[data-status="failed"] .trace-fill {
+  background: color-mix(in srgb, var(--orange-8) 45%, var(--slate-8));
+  border-color: color-mix(in srgb, var(--orange-9) 35%, var(--slate-9));
+}
+
+.trace-detail {
+  grid-column: status / -1;
+  align-items: center;
+  color: var(--slate-11);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.trace-status {
+  grid-column: status;
+}
+
+.trace-elapsed {
+  grid-column: duration;
+  text-align: end;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.trace-cause {
+  grid-column: cell / -1;
+  max-width: fit-content;
+  color: var(--slate-11);
+  font-size: inherit;
+}
+
+.trace-node {
+  display: inline-flex;
+  justify-self: center;
+  color: var(--slate-11);
+}
+
+.trace-row:is([data-status="queued"], [data-status="succeeded"])
+  .trace-node
+  svg {
+  width: 0.5rem;
+  height: 0.5rem;
+}
+
+.trace-row[data-status="succeeded"] .trace-node svg {
+  fill: currentColor;
+}
+
+.trace-row[data-status="failed"] :is(.trace-node, .trace-status),
+.trace-run-header .trace-status[data-status="failed"] {
+  color: var(--orange-11);
+}
+
+.trace-row[data-status="waiting"] :is(.trace-node, .trace-status) {
+  color: var(--blue-11);
+}
+
+.trace-row[data-status="cancelled"] .trace-fill {
+  background: var(--slate-4);
+  border: 1px dashed var(--slate-10);
+}
+
+@container tracing (max-width: 32rem) {
+  .trace-row[data-status="skipped"] .trace-track {
+    grid-row: 2;
+    grid-column: cell / -1;
+    height: auto;
+    margin-inline: 0;
+  }
+
+  .trace-row[data-status="skipped"] .trace-detail {
+    grid-row: 1;
+  }
+
+  .trace-row .cell-link-number:has(+ .cell-link-name) {
+    display: none;
+  }
+
+  .trace-cell .cell-link-name {
+    margin-inline-start: 0;
+  }
+
+  .trace-history {
+    --trace-cell-width: minmax(0, 24%);
+    --trace-track-margin: 0.25rem;
+    column-gap: 0.25rem;
+  }
+}
+
+@container tracing (max-width: 25rem) {
+  .trace-dismiss {
+    align-self: start;
+  }
+
+  .trace-run-toggle {
+    align-items: baseline;
+  }
+
+  .trace-run-summary {
+    display: grid;
+  }
+}
+
+.trace-axis,
+.trace-grid,
+.trace-track,
+.trace-overlay {
+  margin-inline: var(--trace-track-margin);
+}
+
+.trace-skip-reason {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding-inline: 0.25rem;
+  color: var(--muted-foreground);
+  background: var(--background);
+}
