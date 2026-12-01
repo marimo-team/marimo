@@ -24,7 +24,11 @@ from marimo._output.md import _md
 from marimo._runtime import dataflow
 from marimo._runtime.commands import CodeCompletionCommand
 from marimo._types.ids import RequestId
-from marimo._utils.docs import MarimoConverter, google_docstring_to_markdown
+from marimo._utils.docs import (
+    MarimoConverter,
+    google_docstring_to_markdown,
+    untyped_arg_names,
+)
 from marimo._utils.format_signature import format_signature
 from marimo._utils.rst_to_html import convert_rst_to_html
 
@@ -217,8 +221,9 @@ def _convert_docstring_to_markdown(
 
 def _param_types_from_signatures(
     signatures: list[jedi.api.classes.Signature],
+    names: Collection[str],
 ) -> dict[str, str]:
-    """Extract parameter type hints from a Jedi signature."""
+    """Extract type hints from a Jedi signature for the parameters in `names`."""
     if not signatures:
         return {}
     params = getattr(signatures[0], "params", None)
@@ -226,6 +231,8 @@ def _param_types_from_signatures(
         return {}
     param_types: dict[str, str] = {}
     for param in params:
+        if param.name not in names:
+            continue
         try:
             type_hint = cast(str, param.get_type_hint())
         # Jedi may not be able to resolve every parameter's type hint.
@@ -247,7 +254,15 @@ def _get_docstring(completion: jedi.api.classes.BaseName) -> str:
     try:
         signature_objects = completion.get_signatures()
         signature_strings = tuple(s.to_string() for s in signature_objects)
-        param_types = _param_types_from_signatures(signature_objects)
+        # Only the Google converter reads param types, and inferring them is
+        # most of the cost of building docs.
+        param_types = (
+            _param_types_from_signatures(
+                signature_objects, untyped_arg_names(raw_body)
+            )
+            if raw_body and doc_convert.can_convert(raw_body)
+            else {}
+        )
         sorted_param_types = sorted(param_types.items())
     except Exception:
         LOGGER.debug("Maybe failed getting signature for %s", completion.name)

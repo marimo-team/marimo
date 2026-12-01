@@ -28,6 +28,20 @@ def _fill_missing_param_types(
             table[index] = (name, param_types[lookup], description)
 
 
+# Must match every row that `google_docstring_to_markdown` parses without an
+# inline `(type)`. Matching more lines than that is harmless.
+_UNTYPED_ROW = re.compile(r"^\s*\*{0,2}(\w+):", re.MULTILINE)
+
+
+def untyped_arg_names(docstring: str) -> set[str]:
+    """Names whose type `google_docstring_to_markdown` may take from `param_types`.
+
+    Callers can skip inferring types for every other parameter without
+    changing the converted output.
+    """
+    return set(_UNTYPED_ROW.findall("\n".join(docstring.splitlines())))
+
+
 def google_docstring_to_markdown(
     docstring: str,
     param_types: Mapping[str, str] | None = None,
