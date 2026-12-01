@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import gc
 from typing import TYPE_CHECKING
 from unittest.mock import patch
 
@@ -9,6 +10,7 @@ import pytest
 
 from marimo._ast import codegen, toplevel
 from marimo._ast.cell import CellConfig
+from marimo._ast.parse import parse_notebook
 from marimo._ast.toplevel import TopLevelStatus
 from marimo._ast.visitor import VariableData
 from marimo._types.ids import CellId_t
@@ -205,3 +207,33 @@ def test_save_ignores_metadata_on_shared_ast_nodes(monkeypatch) -> None:
     toplevel._compile_for_serialization.cache_clear()
     with assert_call_counts({"marimo._ast.toplevel.compile_cell": 1}):
         assert codegen.generate_filecontents(codes, names, configs) == expected
+
+
+def test_parse_notebook_pauses_gc() -> None:
+    size = 500
+    contents = codegen.generate_filecontents(
+        [f"x_{i} = [{i}]" for i in range(size)],
+        ["_"] * size,
+        [CellConfig() for _ in range(size)],
+    )
+    collections = 0
+
+    def count(phase: str, info: dict[str, int]) -> None:
+        nonlocal collections
+        del info
+        collections += phase == "start"
+
+    threshold = gc.get_threshold()
+    # A tiny threshold makes unpaused parsing collect about a thousand
+    # times; paused, only the allocations around the pause can.
+    gc.set_threshold(10)
+    gc.callbacks.append(count)
+    try:
+        notebook = parse_notebook(contents)
+    finally:
+        gc.callbacks.remove(count)
+        gc.set_threshold(*threshold)
+    assert notebook is not None
+    assert len(notebook.cells) == size
+    assert collections <= 10
+    assert gc.isenabled()
