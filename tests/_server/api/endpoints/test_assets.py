@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import subprocess
 import textwrap
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -709,6 +710,21 @@ def test_service_worker(client: TestClient) -> None:
     assert "X-Notebook-Id" in response.text
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js required")
+def test_service_worker_requests(client: TestClient) -> None:
+    response = client.get("/public-files-sw.js")
+    html = _inject_service_worker("<body></body>", "path/notebook.py")
+    script = html.split("<script>", 1)[1].split("</script>", 1)[0]
+    result = subprocess.run(
+        ["node", str(Path(__file__).with_name("public_files_sw.cjs"))],
+        input=json.dumps({"worker": response.text, "page": script}),
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_public_file_security(client: TestClient) -> None:
     # Setup app state
     app_state = AppState.from_app(cast(Any, client.app))
@@ -796,16 +812,6 @@ def test_inject_service_worker_escapes_file_key() -> None:
     script_payload = "__new__</script><script>alert(1)</script>"
     script_result = _inject_service_worker("<body></body>", script_payload)
     assert "</script><script>" not in script_result
-
-
-def test_inject_service_worker_null_check() -> None:
-    result = _inject_service_worker("<body></body>", "notebook.py")
-    # The helper function should check registration.active before posting
-    assert "function sendNotebookId(registration)" in result
-    assert "if (registration.active)" in result
-    # Should handle installing/waiting workers via statechange listener
-    assert "registration.installing || registration.waiting" in result
-    assert "statechange" in result
 
 
 def test_index_with_missing_local_file_and_asset_url(

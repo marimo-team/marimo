@@ -46,7 +46,6 @@ from marimo._config.types import ExecutionType, OnCellChangeType
 from marimo._core.protocol import ExecutionId, Revision
 from marimo._dependencies.dependencies import DependencyManager
 from marimo._entrypoints.registry import EntryPointRegistry
-from marimo._lint.validate_graph import check_for_errors
 from marimo._messaging.cell_output import CellChannel
 from marimo._messaging.command_output import command_console
 from marimo._messaging.context import (
@@ -1142,25 +1141,6 @@ class Kernel:
                 # and it is no longer stale.
                 previous_cell.set_stale(False)
 
-            # For any newly imported namespaces, add them to the metadata
-            #
-            # TODO(akshayka): Consider using the module watcher to discover
-            # packages used by a notebook; that would have the benefit of
-            # discovering transitive dependencies, ie if a notebook used a
-            # local module that in turn used packages available on PyPI.
-            if self.packages_callbacks.should_update_script_metadata():
-                cell = self.graph.cells.get(cell_id, None)
-                if cell:
-                    prev_imports: set[Name] = (
-                        {im.namespace for im in previous_cell.imports}
-                        if previous_cell
-                        else set()
-                    )
-                    to_add = cell.imported_namespaces - prev_imports
-                    self.packages_callbacks.update_script_metadata(
-                        import_namespaces_to_add=list(to_add)
-                    )
-
         LOGGER.debug(
             "graph:\n\tcell id %s\n\tparents %s\n\tchildren %s",
             cell_id,
@@ -1370,6 +1350,8 @@ class Kernel:
         Returns:
         - set of cells that must be run to return kernel to consistent state
         """
+        from marimo._lint.validate_graph import check_for_errors
+
         LOGGER.debug("Mutating graph.")
         LOGGER.debug("Current set of errors: %s", self.errors)
         # Invalidate the cached notebook→source position map so that
@@ -1397,6 +1379,19 @@ class Kernel:
             self.module_registry.missing_modules()
         )
 
+        # Newly imported namespaces, in registration order, to add to the
+        # script metadata once for the whole batch: each update can spawn a
+        # package-listing subprocess.
+        #
+        # TODO(akshayka): Consider using the module watcher to discover
+        # packages used by a notebook; that would have the benefit of
+        # discovering transitive dependencies, ie if a notebook used a
+        # local module that in turn used packages available on PyPI.
+        update_script_metadata = (
+            self.packages_callbacks.should_update_script_metadata()
+        )
+        namespaces_to_add: dict[Name, None] = {}
+
         # Register and delete cells
         for er in execution_requests:
             # Edit-only batches must also retire source that a later run
@@ -1404,6 +1399,11 @@ class Kernel:
             pending = self._pending_execution_requests.pop(er.cell_id, None)
             metadata = self.cell_metadata.setdefault(
                 er.cell_id, CellMetadata()
+            )
+            previous_cell = (
+                self.graph.cells.get(er.cell_id)
+                if update_script_metadata
+                else None
             )
             old_children, error = self._maybe_register_cell(
                 er.cell_id,
@@ -1418,6 +1418,26 @@ class Kernel:
                 registered_cell_ids.add(er.cell_id)
             else:
                 syntax_errors[er.cell_id] = error
+            if (
+                update_script_metadata
+                and (cell := self.graph.cells.get(er.cell_id)) is not None
+                and cell is not previous_cell
+            ):
+                prev_imports = (
+                    previous_cell.imported_namespaces
+                    if previous_cell is not None
+                    else set()
+                )
+                namespaces_to_add.update(
+                    dict.fromkeys(cell.imported_namespaces - prev_imports)
+                )
+
+        # `from . import ...` contributes an empty namespace.
+        namespaces_to_add.pop("", None)
+        if namespaces_to_add:
+            self.packages_callbacks.update_script_metadata(
+                import_namespaces_to_add=list(namespaces_to_add)
+            )
 
         for dr in deletion_requests:
             self._pending_execution_requests.pop(dr.cell_id, None)
@@ -1981,7 +2001,8 @@ class Kernel:
         #                 redirected to frontend (it's printed to console),
         #                 which is incorrect
         try:
-            await runner.run_all()
+            with self.autoreload_manager.run_scope():
+                await runner.run_all()
         finally:
             for workspace in workspaces:
                 workspace.carried_values.clear()
@@ -2429,7 +2450,8 @@ class Kernel:
             executor=self._executor,
         )
 
-        await runner.run_all()
+        with self.autoreload_manager.run_scope():
+            await runner.run_all()
 
         # Flush any state updates queued during scratchpad execution
         # (e.g., from widget .observe() callbacks that call mo.state
@@ -2913,60 +2935,12 @@ class Kernel:
     def _handle_markdown_cells_on_instantiate(
         self, execution_requests: dict[CellId_t, ExecuteCellCommand]
     ) -> None:
-        """Handle markdown cells during kernel-ready initialization.
-        Mutates the execution_requests to remove markdown cells.
-
-        For cells that contain only markdown (mo.md calls), this method:
-        1. Compiles the cells to extract markdown content
-        2. Renders the markdown to HTML
-        3. Broadcasts the rendered output immediately, as an execution
-        4. Marks the cells as completed (not stale)
-        5. Removes them from pending requests
-
-        NOTE: If 'mo' is not available in the graph definitions, all cells are
-        marked as stale. Regular cells are marked as stale as usual.
-        """
-        # If 'mo' is not available in the graph, mark all cells as stale
-        markdown_cells: dict[CellId_t, str] = {}
-        exports_mo = False
-        for cid, er in execution_requests.items():
-            # Check if cell already exists in graph (to avoid recompilation)
-            cell = self.graph.cells.get(cid)
-            error = None
-
-            # If cell doesn't exist in graph, try to compile it
-            if cell is None:
-                cell, error = self._try_compiling_cell(cid, er.code, [])
-                # Reuse startup compilation when the cell enters the graph,
-                # including when auto-run is disabled.
-                self._startup_cell_cache.store(cid, er.code, cell, error)
-
-            if cell is None or error is not None:
-                continue
-
-            # Check if this is a markdown cell
-            if cell.markdown is not None:
-                # Remove from pending requests since it's effectively "run"
-                markdown_cells[cid] = cell.markdown
-            else:
-                # Regular cell - mark as stale
-                exports_mo |= "mo" in cell.defs
-
-        # Handle as default if no cells export 'mo'
-        if not exports_mo:
-            return
-
-        # Since markdown cell, render and broadcast output
-        # Remove cell from outstanding requests
+        """Render eligible Markdown cells and remove them from pending runs."""
         from marimo._output.md import md
 
-        # Remove markdown cells from pending requests
-        for cell_id, content in markdown_cells.items():
-            html_obj = md(content)
-            mimetype, html_content = html_obj._mime_()
-
-            # The rendered markdown is the cell's result, so it is reported
-            # as an execution like any other.
+        requests = tuple(execution_requests.values())
+        for cell_id, content in self._startup_markdown(requests):
+            mimetype, html_content = md(content)._mime_()
             request = execution_requests.pop(cell_id)
             self._startup_cell_cache.invalidate(cell_id)
             execution = ExecutionAttempt.plan(
@@ -2982,6 +2956,28 @@ class Kernel:
                     status="idle",
                 )
             execution.finish()
+
+    def _startup_markdown(
+        self, requests: Iterable[ExecuteCellCommand]
+    ) -> Iterator[tuple[CellId_t, str]]:
+        """Cache startup compilation and yield static Markdown once `mo` is defined."""
+        waiting: list[tuple[CellId_t, str]] = []
+        exports_mo = False
+        for request in requests:
+            cell_id = request.cell_id
+            cell, error = self._try_compiling_cell(cell_id, request.code, [])
+            self._startup_cell_cache.store(cell_id, request.code, cell, error)
+            if cell is None or error is not None:
+                continue
+            if cell.markdown is not None:
+                if exports_mo:
+                    yield cell_id, cell.markdown
+                else:
+                    waiting.append((cell_id, cell.markdown))
+            elif not exports_mo and "mo" in cell.defs:
+                exports_mo = True
+                yield from waiting
+                waiting.clear()
 
     def load_dotenv(self) -> None:
         dotenvs = default_if_unset(self.user_config.runtime.dotenv, [])

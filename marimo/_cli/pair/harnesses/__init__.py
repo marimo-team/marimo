@@ -9,6 +9,7 @@ from marimo._cli.pair.client import (
     UnsupportedInboxError,
 )
 from marimo._cli.pair.delivery import ProcessHandle
+from marimo._cli.pair.harnesses.antigravity import AntigravityHarness
 from marimo._cli.pair.harnesses.claude import ClaudeHarness
 from marimo._cli.pair.harnesses.codex import CodexHarness
 from marimo._cli.pair.harnesses.opencode import OpenCodeHarness
@@ -20,7 +21,12 @@ if TYPE_CHECKING:
 
 
 def registered_harnesses() -> list[Harness]:
-    return [CodexHarness(), ClaudeHarness(), OpenCodeHarness()]
+    return [
+        CodexHarness(),
+        ClaudeHarness(),
+        OpenCodeHarness(),
+        AntigravityHarness(),
+    ]
 
 
 def environment_identity(
@@ -88,7 +94,7 @@ def detect_target(
         )
     if not found:
         raise NoSupportedInboxError(
-            "No supported inbox detected. Run connect inside Codex, Claude Code, or OpenCode."
+            "No supported inbox detected. Run connect inside Codex, Claude Code, OpenCode, or Antigravity."
         )
     return found[0]
 

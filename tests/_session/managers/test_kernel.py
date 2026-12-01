@@ -7,6 +7,7 @@ import signal
 import subprocess
 import sys
 import time
+from typing import TYPE_CHECKING
 from unittest.mock import Mock
 
 import pytest
@@ -17,6 +18,9 @@ from marimo._runtime.commands import AppMetadata
 from marimo._session.managers import KernelManagerImpl
 from marimo._session.model import SessionMode
 from marimo._utils.subprocess import try_kill_process_and_group
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 def _is_alive(pid: int) -> bool:
@@ -172,3 +176,68 @@ def test_close_kernel_graceful_stops_and_joins(
     queue_manager.put_control_request.assert_called_once()
     # Lock in the bounded wait so an unbounded join() can't sneak back in.
     fake_task.join.assert_called_once_with(timeout=5)
+
+
+def test_close_kernel_with_profile_path_reports_profile(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(
+        "marimo._session.managers.kernel.try_kill_process_and_group",
+        lambda _task: None,
+    )
+
+    queue_manager = Mock()
+    queue_manager.win32_interrupt_queue = None
+    manager = _make_manager(queue_manager)
+    profile_path = tmp_path / "test.py.prof"
+    # Stands in for the stats file the kernel writes as it exits.
+    profile_path.touch()
+    manager._profile_path = str(profile_path)
+
+    fake_task = Mock(spec=multiprocessing.Process)
+    fake_task.is_alive.return_value = True
+    manager.kernel_task = fake_task
+
+    manager.close_kernel()
+
+    queue_manager.put_control_request.assert_called_once()
+    queue_manager.close_queues.assert_called_once()
+    assert (
+        f"Writing profile statistics to {profile_path} ..."
+        in capsys.readouterr().out
+    )
+
+
+@pytest.mark.parametrize(
+    "kernel_exits", [False, True], ids=["timeout", "kernel-exits"]
+)
+def test_close_kernel_with_missing_profile_still_cleans_up(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kernel_exits: bool
+) -> None:
+    kill_process = Mock()
+    monkeypatch.setattr(
+        "marimo._session.managers.kernel.try_kill_process_and_group",
+        kill_process,
+    )
+    clock = Mock(spec=time)
+    clock.monotonic.side_effect = [0.0, 0.0, 0.1 if kernel_exits else 60.0]
+    clock.sleep.side_effect = [
+        None,
+        AssertionError("Profile wait did not stop"),
+    ]
+    monkeypatch.setattr("marimo._session.managers.kernel.time", clock)
+
+    queue_manager = Mock()
+    manager = _make_manager(queue_manager)
+    manager._profile_path = str(tmp_path / "missing.prof")
+    fake_task = Mock(spec=multiprocessing.Process)
+    fake_task.is_alive.side_effect = [True, True, True, not kernel_exits]
+    manager.kernel_task = fake_task
+
+    manager.close_kernel()
+
+    clock.sleep.assert_called_once_with(0.1)
+    queue_manager.close_queues.assert_called_once()
+    kill_process.assert_called_once_with(fake_task)

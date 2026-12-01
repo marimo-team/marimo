@@ -36,6 +36,8 @@ from marimo._types.ids import CellId_t
 from tests.conftest import ExecReqProvider
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from marimo._runtime.runtime import Kernel
 
 
@@ -2022,6 +2024,26 @@ class TestInternalAppApplyData:
     `app.cell_manager.document` as a property, so swapping in a fresh
     manager would orphan `session.document`.
     """
+
+    def test_snapshots_configs_from_iterator(self) -> None:
+        def configs() -> Iterator[CellConfig]:
+            config = CellConfig()
+            for column in (1, 2):
+                config.column = column
+                yield config
+
+        app = InternalApp(App())
+        app.apply_data(
+            cell_ids=[CellId_t("a"), CellId_t("b")],
+            codes=["x = 1", "y = 2"],
+            names=["x", "y"],
+            configs=configs(),
+        )
+
+        assert list(app.cell_manager.configs()) == [
+            CellConfig(column=1),
+            CellConfig(column=2),
+        ]
 
     def test_preserves_cell_manager_identity(self) -> None:
         app = App()
