@@ -21,6 +21,7 @@ import type { CellId } from "@/core/cells/ids";
 import { DocHoverTarget } from "@/core/documentation/DocHoverTarget";
 import { hasTrustedNotebookContext } from "@/core/static/export-context";
 import { Logger } from "@/utils/Logger";
+import { deferredKind, LazyRestored } from "./lazy-restored";
 import { outputCellRef, useOutputCell } from "./output-cell";
 import { sanitizeHtml, useSanitizeHtml } from "./sanitize";
 
@@ -427,6 +428,17 @@ function parseHtml({
         if (decorated) {
           result = decorated;
         }
+      }
+      const kind = outputCell === null ? null : deferredKind(domNode);
+      if (kind !== null) {
+        result = (
+          <LazyRestored
+            key={isValidElement(result) ? (result.key ?? undefined) : undefined}
+            kind={kind}
+          >
+            {result}
+          </LazyRestored>
+        );
       }
       return result as JSX.Element;
     },

@@ -27,6 +27,7 @@ import { viewStateAtom } from "@/core/mode";
 import { useEventListener } from "@/hooks/useEventListener";
 import { useIframeCapabilities } from "@/hooks/useIframeCapabilities";
 import { useOverflowDetection } from "@/hooks/useOverflowDetection";
+import { LazyRestored } from "@/plugins/core/lazy-restored";
 import { OutputCellContext } from "@/plugins/core/output-cell";
 import { renderHTML } from "@/plugins/core/RenderHTML";
 import { Banner } from "@/plugins/impl/common/error-banner";
@@ -216,18 +217,20 @@ export const OutputRenderer: React.FC<{
     case "application/vnd.vegalite.v6+json":
     case "application/vnd.vega.v6+json":
       return (
-        <Suspense fallback={<ChartLoadingState />}>
-          <LazyVegaEmbed
-            spec={parsedJsonData as TopLevelFacetedUnitSpec}
-            data-container-width={getContainerWidth(parsedJsonData)}
-            options={{
-              theme: theme === "dark" ? "dark" : undefined,
-              mode: "vega-lite",
-              tooltip: tooltipHandler.call,
-              renderer: "canvas",
-            }}
-          />
-        </Suspense>
+        <LazyRestored kind="chart">
+          <Suspense fallback={<ChartLoadingState />}>
+            <LazyVegaEmbed
+              spec={parsedJsonData as TopLevelFacetedUnitSpec}
+              data-container-width={getContainerWidth(parsedJsonData)}
+              options={{
+                theme: theme === "dark" ? "dark" : undefined,
+                mode: "vega-lite",
+                tooltip: tooltipHandler.call,
+                renderer: "canvas",
+              }}
+            />
+          </Suspense>
+        </LazyRestored>
       );
     case "application/vnd.marimo+mimebundle":
       return (
