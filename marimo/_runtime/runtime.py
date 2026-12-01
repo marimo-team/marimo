@@ -2001,7 +2001,8 @@ class Kernel:
         #                 redirected to frontend (it's printed to console),
         #                 which is incorrect
         try:
-            await runner.run_all()
+            with self.autoreload_manager.run_scope():
+                await runner.run_all()
         finally:
             for workspace in workspaces:
                 workspace.carried_values.clear()
@@ -2449,7 +2450,8 @@ class Kernel:
             executor=self._executor,
         )
 
-        await runner.run_all()
+        with self.autoreload_manager.run_scope():
+            await runner.run_all()
 
         # Flush any state updates queued during scratchpad execution
         # (e.g., from widget .observe() callbacks that call mo.state
