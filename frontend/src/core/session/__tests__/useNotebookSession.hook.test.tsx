@@ -1424,26 +1424,31 @@ it("opens and closes the debugger prompt on the failed cell", async () => {
   expect(store.get(pendingPdbInputAtom)).toBeNull();
 });
 
-it("replaces gutter breakpoints with the session's replayed state", async () => {
+it("shows the runtime's streamed breakpoints and clears them on removal", async () => {
   const store = createStore();
-  const staleCell = cellId("stale");
   const currentCell = cellId("current");
-  store.set(breakpointsAtom, new Map([[staleCell, new Set([1])]]));
   const fake = withTransport();
   vi.mocked(useRuntimeManager).mockReturnValue(makeRuntimeManager());
   renderConnectionHook(store);
   await started();
   const conn = connection(fake);
   await act(async () => conn.open());
-
+  act(() => conn.ready());
   act(() =>
-    conn.send({ op: "breakpoints", breakpoints: { [currentCell]: [2, 4] } }),
+    conn.receive({
+      event: "marimo.breakpoints",
+      data: {
+        "marimo.breakpoints": {
+          runtime_id: "r1",
+          cells: { [currentCell]: [2, 4] },
+        },
+      },
+    }),
   );
   expect(store.get(breakpointsAtom)).toEqual(
     new Map([[currentCell, new Set([2, 4])]]),
   );
-
-  act(() => conn.send({ op: "breakpoints", breakpoints: {} }));
+  act(() => conn.receive({ event: "runtime.removed", data: { id: "r1" } }));
   expect(store.get(breakpointsAtom)).toEqual(new Map());
 });
 

@@ -12,6 +12,7 @@ import {
 import type {
   AnalysisOutput as Analysis,
   Attachment,
+  BreakpointsOutput,
   ExecutionOutput as HostExecution,
   Output as HostOutput,
   NotebookOutput,
@@ -26,6 +27,7 @@ import {
   type ConnectionStatus,
 } from "./connection";
 import { analysis } from "./resources/analysis";
+import { breakpoints } from "./resources/breakpoints";
 import { attachments } from "./resources/attachments";
 import { type Document, document } from "./resources/document";
 import {
@@ -55,6 +57,7 @@ export const EDITOR_EVENT_KINDS = [
   "output",
   "variable",
   "analysis",
+  "marimo.breakpoints",
   "marimo",
 ] as const;
 
@@ -120,6 +123,8 @@ export interface NotebookReplica {
    * disconnection keeps it. Connecting again or disconnecting replaces it.
    */
   readonly backendAtom: Atom<NotebookBackend | null>;
+  /** Breakpoints requested for the live runtime. */
+  readonly breakpointsAtom: Atom<BreakpointsOutput | null>;
   /** Live attachments, empty until the stream is ready or while disconnected. */
   readonly attachmentsAtom: Atom<readonly Attachment[]>;
   /** The notebook's runtime, null while it has none or the stream is not ready. */
@@ -207,6 +212,7 @@ export function createNotebookReplica(
     document,
     analysis,
     attachments,
+    breakpoints,
     runtime,
     executions,
   });
@@ -333,6 +339,7 @@ export function createNotebookReplica(
     shownDocumentAtom,
     backendAtom,
     attachmentsAtom,
+    breakpointsAtom: atom((get) => get(shownAtom).resources.breakpoints),
     runtimeAtom,
     executionsAtom,
     resultsAtom,

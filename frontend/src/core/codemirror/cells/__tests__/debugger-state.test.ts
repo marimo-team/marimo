@@ -1,7 +1,9 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MockRequestClient } from "@/__mocks__/requests";
+import type { NotebookClient } from "@marimo-team/client";
+import { MockExecutions } from "@/__mocks__/executions";
+import { fakeBackend } from "@/core/notebook/replica/__tests__/fixtures";
 import { cellId } from "@/__tests__/branded";
 import { store } from "@/core/state/jotai";
 import {
@@ -15,48 +17,134 @@ import {
   toggleBreakpoint,
 } from "../debugger-state";
 
-const mockRequestClient = MockRequestClient.create();
-vi.mock("@/core/network/requests", () => ({
-  getRequestClient: () => mockRequestClient,
-}));
+const replace = vi.fn<NotebookClient["extensions"]["breakpoints"]["replace"]>();
 
 const cell1 = cellId("cell1");
 const cell2 = cellId("cell2");
 
 describe("debugger-state", () => {
+  let replica: ReturnType<typeof MockExecutions.seed>;
   beforeEach(() => {
-    store.set(breakpointsAtom, new Map());
+    replica = MockExecutions.seed(store, []);
+    store.set(replica.breakpointsAtom, { runtime_id: "r1", cells: {} });
+    store.set(replica.notebookAtom, {
+      ...MockExecutions.notebook(),
+      operations: ["notebook.extensions.breakpoints.replace"],
+    });
+    const backend = fakeBackend();
+    store.set(replica.backendAtom, {
+      ...backend,
+      notebook: (id) => ({
+        ...backend.notebook(id),
+        extensions: { breakpoints: { replace } },
+      }),
+    });
+    replace.mockImplementation(async ({ body }) => {
+      const data = { runtime_id: "r1", cells: body.cells };
+      store.set(replica.breakpointsAtom, data);
+      return { ok: true, status: 200, data };
+    });
     store.set(activeLineAtom, null);
     vi.clearAllMocks();
   });
 
   describe("toggleBreakpoint", () => {
-    it("adds a breakpoint and syncs the full set to the kernel", () => {
+    it("adds a breakpoint and syncs the full set to the kernel", async () => {
       toggleBreakpoint(cell1, 3);
 
       expect(store.get(breakpointsAtom).get(cell1)).toEqual(new Set([3]));
-      expect(mockRequestClient.sendSetBreakpoints).toHaveBeenCalledWith({
-        breakpoints: { [cell1]: [3] },
-      });
+      await vi.waitFor(() =>
+        expect(replace).toHaveBeenCalledWith({
+          body: { cells: { [cell1]: [3] } },
+        }),
+      );
     });
 
-    it("removes a breakpoint on second toggle and drops the cell once empty", () => {
+    it("removes a breakpoint on second toggle and drops the cell once empty", async () => {
       toggleBreakpoint(cell1, 3);
       toggleBreakpoint(cell1, 3);
 
       expect(store.get(breakpointsAtom).has(cell1)).toBe(false);
-      expect(mockRequestClient.sendSetBreakpoints).toHaveBeenLastCalledWith({
-        breakpoints: {},
-      });
+      await vi.waitFor(() =>
+        expect(replace).toHaveBeenLastCalledWith({ body: { cells: {} } }),
+      );
     });
 
-    it("sends lines sorted ascending for a cell with multiple breakpoints", () => {
+    it("sends lines sorted ascending for a cell with multiple breakpoints", async () => {
       toggleBreakpoint(cell1, 5);
       toggleBreakpoint(cell1, 2);
 
-      expect(mockRequestClient.sendSetBreakpoints).toHaveBeenLastCalledWith({
-        breakpoints: { [cell1]: [2, 5] },
+      await vi.waitFor(() =>
+        expect(replace).toHaveBeenLastCalledWith({
+          body: { cells: { [cell1]: [2, 5] } },
+        }),
+      );
+    });
+
+    it("sends rapid edits in order even if the first stream record is skipped", async () => {
+      const first =
+        Promise.withResolvers<Awaited<ReturnType<typeof replace>>>();
+      replace.mockReturnValueOnce(first.promise);
+      toggleBreakpoint(cell1, 1);
+      await vi.waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
+      toggleBreakpoint(cell2, 2);
+      expect(store.get(breakpointsAtom).get(cell2)).toEqual(new Set([2]));
+      expect(replace).toHaveBeenCalledTimes(1);
+      first.resolve({
+        ok: true,
+        status: 200,
+        data: { runtime_id: "r1", cells: { [cell1]: [1] } },
       });
+      await vi.waitFor(() =>
+        expect(replace).toHaveBeenLastCalledWith({
+          body: { cells: { [cell1]: [1], [cell2]: [2] } },
+        }),
+      );
+    });
+
+    it("keeps an accepted edit visible until the next streamed set", async () => {
+      replace.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        data: { runtime_id: "r1", cells: { [cell1]: [3] } },
+      });
+      toggleBreakpoint(cell1, 3);
+      await vi.waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
+      expect(store.get(breakpointsAtom).get(cell1)).toEqual(new Set([3]));
+      store.set(replica.breakpointsAtom, {
+        runtime_id: "r1",
+        cells: { [cell2]: [4] },
+      });
+      expect(store.get(breakpointsAtom)).toEqual(
+        new Map([[cell2, new Set([4])]]),
+      );
+    });
+
+    it("leaves the gutter unchanged when the notebook does not advertise writes", () => {
+      store.set(replica.notebookAtom, {
+        ...MockExecutions.notebook(),
+        operations: [],
+      });
+      toggleBreakpoint(cell1, 3);
+      expect(store.get(breakpointsAtom).size).toBe(0);
+      expect(replace).not.toHaveBeenCalled();
+    });
+
+    it("restores the streamed set if the host refuses a replacement", async () => {
+      replace.mockResolvedValueOnce({
+        ok: false,
+        status: 409,
+        problem: {
+          type: "urn:marimo:problem:no-runtime",
+          title: "No runtime",
+          status: 409,
+        },
+      });
+      toggleBreakpoint(cell1, 3);
+      expect(store.get(breakpointsAtom).has(cell1)).toBe(true);
+      await vi.waitFor(() =>
+        expect(store.get(breakpointsAtom).has(cell1)).toBe(false),
+      );
     });
 
     it("keeps breakpoints for other cells independent", () => {
@@ -69,7 +157,7 @@ describe("debugger-state", () => {
   });
 
   describe("clearCellBreakpoints", () => {
-    it("removes all breakpoints for a cell and syncs", () => {
+    it("removes all breakpoints for a cell and syncs", async () => {
       toggleBreakpoint(cell1, 1);
       toggleBreakpoint(cell1, 2);
       vi.clearAllMocks();
@@ -77,15 +165,15 @@ describe("debugger-state", () => {
       clearCellBreakpoints(cell1);
 
       expect(store.get(breakpointsAtom).has(cell1)).toBe(false);
-      expect(mockRequestClient.sendSetBreakpoints).toHaveBeenCalledWith({
-        breakpoints: {},
-      });
+      await vi.waitFor(() =>
+        expect(replace).toHaveBeenCalledWith({ body: { cells: {} } }),
+      );
     });
 
     it("is a no-op when the cell has no breakpoints", () => {
       clearCellBreakpoints(cell1);
 
-      expect(mockRequestClient.sendSetBreakpoints).not.toHaveBeenCalled();
+      expect(replace).not.toHaveBeenCalled();
     });
   });
 

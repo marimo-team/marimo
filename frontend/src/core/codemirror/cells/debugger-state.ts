@@ -3,7 +3,10 @@
 import { atom } from "jotai";
 import type { CellId } from "@/core/cells/ids";
 import type { ActiveLineInfo } from "@/core/codemirror/cells/line-timing-decorations";
-import { getRequestClient } from "@/core/network/requests";
+import type { BreakpointsOutput } from "@marimo-team/client/protocol";
+import { kioskModeAtom } from "@/core/mode";
+import { activeNotebookReplicaAtom } from "@/core/session/active-notebook";
+import { Objects } from "@/utils/objects";
 import { store } from "@/core/state/jotai";
 import { Logger } from "@/utils/Logger";
 
@@ -14,8 +17,7 @@ import { Logger } from "@/utils/Logger";
  *   currently executing (driven by `active-line` notifications), plus when
  *   the frontend first saw execution on that line. Only one cell runs at a
  *   time, so a single global value suffices.
- * - `breakpointsAtom` mirrors the session's breakpoint notifications, with
- *   optimistic gutter edits sent through `sendSetBreakpoints`.
+ * - `breakpointsAtom` shows the runtime’s breakpoints and pending gutter edits.
  */
 
 export interface ActiveLine {
@@ -51,9 +53,40 @@ export function setActiveLine(
   store.set(activeLineAtom, { ...next, startedAtMs: Date.now() });
 }
 
-export const breakpointsAtom = atom<ReadonlyMap<CellId, ReadonlySet<number>>>(
-  new Map<CellId, ReadonlySet<number>>(),
+type LinesByCell = ReadonlyMap<CellId, ReadonlySet<number>>;
+
+const confirmedAtom = atom((get) => {
+  const replica = get(activeNotebookReplicaAtom);
+  return replica && get(replica.breakpointsAtom);
+});
+
+interface GutterEdit {
+  runtimeId: BreakpointsOutput["runtime_id"];
+  lines: LinesByCell;
+  pending: Promise<void>;
+  untilNextRecord?: BreakpointsOutput;
+}
+
+const notebookEditAtom = atom((get) =>
+  get(activeNotebookReplicaAtom) ? atom<GutterEdit | null>(null) : null,
 );
+export const breakpointsAtom = atom((get): LinesByCell => {
+  const confirmed = get(confirmedAtom);
+  const editAtom = get(notebookEditAtom);
+  const edit = editAtom && get(editAtom);
+  if (
+    edit &&
+    edit.runtimeId === confirmed?.runtime_id &&
+    (!edit.untilNextRecord || edit.untilNextRecord === confirmed)
+  ) {
+    return edit.lines;
+  }
+  return new Map(
+    Objects.entries<CellId, number[]>(confirmed?.cells ?? {}).map(
+      ([cell, lines]) => [cell, new Set(lines)],
+    ),
+  );
+});
 
 const EMPTY_LINES: ReadonlySet<number> = new Set();
 
@@ -80,21 +113,77 @@ export function createCellBreakpointsAtom(cellId: CellId) {
   return atom((get) => get(breakpointsAtom).get(cellId) ?? EMPTY_LINES);
 }
 
-function sendBreakpoints(map: ReadonlyMap<CellId, ReadonlySet<number>>): void {
-  const breakpoints: Record<string, number[]> = {};
-  for (const [cellId, lines] of map) {
-    if (lines.size > 0) {
-      breakpoints[cellId] = [...lines].toSorted((a, b) => a - b);
-    }
+function replaceBreakpoints(lines: LinesByCell): void {
+  const replica = store.get(activeNotebookReplicaAtom);
+  const editAtom = store.get(notebookEditAtom);
+  const base = store.get(confirmedAtom);
+  const notebook = replica && store.get(replica.notebookAtom);
+  if (
+    !replica ||
+    !editAtom ||
+    !base ||
+    !notebook ||
+    store.get(kioskModeAtom) ||
+    !notebook.operations.includes("notebook.extensions.breakpoints.replace")
+  ) {
+    return;
   }
-  // Fire-and-forget: the request layer rethrows on failure (e.g. static or
-  // wasm mode with no live kernel). Swallow it so toggling a breakpoint never
-  // surfaces as an unhandled promise rejection.
-  getRequestClient()
-    .sendSetBreakpoints({ breakpoints })
-    .catch((error) => {
-      Logger.debug("Failed to sync breakpoints to kernel", { error });
-    });
+  const replace = store.get(replica.backendAtom)?.notebook(notebook.id)
+    .extensions?.breakpoints.replace;
+  if (!replace) {
+    return;
+  }
+  const previous = store.get(editAtom);
+  const pending =
+    previous?.runtimeId === base.runtime_id
+      ? previous.pending
+      : Promise.resolve();
+  const cells = Objects.fromEntries(
+    [...lines].map(([id, values]) => [
+      id,
+      [...values].toSorted((a, b) => a - b),
+    ]),
+  );
+  // A full replacement must finish before a later click can send its set.
+  const send = async () => {
+    if (store.get(editAtom) !== edit) {
+      return;
+    }
+    let accepted: GutterEdit | null = null;
+    try {
+      const sentAgainst = store.get(confirmedAtom);
+      if (
+        store.get(activeNotebookReplicaAtom) !== replica ||
+        store.get(replica.notebookAtom)?.id !== notebook.id ||
+        store.get(kioskModeAtom) ||
+        sentAgainst?.runtime_id !== base.runtime_id
+      ) {
+        return;
+      }
+      const response = await replace({ body: { cells } });
+      if (response.ok) {
+        // Keep the accepted edit visible until the stream advances. The next
+        // record may already include a replacement from another editor.
+        if (response.data.runtime_id === base.runtime_id) {
+          accepted = { ...edit, untilNextRecord: sentAgainst };
+        }
+      } else {
+        Logger.warn("Failed to update runtime breakpoints", response.problem);
+      }
+    } catch (error) {
+      Logger.warn("Failed to update runtime breakpoints", error);
+    } finally {
+      if (store.get(editAtom) === edit) {
+        store.set(editAtom, accepted);
+      }
+    }
+  };
+  const edit: GutterEdit = {
+    runtimeId: base.runtime_id,
+    lines,
+    pending: pending.then(send),
+  };
+  store.set(editAtom, edit);
 }
 
 /** Remove all breakpoints for a cell and sync the full set to the kernel. */
@@ -105,8 +194,7 @@ export function clearCellBreakpoints(cellId: CellId): void {
   }
   const next = new Map(prev);
   next.delete(cellId);
-  store.set(breakpointsAtom, next);
-  sendBreakpoints(next);
+  replaceBreakpoints(next);
 }
 
 /** Toggle a breakpoint at `(cellId, line)` and sync the full set to the kernel. */
@@ -124,6 +212,5 @@ export function toggleBreakpoint(cellId: CellId, line: number): void {
   } else {
     next.delete(cellId);
   }
-  store.set(breakpointsAtom, next);
-  sendBreakpoints(next);
+  replaceBreakpoints(next);
 }
