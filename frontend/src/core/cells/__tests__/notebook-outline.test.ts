@@ -21,8 +21,8 @@ function showed(id: string, html: string) {
   return MockExecutions.shown(id, { mimetype: "text/html", data: html });
 }
 
-const firstItem = { name: "First", level: 1, by: { id: "first" } };
-const secondItem = { name: "Second", level: 2, by: { id: "second" } };
+const firstItem = { name: "First", level: 1, id: "first" };
+const secondItem = { name: "Second", level: 2, id: "second" };
 
 function setup() {
   const store = createStore();
@@ -83,7 +83,7 @@ describe("notebookOutline", () => {
       showed(second, '<h2 id="second">Second</h2>'),
     ]);
     expect(store.get(notebookOutline)).toEqual({
-      items: [{ name: "Updated", level: 1, by: { id: "updated" } }, secondItem],
+      items: [{ name: "Updated", level: 1, id: "updated" }, secondItem],
     });
 
     report([showed(second, '<h2 id="second">Second</h2>')]);

@@ -1,173 +1,140 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import type { OutlineItem } from "@/core/cells/outline";
-import { headingToIdentifier } from "@/core/dom/outline";
+import { OUTLINE_TARGETS } from "@/core/dom/outline";
 import { getInitialAppMode } from "@/core/mode";
 import { Logger } from "@/utils/Logger";
 
-function getRootScrollableElement() {
-  // HACK: this is a bit leaky
-  // this gets the root element that contains the scrollable content
-  return getInitialAppMode() === "edit"
-    ? document.getElementById("App")
-    : undefined;
+export interface OutlineEntry {
+  item: OutlineItem;
+  key: string;
+  element: Element | undefined;
 }
 
-/**
- * React hook to find the active header in the outline
- */
-export function useActiveOutline(
-  headerElements: (readonly [HTMLElement, string])[],
-) {
-  const [activeHeaderId, setActiveHeaderId] = useState<string | undefined>(
-    undefined,
-  );
-  const [activeOccurrences, setActiveOccurrences] = useState<
-    number | undefined
-  >(undefined);
-  const observerRef = useRef<IntersectionObserver | null>(null);
-  const topmostHeader = useRef<HTMLElement | null>(null);
-
-  const occurrences = useRef<Map<HTMLElement, number>>(
-    new Map<HTMLElement, number>(),
-  );
-
-  useEffect(() => {
-    if (headerElements.length === 0) {
-      return;
-    }
-
-    const callback: IntersectionObserverCallback = (entries) => {
-      let needsUpdate = false;
-
-      entries.forEach((entry) => {
-        const element = entry.target as HTMLElement;
-        if (entry.isIntersecting) {
-          if (
-            !topmostHeader.current ||
-            element.getBoundingClientRect().top <
-              topmostHeader.current.getBoundingClientRect().top
-          ) {
-            topmostHeader.current = element;
-            needsUpdate = true;
-          }
-        } else if (element === topmostHeader.current) {
-          topmostHeader.current = null;
-          needsUpdate = true;
-        }
-      });
-
-      if (needsUpdate && topmostHeader.current) {
-        const identifier = headingToIdentifier(topmostHeader.current);
-        const id = "id" in identifier ? identifier.id : identifier.path;
-        setActiveHeaderId(id);
-        setActiveOccurrences(occurrences.current.get(topmostHeader.current));
-      }
-    };
-
-    observerRef.current = new IntersectionObserver(callback, {
-      root: getRootScrollableElement(),
-      rootMargin: "0px",
-      threshold: 0,
-    });
-
-    headerElements.forEach((element) => {
-      if (element) {
-        const identifier: OutlineItem["by"] = headingToIdentifier(element[0]);
-        const idxOfEl: number = headerElements
-          .map(([el]: readonly [HTMLElement, string]) => el)
-          .filter((el: HTMLElement) =>
-            "id" in identifier
-              ? el.id === identifier.id
-              : el.textContent === element[0].textContent,
-          )
-          .indexOf(element[0]);
-        occurrences.current.set(element[0], idxOfEl);
-        observerRef.current?.observe(element[0]);
-      }
-    });
-
-    return () => {
-      if (observerRef.current) {
-        observerRef.current.disconnect();
-      }
-      topmostHeader.current = null;
-    };
-  }, [headerElements]);
-
-  return { activeHeaderId, activeOccurrences };
+function outlineTargetKey(id: string | undefined, tag: string, text: string) {
+  return id ? `id:${id}` : `${tag}:${text}`;
 }
 
-/**
- * Finds all the outline elements in the document
- */
-export function findOutlineElements(items: OutlineItem[]) {
+export function resolveOutlineEntries(items: OutlineItem[]): OutlineEntry[] {
   if (items.length === 0) {
     return [];
   }
 
-  // Map of selector to its occurrences
-  const seen = new Map<string, number>();
+  const groups = new Map<
+    string,
+    { entries: OutlineEntry[]; nextOccurrence: number }
+  >();
+  const entries = items.map((item) => {
+    const key = outlineTargetKey(item.id, `h${item.level}`, item.name);
+    let group = groups.get(key);
+    if (!group) {
+      group = { entries: [], nextOccurrence: 0 };
+      groups.set(key, group);
+    }
+    const entry: OutlineEntry = {
+      item,
+      key: `${key}:${group.entries.length}`,
+      element: undefined,
+    };
+    group.entries.push(entry);
+    return entry;
+  });
 
-  return items
-    .map((item) => {
-      const identifier = "id" in item.by ? item.by.id : item.by.path;
-      const selector = JSON.stringify(item.by);
-      // Keep track of how many times we've seen this selector
-      const occurrences = seen.get(selector) ?? 0;
-      seen.set(selector, occurrences + 1);
+  for (const element of document.querySelectorAll(OUTLINE_TARGETS)) {
+    const key = outlineTargetKey(
+      element.id,
+      element.localName,
+      element.id ? "" : (element.textContent ?? ""),
+    );
+    const group = groups.get(key);
+    if (group && group.nextOccurrence < group.entries.length) {
+      group.entries[group.nextOccurrence].element = element;
+      group.nextOccurrence += 1;
+    }
+  }
 
-      const el = findOutlineItem(item, occurrences);
-      if (!el) {
-        return null;
-      }
-
-      return [el, identifier] as const;
-    })
-    .filter(Boolean);
+  return entries;
 }
 
-/**
- * Scrolls to the outline item in the document
- */
-export function scrollToOutlineItem(item: OutlineItem, index: number) {
-  const element = findOutlineItem(item, index);
+const EMPTY_ENTRIES: OutlineEntry[] = [];
+
+export function useActiveOutline(items: OutlineItem[], minItems = 1) {
+  const [entries, setEntries] = useState(EMPTY_ENTRIES);
+  const [activeKey, setActiveKey] = useState<string>();
+
+  useLayoutEffect(() => {
+    if (items.length < minItems) {
+      setEntries(EMPTY_ENTRIES);
+      setActiveKey(undefined);
+      return;
+    }
+
+    const resolved = resolveOutlineEntries(items);
+    setEntries(resolved);
+
+    const keysByElement = new Map<Element, string>();
+    for (const { element, key } of resolved) {
+      if (element) {
+        keysByElement.set(element, key);
+      }
+    }
+    if (keysByElement.size === 0) {
+      return;
+    }
+
+    const visible = new Set<Element>();
+    const observer = new IntersectionObserver(
+      (changes) => {
+        for (const { target, isIntersecting } of changes) {
+          if (isIntersecting) {
+            visible.add(target);
+          } else {
+            visible.delete(target);
+          }
+        }
+
+        let topmost: Element | undefined;
+        let top = Infinity;
+        for (const element of visible) {
+          const position = element.getBoundingClientRect().top;
+          if (position < top) {
+            topmost = element;
+            top = position;
+          }
+        }
+        if (topmost) {
+          setActiveKey(keysByElement.get(topmost));
+        }
+      },
+      {
+        root:
+          getInitialAppMode() === "edit"
+            ? document.getElementById("App")
+            : undefined,
+        rootMargin: "0px",
+        threshold: 0,
+      },
+    );
+    for (const element of keysByElement.keys()) {
+      observer.observe(element);
+    }
+
+    return () => observer.disconnect();
+  }, [items, minItems]);
+
+  return { entries, activeKey };
+}
+
+export function scrollToOutlineEntry({ element, item }: OutlineEntry) {
   if (!element) {
     Logger.warn("Could not find element for outline item", item);
     return;
   }
 
   element.scrollIntoView({ behavior: "smooth", block: "start" });
-
-  // Add underline to the element for a few seconds
   element.classList.add("outline-item-highlight");
   setTimeout(() => {
     element.classList.remove("outline-item-highlight");
   }, 3000);
-}
-
-/**
- * Finds the element in the document that matches the outline item
- */
-export function findOutlineItem(
-  item: OutlineItem,
-  index: number,
-): HTMLElement | null {
-  if ("id" in item.by) {
-    // Selectors may be duplicated, so we need to use querySelectorAll
-    // IDs that start with a number are invalid, so we need to escape them
-    const elems = document.querySelectorAll<HTMLElement>(
-      `[id="${CSS.escape(item.by.id)}"]`,
-    );
-    return elems[index];
-  }
-  const el = document.evaluate(
-    item.by.path,
-    document,
-    null,
-    XPathResult.FIRST_ORDERED_NODE_TYPE,
-    null,
-  ).singleNodeValue as HTMLElement;
-  return el;
 }

@@ -27,7 +27,7 @@ const [h1, a, h2, b, c, h1b, d] = ["h1", "a", "h2", "b", "c", "h1b", "d"].map(
 const ids = [h1, a, h2, b, c, h1b, d];
 
 function heading(level: number): Outline {
-  return { items: [{ name: `H${level}`, level, by: { id: `h${level}` } }] };
+  return { items: [{ name: `H${level}`, level, id: `h${level}` }] };
 }
 const outlines = new Map<CellId, Outline>([
   [h1, heading(1)],

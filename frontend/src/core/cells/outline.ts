@@ -14,14 +14,8 @@ export interface OutlineItem {
    * render this instead of the plain-text `name`.
    */
   html?: string;
-  /**
-   * Locator of the item.
-   *
-   * If `id` is provided, the item is located by #id.
-   *
-   * If `path` is provided, the item is located by xpath.
-   */
-  by: { id: string } | { path: string };
+  /** The heading's ID, if present. Otherwise, match by name and level. */
+  id?: string;
   /**
    * The level of the item.
    * h1 -> 1

@@ -7,17 +7,11 @@ import type { Outline, OutlineItem } from "../cells/outline";
 import type { CellOutput } from "@/core/executions/output";
 import type { OutputMessage } from "../kernel/messages";
 
-// Tags that we don't want to include in the outline
-const excludedTags = [
-  "marimo-carousel",
-  "marimo-tabs",
-  "marimo-accordion",
-  "marimo-sidebar",
-];
-
-// We go up to h6. Previously we did h3 to match Google Docs and Notion, but users have requested more levels.
-// This could be made configurable in the future.
 const HEADER_TAGS = "h1, h2, h3, h4, h5, h6";
+const OUTSIDE_WIDGETS =
+  ":not(:is(marimo-carousel, marimo-tabs, marimo-accordion, marimo-sidebar) *)";
+const OUTLINE_HEADINGS = `:is(${HEADER_TAGS})${OUTSIDE_WIDGETS}`;
+export const OUTLINE_TARGETS = `:is(${HEADER_TAGS}, [id])${OUTSIDE_WIDGETS}`;
 
 /**
  * Extracts a table of contents {@link Outline} from an HTML string.
@@ -39,22 +33,19 @@ function getOutline(html: string): Outline | null {
   const parser = new DOMParser();
   const document = parser.parseFromString(html, "text/html");
 
-  const headings = document.querySelectorAll(HEADER_TAGS);
-  // oxlint-disable-next-line unicorn/prefer-spread
-  for (const heading of Array.from(headings)) {
+  const headings = document.querySelectorAll(OUTLINE_HEADINGS);
+  for (const heading of headings) {
     const name = heading.textContent;
-    // Check if the heading is within any of the excluded tags
-    if (excludedTags.some((tag) => heading.closest(tag))) {
-      continue;
-    }
-
     if (!name) {
       continue;
     }
 
     const level = Number.parseInt(heading.tagName[1], 10);
     const innerHTML = heading.innerHTML;
-    const item: OutlineItem = { name, level, by: headingToIdentifier(heading) };
+    const item: OutlineItem = { name, level };
+    if (heading.id) {
+      item.id = heading.id;
+    }
     if (innerHTML !== name) {
       item.html = sanitizeHtml(innerHTML);
     }
@@ -62,38 +53,6 @@ function getOutline(html: string): Outline | null {
   }
 
   return { items };
-}
-
-function toXPathStringLiteral(value: string): string {
-  if (!value.includes('"')) {
-    return `"${value}"`;
-  }
-  if (!value.includes("'")) {
-    return `'${value}'`;
-  }
-
-  const segments = value.split('"');
-  const literals: string[] = [];
-  for (const [index, segment] of segments.entries()) {
-    if (segment) {
-      literals.push(`"${segment}"`);
-    }
-    if (index < segments.length - 1) {
-      literals.push(`'"'`);
-    }
-  }
-  return `concat(${literals.join(", ")})`;
-}
-
-export function headingToIdentifier(heading: Element): OutlineItem["by"] {
-  const id = heading.id;
-  if (id) {
-    return { id };
-  }
-  const name = heading.textContent ?? "";
-  return {
-    path: `//${heading.tagName}[contains(., ${toXPathStringLiteral(name)})]`,
-  };
 }
 
 export function mergeOutlines(outlines: (Outline | null)[]): Outline {

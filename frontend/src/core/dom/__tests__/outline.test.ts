@@ -21,12 +21,12 @@ describe("parseOutline", () => {
       expect(outline).toEqual({
         items: [
           {
-            by: { id: "title" },
+            id: "title",
             level: 1,
             name: "Title bold",
             html: '<marimo-test style="animation: spin 1s linear;">Title</marimo-test> <strong>bold</strong>',
           },
-          { by: { id: "next" }, level: 2, name: "Next" },
+          { id: "next", level: 2, name: "Next" },
         ],
       });
     },
@@ -52,24 +52,18 @@ describe("parseOutline", () => {
       {
         "items": [
           {
-            "by": {
-              "id": "welcome-to-marimo",
-            },
+            "id": "welcome-to-marimo",
             "level": 1,
             "name": "Welcome to marimo! 🌊🍃",
           },
           {
-            "by": {
-              "id": "what-is-marimo",
-            },
             "html": "What is <b>marimo</b>?",
+            "id": "what-is-marimo",
             "level": 2,
             "name": "What is marimo?",
           },
           {
-            "by": {
-              "id": "how-do-i-use-marimo",
-            },
+            "id": "how-do-i-use-marimo",
             "level": 2,
             "name": "How do I use marimo?",
           },
@@ -101,58 +95,42 @@ describe("parseOutline", () => {
       {
         "items": [
           {
-            "by": {
-              "id": "experiment-1",
-            },
+            "id": "experiment-1",
             "level": 1,
             "name": "Experiment 1",
           },
           {
-            "by": {
-              "id": "setup",
-            },
+            "id": "setup",
             "level": 2,
             "name": "Setup",
           },
           {
-            "by": {
-              "id": "instructions",
-            },
+            "id": "instructions",
             "level": 2,
             "name": "Instructions",
           },
           {
-            "by": {
-              "id": "experiment-2",
-            },
+            "id": "experiment-2",
             "level": 1,
             "name": "Experiment 2",
           },
           {
-            "by": {
-              "id": "setup",
-            },
+            "id": "setup",
             "level": 2,
             "name": "Setup",
           },
           {
-            "by": {
-              "id": "instructions",
-            },
+            "id": "instructions",
             "level": 2,
             "name": "Instructions",
           },
           {
-            "by": {
-              "id": "ack",
-            },
+            "id": "ack",
             "level": 1,
             "name": "Acknowledgements",
           },
           {
-            "by": {
-              "id": "marimo",
-            },
+            "id": "marimo",
             "level": 3,
             "name": "marimo",
           },
@@ -179,23 +157,17 @@ describe("parseOutline", () => {
       {
         "items": [
           {
-            "by": {
-              "id": "introduction",
-            },
+            "id": "introduction",
             "level": 1,
             "name": "Introduction",
           },
           {
-            "by": {
-              "id": "getting-started",
-            },
+            "id": "getting-started",
             "level": 2,
             "name": "Getting Started",
           },
           {
-            "by": {
-              "id": "installation",
-            },
+            "id": "installation",
             "level": 3,
             "name": "Installation",
           },
@@ -230,7 +202,7 @@ describe("parseOutline", () => {
     ).toEqual({ items: [] });
   });
 
-  it("can handle invalid outline", () => {
+  it("can parse headings without IDs", () => {
     const html = "<h1>foo</h1><h2>bar</h2><h3>baz</h3>";
     const outline = parseOutline({
       mimetype: "text/html",
@@ -242,23 +214,14 @@ describe("parseOutline", () => {
       {
         "items": [
           {
-            "by": {
-              "path": "//H1[contains(., "foo")]",
-            },
             "level": 1,
             "name": "foo",
           },
           {
-            "by": {
-              "path": "//H2[contains(., "bar")]",
-            },
             "level": 2,
             "name": "bar",
           },
           {
-            "by": {
-              "path": "//H3[contains(., "baz")]",
-            },
             "level": 3,
             "name": "baz",
           },
@@ -288,44 +251,32 @@ describe("parseOutline", () => {
       {
         "items": [
           {
-            "by": {
-              "id": "chapter",
-            },
+            "id": "chapter",
             "level": 1,
             "name": "Chapter",
           },
           {
-            "by": {
-              "id": "section",
-            },
+            "id": "section",
             "level": 2,
             "name": "Section",
           },
           {
-            "by": {
-              "id": "subsection",
-            },
+            "id": "subsection",
             "level": 3,
             "name": "Subsection",
           },
           {
-            "by": {
-              "id": "paragraph",
-            },
+            "id": "paragraph",
             "level": 4,
             "name": "Paragraph",
           },
           {
-            "by": {
-              "id": "subparagraph",
-            },
+            "id": "subparagraph",
             "level": 5,
             "name": "Subparagraph",
           },
           {
-            "by": {
-              "id": "detail",
-            },
+            "id": "detail",
             "level": 6,
             "name": "Detail",
           },
@@ -352,24 +303,18 @@ describe("parseOutline", () => {
       {
         "items": [
           {
-            "by": {
-              "id": "intro",
-            },
+            "id": "intro",
             "level": 1,
             "name": "Introduction",
           },
           {
-            "by": {
-              "id": "the-equation",
-            },
             "html": "The equation <marimo-tex class="arithmatex">||(E = mc^2||)</marimo-tex>",
+            "id": "the-equation",
             "level": 2,
             "name": "The equation ||(E = mc^2||)",
           },
           {
-            "by": {
-              "id": "plain",
-            },
+            "id": "plain",
             "level": 2,
             "name": "Plain heading",
           },
@@ -407,16 +352,12 @@ describe("parseOutline", () => {
       {
         "items": [
           {
-            "by": {
-              "id": "included-heading",
-            },
+            "id": "included-heading",
             "level": 1,
             "name": "Included Heading",
           },
           {
-            "by": {
-              "id": "another-included-heading",
-            },
+            "id": "another-included-heading",
             "level": 2,
             "name": "Another Included Heading",
           },
@@ -431,17 +372,17 @@ const OUTLINE_1: Outline = {
     {
       name: "h1",
       level: 1,
-      by: { id: "h1" },
+      id: "h1",
     },
     {
       name: "h2",
       level: 2,
-      by: { id: "h2" },
+      id: "h2",
     },
     {
       name: "h3",
       level: 3,
-      by: { id: "h3" },
+      id: "h3",
     },
   ],
 };
@@ -451,12 +392,10 @@ const OUTLINE_2: Outline = {
     {
       name: "other-h1",
       level: 1,
-      by: { path: "other-h1" },
     },
     {
       name: "other-h2",
       level: 2,
-      by: { path: "other-h2" },
     },
   ],
 };
@@ -464,46 +403,34 @@ const OUTLINE_2: Outline = {
 it("mergeOutlines", () => {
   expect(mergeOutlines([OUTLINE_1, null, OUTLINE_2, null]))
     .toMatchInlineSnapshot(`
-    {
-      "items": [
-        {
-          "by": {
+      {
+        "items": [
+          {
             "id": "h1",
+            "level": 1,
+            "name": "h1",
           },
-          "level": 1,
-          "name": "h1",
-        },
-        {
-          "by": {
+          {
             "id": "h2",
+            "level": 2,
+            "name": "h2",
           },
-          "level": 2,
-          "name": "h2",
-        },
-        {
-          "by": {
+          {
             "id": "h3",
+            "level": 3,
+            "name": "h3",
           },
-          "level": 3,
-          "name": "h3",
-        },
-        {
-          "by": {
-            "path": "other-h1",
+          {
+            "level": 1,
+            "name": "other-h1",
           },
-          "level": 1,
-          "name": "other-h1",
-        },
-        {
-          "by": {
-            "path": "other-h2",
+          {
+            "level": 2,
+            "name": "other-h2",
           },
-          "level": 2,
-          "name": "other-h2",
-        },
-      ],
-    }
-  `);
+        ],
+      }
+    `);
 });
 
 const makeOutline = (levels: number[]) => {
@@ -511,7 +438,7 @@ const makeOutline = (levels: number[]) => {
     items: levels.map((level) => ({
       name: `h${level}`,
       level,
-      by: { id: `h${level}` },
+      id: `h${level}`,
     })),
   };
 };
