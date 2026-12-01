@@ -22,6 +22,7 @@ type ExecutionItem = Protocol.Output | Protocol.Variable | Item;
 
 /** An execution on the stream, with the items it has produced. */
 export interface Execution extends Result {
+  readonly pendingInputCount: number;
   /** Items by id. `itemsInOrder` sorts them by `seq`. */
   readonly lastSeq?: number;
   /** Fast path for a reader displaying exactly the version before an append. */
@@ -91,6 +92,17 @@ type Kind =
 /** An execution's items in the order they were produced. */
 export function itemsInOrder(execution: Pick<Execution, "items">): Item[] {
   return [...execution.items.values()].toSorted((a, b) => a.seq - b.seq);
+}
+
+export function isWaitingForInput(execution: Execution): boolean {
+  return (
+    execution.record.state.status === "running" &&
+    execution.pendingInputCount > 0
+  );
+}
+
+function isPendingInput(item: Item | undefined): boolean {
+  return item?.kind === "input" && item.status === "pending";
 }
 
 function without<K, V>(map: ReadonlyMap<K, V>, key: K): ReadonlyMap<K, V> {
@@ -166,9 +178,12 @@ function remove(state: Executions, id: Protocol.ExecutionId): Executions {
 function withRows(execution: Execution, entries: readonly Item[]): Execution {
   const items = new Map(execution.items);
   let lastSeq = execution.lastSeq ?? -1;
+  let pendingInputCount = execution.pendingInputCount;
   let append: Execution["append"];
   for (let item of entries) {
     const original = items.get(item.id);
+    pendingInputCount +=
+      Number(isPendingInput(item)) - Number(isPendingInput(original));
     if (original) {
       // An input keeps the position and time of its first prompt.
       item = { ...item, time: original.time };
@@ -178,15 +193,18 @@ function withRows(execution: Execution, entries: readonly Item[]): Execution {
     items.set(item.id, item);
     lastSeq = Math.max(lastSeq, item.seq);
   }
-  return { ...execution, append, lastSeq, items };
+  return { ...execution, append, lastSeq, pendingInputCount, items };
 }
 
 function detach(state: Executions, itemId: Protocol.ItemId): Executions {
   for (const execution of state.executions.values()) {
-    if (execution.items.has(itemId)) {
+    const item = execution.items.get(itemId);
+    if (item) {
       return set(state, {
         ...execution,
         append: undefined,
+        pendingInputCount:
+          execution.pendingInputCount - Number(isPendingInput(item)),
         items: without(execution.items, itemId),
       });
     }
@@ -402,6 +420,7 @@ export const executions: NotebookResource<Executions, Kind> = {
             ? 0
             : previous.outputVersion + (sameShown(previous, next) ? 0 : 1),
         append: previous?.append,
+        pendingInputCount: previous?.pendingInputCount ?? 0,
         lastSeq: previous?.lastSeq,
         items: previous?.items ?? new Map(),
       };

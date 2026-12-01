@@ -1,8 +1,12 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 import * as Protocol from "@marimo-team/client/protocol";
-import { executions, itemsInOrder } from "../resources/executions";
+import {
+  executions,
+  isWaitingForInput,
+  itemsInOrder,
+} from "../resources/executions";
 import { createNotebookReducer } from "@marimo-team/client";
 import { fixtureEvents } from "./fixtures";
 import { cellId, runId } from "@/__tests__/branded";
@@ -259,6 +263,32 @@ describe("executions resource", () => {
       }),
     );
     expect(orphan.resources).toBe(start.resources);
+  });
+
+  it("waits for the last open prompt even when input events repeat", () => {
+    const [askName, answerName, askPassword, cancelPassword] = inputs.filter(
+      (message) => message.event === "input",
+    );
+    const beforeFirstPrompt = inputs.slice(0, inputs.indexOf(askName));
+    const running = replay(beforeFirstPrompt, replay(snapshot));
+
+    function waitingForInput(state: typeof running) {
+      const execution = resource(state).executions.get(
+        askName.data.input.execution_id,
+      );
+      assert(execution);
+      return isWaitingForInput(execution);
+    }
+
+    const duplicatePrompt = replay([askName, askName, answerName], running);
+    expect(waitingForInput(duplicatePrompt)).toBe(false);
+
+    const bothPrompts = replay([askName, askPassword], running);
+    const duplicateReply = replay([answerName, answerName], bothPrompts);
+    expect(waitingForInput(duplicateReply)).toBe(true);
+
+    const lastPromptClosed = reducer.reduce(duplicateReply, cancelPassword);
+    expect(waitingForInput(lastPromptClosed)).toBe(false);
   });
 
   it("ignores removals delivered again", () => {

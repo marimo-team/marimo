@@ -101,6 +101,60 @@ const notebook = {
 };
 
 describe("NotebookReplica lifetime", () => {
+  it("uses the attachment time until the first live event supplies a host timestamp", async () => {
+    const { client, connect, opened, store } = setup();
+    connect(lifetime().signal);
+    const { receive } = await opened();
+
+    const browserClock = vi.spyOn(performance, "now").mockReturnValue(4000);
+    onTestFinished(() => browserClock.mockRestore());
+    const clockOrigin = () => store.get(client.hostTimeOriginAtom);
+
+    const browser = {
+      id: "browser",
+      notebook_id: notebook.id,
+      kind: "browser",
+      name: "Chrome",
+      identity: null,
+      created_at: "2026-10-01T12:00:04Z",
+    };
+    const olderBrowser = {
+      ...browser,
+      id: "older",
+      created_at: "2026-10-01T11:00:00Z",
+    };
+
+    receive({ event: "notebook", data: { notebook } });
+    receive({ event: "attachment", data: { attachment: browser } });
+    receive({ event: "attachment", data: { attachment: olderBrowser } });
+    expect(clockOrigin()).toBeNull();
+
+    receive({ event: "ready", id: "1", data: {} });
+    expect(clockOrigin()).toBe(Date.parse("2026-10-01T12:00:00Z"));
+
+    // Six seconds on the browser clock correspond to 12:00:07 on the host.
+    browserClock.mockReturnValue(6000);
+    receive({
+      event: "notebook",
+      id: "2",
+      data: { notebook, time: "2026-10-01T12:00:07Z" },
+    });
+    const liveOrigin = Date.parse("2026-10-01T12:00:01Z");
+    expect(clockOrigin()).toBe(liveOrigin);
+
+    // A late delivery must leave that calibration intact.
+    browserClock.mockReturnValue(20_000);
+    receive({
+      event: "notebook",
+      id: "3",
+      data: { notebook, time: "2026-10-01T12:00:08Z" },
+    });
+    expect(clockOrigin()).toBe(liveOrigin);
+
+    receive({ event: "reset", data: {} });
+    expect(clockOrigin()).toBeNull();
+  });
+
   it("ends the previous connection when it connects again", async () => {
     const { attempts, backend, client, opened, store } = setup();
     const first = client.connect(backend, { onNotification: vi.fn() });
