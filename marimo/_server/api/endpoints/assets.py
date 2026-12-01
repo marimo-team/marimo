@@ -671,11 +671,7 @@ async def public_files_service_worker(request: Request) -> Response:
     del request
     return Response(
         content="""
-        async function getNotebookId(clientId) {
-            const client = clientId && await self.clients.get(clientId);
-            if (!client) return null;
-
-            // The requesting tab owns the ID across worker restarts.
+        function requestNotebookId(client) {
             return new Promise((resolve) => {
                 const channel = new MessageChannel();
                 const finish = (notebookId) => {
@@ -701,6 +697,27 @@ async def public_files_service_worker(request: Request) -> Response:
             });
         }
 
+        function isTopLevelWindow(client) {
+            return client.type === 'window' && client.frameType !== 'nested';
+        }
+
+        async function resolveNotebookId(clientId) {
+            // The requesting tab owns the ID across worker restarts.
+            const client = clientId && await self.clients.get(clientId);
+            if (client && isTopLevelWindow(client)) {
+                return requestNotebookId(client);
+            }
+
+            // Frames, workers, and navigations have no responder of their own.
+            // matchAll lists windows by most recent focus.
+            const windows = await self.clients.matchAll({ type: 'window' });
+            for (const tab of windows.filter(isTopLevelWindow)) {
+                const notebookId = await requestNotebookId(tab);
+                if (notebookId) return notebookId;
+            }
+            return null;
+        }
+
         self.addEventListener('fetch', function(event) {
             const url = new URL(event.request.url);
             const publicUrl = new URL('public/', self.registration.scope);
@@ -708,7 +725,7 @@ async def public_files_service_worker(request: Request) -> Response:
                 !url.pathname.startsWith(publicUrl.pathname)) return;
 
             event.respondWith((async () => {
-                const notebookId = await getNotebookId(event.clientId);
+                const notebookId = await resolveNotebookId(event.clientId);
                 if (!notebookId) return fetch(event.request);
                 const headers = new Headers(event.request.headers);
                 headers.set('X-Notebook-Id', notebookId);
