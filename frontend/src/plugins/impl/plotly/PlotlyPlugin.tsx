@@ -7,7 +7,7 @@ import { Logger } from "@/utils/Logger";
 import type { Figure } from "./Plot";
 
 import "./plotly.css";
-import "./mapbox.css";
+import "./maplibre.css";
 import { set } from "lodash-es";
 import { type JSX, lazy, memo, useMemo } from "react";
 import useEvent from "react-use-event-hook";
