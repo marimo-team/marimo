@@ -80,6 +80,7 @@ function execution(
     output: null,
     outputVersion: 0,
     items: new Map(),
+    pendingInputCount: 0,
   };
 }
 
