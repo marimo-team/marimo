@@ -58,7 +58,7 @@ import { Logger } from "../../utils/Logger";
 import { Objects } from "../../utils/objects";
 import type { IPlugin } from "../types";
 import { renderError } from "./BadPlugin";
-import { HostOutputCell } from "./output-cell";
+import { HostOutputCell } from "./host-output-cell";
 import { renderHTML } from "./RenderHTML";
 import type { PluginFunctions } from "./rpc";
 

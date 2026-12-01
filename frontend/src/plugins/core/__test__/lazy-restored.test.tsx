@@ -12,7 +12,7 @@ import {
   activeNotebookReplicaAtom,
 } from "@/core/session/active-notebook";
 import { store } from "@/core/state/jotai";
-import { visibleForTesting } from "../lazy-restored";
+import { visibleForTesting } from "../lazy-mount";
 import { OutputCellContext } from "../output-cell";
 import { renderHTML } from "../RenderHTML";
 

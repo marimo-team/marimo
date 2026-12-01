@@ -15,11 +15,8 @@ import {
   activeNotebookReplicaAtom,
 } from "@/core/session/active-notebook";
 import { store } from "@/core/state/jotai";
-import {
-  HostOutputCell,
-  OutputCellContext,
-  useOutputCell,
-} from "../output-cell";
+import { HostOutputCell } from "../host-output-cell";
+import { OutputCellContext, useOutputCell } from "../output-cell";
 import { renderHTML } from "../RenderHTML";
 
 const HTML = { mimetype: "text/html", data: "<p>out</p>" };

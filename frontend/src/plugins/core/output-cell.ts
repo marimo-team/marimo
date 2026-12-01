@@ -1,5 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
-import { createContext, type ReactNode, useContext } from "react";
+import { createContext, useContext } from "react";
 import type { CellId } from "@/core/cells/ids";
 
 /**
@@ -33,19 +33,7 @@ export function outputCellRef(cellId: CellId) {
   return ref;
 }
 
-/**
- * Provides the cell RenderHTML recorded for `host`.
- *
- * Read when the host's root renders, which is after the commit that attached
- * the ref.
- */
-export const HostOutputCell = ({
-  host,
-  children,
-}: {
-  host: Element;
-  children: ReactNode;
-}) => {
-  const cellId = elementCells.get(host) ?? null;
-  return <OutputCellContext value={cellId}>{children}</OutputCellContext>;
-};
+/** The cell RenderHTML recorded for `host`, or null. */
+export function recordedOutputCell(host: Element): CellId | null {
+  return elementCells.get(host) ?? null;
+}

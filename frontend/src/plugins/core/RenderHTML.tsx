@@ -21,7 +21,8 @@ import type { CellId } from "@/core/cells/ids";
 import { DocHoverTarget } from "@/core/documentation/DocHoverTarget";
 import { hasTrustedNotebookContext } from "@/core/static/export-context";
 import { Logger } from "@/utils/Logger";
-import { deferredKind, LazyRestored } from "./lazy-restored";
+import { deferredKind } from "./lazy-mount";
+import { LazyRestored } from "./lazy-restored";
 import { outputCellRef, useOutputCell } from "./output-cell";
 import { sanitizeHtml, useSanitizeHtml } from "./sanitize";
 
