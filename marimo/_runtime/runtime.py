@@ -1399,7 +1399,11 @@ class Kernel:
             metadata = self.cell_metadata.setdefault(
                 er.cell_id, CellMetadata()
             )
-            previous_cell = self.graph.cells.get(er.cell_id)
+            previous_cell = (
+                self.graph.cells.get(er.cell_id)
+                if update_script_metadata
+                else None
+            )
             old_children, error = self._maybe_register_cell(
                 er.cell_id,
                 er.code,
@@ -1413,10 +1417,13 @@ class Kernel:
                 registered_cell_ids.add(er.cell_id)
             else:
                 syntax_errors[er.cell_id] = error
-            cell = self.graph.cells.get(er.cell_id)
-            if update_script_metadata and cell is not None:
-                prev_imports: set[Name] = (
-                    {im.namespace for im in previous_cell.imports}
+            if (
+                update_script_metadata
+                and (cell := self.graph.cells.get(er.cell_id)) is not None
+                and cell is not previous_cell
+            ):
+                prev_imports = (
+                    previous_cell.imported_namespaces
                     if previous_cell is not None
                     else set()
                 )
@@ -1424,6 +1431,8 @@ class Kernel:
                     dict.fromkeys(cell.imported_namespaces - prev_imports)
                 )
 
+        # `from . import ...` contributes an empty namespace.
+        namespaces_to_add.pop("", None)
         if namespaces_to_add:
             self.packages_callbacks.update_script_metadata(
                 import_namespaces_to_add=list(namespaces_to_add)

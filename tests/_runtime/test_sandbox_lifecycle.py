@@ -27,6 +27,34 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
+def test_relative_import_does_not_block_recording_batch_dependencies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sandbox = MagicMock(spec=NotebookSandbox)
+    sandbox.backend = "uv"
+    sandbox.environment = None
+    filename = str(tmp_path / "notebook.py")
+    with mocked_kernel_session(
+        app_metadata=default_app_metadata(filename=filename)
+    ) as session:
+        monkeypatch.setattr(GLOBAL_SETTINGS, "MANAGE_SCRIPT_METADATA", True)
+        session.kernel.packages_callbacks.package_manager = (
+            SandboxPackageManager(sandbox)
+        )
+        session.kernel.mutate_graph(
+            [
+                ExecuteCellCommand(cell_id="0", code="from . import helper"),
+                ExecuteCellCommand(cell_id="1", code="import parso"),
+            ],
+            [],
+        )
+
+    sandbox.record_dependencies.assert_called_once_with(
+        ["parso"],
+        runtime_versions={"parso": importlib.metadata.version("parso")},
+    )
+
+
 @pytest.mark.network
 @pytest.mark.skipif(not is_uv_available(), reason="uv is required")
 @pytest.mark.parametrize("suffix", [".py", ".md"])
