@@ -339,11 +339,7 @@ class KernelManagerImpl(KernelManager):
         if self.profile_path is not None and self.kernel_task.is_alive():
             # Hack: Wait for kernel to exit and write out profile;
             # joining the process hangs, but not sure why.
-            print_(
-                "\tWriting profile statistics to",
-                self.profile_path,
-                " ...",
-            )
+            print_(f"\tWriting profile statistics to {self.profile_path} ...")
             while not os.path.exists(self.profile_path):
                 time.sleep(0.1)
             time.sleep(1)
