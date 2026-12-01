@@ -168,3 +168,34 @@ if __name__ == "__main__":
     )
 
     assert [cell.name for cell in fixed.cells] == original_order
+
+
+def test_reusable_definition_order_compiles_unparsable_cell_source():
+    code = '''import marimo
+
+__generated_with = "0.18.0"
+app = marimo.App()
+
+
+@app.function
+def uses_offset(x: int = offset()) -> int:
+    return x + 1
+
+
+app._unparsable_cell(
+    r"""
+    def offset() -> int:
+        return 1
+    """,
+    name="_"
+)
+
+
+if __name__ == "__main__":
+    app.run()
+'''
+    notebook = parse_notebook(code, filepath="test.py")
+    assert notebook is not None
+    diagnostics = [d for d in lint_notebook(notebook) if d.code == "MR003"]
+
+    assert [(d.cell_id, d.line) for d in diagnostics] == [(["0"], 7)]

@@ -16,6 +16,7 @@ from marimo._schemas.serialization import CellDef, NotebookSerialization
 from marimo._types.ids import CellId_t
 
 if TYPE_CHECKING:
+    from marimo._ast.cell import CellImpl
     from marimo._lint.rules.base import LintRule
     from marimo._runtime.dataflow import DirectedGraph
 
@@ -43,6 +44,7 @@ class LintContext:
         self.contents = contents.splitlines()
         self._diagnostics: list[tuple[int, int, Diagnostic]] = []
         self._graph: DirectedGraph | None = None
+        self._cell_ids: list[CellId_t | None] = []
         self._graph_lock = threading.Lock()
         self._diagnostics_lock: asyncio.Lock | None = None  # Lazy-initialized
         self._counter = 0  # Monotonic counter for stable sorting
@@ -190,6 +192,7 @@ class LintContext:
             for i, cell in enumerate(self.notebook.cells):
                 if isinstance(cell, UnparsableCell):
                     app._unparsable_cell(cell.code, **cell.options)
+                    self._cell_ids.append(None)
                     continue
 
                 # Capture logs during this specific cell's compilation
@@ -199,6 +202,7 @@ class LintContext:
                         cell_id = CellId_t(SETUP_CELL_NAME)
                     else:
                         cell_id = app._cell_manager.create_cell_id()
+                    self._cell_ids.append(cell_id)
                     filename = self.notebook.filename
                     cell_config = CellConfig.from_dict(cell.options)
 
@@ -242,6 +246,18 @@ class LintContext:
 
             return self._graph
 
+    def get_compiled_cells(self) -> list[CellImpl | None]:
+        """Get the graph's compiled cells, aligned with `notebook.cells`.
+
+        Entries are `None` for unparsable cells and cells that failed to
+        compile.
+        """
+        cells = self.get_graph().cells
+        return [
+            None if cell_id is None else cells.get(cell_id)
+            for cell_id in self._cell_ids
+        ]
+
 
 class RuleContext:
     """Context for a specific rule execution that wraps LintContext with filename info."""
@@ -271,6 +287,10 @@ class RuleContext:
     def get_graph(self) -> DirectedGraph:
         """Access to the dependency graph."""
         return self.global_context.get_graph()
+
+    def get_compiled_cells(self) -> list[CellImpl | None]:
+        """Access to the graph's compiled cells, aligned with `notebook.cells`."""
+        return self.global_context.get_compiled_cells()
 
     @property
     def contents(self) -> list[str]:

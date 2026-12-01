@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import ast
 from dataclasses import replace
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from marimo._ast.compiler import compile_cell
@@ -12,7 +11,10 @@ from marimo._ast.parse import ast_parse
 from marimo._ast.toplevel import HINT_ORDER_DEPENDENT, TopLevelExtraction
 from marimo._lint.diagnostic import Diagnostic, Severity
 from marimo._lint.rules.base import UnsafeFixRule
-from marimo._schemas.serialization import NotebookSerialization
+from marimo._schemas.serialization import (
+    NotebookSerialization,
+    UnparsableCell,
+)
 from marimo._types.ids import CellId_t
 
 _HINT_ORDER_DEPENDENT_PREFIX = HINT_ORDER_DEPENDENT.split("{}")[0]
@@ -129,7 +131,18 @@ class ReusableDefinitionOrderRule(UnsafeFixRule):
     fixable = "unsafe"
 
     async def check(self, ctx: RuleContext) -> None:
-        extraction, notebook_indices = self._extract_notebook(ctx.notebook)
+        # The graph skips unparsable cells, but serialization compiles them.
+        compiled = [
+            self._compile(index, cell)
+            if isinstance(cell, UnparsableCell)
+            else compiled_cell
+            for index, (cell, compiled_cell) in enumerate(
+                zip(ctx.notebook.cells, ctx.get_compiled_cells(), strict=True)
+            )
+        ]
+        extraction, notebook_indices = self._extract_notebook(
+            ctx.notebook, compiled
+        )
 
         for status, notebook_index in zip(
             extraction.statuses, notebook_indices, strict=False
@@ -170,7 +183,10 @@ class ReusableDefinitionOrderRule(UnsafeFixRule):
         del diagnostics
 
         cells = list(notebook.cells)
-        extraction, notebook_indices = self._extract_notebook(notebook)
+        extraction, notebook_indices = self._extract_notebook(
+            notebook,
+            [self._compile(index, cell) for index, cell in enumerate(cells)],
+        )
         provider_order = self._stable_provider_order(
             extraction, notebook_indices
         )
@@ -266,28 +282,29 @@ class ReusableDefinitionOrderRule(UnsafeFixRule):
         )
 
     @staticmethod
-    def _extract_notebook(
-        notebook: NotebookSerialization,
-    ) -> tuple[TopLevelExtraction, list[int]]:
+    def _compile(index: int, cell: CellDef) -> CellImpl | None:
         from marimo._ast.cell import CellConfig
 
+        try:
+            return compile_cell(
+                cell.code, cell_id=CellId_t(str(index))
+            ).configure(CellConfig.from_dict(cell.options))
+        except SyntaxError:
+            return None
+
+    @staticmethod
+    def _extract_notebook(
+        notebook: NotebookSerialization,
+        compiled_cells_by_index: list[CellImpl | None],
+    ) -> tuple[TopLevelExtraction, list[int]]:
         compiled_cells: list[CellImpl] = []
         notebook_indices: list[int] = []
         setup_cell: CellImpl | None = None
-        filename = (
-            notebook.filename
-            if notebook.filename and Path(notebook.filename).exists()
-            else None
-        )
 
-        for index, cell in enumerate(notebook.cells):
-            try:
-                compiled = compile_cell(
-                    cell.code,
-                    cell_id=CellId_t(str(index)),
-                    filename=filename,
-                ).configure(CellConfig.from_dict(cell.options))
-            except SyntaxError:
+        for index, (cell, compiled) in enumerate(
+            zip(notebook.cells, compiled_cells_by_index, strict=True)
+        ):
+            if compiled is None:
                 continue
 
             if cell.name == SETUP_CELL_NAME:
