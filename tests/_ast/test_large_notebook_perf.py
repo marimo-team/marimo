@@ -12,6 +12,7 @@ from marimo._ast.cell import CellConfig
 from marimo._ast.toplevel import TopLevelStatus
 from marimo._ast.visitor import VariableData
 from marimo._types.ids import CellId_t
+from tests._runtime._helpers.performance import LookupOnlyDict
 from tests.utils import assert_call_counts
 
 if TYPE_CHECKING:
@@ -91,20 +92,7 @@ def test_cached_analysis_is_isolated() -> None:
 
 @pytest.mark.parametrize("size", [10, 500])
 def test_sql_def_lookup_is_proportional_to_cell_defs(size: int) -> None:
-    class CountedVariables(dict[str, VariableData]):
-        lookups = 0
-
-        def get(self, key, default=None):
-            self.lookups += 1
-            return super().get(key, default)
-
-        def items(self):
-            pytest.fail("Serialization must not scan all notebook variables")
-
-        def __iter__(self):
-            pytest.fail("Serialization must not scan all notebook variables")
-
-    variables = CountedVariables(
+    variables = LookupOnlyDict(
         {f"unrelated_{i}": VariableData() for i in range(size)}
     )
     variables["table"] = VariableData(kind="table")

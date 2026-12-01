@@ -85,9 +85,7 @@ def get_referring_cells(
         return cells
     else:
         # For Python, return all cells that reference the name
-        return {
-            cid for cid, cell in topology.cells.items() if name in cell.refs
-        }
+        return set(topology.referring_cells(name))
 
 
 def _is_valid_cell_reference(
@@ -283,13 +281,9 @@ def compute_edges_for_cell(
         #   cell v: del x
         #
         # u and v form a cycle.
-        other_ids_deleting_name: set[CellId_t] = {
-            cid
-            for cid in get_referring_cells(
-                name, language="python", topology=topology
-            )
-            if name in topology.cells[cid].deleted_refs
-        } - {cell_id}
+        other_ids_deleting_name = (
+            topology.deleting_cells(name) & topology.referring_cells(name)
+        ) - {cell_id}
         children.update(other_ids_deleting_name)
 
     # Finally, if this cell deletes a variable, we make it a child of

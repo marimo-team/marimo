@@ -11,12 +11,16 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
 
 from marimo._runtime.dataflow.types import Edge
+from marimo._utils.inverted_index import InvertedIndex
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Set as AbstractSet
 
     from marimo._ast.cell import CellImpl
+    from marimo._ast.visitor import Name
     from marimo._types.ids import CellId_t
+
+_NO_CELLS: frozenset[CellId_t] = frozenset()
 
 
 class GraphTopology(Protocol):
@@ -35,6 +39,10 @@ class GraphTopology(Protocol):
     @property
     def parents(self) -> Mapping[CellId_t, set[CellId_t]]: ...
 
+    def referring_cells(self, name: Name) -> AbstractSet[CellId_t]: ...
+
+    def deleting_cells(self, name: Name) -> AbstractSet[CellId_t]: ...
+
     def get_path(self, source: CellId_t, dst: CellId_t) -> list[Edge]: ...
 
     def ancestors(self, cell_id: CellId_t) -> set[CellId_t]: ...
@@ -48,6 +56,7 @@ class MutableGraphTopology(GraphTopology):
 
     Responsibilities:
     - Store cells, parents, children mappings
+    - Index cells by the names they reference and delete
     - Provide fast lookups and traversals
     - No business logic, just data structure
     """
@@ -62,6 +71,15 @@ class MutableGraphTopology(GraphTopology):
     # Reversed edges (parent pointers) for convenience
     _parents: dict[CellId_t, set[CellId_t]] = field(default_factory=dict)
 
+    # Cells by the names they reference and delete, so that edges resolve
+    # without scanning cells. A registered cell's refs must not change.
+    _referring: InvertedIndex[Name, CellId_t] = field(
+        default_factory=InvertedIndex
+    )
+    _deleting: InvertedIndex[Name, CellId_t] = field(
+        default_factory=InvertedIndex
+    )
+
     @property
     def cells(self) -> Mapping[CellId_t, CellImpl]:
         return self._cells
@@ -73,6 +91,14 @@ class MutableGraphTopology(GraphTopology):
     @property
     def parents(self) -> Mapping[CellId_t, set[CellId_t]]:
         return self._parents
+
+    def referring_cells(self, name: Name) -> AbstractSet[CellId_t]:
+        """Get all cells that have a ref to `name`, as a live view."""
+        return self._referring.get(name, _NO_CELLS)
+
+    def deleting_cells(self, name: Name) -> AbstractSet[CellId_t]:
+        """Get all cells that delete `name`, as a live view."""
+        return self._deleting.get(name, _NO_CELLS)
 
     def ancestors(self, cell_id: CellId_t) -> set[CellId_t]:
         """Get all ancestors of a cell."""
@@ -94,6 +120,10 @@ class MutableGraphTopology(GraphTopology):
         self._cells[cell_id] = cell
         self._children[cell_id] = set()
         self._parents[cell_id] = set()
+        for name in cell.refs:
+            self._referring.add(name, cell_id)
+        for name in cell.deleted_refs:
+            self._deleting.add(name, cell_id)
 
     def remove_node(self, cell_id: CellId_t) -> None:
         """Remove a cell from the graph topology.
@@ -109,6 +139,12 @@ class MutableGraphTopology(GraphTopology):
         # Remove this node from its children's parent lists
         for child_id in self._children[cell_id]:
             self._parents[child_id].discard(cell_id)
+
+        cell = self._cells[cell_id]
+        for name in cell.refs:
+            self._referring.discard(name, cell_id)
+        for name in cell.deleted_refs:
+            self._deleting.discard(name, cell_id)
 
         del self._cells[cell_id]
         del self._children[cell_id]
@@ -138,21 +174,25 @@ class MutableGraphTopology(GraphTopology):
 
         Returns an empty list if source == dst or if no path exists.
         """
-        if source == dst:
+        # Every path to `dst` ends with an edge from one of its parents.
+        if source == dst or not self._parents.get(dst):
             return []
 
-        # BFS to find path
-        # deque has O(1) append/pop operation
-        queue: deque[tuple[CellId_t, list[Edge]]] = deque([(source, [])])
-        found = {source}  # set has O(1) lookups
+        # BFS recording how each node was reached, to build the path once.
+        reached_from: dict[CellId_t, CellId_t] = {source: source}
+        queue: deque[CellId_t] = deque([source])
 
         while queue:
-            node, path = queue.popleft()  # O(1) operation
+            node = queue.popleft()
             for cid in self.children[node]:
-                if cid not in found:
-                    next_path = path + [(node, cid)]
-                    if cid == dst:
-                        return next_path
-                    found.add(cid)
-                    queue.append((cid, next_path))
+                if cid in reached_from:
+                    continue
+                reached_from[cid] = node
+                if cid == dst:
+                    path: list[Edge] = []
+                    while cid != source:
+                        path.append((reached_from[cid], cid))
+                        cid = reached_from[cid]
+                    return path[::-1]
+                queue.append(cid)
         return []

@@ -12,6 +12,17 @@ from marimo._types.ids import CellId_t
 parse_cell = partial(compiler.compile_cell, cell_id=CellId_t("0"))
 
 
+def topology_of(*edges: tuple[str, str]) -> MutableGraphTopology:
+    graph = MutableGraphTopology()
+    for cell_id in dict.fromkeys(
+        cell_id for edge in edges for cell_id in edge
+    ):
+        graph.add_node(cell_id, parse_cell("x = 1"))
+    for parent, child in edges:
+        graph.add_edge(parent, child)
+    return graph
+
+
 class TestMutableGraphTopology:
     """Tests for MutableGraphTopology class."""
 
@@ -277,6 +288,76 @@ class TestMutableGraphTopology:
         assert len(path) == 2
         assert path[0][0] == "cell_1"
         assert path[1][1] == "cell_4"
+
+    def test_get_path_takes_shortest_route(self) -> None:
+        """Test that a direct edge wins over a longer route."""
+        graph = topology_of(("1", "2"), ("2", "3"), ("3", "4"), ("1", "4"))
+
+        assert graph.get_path("1", "4") == [("1", "4")]
+
+    def test_get_path_through_cycle(self) -> None:
+        """Test that a cycle on the way doesn't trap the search."""
+        graph = topology_of(("1", "2"), ("2", "3"), ("3", "1"), ("3", "4"))
+
+        assert graph.get_path("1", "4") == [("1", "2"), ("2", "3"), ("3", "4")]
+        assert graph.get_path("2", "1") == [("2", "3"), ("3", "1")]
+
+    def test_get_path_follows_edges_from_parent_to_child(self) -> None:
+        """Test that a destination with parents can still be unreachable."""
+        graph = topology_of(("1", "2"), ("3", "4"), ("4", "2"))
+
+        assert graph.get_path("1", "4") == []
+        assert graph.get_path("2", "1") == []
+
+    def test_cells_are_indexed_by_referenced_name(self) -> None:
+        """Test looking up the cells that reference a name."""
+        graph = MutableGraphTopology()
+        graph.add_node("cell_1", parse_cell("x = 1"))
+        graph.add_node("cell_2", parse_cell("y = x"))
+        graph.add_node("cell_3", parse_cell("z = x + y"))
+
+        assert graph.referring_cells("x") == {"cell_2", "cell_3"}
+        assert graph.referring_cells("y") == {"cell_3"}
+        assert graph.referring_cells("z") == set()
+        assert graph.referring_cells("unknown") == set()
+
+    def test_cells_are_indexed_by_deleted_name(self) -> None:
+        """Test looking up the cells that delete a name."""
+        graph = MutableGraphTopology()
+        graph.add_node("cell_1", parse_cell("x = 1"))
+        graph.add_node("cell_2", parse_cell("y = x"))
+        graph.add_node("cell_3", parse_cell("del x"))
+
+        assert graph.deleting_cells("x") == {"cell_3"}
+        assert graph.referring_cells("x") == {"cell_2", "cell_3"}
+        assert graph.deleting_cells("y") == set()
+
+    def test_remove_node_unindexes_names(self) -> None:
+        """Test that a removed cell is no longer found by name."""
+        graph = MutableGraphTopology()
+        graph.add_node("cell_1", parse_cell("y = x"))
+        graph.add_node("cell_2", parse_cell("del x"))
+
+        graph.remove_node("cell_2")
+
+        assert graph.referring_cells("x") == {"cell_1"}
+        assert graph.deleting_cells("x") == set()
+
+        graph.remove_node("cell_1")
+
+        assert graph.referring_cells("x") == set()
+
+    def test_replaced_node_is_indexed_by_its_new_names(self) -> None:
+        """Test that re-adding an id with new code forgets the old names."""
+        graph = MutableGraphTopology()
+        graph.add_node("cell_1", parse_cell("y = x\ndel w"))
+
+        graph.remove_node("cell_1")
+        graph.add_node("cell_1", parse_cell("y = z"))
+
+        assert graph.referring_cells("x") == set()
+        assert graph.deleting_cells("w") == set()
+        assert graph.referring_cells("z") == {"cell_1"}
 
     def test_ancestors_empty(self) -> None:
         """Test ancestors of a node with no parents."""
