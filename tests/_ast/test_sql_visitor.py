@@ -112,7 +112,7 @@ def test_raw_sql_f_string_preserves_backslashes() -> None:
     visitor = SQLVisitor(raw=True)
     visitor.visit(tree)
     assert visitor.get_sqls() == [
-        r"SELECT * FROM 'C:\Users\test\data.csv' WHERE id = {id}"
+        r"SELECT * FROM 'C:\\Users\\test\\data.csv' WHERE id = {id}"
     ]
 
 

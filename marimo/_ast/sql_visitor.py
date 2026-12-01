@@ -54,7 +54,7 @@ class SQLVisitor(ast.NodeVisitor):
                     sql = first_arg.value
                 elif isinstance(first_arg, ast.JoinedStr):
                     if self._raw:
-                        sql = _extract_raw_f_string(first_arg)
+                        sql = dedent(_extract_raw_f_string(first_arg))
                     else:
                         sql = normalize_sql_f_string(first_arg)
 
@@ -73,15 +73,21 @@ def _extract_raw_f_string(node: ast.JoinedStr) -> str:
     Reconstruct the raw contents of an f-string AST node.
 
     Preserves Unicode characters, backslashes, and leading/trailing SQL quotes
-    without re-encoding through `unicode_escape` or stripping quote characters.
+    without re-encoding through `unicode_escape` or stripping quote characters,
+    escaping literal braces and backslashes so the result remains a valid
+    f-string body on round-trip.
     """
     parts: list[str] = []
     for part in node.values:
         if isinstance(part, ast.Constant) and isinstance(part.value, str):
-            parts.append(part.value.replace("{", "{{").replace("}", "}}"))
+            parts.append(
+                part.value.replace("\\", "\\\\")
+                .replace("{", "{{")
+                .replace("}", "}}")
+            )
         else:
             parts.append(ast.unparse(part))
-    return dedent("".join(parts))
+    return "".join(parts)
 
 
 def normalize_sql_f_string(node: ast.JoinedStr) -> str:
