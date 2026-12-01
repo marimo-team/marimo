@@ -70,14 +70,13 @@ beforeEach(() => {
 describe("ChatModelPicker", () => {
   it("shows catalog input and output prices and omits unknown prices", () => {
     renderPicker(false);
-    expect(
-      screen.getByText("Input / output · USD per 1M tokens"),
-    ).toBeVisible();
     const priced = screen.getByRole("option", { name: "GPT-6.1 Sol (OpenAI)" });
-    expect(within(priced).getByText("$2 / $10")).toBeVisible();
-    expect(priced).toHaveAccessibleDescription(
-      "Catalog prices per million tokens. Input $2, output $10, in US dollars.",
+    const priceDescription =
+      "Catalog price in USD per 1M tokens. Input $2, output $10.";
+    expect(within(priced).getByTitle(priceDescription)).toHaveTextContent(
+      "$2 / $10",
     );
+    expect(priced).toHaveAccessibleDescription(priceDescription);
     expect(
       screen.getByRole("option", { name: "custom-model (OpenAI)" }),
     ).not.toHaveAccessibleDescription();

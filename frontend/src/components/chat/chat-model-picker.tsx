@@ -101,9 +101,6 @@ export function ChatModelPicker({
     modelsByProvider.find(([provider]) => provider === activeProvider) ??
     modelsByProvider[0] ??
     [];
-  const hasPricing = visibleModels.some(
-    ({ cost }) => cost?.input !== undefined || cost?.output !== undefined,
-  );
   const effort = options.reasoningEffort;
   const effortLabel = reasoningOptions.find(
     (option) => option.value === effort,
@@ -224,34 +221,22 @@ export function ChatModelPicker({
               }
             >
               <CommandEmpty>No models found.</CommandEmpty>
-              <CommandGroup
-                heading={
-                  hasPricing ? (
-                    <span
-                      className="block text-right"
-                      title="Catalog pricing. Your provider’s rates may vary."
-                    >
-                      Input / output · USD per 1M tokens
-                    </span>
-                  ) : undefined
-                }
-              >
+              <CommandGroup>
                 {visibleModels.map((model) => {
                   const modelId: QualifiedModelId = `${model.provider}/${model.model}`;
                   const { input, output } = model.cost ?? {};
-                  const hasPrice = input !== undefined || output !== undefined;
                   const inputPrice = formatTokenPrice(input);
                   const outputPrice = formatTokenPrice(output);
+                  const priceDescription =
+                    input !== undefined || output !== undefined
+                      ? `Catalog price in USD per 1M tokens. Input ${input === undefined ? "unknown" : inputPrice}, output ${output === undefined ? "unknown" : outputPrice}.`
+                      : undefined;
                   return (
                     <CommandItem
                       key={modelId}
                       value={modelId}
                       aria-label={`${model.name} (${getProviderLabel(model.provider)})`}
-                      aria-description={
-                        hasPrice
-                          ? `Catalog prices per million tokens. Input ${input === undefined ? "unknown" : inputPrice}, output ${output === undefined ? "unknown" : outputPrice}, in US dollars.`
-                          : undefined
-                      }
+                      aria-description={priceDescription}
                       keywords={[model.name]}
                       onSelect={() => {
                         void selectModel(modelId);
@@ -259,8 +244,11 @@ export function ChatModelPicker({
                       className="gap-2 h-9 text-sm"
                     >
                       <span className="flex-1 truncate">{model.name}</span>
-                      {hasPrice && (
-                        <span className="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground">
+                      {priceDescription && (
+                        <span
+                          className="shrink-0 whitespace-nowrap text-[10px] tabular-nums text-muted-foreground"
+                          title={priceDescription}
+                        >
                           {inputPrice} / {outputPrice}
                         </span>
                       )}
