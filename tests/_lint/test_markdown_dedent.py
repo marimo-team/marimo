@@ -161,3 +161,38 @@ if __name__ == "__main__":
 
     mf007_errors = [e for e in errors if e.code == "MF007"]
     assert len(mf007_errors) == 1
+
+
+def test_markdown_dedent_keeps_hard_line_break() -> None:
+    """Trailing spaces that form a Markdown hard line break are kept."""
+    code = '''
+import marimo
+
+__generated_with = "0.17.0"
+app = marimo.App()
+
+
+@app.cell
+def _():
+    import marimo as mo
+    return (mo,)
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    first line{hard_break}
+    second line
+    """)
+    return
+
+
+if __name__ == "__main__":
+    app.run()
+'''.replace("{hard_break}", "  ")
+    notebook = parse_notebook(code, filepath="notebook.py")
+    assert notebook is not None
+    errors = lint_notebook(notebook, code)
+
+    mf007_errors = [e for e in errors if e.code == "MF007"]
+    assert len(mf007_errors) == 0
