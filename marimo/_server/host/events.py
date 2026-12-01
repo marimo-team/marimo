@@ -18,6 +18,7 @@ from marimo._messaging.notification import (
     NotificationMessage,
     PdbInputNotification,
     PdbOutputNotification,
+    RemoveUIElementsNotification,
 )
 
 if TYPE_CHECKING:
@@ -182,3 +183,122 @@ def serialize_sse_event(
     lines.append(f"event: {event_name(message)}")
     lines.append(f"data: {msgspec.json.encode(message.data).decode()}")
     return "\n".join(lines) + "\n\n"
+
+
+class SessionFrameEncoder:
+    """Encode the opt-in compact-v1 dialect of the editor WebSocket.
+
+    A socket's first analysis and execution records are always complete,
+    including on cursor replay. Patches keep each logical event's cursor.
+    Cleanup groups keep cell order and end at the next non-cleanup event.
+    """
+
+    def __init__(self) -> None:
+        self.analysis: protocol.Analysis | None = None
+        self.pending: set[protocol.ExecutionId] = set()
+
+    def frames(
+        self, batch: list[RoutedEvent], *, include_code: bool
+    ) -> Iterator[str]:
+        messages: list[object] = []
+        cleanup: list[str] = []
+        for event in batch:
+            message = _visible_event(event, include_code=include_code)
+            if (
+                isinstance(message, MarimoEvent)
+                and message.id is msgspec.UNSET
+                and isinstance(
+                    message.data.marimo, RemoveUIElementsNotification
+                )
+            ):
+                if not cleanup:
+                    messages.append(_Cleanup(cleanup))
+                cleanup.append(message.data.marimo.cell_id)
+                continue
+            cleanup = []
+            compact = self._compact(message)
+            if (
+                isinstance(compact, protocol.ExecutionRemovedEvent)
+                and messages
+                and isinstance(previous := messages[-1], _ExecutionPatch)
+                and isinstance(previous.state, protocol.ExecutionCompleted)
+                and previous.removal is msgspec.UNSET
+            ):
+                previous.removal = compact
+            else:
+                messages.append(compact)
+        # Large media events travel alone. Bound additional buffering even
+        # when the queue contains many rich outputs.
+        frame = bytearray(b"[")
+        for entry in messages:
+            encoded = msgspec.json.encode(entry)
+            if len(frame) > 1:
+                if len(frame) + len(encoded) + 2 > 256 * 1024:
+                    frame.extend(b"]")
+                    yield frame.decode()
+                    frame = bytearray(b"[")
+                else:
+                    frame.extend(b",")
+            frame.extend(encoded)
+        if len(frame) > 1:
+            frame.extend(b"]")
+            yield frame.decode()
+
+    def _compact(self, message: protocol.Event | ExtensionEvent) -> object:
+        if isinstance(message, protocol.ResetEvent):
+            self.analysis = None
+            self.pending.clear()
+        elif isinstance(message, protocol.AnalysisEvent):
+            current = message.record
+            previous, self.analysis = self.analysis, current
+            if previous is not None:
+                changed = {
+                    key: cell
+                    for key, cell in current.cells.items()
+                    if previous.cells.get(key) != cell
+                }
+                partial = msgspec.structs.replace(current, cells=changed)
+                return _AnalysisPatch(
+                    msgspec.structs.replace(message.data, analysis=partial),
+                    tuple(previous.cells.keys() - current.cells.keys()),
+                    message.id,
+                )
+        elif isinstance(message, protocol.ExecutionEvent):
+            execution = message.record
+            known = execution.id in self.pending
+            if isinstance(execution.state, protocol.ExecutionCompleted):
+                self.pending.discard(execution.id)
+            else:
+                self.pending.add(execution.id)
+            if known:
+                return _ExecutionPatch(
+                    execution.id,
+                    execution.state,
+                    message.id,
+                    message.data.request_id,
+                    message.data.time,
+                )
+        elif isinstance(message, protocol.ExecutionRemovedEvent):
+            self.pending.discard(message.data.id)
+        return message
+
+
+class _AnalysisPatch(msgspec.Struct, tag="analysis.patch", tag_field="event"):
+    data: protocol.AnalysisMessage
+    removed: tuple[str, ...]
+    id: str | msgspec.UnsetType = msgspec.UNSET
+
+
+class _ExecutionPatch(
+    msgspec.Struct, tag="execution.state", tag_field="event"
+):
+    execution_id: protocol.ExecutionId
+    state: protocol.ExecutionState
+    id: str | msgspec.UnsetType = msgspec.UNSET
+    request_id: str | msgspec.UnsetType = msgspec.UNSET
+    time: protocol.Timestamp | msgspec.UnsetType = msgspec.UNSET
+    removal: protocol.ExecutionRemovedEvent | msgspec.UnsetType = msgspec.UNSET
+
+
+class _Cleanup(msgspec.Struct, tag="cleanup", tag_field="event"):
+    cells: list[str]
