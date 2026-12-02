@@ -161,4 +161,59 @@ describe("expand/shrink selection", () => {
     view.dispatch({ selection: { anchor: 0 } });
     expect(shrinkSelection(view)).toBe(false);
   });
+
+  // Each case: doc, cursor marker (first occurrence), expected selections
+  const chains: [string, string, string[]][] = [
+    ["f(g(x), y)", "x", ["x", "(x)", "g(x)", "(g(x), y)", "f(g(x), y)"]],
+    ["a[b[0]:]", "0", ["0", "b[0]", "a[b[0]:]"]],
+    ['{"k": [1, 2]}', "2", ["2", "[1, 2]", '{"k": [1, 2]}']],
+    ['f("ab", x)', "b", ['"ab"', '("ab", x)', 'f("ab", x)']],
+    ["f('ab', x)", "b", ["'ab'", "('ab', x)", "f('ab', x)"]],
+    ['f"a{b}c"', "b", ["b", "{b}", 'f"a{b}c"']],
+  ];
+
+  it.each(chains)("%s from %s", (doc, marker, expected) => {
+    const view = new EditorView({
+      doc,
+      selection: { anchor: doc.indexOf(marker) },
+      extensions: [python()],
+    });
+    onTestFinished(() => view.destroy());
+    const sel = () => {
+      const { from, to } = view.state.selection.main;
+      return view.state.sliceDoc(from, to);
+    };
+
+    const seen: string[] = [];
+    while (expandSelection(view)) {
+      seen.push(sel());
+    }
+    expect(seen).toEqual(expected);
+
+    const back: string[] = [];
+    while (shrinkSelection(view)) {
+      back.push(sel());
+    }
+    expect(back).toEqual([...expected.slice(0, -1).toReversed(), ""]);
+  });
+
+  // Known gaps: lezer-python has no node for a subscript's brackets
+  // or a string's contents, so these steps are skipped.
+  it.fails.each([
+    ["a[1:n]", "1", ["1", "1:n", "[1:n]", "a[1:n]"]],
+    ['f("ab", x)', "b", ["ab", '"ab"', '("ab", x)', 'f("ab", x)']],
+  ] as const)("gap: %s from %s", (doc, marker, expected) => {
+    const view = new EditorView({
+      doc,
+      selection: { anchor: doc.indexOf(marker) },
+      extensions: [python()],
+    });
+    onTestFinished(() => view.destroy());
+    const seen: string[] = [];
+    while (expandSelection(view)) {
+      const { from, to } = view.state.selection.main;
+      seen.push(view.state.sliceDoc(from, to));
+    }
+    expect(seen).toEqual(expected);
+  });
 });
