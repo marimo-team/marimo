@@ -1,5 +1,7 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import type { CellId } from "./ids";
+
 /**
  * Table of contents outline.
  */
@@ -27,4 +29,8 @@ export interface OutlineItem {
 
 export interface Outline {
   items: OutlineItem[];
+}
+
+export interface NotebookOutlineItem extends OutlineItem {
+  cellId: CellId;
 }

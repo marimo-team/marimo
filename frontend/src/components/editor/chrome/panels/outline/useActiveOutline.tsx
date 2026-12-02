@@ -1,73 +1,104 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { useLayoutEffect, useState } from "react";
-import type { OutlineItem } from "@/core/cells/outline";
+import { dequal } from "dequal";
+import { atom, useAtomValue } from "jotai";
+import { selectAtom } from "jotai/utils";
+import { useMemo, useSyncExternalStore } from "react";
+import { notebookOutline } from "@/core/cells/cells";
+import { CellOutputId } from "@/core/cells/ids";
+import type { NotebookOutlineItem } from "@/core/cells/outline";
 import { OUTLINE_HEADING_TAGS, OUTLINE_TARGETS } from "@/core/dom/outline";
 import { getInitialAppMode } from "@/core/mode";
+import { Functions } from "@/utils/functions";
 import { Logger } from "@/utils/Logger";
+import { createSharedSubscription } from "@/utils/shared-resource";
 
-export interface OutlineEntry {
-  item: OutlineItem;
+interface OutlineTarget {
   key: string;
   element: Element | undefined;
 }
 
-function outlineTargetKey(id: string | undefined, tag: string, text: string) {
-  return id ? `id:${id}` : `${tag}:${text}`;
+export interface OutlineEntry extends OutlineTarget {
+  item: NotebookOutlineItem;
 }
 
-function itemTargetKey(item: OutlineItem) {
-  return outlineTargetKey(item.id, `h${item.level}`, item.name);
+const OUTPUT_ROOT = '[data-cell-role="output"]';
+
+// An outline widget may render rich labels inside a cell's own output.
+const OUTPUT_TARGETS = `${OUTPUT_ROOT} ${OUTLINE_TARGETS}:not([data-outline-list] *)`;
+
+function outlineTargetKey(
+  outputId: string,
+  id: string | undefined,
+  tag: string,
+  text: string,
+) {
+  return JSON.stringify([outputId, id ? `id:${id}` : `${tag}:${text}`]);
 }
+
+export function outlineLocators(items: NotebookOutlineItem[]) {
+  const occurrences = new Map<string, number>();
+  return items.map((item) => {
+    const group = outlineTargetKey(
+      CellOutputId.create(item.cellId),
+      item.id,
+      `h${item.level}`,
+      item.name,
+    );
+    const occurrence = occurrences.get(group) ?? 0;
+    occurrences.set(group, occurrence + 1);
+    return { group, key: `${group}:${occurrence}` };
+  });
+}
+
+type OutlineLocators = ReturnType<typeof outlineLocators>;
 
 function elementTargetKey(element: Element) {
   if (element.id || OUTLINE_HEADING_TAGS.has(element.localName)) {
-    return outlineTargetKey(
-      element.id,
-      element.localName,
-      element.id ? "" : (element.textContent ?? ""),
-    );
+    const output = element.parentElement?.closest(OUTPUT_ROOT);
+    if (output) {
+      return outlineTargetKey(
+        output.id,
+        element.id,
+        element.localName,
+        element.id ? "" : (element.textContent ?? ""),
+      );
+    }
   }
 }
 
-export function resolveOutlineEntries(items: OutlineItem[]): OutlineEntry[] {
-  if (items.length === 0) {
-    return [];
-  }
-
+export function resolveOutlineTargets(
+  locators: OutlineLocators,
+): OutlineTarget[] {
   const groups = new Map<
     string,
-    { entries: OutlineEntry[]; nextOccurrence: number }
+    { targets: OutlineTarget[]; nextOccurrence: number }
   >();
-  const entries = items.map((item) => {
-    const key = itemTargetKey(item);
-    let group = groups.get(key);
+  const targets = locators.map(({ group: targetGroup, key }) => {
+    let group = groups.get(targetGroup);
     if (!group) {
-      group = { entries: [], nextOccurrence: 0 };
-      groups.set(key, group);
+      group = { targets: [], nextOccurrence: 0 };
+      groups.set(targetGroup, group);
     }
-    const entry: OutlineEntry = {
-      item,
-      key: `${key}:${group.entries.length}`,
+    const target: OutlineTarget = {
+      key,
       element: undefined,
     };
-    group.entries.push(entry);
-    return entry;
+    group.targets.push(target);
+    return target;
   });
 
-  for (const element of document.querySelectorAll(OUTLINE_TARGETS)) {
+  for (const element of document.querySelectorAll(OUTPUT_TARGETS)) {
     const key = elementTargetKey(element);
     const group = key === undefined ? undefined : groups.get(key);
-    if (group && group.nextOccurrence < group.entries.length) {
-      group.entries[group.nextOccurrence].element = element;
+    if (group && group.nextOccurrence < group.targets.length) {
+      group.targets[group.nextOccurrence].element = element;
       group.nextOccurrence += 1;
     }
   }
 
-  return entries;
+  return targets;
 }
-
-const EMPTY_ENTRIES: OutlineEntry[] = [];
 
 function subtreeContainsTarget(
   node: Node,
@@ -85,52 +116,55 @@ function subtreeContainsTarget(
   return false;
 }
 
-function observeOutlineEntries(
-  items: OutlineItem[],
-  onEntries: (entries: OutlineEntry[]) => void,
+function observeOutlineTargets(
+  locators: OutlineLocators,
+  onTargets: (targets: OutlineTarget[]) => void,
 ) {
-  const requestedKeys = new Set(items.map(itemTargetKey));
+  const requestedKeys = new Set(locators.map(({ group }) => group));
   const targetKeys = new Map<Element, string>();
   const refresh = () => {
-    const entries = resolveOutlineEntries(items);
+    const targets = resolveOutlineTargets(locators);
     targetKeys.clear();
-    for (const { element, item } of entries) {
+    for (const [index, { element }] of targets.entries()) {
       if (element) {
-        targetKeys.set(element, itemTargetKey(item));
+        targetKeys.set(element, locators[index].group);
       }
     }
-    onEntries(entries);
+    onTargets(targets);
   };
 
-  const isRequestedTarget = (
-    element: Element,
-    key = elementTargetKey(element),
-  ) =>
-    key !== undefined &&
-    requestedKeys.has(key) &&
-    element.isConnected &&
-    element.matches(OUTLINE_TARGETS);
-
-  const hasChangedKey = (element: Element) => {
-    const previous = targetKeys.get(element);
-    const next = elementTargetKey(element);
-    return (
-      previous !== next &&
-      (previous !== undefined || isRequestedTarget(element, next))
-    );
+  const requestedTargetKey = (element: Element) => {
+    const key = elementTargetKey(element);
+    if (
+      key !== undefined &&
+      requestedKeys.has(key) &&
+      element.isConnected &&
+      element.matches(OUTPUT_TARGETS)
+    ) {
+      return key;
+    }
   };
+
+  const hasChangedKey = (element: Element) =>
+    targetKeys.get(element) !== requestedTargetKey(element);
 
   const affectsTargets = ({
     target,
     type,
+    attributeName,
     addedNodes,
     removedNodes,
   }: MutationRecord) => {
     if (type === "attributes") {
-      return target instanceof Element && hasChangedKey(target);
+      if (!(target instanceof Element)) {
+        return false;
+      }
+      if (attributeName === "data-cell-role" || target.matches(OUTPUT_ROOT)) {
+        return subtreeContainsTarget(target, hasChangedKey);
+      }
+      return hasChangedKey(target);
     }
 
-    // Inline text edits can change the key of an ID-less heading.
     for (
       let element = target instanceof Element ? target : target.parentElement;
       element;
@@ -150,7 +184,10 @@ function observeOutlineEntries(
         subtreeContainsTarget(node, (element) => targetKeys.has(element)),
       ) ||
       [...addedNodes].some((node) =>
-        subtreeContainsTarget(node, isRequestedTarget),
+        subtreeContainsTarget(
+          node,
+          (element) => requestedTargetKey(element) !== undefined,
+        ),
       )
     );
   };
@@ -165,92 +202,161 @@ function observeOutlineEntries(
     subtree: true,
     childList: true,
     characterData: true,
-    attributeFilter: ["id"],
+    attributeFilter: ["id", "data-cell-role"],
   });
   return () => observer.disconnect();
 }
 
-export function useActiveOutline(items: OutlineItem[], minItems = 1) {
-  const [entries, setEntries] = useState(EMPTY_ENTRIES);
-  const [activeKey, setActiveKey] = useState<string>();
-
-  useLayoutEffect(() => {
-    if (items.length < minItems) {
-      setEntries(EMPTY_ENTRIES);
-      setActiveKey(undefined);
-      return;
-    }
-
-    return observeOutlineEntries(items, setEntries);
-  }, [items, minItems]);
-
-  useLayoutEffect(() => {
-    const keysByElement = new Map<Element, string>();
-    for (const { element, key } of entries) {
-      if (element) {
-        keysByElement.set(element, key);
+function observeActiveHeading(
+  elements: Iterable<Element>,
+  onActiveHeading: (element: Element) => void,
+) {
+  const visible = new Set<Element>();
+  let isObserving = true;
+  const observer = new IntersectionObserver(
+    (changes) => {
+      if (!isObserving) {
+        return;
       }
-    }
-    setActiveKey((key) =>
-      entries.some((entry) => entry.key === key && entry.element)
-        ? key
-        : undefined,
-    );
-    if (keysByElement.size === 0) {
-      return;
-    }
+      for (const { target, isIntersecting } of changes) {
+        if (isIntersecting) {
+          visible.add(target);
+        } else {
+          visible.delete(target);
+        }
+      }
 
-    let observing = true;
-    const visible = new Set<Element>();
-    const observer = new IntersectionObserver(
-      (changes) => {
-        if (!observing) {
-          return;
+      let topmost: Element | undefined;
+      let top = Infinity;
+      for (const element of visible) {
+        if (!element.isConnected) {
+          continue;
         }
-        for (const { target, isIntersecting } of changes) {
-          if (isIntersecting) {
-            visible.add(target);
-          } else {
-            visible.delete(target);
-          }
+        const position = element.getBoundingClientRect().top;
+        if (position < top) {
+          topmost = element;
+          top = position;
         }
+      }
+      if (topmost) {
+        onActiveHeading(topmost);
+      }
+    },
+    {
+      root:
+        getInitialAppMode() === "edit"
+          ? document.getElementById("App")
+          : undefined,
+      rootMargin: "0px",
+      threshold: 0,
+    },
+  );
+  for (const element of elements) {
+    observer.observe(element);
+  }
 
-        let topmost: Element | undefined;
-        let top = Infinity;
-        for (const element of visible) {
-          if (!element.isConnected) {
-            continue;
-          }
-          const position = element.getBoundingClientRect().top;
-          if (position < top) {
-            topmost = element;
-            top = position;
-          }
+  return () => {
+    isObserving = false;
+    observer.disconnect();
+  };
+}
+
+interface OutlineSnapshot {
+  targets: OutlineTarget[];
+  activeKey: string | undefined;
+}
+
+const EMPTY_OUTLINE: OutlineSnapshot = { targets: [], activeKey: undefined };
+
+function createOutlineTracker(locators: OutlineLocators) {
+  let snapshot = EMPTY_OUTLINE;
+  const subscribe = createSharedSubscription((notify) => {
+    let activeHeading: Element | undefined;
+    let stopTrackingActive: (() => void) | undefined;
+    const stopTrackingTargets = observeOutlineTargets(locators, (targets) => {
+      if (
+        targets.length === snapshot.targets.length &&
+        targets.every(
+          (target, i) => target.element === snapshot.targets[i].element,
+        )
+      ) {
+        return;
+      }
+      stopTrackingActive?.();
+
+      const keysByElement = new Map<Element, string>();
+      for (const { element, key } of targets) {
+        if (element) {
+          keysByElement.set(element, key);
         }
-        if (topmost) {
-          setActiveKey(keysByElement.get(topmost));
-        }
-      },
-      {
-        root:
-          getInitialAppMode() === "edit"
-            ? document.getElementById("App")
-            : undefined,
-        rootMargin: "0px",
-        threshold: 0,
-      },
-    );
-    for (const element of keysByElement.keys()) {
-      observer.observe(element);
-    }
+      }
+      const activeKey = activeHeading && keysByElement.get(activeHeading);
+      if (activeKey === undefined) {
+        activeHeading = undefined;
+      }
+      snapshot = { targets, activeKey };
+      notify();
+
+      stopTrackingActive =
+        keysByElement.size === 0
+          ? undefined
+          : observeActiveHeading(keysByElement.keys(), (element) => {
+              const activeKey = keysByElement.get(element);
+              if (activeKey !== undefined && activeKey !== snapshot.activeKey) {
+                activeHeading = element;
+                snapshot = { targets, activeKey };
+                notify();
+              }
+            });
+    });
 
     return () => {
-      observing = false;
-      observer.disconnect();
+      stopTrackingTargets();
+      stopTrackingActive?.();
+      snapshot = EMPTY_OUTLINE;
     };
-  }, [entries]);
+  });
 
-  return { entries, activeKey };
+  return { locators, subscribe, getSnapshot: () => snapshot };
+}
+
+const emptySnapshot = () => EMPTY_OUTLINE;
+const inactiveTracker = {
+  subscribe: () => Functions.NOOP,
+  getSnapshot: emptySnapshot,
+};
+
+const outlineLocatorsAtom = selectAtom(
+  notebookOutline,
+  ({ items }) => outlineLocators(items),
+  dequal,
+);
+const outlineTrackerAtom = atom((get) =>
+  createOutlineTracker(get(outlineLocatorsAtom)),
+);
+
+export function useActiveOutline(minItems = 1) {
+  const { items } = useAtomValue(notebookOutline);
+  const tracker = useAtomValue(outlineTrackerAtom);
+  const { locators } = tracker;
+  const { subscribe, getSnapshot } =
+    locators.length < minItems ? inactiveTracker : tracker;
+  const outline = useSyncExternalStore(subscribe, getSnapshot, emptySnapshot);
+
+  const entries = useMemo(() => {
+    if (locators.length < minItems) {
+      return [];
+    }
+    return locators.map(({ key }, index) => {
+      const target = outline.targets[index];
+      return {
+        key,
+        item: items[index],
+        element: target?.key === key ? target.element : undefined,
+      };
+    });
+  }, [items, locators, minItems, outline.targets]);
+  return { entries, activeKey: outline.activeKey };
 }
 
 export function scrollToOutlineEntry({ element, item }: OutlineEntry) {

@@ -27,7 +27,6 @@ import { createReducerAndAtoms } from "../../utils/createReducer";
 import { foldAllBulk, unfoldAllBulk } from "../codemirror/editing/commands";
 import { editorMountScheduler } from "../codemirror/editor-mount-scheduler";
 import type { SerializedEditorState } from "../codemirror/types";
-import { mergeOutlines } from "../dom/outline";
 import { activeNotebookFrameAtom } from "../session/active-notebook";
 import { isErrorMime } from "../mime";
 import { createDeepEqualAtom, store } from "../state/jotai";
@@ -42,7 +41,7 @@ import { applyDocument } from "./document";
 import { isCodeHidden, shownHiddenCodeAtom } from "./editor";
 import { type CellId, SCRATCH_CELL_ID } from "./ids";
 import { type CellLog, getCellLogsForMessage } from "./logs";
-import type { Outline } from "./outline";
+import type { NotebookOutlineItem, Outline } from "./outline";
 import { focusAndScrollCellIntoView } from "./scrollCellIntoView";
 import {
   type CellData,
@@ -475,33 +474,33 @@ export const cellErrorsAtom = atom((get) => {
   return errors;
 });
 
-/**
- * The outline of each cell whose output has a heading. Compared by value, so
- * readers are left alone by the runs that change no heading.
- */
-export const cellOutlinesAtom = createDeepEqualAtom(
+// Layout needs lookup by cell ID. Navigation needs the same headings in document order.
+const orderedCellOutlines = selectAtom(
   atom((get) => {
-    const outlines: Partial<Record<CellId, Outline>> = {};
+    const entries: [CellId, Outline][] = [];
     for (const cellId of get(cellIdsAtom)) {
       const outline = get(cellOutlineAtom(cellId));
-      if (outline !== null && outline.items.length > 0) {
-        outlines[cellId] = outline;
+      if (outline && outline.items.length > 0) {
+        entries.push([cellId, outline]);
       }
     }
-    return outlines;
+    return entries;
   }),
-);
-
-/** The notebook's table of contents, in document order. */
-export const notebookOutline = selectAtom(
-  atom((get) =>
-    mergeOutlines(
-      get(cellIdsAtom).map((cellId) => get(cellOutlineAtom(cellId))),
-    ),
-  ),
   Functions.identity,
   dequal,
 );
+
+export const cellOutlinesAtom = selectAtom(
+  orderedCellOutlines,
+  (entries): Partial<Record<CellId, Outline>> => Object.fromEntries(entries),
+  dequal,
+);
+
+export const notebookOutline = selectAtom(orderedCellOutlines, (entries) => ({
+  items: entries.flatMap<NotebookOutlineItem>(([cellId, outline]) =>
+    outline.items.map((item) => ({ ...item, cellId })),
+  ),
+}));
 
 export const cellErrorCount = atom((get) => get(cellErrorsAtom).length);
 

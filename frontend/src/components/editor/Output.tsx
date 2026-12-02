@@ -400,6 +400,7 @@ export const OutputArea = React.memo(
           cellId={cellId}
           forceExpand={forceExpand}
           id={CellOutputId.create(cellId)}
+          data-cell-role="output"
           className={cn(
             stale && "marimo-output-stale",
             loading && "marimo-output-loading",
@@ -505,7 +506,6 @@ const ExpandableOutput = React.memo(
           </div>
           <div
             {...props}
-            data-cell-role="output"
             className={cn(
               "relative fullscreen:bg-background fullscreen:flex fullscreen:items-center fullscreen:justify-center",
               "fullscreen:items-center-safe",

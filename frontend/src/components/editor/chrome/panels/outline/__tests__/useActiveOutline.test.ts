@@ -1,16 +1,21 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 import { describe, expect, it } from "vitest";
+import { cellId } from "@/__tests__/branded";
+import { CellOutputId } from "@/core/cells/ids";
 import { parseOutline } from "@/core/dom/outline";
-import { resolveOutlineEntries } from "../useActiveOutline";
+import { outlineLocators, resolveOutlineTargets } from "../useActiveOutline";
 
-describe("resolveOutlineEntries", () => {
+describe("resolveOutlineTargets", () => {
   it.each([
     "Design from the portfolio",
     'Decorative Art of "Spanish California"',
     `The painter's "Study"`,
   ])("finds an id-less heading named %s", (name) => {
     const html = `<h3>${name}</h3>`;
+    const id = cellId("test");
     const output = document.createElement("div");
+    output.id = CellOutputId.create(id);
+    output.dataset.cellRole = "output";
     output.innerHTML = html;
     document.body.append(output);
 
@@ -22,7 +27,11 @@ describe("resolveOutlineEntries", () => {
     });
 
     expect(
-      resolveOutlineEntries(outline?.items ?? []).map(({ element }) => element),
+      resolveOutlineTargets(
+        outlineLocators(
+          outline?.items.map((item) => ({ ...item, cellId: id })) ?? [],
+        ),
+      ).map(({ element }) => element),
     ).toEqual([output.firstElementChild]);
     output.remove();
   });

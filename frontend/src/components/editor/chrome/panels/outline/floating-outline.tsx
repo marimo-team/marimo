@@ -1,8 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { useAtomValue } from "jotai";
 import React from "react";
-import { notebookOutline } from "@/core/cells/cells";
 import { cn } from "@/utils/cn";
 import {
   type OutlineEntry,
@@ -11,8 +9,7 @@ import {
 } from "./useActiveOutline";
 
 export const FloatingOutline: React.FC = () => {
-  const { items } = useAtomValue(notebookOutline);
-  const outline = useActiveOutline(items, 2);
+  const outline = useActiveOutline(2);
   const [isHovered, setIsHovered] = React.useState(false);
   const [isFocused, setIsFocused] = React.useState(false);
   const isVisible = isHovered || isFocused;
@@ -20,7 +17,7 @@ export const FloatingOutline: React.FC = () => {
   // Hide if < 2 items
   // It's kinda useless to have an outline with only one item
   // and Notion does the same
-  if (items.length < 2) {
+  if (outline.entries.length < 2) {
     return null;
   }
 
@@ -92,6 +89,7 @@ export const OutlineList: React.FC<
 > = ({ entries, activeKey, className, inert }) => {
   return (
     <div
+      data-outline-list=""
       inert={inert}
       className={cn("flex flex-col overflow-auto py-4 pl-2", className)}
     >

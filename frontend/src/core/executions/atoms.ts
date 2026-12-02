@@ -389,13 +389,15 @@ export const cellFreshnessForAtom = atomFamily((id: Protocol.CellId) =>
 
 /** The headings in a cell's output, for the table of contents and folding. */
 export const cellOutlineAtom = atomFamily((cellId: CellId) => {
-  const content = selectAtom(
+  const outline = atomWithSelectedInputs(
     cellOutputAtom(cellId),
-    Functions.identity,
-    (previous, next) =>
-      previous?.mimetype === next?.mimetype && previous?.data === next?.data,
+    (output) => [output?.mimetype, output?.data],
+    ([mimetype, data]) =>
+      mimetype == null || data == null
+        ? null
+        : parseOutline({ mimetype, data }),
   );
-  return selectAtom(content, parseOutline, dequal);
+  return selectAtom(outline, Functions.identity, dequal);
 });
 
 /** Drop the cached atoms of a cell that left the document. */

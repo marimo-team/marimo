@@ -5,7 +5,6 @@ import { invariant } from "@/utils/invariant";
 import { Logger } from "@/utils/Logger";
 import type { Outline, OutlineItem } from "../cells/outline";
 import type { CellOutput } from "@/core/executions/output";
-import type { OutputMessage } from "../kernel/messages";
 
 export const OUTLINE_HEADING_TAGS: ReadonlySet<string> = new Set([
   "h1",
@@ -63,14 +62,8 @@ function getOutline(html: string): Outline | null {
   return { items };
 }
 
-export function mergeOutlines(outlines: (Outline | null)[]): Outline {
-  return {
-    items: outlines.filter(Boolean).flatMap((outline) => outline.items),
-  };
-}
-
-export function parseOutline(
-  output: OutputMessage | CellOutput | null,
+export function parseOutline<T extends Pick<CellOutput, "mimetype" | "data">>(
+  output: T | null,
 ): Outline | null {
   if (output == null) {
     return null;

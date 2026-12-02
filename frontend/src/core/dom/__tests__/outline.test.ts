@@ -1,10 +1,8 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 import { describe, expect, it } from "vitest";
-import type { Outline } from "@/core/cells/outline";
 import {
   canCollapseOutline,
   findCollapseRange,
-  mergeOutlines,
   parseOutline,
 } from "../outline";
 
@@ -365,72 +363,6 @@ describe("parseOutline", () => {
       }
     `);
   });
-});
-
-const OUTLINE_1: Outline = {
-  items: [
-    {
-      name: "h1",
-      level: 1,
-      id: "h1",
-    },
-    {
-      name: "h2",
-      level: 2,
-      id: "h2",
-    },
-    {
-      name: "h3",
-      level: 3,
-      id: "h3",
-    },
-  ],
-};
-
-const OUTLINE_2: Outline = {
-  items: [
-    {
-      name: "other-h1",
-      level: 1,
-    },
-    {
-      name: "other-h2",
-      level: 2,
-    },
-  ],
-};
-
-it("mergeOutlines", () => {
-  expect(mergeOutlines([OUTLINE_1, null, OUTLINE_2, null]))
-    .toMatchInlineSnapshot(`
-      {
-        "items": [
-          {
-            "id": "h1",
-            "level": 1,
-            "name": "h1",
-          },
-          {
-            "id": "h2",
-            "level": 2,
-            "name": "h2",
-          },
-          {
-            "id": "h3",
-            "level": 3,
-            "name": "h3",
-          },
-          {
-            "level": 1,
-            "name": "other-h1",
-          },
-          {
-            "level": 2,
-            "name": "other-h2",
-          },
-        ],
-      }
-    `);
 });
 
 const makeOutline = (levels: number[]) => {
