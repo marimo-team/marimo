@@ -528,6 +528,32 @@ chat_model = "lmstudio/qwen2.5-coder-7b"
 base_url = "http://127.0.0.1:1234/v1"  # LM Studio server
 ```
 
+### OptiQ
+
+Connect to a local model on an Apple Silicon Mac served by [OptiQ](https://mlx-optiq.com)'s OpenAI‑compatible server.
+
+**Requirements**
+
+* An Apple Silicon Mac
+* mlx-optiq 0.8.8 or later (`pip install -U mlx-optiq`), then start the server:
+
+  ```bash
+  optiq serve --model mlx-community/gemma-4-12B-it-qat-OptiQ-4bit --port 8080
+  ```
+
+**Configuration**
+
+```toml title="marimo.toml"
+[ai.models]
+chat_model = "optiq/mlx-community/gemma-4-12B-it-qat-OptiQ-4bit"
+
+[ai.custom_providers.optiq]
+api_key = "sk-optiq-local"  # optiq serve accepts local keys that start with sk-optiq-
+base_url = "http://127.0.0.1:8080/v1"
+```
+
+`curl http://127.0.0.1:8080/v1/models` lists the ids the server accepts. Models with a thinking mode also list a `:no-think` variant, which keeps `autocomplete_model` responses short.
+
 ### Mistral
 
 Use Mistral via its OpenAI‑compatible API.
