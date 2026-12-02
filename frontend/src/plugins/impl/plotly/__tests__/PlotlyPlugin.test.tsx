@@ -5,11 +5,12 @@ import { Suspense } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { SetupMocks } from "@/__mocks__/common";
 import type { Setter } from "@/plugins/types";
-import { PlotlyComponent } from "../PlotlyPlugin";
+import { PlotlyComponent, PlotlyPlugin } from "../PlotlyPlugin";
 
 SetupMocks.resizeObserver();
 
 type CapturedPlotProps = {
+  config?: Record<string, unknown>;
   onClick?: (event: {
     points: {
       data?: { type?: string };
@@ -55,7 +56,56 @@ vi.mock("react-use-event-hook", () => ({
   default: <T,>(callback: T) => callback,
 }));
 
+function renderPlotly(config: Record<string, unknown>) {
+  capturedPlotProps = null;
+  render(
+    <Suspense fallback={null}>
+      <PlotlyComponent
+        figure={{ data: [{ type: "scatter" }], layout: {}, frames: null }}
+        value={undefined}
+        setValue={vi.fn()}
+        host={document.createElement("div")}
+        config={config}
+      />
+    </Suspense>,
+  );
+}
+
 describe("PlotlyPlugin", () => {
+  it("migrates legacy mapbox figures when validating the plugin data", () => {
+    const { figure } = new PlotlyPlugin().validator.parse({
+      figure: {
+        data: [{ type: "scattermapbox", lat: [1], lon: [2] }],
+        layout: { mapbox: { style: "open-street-map" } },
+      },
+      config: {},
+    });
+
+    expect(figure.data).toEqual([{ type: "scattermap", lat: [1], lon: [2] }]);
+    expect(figure.layout).toEqual({ map: { style: "open-street-map" } });
+  });
+
+  it("does not offer to upload the figure to plotly cloud by default", async () => {
+    renderPlotly({});
+
+    await waitFor(() => {
+      expect(capturedPlotProps).not.toBeNull();
+    });
+    expect(capturedPlotProps?.config).toMatchObject({
+      displaylogo: false,
+      showSendToCloud: false,
+    });
+  });
+
+  it("lets the user config opt back in to plotly cloud sharing", async () => {
+    renderPlotly({ showSendToCloud: true });
+
+    await waitFor(() => {
+      expect(capturedPlotProps).not.toBeNull();
+    });
+    expect(capturedPlotProps?.config).toMatchObject({ showSendToCloud: true });
+  });
+
   it("clicking a bar selects that bar", async () => {
     const setValue = vi.fn<Setter<unknown>>();
 

@@ -403,7 +403,7 @@ path-to-regexp@8.4.2 [license(s): MIT]
 ├── license files: MIT
 └── readme files: MIT
 
-plotly.js@3.7.0 [license(s): MIT]
+plotly.js@4.3.0 [license(s): MIT]
 ├── package.json:  MIT
 └── license files: MIT
 
