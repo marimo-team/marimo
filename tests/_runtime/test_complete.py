@@ -184,11 +184,15 @@ def test_param_types_inferred_only_for_untyped_args_rows() -> None:
         typed (int): has an inline type
         untyped: has no inline type
         *args: extra positionals
+
+    Examples:
+        typed: int = 1
+        func(typed, "example")
     """
 
 func'''
     func_completion = next(
-        c for c in jedi.Script(code).complete(line=10) if c.name == "func"
+        c for c in jedi.Script(code).complete() if c.name == "func"
     )
 
     param_name = jedi.api.classes.ParamName

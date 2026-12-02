@@ -224,7 +224,7 @@ def _param_types_from_signatures(
     names: Collection[str],
 ) -> dict[str, str]:
     """Extract type hints from a Jedi signature for the parameters in `names`."""
-    if not signatures:
+    if not names or not signatures:
         return {}
     params = getattr(signatures[0], "params", None)
     if not params:
@@ -260,7 +260,9 @@ def _get_docstring(completion: jedi.api.classes.BaseName) -> str:
             _param_types_from_signatures(
                 signature_objects, untyped_arg_names(raw_body)
             )
-            if raw_body and doc_convert.can_convert(raw_body)
+            if signature_objects
+            and raw_body
+            and doc_convert.can_convert(raw_body)
             else {}
         )
         sorted_param_types = sorted(param_types.items())

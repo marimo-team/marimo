@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from marimo._runtime.patches import patch_jedi_parameter_completion
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterator, Mapping
 
 
 def _fill_missing_param_types(
@@ -28,18 +28,46 @@ def _fill_missing_param_types(
             table[index] = (name, param_types[lookup], description)
 
 
-# Must match every row that `google_docstring_to_markdown` parses without an
-# inline `(type)`. Matching more lines than that is harmless.
-_UNTYPED_ROW = re.compile(r"^\s*\*{0,2}(\w+):", re.MULTILINE)
+_SECTION_HEADERS = {
+    "Args:": "args",
+    "Attributes:": "attributes",
+    "Return:": "returns",
+    "Returns:": "returns",
+    "Raises:": "raises",
+    "Example:": "examples",
+    "Examples:": "examples",
+}
+_ARG_OR_ATTRIBUTE_ROW = re.compile(r"^(\*{0,2}\w+)(?:\s*\(([^)]+)\))?:\s*(.*)")
+
+
+def _google_docstring_lines(docstring: str) -> Iterator[tuple[str, str]]:
+    lines = docstring.splitlines()
+    if len(lines) > 1:
+        tail = dedent("\n".join(lines[1:]))
+        docstring = lines[0] + "\n" + tail
+
+    section = "summary"
+    for line in docstring.strip().splitlines():
+        content = line[4:] if line.startswith("    ") else line.strip()
+        header = _SECTION_HEADERS.get(content.rstrip())
+        if header is not None:
+            section = header
+        else:
+            yield section, content
 
 
 def untyped_arg_names(docstring: str) -> set[str]:
-    """Names whose type `google_docstring_to_markdown` may take from `param_types`.
+    """Return names whose argument type is missing from the docstring."""
+    if "Args:" not in docstring:
+        return set()
 
-    Callers can skip inferring types for every other parameter without
-    changing the converted output.
-    """
-    return set(_UNTYPED_ROW.findall("\n".join(docstring.splitlines())))
+    names: set[str] = set()
+    for section, line in _google_docstring_lines(docstring):
+        if section == "args":
+            match = _ARG_OR_ATTRIBUTE_ROW.match(line)
+            if match and match[2] is None:
+                names.add(match[1].lstrip("*"))
+    return names
 
 
 def google_docstring_to_markdown(
@@ -60,24 +88,11 @@ def google_docstring_to_markdown(
     if not docstring:
         return ""
 
-    docstring_lines = docstring.splitlines()
-    if len(docstring_lines) > 1:
-        first_line = docstring_lines[0]
-        dedented_lines = dedent("\n".join(docstring_lines[1:]))
-        docstring = first_line + "\n" + dedented_lines
-
-    # Simple approach: split and parse line by line
-    lines = docstring.strip().splitlines()
     parsed_lines: list[str] = []
     arg_table: list[tuple[str, str, str]] = []
     attribute_table: list[tuple[str, str, str]] = []
     returns_table: list[tuple[str, str]] = []
     raises_table: list[tuple[str, str]] = []
-    in_args = False
-    in_attributes = False
-    in_returns = False
-    in_raises = False
-    in_examples = False
     examples_lines: list[str] = []
 
     def _handle_arg_or_attribute(
@@ -86,7 +101,7 @@ def google_docstring_to_markdown(
         # Parse parameters, including varargs: "var_name", "*var_name", or "**var_name",
         # each optionally "(type)" and optionally ": description". This handles
         # typed and untyped params, with or without a description.
-        match = re.match(r"^(\*{0,2}\w+)(?:\s*\(([^)]+)\))?:\s*(.*)", stripped)
+        match = _ARG_OR_ATTRIBUTE_ROW.match(stripped)
         if match:
             arg_name, arg_type, description = match.groups()
             table.append((arg_name, arg_type or "", description.strip()))
@@ -126,68 +141,24 @@ def google_docstring_to_markdown(
             current_desc + " " + stripped_content,
         )
 
-    # We'll store a simple summary until we see "Args:" or "Returns:" or "Raises:"
-    for line in lines:
-        # Only strip the first 4 spaces
-        if line.startswith("    "):
-            stripped = line[4:]
-        else:
-            stripped = line.strip()
-
-        # Check for control keywords
-        if re.match(r"^Args:\s*$", stripped):
-            in_args = True
-            in_attributes = False
-            in_returns = False
-            in_raises = False
-            in_examples = False
-            continue
-        elif re.match(r"^Attributes:\s*$", stripped):
-            in_args = False
-            in_attributes = True
-            in_returns = False
-            in_raises = False
-            in_examples = False
-            continue
-        elif re.match(r"^Returns?:\s*$", stripped):
-            in_args = False
-            in_attributes = False
-            in_returns = True
-            in_raises = False
-            in_examples = False
-            continue
-        elif re.match(r"^Raises:\s*$", stripped):
-            in_args = False
-            in_attributes = False
-            in_returns = False
-            in_raises = True
-            in_examples = False
-            continue
-        elif re.match(r"^Examples?:\s*$", stripped):
-            in_args = False
-            in_attributes = False
-            in_returns = False
-            in_raises = False
-            in_examples = True
-            continue
-
-        if in_examples:
+    for section, stripped in _google_docstring_lines(docstring):
+        if section == "examples":
             # Just capture all lines for examples block
             examples_lines.append(stripped)
             continue
 
         # If within Args:
-        if in_args:
+        if section == "args":
             _handle_arg_or_attribute(arg_table, stripped)
             continue
 
         # If within Attributes:
-        if in_attributes:
+        if section == "attributes":
             _handle_arg_or_attribute(attribute_table, stripped)
             continue
 
         # If within Returns:
-        if in_returns:
+        if section == "returns":
             # Typically: "    ReturnType: the big description"
             match = re.match(r"^([^:]+):\s*(.*)", stripped)
             if match:
@@ -203,7 +174,7 @@ def google_docstring_to_markdown(
             continue
 
         # If within Raises:
-        if in_raises:
+        if section == "raises":
             # Google style typically: "    ErrorType: explanation"
             match = re.match(r"^([^:]+):\s*(.*)", stripped)
             if match:
