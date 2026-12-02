@@ -39,6 +39,10 @@ _INTERACT_COMMANDS: frozenset[type] = frozenset(
 
 # Read-tier commands never mutate notebook or reactive state and never invoke
 # user code: completions and data/secret previews and listings.
+#
+# Storage commands are deliberately not read-tier: they act with the notebook
+# owner's storage credentials (listing a bucket, minting presigned download
+# URLs), so a spectator must not be able to issue them.
 _READ_COMMANDS: frozenset[type] = frozenset(
     {
         commands.CodeCompletionCommand,
@@ -48,8 +52,6 @@ _READ_COMMANDS: frozenset[type] = frozenset(
         commands.ListSQLSchemasCommand,
         commands.ListDataSourceConnectionCommand,
         commands.DiscoverDataSourcesCommand,
-        commands.StorageListEntriesCommand,
-        commands.StorageDownloadCommand,
         commands.ListSecretKeysCommand,
         commands.GetCacheInfoCommand,
     }
@@ -74,6 +76,8 @@ _EDIT_COMMANDS: frozenset[type] = frozenset(
         commands.UpdateCellConfigCommand,
         commands.InstallPackagesCommand,
         commands.ValidateSQLCommand,
+        commands.StorageListEntriesCommand,
+        commands.StorageDownloadCommand,
         commands.UpdateUserConfigCommand,
         commands.RefreshSecretsCommand,
         commands.ClearCacheCommand,
