@@ -277,7 +277,7 @@ plt.gca()
 
 Use [`marimo.mpl.interactive`][marimo.mpl.interactive].
 
-```bash
+```python
 fig, ax = plt.subplots()
 ax.plot([1, 2])
 mo.mpl.interactive(ax)
