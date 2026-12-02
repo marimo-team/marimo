@@ -6,10 +6,13 @@ import { DocumentWrapper } from "@/__mocks__/document";
 import { MockExecutions } from "@/__mocks__/executions";
 import { MockRequestClient } from "@/__mocks__/requests";
 import { createRenderTracker } from "@/__tests__/render-tracker";
-import { cell } from "@/core/notebook/document/__tests__/fixtures";
+import {
+  cell,
+  document as documentFixture,
+} from "@/core/notebook/document/__tests__/fixtures";
 import { cellId } from "@/__tests__/branded";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { notebookAtom } from "@/core/cells/cells";
+import { notebookAtom, useCellIds } from "@/core/cells/cells";
 import { editorMountScheduler } from "@/core/codemirror/editor-mount-scheduler";
 import { setupNotebook } from "@/core/cells/__tests__/harness";
 import { defaultUserConfig } from "@/core/config/config-schema";
@@ -35,24 +38,26 @@ async function setup(count: number) {
   const replica = MockExecutions.seed(store, []);
   const renders = createRenderTracker();
   const userConfig = defaultUserConfig();
+  const Cells = () =>
+    useCellIds().map((id) => (
+      <Profiler key={id} id={id} onRender={renders.onRender}>
+        <Cell
+          cellId={id}
+          theme="light"
+          mode="edit"
+          userConfig={userConfig}
+          showPlaceholder={false}
+          canDelete={true}
+          canMoveX={false}
+          isCollapsed={false}
+          collapseCount={0}
+        />
+      </Profiler>
+    ));
   const mounted = render(
     <DocumentWrapper store={store} model={model}>
       <TooltipProvider>
-        {ids.map((id) => (
-          <Profiler key={id} id={id} onRender={renders.onRender}>
-            <Cell
-              cellId={id}
-              theme="light"
-              mode="edit"
-              userConfig={userConfig}
-              showPlaceholder={false}
-              canDelete={true}
-              canMoveX={false}
-              isCollapsed={false}
-              collapseCount={0}
-            />
-          </Profiler>
-        ))}
+        <Cells />
       </TooltipProvider>
     </DocumentWrapper>,
   );
@@ -66,9 +71,9 @@ async function setup(count: number) {
   return { ...notebook, replica, renders };
 }
 
-it("shares the tooltip hover delay across cells", async () => {
-  await setup(2);
-  const [first, second] = screen
+it("shares the hover delay across cells and restores it when the open cell is removed", async () => {
+  const { host } = await setup(3);
+  const [first, , third] = screen
     .getAllByTestId("cell-tray")
     .map((tray) => within(tray).getByRole("button", { name: "Delete cell" }));
 
@@ -78,8 +83,17 @@ it("shares the tooltip hover delay across cells", async () => {
   expect(first).toHaveAttribute("data-state", "delayed-open");
 
   fireEvent.pointerLeave(first, { pointerType: "mouse" });
-  fireEvent.pointerMove(second, { pointerType: "mouse" });
-  expect(second).toHaveAttribute("data-state", "instant-open");
+  fireEvent.pointerMove(third, { pointerType: "mouse" });
+  expect(third).toHaveAttribute("data-state", "instant-open");
+
+  // A host update can remove the hovered cell without a pointerleave event.
+  act(() => host(documentFixture()));
+  expect(third).not.toBeInTheDocument();
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  fireEvent.pointerMove(first, { pointerType: "mouse" });
+  expect(first).toHaveAttribute("data-state", "closed");
+  await act(async () => vi.advanceTimersByTimeAsync(400));
+  expect(first).toHaveAttribute("data-state", "delayed-open");
 });
 
 describe.each([2, 25])("cell render isolation with %i cells", (count) => {
