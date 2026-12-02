@@ -58,7 +58,6 @@ from marimo._sql.engines.duckdb import (
 from marimo._sql.get_engines import (
     engine_to_data_source_connection,
     get_engines_from_variables,
-    introspect_data_source_connection,
 )
 from marimo._tracer import kernel_tracer
 from marimo._types.ids import VariableName
@@ -176,31 +175,21 @@ def _broadcast_data_source_connection(
     )
 
 
+def _user_attached_duckdb_catalogs() -> set[tuple[str, int]]:
+    if not DependencyManager.duckdb.imported():
+        return set()
+    return {
+        (catalog.name, catalog.oid)
+        for catalog in get_attached_duckdb_catalogs()
+        if not catalog.internal and catalog.name != "memory"
+    }
+
+
 class _DuckDBDatasourceBroadcaster:
     """Broadcasts the internal DuckDB connection when a cell changes it."""
 
-    _DEFAULT_CATALOG = "memory"
-
     def __init__(self) -> None:
-        self._broadcast_catalogs: set[tuple[str, int]] | None = None
-
-    @staticmethod
-    def _user_catalogs() -> set[tuple[str, int]] | None:
-        if not DependencyManager.duckdb.imported():
-            return None
-        return {
-            (catalog.name, catalog.oid)
-            for catalog in get_attached_duckdb_catalogs()
-            if not catalog.internal
-        }
-
-    def _catalogs_changed(self, catalogs: set[tuple[str, int]]) -> bool:
-        if self._broadcast_catalogs is None:
-            if {name for name, _ in catalogs} == {self._DEFAULT_CATALOG}:
-                self._broadcast_catalogs = catalogs
-                return False
-            return True
-        return catalogs != self._broadcast_catalogs
+        self._attached_catalogs: set[tuple[str, int]] = set()
 
     @kernel_tracer.start_as_current_span("broadcast_duckdb_datasource")
     def __call__(
@@ -216,10 +205,9 @@ class _DuckDBDatasourceBroadcaster:
             return
 
         try:
-            catalogs = self._user_catalogs()
-            catalogs_changed = catalogs is not None and self._catalogs_changed(
-                catalogs
-            )
+            attached_catalogs = _user_attached_duckdb_catalogs()
+            catalogs_changed = attached_catalogs != self._attached_catalogs
+            self._attached_catalogs = attached_catalogs
             modifies_datasources = any(
                 has_updates_to_datasource(sql) for sql in cell.sqls
             )
@@ -230,14 +218,12 @@ class _DuckDBDatasourceBroadcaster:
             broadcast_notification(
                 DataSourceConnectionsNotification(
                     connections=[
-                        introspect_data_source_connection(
+                        engine_to_data_source_connection(
                             INTERNAL_DUCKDB_ENGINE, DuckDBEngine()
                         )
                     ]
                 )
             )
-            if catalogs is not None:
-                self._broadcast_catalogs = catalogs
         except Exception as e:
             LOGGER.warning(
                 f"Failed to broadcast internal duckdb datasource: {e}"
