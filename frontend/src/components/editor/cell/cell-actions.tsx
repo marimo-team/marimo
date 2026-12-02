@@ -13,10 +13,7 @@ import React, {
 } from "react";
 import useEvent from "react-use-event-hook";
 import { getCellForDomProps } from "@/components/data-table/cell-utils";
-import {
-  renderMinimalShortcut,
-  renderShortcut,
-} from "@/components/shortcuts/renderShortcut";
+import { renderShortcut } from "@/components/shortcuts/renderShortcut";
 import {
   Command,
   CommandEmpty,
@@ -31,7 +28,6 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import {
-  Tooltip,
   TooltipContent,
   TooltipRoot,
   TooltipTrigger,
@@ -45,6 +41,7 @@ import {
   useCellActionButtons,
 } from "../actions/useCellActionButton";
 import { raf2 } from "../navigation/focus-utils";
+import { CellActionBody } from "./cell-action-body";
 
 interface Props extends CellActionButtonProps {
   children: React.ReactNode;
@@ -178,48 +175,23 @@ function CellActionsCommand({
         {visibleActions.map((group, i) => (
           <Fragment key={i}>
             <CommandGroup key={i}>
-              {group.map((action) => {
-                let body = (
-                  <div className="flex items-center flex-1">
-                    {action.icon && (
-                      <div className="mr-2 w-5 text-muted-foreground">
-                        {action.icon}
-                      </div>
-                    )}
-                    <div className="flex-1">{action.label}</div>
-                    <div className="shrink-0 text-sm">
-                      {action.hotkey && renderMinimalShortcut(action.hotkey)}
-                      {action.rightElement}
-                    </div>
-                  </div>
-                );
-
-                if (action.tooltip) {
-                  body = (
-                    <Tooltip content={action.tooltip} delayDuration={100}>
-                      {body}
-                    </Tooltip>
-                  );
-                }
-
-                return (
-                  <CommandItem
-                    key={action.label}
-                    // Disable with classname instead of disabled prop
-                    // otherwise the tooltip doesn't work
-                    className={cn(action.disabled && "opacity-50!")}
-                    onSelect={() => {
-                      if (action.disableClick || action.disabled) {
-                        return;
-                      }
-                      closePopover(action.handle);
-                    }}
-                    variant={action.variant}
-                  >
-                    {body}
-                  </CommandItem>
-                );
-              })}
+              {group.map((action) => (
+                <CommandItem
+                  key={action.label}
+                  // Disable with classname instead of disabled prop
+                  // otherwise the tooltip doesn't work
+                  className={cn(action.disabled && "opacity-50!")}
+                  onSelect={() => {
+                    if (action.disableClick || action.disabled) {
+                      return;
+                    }
+                    closePopover(action.handle);
+                  }}
+                  variant={action.variant}
+                >
+                  <CellActionBody action={action} />
+                </CommandItem>
+              ))}
             </CommandGroup>
             {i < visibleActions.length - 1 && <CommandSeparator />}
           </Fragment>

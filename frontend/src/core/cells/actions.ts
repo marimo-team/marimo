@@ -43,8 +43,8 @@ import {
   sendToTopAtom,
 } from "./arrange";
 import {
-  createNotebookActions,
   type DeletedCell,
+  getNotebookActionsForStore,
   notebookAtom,
   notebookReducer,
   releaseCellAtoms,
@@ -664,9 +664,7 @@ function bindCellActions(store: JotaiStore) {
     reconcileDocument: _reconcileDocument,
     resetCellRuntimes: _resetCellRuntimes,
     ...operations
-  } = createNotebookActions((action) => {
-    store.set(notebookAtom, (state) => notebookReducer(state, action));
-  });
+  } = getNotebookActionsForStore(store);
 
   return {
     ...operations,
