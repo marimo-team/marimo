@@ -10,7 +10,7 @@ from marimo._ast.codegen import generate_filecontents
 from marimo._ast.compiler import compile_cell
 from marimo._ast.parse import parse_notebook
 from marimo._lint import run_check
-from tests._runtime._helpers.performance import assert_call_budget
+from tests.performance import assert_call_budget
 
 if TYPE_CHECKING:
     from pathlib import Path
