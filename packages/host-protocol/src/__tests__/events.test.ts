@@ -5,7 +5,7 @@ import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
 import * as Host from "../Host.ts";
 import * as Notebook from "../Notebook.ts";
-import * as Analysis from "../experimental/Analysis.ts";
+import { Notebook as ExperimentalNotebook } from "../experimental.ts";
 
 const fixtures = new URL("../../../../protocols/host/", import.meta.url);
 const cell: unknown = JSON.parse(
@@ -31,12 +31,12 @@ describe("scoped events", () => {
     [{ event: "future", data: {} }, false, false],
     [analysisEvent, false, false],
   ])("decodes %j only in its scope", (event, catalog, notebook) => {
-    expect(Schema.is(Host.Event)(event)).toBe(catalog);
-    expect(Schema.is(Notebook.Event)(event)).toBe(notebook);
+    expect(Schema.is(Host.StreamEvent)(event)).toBe(catalog);
+    expect(Schema.is(Notebook.StreamEvent)(event)).toBe(notebook);
   });
 
   it("retains required cursors, empty control data, and custom timestamps", () => {
-    const accepts = Schema.is(Notebook.Event);
+    const accepts = Schema.is(Notebook.StreamEvent);
     expect(accepts({ event: "ready", data: {} })).toBe(false);
     expect(accepts({ event: "ready", id: "", data: {} })).toBe(false);
     expect(
@@ -53,16 +53,19 @@ describe("scoped events", () => {
   });
 
   it("opts into analysis without widening stable streams", () => {
-    expect(Schema.is(Notebook.Event)(analysisEvent)).toBe(false);
-    expect(Schema.is(Host.Event)(analysisEvent)).toBe(false);
-    const decoded = Schema.decodeUnknownSync(Analysis.NotebookEvent)(
-      analysisEvent,
-    );
-    expect(Schema.encodeSync(Analysis.NotebookEvent)(decoded)).toEqual(
+    expect(Schema.is(Notebook.StreamEvent)(analysisEvent)).toBe(false);
+    expect(Schema.is(Host.StreamEvent)(analysisEvent)).toBe(false);
+    const decoded = Schema.decodeUnknownSync(ExperimentalNotebook.StreamEvent)(
       analysisEvent,
     );
     expect(
-      Schema.is(Analysis.NotebookEvent)({ event: "analysis", data: {} }),
+      Schema.encodeSync(ExperimentalNotebook.StreamEvent)(decoded),
+    ).toEqual(analysisEvent);
+    expect(
+      Schema.is(ExperimentalNotebook.StreamEvent)({
+        event: "analysis",
+        data: {},
+      }),
     ).toBe(false);
   });
 });

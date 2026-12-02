@@ -16,7 +16,6 @@ from starlette.responses import (
     Response,
     StreamingResponse,
 )
-from starlette.staticfiles import StaticFiles
 
 from marimo import _loggers
 from marimo._config.manager import get_default_config_manager
@@ -31,6 +30,7 @@ from marimo._server.api.auth import TOKEN_QUERY_PARAM
 from marimo._server.api.deps import AppState
 from marimo._server.files.path_validator import PathValidator
 from marimo._server.router import APIRouter
+from marimo._server.static_assets import static_assets
 from marimo._session.model import SessionMode
 from marimo._templates import (
     home_page_template,
@@ -109,19 +109,26 @@ if not follow_symlinks and _has_symlinks(assets_dir):
         "follow_symlink = true"
     )
 
+
 try:
     router.mount(
         "/assets",
-        app=StaticFiles(
-            directory=assets_dir,
-            follow_symlink=follow_symlinks,
-        ),
+        app=static_assets(assets_dir, follow_symlink=follow_symlinks),
         name="assets",
     )
 except RuntimeError:
     LOGGER.error("Static files not found, skipping mount")
 
 FILE_QUERY_PARAM_KEY = "file"
+
+# Image types served as OpenGraph thumbnails. Other files get the placeholder.
+_OG_THUMBNAIL_MEDIA_TYPES: dict[str, str] = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+}
 
 # Hardening headers for HTML page responses. They supplement the
 # token-stripping redirect below and disable MIME sniffing.
@@ -274,13 +281,20 @@ def og_thumbnail(*, request: Request) -> Response:
                 file_path = normalize_path(marimo_dir / Path(*parts[1:]))
             else:
                 file_path = normalize_path(notebook_dir / rel_path)
+            media_type = _OG_THUMBNAIL_MEDIA_TYPES.get(
+                file_path.suffix.lower()
+            )
             # Only allow serving from the notebook's __marimo__ directory.
             try:
-                if file_path.is_file():
+                if media_type and file_path.is_file():
                     validator.validate_inside_directory(marimo_dir, file_path)
                     return FileResponse(
                         file_path,
-                        headers={"Cache-Control": "max-age=3600"},
+                        media_type=media_type,
+                        headers={
+                            "Cache-Control": "max-age=3600",
+                            "X-Content-Type-Options": "nosniff",
+                        },
                     )
             except HTTPException:
                 # Treat invalid paths as a miss; fall back to placeholder.
@@ -378,9 +392,9 @@ async def index(request: Request) -> Response:
 
         # We have a file key, so we can render the app with the file
         LOGGER.debug(f"File key provided: {file_key}")
-        app_manager = app_state.session_manager.app_manager(file_key)
-        app_config = app_manager.app.config
-        absolute_filepath = app_manager.filename
+        manager = app_state.session_manager
+        app_config = manager.app_config(file_key)
+        absolute_filepath = manager.notebook_path(file_key)
 
         # Pre-compute notebook snapshot for faster initial render
         # Only in sandboxed edit mode where each notebook gets its own IPC
@@ -389,11 +403,11 @@ async def index(request: Request) -> Response:
         if (
             app_state.session_manager.sandbox
             and app_state.mode == SessionMode.EDIT
-            and app_manager.filename
+            and absolute_filepath
         ):
             from marimo._convert.converters import MarimoConvert
 
-            filepath = AsyncPath(app_manager.filename)
+            filepath = AsyncPath(absolute_filepath)
             if await filepath.exists():
                 try:
                     content = await filepath.read_text(encoding="utf-8")
@@ -403,7 +417,7 @@ async def index(request: Request) -> Response:
                 except Exception:
                     LOGGER.debug("Failed to pre-compute notebook snapshot")
 
-        filename = app_manager.filename
+        filename = absolute_filepath
         directory = app_state.session_manager.workspace.directory
         lsp_workspace = _resolve_lsp_workspace(filename, directory)
 
@@ -476,44 +490,25 @@ def _resolve_lsp_workspace(
 
 
 def _inject_service_worker(html: str, file_key: str) -> str:
-    # `file_key` is user-controlled, so emit it as a JSON string literal rather
-    # than interpolating it directly into the JS source. It stays URI-encoded
-    # so it round-trips through the `X-Notebook-Id` header and
-    # `uri_decode_component` on the server.
+    # JSON quoting prevents script injection from user-controlled file keys.
+    # URI encoding keeps the key safe for headers; serve_public_file decodes it.
     return inject_script(
         html,
-        # Register service worker with the notebook ID
-        # Potentially update the service worker and send the notebook ID again.
         f"""
             if ('serviceWorker' in navigator) {{
                 const notebookId = {json_script(uri_encode_component(file_key))};
-                function sendNotebookId(registration) {{
-                    if (registration.active) {{
-                        registration.active.postMessage({{ notebookId }});
-                        return;
+                navigator.serviceWorker.addEventListener('message', (event) => {{
+                    if (event.data?.type === 'marimo:get-notebook-id' && event.ports[0]) {{
+                        event.ports[0].postMessage({{ notebookId }});
                     }}
-                    const worker = registration.installing || registration.waiting;
-                    if (worker) {{
-                        worker.addEventListener('statechange', function() {{
-                            if (worker.state === 'activated') {{
-                                registration.active.postMessage({{ notebookId }});
-                            }}
-                        }});
-                    }}
-                }}
-                navigator.serviceWorker.register('./public-files-sw.js?v=2')
+                }});
+                navigator.serviceWorker.register('./public-files-sw.js?v=3')
                     .then(function(registration) {{
-                        sendNotebookId(registration);
+                        // Older active workers still require the ID at page load.
+                        registration.active?.postMessage({{ notebookId }});
                     }})
                     .catch(function(error) {{
                         console.error('Error registering service worker:', error);
-                    }});
-                navigator.serviceWorker.ready
-                    .then(function(registration) {{
-                        registration.update().then(function() {{ sendNotebookId(registration); }});
-                    }})
-                    .catch(function(error) {{
-                        console.error('Error updating service worker:', error);
                     }});
             }} else {{
                 console.warn(
@@ -672,32 +667,74 @@ def _parse_range_header(
 
 @router.get("/public-files-sw.js")
 async def public_files_service_worker(request: Request) -> Response:
-    """
-    Service worker that adds the notebook ID to the request headers.
-    """
+    """Serve a worker that adds notebook IDs to this app's public-file requests."""
     del request
     return Response(
         content="""
-        let notebookIdPromise = new Promise((resolve) => {
-            self.addEventListener('message', (event) => {
-                if (event.data.notebookId) {
-                    resolve(event.data.notebookId);
+        function requestNotebookId(client) {
+            return new Promise((resolve) => {
+                const channel = new MessageChannel();
+                const finish = (notebookId) => {
+                    clearTimeout(timeout);
+                    channel.port1.close();
+                    channel.port2.close();
+                    resolve(notebookId);
+                };
+                // Closed or unresponsive tabs must not block requests indefinitely.
+                const timeout = setTimeout(() => finish(null), 5000);
+                channel.port1.onmessage = (event) => {
+                    const notebookId = event.data?.notebookId;
+                    finish(typeof notebookId === 'string' ? notebookId : null);
+                };
+                channel.port1.onmessageerror = () => finish(null);
+                try {
+                    client.postMessage(
+                        { type: 'marimo:get-notebook-id' }, [channel.port2]
+                    );
+                } catch {
+                    finish(null);
                 }
             });
-        });
+        }
+
+        function isTopLevelWindow(client) {
+            return client.type === 'window' && client.frameType !== 'nested';
+        }
+
+        async function resolveNotebookId(clientId) {
+            // The requesting tab owns the ID across worker restarts.
+            const client = clientId && await self.clients.get(clientId);
+            if (client && isTopLevelWindow(client)) {
+                return requestNotebookId(client);
+            }
+
+            // Frames, workers, and navigations have no responder of their own.
+            // matchAll lists windows by most recent focus.
+            const windows = await self.clients.matchAll({ type: 'window' });
+            for (const tab of windows.filter(isTopLevelWindow)) {
+                const notebookId = await requestNotebookId(tab);
+                if (notebookId) return notebookId;
+            }
+            return null;
+        }
 
         self.addEventListener('fetch', function(event) {
-            if (event.request.url.includes('/public/')) {
-                event.respondWith(
-                    notebookIdPromise.then(notebookId => {
-                        return fetch(event.request.url, {
-                            headers: {
-                                'X-Notebook-Id': notebookId
-                            }
-                        });
-                    })
-                );
-            }
+            const url = new URL(event.request.url);
+            const publicUrl = new URL('public/', self.registration.scope);
+            if (url.origin !== publicUrl.origin ||
+                !url.pathname.startsWith(publicUrl.pathname)) return;
+
+            event.respondWith((async () => {
+                const notebookId = await resolveNotebookId(event.clientId);
+                if (!notebookId) return fetch(event.request);
+                const headers = new Headers(event.request.headers);
+                headers.set('X-Notebook-Id', notebookId);
+                return fetch(new Request(event.request, {
+                    headers,
+                    // Image requests use no-cors, which strips custom headers.
+                    mode: 'same-origin',
+                }));
+            })());
         });
         """,
         media_type="application/javascript",
@@ -715,9 +752,9 @@ async def serve_public_file(request: Request) -> Response:
     if notebook_id:
         # Decode notebook ID
         notebook_id = uri_decode_component(notebook_id)
-        app_manager = app_state.session_manager.app_manager(notebook_id)
-        if app_manager.filename:
-            notebook_dir = Path(app_manager.filename).parent
+        notebook_path = app_state.session_manager.notebook_path(notebook_id)
+        if notebook_path:
+            notebook_dir = Path(notebook_path).parent
         else:
             notebook_dir = Path.cwd()
         public_dir = notebook_dir / "public"

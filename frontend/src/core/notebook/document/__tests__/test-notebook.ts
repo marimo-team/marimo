@@ -23,6 +23,12 @@ export function createTestNotebook(
 ) {
   const host = createTestHost(initial);
   const source = atom<Document | null>(initial);
+  // Like the replica, a reset empties the source but keeps what is shown.
+  const shown = atom<Document | null>(initial);
+  function deliver(document: Document) {
+    store.set(source, document);
+    store.set(shown, document);
+  }
   const requests: PendingRequest[] = [];
   const waiting: Deferred<PendingRequest>[] = [];
   const documents: Document[] = [];
@@ -82,6 +88,7 @@ export function createTestNotebook(
   });
   const notebook = {
     documentAtom: source,
+    shownDocumentAtom: shown,
     backendAtom: atom(fakeBackend({ edit })),
     edit,
   };
@@ -109,7 +116,7 @@ export function createTestNotebook(
         );
         apply([
           {
-            kind: "put_cell",
+            kind: "replace_cell",
             base_etag: cell.etag,
             cell: {
               id,
@@ -122,7 +129,7 @@ export function createTestNotebook(
         ]);
       },
       createCell(cell: Protocol.CellInput) {
-        apply([{ kind: "put_cell", base_etag: null, cell }]);
+        apply([{ kind: "create_cell", cell }]);
       },
       deleteCell(id: Protocol.CellId) {
         const cell = host.document().cells.get(id);
@@ -135,7 +142,7 @@ export function createTestNotebook(
           next !== undefined,
           "No document update is waiting for delivery",
         );
-        store.set(source, next);
+        deliver(next);
       },
       reset() {
         documents.length = 0;
@@ -143,7 +150,12 @@ export function createTestNotebook(
       },
       deliverSnapshot() {
         documents.length = 0;
-        store.set(source, host.document());
+        deliver(host.document());
+      },
+      /** Complete a reset with another notebook, as session brokering can. */
+      deliverSnapshotOf(document: Document) {
+        documents.length = 0;
+        deliver(document);
       },
     },
   };

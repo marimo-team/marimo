@@ -6,20 +6,30 @@ import type { Schema } from "effect";
 import { Host, Notebook, Project } from "./model/Catalog.ts";
 import { Cell, Document } from "./model/Document.ts";
 import { Execution, Run } from "./model/Execution.ts";
-import { Console, Display, Input, Variable } from "./model/Items.ts";
+import { Console, Input, Output, Variable } from "./model/Items.ts";
 import { Attachment, Runtime } from "./model/Runtime.ts";
 
 /** The catalog stream is `/events`. A notebook stream is `/notebooks/{notebook_id}/events`. */
 export type StreamName = "catalog" | "notebook";
 
-export interface ObjectKind {
+interface Published {
   /** Names the object's event and its field in that event's data. */
   readonly kind: string;
   readonly schema: Schema.Constraint;
   readonly streams: ReadonlyArray<StreamName>;
-  /** Whether the object has a `<kind>.removed` event. */
-  readonly removable: boolean;
 }
+
+/** An object with a `<kind>.removed` event, which names the object by its `id`. */
+export interface RemovableObjectDefinition extends Published {
+  readonly schema: Schema.Constraint & {
+    readonly fields: { readonly id: Schema.Constraint };
+  };
+  readonly removable: true;
+}
+
+export type ObjectDefinition =
+  | RemovableObjectDefinition
+  | (Published & { readonly removable: false });
 
 const catalog = ["catalog"] as const;
 const notebook = ["notebook"] as const;
@@ -35,8 +45,8 @@ export const objects = [
   { kind: "attachment", schema: Attachment, streams: both, removable: true },
   { kind: "run", schema: Run, streams: notebook, removable: true },
   { kind: "execution", schema: Execution, streams: notebook, removable: true },
+  { kind: "output", schema: Output, streams: notebook, removable: false },
   { kind: "console", schema: Console, streams: notebook, removable: true },
-  { kind: "display", schema: Display, streams: notebook, removable: true },
   { kind: "input", schema: Input, streams: notebook, removable: false },
   { kind: "variable", schema: Variable, streams: notebook, removable: true },
-] as const satisfies ReadonlyArray<ObjectKind>;
+] as const satisfies ReadonlyArray<ObjectDefinition>;

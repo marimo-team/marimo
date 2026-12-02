@@ -46,6 +46,9 @@ if TYPE_CHECKING:
 @pytest.fixture
 def session_and_consumer() -> Iterator[tuple[SessionImpl, Mock]]:
     consumer = Mock(spec=SessionConsumer)
+    consumer.notify_decoded.side_effect = lambda raw, _decoded: (
+        consumer.notify(raw)
+    )
     consumer.consumer_id = ConsumerId("main")
     consumer.connection_state.return_value = ConnectionState.OPEN
     session = SessionImpl(
@@ -167,7 +170,7 @@ async def test_reconnect_snapshot_precedes_a_queued_live_update(
         connection=MagicMock(),
         notebook=None,
         bridge=MagicMock(),
-        types=None,
+        kinds=None,
         cursor=None,
         manager=MagicMock(mode=SessionMode.EDIT),
         params=ConnectionParams(
@@ -234,3 +237,214 @@ def test_queue_can_be_reused_after_its_listener_loop_closes(
         consumer.notify.assert_not_called()
     finally:
         listener.on_detach()
+
+
+def test_retained_cell_output_does_not_change_delivery(
+    session_and_consumer: tuple[SessionImpl, Mock],
+) -> None:
+    from marimo._messaging.cell_output import CellChannel, CellOutput
+    from marimo._messaging.notification import CellNotification
+    from marimo._types.ids import CellId_t
+
+    session, consumer = session_and_consumer
+    first = CellNotification(
+        cell_id=CellId_t("cell"),
+        status="running",
+        console=[
+            CellOutput(
+                channel=CellChannel.STDOUT, data="first", mimetype="text/plain"
+            )
+        ],
+    )
+    session.notify(first, from_consumer_id=None)
+    second = CellNotification(
+        cell_id=first.cell_id,
+        console=[
+            CellOutput(
+                channel=CellChannel.STDOUT,
+                data="second",
+                mimetype="text/plain",
+            )
+        ],
+    )
+    raw = serialize_kernel_message(second)
+    session.notify(raw, from_consumer_id=None)
+    delivered_raw, delivered = consumer.notify_decoded.call_args.args
+    assert delivered_raw is raw
+    assert serialize_kernel_message(delivered) == raw
+    assert delivered.status is None
+    assert (
+        session.session_view.cell_notifications[first.cell_id].status
+        == "running"
+    )
+    assert delivered == second
+
+    # Mutating retained nested output must not mutate messages held by consumers.
+    retained = session.session_view.cell_notifications[first.cell_id]
+    assert isinstance(retained.console, list)
+    retained.console[-1].data = "changed by retention"
+    assert serialize_kernel_message(delivered) == raw
+
+
+@pytest.mark.parametrize("serialized", [False, True])
+def test_session_decodes_once_for_all_recipients(
+    session_and_consumer: tuple[SessionImpl, Mock], serialized: bool
+) -> None:
+    from unittest.mock import patch
+
+    from marimo._messaging.serde import _notification_decoder
+
+    session, first = session_and_consumer
+    second = Mock(spec=SessionConsumer)
+    second.consumer_id = ConsumerId("second")
+    second.connection_state.return_value = ConnectionState.OPEN
+    session.connect_consumer(second, main=False)
+    notification = _progress("Downloading\n")
+    raw = serialize_kernel_message(notification)
+    decoder = Mock(wraps=_notification_decoder())
+    with (
+        patch(
+            "marimo._messaging.serde._notification_decoder",
+            return_value=decoder,
+        ),
+        patch.object(
+            session.session_view,
+            "add_notification",
+            wraps=session.session_view.add_notification,
+        ) as retain,
+    ):
+        session.notify(
+            raw if serialized else notification, from_consumer_id=None
+        )
+
+    assert decoder.decode.call_count == int(serialized)
+    shared = retain.call_args.args[0]
+    assert first.notify_decoded.call_args.args[1] is shared
+    assert second.notify_decoded.call_args.args[1] is shared
+    assert first.notify.call_args.args[0] == raw
+    if serialized:
+        assert first.notify.call_args.args[0] is raw
+    else:
+        assert shared is notification
+
+    second.notify_decoded.reset_mock()
+    session.notify(notification, from_consumer_id=second.consumer_id)
+    second.notify_decoded.assert_not_called()
+
+
+@pytest.mark.parametrize("serialized", [False, True])
+def test_sql_previews_do_not_change_queued_editor_events(
+    session_and_consumer: tuple[SessionImpl, Mock], serialized: bool
+) -> None:
+    from marimo._core.stream import RoutedEvent
+    from marimo._data.models import (
+        Database,
+        DataSourceConnection,
+        DataTable,
+        Schema,
+    )
+    from marimo._messaging.notification import (
+        DataSourceConnectionsNotification,
+        SQLDatabaseMetadata,
+        SQLMetadata,
+        SQLSchemaListPreviewNotification,
+        SQLTableListPreviewNotification,
+        SQLTablePreviewNotification,
+    )
+    from marimo._server.host.events import MarimoEvent
+    from marimo._types.ids import RequestId
+
+    session, _ = session_and_consumer
+    handler = SessionEventStream(
+        connection=MagicMock(),
+        notebook=None,
+        bridge=MagicMock(),
+        kinds=None,
+        cursor=None,
+        manager=MagicMock(mode=SessionMode.EDIT),
+        params=ConnectionParams(
+            session_id=SessionId("sql-editor"),
+            file_key="notebook.py",
+            kiosk=False,
+            auto_instantiate=False,
+        ),
+    )
+    handler.status = ConnectionState.OPEN
+    session.connect_consumer(handler, main=False)
+    metadata = SQLMetadata(
+        connection="connection",
+        database="db",
+        schema="child",
+        schema_path=["parent", "child"],
+    )
+    table = DataTable(
+        name="table",
+        source_type="connection",
+        source="db",
+        columns=[],
+        num_rows=10,
+        num_columns=0,
+        variable_name=None,
+    )
+    notifications = [
+        DataSourceConnectionsNotification(
+            connections=[
+                DataSourceConnection(
+                    source="duckdb",
+                    name="connection",
+                    dialect="duckdb",
+                    display_name="connection",
+                    databases=[
+                        Database(name="db", dialect="duckdb", schemas=[])
+                    ],
+                )
+            ]
+        ),
+        SQLSchemaListPreviewNotification(
+            request_id=RequestId("schemas"),
+            metadata=SQLDatabaseMetadata(
+                connection="connection", database="db"
+            ),
+            schemas=[Schema(name="parent", tables=[])],
+        ),
+        SQLSchemaListPreviewNotification(
+            request_id=RequestId("children"),
+            metadata=SQLDatabaseMetadata(
+                connection="connection",
+                database="db",
+                schema_path=["parent"],
+            ),
+            schemas=[Schema(name="child", tables=[])],
+        ),
+        SQLTableListPreviewNotification(
+            request_id=RequestId("tables"),
+            metadata=metadata,
+            tables=[table],
+        ),
+        SQLTablePreviewNotification(
+            request_id=RequestId("table"),
+            metadata=metadata,
+            table=table,
+        ),
+    ]
+    expected = [
+        serialize_kernel_message(notification)
+        for notification in notifications
+    ]
+    for notification, raw in zip(notifications, expected, strict=True):
+        session.notify(
+            raw if serialized else notification, from_consumer_id=None
+        )
+
+    database = session.session_view.data_connectors.connections[0].databases[0]
+    retained = database.schemas[0].child_schemas[0].tables[0]
+    assert retained == table
+    retained.num_rows = 20
+
+    actual = []
+    while not handler._events.empty():
+        event = handler._events.get_nowait()
+        assert isinstance(event, RoutedEvent)
+        assert isinstance(event.event, MarimoEvent)
+        actual.append(serialize_kernel_message(event.event.data.marimo))
+    assert actual == expected

@@ -6,7 +6,10 @@ import { expect, it } from "vitest";
 import * as S from "../Schemas.ts";
 import * as Host from "../Host.ts";
 import * as Notebook from "../Notebook.ts";
-import * as Analysis from "../experimental/Analysis.ts";
+import {
+  Notebook as ExperimentalNotebook,
+  Schemas as ExperimentalSchemas,
+} from "../experimental.ts";
 
 const root = new URL("../../../../protocols/host/", import.meta.url);
 const fixtures = new URL("fixtures/", root);
@@ -15,20 +18,24 @@ function read(name: string): unknown {
 }
 
 const records = {
+  "../experimental/analysis/fixtures/analysis.json":
+    ExperimentalSchemas.Analysis,
+  "../experimental/analysis/fixtures/diagnostic.json":
+    ExperimentalSchemas.CellDiagnostic,
   "record.json": S.HostRecord,
   "cell.json": S.Cell,
   "cell-withheld.json": S.Cell,
   "edit.json": S.EditRequest,
   "stale-edit-request.json": S.EditRequest,
   "edit-response.json": S.EditResponse,
+  "../experimental/emit/fixtures/emit-request.json":
+    ExperimentalSchemas.EmitRequest,
   "execution-restored.json": S.Execution,
   "run-cells-request.json": S.RunRequest,
   "execute-request.json": S.ExecuteRequest,
   "input-reply-request.json": S.InputReplyRequest,
   "input-reply-response.json": S.Input,
   "interrupt-runtime-response.json": S.Runtime,
-  "../experimental/analysis/fixtures/analysis.json": Analysis.Analysis,
-  "../experimental/analysis/fixtures/diagnostic.json": S.Error,
 };
 
 it.each(Object.entries(records))(
@@ -39,6 +46,12 @@ it.each(Object.entries(records))(
     expect(Schema.encodeSync(schema)(decoded)).toEqual(input);
   },
 );
+
+it("exposes the object kinds of each contract", () => {
+  expect(Schema.is(S.ObjectKind)("analysis")).toBe(false);
+  expect(Schema.is(ExperimentalSchemas.ObjectKind)("analysis")).toBe(true);
+  expect(ExperimentalSchemas.NotebookId).toBe(S.NotebookId);
+});
 
 it.each(readdirSync(new URL("problems/", fixtures)))(
   "accepts existing problem %s",
@@ -55,10 +68,10 @@ it.each([
 ])("decodes events from %s", (name) => {
   const text = readFileSync(new URL(name, fixtures), "utf8");
   const schema = name.startsWith("../experimental/")
-    ? Analysis.NotebookEvent
+    ? ExperimentalNotebook.StreamEvent
     : ["events.sse", "events-reset.sse"].includes(name)
-      ? Host.Event
-      : Notebook.Event;
+      ? Host.StreamEvent
+      : Notebook.StreamEvent;
   let count = 0;
   for (const frame of text.split(/\r?\n\r?\n/)) {
     const event = /^event: (.+)$/m.exec(frame)?.[1];
@@ -118,7 +131,7 @@ it("retains nullable, omitted, arbitrary JSON, and forward-compatible field sema
     }),
   ).toEqual({ type: "future/problem", title: "Future", status: 409 });
   expect(() =>
-    Schema.decodeUnknownSync(Notebook.Event)({
+    Schema.decodeUnknownSync(Notebook.StreamEvent)({
       id: "1",
       event: "ready",
       data: { unexpected: 1 },
@@ -149,7 +162,7 @@ it("enforces integer, array, and nullable attachment constraints without narrowi
     identity: null,
     name: null,
     kind: "client",
-    since: "2026-01-01T00:00:00Z",
+    created_at: "2026-01-01T00:00:00Z",
   };
   expect(Schema.decodeUnknownSync(S.Attachment)(attachment)).toEqual(
     attachment,

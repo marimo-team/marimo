@@ -26,6 +26,7 @@ describe("operations", () => {
       | "notebook.delete"
       | "notebook.events"
       | "notebook.edit"
+      | "notebook.emit"
       | "notebook.save"
       | "notebook.open"
       | "runtime.start"
@@ -33,7 +34,7 @@ describe("operations", () => {
       | "runtime.restart"
       | "runtime.run"
       | "runtime.execute"
-      | "runtime.input"
+      | "input.reply"
       | "runtime.interrupt"
       | "runtime.cancel"
     >();

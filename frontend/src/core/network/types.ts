@@ -13,7 +13,6 @@ export type CellConfig = schemas["CellConfig"];
  * idle: not running.
  * disabled-transitively: disabled because an ancestor was disabled.
  */
-export type RuntimeState = schemas["CellNotification"]["status"];
 export type CodeCompletionRequest = schemas["CodeCompletionRequest"];
 export type AutoExportAsIPYNBRequest = schemas["AutoExportAsIPYNBRequest"];
 export type AutoExportAsMarkdownRequest =
@@ -72,7 +71,6 @@ export type SandboxResponse = schemas["SandboxResponse"];
 export type UpdateManifestRequest = schemas["UpdateManifestRequest"];
 export type SyncSandboxResponse = schemas["SyncSandboxResponse"];
 export type PackageOperationResponse = schemas["PackageOperationResponse"];
-export type InstantiateNotebookRequest = schemas["InstantiateNotebookRequest"];
 export type MarimoConfig = schemas["MarimoConfig"];
 export type MarimoFile = schemas["MarimoFile"];
 export type ListSecretKeysRequest = schemas["ListSecretKeysRequest"];
@@ -147,7 +145,6 @@ export type StorageDownloadRequest = schemas["StorageDownloadRequest"];
 export interface RunRequests {
   sendComponentValues: (request: UpdateUIElementValuesRequest) => Promise<null>;
   sendModelValue: (request: ModelRequest) => Promise<null>;
-  sendInstantiate: (request: InstantiateNotebookRequest) => Promise<null>;
   sendFunctionRequest: (request: InvokeFunctionRequest) => Promise<null>;
 }
 
@@ -187,6 +184,7 @@ export interface EditRequests {
   getUsageStats: () => Promise<UsageResponse>;
   getEnvironmentInfo: () => Promise<EnvironmentInfo>;
   // Debugger
+  sendPdbReply: (request: schemas["PdbInputReplyRequest"]) => Promise<null>;
   sendPdb: (request: DebugCellRequest) => Promise<null>;
   sendSetBreakpoints: (request: SetBreakpointsRequest) => Promise<null>;
   // File explorer requests

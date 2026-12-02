@@ -2,13 +2,19 @@
 
 [`Host.Api`](src/Host.ts) defines the [host protocol](../../protocols/host/spec.md)
 with Effect's `HttpApi`. The same definition gives server handler types, an
-Effect HTTP client, and the [OpenAPI document](../../protocols/host/README.md#get-the-openapi-document)
-that the Python and TypeScript generators read.
+Effect HTTP client, the [OpenAPI document](../../protocols/host/README.md#get-the-openapi-document),
+and marimo's Python bindings, which [scripts/python.ts](scripts/python.ts) writes.
 
-Start with [`Objects.ts`](src/Objects.ts), the table of objects a host
-publishes. The events come from that table, and an
-[experimental feature](../../protocols/host/experimental/README.md) appends
-rows to it.
+[Objects.ts](src/Objects.ts) lists the objects a host publishes and the streams
+that carry them. To include all experimental objects and notebook endpoints,
+use the experimental entrypoint in the examples below:
+
+```ts
+import { Host } from "@marimo-team/host-protocol/experimental";
+```
+
+See [experimental features](../../protocols/host/experimental/README.md) for
+how to add a feature.
 
 ## Implement a host
 
@@ -21,8 +27,9 @@ const NotebookRoutes = HttpApiBuilder.group(Host.Api, "Notebook", (handlers) =>
 );
 ```
 
-A host also provides a layer for `Host.HostToken`, which admits requests that
-carry the host record's token.
+Provide `Host.RequestValidation.layer` to the route groups to return an
+`invalid-request` problem when a request fails decoding. Also provide a layer
+for `Host.HostToken` that checks the host record's token.
 
 ## Connect with Effect
 

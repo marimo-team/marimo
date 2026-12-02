@@ -3,51 +3,69 @@
 /** The active notebook's executions and runtime as the editor reads them. */
 
 import type * as Protocol from "@marimo-team/client/protocol";
-import { atom, type createStore } from "jotai";
-import type { CellMessage } from "@/core/kernel/messages";
+import { dequal } from "dequal";
+import { atom, type Atom, type createStore } from "jotai";
+import { atomFamily, selectAtom } from "jotai/utils";
+import type { CellId } from "@/core/cells/ids";
+import type { Outline } from "@/core/cells/outline";
+import { parseOutline } from "@/core/dom/outline";
 import {
   ConnectionState,
   type Executions,
   type NotebookReplica,
+  type ReplicaFrame,
   type Results,
 } from "@/core/notebook/replica";
-import { activeNotebookReplicaAtom } from "@/core/session/active-notebook";
+import { atomWithSelectedInputs } from "@/core/state/atom-with-selected-inputs";
+import { arrayShallowEquals } from "@/utils/arrays";
+import {
+  activeNotebookReplicaAtom,
+  activeNotebookFrameAtom,
+} from "@/core/session/active-notebook";
 import { type CellFreshnessInputs, freshnessOf } from "./freshness";
-import type { CellOutputInputs } from "./output";
+import {
+  type CellOutputInputs,
+  type ClearedOutput,
+  type CellOutput,
+  resultOutput,
+  shownCellExecution,
+  shownExecution,
+  scratchOutputView,
+} from "./output";
 import {
   anyRunning,
+  blockedDescendants,
   type CellExecutionInputs,
   queuedOrRunningCount,
+  executionView,
+  awaitingRun,
 } from "./select";
+import { shown } from "@/core/notebook/replica";
 
 type Store = ReturnType<typeof createStore>;
 
 const NO_EXECUTIONS: Executions = {
+  variables: new Map(),
   runs: new Map(),
   executions: new Map(),
   latest: new Map(),
+  results: new Map(),
+  scratch: null,
 };
 const NO_RESULTS: Results = new Map();
-const NO_CELLS: ReadonlyMap<Protocol.CellId, Protocol.Cell> = new Map();
+const NO_CELLS: ReadonlyMap<Protocol.CellId, Protocol.CellOutput> = new Map();
 const NO_REQUESTS: ReadonlySet<RunRequest> = new Set();
 const NO_REQUESTED: ReadonlySet<Protocol.CellId> = new Set();
 const NO_BLOCKED: ReadonlySet<Protocol.CellId> = new Set();
-const NO_CLEARED: ReadonlyMap<Protocol.CellId, Protocol.ExecutionId> =
-  new Map();
+const NO_CLEARED: ReadonlyMap<Protocol.CellId, ClearedOutput> = new Map();
 
 /** The notebook a replica is showing, which the editor's marks belong to. */
 interface ShownNotebook {
   readonly replica: NotebookReplica;
   readonly id: Protocol.NotebookId;
+  readonly generation: number;
 }
 
-/**
- * What the editor marks about cells of one replica's notebook.
- *
- * The marks refer to cells by id, which another notebook, or the same one
- * after a reconnect, reuses with different executions behind it. They
- * therefore count only for the replica and host notebook they belong to.
- */
 type Marks<T> = {
   readonly notebook: ShownNotebook;
   readonly value: T;
@@ -76,139 +94,341 @@ export interface RunRequest {
  */
 const requestsAtom = atom<Marks<ReadonlySet<RunRequest>>>(null);
 
-/**
- * Cells the kernel reports as blocked by a disabled ancestor. Written only
- * by `observeCellMessage`.
- *
- * TODO(MO-8463): Derive from the document and the analysis stream.
- */
-const blockedCellsAtom = atom<Marks<ReadonlySet<Protocol.CellId>>>(null);
+function sameNotebook(
+  marked: ShownNotebook,
+  shown: ShownNotebook | null,
+): boolean {
+  return (
+    shown !== null &&
+    marked.replica === shown.replica &&
+    marked.id === shown.id &&
+    marked.generation === shown.generation
+  );
+}
 
-function current<T>(
-  marks: Marks<T>,
-  replica: NotebookReplica | null,
-  notebookId: Protocol.NotebookId | null,
-  empty: T,
-): T {
-  return marks !== null &&
-    marks.notebook.replica === replica &&
-    marks.notebook.id === notebookId
+function current<T>(marks: Marks<T>, shown: ShownNotebook | null, empty: T): T {
+  return marks !== null && sameNotebook(marks.notebook, shown)
     ? marks.value
     : empty;
 }
 
-function shownNotebook(store: Store): ShownNotebook | null {
-  const replica = store.get(activeNotebookReplicaAtom);
-  const notebook = replica === null ? null : store.get(replica.notebookAtom);
-  return replica === null || notebook === null
-    ? null
-    : { replica, id: notebook.id };
+type ReplicaSource = Atom<ReplicaFrame | null>;
+
+function createShownNotebookAtom(source: ReplicaSource) {
+  return atom((get): ShownNotebook | null => {
+    const replica = get(activeNotebookReplicaAtom);
+    const state = get(source);
+    if (replica === null || state === null) {
+      return null;
+    }
+    const notebook = get(state.notebookAtom);
+    return notebook === null
+      ? null
+      : { replica, id: notebook.id, generation: get(state.generationAtom) };
+  });
 }
 
-function mark<T>(store: Store, value: T): Marks<T> {
-  const notebook = shownNotebook(store);
-  return notebook === null ? null : { notebook, value };
-}
+const shownNotebookAtom = createShownNotebookAtom(activeNotebookReplicaAtom);
 
-/**
- * Whether `request` still belongs to the notebook being shown.
- *
- * Between a reset and the next snapshot the replica has no notebook for a
- * moment. That says nothing about where the request belongs, so it does
- * not count against it. Another replica, or another notebook on the same
- * replica, does.
- */
+/** Whether the request still belongs to the current stream. */
 export function isCurrent(store: Store, request: RunRequest): boolean {
-  const replica = store.get(activeNotebookReplicaAtom);
-  if (replica !== request.notebook.replica) {
-    return false;
-  }
-  const notebook = store.get(replica.notebookAtom);
-  return notebook === null || notebook.id === request.notebook.id;
+  return sameNotebook(request.notebook, store.get(shownNotebookAtom));
 }
 
-/** Cells named by pending requests made in the notebook now shown. */
-const requestedCellsAtom = atom((get) => {
-  const replica = get(activeNotebookReplicaAtom);
-  const notebookId =
-    replica === null ? null : (get(replica.notebookAtom)?.id ?? null);
-  const requests = current(get(requestsAtom), replica, notebookId, NO_REQUESTS);
-  return requests.size === 0
-    ? NO_REQUESTED
-    : new Set([...requests].flatMap((request) => request.cells));
-});
+function createExecutionInputsAtom(source: ReplicaSource) {
+  const notebookAtom = createShownNotebookAtom(source);
+  const requestedCellsAtom = atom((get) => {
+    const requests = current(get(requestsAtom), get(notebookAtom), NO_REQUESTS);
+    return requests.size === 0
+      ? NO_REQUESTED
+      : new Set([...requests].flatMap((request) => request.cells));
+  });
+  const blockedCellsAtom = atom((get) => {
+    const replica = get(source);
+    const view = replica && get(replica.analysisAtom);
+    const shownBlocked = view
+      ? blockedDescendants(view.analysis, view.document.cells.values())
+      : NO_BLOCKED;
+    return {
+      shownBlocked,
+      blocked: view?.freshness === "current" ? shownBlocked : NO_BLOCKED,
+    };
+  });
+  return atom((get): CellExecutionInputs => {
+    const replica = get(source);
+    const document = replica === null ? null : get(replica.shownDocumentAtom);
+    return {
+      executions:
+        replica === null ? NO_EXECUTIONS : get(replica.executionsAtom),
+      results: replica === null ? NO_RESULTS : get(replica.resultsAtom),
+      cells: document?.cells ?? NO_CELLS,
+      requested: get(requestedCellsAtom),
+      ...get(blockedCellsAtom),
+      runtimeId:
+        replica === null ? null : (get(replica.runtimeAtom)?.id ?? null),
+    };
+  });
+}
 
-/** What every cell's view derives from. Pair with `cellExecutionView`. */
-export const cellExecutionInputsAtom = atom((get): CellExecutionInputs => {
-  const replica = get(activeNotebookReplicaAtom);
-  const notebookId =
-    replica === null ? null : (get(replica.notebookAtom)?.id ?? null);
-  const document = replica === null ? null : get(replica.documentAtom);
-  return {
-    executions: replica === null ? NO_EXECUTIONS : get(replica.executionsAtom),
-    results: replica === null ? NO_RESULTS : get(replica.resultsAtom),
-    cells: document?.cells ?? NO_CELLS,
-    requested: get(requestedCellsAtom),
-    blocked: current(get(blockedCellsAtom), replica, notebookId, NO_BLOCKED),
-  };
-});
-
-const cellFreshnessInputsAtom = atom((get): CellFreshnessInputs => {
-  const replica = get(activeNotebookReplicaAtom);
-  const document = replica === null ? null : get(replica.documentAtom);
-  // Results can arrive before the confirmed document on a snapshot. Until
-  // the document is ready there is nothing to compare them against.
-  if (replica === null || document === null) {
-    return { cells: NO_CELLS, executions: NO_EXECUTIONS, results: NO_RESULTS };
-  }
-  return {
-    cells: document.cells,
-    executions: get(replica.executionsAtom),
-    results: get(replica.resultsAtom),
-  };
-});
-
-/** Freshness by cell id, indexed once per change to its inputs. */
-export const cellFreshnessAtom = atom((get) =>
-  freshnessOf(get(cellFreshnessInputsAtom)),
+/** Current received state for commands and runtime gates. */
+export const cellExecutionInputsAtom = createExecutionInputsAtom(
+  activeNotebookReplicaAtom,
+);
+/** Display state for cell views. */
+export const frameCellExecutionInputsAtom = createExecutionInputsAtom(
+  activeNotebookFrameAtom,
 );
 
-/** Results this browser cleared, by execution id, until a newer one lands. */
+function createFreshnessAtom(source: ReplicaSource) {
+  const inputsAtom = selectAtom(
+    atom((get): CellFreshnessInputs => {
+      const replica = get(source);
+      const document = replica === null ? null : get(replica.shownDocumentAtom);
+      // Snapshot results may arrive before their document.
+      if (replica === null || document === null) {
+        return {
+          cells: NO_CELLS,
+          executions: NO_EXECUTIONS,
+          results: NO_RESULTS,
+        };
+      }
+      return {
+        cells: document.cells,
+        executions: get(replica.executionsAtom),
+        results: get(replica.resultsAtom),
+      };
+    }),
+    (inputs) => inputs,
+    (a, b) =>
+      a.cells === b.cells &&
+      a.executions.variables === b.executions.variables &&
+      a.executions.latest === b.executions.latest &&
+      sameRecords(a.executions.executions, b.executions.executions) &&
+      sameRecords(a.results, b.results),
+  );
+  return atom((get) => freshnessOf(get(inputsAtom)));
+}
+
+function sameRecords<
+  K,
+  V extends { readonly record: Protocol.ExecutionOutput } | null,
+>(a: ReadonlyMap<K, V>, b: ReadonlyMap<K, V>): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (a.size !== b.size) {
+    return false;
+  }
+  for (const [id, value] of a) {
+    if (!b.has(id) || value?.record !== b.get(id)?.record) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Freshness by cell id, indexed once per change to its inputs. */
+export const cellFreshnessAtom = createFreshnessAtom(activeNotebookReplicaAtom);
+export const frameCellFreshnessAtom = createFreshnessAtom(
+  activeNotebookFrameAtom,
+);
+
+/** What each cell showed when this browser cleared it. */
 const clearedOutputsAtom =
-  atom<Marks<ReadonlyMap<Protocol.CellId, Protocol.ExecutionId>>>(null);
+  atom<Marks<ReadonlyMap<Protocol.CellId, ClearedOutput>>>(null);
+
+const displayedNotebookAtom = atom((get): ShownNotebook | null => {
+  const replica = get(activeNotebookReplicaAtom);
+  const frame = get(activeNotebookFrameAtom);
+  const document = frame === null ? null : get(frame.shownDocumentAtom);
+  return replica === null || frame === null || document === null
+    ? null
+    : {
+        replica,
+        id: document.revision.notebook_id,
+        generation: get(frame.generationAtom),
+      };
+});
 
 /** What every cell's output derives from. Pair with `cellOutputView`. */
 export const cellOutputInputsAtom = atom((get): CellOutputInputs => {
-  const replica = get(activeNotebookReplicaAtom);
-  const notebookId =
-    replica === null ? null : (get(replica.notebookAtom)?.id ?? null);
+  const frame = get(activeNotebookFrameAtom);
   return {
-    executions: replica === null ? NO_EXECUTIONS : get(replica.executionsAtom),
-    results: replica === null ? NO_RESULTS : get(replica.resultsAtom),
-    cleared: current(get(clearedOutputsAtom), replica, notebookId, NO_CLEARED),
+    executions: frame === null ? NO_EXECUTIONS : get(frame.executionsAtom),
+    results: frame === null ? NO_RESULTS : get(frame.resultsAtom),
+    cleared: current(
+      get(clearedOutputsAtom),
+      get(displayedNotebookAtom),
+      NO_CLEARED,
+    ),
+    cells:
+      frame === null ? NO_CELLS : (get(frame.documentAtom)?.cells ?? NO_CELLS),
   };
 });
 
-/** Hide what `cellIds` show now, until each has a newer result. */
+/** What every cell shows, by cell id. Pair with `cellOutputAtom` for one cell. */
+const outputCellIdsAtom = selectAtom(
+  cellOutputInputsAtom,
+  (inputs) => [
+    ...new Set([...inputs.results.keys(), ...inputs.executions.latest.keys()]),
+  ],
+  arrayShallowEquals,
+);
+
+export const cellOutputsAtom = atom((get) => {
+  const outputs = new Map<CellId, CellOutput>();
+  for (const id of get(outputCellIdsAtom)) {
+    const output = get(cellOutputAtom(id));
+    if (output !== null) {
+      outputs.set(id, output);
+    }
+  }
+  return outputs;
+});
+
+function latestFor(executions: Executions, id: Protocol.CellId) {
+  const latest = executions.latest.get(id);
+  return latest === undefined ? undefined : executions.executions.get(latest);
+}
+
+export const cellExecutionAtom = atomFamily((id: Protocol.CellId) => {
+  const view = atomWithSelectedInputs(
+    frameCellExecutionInputsAtom,
+    (inputs) =>
+      [
+        latestFor(inputs.executions, id)?.record,
+        inputs.results.get(id)?.record,
+        inputs.cells.get(id),
+        inputs.requested.has(id),
+        inputs.blocked.has(id),
+        inputs.shownBlocked.has(id),
+        inputs.runtimeId,
+        inputs.executions.runs,
+      ] as const,
+    ([
+      record,
+      result,
+      cell,
+      requested,
+      blocked,
+      shownBlocked,
+      runtimeId,
+      runs,
+    ]) => {
+      return executionView({
+        latest: record ?? null,
+        result: result ?? null,
+        blocked,
+        shownBlocked,
+        runtimeId,
+        queued:
+          cell !== undefined &&
+          !cell.config.disabled &&
+          !blocked &&
+          (requested ||
+            awaitingRun(runs, id, record?.run_id ?? result?.run_id)),
+      });
+    },
+  );
+  return selectAtom(view, (execution) => execution, dequal);
+});
+
+/** One cell's output, derived only when its display inputs change. */
+export const cellOutputAtom = atomFamily((id: CellId) => {
+  const view = atomWithSelectedInputs(
+    cellOutputInputsAtom,
+    (inputs) => {
+      const latest = latestFor(inputs.executions, id);
+      return [
+        latest?.record,
+        latest?.output,
+        latest?.outputVersion,
+        inputs.results.get(id),
+        inputs.cleared.get(id),
+        inputs.cells.get(id),
+      ] as const;
+    },
+    ([record, output, outputVersion, result, cleared, cell]) => {
+      const showing = shownCellExecution(
+        record
+          ? {
+              record,
+              output: output ?? null,
+              outputVersion: outputVersion ?? 0,
+            }
+          : undefined,
+        result ?? null,
+      );
+      return resultOutput(showing, cell, cleared);
+    },
+  );
+  return selectAtom(view, (output) => output, dequal);
+});
+
+/** Shared by scratchpad consumers; cell output and console updates leave it alone. */
+export const scratchOutputAtom = selectAtom(
+  atomWithSelectedInputs(
+    cellOutputInputsAtom,
+    ({ executions }) => [executions.scratch, executions.scratchFailure],
+    ([scratch, scratchFailure]) =>
+      scratchOutputView({ scratch, scratchFailure }),
+  ),
+  (output) => output,
+  dequal,
+);
+
+export const cellFreshnessForAtom = atomFamily((id: Protocol.CellId) =>
+  selectAtom(
+    frameCellFreshnessAtom,
+    (freshness) => freshness(id),
+    (a, b) =>
+      a.sourceChanged === b.sourceChanged &&
+      a.inputsChanged === b.inputsChanged,
+  ),
+);
+
+/** The headings in a cell's output, for the table of contents and folding. */
+export const cellOutlineAtom = atomFamily((cellId: CellId) =>
+  atom((get): Outline | null => parseOutline(get(cellOutputAtom(cellId)))),
+);
+
+/** Drop the cached atoms of a cell that left the document. */
+export function releaseCellOutputAtoms(cellId: CellId): void {
+  cellOutputAtom.remove(cellId);
+  cellExecutionAtom.remove(cellId);
+  cellFreshnessForAtom.remove(cellId);
+  cellOutlineAtom.remove(cellId);
+}
+
+/** Hide what `cellIds` show now, until each shows something new. */
 export function clearCellOutputs(
-  store: Store,
+  store: Pick<Store, "get" | "set">,
   cellIds: readonly Protocol.CellId[],
 ): void {
   const inputs = store.get(cellOutputInputsAtom);
   const next = new Map(inputs.cleared);
   for (const cellId of cellIds) {
-    const result = inputs.results.get(cellId);
-    if (result !== null && result !== undefined) {
-      next.set(cellId, result.id);
+    const showing = shownExecution(inputs, cellId);
+    if (showing != null && shown(showing) !== null) {
+      next.set(cellId, {
+        execution: showing.record.id,
+        version: showing.outputVersion,
+      });
     }
   }
-  store.set(clearedOutputsAtom, mark(store, next));
+  const notebook = store.get(displayedNotebookAtom);
+  store.set(
+    clearedOutputsAtom,
+    notebook === null ? null : { notebook, value: next },
+  );
 }
 
 /** The runtime's status, null while the notebook has none or the stream is not ready. */
 export const runtimeStatusAtom = atom((get) => {
   const replica = get(activeNotebookReplicaAtom);
-  return replica === null ? null : (get(replica.runtimeAtom)?.status ?? null);
+  return replica === null
+    ? null
+    : (get(replica.runtimeAtom)?.state.status ?? null);
 });
 
 export const notebookIsRunningAtom = atom((get) =>
@@ -225,7 +445,7 @@ type RuntimeReadiness = "running" | "waiting" | { refused: string };
  * Whether a run can go to the host now, should wait, or has nothing to wait for.
  *
  * A runtime that is starting, or a stream that has not reported yet, will
- * settle one way or the other. A failed or absent runtime, or a connection
+ * settle one way or the other. An ended or absent runtime, or a connection
  * that has closed, will not, so a run waiting on it is refused instead.
  */
 const runtimeReadinessAtom = atom((get): RuntimeReadiness => {
@@ -245,11 +465,18 @@ const runtimeReadinessAtom = atom((get): RuntimeReadiness => {
   if (runtime === null) {
     return { refused: "The notebook has no runtime" };
   }
-  switch (runtime.status) {
-    case "running":
+  switch (runtime.state.status) {
+    case "ready":
       return "running";
-    case "failed":
-      return { refused: runtime.message ?? "The runtime failed" };
+    case "ended": {
+      const { outcome } = runtime.state;
+      return {
+        refused:
+          outcome.kind === "failed"
+            ? (outcome.message ?? "The runtime failed")
+            : "The notebook has no runtime",
+      };
+    }
     default:
       return "waiting";
   }
@@ -279,7 +506,7 @@ export function waitForRuntimeRunning(store: Store): Promise<void> {
  * Record that this browser is asking the host to run `cellIds`, so that
  * they read as queued before the host has answered.
  *
- * A disabled cell, or one the kernel reports as blocked, may be among them
+ * A disabled cell, or one with a disabled ancestor, may be among them
  * so the kernel can set it aside, but the views do not show it as queued.
  * Returns null while no notebook is shown, since there is nothing to
  * record the request against.
@@ -288,18 +515,12 @@ export function requestRun(
   store: Store,
   cellIds: readonly Protocol.CellId[],
 ): RunRequest | null {
-  const notebook = shownNotebook(store);
+  const notebook = store.get(shownNotebookAtom);
   if (notebook === null) {
     return null;
   }
   const request: RunRequest = { notebook, cells: [...cellIds] };
-  const marks = store.get(requestsAtom);
-  const kept =
-    marks !== null &&
-    marks.notebook.replica === notebook.replica &&
-    marks.notebook.id === notebook.id
-      ? marks.value
-      : NO_REQUESTS;
+  const kept = current(store.get(requestsAtom), notebook, NO_REQUESTS);
   store.set(requestsAtom, { notebook, value: new Set(kept).add(request) });
   return request;
 }
@@ -324,55 +545,20 @@ export function withdrawRequest(store: Store, request: RunRequest): void {
 export function acceptRun(
   store: Store,
   request: RunRequest,
-  run: Protocol.Run,
+  run: Protocol.RunOutput,
 ): void {
-  const { replica } = request.notebook;
-  const unsubscribe = store.sub(replica.executionsAtom, check);
+  const waitingAtom = atom(
+    (get) =>
+      sameNotebook(request.notebook, get(shownNotebookAtom)) &&
+      !get(request.notebook.replica.executionsAtom).runs.has(run.id),
+  );
+  const unsubscribe = store.sub(waitingAtom, check);
   function check() {
-    if (
-      isCurrent(store, request) &&
-      !store.get(replica.executionsAtom).runs.has(run.id)
-    ) {
+    if (store.get(waitingAtom)) {
       return;
     }
     unsubscribe();
     withdrawRequest(store, request);
   }
   check();
-}
-
-function setCellBlocked(
-  store: Store,
-  cellId: Protocol.CellId,
-  blocked: boolean,
-): void {
-  const known = store.get(cellExecutionInputsAtom).blocked;
-  if (known.has(cellId) === blocked) {
-    return;
-  }
-  const next = new Set(known);
-  if (blocked) {
-    next.add(cellId);
-  } else {
-    next.delete(cellId);
-  }
-  store.set(blockedCellsAtom, mark(store, next));
-}
-
-/**
- * Learn from a cell-op whether the kernel considers the cell blocked by a
- * disabled ancestor. A blocked cell will not run, so a run that names it
- * does not show it as queued.
- *
- * TODO(MO-8407): Delete with the cell-op case. The blocked read goes with
- * MO-8463.
- */
-export function observeCellMessage(store: Store, message: CellMessage): void {
-  if (message.status != null) {
-    setCellBlocked(
-      store,
-      message.cell_id,
-      message.status === "disabled-transitively",
-    );
-  }
 }

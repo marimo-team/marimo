@@ -51,7 +51,7 @@ def test_a_subscriber_can_remove_a_notebook_after_its_children(
 
     host.subscribe(remove, notebook_id=notebook.id)
     if trigger == "run":
-        notebook.run("1", request_id="request", request=None)
+        notebook.run("1", request_id="request", request=None).unwrap()
         assert names(events) == [
             "run",
             "run",
@@ -69,17 +69,27 @@ def test_a_subscriber_can_remove_a_notebook_after_its_children(
     assert notebook.id not in host.notebooks
 
 
-def test_replacing_a_cell_result_updates_history_before_delivery(
+def test_superseded_attempts_preserve_the_result_until_the_replacement_completes(
     host: Host, notebook: Notebook
 ) -> None:
     notebook.start()
     notebook.observe(be.Running(runtime_id_of(notebook)))
-    run = notebook.run("1", request_id="first", request=None)
+    run = notebook.run("1", request_id="first", request=None).unwrap()
     execution = plan(notebook, run, "old", cell="a")
+    notebook.observe(
+        be.Displayed(
+            execution, protocol.Media(mimetype="text/plain", data="42")
+        )
+    )
     notebook.observe(
         be.Produced(
             protocol.Console(
-                execution, protocol.ItemId("out"), "stdout", 0, "old output"
+                id=protocol.ItemId("out"),
+                execution_id=execution,
+                seq=0,
+                content=protocol.ConsoleText(
+                    stream="stdout", text="old output"
+                ),
             )
         )
     )
@@ -88,12 +98,37 @@ def test_replacing_a_cell_result_updates_history_before_delivery(
     snapshots = []
 
     def read_snapshot(event: RoutedEvent) -> None:
-        if isinstance(event.event, protocol.ConsoleRemovedEvent):
+        if isinstance(event.event, protocol.ExecutionRemovedEvent):
             snapshots.append(set(fold(host.events(notebook_id=notebook.id))))
 
     host.subscribe(read_snapshot, notebook_id=notebook.id)
-    replacement = notebook.run("2", request_id="second", request=None)
-    plan(notebook, replacement, "new", cell="a")
+    replacement = notebook.run("2", request_id="second", request=None).unwrap()
+    previous = set(fold(host.events(notebook_id=notebook.id)))
+    assert ("output", "old:output") in previous
+    for eid in ("skipped-once", "skipped-twice"):
+        queued = protocol.ExecutionId(eid)
+        notebook.observe(
+            be.Planned(
+                replacement.id, (be.PlannedExecution(queued, "a", "h"),)
+            )
+        )
+        notebook.observe(
+            be.Completed(
+                queued,
+                protocol.ExecutionSkippedOutcome(
+                    reason="superseded",
+                    message="Changed while queued",
+                    related=(),
+                ),
+            )
+        )
+        assert snapshots.pop() == previous
+    successor = plan(notebook, replacement, "new", cell="a")
+    assert set(fold(host.events(notebook_id=notebook.id))) == previous | {
+        ("execution", successor)
+    }
+    assert snapshots == []
+    finish(notebook, successor)
     assert snapshots == [{("run", replacement.id), ("execution", "new")}]
 
 
@@ -102,7 +137,7 @@ async def test_catalog_snapshot_and_replay_exclude_runs(host: Host) -> None:
     notebook = await add_notebook(host, record(), ScriptedBackend())
     notebook.start()
     notebook.observe(be.Running(runtime_id_of(notebook)))
-    run = notebook.run("1", request_id="r1", request=None)
+    run = notebook.run("1", request_id="r1", request=None).unwrap()
     ready = host.events()[-1]
     cursor = ready.event.id
     assert isinstance(cursor, str)
@@ -111,7 +146,7 @@ async def test_catalog_snapshot_and_replay_exclude_runs(host: Host) -> None:
     notebook.observe(
         be.Planned(
             run.id,
-            (be.PlannedExecution(protocol.ExecutionId("e1"), None, "h", "1"),),
+            (be.PlannedExecution(protocol.ExecutionId("e1"), None, "h"),),
         )
     )
     notebook.attach()
@@ -139,11 +174,11 @@ async def test_a_notebook_stream_sees_only_its_notebook(host: Host) -> None:
     second = await add_notebook(host, record("n2", "b.py"), ScriptedBackend())
     first.start()
     first.observe(be.Running(runtime_id_of(first)))
-    run = first.run("1", request_id="r1", request=None)
+    run = first.run("1", request_id="r1", request=None).unwrap()
     first.observe(
         be.Planned(
             run.id,
-            (be.PlannedExecution(protocol.ExecutionId("e1"), None, "h", "1"),),
+            (be.PlannedExecution(protocol.ExecutionId("e1"), None, "h"),),
         )
     )
     second.start()
@@ -201,9 +236,9 @@ async def test_resume_replays_or_resets() -> None:
 async def test_types_filter_keeps_ready_and_reset(host: Host) -> None:
     host.update_project(project())
     await add_notebook(host, record(), ScriptedBackend())
-    assert names(host.events(types={"notebook"})) == ["notebook", "ready"]
+    assert names(host.events(kinds={"notebook"})) == ["notebook", "ready"]
     future = host._stream.cursor_at(10**6)
-    assert names(host.events(future, types={"notebook"})) == [
+    assert names(host.events(future, kinds={"notebook"})) == [
         "reset",
         "notebook",
         "ready",
@@ -218,11 +253,11 @@ async def test_subscribe_filters_the_live_stream(host: Host) -> None:
     runtimes: list[RoutedEvent] = []
     host.subscribe(catalog.append)
     host.subscribe(mine.append, notebook_id="n1")
-    unsubscribe = host.subscribe(runtimes.append, types={"runtime"})
+    unsubscribe = host.subscribe(runtimes.append, kinds={"runtime"})
 
     notebook.start()
     notebook.observe(be.Running(runtime_id_of(notebook)))
-    run = notebook.run("1", request_id="r1", request=None)
+    run = notebook.run("1", request_id="r1", request=None).unwrap()
     unsubscribe()
     host.update_project(project("p2"))
 
@@ -239,7 +274,7 @@ async def test_removing_a_notebook_removes_what_it_owns_first(
     notebook.start()
     notebook.observe(be.Running(runtime_id_of(notebook)))
     notebook.attach()
-    run = notebook.run("1", request_id="r1", request=None)
+    run = notebook.run("1", request_id="r1", request=None).unwrap()
     log: list[RoutedEvent] = []
     host.subscribe(log.append, notebook_id="n1")
 
@@ -265,7 +300,7 @@ async def test_updating_a_notebook_publishes_only_changes(host: Host) -> None:
     notebook = await add_notebook(host, record(), backend)
     notebook.start()
     notebook.observe(be.Running(runtime_id_of(notebook)))
-    run = notebook.run("1", request_id="run", request=None)
+    run = notebook.run("1", request_id="run", request=None).unwrap()
     runtime = notebook.runtime
     backend.calls.clear()
     log: list[RoutedEvent] = []
@@ -280,13 +315,13 @@ async def test_updating_a_notebook_publishes_only_changes(host: Host) -> None:
     assert (await host.notebook("n1")) is notebook
     assert notebook.runtime is runtime
     assert backend.calls == []
-    assert host.events(notebook_id="n1", types={"run"})[
+    assert host.events(notebook_id="n1", kinds={"run"})[
         0
     ].event.data == protocol.RunMessage(run=run, request_id="run")
     assert host.events(notebook_id="n1")[
         0
     ].event.data == protocol.NotebookMessage(notebook=moved)
-    assert host.events(types={"notebook"})[
+    assert host.events(kinds={"notebook"})[
         0
     ].event.data == protocol.NotebookMessage(notebook=moved)
     assert names(log) == ["notebook"]
@@ -308,7 +343,7 @@ def test_removed_notebook_handles_cannot_be_reused(
 ) -> None:
     runtime, _ = notebook.start()
     notebook.observe(be.Running(runtime.id))
-    run = notebook.run("1", request_id="r1", request=None)
+    run = notebook.run("1", request_id="r1", request=None).unwrap()
     attachment = notebook.attach()
     retained_id = notebook.id
     host.remove_notebook(retained_id)
@@ -320,7 +355,7 @@ def test_removed_notebook_handles_cannot_be_reused(
         lambda: notebook.adopt(lambda _: None),
         notebook.stop,
         notebook.restart,
-        lambda: notebook.run("1", request_id=run.id, request=None),
+        lambda: notebook.run("1", request_id=run.id, request=None).unwrap(),
         lambda: notebook.cancel(run.id),
         notebook.attach,
     ]
@@ -359,7 +394,7 @@ async def test_catalog_updates_do_not_share_mutable_records(
     source = replace(source, name="changed", operations=())
     host.update_project(source)
 
-    replay = host.events(host._stream.cursor_at(0), types={"project"})
+    replay = host.events(host._stream.cursor_at(0), kinds={"project"})
     projects = [
         e.event.data.project
         for e in replay
@@ -497,43 +532,47 @@ async def test_initializer_cannot_return_another_notebook(host: Host) -> None:
     assert host.peek_notebook("n1") is None
 
 
-@pytest.mark.parametrize("history", [2, 1000])
+@pytest.mark.parametrize("history", [1, 1000])
 async def test_expiration_converges_for_live_replay_and_snapshot(
     history: int,
 ) -> None:
     clock = Clock()
     host, notebook = await host_at(clock, history)
-    run = notebook.run("code", request_id="request", request=None)
+    run = notebook.run("code", request_id="request", request=None).unwrap()
     execution = plan(notebook, run, "e")
     item = protocol.Console(
-        protocol.ExecutionId("e"),
-        protocol.ItemId("console"),
-        "stdout",
-        0,
-        "output",
+        id=protocol.ItemId("console"),
+        execution_id=protocol.ExecutionId("e"),
+        seq=0,
+        content=protocol.ConsoleText(stream="stdout", text="output"),
     )
     notebook.observe(be.Produced(item))
+    notebook.observe(be.ConsoleCleared(execution))
     notebook.observe(
         be.Produced(
-            protocol.Display(
+            protocol.Console(
                 execution_id=execution,
                 id=protocol.ItemId("display"),
                 seq=1,
-                content=protocol.DisplayData(
-                    mimetype="text/html", data="value"
+                content=protocol.ConsoleMedia(
+                    protocol.Media(mimetype="text/html", data="value")
                 ),
             )
         )
     )
+    media = protocol.Media(mimetype="text/plain", data="9")
+    notebook.observe(be.Displayed(execution, media))
     finish(notebook, execution)
     notebook.observe(be.Done(run.id, "succeeded"))
     snapshot = host.events(notebook_id=notebook.id, run_id=run.id)
     initial = fold(snapshot)
+    assert ("console", item.id) not in initial
+    assert initial["output", "e:output"].media == media
     assert {kind for kind, _ in initial} == {
         "run",
         "execution",
+        "output",
         "console",
-        "display",
     }
     live: list[RoutedEvent] = []
     host.subscribe(live.append, notebook_id=notebook.id, run_id=run.id)
@@ -542,17 +581,12 @@ async def test_expiration_converges_for_live_replay_and_snapshot(
     assert live == []
     clock.now = 10
     host.expire()
-    assert names(live) == [
-        "console.removed",
-        "display.removed",
-        "execution.removed",
-        "run.removed",
-    ]
+    assert names(live) == ["execution.removed", "run.removed"]
     assert all(event.event.data.request_id == "request" for event in live)
     replay = host.events(
         snapshot[-1].event.id, notebook_id=notebook.id, run_id=run.id
     )
-    assert (isinstance(replay[0].event, protocol.ResetEvent)) == (history == 2)
+    assert (isinstance(replay[0].event, protocol.ResetEvent)) == (history == 1)
     assert (
         fold(live, initial)
         == fold(replay, initial)
@@ -571,7 +605,7 @@ async def test_cell_results_outlive_ephemeral_members_and_old_runs_are_removed()
 ):
     clock = Clock()
     host, notebook = await host_at(clock)
-    run = notebook.run("code", request_id="first", request=None)
+    run = notebook.run("code", request_id="first", request=None).unwrap()
     ephemeral = plan(notebook, run, "scratch")
     cell = plan(notebook, run, "cell", "a")
     finish(notebook, ephemeral)
@@ -586,7 +620,9 @@ async def test_cell_results_outlive_ephemeral_members_and_old_runs_are_removed()
     host.expire()
     state = fold(host.events(notebook_id=notebook.id))
     assert set(state) == {("run", run.id), ("execution", cell)}
-    replacement = notebook.run("code", request_id="second", request=None)
+    replacement = notebook.run(
+        "code", request_id="second", request=None
+    ).unwrap()
     current = plan(notebook, replacement, "current", "a")
     finish(notebook, current)
     notebook.observe(be.Done(replacement.id, "succeeded"))
@@ -599,7 +635,9 @@ async def test_run_survives_until_its_last_cell_execution_is_replaced() -> (
     None
 ):
     host, notebook = await host_at(Clock())
-    original = notebook.run("code", request_id="original", request=None)
+    original = notebook.run(
+        "code", request_id="original", request=None
+    ).unwrap()
     first = plan(notebook, original, "first", "a")
     second = plan(notebook, original, "second", "b")
     finish(notebook, first)
@@ -608,8 +646,11 @@ async def test_run_survives_until_its_last_cell_execution_is_replaced() -> (
     live: list[RoutedEvent] = []
     host.subscribe(live.append, notebook_id=notebook.id, run_id=original.id)
 
-    replacement = notebook.run("code", request_id="replacement", request=None)
+    replacement = notebook.run(
+        "code", request_id="replacement", request=None
+    ).unwrap()
     current_a = plan(notebook, replacement, "current-a", "a")
+    finish(notebook, current_a)
     assert set(fold(host.events(notebook_id=notebook.id))) == {
         ("run", original.id),
         ("run", replacement.id),
@@ -619,6 +660,7 @@ async def test_run_survives_until_its_last_cell_execution_is_replaced() -> (
     assert names(live) == ["execution.removed"]
 
     current_b = plan(notebook, replacement, "current-b", "b")
+    finish(notebook, current_b)
     assert set(fold(host.events(notebook_id=notebook.id))) == {
         ("run", replacement.id),
         ("execution", current_a),
@@ -636,20 +678,20 @@ async def test_stopping_starts_expiry_for_active_work_without_extending_old_resu
 ):
     clock = Clock()
     host, notebook = await host_at(clock)
-    done = notebook.run("code", request_id="done", request=None)
+    done = notebook.run("code", request_id="done", request=None).unwrap()
     execution = plan(notebook, done, "done")
     finish(notebook, execution)
     notebook.observe(be.Done(done.id, "succeeded"))
     clock.now = 5
-    active = notebook.run("sleep", request_id="active", request=None)
+    active = notebook.run("sleep", request_id="active", request=None).unwrap()
     plan(notebook, active, "active")
-    notebook.stop()
+    notebook.stop().unwrap()
     notebook.observe(be.Exited(runtime_id_of(notebook)))
     clock.now = 10
     host.expire()
     state = fold(host.events(notebook_id=notebook.id))
     assert set(state) == {("run", active.id), ("execution", "active")}
-    assert state["run", active.id].outcome == "interrupted"
+    assert state["run", active.id].state.outcome == protocol.CancelledOutcome()
     clock.now = 15
     host.expire()
     assert fold(host.events(notebook_id=notebook.id)) == {}
@@ -661,7 +703,9 @@ async def test_repeated_expiration_releases_runs_and_request_correlations() -> (
     clock = Clock()
     host, notebook = await host_at(clock, history=2)
     for index in range(100):
-        run = notebook.run("code", request_id=f"request-{index}", request=None)
+        run = notebook.run(
+            "code", request_id=f"request-{index}", request=None
+        ).unwrap()
         execution = plan(notebook, run, str(index))
         finish(notebook, execution)
         notebook.observe(be.Done(run.id, "succeeded"))
@@ -677,12 +721,15 @@ async def test_repeated_expiration_releases_runs_and_request_correlations() -> (
 async def test_removal_listeners_can_read_snapshots() -> None:
     clock = Clock()
     host, notebook = await host_at(clock)
-    run = notebook.run("code", request_id="request", request=None)
+    run = notebook.run("code", request_id="request", request=None).unwrap()
     execution = plan(notebook, run, "execution")
     notebook.observe(
         be.Produced(
             protocol.Console(
-                execution, protocol.ItemId("console"), "stdout", 0, "x"
+                id=protocol.ItemId("console"),
+                execution_id=execution,
+                seq=0,
+                content=protocol.ConsoleText(stream="stdout", text="x"),
             )
         )
     )
@@ -695,7 +742,7 @@ async def test_removal_listeners_can_read_snapshots() -> None:
     )
     clock.now = 10
     host.expire()
-    assert [set(state) for state in snapshots] == [set(), set(), set()]
+    assert [set(state) for state in snapshots] == [set(), set()]
 
 
 async def test_expiration_does_not_scan_unrelated_outputs(
@@ -703,13 +750,16 @@ async def test_expiration_does_not_scan_unrelated_outputs(
 ) -> None:
     clock = Clock()
     host, notebook = await host_at(clock, history=2)
-    run = notebook.run("code", request_id="request", request=None)
+    run = notebook.run("code", request_id="request", request=None).unwrap()
     for index in range(1000):
         execution = plan(notebook, run, str(index))
         notebook.observe(
             be.Produced(
                 protocol.Console(
-                    execution, protocol.ItemId(str(index)), "stdout", 0, "x"
+                    id=protocol.ItemId(str(index)),
+                    execution_id=execution,
+                    seq=0,
+                    content=protocol.ConsoleText(stream="stdout", text="x"),
                 )
             )
         )
@@ -734,12 +784,15 @@ async def test_expiration_does_not_scan_unrelated_outputs(
 async def test_completed_scratch_runs_belong_to_the_host() -> None:
     clock = Clock()
     host, notebook = await host_at(clock)
-    run = notebook.run("code", request_id="request", request=None)
+    run = notebook.run("code", request_id="request", request=None).unwrap()
     execution = plan(notebook, run, "scratch")
     notebook.observe(
         be.Produced(
             protocol.Console(
-                execution, protocol.ItemId("out"), "stdout", 0, "x"
+                id=protocol.ItemId("out"),
+                execution_id=execution,
+                seq=0,
+                content=protocol.ConsoleText(stream="stdout", text="x"),
             )
         )
     )

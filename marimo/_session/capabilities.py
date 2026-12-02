@@ -75,6 +75,7 @@ _EDIT_COMMANDS: frozenset[type] = frozenset(
         commands.InstallPackagesCommand,
         commands.ValidateSQLCommand,
         commands.UpdateUserConfigCommand,
+        commands.UpdateAgentAttachmentsCommand,
         commands.RefreshSecretsCommand,
         commands.ClearCacheCommand,
         commands.StopKernelCommand,

@@ -20,7 +20,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from marimo._ast import load
 from marimo._ast.cell import CellConfig
+from marimo._ast.cell_id import notebook_cell_ids
+from marimo._ast.names import DEFAULT_CELL_NAME
 from marimo._core import protocol
 from marimo._core.document import DocumentCell
 from marimo._messaging.notebook import (
@@ -38,6 +41,8 @@ from marimo._messaging.notification import (
     NotebookDocumentTransactionNotification,
 )
 from marimo._runtime.commands import EditCellsCommand
+from marimo._server.app_defaults import AppDefaults
+from marimo._session.notebook.file_manager import app_config
 from marimo._types.ids import CellId_t
 
 if TYPE_CHECKING:
@@ -85,6 +90,30 @@ def from_file_manager(
         for data in manager.app.cell_manager.cell_data()
     ]
     return cells, manager.app.config.asdict_difference()
+
+
+def from_file(
+    path: str, defaults: AppDefaults | None = None
+) -> tuple[list[DocumentCell], dict[str, Any]]:
+    """Read a notebook file's cells and app config without compiling a cell.
+
+    The cells have the ids a session loading the same file gives them.
+
+    Raises what `marimo._ast.load.read_notebook` raises.
+    """
+    notebook = load.read_notebook(path)
+    config = app_config(notebook, defaults or AppDefaults())
+    cells = [] if notebook is None else sources(load.source_cells(notebook))
+    if not cells:
+        cells = [
+            DocumentCell(
+                protocol.CellId(notebook_cell_ids().create_cell_id()),
+                "",
+                DEFAULT_CELL_NAME,
+                _config(CellConfig()),
+            )
+        ]
+    return cells, config.asdict_difference()
 
 
 def _config(config: CellConfig) -> protocol.CellConfig:
@@ -154,9 +183,11 @@ def apply_to_document(
     codes: dict[CellId_t, str] = {}
     configs: dict[CellId_t, dict[str, Any]] = {}
     previous: CellId_t | None = None
+    # Reversed so the first cell with an id wins, as in `NotebookDocument.get`.
+    by_id = {cell.id: cell for cell in reversed(current.cells)}
     for cell in document:
         cell_id = CellId_t(cell.id)
-        existing = current.get(cell_id)
+        existing = by_id.get(cell_id)
         config = _cell_config(cell.config)
         if existing is None:
             changes.append(

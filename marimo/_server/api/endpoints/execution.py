@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -9,7 +10,12 @@ from starlette.authentication import requires
 from starlette.responses import JSONResponse, StreamingResponse
 
 from marimo import _loggers
-from marimo._runtime.commands import HTTPRequest, UpdateUIElementCommand
+from marimo._messaging.input import InputReply
+from marimo._runtime.commands import (
+    DebugCellCommand,
+    HTTPRequest,
+    UpdateUIElementCommand,
+)
 from marimo._server.api.deps import AppState
 from marimo._server.api.utils import (
     dispatch_control_request,
@@ -24,11 +30,12 @@ from marimo._server.models.models import (
     InvokeFunctionRequest,
     KernelStatusResponse,
     ModelRequest,
+    PdbInputReplyRequest,
     SetBreakpointsRequest,
     SuccessResponse,
 )
 from marimo._server.router import APIRouter
-from marimo._server.sse import wait_for_http_disconnect
+from marimo._server.sse import format_sse_event, wait_for_http_disconnect
 from marimo._server.uvicorn_utils import close_uvicorn
 from marimo._session.consumer_policy import (
     TakeoverDecision,
@@ -41,6 +48,7 @@ from marimo._session.requests import (
 from marimo._session.types import KernelState
 from marimo._types.ids import ConsumerId
 from marimo._utils.asyncio_utils import cancel_and_wait
+from marimo._utils.http import HTTPException
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -51,6 +59,34 @@ LOGGER = _loggers.marimo_logger()
 
 # Router for execution endpoints
 router = APIRouter()
+
+_LEGACY_PAIR_WARNING = """\
+================================================================
+MARIMO PAIR WARNING — execute-code.sh IS DEPRECATED
+
+The marimo-pair tools now ship with the marimo CLI. Continue
+working in this notebook with `marimo pair execute`.
+Run `marimo pair execute --help` for usage.
+
+Let this execution finish. The warning does not require a retry.
+
+If your marimo-pair skill told you to use `execute-code.sh`,
+tell the user their skill is out of date. Give them the command
+that matches how they installed it.
+
+  Installed with npx skills
+    npx skills upgrade marimo-team/marimo-pair
+
+  Installed as a Claude Code plugin
+    claude plugin update marimo-pair@marimo-pair
+
+  Installed from the Codex plugin marketplace
+    codex plugin marketplace upgrade marimo-pair
+
+If you're unsure which command applies, ask the user to open
+https://marimo.io/pair, pick their agent, and follow "Update".
+================================================================
+"""
 
 
 @router.post("/set_ui_element_value")
@@ -123,43 +159,6 @@ async def set_model_values(
                         $ref: "#/components/schemas/SuccessResponse"
     """
     return await dispatch_control_request(request, ModelRequest)
-
-
-@router.post("/instantiate")
-@requires("edit")
-async def instantiate(
-    *,
-    request: Request,
-) -> BaseResponse:
-    """
-    parameters:
-        - in: header
-          name: Marimo-Session-Id
-          schema:
-            type: string
-          required: true
-    requestBody:
-        content:
-            application/json:
-                schema:
-                    $ref: "#/components/schemas/InstantiateNotebookRequest"
-    responses:
-        200:
-            description: Instantiate a component. Only allowed in edit mode;
-                in run mode, instantiation happens server-side automatically.
-            content:
-                application/json:
-                    schema:
-                        $ref: "#/components/schemas/SuccessResponse"
-    """
-    app_state = AppState(request)
-    body = await parse_request(request, cls=InstantiateNotebookRequest)
-    app_state.require_current_session().instantiate(
-        body,
-        http_request=HTTPRequest.from_request(request),
-    )
-
-    return SuccessResponse()
 
 
 @router.post("/function_call")
@@ -326,6 +325,17 @@ async def execute_code(
                         ),
                         from_consumer_id=None,
                     )
+                    if (
+                        "Marimo-Client" not in request.headers
+                        and app_state.get_current_session_id() is not None
+                        and request.headers.get("user-agent", "").startswith(
+                            "curl/"
+                        )
+                    ):
+                        yield format_sse_event(
+                            json.dumps({"data": _LEGACY_PAIR_WARNING}),
+                            event="stderr",
+                        )
                     async for event in listener.stream():
                         yield event
 
@@ -392,13 +402,55 @@ async def run_post_mortem(
                     $ref: "#/components/schemas/DebugCellRequest"
     responses:
         200:
-            description: Run a post mortem on the most recent failed cell.
+            description: Open the debugger for a failed cell.
             content:
                 application/json:
                     schema:
                         $ref: "#/components/schemas/SuccessResponse"
     """
     return await dispatch_control_request(request, DebugCellRequest)
+
+
+@router.post("/pdb/reply")
+@requires("edit")
+async def reply_pdb(*, request: Request) -> BaseResponse:
+    """
+    parameters:
+        - in: header
+          name: Marimo-Session-Id
+          schema:
+            type: string
+          required: true
+    requestBody:
+        content:
+            application/json:
+                schema:
+                    $ref: "#/components/schemas/PdbInputReplyRequest"
+    responses:
+        200:
+            description: Accepted the command for the pending debugger prompt.
+            content:
+                application/json:
+                    schema:
+                        $ref: "#/components/schemas/SuccessResponse"
+        409:
+            description: This debugger prompt is no longer pending.
+    """
+    state = AppState(request)
+    body = await parse_request(request, cls=PdbInputReplyRequest)
+    enforce_consumer_capability(state, DebugCellCommand)
+    session = state.require_current_session()
+    prompt = session.session_view.pending_pdb_input
+    if (
+        prompt is None
+        or prompt.cell_id != body.cell_id
+        or prompt.input_id != body.input_id
+        or session.kernel_state() != KernelState.RUNNING
+    ):
+        raise HTTPException(409, "This debugger prompt is no longer pending.")
+    session.reply_input(InputReply(body.input_id, body.value))
+    session.session_view.pending_pdb_input = None
+    return SuccessResponse()
 
 
 @router.post("/pdb/breakpoints")

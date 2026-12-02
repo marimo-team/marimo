@@ -22,7 +22,6 @@ export const MockRequestClient = {
       sendFormat: vi.fn().mockResolvedValue({ codes: {} }),
       sendShutdown: vi.fn().mockResolvedValue({}),
       sendRunScratchpad: vi.fn().mockResolvedValue({}),
-      sendInstantiate: vi.fn().mockResolvedValue({}),
       sendCodeCompletionRequest: vi.fn().mockResolvedValue({ items: [] }),
       saveUserConfig: vi.fn().mockResolvedValue({}),
       saveAppConfig: vi.fn().mockResolvedValue({}),
@@ -43,6 +42,7 @@ export const MockRequestClient = {
         .fn()
         .mockRejectedValue(new Error("Environment information unavailable")),
       getFileRoots: vi.fn().mockResolvedValue({ roots: [] }),
+      sendPdbReply: vi.fn().mockResolvedValue(null),
       sendPdb: vi.fn().mockResolvedValue({}),
       sendSetBreakpoints: vi.fn().mockResolvedValue({}),
       sendListFiles: vi.fn().mockResolvedValue({ files: [] }),

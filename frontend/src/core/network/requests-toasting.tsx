@@ -12,7 +12,6 @@ export function createErrorToastingRequests(
   const MESSAGES: Record<RequestKey, string> = {
     sendComponentValues: "Failed update value",
     sendModelValue: "Failed to update model value",
-    sendInstantiate: "Failed to instantiate",
     sendFunctionRequest: "Failed to send function request",
     sendRestart: "Failed to restart",
     sendRunScratchpad: "Failed to run scratchpad",
@@ -39,6 +38,7 @@ export function createErrorToastingRequests(
     getFileRoots: "", // RequestingTree surfaces this error
     sendListFiles: "Failed to list files",
     sendSearchFiles: "", // Search callers handle errors
+    sendPdbReply: "Failed to send debugger command",
     sendPdb: "Failed to start debug session",
     sendSetBreakpoints: "", // No toast
     sendCreateFileOrFolder: "Failed to create file or folder",

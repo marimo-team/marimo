@@ -1,5 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import { dequal } from "dequal";
 import { useAtom, useAtomValue } from "jotai";
 import {
   BotIcon,
@@ -9,7 +10,7 @@ import {
   PlusIcon,
   Trash2Icon,
 } from "lucide-react";
-import React, { useId, useMemo, useState } from "react";
+import React, { useEffect, useId, useMemo, useState } from "react";
 import {
   Button as AriaButton,
   Tree,
@@ -46,6 +47,7 @@ import { CopilotConfig } from "@/core/codemirror/copilot/copilot-config";
 import { resolvedMarimoConfigAtom } from "@/core/config/config";
 import { DEFAULT_AI_MODEL, type UserConfig } from "@/core/config/config-schema";
 import { isWasm } from "@/core/wasm/utils";
+import { useDebouncedCallback } from "@/hooks/useDebounce";
 import { cn } from "@/utils/cn";
 import { Events } from "@/utils/events";
 import { Objects } from "@/utils/objects";
@@ -85,6 +87,7 @@ import { Tooltip } from "../ui/tooltip";
 import { formItemClasses, SettingSubtitle } from "./common";
 import { AWS_REGIONS } from "./constants";
 import { ModelDiscovery } from "./model-discovery";
+import { getModelProviderConfig } from "./model-provider-config";
 import { IncorrectModelId } from "./incorrect-model-id";
 import {
   IsOverridden,
@@ -1678,6 +1681,8 @@ export const AddModelForm: React.FC<{
   const [provider, setProvider] = useState<ProviderId | "custom" | null>(null);
   const [customProviderName, setCustomProviderName] = useState("");
   const [modelName, setModelName] = useState("");
+  const hideModelAdded = useDebouncedCallback(() => setModelAdded(false), 2000);
+  useEffect(() => () => hideModelAdded.cancel(), [hideModelAdded]);
 
   const providerSelectId = useId();
   const customProviderInputId = useId();
@@ -1689,14 +1694,13 @@ export const AddModelForm: React.FC<{
     !!providerName &&
     (providerName === "openrouter" ||
       customProviderNames.includes(providerName));
-  const configurationPending = useAtomValue(pendingConfigSavesAtom) > 0;
-  const savedProviderConfig =
-    providerName === "openrouter"
-      ? config.ai?.openrouter
-      : providerName
-        ? config.ai?.custom_providers?.[providerName]
-        : undefined;
-  const configurationKey = JSON.stringify(savedProviderConfig ?? null);
+  const draftAi = useWatch({ control: form.control, name: "ai" });
+  const effectiveAi = useAtomValue(resolvedMarimoConfigAtom).ai;
+  const savedProvider = getModelProviderConfig(config.ai, providerName);
+  const draftProvider = getModelProviderConfig(draftAi, providerName);
+  const effectiveProvider = getModelProviderConfig(effectiveAi, providerName);
+  const isSaving = useAtomValue(pendingConfigSavesAtom) > 0;
+  const hasUnsavedChanges = !dequal(savedProvider, draftProvider);
   const hasValidValues = providerName?.trim() && modelName?.trim();
 
   const resetForm = () => {
@@ -1723,9 +1727,8 @@ export const AddModelForm: React.FC<{
     onSubmit(form.getValues());
     resetForm();
 
-    // Show model added message for 2 seconds
     setModelAdded(true);
-    setTimeout(() => setModelAdded(false), 2000);
+    hideModelAdded();
   };
 
   const providerClassName = "w-40 truncate";
@@ -1833,10 +1836,7 @@ export const AddModelForm: React.FC<{
 
   const modelInput = (
     <div
-      className={cn(
-        "flex items-center gap-2",
-        isCustomProvider && "self-start",
-      )}
+      className={cn("flex items-start gap-2", isCustomProvider && "self-start")}
     >
       <Label
         htmlFor={modelNameInputId}
@@ -1846,11 +1846,10 @@ export const AddModelForm: React.FC<{
       </Label>
       {canDiscoverModels && providerName ? (
         <ModelDiscovery
-          key={providerName}
           provider={providerName}
+          configuration={effectiveProvider}
           label="Model"
-          configurationKey={configurationKey}
-          configurationPending={configurationPending}
+          disabled={isSaving || hasUnsavedChanges}
           inputId={modelNameInputId}
           inputClassName="text-xs mb-0"
           value={modelName}
@@ -1869,22 +1868,21 @@ export const AddModelForm: React.FC<{
   );
 
   const inputForm = (
-    <div
-      className={cn(
-        "flex items-center gap-3 p-3 border border-border rounded-md",
-        canDiscoverModels &&
-          "relative pb-12 [&_[data-testid^='model-discovery-']>button]:absolute [&_[data-testid^='model-discovery-']>button]:right-3 [&_[data-testid^='model-discovery-']>button]:bottom-3",
-      )}
-    >
+    <div className="flex flex-wrap items-start gap-3 p-3 border border-border rounded-md">
       {providerSelect}
       {modelInput}
       <div
         className={cn("flex gap-1.5 ml-auto", isCustomProvider && "self-end")}
       >
-        <Button onClick={handleAddModel} disabled={!hasValidValues} size="xs">
+        <Button
+          type="button"
+          onClick={handleAddModel}
+          disabled={!hasValidValues}
+          size="xs"
+        >
           Add
         </Button>
-        <Button variant="outline" onClick={resetForm} size="xs">
+        <Button type="button" variant="outline" onClick={resetForm} size="xs">
           Cancel
         </Button>
       </div>

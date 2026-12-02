@@ -23,6 +23,7 @@ from marimo._core.errors import (
 )
 from marimo._core.executions import Executions, InputChanged, Released, Removed
 from marimo._core.ids import mint
+from marimo._core.result import Err, Ok, Result
 from marimo._core.stream import RoutedEvent, snapshot_event, utcnow
 
 if TYPE_CHECKING:
@@ -35,11 +36,23 @@ if TYPE_CHECKING:
         DocumentCell,
     )
     from marimo._core.executions import Change
-    from marimo._core.protocol_events import Body, RemovableBody, SnapshotBody
+    from marimo._core.protocol.events import Body, RemovableBody, SnapshotBody
     from marimo._core.stream import Sink
 
 
 LOGGER = logging.getLogger(__name__)
+
+
+def _status(runtime: protocol.Runtime) -> str:
+    match runtime.state:
+        case protocol.RuntimeStarting():
+            return "starting"
+        case protocol.RuntimeReady():
+            return "ready"
+        case protocol.RuntimeStopping():
+            return "stopping"
+        case protocol.RuntimeEnded():
+            return "ended"
 
 
 class Notebook:
@@ -114,20 +127,25 @@ class Notebook:
         """The document revision the store holds, if known."""
         return self._saved_etag
 
-    def require_revision(self, etags: Sequence[str]) -> None:
+    def require_revision(
+        self, etags: Sequence[str]
+    ) -> Result[None, PreconditionFailed]:
         """Check that the document is at one of `etags`.
 
-        Raises:
-            PreconditionFailed: If it is not, carrying the document as it is.
+        Returns `PreconditionFailed` if it is not, carrying the document as
+        it is.
         """
         self._require_open()
         if self.document.etag not in etags:
-            raise PreconditionFailed(
-                "The document has changed since it was read",
-                index=0,
-                cell=None,
-                document=self._document_record,
+            return Err(
+                PreconditionFailed(
+                    "The document has changed since it was read",
+                    index=0,
+                    cell=None,
+                    document=self._document_record,
+                )
             )
+        return Ok(None)
 
     @property
     def _document_record(self) -> protocol.Document:
@@ -146,8 +164,16 @@ class Notebook:
 
     @property
     def runtime(self) -> protocol.Runtime | None:
-        """The current runtime, if any."""
+        """The notebook's runtime, kept after it ends."""
         return self._runtime
+
+    @property
+    def live_runtime(self) -> protocol.Runtime | None:
+        """The runtime, unless it has ended."""
+        runtime = self._runtime
+        if runtime is None or isinstance(runtime.state, protocol.RuntimeEnded):
+            return None
+        return runtime
 
     @property
     def analysis(self) -> protocol.Analysis | None:
@@ -191,11 +217,13 @@ class Notebook:
 
     def edit(
         self, changes: Sequence[protocol.Change], *, request_id: str
-    ) -> protocol.EditResponse:
+    ) -> Result[protocol.EditResponse, PreconditionFailed]:
         """Apply an edit as one unit and publish its effects.
 
+        Returns `PreconditionFailed` if a precondition is stale, and applies
+        nothing.
+
         Raises:
-            PreconditionFailed: If a precondition is stale. Nothing is applied.
             Invalid: If a change could not apply to any state.
         """
         self._require_open()
@@ -206,22 +234,28 @@ class Notebook:
                 if result.cell_id is None
                 else self._document.cell(result.cell_id)
             )
-            raise PreconditionFailed(
-                f"change {result.change} names a state the document no "
-                "longer has",
-                index=result.change,
-                cell=None if cell is None else self._cell_record(cell),
-                document=self._document_record,
+            return Err(
+                PreconditionFailed(
+                    f"change {result.change} names a state the document no "
+                    "longer has",
+                    index=result.change,
+                    cell=None if cell is None else self._cell_record(cell),
+                    document=self._document_record,
+                )
             )
         self._document, applied = result
         with self.sink.deferred():
             self._publish_changed(applied.changed, request_id)
-            return protocol.EditResponse(
-                document=self._document_record,
-                cells={
-                    cell_id: None if cell is None else self._cell_version(cell)
-                    for cell_id, cell in applied.cells.items()
-                },
+            return Ok(
+                protocol.EditResponse(
+                    document=self._document_record,
+                    cells={
+                        cell_id: None
+                        if cell is None
+                        else self._cell_version(cell)
+                        for cell_id, cell in applied.cells.items()
+                    },
+                )
             )
 
     def mark_saved(
@@ -341,56 +375,66 @@ class Notebook:
         """Return the runtime and whether this call started it."""
         with self.sink.deferred():
             self._require_open()
-            if self._runtime is not None:
-                return self._runtime, False
-            runtime = self._new_runtime("starting", None, None)
+            if (live := self.live_runtime) is not None:
+                return live, False
+            self._remove_runtime(request_id)
+            runtime = self._new_runtime()
             self._runtime_request = request_id
             self._set_runtime(runtime)
             self.backend.start(runtime.id)
             return runtime, True
 
-    def stop(self, *, request_id: str | None = None) -> protocol.Runtime:
+    def stop(
+        self, *, request_id: str | None = None
+    ) -> Result[protocol.Runtime, NoRuntime]:
         """Stop the runtime and retain its results.
 
-        The runtime stays until the backend reports its exit. A failed runtime
-        is removed immediately.
+        The runtime ends once the backend reports its exit. Returns
+        `NoRuntime` if the notebook has none.
         """
         with self.sink.deferred():
             self._require_open()
-            runtime = self._require_runtime()
+            live = self._require_runtime()
+            if not live.ok:
+                return live
+            runtime = live.value
             self._runtime_request = request_id
             self._replacement = None
-            if runtime.status == "terminating":
-                return runtime
-            terminating = replace(runtime, status="terminating")
-            self._set_runtime(terminating)
+            if isinstance(runtime.state, protocol.RuntimeStopping):
+                return Ok(runtime)
+            stopping = replace(runtime, state=protocol.RuntimeStopping())
+            self._set_runtime(stopping)
             self._apply(self.executions.cancel_inputs(), request_id=request_id)
-            if runtime.status == "failed":
-                self._end_runtime()
-            else:
-                self.backend.stop(runtime.id)
-            return terminating
+            self.backend.stop(runtime.id)
+            return Ok(stopping)
 
-    def restart(self, *, request_id: str | None = None) -> protocol.Runtime:
-        """Stop a running runtime and return its replacement.
+    def restart(
+        self, *, request_id: str | None = None
+    ) -> Result[protocol.Runtime, NoRuntime]:
+        """Stop a ready runtime and return its replacement.
 
-        The replacement starts after the old runtime exits.
+        The replacement starts after the old runtime exits. Returns
+        `NoRuntime` if the notebook has none.
         """
         with self.sink.deferred():
             self._require_open()
-            runtime = self._require_runtime()
-            if runtime.status != "running":
+            live = self._require_runtime()
+            if not live.ok:
+                return live
+            runtime = live.value
+            if not isinstance(runtime.state, protocol.RuntimeReady):
                 raise Conflict(
-                    f"the runtime is {runtime.status}; only a running one restarts"
+                    f"the runtime is {_status(runtime)}; only a ready one restarts"
                 )
             self._runtime_request = request_id
-            replacement = self._new_runtime("starting", None, None)
+            replacement = self._new_runtime()
             self._replacement = replacement
-            terminating = replace(runtime, status="terminating")
-            self._set_runtime(terminating)
+            self._set_runtime(
+                replace(runtime, state=protocol.RuntimeStopping())
+            )
             self._apply(self.executions.cancel_inputs(), request_id=request_id)
             self.backend.stop(runtime.id)
-            return replacement
+            return Ok(replacement)
 
     # TODO: Remove once sessions start their runtime through `start`.
     # Browser sessions create kernels outside the notebook.
@@ -403,36 +447,58 @@ class Notebook:
         """
         with self.sink.deferred():
             self._require_open()
-            if self._runtime is not None:
-                if self._runtime.status != "failed":
-                    raise Conflict(
-                        f"the notebook has a {self._runtime.status} runtime"
-                    )
-                self._end_runtime()
-            runtime = self._new_runtime("starting", None, None)
+            if (live := self.live_runtime) is not None:
+                raise Conflict(f"the notebook has a {_status(live)} runtime")
+            self._remove_runtime(None)
+            runtime = self._new_runtime()
             self._set_runtime(runtime)
             attach(runtime.id)
             return runtime
 
-    def _require_runtime(self) -> protocol.Runtime:
-        if self._runtime is None:
-            raise NoRuntime(
-                f"notebook {self.id} has no runtime; start one first."
+    def _require_runtime(self) -> Result[protocol.Runtime, NoRuntime]:
+        runtime = self.live_runtime
+        if runtime is None:
+            return Err(
+                NoRuntime(
+                    f"notebook {self.id} has no runtime; start one first."
+                )
             )
-        return self._runtime
+        return Ok(runtime)
 
     def _set_runtime(self, runtime: protocol.Runtime) -> None:
         self._runtime = runtime
         self._publish(runtime, self._runtime_request)
-        if runtime.status in ("running", "failed"):
+        if isinstance(
+            runtime.state, (protocol.RuntimeReady, protocol.RuntimeEnded)
+        ):
             self._runtime_request = None
 
-    def _end_runtime(self) -> None:
-        assert self._runtime is not None
-        self._apply(self.executions.interrupt())
-        runtime, self._runtime = self._runtime, None
-        self._remove(protocol.Runtime, runtime.id, self._runtime_request)
-        self._runtime_request = None
+    def _end_runtime(
+        self, runtime: protocol.Runtime, outcome: protocol.RuntimeOutcome
+    ) -> None:
+        """Settle the runtime's work, then publish it as ended."""
+        if isinstance(outcome, protocol.RuntimeFailedOutcome):
+            self._apply(
+                self.executions.interrupt(
+                    failure=outcome.message or "The kernel exited."
+                )
+            )
+        else:
+            self._apply(self.executions.interrupt())
+        self._set_runtime(
+            replace(
+                runtime,
+                state=protocol.RuntimeEnded(
+                    ended_at=utcnow(), outcome=outcome
+                ),
+            )
+        )
+
+    def _remove_runtime(self, request_id: str | None) -> None:
+        """Drop the ended runtime so another can take its place."""
+        if self._runtime is not None:
+            runtime, self._runtime = self._runtime, None
+            self._remove(protocol.Runtime, runtime.id, request_id)
 
     # ---- runs ----------------------------------------------------------
 
@@ -444,7 +510,7 @@ class Notebook:
         request_id: str,
         request: be.RequestInfo | None,
         allow_input: bool = False,
-    ) -> protocol.Run: ...
+    ) -> Result[protocol.Run, NoRuntime]: ...
 
     @overload
     def run(
@@ -454,7 +520,7 @@ class Notebook:
         request_id: str,
         request: be.RequestInfo | None,
         allow_input: bool = False,
-    ) -> protocol.Run: ...
+    ) -> Result[protocol.Run, NoRuntime | PreconditionFailed]: ...
 
     def run(
         self,
@@ -464,7 +530,7 @@ class Notebook:
         request_id: str,
         request: be.RequestInfo | None,
         allow_input: bool = False,
-    ) -> protocol.Run:
+    ) -> Result[protocol.Run, NoRuntime | PreconditionFailed]:
         """Queue scratch code, or cells of the document, on the runtime.
 
         Runs start in acceptance order, one at a time, each with the
@@ -478,9 +544,10 @@ class Notebook:
         Raises:
             Invalid: If the request does not select exactly one of code
                 and cells, or selects an empty cell sequence.
-            NoRuntime: If the notebook has no runtime.
             Conflict: If the runtime is not running.
-            PreconditionFailed: If a requested cell is missing or has changed.
+
+        Returns `NoRuntime` if the notebook has no runtime, and
+        `PreconditionFailed` if a requested cell is missing or has changed.
         """
         if (code is None) == (cells is None):
             raise Invalid("a run names code or cells, not both")
@@ -488,36 +555,44 @@ class Notebook:
             raise Invalid("a cell run names at least one cell")
         with self.sink.deferred():
             self._require_open()
-            runtime = self._require_runtime()
-            if runtime.status != "running":
-                raise Conflict(f"the runtime is {runtime.status}.")
+            live = self._require_runtime()
+            if not live.ok:
+                return live
+            runtime = live.value
+            if not isinstance(runtime.state, protocol.RuntimeReady):
+                raise Conflict(f"the runtime is {_status(runtime)}.")
             targets: list[protocol.CellId] = []
             for index, requested in enumerate(cells or ()):
                 cell = self._document.cell(requested.id)
                 if cell is None:
-                    raise PreconditionFailed(
-                        f"cell {requested.id} is not in the document.",
-                        index=index,
-                        cell=None,
-                        document=self._document_record,
+                    return Err(
+                        PreconditionFailed(
+                            f"cell {requested.id} is not in the document.",
+                            index=index,
+                            cell=None,
+                            document=self._document_record,
+                        )
                     )
                 if requested.etag is not UNSET and requested.etag != cell.etag:
-                    raise PreconditionFailed(
-                        f"cell {requested.id} has changed since it was read.",
-                        index=index,
-                        cell=self._cell_record(cell),
-                        document=self._document_record,
+                    return Err(
+                        PreconditionFailed(
+                            f"cell {requested.id} has changed since it was "
+                            "read.",
+                            index=index,
+                            cell=self._cell_record(cell),
+                            document=self._document_record,
+                        )
                     )
                 targets.append(cell.id)
             run = protocol.Run(
                 id=mint(protocol.RunId, "run"),
                 notebook_id=self.id,
                 runtime_id=runtime.id,
-                cells=tuple(targets),
-                status="queued",
-                outcome=None,
-                started_at=None,
-                completed_at=None,
+                origin=protocol.RunCodeOrigin(code=code)
+                if code is not None
+                else protocol.RunCellsOrigin(cell_ids=tuple(targets)),
+                created_at=utcnow(),
+                state=protocol.RunQueued(),
             )
             self._apply(self.executions.begin(run, request_id))
             if code is not None:
@@ -532,26 +607,32 @@ class Notebook:
                     request=request,
                     allow_input=allow_input,
                 )
-            return run
+            return Ok(run)
 
-    def interrupt(self, *, request_id: str | None = None) -> protocol.Runtime:
+    def interrupt(
+        self, *, request_id: str | None = None
+    ) -> Result[protocol.Runtime, NoRuntime]:
         """Request interruption of the runtime's active work and queued runs.
 
         The runtime stays alive, and work outside a run is interrupted too.
         Runs and executions report their outcomes once they settle.
 
+        Returns `NoRuntime` if the notebook has none.
+
         Raises:
-            NoRuntime: If the notebook has no runtime.
-            Conflict: If the runtime is not running.
+            Conflict: If the runtime is not ready.
         """
         self._require_open()
-        runtime = self._require_runtime()
-        if runtime.status != "running":
-            raise Conflict(f"the runtime is {runtime.status}.")
+        live = self._require_runtime()
+        if not live.ok:
+            return live
+        runtime = live.value
+        if not isinstance(runtime.state, protocol.RuntimeReady):
+            raise Conflict(f"the runtime is {_status(runtime)}.")
         with self.sink.deferred():
             self._apply(self.executions.cancel_inputs(), request_id=request_id)
             self.backend.interrupt()
-        return runtime
+        return Ok(runtime)
 
     def cancel(
         self, run_id: str, *, request_id: str | None = None
@@ -561,7 +642,7 @@ class Notebook:
         run = self.executions.run(protocol.RunId(run_id))
         if run is None:
             raise NotFound(f"notebook {self.id} has no run {run_id}.")
-        if run.status == "completed":
+        if isinstance(run.state, protocol.RunCompleted):
             raise Conflict(f"run {run_id} has already ended.")
         with self.sink.deferred():
             self._apply(
@@ -611,7 +692,7 @@ class Notebook:
             "notebook_id": self.id,
             "kind": kind or "client",
             "name": name or None,
-            "since": utcnow(),
+            "created_at": utcnow(),
         }
         fields["identity"] = identity
         attachment = msgspec.convert(fields, protocol.Attachment)
@@ -632,7 +713,7 @@ class Notebook:
         if self._closed:
             return
         match msg:
-            case be.Starting() | be.Running() | be.Exited():
+            case be.Starting() | be.Running() | be.Stopped() | be.Exited():
                 runtime = self._runtime
                 if runtime is None or msg.runtime_id != runtime.id:
                     return  # A kernel this notebook no longer tracks.
@@ -645,60 +726,63 @@ class Notebook:
     ) -> None:
         match report:
             case be.Starting(message=text):
-                if runtime.status == "starting":
-                    self._set_runtime(replace(runtime, message=text))
-            case be.Running(marimo_version=version):
-                if runtime.status in ("starting", "running"):
+                if isinstance(runtime.state, protocol.RuntimeStarting):
                     self._set_runtime(
                         replace(
                             runtime,
-                            status="running",
-                            message=None,
+                            state=protocol.RuntimeStarting(message=text),
+                        )
+                    )
+            case be.Running(marimo_version=version):
+                if isinstance(
+                    runtime.state,
+                    (protocol.RuntimeStarting, protocol.RuntimeReady),
+                ):
+                    self._set_runtime(
+                        replace(
+                            runtime,
+                            state=protocol.RuntimeReady(),
                             marimo_version=version,
                         )
                     )
-            case be.Exited(reason=reason):
-                self._observe_exited(runtime, reason)
+            case be.Stopped() | be.Exited():
+                with self.sink.deferred():
+                    self._observe_exited(runtime, report)
 
     def _observe_exited(
-        self, runtime: protocol.Runtime, reason: str | None
+        self, runtime: protocol.Runtime, report: be.Stopped | be.Exited
     ) -> None:
-        if runtime.status == "terminating" and self._replacement is not None:
-            replacement, self._replacement = self._replacement, None
-            request_id = self._runtime_request
-            with self.sink.deferred():
-                self._end_runtime()
-                self._runtime_request = request_id
-                self._set_runtime(replacement)
-                self.backend.start(replacement.id)
-        elif runtime.status == "terminating":
-            self._end_runtime()
-        else:
-            # Preserve results after an unexpected exit.
-            self._apply(self.executions.interrupt("failed"))
-            self._set_runtime(
-                replace(runtime, status="failed", message=reason)
+        if isinstance(runtime.state, protocol.RuntimeEnded):
+            return
+        request_id = self._runtime_request
+        if isinstance(report, be.Exited) and not isinstance(
+            runtime.state, protocol.RuntimeStopping
+        ):
+            self._end_runtime(
+                runtime, protocol.RuntimeFailedOutcome(message=report.reason)
             )
+        else:
+            self._end_runtime(runtime, protocol.RuntimeStoppedOutcome())
+        if self._replacement is not None:
+            replacement, self._replacement = self._replacement, None
+            self._remove_runtime(request_id)
+            self._runtime_request = request_id
+            self._set_runtime(replacement)
+            self.backend.start(replacement.id)
 
-    def _new_runtime(
-        self,
-        status: protocol.RuntimeStatus,
-        text: str | None,
-        version: str | None,
-    ) -> protocol.Runtime:
+    def _new_runtime(self) -> protocol.Runtime:
         return protocol.Runtime(
             id=mint(protocol.RuntimeId, "rt"),
             notebook_id=self.id,
-            status=status,
-            message=text,
-            marimo_version=version,
-            started_at=utcnow(),
+            marimo_version=None,
+            created_at=utcnow(),
+            state=protocol.RuntimeStarting(message=None),
         )
 
     def emit(
         self,
         type: str,  # noqa: A002
-        data: Any,
+        data: protocol.JsonValue,
         *,
         request_id: str | None = None,
     ) -> protocol.Custom:
@@ -706,10 +790,12 @@ class Notebook:
         self._require_open()
         if not type:
             raise ValueError("type must be a non-empty string")
-        # Validate before delivering to subscribers.
-        msgspec.json.encode(data)
         custom = protocol.Custom(type=type, data=data)
-        self._publish(custom, request_id)
+        # Validate and detach the stream's payload from the producer's data.
+        published = msgspec.json.decode(
+            msgspec.json.encode(custom), type=protocol.Custom
+        )
+        self._publish(published, request_id)
         return custom
 
     # ---- stream --------------------------------------------------------
@@ -752,9 +838,7 @@ class Notebook:
         self._apply(self.executions.clear())
         for attachment_id in list(self._attachments):
             self.detach(attachment_id)
-        if self._runtime is not None:
-            runtime, self._runtime = self._runtime, None
-            self._remove(protocol.Runtime, runtime.id, request_id)
+        self._remove_runtime(request_id)
 
     def _publish(self, body: Body, request_id: str | None) -> None:
         self.sink.publish(

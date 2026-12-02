@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 from pathlib import Path
 from textwrap import dedent
+from types import SimpleNamespace
 
 import pytest
 
@@ -400,6 +402,50 @@ def test_mystmd_exported_config_directive_round_trips() -> None:
     assert 'dependencies = ["polars"]' in round_tripped.header.value
 
 
+_SCRIPT_BLOCK = '# /// script\n# dependencies = [\n#     "sympy",\n# ]\n# ///'
+_SHEBANG = "#!/usr/bin/env -S uv run --script"
+
+
+@pytest.mark.parametrize(
+    ("header", "expected_header", "expected_preamble"),
+    [
+        (_SCRIPT_BLOCK, None, _SCRIPT_BLOCK),
+        (
+            f"{_SCRIPT_BLOCK}\nimport os",
+            "import os",
+            f"{_SCRIPT_BLOCK}\n\nimport os",
+        ),
+        (
+            f"{_SHEBANG}\n{_SCRIPT_BLOCK}",
+            _SHEBANG,
+            f"{_SHEBANG}\n{_SCRIPT_BLOCK}",
+        ),
+    ],
+)
+def test_qmd_export_moves_script_metadata_to_pyproject(
+    header: str, expected_header: str | None, expected_preamble: str
+) -> None:
+    from marimo._utils import yaml
+
+    notebook = NotebookSerializationV1(
+        app=AppInstantiation(options={}),
+        cells=[CellDef(name="__", code="x = 1", options={})],
+        header=Header(value=header),
+        filename="notebook.py",
+    )
+
+    markdown = convert_from_ir_to_markdown(
+        notebook, filename="notebook.qmd", flavor="qmd"
+    )
+    frontmatter = yaml.load(markdown.split("---")[1])
+
+    assert frontmatter["pyproject"] == 'dependencies = [\n    "sympy",\n]'
+    assert frontmatter.get("header") == expected_header
+
+    python = MarimoConvert.from_md(markdown).to_py()
+    assert python.startswith(f"{expected_preamble}\n\nimport marimo")
+
+
 def test_mystmd_exported_config_uses_longer_fence_for_backticks() -> None:
     header = '"""\n# Header\n\n```\ninside\n```\n"""'
     notebook = NotebookSerializationV1(
@@ -702,6 +748,32 @@ def test_markdown_with_sql() -> None:
     assert "False" in app.cell_manager.cell_data_at(ids[2]).cell._cell.code
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        "\"\"\"double\"\"\" and '''single'''",
+        "a\\\"\"\" and '''",
+    ],
+)
+def test_markdown_with_both_triple_quotes_round_trips(body: str) -> None:
+    md = convert_from_py_to_md(md_to_py(body))
+    assert md.endswith(f"\n{body}")
+    assert convert_from_py_to_md(md_to_py(md)) == md
+
+
+@pytest.mark.parametrize(
+    "filename", ["notebook.md", "notebook.qmd", "notebook.mdx"]
+)
+def test_markdown_hard_line_break_round_trips(filename: str) -> None:
+    cell = "    first line  \n    second line\n"
+    py = md_to_py("first line  \nsecond line")
+    assert cell in py
+
+    md = MarimoConvert.from_py(py).to_markdown(filename=filename)
+    assert "\nfirst line  \nsecond line" in md
+    assert cell in md_to_py(md)
+
+
 def test_markdown_empty() -> None:
     assert md_to_py("") == ""
 
@@ -713,6 +785,69 @@ def test_markdown_empty() -> None:
     ids = list(app.cell_manager.cell_ids())
     assert len(ids) == 1
     assert app.cell_manager.cell_data_at(ids[0]).code == ""
+
+
+def test_md_to_py_runs_with_marimo_import(tmp_path: Path) -> None:
+    md = dedent(
+        """
+        Start a notebook with
+
+        ```python
+        import marimo as mo
+        ```
+
+        ```python {.marimo}
+        print(mo.__name__)
+        ```
+        """
+    )
+    path = tmp_path / "notebook.py"
+    path.write_text(md_to_py(md), encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "marimo\n"
+
+
+@pytest.mark.parametrize(
+    "import_line", ["import marimo as mo", "import math, marimo as mo"]
+)
+def test_md_to_py_keeps_authored_marimo_import(import_line: str) -> None:
+    md = dedent(
+        f"""
+        # Hello
+
+        ```python {{.marimo}}
+        {import_line}
+        ```
+        """
+    )
+    assert md_to_py(md).count("marimo as mo") == 1
+
+
+def test_md_to_py_with_wildcard_import_adds_marimo_import() -> None:
+    md = dedent(
+        """
+        # Stats
+
+        ```python {.marimo}
+        from statsmodels.api import *
+        ```
+        """
+    )
+    assert md_to_py(md).count("import marimo as mo") == 1
+
+
+def test_md_to_py_skips_marimo_import_for_python_cells() -> None:
+    md = dedent(
+        """
+        ```python {.marimo}
+        x = 1
+        ```
+        """
+    )
+    assert "import marimo as mo" not in md_to_py(md)
 
 
 def test_python_to_md_header() -> None:
@@ -916,6 +1051,100 @@ def test_md_to_python_code_injection() -> None:
 
     snapshot("unsafe-doc.py.txt", maybe_unsafe_py)
     snapshot("unsafe-doc.md.txt", maybe_unsafe_md)
+
+
+def _evaluate_sql_cell(code: str, table: str = "orders") -> str:
+    """Run a `mo.sql(f"...")` cell against a fake `mo` that echoes the query."""
+    namespace: dict[str, object] = {
+        "mo": SimpleNamespace(sql=lambda query, **_: query),
+        "table": table,
+    }
+    exec(code, namespace)
+    return str(namespace["_df"])
+
+
+@pytest.mark.parametrize(
+    ("fstring_prefix", "sql", "exported_fragment"),
+    [
+        pytest.param(
+            "f",
+            "SELECT 'café' AS name, '🎉' AS emoji FROM {table}",
+            "'café' AS name, '🎉' AS emoji FROM {table}",
+            id="unicode",
+        ),
+        pytest.param(
+            "f",
+            "SELECT '{{literal}}' AS braces FROM {table}",
+            "'{{literal}}'",
+            id="literal-braces",
+        ),
+        pytest.param(
+            "f",
+            "SELECT * FROM 'C:\\\\Users\\\\data.csv' WHERE a = {table}",
+            "'C:\\\\Users\\\\data.csv'",
+            id="windows-path",
+        ),
+        pytest.param(
+            "rf",
+            "SELECT regexp_matches(c, '\\d+') FROM {table}",
+            "'\\\\d+'",
+            id="raw-f-string-regex",
+        ),
+    ],
+)
+def test_sql_f_string_markdown_round_trip(
+    fstring_prefix: str, sql: str, exported_fragment: str
+) -> None:
+    cell_code = (
+        f'_df = mo.sql(\n    {fstring_prefix}"""\n    ' + sql + '\n    """\n)'
+    )
+    notebook = NotebookSerializationV1(
+        app=AppInstantiation(options={}),
+        cells=[CellDef(name="__", code=cell_code, options={})],
+        filename="notebook.py",
+    )
+
+    markdown = convert_from_ir_to_markdown(notebook, filename="notebook.md")
+    assert exported_fragment in markdown
+
+    round_tripped = convert_from_md_to_marimo_ir(markdown)
+    assert len(round_tripped.cells) == 1
+    assert _evaluate_sql_cell(round_tripped.cells[0].code) == (
+        _evaluate_sql_cell(cell_code)
+    )
+    assert (
+        convert_from_ir_to_markdown(round_tripped, filename="notebook.md")
+        == markdown
+    )
+
+
+def test_sql_markdown_authored_invalid_escapes_are_normalized() -> None:
+    # `\d` is an invalid escape in the `f"""` body the Markdown is pasted
+    # into, so the first export doubles it. The evaluated SQL is unchanged and
+    # later exports are stable.
+    authored = dedent(
+        """\
+        ---
+        marimo-version: 0.0.0
+        ---
+
+        ```sql {.marimo query="_df"}
+        SELECT regexp_matches(c, '\\d+') FROM {table}
+        ```
+        """
+    )
+    first_ir = convert_from_md_to_marimo_ir(authored)
+    exported = convert_from_ir_to_markdown(first_ir, filename="notebook.md")
+    assert r"'\\d+'" in exported
+
+    second_ir = convert_from_md_to_marimo_ir(exported)
+    assert _evaluate_sql_cell(second_ir.cells[0].code) == _evaluate_sql_cell(
+        first_ir.cells[0].code
+    )
+    assert (
+        convert_from_ir_to_markdown(second_ir, filename="notebook.md")
+        == exported
+    )
 
 
 def remove_empty_lines(s: str) -> str:

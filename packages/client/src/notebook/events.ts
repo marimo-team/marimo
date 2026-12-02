@@ -7,14 +7,15 @@ import type { NotebookTransport } from "../transport/frame.ts";
 import type { StreamEvent } from "../transport/stream.ts";
 
 /** An event delivered for the requested notebook kinds, plus ready and reset. */
-export type NotebookEvent<K extends string = NotebookKind> = StreamEvent<K>;
+export type NotebookStreamEvent<K extends string = NotebookKind> =
+  StreamEvent<K>;
 
 /** How a notebook stream reaches its host and what it follows. */
 export interface NotebookEventsOptions<
   K extends string = NotebookKind,
 > extends EventsOptions<K> {
   /** Follow one run. A custom transport filters its own requests. */
-  readonly runId?: Protocol.RunId;
+  readonly runId?: Protocol.Run["id"];
 }
 
 /**

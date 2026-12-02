@@ -17,7 +17,10 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { columnOf, useLayout } from "@/core/cells/layout";
 import type { CellId } from "@/core/cells/ids";
 import { getDescendantsStatus } from "@/core/cells/utils";
-import { cellExecutionInputsAtom, cellFreshnessAtom } from "@/core/executions";
+import {
+  frameCellExecutionInputsAtom,
+  frameCellFreshnessAtom,
+} from "@/core/executions";
 import { cn } from "@/utils/cn";
 
 interface Props {
@@ -65,8 +68,8 @@ export const CollapsedCellBanner: React.FC<{
   cellId: CellId;
   count: number;
 }> = memo(({ onClick, count, cellId }) => {
-  const executions = useAtomValue(cellExecutionInputsAtom);
-  const freshness = useAtomValue(cellFreshnessAtom);
+  const executions = useAtomValue(frameCellExecutionInputsAtom);
+  const freshness = useAtomValue(frameCellFreshnessAtom);
   const layout = useLayout();
   const states = getDescendantsStatus(
     executions,

@@ -118,38 +118,6 @@ class TestExecutionRoutes_EditMode:
 
     @staticmethod
     @with_session(SESSION_ID)
-    def test_instantiate(client: TestClient) -> None:
-        response = client.post(
-            "/api/kernel/instantiate",
-            headers=HEADERS,
-            json={
-                "objectIds": ["ui-element-1", "ui-element-2"],
-                "values": ["value1", "value2"],
-                "autoRun": True,
-            },
-        )
-        assert response.status_code == 200, response.text
-        assert response.headers["content-type"] == "application/json"
-        assert "success" in response.json()
-
-    @staticmethod
-    @with_session(SESSION_ID)
-    def test_instantiate_autorun_false(client: TestClient) -> None:
-        response = client.post(
-            "/api/kernel/instantiate",
-            headers=HEADERS,
-            json={
-                "objectIds": ["ui-element-1", "ui-element-2"],
-                "values": ["value1", "value2"],
-                "autoRun": False,
-            },
-        )
-        assert response.status_code == 200, response.text
-        assert response.headers["content-type"] == "application/json"
-        assert "success" in response.json()
-
-    @staticmethod
-    @with_session(SESSION_ID)
     def test_function_call(client: TestClient) -> None:
         response = client.post(
             "/api/kernel/function_call",
@@ -198,7 +166,7 @@ class TestExecutionRoutes_EditMode:
             headers={**HEADERS, "Idempotency-Key": "interrupt"},
         )
         assert response.status_code == 202, response.text
-        assert response.json()["status"] == "running"
+        assert response.json()["state"]["status"] == "ready"
 
     @staticmethod
     @with_session(SESSION_ID)
@@ -240,8 +208,7 @@ class TestExecutionRoutes_EditMode:
         with client.websocket_connect(
             f"/ws?session_id={SESSION_ID}&access_token=fake-token"
         ) as websocket:
-            data = websocket.receive_text()
-            assert data
+            receive_until("kernel-ready", websocket)
         response = client.post("/api/kernel/restart_session", headers=HEADERS)
         assert response.status_code == 200, response.text
         assert response.headers["content-type"] == "application/json"
@@ -260,7 +227,10 @@ class TestExecutionRoutes_EditMode:
             headers=HEADERS,
         )
         assert response.status_code == 202, response.text
-        assert response.json()["cells"] == ["cell-1", "cell-2"]
+        assert response.json()["origin"] == {
+            "kind": "cells",
+            "cell_ids": ["cell-1", "cell-2"],
+        }
 
     @staticmethod
     @with_session(SESSION_ID)
@@ -633,34 +603,6 @@ class TestExecutionRoutes_RunMode:
         assert response.status_code == 200, response.text
         assert response.headers["content-type"] == "application/json"
         assert "success" in response.json()
-
-    @staticmethod
-    @with_read_session(SESSION_ID)
-    def test_instantiate(client: TestClient) -> None:
-        response = client.post(
-            "/api/kernel/instantiate",
-            headers=HEADERS,
-            json={
-                "objectIds": ["ui-element-1", "ui-element-2"],
-                "values": ["value1", "value2"],
-                "autoRun": True,
-            },
-        )
-        assert response.status_code == 401, response.text
-
-    @staticmethod
-    @with_read_session(SESSION_ID)
-    def test_instantiate_autorun_false(client: TestClient) -> None:
-        response = client.post(
-            "/api/kernel/instantiate",
-            headers=HEADERS,
-            json={
-                "objectIds": ["ui-element-1", "ui-element-2"],
-                "values": ["value1", "value2"],
-                "autoRun": False,
-            },
-        )
-        assert response.status_code == 401, response.text
 
     @staticmethod
     @with_read_session(SESSION_ID)

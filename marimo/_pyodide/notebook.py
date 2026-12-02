@@ -13,14 +13,25 @@ import msgspec
 
 from marimo import _loggers
 from marimo._core import backend as be, protocol
-from marimo._core.calls import OperationCall, dispatch
 from marimo._core.document import Document
-from marimo._core.errors import Conflict, Invalid, NotFound
+from marimo._core.errors import (
+    Conflict,
+    Invalid,
+    NotFound,
+    PreconditionFailed,
+)
 from marimo._core.executions import Executions
+from marimo._core.handlers import (
+    Context,
+    HostHandlers,
+    NotebookHandlers,
+    dispatch,
+)
 from marimo._core.host import Host
 from marimo._core.ids import mint
 from marimo._core.notebook import Notebook
 from marimo._core.operations import Mutations, problem
+from marimo._core.result import Ok, Result
 from marimo._messaging.input import InputReply
 from marimo._messaging.notebook.outputs import scratchpad_snapshot
 from marimo._messaging.notification import (
@@ -44,7 +55,8 @@ from marimo._runtime.layout.layout import (
     layout_config_to_data_uri,
 )
 from marimo._server.host import document as documents
-from marimo._server.host.events import notification_event, serialize_event
+from marimo._server.host.analysis import HostAnalyzer
+from marimo._server.host.events import EditorNotifications, serialize_event
 from marimo._server.host.handover import Handover, Turn
 from marimo._server.host.translate import (
     RunTranslator,
@@ -73,7 +85,7 @@ _OPERATIONS = (
     "notebook.edit",
     "notebook.save",
     "runtime.run",
-    "runtime.input",
+    "input.reply",
     "runtime.execute",
     "runtime.interrupt",
     "runtime.cancel",
@@ -201,9 +213,7 @@ class WorkerBackend:
                 allow_stdin=allow_input,
             )
 
-        self._prepare(
-            RunTranslator(run_id, code), [code], build, scratchpad=True
-        )
+        self._prepare(RunTranslator(run_id), [code], build, scratchpad=True)
 
     def run_cells(
         self,
@@ -235,7 +245,7 @@ class WorkerBackend:
         # Dependents run too, so every cell's imports are loaded, each
         # on its own: a cell that does not parse hides no other's imports.
         self._prepare(
-            RunTranslator(run_id, None),
+            RunTranslator(run_id),
             [cell.code for cell in document],
             build,
         )
@@ -377,7 +387,10 @@ class WorkerBackend:
         notification = deserialize_kernel_message(message)
         for reported in variable_messages(notification):
             self._observe(reported)
-        translator, reports = self._translators.feed(notification)
+        translator, reports = self._translators.feed(
+            notification,
+            view=self._session.session_view,
+        )
         for reported in reports:
             self._observe(reported)
         if translator is None:
@@ -421,7 +434,7 @@ class PyodideNotebook:
                 project_id=project_id,
                 name=Path(filename).name if filename else "Untitled",
                 path=None,
-                updated_at=None,
+                modified_at=None,
                 operations=_OPERATIONS
                 if session.mode is SessionMode.EDIT
                 else (),
@@ -430,6 +443,9 @@ class PyodideNotebook:
         )
 
         self.mutations = Mutations(self.host)
+        self._api: protocol.api.Api[Context] = protocol.api.Api(
+            host=HostHandlers(), notebook=NotebookHandlers(self)
+        )
 
     def _initialize(self, record: protocol.Notebook, sink: Sink) -> Notebook:
         cells, config = documents.from_file_manager(self._session.app_manager)
@@ -447,6 +463,7 @@ class PyodideNotebook:
             backend,
             sink,
             saved_etag=document.etag,
+            analyzer=HostAnalyzer(),
         )
         # The page starts the kernel; the notebook adopts it as its runtime.
         notebook.adopt(backend.attach)
@@ -496,6 +513,7 @@ class PyodideNotebook:
         subscription_id: str,
         cursor: str | None,
         emit: Callable[[str], None],
+        kinds: str | None = None,
     ) -> None:
         if self._closed:
             raise RuntimeError("The notebook is closed")
@@ -504,18 +522,26 @@ class PyodideNotebook:
             raise RuntimeError("The notebook is closed")
         self.refresh()
         self.unsubscribe(subscription_id)
+        wanted = set(kinds.split(",")) if kinds else None
+
+        notifications = EditorNotifications()
 
         def notify(notification: NotificationMessage) -> None:
-            emit(serialize_event(notification_event(self.id, notification)))
+            for event in notifications.events(
+                self.id, notification, self._session.session_view
+            ):
+                if event.wanted(wanted):
+                    emit(serialize_event(event))
 
         def consume(message: KernelMessage) -> None:
             notify(deserialize_kernel_message(message))
 
         # Snapshot and subscriptions are established in the same event-loop turn.
-        initial = self.host.events(cursor, notebook_id=self.id)
+        initial = self.host.events(cursor, notebook_id=self.id, kinds=wanted)
         unsubscribe = self.host.subscribe(
             lambda event: emit(serialize_event(event)),
             notebook_id=self.id,
+            kinds=wanted,
         )
         session = self._session
         session.consumers.append(consume)
@@ -536,7 +562,7 @@ class PyodideNotebook:
                     session.app_manager, view if session.instantiated else None
                 )
             )
-            for notification in view.snapshot_notifications():
+            for notification in view.snapshot_notifications(scope="editor"):
                 notify(notification)
         except BaseException:
             self.unsubscribe(subscription_id)
@@ -553,17 +579,16 @@ class PyodideNotebook:
         status: int
         body: msgspec.Struct | None
         try:
-            call = msgspec.json.decode(raw, type=OperationCall)
+            call = msgspec.json.decode(raw, type=protocol.api.Call)
         except msgspec.DecodeError as e:
             failure = problem("invalid-request", str(e))
             status, body = failure.status, failure
         else:
             status, body = await dispatch(
                 self.mutations,
-                self,
+                self._api,
                 call,
-                request=None,
-                allow_input=self._allow_input,
+                Context(allow_input=self._allow_input),
             )
         return msgspec.json.encode({"status": status, "body": body}).decode()
 
@@ -573,11 +598,12 @@ class PyodideNotebook:
         changes: Sequence[protocol.Change],
         *,
         request_id: str,
-    ) -> protocol.EditResponse:
+    ) -> Result[protocol.EditResponse, PreconditionFailed]:
         notebook = await self.host.notebook(notebook_id)
         self.refresh()
         result = notebook.edit(changes, request_id=request_id)
-        self._apply_to_session(notebook, notify=True)
+        if result.ok:
+            self._apply_to_session(notebook, notify=True)
         return result
 
     def _apply_to_session(self, notebook: Notebook, *, notify: bool) -> None:
@@ -643,7 +669,7 @@ class PyodideNotebook:
         if_match: Sequence[str] | None,
         decisions: Mapping[str, str],
         request_id: str,
-    ) -> protocol.EditResponse:
+    ) -> Result[protocol.EditResponse, PreconditionFailed]:
         notebook = await self.host.notebook(notebook_id)
         async with self._save_lock:
             if decisions:
@@ -651,7 +677,9 @@ class PyodideNotebook:
             if self._persist is None:
                 raise Conflict("Notebook persistence is unavailable")
             if if_match is not None:
-                notebook.require_revision(if_match)
+                current = notebook.require_revision(if_match)
+                if not current.ok:
+                    return current
             revision = notebook.document
             manager = self._session.app_manager
             path = Path(manager.filename or "notebook.py")
@@ -670,7 +698,7 @@ class PyodideNotebook:
             document = notebook.mark_saved(
                 revision.etag, request_id=request_id
             )
-            return protocol.EditResponse(document=document, cells={})
+            return Ok(protocol.EditResponse(document=document, cells={}))
 
     def close(self) -> None:
         self._closed = True

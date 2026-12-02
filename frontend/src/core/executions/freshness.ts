@@ -19,6 +19,7 @@
 
 import type * as Protocol from "@marimo-team/client/protocol";
 import type { Executions, Results } from "@/core/notebook/replica";
+import { completedAt, dependsOn, startedAt } from "@/core/notebook/replica";
 
 export interface CellFreshness {
   /** This cell's source differs from its pending execution, or its last result. */
@@ -37,7 +38,7 @@ const CURRENT: CellFreshness = { sourceChanged: false, inputsChanged: false };
 /** What freshness is derived from. */
 export interface CellFreshnessInputs {
   /** The document's cells, for the fingerprint of each cell's source. */
-  readonly cells: ReadonlyMap<Protocol.CellId, Protocol.Cell>;
+  readonly cells: ReadonlyMap<Protocol.CellId, Protocol.CellOutput>;
   /** The stream's executions, for the variables currently bound. */
   readonly executions: Executions;
   /** Each cell's last completed record, the result being compared. */
@@ -52,8 +53,8 @@ function boundVariables(
   executions: Executions,
 ): ReadonlyMap<string, Protocol.Variable[]> {
   const byName = new Map<string, Protocol.Variable[]>();
-  for (const execution of executions.executions.values()) {
-    for (const variable of execution.variables.values()) {
+  for (const bindings of executions.variables.values()) {
+    for (const variable of bindings.values()) {
       const bound = byName.get(variable.name);
       if (bound === undefined) {
         byName.set(variable.name, [variable]);
@@ -80,11 +81,11 @@ export function freshnessOf(inputs: CellFreshnessInputs): CellFreshnessLookup {
 
   /** Whether a value the record read has changed, or one upstream has. */
   function inputsChanged(
-    record: Protocol.Execution,
+    record: Protocol.ExecutionOutput,
     visiting: ReadonlySet<Protocol.ExecutionId>,
   ): boolean {
     const path = new Set(visiting).add(record.id);
-    for (const [name, revision] of Object.entries(record.depends_on)) {
+    for (const [name, revision] of Object.entries(dependsOn(record))) {
       const variables = bound.get(name) ?? [];
       if (revision === null) {
         // Older runtimes bind nothing here, but a later binding invalidates
@@ -98,11 +99,12 @@ export function freshnessOf(inputs: CellFreshnessInputs): CellFreshnessLookup {
             if (binder.runtime_id === record.runtime_id) {
               return true;
             }
-            const boundAt = binder.completed_at ?? binder.started_at;
+            const boundAt = completedAt(binder) ?? startedAt(binder);
+            const readAt = completedAt(record);
             return (
               boundAt !== null &&
-              record.completed_at !== null &&
-              Date.parse(boundAt) > Date.parse(record.completed_at)
+              readAt !== null &&
+              Date.parse(boundAt) > Date.parse(readAt)
             );
           })
         ) {
@@ -111,7 +113,8 @@ export function freshnessOf(inputs: CellFreshnessInputs): CellFreshnessLookup {
         continue;
       }
       const variable = variables.find(
-        (candidate) => candidate.revision.execution === revision.execution,
+        (candidate) =>
+          candidate.revision.execution_id === revision.execution_id,
       );
       if (
         variable === undefined ||
@@ -132,20 +135,20 @@ export function freshnessOf(inputs: CellFreshnessInputs): CellFreshnessLookup {
 
   /** Compare against pending work before the result it will replace. */
   function sourceChanged(
-    cell: Protocol.Cell,
-    result: Protocol.Execution,
+    cell: Protocol.CellOutput,
+    result: Protocol.ExecutionOutput,
   ): boolean {
     const latest = inputs.executions.latest.get(cell.id);
     const pending = latest === undefined ? undefined : recordOf(latest);
     const source =
-      pending !== undefined && pending.status !== "completed"
+      pending !== undefined && pending.state.status !== "completed"
         ? pending
         : result;
     return cell.code_fingerprint !== source.code_fingerprint;
   }
 
   function ofRecord(
-    record: Protocol.Execution,
+    record: Protocol.ExecutionOutput,
     visiting: ReadonlySet<Protocol.ExecutionId>,
   ): CellFreshness {
     const known = memo.get(record.id);
@@ -163,7 +166,7 @@ export function freshnessOf(inputs: CellFreshnessInputs): CellFreshnessLookup {
   }
 
   return (id) => {
-    const result = inputs.results.get(id);
+    const result = inputs.results.get(id)?.record;
     return result === null || result === undefined
       ? CURRENT
       : ofRecord(result, new Set());

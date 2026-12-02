@@ -182,6 +182,24 @@ try {
     },
   });
   let generated = NodeFs.readFileSync(output, "utf8");
+  // OpenAPI represents any JSON value with {}, which Orval emits as unknown.
+  generated = generated.replace(
+    /^export const JsonValue = zod\.unknown\(\)/m,
+    "export const JsonValue = zod.json()",
+  );
+  // Brand IDs when decoding the records and removal messages that name them.
+  for (const id of ["CellId", "RunId"]) {
+    const scalar = new RegExp(
+      `export (const ${id} = [\\s\\S]*?);\\s*export type ${id} = zod\\.input<typeof ${id}>;`,
+    );
+    if (!scalar.test(generated)) {
+      throw new Error(`Expected a schema for ${id}`);
+    }
+    generated = generated.replace(
+      scalar,
+      `$1.brand("${id}");\ntype ${id} = zod.output<typeof ${id}>;\nexport type { ${id} };`,
+    );
+  }
   for (const [name, schema] of Object.entries(schemas)) {
     if (
       typeof schema === "object" &&
@@ -196,6 +214,14 @@ try {
       }
       generated = generated.replace(declaration, "$1strictObject(");
     }
+  }
+  if ("ProjectRemovedMessage" in schemas && !("RemovedMessage" in schemas)) {
+    generated += `
+/** The shared removal payload used by earlier clients. */
+export const RemovedMessage = ProjectRemovedMessage.extend({ id: zod.string() });
+export type RemovedMessage = zod.input<typeof RemovedMessage>;
+export type RemovedMessageOutput = zod.output<typeof RemovedMessage>;
+`;
   }
   NodeFs.writeFileSync(output, header + generated);
   const table = NodePath.join(temporary, "operations-table.ts");

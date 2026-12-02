@@ -1,8 +1,13 @@
 from __future__ import annotations
 
 import inspect
+import subprocess
+import sys
 import time
+from contextlib import ExitStack, contextmanager
+from pkgutil import resolve_name
 from typing import TYPE_CHECKING, Any
+from unittest.mock import patch
 
 from marimo._messaging.msgspec_encoder import (
     asdict,
@@ -11,7 +16,7 @@ from marimo._messaging.msgspec_encoder import (
 from marimo._utils.parse_dataclass import parse_raw
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
     import msgspec
 
@@ -85,13 +90,66 @@ def host_openapi(*, experimental: bool = False) -> dict[str, Any]:
 
     Skips the test where the JavaScript workspace is not installed.
     """
+    import json
+    import subprocess
+    from pathlib import Path
+
     import pytest
 
-    from protocols.host.generate import OPENAPI, openapi
-
-    if not (OPENAPI.parents[1] / "node_modules").exists():
+    package = Path(__file__).parents[1] / "packages" / "host-protocol"
+    if not (package / "node_modules").exists():
         pytest.skip(
             "needs the host protocol package, run "
             "pnpm install --filter @marimo-team/host-protocol --prod"
         )
-    return openapi(experimental=experimental)
+    printed = subprocess.run(
+        [
+            "node",
+            str(package / "scripts" / "openapi.ts"),
+            *(["--experimental"] if experimental else []),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    document: dict[str, Any] = json.loads(printed.stdout)
+    return document
+
+
+@contextmanager
+def assert_call_counts(expected: dict[str, int]) -> Iterator[None]:
+    """Check call counts while running the real functions.
+
+    Patch names where the caller uses them. Restore patches on every exit.
+    """
+    stack = ExitStack()
+    try:
+        spies = {
+            target: stack.enter_context(
+                patch(target, wraps=resolve_name(target))
+            )
+            for target in expected
+        }
+        yield
+        actual = {target: spy.call_count for target, spy in spies.items()}
+        assert actual == expected
+    finally:
+        stack.close()
+
+
+def modules_imported_by(statement: str) -> frozenset[str]:
+    """Return the modules that `statement` loads in a fresh interpreter.
+
+    Use this to guard startup cost: assert that `import marimo` does not
+    load a package that is meant to be imported on first use.
+    """
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            f"{statement}\nimport sys\nprint('\\n'.join(sys.modules))",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return frozenset(result.stdout.split())

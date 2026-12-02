@@ -8,7 +8,7 @@ from typing import get_args
 import msgspec
 import pytest
 
-from marimo._core import backend as be, protocol, protocol_events
+from marimo._core import backend as be, protocol
 from marimo._core.host import Host
 from marimo._core.notebook import Notebook
 from marimo._core.stream import (
@@ -17,7 +17,6 @@ from marimo._core.stream import (
     Stream,
     event_name,
     removal,
-    utcnow,
 )
 from tests._core.conftest import ScriptedBackend, names, project
 
@@ -97,43 +96,21 @@ def test_readers_cannot_change_other_readers_or_replay() -> None:
     assert reread[0].event.data.project == project()
 
 
-@pytest.mark.parametrize("external", [False, True])
-@pytest.mark.parametrize("via_notebook", [False, True])
-def test_mutable_payloads_are_isolated_from_callers_and_listeners(
-    host: Host, notebook: Notebook, external: bool, via_notebook: bool
-) -> None:
-    stream = host._stream if via_notebook else Stream()
-    sink = notebook.sink if via_notebook else stream
-    cursor = stream.last_id
-    payload = protocol.Custom(type="example", data={"values": [1]})
+def test_a_record_is_shared_by_the_log_its_listeners_and_its_readers() -> None:
+    stream = Stream()
     delivered: list[RoutedEvent] = []
-
-    def mutate(event: RoutedEvent) -> None:
-        assert isinstance(event.event, protocol.CustomEvent)
-        event.event.data.custom.data["values"].append(2)
-
-    stream.subscribe(mutate)
     stream.subscribe(delivered.append)
-    if external:
-        event = RoutedEvent(
-            protocol.CustomEvent(
-                protocol.CustomMessage(custom=payload, time=utcnow())
-            ),
-        )
-        published = sink.append(event)
-    else:
-        published = sink.publish(payload)
-    payload.data["values"].append(3)
-    assert isinstance(published.event, protocol.CustomEvent)
-    published.event.data.custom.data["values"].append(4)
-    replay = stream.since(cursor)
+    original = project()
+
+    published = stream.publish(original)
+
+    assert isinstance(published.event, protocol.ProjectEvent)
+    assert published.event.record is original
+    assert delivered == [published]
+    assert delivered[0] is published
+    replay = stream.since(0)
     assert replay is not None
-    assert [
-        event.event.data.custom.data for event in [*delivered, *replay]
-    ] == [
-        {"values": [1]},
-        {"values": [1]},
-    ]
+    assert replay[0] is published
 
 
 def test_deferred_events_join_history_before_delivery() -> None:
@@ -154,15 +131,15 @@ def test_subscribers_act_after_the_command_reaches_the_backend(
 ) -> None:
     def stop_on_starting(event: RoutedEvent) -> None:
         if isinstance(event.event, protocol.RuntimeEvent):
-            notebook.stop()
+            notebook.stop().unwrap()
 
-    host.subscribe(stop_on_starting, types={"runtime"})
+    host.subscribe(stop_on_starting, kinds={"runtime"})
 
     runtime, _ = notebook.start()
 
     assert backend.calls == [("start", runtime.id), ("stop", runtime.id)]
     assert notebook.runtime is not None
-    assert notebook.runtime.status == "terminating"
+    assert notebook.runtime.state == protocol.RuntimeStopping()
 
 
 def test_subscribers_cannot_interrupt_a_restart(
@@ -170,7 +147,7 @@ def test_subscribers_cannot_interrupt_a_restart(
 ) -> None:
     runtime, _ = notebook.start()
     notebook.observe(be.Running(runtime.id))
-    replacement = notebook.restart()
+    replacement = notebook.restart().unwrap()
     backend.calls.clear()
     started: list[tuple[protocol.Runtime, bool]] = []
 
@@ -178,7 +155,7 @@ def test_subscribers_cannot_interrupt_a_restart(
         if isinstance(event.event, protocol.RuntimeRemovedEvent):
             started.append(notebook.start())
 
-    host.subscribe(start_on_removal, types={"runtime"})
+    host.subscribe(start_on_removal, kinds={"runtime"})
 
     notebook.observe(be.Exited(runtime.id))
 
@@ -199,7 +176,7 @@ def test_subscribers_cannot_start_a_runtime_during_adoption(
         if isinstance(event.event, protocol.RuntimeRemovedEvent):
             started.append(notebook.start())
 
-    host.subscribe(start_on_removal, types={"runtime"})
+    host.subscribe(start_on_removal, kinds={"runtime"})
 
     replacement = notebook.adopt(attached.append)
 
@@ -217,7 +194,9 @@ def test_custom_events_are_on_the_notebook_stream_only(
     cursor = ready.event.id
     assert isinstance(cursor, str)
     assert cursor is not None
-    notebook.emit("marimo.test", {"hello": 1})
+    payload: dict[str, protocol.JsonValue] = {"hello": 1}
+    notebook.emit("marimo.test", payload)
+    payload["hello"] = 2
 
     assert names(host.events(cursor, notebook_id=notebook.id)) == [
         "custom",
@@ -225,18 +204,21 @@ def test_custom_events_are_on_the_notebook_stream_only(
     ]
     assert "custom" not in names(host.events())
     assert names(
-        host.events(cursor, notebook_id=notebook.id, types={"custom"})
+        host.events(cursor, notebook_id=notebook.id, kinds={"custom"})
     ) == ["custom", "ready"]
     assert names(
-        host.events(cursor, notebook_id=notebook.id, types={"attachment"})
+        host.events(cursor, notebook_id=notebook.id, kinds={"attachment"})
     ) == ["ready"]
     replayed = host._stream.since(ready.position or 0)
     assert replayed is not None
     assert names(replayed) == ["custom"]
+    event = replayed[0].event
+    assert isinstance(event, protocol.CustomEvent)
+    assert event.data.custom.data == {"hello": 1}
 
 
 def test_every_body_has_a_kind_a_stream_and_a_typed_event() -> None:
-    for body_type in get_args(protocol_events.Body):
+    for body_type in get_args(protocol.events.Body):
         kind = body_type.__name__.lower()
         event = Stream().publish(
             _blank(body_type),
@@ -251,7 +233,7 @@ def test_every_body_has_a_kind_a_stream_and_a_typed_event() -> None:
         }
         assert event.wanted({kind})
         assert not event.wanted({"unknown"})
-        assert protocol_events.body(event.event) == _blank(body_type)
+        assert event.event.record == _blank(body_type)
         assert event.visible_in(None) == (
             kind in {"host", "project", "notebook", "runtime", "attachment"}
         )
@@ -260,10 +242,10 @@ def test_every_body_has_a_kind_a_stream_and_a_typed_event() -> None:
 
 
 @pytest.mark.parametrize(
-    "record_type", get_args(protocol_events.RemovableBody)
+    "record_type", get_args(protocol.events.RemovableBody)
 )
 def test_removals_preserve_scope_and_type_filters(
-    record_type: type[protocol_events.RemovableBody],
+    record_type: type[protocol.events.RemovableBody],
 ) -> None:
     kind = record_type.__name__.lower()
     event = removal(record_type, "item", notebook_id=protocol.NotebookId("n1"))
@@ -277,13 +259,16 @@ def test_removals_preserve_scope_and_type_filters(
 
 
 def test_extension_type_filters_preserve_the_full_wire_name() -> None:
+    class Removed(msgspec.Struct, frozen=True):
+        id: str
+
     class Extension(ExtensionEvent, tag="extension.removed"):
         pass
 
-    event = RoutedEvent(Extension(protocol.RemovedMessage(id="item")))
+    event = RoutedEvent(Extension(Removed(id="item")))
     assert [
-        event.wanted(types)
-        for types in (None, {"extension.removed"}, {"extension"})
+        event.wanted(kinds)
+        for kinds in (None, {"extension.removed"}, {"extension"})
     ] == [True, True, False]
 
 

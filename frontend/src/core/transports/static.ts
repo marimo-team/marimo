@@ -10,9 +10,15 @@ import type { NotebookBackend } from "../notebook/replica";
 export interface StaticNotebookSnapshot {
   readonly notebook: Omit<Protocol.Notebook, "operations">;
   readonly document: Protocol.Document;
-  readonly cells: readonly Protocol.Cell[];
-  /** What the cells last produced, as completed executions. */
-  readonly results: readonly Protocol.Execution[];
+  readonly cells: readonly Protocol.CellOutput[];
+  /** What the cells last produced, as completed executions and their outputs. */
+  readonly results: readonly StaticResult[];
+}
+
+/** A completed execution and the output it showed, if it set one. */
+export interface StaticResult {
+  readonly execution: Protocol.ExecutionOutput;
+  readonly output: Protocol.Output | null;
 }
 
 /** The events that describe a snapshot, in the order a host sends them. */
@@ -27,10 +33,12 @@ function snapshotFrames(snapshot: StaticNotebookSnapshot): Protocol.Event[] {
       data: { cell },
     })),
     { event: "document", data: { document: snapshot.document } },
-    ...snapshot.results.map((execution): Protocol.ExecutionEvent => ({
-      event: "execution",
-      data: { execution },
-    })),
+    ...snapshot.results.flatMap(({ execution, output }): Protocol.Event[] => [
+      { event: "execution", data: { execution } },
+      ...(output === null
+        ? []
+        : [{ event: "output" as const, data: { output } }]),
+    ]),
   ];
 }
 
@@ -42,7 +50,7 @@ export function emptySnapshot(notebookId: string): StaticNotebookSnapshot {
       project_id: notebookId,
       path: null,
       name: "",
-      updated_at: null,
+      modified_at: null,
     },
     document: {
       notebook_id: notebookId,
@@ -170,6 +178,7 @@ export function createStaticNotebookBackend(
       };
       return {
         edit: (_changes, options) => unsupported(options),
+        emit: (_event, options) => unsupported(options),
         save: unsupported,
         run: unsupported,
         input: (_inputId, _reply, options) => unsupported(options),

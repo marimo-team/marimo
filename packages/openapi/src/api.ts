@@ -3,6 +3,8 @@
  * Do not make direct changes to the file.
  */
 
+import type { CellId } from "@marimo-team/client/protocol";
+
 /** Branded string type — compile-time only. */
 type TypedString<T extends string> = string & { __brand: T };
 
@@ -2135,47 +2137,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  "/api/kernel/instantiate": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post: {
-      parameters: {
-        query?: never;
-        header: {
-          "Marimo-Session-Id": string;
-        };
-        path?: never;
-        cookie?: never;
-      };
-      requestBody?: {
-        content: {
-          "application/json": components["schemas"]["InstantiateNotebookRequest"];
-        };
-      };
-      responses: {
-        /** @description Instantiate a component. Only allowed in edit mode; in run mode, instantiation happens server-side automatically. */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            "application/json": components["schemas"]["SuccessResponse"];
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   "/api/kernel/pdb/breakpoints": {
     parameters: {
       query?: never;
@@ -2241,7 +2202,7 @@ export interface paths {
         };
       };
       responses: {
-        /** @description Run a post mortem on the most recent failed cell. */
+        /** @description Open the debugger for a failed cell. */
         200: {
           headers: {
             [name: string]: unknown;
@@ -2249,6 +2210,54 @@ export interface paths {
           content: {
             "application/json": components["schemas"]["SuccessResponse"];
           };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/kernel/pdb/reply": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: {
+      parameters: {
+        query?: never;
+        header: {
+          "Marimo-Session-Id": string;
+        };
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: {
+        content: {
+          "application/json": components["schemas"]["PdbInputReplyRequest"];
+        };
+      };
+      responses: {
+        /** @description Accepted the command for the pending debugger prompt. */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["SuccessResponse"];
+          };
+        };
+        /** @description This debugger prompt is no longer pending. */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
         };
       };
     };
@@ -3868,16 +3877,15 @@ export interface components {
       region_name?: string;
     };
     /**
-     * CacheClearedNotification
-     * @description Execution cache cleared result.
-     *
-     *     Attributes:
-     *         bytes_freed: Bytes freed by clearing cache.
+     * BreakpointsNotification
+     * @description The session's complete breakpoint set, restored on connection.
      */
-    CacheClearedNotification: {
-      bytes_freed: number;
+    BreakpointsNotification: {
+      breakpoints: {
+        [key: string]: number[];
+      };
       /** @enum {unknown} */
-      op: "cache-cleared";
+      op: "breakpoints";
     };
     /**
      * CacheConfig
@@ -3925,6 +3933,24 @@ export interface components {
       time: number;
     };
     /**
+     * CallbackOutputNotification
+     * @description Show a widget callback or registered function's output in its defining cell.
+     *
+     *     Append live entries. When `replace` is true, replace the callback
+     *     transcript for this cell with the supplied entries. The editor's
+     *     `after_seq` gives the preceding execution item sequence for each entry,
+     *     or -1 before the first item.
+     */
+    CallbackOutputNotification: {
+      after_seq?: number[];
+      cell_id: components["schemas"]["CellId"];
+      entries: components["schemas"]["CellOutput"][];
+      /** @enum {unknown} */
+      op: "callback-output";
+      /** @default false */
+      replace?: boolean;
+    };
+    /**
      * CellChannel
      * @description The channel of a cell's output.
      * @enum {unknown}
@@ -3953,50 +3979,12 @@ export interface components {
       hide_code?: boolean;
     };
     /** Format: cell-id */
-    CellId: TypedString<"CellId">;
-    /**
-     * CellNotification
-     * @description Updates a cell's state in the frontend.
-     *
-     *     This is a partial update: each field carries its own "unchanged" semantics,
-     *     documented per field below. Most fields treat None as "unchanged"; fields
-     *     that need to distinguish "unchanged" from "clear" use msgspec.UNSET for the
-     *     former and None for the latter.
-     *
-     *     Attributes:
-     *         cell_id: Unique identifier of the cell being updated.
-     *         output: Cell's output. Use CellOutput.empty() to clear.
-     *         console: Console messages. Single/list appends, [] clears, None unchanged.
-     *         status: Execution status (idle/running/stale/queued/disabled-transitively).
-     *         run_id: Execution run ID for tracing. Auto-set from context.
-     *         execution_id: Evaluation of this cell producing the update, when known.
-     *         serialization: Top-level reusability hint. UNSET unchanged, None clears, str sets.
-     *         timestamp: Creation timestamp, auto-set.
-     */
-    CellNotification: {
-      cell_id: components["schemas"]["CellId"];
-      /** @default null */
-      console?:
-        | components["schemas"]["CellOutput"][]
-        | components["schemas"]["CellOutput"]
-        | null;
-      /** @default null */
-      execution_id?: string | null;
-      /** @enum {unknown} */
-      op: "cell-op";
-      /** @default null */
-      output?: components["schemas"]["CellOutput"] | null;
-      /** @default null */
-      run_id?: string | null;
-      serialization?: string | null;
-      /** @default null */
-      status?: ("disabled-transitively" | "idle" | "queued" | "running") | null;
-      timestamp?: number;
-    };
+    CellId: CellId;
     /** CellOutput */
     CellOutput: {
       channel: components["schemas"]["CellChannel"];
       code?: string;
+      command_id?: string;
       data:
         | string
         | (
@@ -4053,7 +4041,7 @@ export interface components {
      *
      *     `output` carries the cell's last main (rich display) output;
      *     `console_outputs` carries the buffered stdout/stderr stream from
-     *     its last execution.  Both are keyed by cell id; missing keys mean
+     *     its last execution and subsequent callbacks. Both are keyed by cell id; missing keys mean
      *     "no output captured" (the cell never ran, or produced nothing on
      *     that channel).
      */
@@ -4257,6 +4245,17 @@ export interface components {
       prefix_length: number;
     };
     /**
+     * ConsoleInputsClearedNotification
+     * @description The settled input rows hidden by clear_console() in this execution.
+     */
+    ConsoleInputsClearedNotification: {
+      cell_id: components["schemas"]["CellId"];
+      execution_id: string;
+      input_ids: string[];
+      /** @enum {unknown} */
+      op: "console-inputs-cleared";
+    };
+    /**
      * ConsumerCapabilities
      * @description Per-consumer access capabilities for a session connection.
      *
@@ -4289,22 +4288,6 @@ export interface components {
     CopyNotebookRequest: {
       destination: string;
       source: string;
-    };
-    /**
-     * CreateCell
-     * @description Insert a new cell into the notebook.
-     */
-    CreateCell: {
-      /** @default null */
-      after?: components["schemas"]["CellId"] | null;
-      /** @default null */
-      before?: components["schemas"]["CellId"] | null;
-      cellId: components["schemas"]["CellId"];
-      code: string;
-      config: components["schemas"]["CellConfig"];
-      name: string;
-      /** @enum {unknown} */
-      type: "create-cell";
     };
     /** CreateSecretRequest */
     CreateSecretRequest: {
@@ -4524,15 +4507,6 @@ export interface components {
       cellId: components["schemas"]["CellId"];
       /** @default null */
       request?: components["schemas"]["HTTPRequest"] | null;
-    };
-    /**
-     * DeleteCell
-     * @description Remove a cell from the notebook.
-     */
-    DeleteCell: {
-      cellId: components["schemas"]["CellId"];
-      /** @enum {unknown} */
-      type: "delete-cell";
     };
     /**
      * DeleteCellCommand
@@ -4920,39 +4894,6 @@ export interface components {
       request?: components["schemas"]["HTTPRequest"] | null;
       /** @default null */
       runId?: string | null;
-    };
-    /**
-     * ExecutionNotification
-     * @description An attempt's lifecycle, independent of a cell's displayed status.
-     *
-     *     `planned` includes the execution ID and code fingerprint before any output.
-     *     `code` is null when source is withheld.
-     *     `running` means evaluation began. `completed` follows the final output
-     *     and errors, including for attempts that never ran. Buffered and background
-     *     console output may still arrive with the completed attempt's identity.
-     *     A completed attempt that never ran and reported no error names why in
-     *     `skipped`, such as `superseded` when a newer attempt replaced it.
-     */
-    ExecutionNotification: {
-      /** @default null */
-      caused_by?: string | null;
-      cell_id: components["schemas"]["CellId"];
-      /** @default null */
-      code?: string | null;
-      /** @default null */
-      code_fingerprint?: string | null;
-      /** @default null */
-      depends_on?: {
-        [key: string]: components["schemas"]["Revision"] | null;
-      } | null;
-      execution_id: string;
-      /** @enum {unknown} */
-      op: "execution";
-      /** @enum {unknown} */
-      phase: "completed" | "planned" | "running";
-      run_id: string | null;
-      /** @default null */
-      skipped?: string | null;
     };
     /**
      * ExperimentalConfig
@@ -5457,26 +5398,6 @@ export interface components {
         [key: string]: string;
       };
     };
-    /** InstantiateNotebookRequest */
-    InstantiateNotebookRequest: {
-      /** @default true */
-      autoRun?: boolean;
-      /** @default null */
-      codes?: {
-        [key: string]: string;
-      } | null;
-      objectIds: components["schemas"]["UIElementId"][];
-      values: unknown[];
-    };
-    /**
-     * InterruptedNotification
-     * @description Kernel was interrupted by user (SIGINT/Ctrl+C).
-     */
-    InterruptedNotification: {
-      /** @enum {unknown} */
-      op: "interrupted";
-      run_id?: string | null;
-    };
     /** InvokeAiToolRequest */
     InvokeAiToolRequest: {
       arguments: Record<string, any>;
@@ -5552,14 +5473,11 @@ export interface components {
      *         app_config: Application configuration.
      *         kiosk: Whether running in kiosk mode.
      *         capabilities: Available kernel capabilities.
-     *         auto_instantiated: Whether cells already executed (run mode).
      *         stable_session_id: Server-owned Session identity that survives
      *             browser reconnects. None where no server Session exists.
      */
     KernelReadyNotification: {
       app_config: components["schemas"]["_AppConfig"];
-      /** @default false */
-      auto_instantiated?: boolean;
       capabilities: components["schemas"]["KernelCapabilitiesNotification"];
       consumer_capabilities: components["schemas"]["ConsumerCapabilities"];
       kiosk: boolean;
@@ -6234,19 +6152,6 @@ export interface components {
       method: "update";
       state: Record<string, any>;
     };
-    /**
-     * MoveCell
-     * @description Reposition a cell in the notebook.
-     */
-    MoveCell: {
-      /** @default null */
-      after?: components["schemas"]["CellId"] | null;
-      /** @default null */
-      before?: components["schemas"]["CellId"] | null;
-      cellId: components["schemas"]["CellId"];
-      /** @enum {unknown} */
-      type: "move-cell";
-    };
     /** MultipleDefinitionError */
     MultipleDefinitionError: {
       cells: components["schemas"]["CellId"][];
@@ -6269,27 +6174,12 @@ export interface components {
       /** @default 0 */
       version?: number;
     };
-    /**
-     * NotebookDocumentTransactionNotification
-     * @description Broadcasts an applied transaction to the frontend.
-     *
-     *     Sent by the session when the document changes (from any source).
-     *     The frontend applies the ops to update its local state.
-     */
-    NotebookDocumentTransactionNotification: {
-      /** @enum {unknown} */
-      op: "notebook-document-transaction";
-      transaction: components["schemas"]["Transaction"];
-    };
     NotificationMessage:
-      | components["schemas"]["CellNotification"]
-      | components["schemas"]["ExecutionNotification"]
       | components["schemas"]["FunctionCallResultNotification"]
       | components["schemas"]["UIElementMessageNotification"]
       | components["schemas"]["ModelLifecycleNotification"]
       | components["schemas"]["RemoveUIElementsNotification"]
       | components["schemas"]["ReloadNotification"]
-      | components["schemas"]["InterruptedNotification"]
       | components["schemas"]["CompletedRunNotification"]
       | components["schemas"]["KernelReadyNotification"]
       | components["schemas"]["CompletionResultNotification"]
@@ -6301,8 +6191,6 @@ export interface components {
       | components["schemas"]["StartupLogsNotification"]
       | components["schemas"]["StartupProgressNotification"]
       | components["schemas"]["KernelStartupErrorNotification"]
-      | components["schemas"]["VariablesNotification"]
-      | components["schemas"]["VariableValuesNotification"]
       | components["schemas"]["QueryParamsSetNotification"]
       | components["schemas"]["QueryParamsAppendNotification"]
       | components["schemas"]["QueryParamsDeleteNotification"]
@@ -6319,11 +6207,14 @@ export interface components {
       | components["schemas"]["StorageEntriesNotification"]
       | components["schemas"]["StorageDownloadReadyNotification"]
       | components["schemas"]["SecretKeysResultNotification"]
-      | components["schemas"]["CacheClearedNotification"]
       | components["schemas"]["CacheInfoNotification"]
       | components["schemas"]["FocusCellNotification"]
+      | components["schemas"]["CallbackOutputNotification"]
+      | components["schemas"]["PdbOutputNotification"]
+      | components["schemas"]["ConsoleInputsClearedNotification"]
+      | components["schemas"]["PdbInputNotification"]
+      | components["schemas"]["BreakpointsNotification"]
       | components["schemas"]["ActiveLineNotification"]
-      | components["schemas"]["NotebookDocumentTransactionNotification"]
       | components["schemas"]["ConsumerCapabilitiesNotification"];
     /**
      * OpenAiConfig
@@ -6441,6 +6332,42 @@ export interface components {
       /** @default false */
       restartRequired?: boolean;
       success: boolean;
+    };
+    /**
+     * PdbInputNotification
+     * @description Identify the debugger prompt waiting for a command in a failed cell.
+     *
+     *     A null input ID closes the prompt.
+     */
+    PdbInputNotification: {
+      cell_id: components["schemas"]["CellId"];
+      input_id: string | null;
+      /** @enum {unknown} */
+      op: "pdb-input";
+    };
+    /** PdbInputReplyRequest */
+    PdbInputReplyRequest: {
+      cellId: components["schemas"]["CellId"];
+      inputId: string;
+      value: string;
+    };
+    /**
+     * PdbOutputNotification
+     * @description Show debugger output in the cell that failed.
+     *
+     *     Append live entries. When `replace` is true, replace the debugger's
+     *     transcript for this cell with the supplied entries. The editor's
+     *     `after_seq` gives the preceding execution item sequence for each entry,
+     *     or -1 before the first item.
+     */
+    PdbOutputNotification: {
+      after_seq?: number[];
+      cell_id: components["schemas"]["CellId"];
+      entries: components["schemas"]["CellOutput"][];
+      /** @enum {unknown} */
+      op: "pdb-output";
+      /** @default false */
+      replace?: boolean;
     };
     /**
      * PreviewDatasetColumnCommand
@@ -6666,27 +6593,8 @@ export interface components {
     RenameNotebookRequest: {
       filename: string;
     };
-    /**
-     * ReorderCells
-     * @description Replace the full cell ordering.
-     *
-     *     Cell IDs present in the document but missing from `cell_ids`
-     *     are appended at the end. IDs not in the document are ignored.
-     */
-    ReorderCells: {
-      cellIds: components["schemas"]["CellId"][];
-      /** @enum {unknown} */
-      type: "reorder-cells";
-    };
     /** Format: request-id */
     RequestId: TypedString<"RequestId">;
-    /** Revision */
-    Revision: {
-      /** @description Identifies an execution. Unique within the host. */
-      execution: string;
-      /** @description How many times the value has been updated since it was produced. Zero at binding. */
-      update: number;
-    };
     /** RunningNotebooksResponse */
     RunningNotebooksResponse: {
       files: components["schemas"]["MarimoFile"][];
@@ -7014,6 +6922,16 @@ export interface components {
      */
     ServerConfig: {
       /**
+       * @description Allowed origins for HTTP and WebSocket connections.
+       * @default []
+       */
+      allow_origins: string[];
+      /**
+       * @description Base URL for the server, starting with / and without a trailing slash.
+       * @default
+       */
+      base_url: string;
+      /**
        * @description the web browser to use. `"default"` or a browser registered with Python's webbrowser module (eg, `"firefox"` or `"chrome"`)
        * @default default
        */
@@ -7029,25 +6947,89 @@ export interface components {
        */
       follow_symlink: boolean;
       /**
+       * @description Do not launch a browser.
+       * @default false
+       */
+      headless: boolean;
+      /**
+       * @description Host to bind to.
+       * @default 127.0.0.1
+       */
+      host: string;
+      /**
+       * @description Send notebook source code to clients in run mode. Edit mode always includes code.
+       * @default false
+       */
+      include_code: boolean;
+      /**
+       * @description Port to bind to (0-65535). If unset or 0, find an available port.
+       * @default null
+       */
+      port: number | null;
+      /**
+       * @description Address of the reverse proxy.
+       * @default null
+       */
+      proxy: string | null;
+      /**
+       * @description Redirect console output to the browser. This option only applies to run mode. Edit mode always redirects output to the browser.
+       * @default false
+       */
+      redirect_console_to_browser: boolean;
+      /**
+       * @description Use partitioned cookies for cross-site HTTPS embeds. Implies SameSite=None and Secure.
+       * @default false
+       */
+      session_cookie_partitioned: boolean;
+      /**
        * @description Only send session cookies over HTTPS. Enable when serving behind TLS.
        * @default false
        */
       session_cookie_secure: boolean;
       /**
-       * @description Secret used to sign session cookies. Set a stable value to preserve sessions across restarts or replicas; otherwise a random secret is generated per process.
+       * @description Secret used to sign session cookies and to derive the default `marimo run` auth token. Set a stable value to preserve sessions and tokens across restarts or replicas; otherwise a random secret is generated per process.
        * @default null
        */
       session_secret: string | null;
+      /** @description Seconds before closing a disconnected session. Defaults to unlimited in edit mode and 120 in run mode; null means unlimited. */
+      session_ttl?: number | null;
+      /**
+       * @description Enable protection against frontend and server version mismatches.
+       * @default true
+       */
+      skew_protection: boolean;
       /**
        * @description Skip checking for marimo updates when starting the editor.
        * @default false
        */
       skip_update_check: boolean;
       /**
+       * @description Shut down after this many minutes without a connection.
+       * @default null
+       */
+      timeout: number | null;
+      /** @description Enable token authentication. Defaults to true in edit mode and false in run mode. */
+      token?: boolean;
+      /**
+       * @description Password used for token authentication. Mutually exclusive with token_password_file.
+       * @default null
+       */
+      token_password: string | null;
+      /**
+       * @description File containing the token password, or - to read from stdin. Mutually exclusive with token_password.
+       * @default null
+       */
+      token_password_file: string | null;
+      /**
        * @description experimental. The transport used to stream kernel messages to the frontend, typically set with the `MARIMO_SERVER_TRANSPORT` environment variable. `"websocket"` (default) uses the `/ws` WebSocket endpoint; `"sse"` uses server-sent events over HTTP, for deployments behind proxies or services that do not support WebSockets. The terminal and LSP still require WebSockets.
        * @enum {unknown}
        */
       transport?: "sse" | "websocket";
+      /**
+       * @description Watch notebook files for changes; reload code in edit mode or the application in run mode.
+       * @default false
+       */
+      watch: boolean;
     };
     /** Format: session-id */
     SessionId: TypedString<"SessionId">;
@@ -7058,39 +7040,6 @@ export interface components {
       };
       /** @default null */
       request?: components["schemas"]["HTTPRequest"] | null;
-    };
-    /**
-     * SetCode
-     * @description Replace a cell's source code.
-     */
-    SetCode: {
-      cellId: components["schemas"]["CellId"];
-      code: string;
-      /** @enum {unknown} */
-      type: "set-code";
-    };
-    /**
-     * SetConfig
-     * @description Replace a cell's config.
-     */
-    SetConfig: {
-      cellId: components["schemas"]["CellId"];
-      column: number | null;
-      disabled: boolean;
-      expandOutput: boolean;
-      hideCode: boolean;
-      /** @enum {unknown} */
-      type: "set-config";
-    };
-    /**
-     * SetName
-     * @description Rename a cell.
-     */
-    SetName: {
-      cellId: components["schemas"]["CellId"];
-      name: string;
-      /** @enum {unknown} */
-      type: "set-name";
     };
     /** SetupRootError */
     SetupRootError: {
@@ -7413,35 +7362,6 @@ export interface components {
       source: "backend" | "frontend" | "mcp";
     };
     /**
-     * Transaction
-     * @description An atomic batch of changes applied to a NotebookDocument.
-     *
-     *     `source` identifies the writer (e.g. `"frontend"`, `"kernel"`).
-     *     `version` is `None` when created and stamped by
-     *     `NotebookDocument.apply()`.
-     */
-    Transaction: {
-      changes: (
-        | components["schemas"]["CreateCell"]
-        | components["schemas"]["DeleteCell"]
-        | components["schemas"]["MoveCell"]
-        | components["schemas"]["ReorderCells"]
-        | components["schemas"]["SetCode"]
-        | components["schemas"]["SetName"]
-        | components["schemas"]["SetConfig"]
-      )[];
-      /** @enum {unknown} */
-      source:
-        | "cell-manager"
-        | "code-mode"
-        | "file-watch"
-        | "frontend"
-        | "host"
-        | "kernel";
-      /** @default null */
-      version?: number | null;
-    };
-    /**
      * TyLanguageServerConfig
      * @description Configuration options for Ty Language Server.
      *
@@ -7638,75 +7558,8 @@ export interface components {
       previewValue: unknown;
       valueType: string;
     };
-    /**
-     * VariableDeclarationNotification
-     * @description Variable declaration and usage for dataflow graph.
-     *
-     *     Attributes:
-     *         name: Variable name.
-     *         declared_by: Cell IDs that define this variable.
-     *         used_by: Cell IDs that use this variable.
-     */
-    VariableDeclarationNotification: {
-      declared_by: components["schemas"]["CellId"][];
-      name: components["schemas"]["VariableName"];
-      used_by: components["schemas"]["CellId"][];
-    };
     /** Format: variable-name */
     VariableName: TypedString<"VariableName">;
-    /**
-     * VariableRemoval
-     * @description A binding removed from the runtime's namespace.
-     */
-    VariableRemoval: {
-      execution_id: string;
-      name: string;
-    };
-    /**
-     * VariableValue
-     * @description Variable value and type for variables panel.
-     *
-     *     Attributes:
-     *         name: Variable name.
-     *         value: String representation of value.
-     *         datatype: Data type as string.
-     */
-    VariableValue: {
-      datatype: string | null;
-      /** @default null */
-      execution_id?: string | null;
-      name: string;
-      /** @default null */
-      revision?: components["schemas"]["Revision"] | null;
-      value: string | null;
-    };
-    /**
-     * VariableValuesNotification
-     * @description Current variable values.
-     *
-     *     Attributes:
-     *         variables: Variables with current values and types.
-     *         removed: Bindings that no longer exist, identified by their producer.
-     */
-    VariableValuesNotification: {
-      /** @enum {unknown} */
-      op: "variable-values";
-      /** @default [] */
-      removed?: components["schemas"]["VariableRemoval"][];
-      variables: components["schemas"]["VariableValue"][];
-    };
-    /**
-     * VariablesNotification
-     * @description Variable dataflow graph.
-     *
-     *     Attributes:
-     *         variables: Variable declarations and usage.
-     */
-    VariablesNotification: {
-      /** @enum {unknown} */
-      op: "variables";
-      variables: components["schemas"]["VariableDeclarationNotification"][];
-    };
     /**
      * VenvConfig
      * @description Configuration for an external Python environment in edit mode.

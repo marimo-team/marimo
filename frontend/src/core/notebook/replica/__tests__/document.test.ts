@@ -5,13 +5,17 @@ import type * as Protocol from "@marimo-team/client/protocol";
 import { document } from "../resources/document";
 import { createNotebookReducer } from "@marimo-team/client";
 import { fixtureEvents } from "./fixtures";
+import { cellId } from "@/__tests__/branded";
+
+const C3 = cellId("c3");
+const FIXTURE_CELL = cellId("k7f2");
 
 const reducer = createNotebookReducer({ document });
 const snapshot = fixtureEvents("notebook-events.sse");
 const edits = fixtureEvents("edits.sse");
 
 function replay(
-  events: readonly Protocol.EventOutput[],
+  events: readonly Protocol.NotebookStreamEventOutput[],
   from = reducer.initial,
 ) {
   return events.reduce((state, event) => reducer.reduce(state, event), from);
@@ -43,11 +47,11 @@ describe("document resource", () => {
     );
     const saved = current(reducer.reduce(changed, save));
     expect(saved?.revision).toEqual(save.data.document);
-    expect(saved?.cells.get("c3")?.code).toBe("x = 22");
-    expect(saved?.cells.has("k7f2")).toBe(false);
+    expect(saved?.cells.get(C3)?.code).toBe("x = 22");
+    expect(saved?.cells.has(FIXTURE_CELL)).toBe(false);
     expect(saved?.revision.saved_etag).toBe(saved?.revision.etag);
-    expect(first?.cells.get("c3")?.code).toBe("x = 21");
-    expect(first?.cells.has("k7f2")).toBe(true);
+    expect(first?.cells.get(C3)?.code).toBe("x = 21");
+    expect(first?.cells.has(FIXTURE_CELL)).toBe(true);
   });
 
   it("applies order-only changes and distinguishes an empty notebook from no document", () => {
@@ -92,11 +96,14 @@ describe("document resource", () => {
     }
     const partial = replay([cell, removed], state);
     expect(current(partial)).toBe(current(state));
-    const completed = replay(
-      [published, { event: "ready", data: {}, id: "113" }],
-      partial,
-    );
+    const resumed = reducer.resume(partial);
+    const completed = reducer.reduce(resumed, published);
     expect(current(completed)?.revision).toEqual(published.data.document);
+    expect(
+      current(
+        reducer.reduce(completed, { event: "ready", data: {}, id: "113" }),
+      ),
+    ).toEqual(current(completed));
   });
 
   it("removes a notebook without waiting for individual cell removals", () => {
@@ -114,13 +121,15 @@ describe("document resource", () => {
     expect(() =>
       reducer.reduce(state, {
         event: "document",
-        data: { document: { ...revision, order: ["missing"] } },
+        data: { document: { ...revision, order: [cellId("missing")] } },
         id: "200",
       }),
     ).toThrow("Document records do not match");
     const partial = reducer.reduce(state, edits[0]);
-    expect(() =>
-      reducer.reduce(partial, { event: "ready", data: {}, id: "200" }),
-    ).toThrow("incomplete document update");
+    for (const pending of [partial, reducer.resume(partial)]) {
+      expect(() =>
+        reducer.reduce(pending, { event: "ready", data: {}, id: "200" }),
+      ).toThrow("incomplete document update");
+    }
   });
 });

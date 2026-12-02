@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import itertools
 import json
@@ -16,6 +15,9 @@ from msgspec.structs import replace
 from marimo._core import protocol
 from marimo._dependencies.dependencies import DependencyManager
 from marimo._runtime.commands import UpdateUIElementCommand
+from marimo._session.state.serialize import get_session_cache_file
+from marimo._utils.code import hash_code
+from marimo._version import __version__
 from tests._server.host.drive import finished, wait_for
 from tests._server.host.live import key, open_host
 from tests._server.host.staleness import Snapshot, read_events, snapshot
@@ -27,8 +29,7 @@ if TYPE_CHECKING:
     from starlette.applications import Starlette
 
     from marimo._config.types import OnCellChangeType
-    from marimo._core.protocol import RunOutcome
-    from marimo._core.stream import RoutedEvent
+    from marimo._core.backend import RunEnding
     from tests._server.host.drive import Response
     from tests._server.host.staleness import Outdated
 
@@ -57,7 +58,7 @@ class Client:
         self,
         *cells: str,
         code: str | None = None,
-        outcome: RunOutcome = "succeeded",
+        outcome: RunEnding = "succeeded",
     ) -> None:
         """Run the named cells, or code in the scratchpad, to `outcome`."""
         body: dict[str, object] = (
@@ -82,13 +83,15 @@ class Client:
                 for r in response.records
                 if (run := r.get("data", {}).get("run", {})).get("id")
                 == run_id
-                and run["status"] == "completed"
+                and run["state"]["status"] == "completed"
             ]
 
         while not completed(self.events):
             self.events.changed.clear()
             await self.events.changed.wait()
-        assert completed(self.events)[-1]["outcome"] == outcome
+        assert (
+            completed(self.events)[-1]["state"]["outcome"]["kind"] == outcome
+        )
 
     async def edit(self, cell: str, code: str) -> None:
         edited = await finished(
@@ -100,7 +103,7 @@ class Client:
                 {
                     "changes": [
                         {
-                            "kind": "put_cell",
+                            "kind": "replace_cell",
                             "base_etag": "*",
                             "cell": {"id": self.cells[cell], "code": code},
                         }
@@ -109,6 +112,38 @@ class Client:
             ).encode(),
         )
         assert edited.status == 200, edited.body
+
+    async def printed(self, code: str) -> list[str]:
+        """Run scratch code and return the lines it printed."""
+        start = len(self.events.records)
+        await self.run(code=code)
+        return [
+            text
+            for r in self.events.records[start:]
+            if r.get("event") == "console"
+            and (text := r["data"]["console"]["content"]["text"].strip())
+        ]
+
+    async def kernel_stale(self) -> set[str]:
+        """The cells the kernel itself holds as stale."""
+        stale = await self.printed(
+            "from marimo._runtime.context import get_context\n"
+            "print(*(i for i, c in get_context().graph.cells.items() if c.stale))"
+        )
+        ids = set(stale[0].split()) if stale else set()
+        return {name for name, cell_id in self.cells.items() if cell_id in ids}
+
+    async def set_ui_value(self, name: str, value: object) -> None:
+        """Change a UI element's value as a browser would."""
+        [object_id] = await self.printed(f"print({name}._id)")
+        session = next(iter(self.app.state.session_manager.sessions.values()))
+        session.put_control_request(
+            UpdateUIElementCommand.from_ids_and_values([(object_id, value)]),
+            from_consumer_id=None,
+        )
+        # The kernel takes commands in order, so this run completes after
+        # the interaction and the cells it reran.
+        await self.run(code=f"assert {name}.value == {value!r}")
 
     async def snapshot(self) -> Snapshot:
         return await snapshot(self.app, self.notebook_id)
@@ -161,7 +196,9 @@ async def test_variables_outlive_the_run_that_bound_them(
         )
         execution = before.latest(c.cells["state"])
         assert execution is not None
-        assert getter.execution_id == getter.revision.execution == execution.id
+        assert (
+            getter.execution_id == getter.revision.execution_id == execution.id
+        )
         records = c.events.records
         bound = next(
             i
@@ -174,7 +211,7 @@ async def test_variables_outlive_the_run_that_bound_them(
             for i, r in enumerate(records)
             if r.get("event") == "execution"
             and r["data"]["execution"]["id"] == execution.id
-            and r["data"]["execution"]["status"] == "completed"
+            and r["data"]["execution"]["state"]["status"] == "completed"
         )
         assert bound < completed
 
@@ -206,7 +243,7 @@ async def test_edits_and_reruns_outdate_dependents(tmp_path: Path) -> None:
         x = next(v for v in initial.variables.values() if v.name == "x")
         y = initial.latest(c.cells["y"])
         assert y is not None
-        assert y.depends_on == {"x": x.revision}
+        assert y.state.depends_on == {"x": x.revision}
         assert await c.outdated() == {}
 
         await c.edit("x", "x = 2")
@@ -253,7 +290,7 @@ async def test_sql_results_follow_their_binding_revisions(
         assert set(variables) == {"mo", name, "df"}
         reader = initial.latest(c.cells["reader"])
         assert reader is not None
-        assert reader.depends_on == {
+        assert reader.state.depends_on == {
             key: variables[key].revision for key in ("mo", name)
         }
         assert await c.outdated() == {}
@@ -308,7 +345,7 @@ async def test_deleted_bindings_outdate_existing_readers(
             for i, r in enumerate(c.events.records)
             if r.get("event") == "execution"
             and r["data"]["execution"]["cell_id"] == c.cells["delete"]
-            and r["data"]["execution"]["status"] == "completed"
+            and r["data"]["execution"]["state"]["status"] == "completed"
         )
         assert removed < completed
 
@@ -324,7 +361,7 @@ async def test_autorun_leaves_every_result_current(tmp_path: Path) -> None:
         x = next(v for v in current.variables.values() if v.name == "x")
         y = current.latest(c.cells["y"])
         assert y is not None
-        assert y.depends_on == {"x": x.revision}
+        assert y.state.depends_on == {"x": x.revision}
         assert await c.outdated() == {}
 
 
@@ -363,7 +400,7 @@ async def test_state_updates_rerun_readers_in_autorun(tmp_path: Path) -> None:
         reader = current.latest(c.cells["reader"])
         assert reader is not None
         assert getter.revision.update == 1
-        assert reader.depends_on == {"get_x": getter.revision}
+        assert reader.state.depends_on == {"get_x": getter.revision}
         records = c.events.records
         updated = next(
             i
@@ -400,8 +437,146 @@ async def test_a_setter_that_reads_its_own_update_is_current(
         setter = current.latest(c.cells["setter"])
         assert setter is not None
         assert getter.revision.update == 3
-        assert setter.depends_on["get_x"] == getter.revision
+        assert setter.state.depends_on["get_x"] == getter.revision
         assert await c.outdated() == {}
+
+
+async def test_a_setter_that_allows_self_loops_is_outdated_by_its_own_update(
+    tmp_path: Path,
+) -> None:
+    async with client(
+        tmp_path,
+        on_cell_change="lazy",
+        mo="import marimo as mo",
+        state="get_x, set_x = mo.state(1, allow_self_loops=True)",
+        setter="if get_x() < 2:\n    set_x(2)\nz = get_x()",
+    ) as c:
+        await c.run("mo", "state", "setter")
+        assert await c.outdated() == {"setter": "updated"}
+        assert await c.kernel_stale() == {"setter"}
+
+        await c.run("setter")
+        assert await c.outdated() == {}
+
+
+@pytest.mark.parametrize(
+    ("mode", "allow_self_loops", "outdated"),
+    [
+        ("autorun", False, {}),
+        ("lazy", False, {"reader": "updated"}),
+        ("lazy", True, {"slider": "updated", "reader": "updated"}),
+    ],
+)
+async def test_a_callback_that_sets_state_keeps_its_own_cell_current(
+    tmp_path: Path,
+    mode: OnCellChangeType,
+    allow_self_loops: bool,
+    outdated: dict[str, Outdated],
+) -> None:
+    async with client(
+        tmp_path,
+        on_cell_change=mode,
+        mo="import marimo as mo",
+        state=f"get_x, set_x = mo.state(0, allow_self_loops={allow_self_loops})",
+        slider="s = mo.ui.slider(0, 10, value=get_x(), on_change=set_x)",
+        reader="x = get_x()",
+    ) as c:
+        await c.run(*c.cells)
+        before = (await c.snapshot()).latest(c.cells["slider"])
+        assert before is not None
+
+        await c.set_ui_value("s", 5)
+        assert await c.outdated() == outdated
+        assert await c.kernel_stale() == set(outdated)
+        current = await c.snapshot()
+        after = current.latest(c.cells["slider"])
+        assert after is not None
+        assert after.id == before.id
+        if "slider" in outdated:
+            assert after == before
+            return
+        getter = next(
+            v for v in current.variables.values() if v.name == "get_x"
+        )
+        assert getter.revision.update == 1
+        assert after.state.depends_on["get_x"] == getter.revision
+        records = c.events.records
+        updated = next(
+            i
+            for i, r in enumerate(records)
+            if r.get("event") == "variable"
+            and r["data"]["variable"]["id"] == getter.id
+            and r["data"]["variable"]["revision"]["update"] == 1
+        )
+        advanced = max(
+            i
+            for i, r in enumerate(records)
+            if r.get("event") == "execution"
+            and r["data"]["execution"]["id"] == after.id
+        )
+        assert updated < advanced
+
+
+async def test_a_cells_own_update_does_not_hide_one_it_missed(
+    tmp_path: Path,
+) -> None:
+    async with client(
+        tmp_path,
+        on_cell_change="lazy",
+        mo="import marimo as mo",
+        state="get_x, set_x = mo.state(0)",
+        slider="s = mo.ui.slider(0, 10, value=get_x(), on_change=set_x)",
+    ) as c:
+        await c.run(*c.cells)
+        await c.run(code="set_x(7)")
+        assert await c.outdated() == {"slider": "updated"}
+
+        await c.set_ui_value("s", 9)
+        assert await c.outdated() == {"slider": "updated"}
+
+
+@pytest.mark.parametrize(
+    ("mode", "outdated"),
+    [("autorun", {}), ("lazy", {"reader": "updated"})],
+)
+async def test_a_thread_that_sets_state_keeps_its_own_cell_current(
+    tmp_path: Path,
+    mode: OnCellChangeType,
+    outdated: dict[str, Outdated],
+) -> None:
+    async with client(
+        tmp_path,
+        on_cell_change=mode,
+        mo="import marimo as mo",
+        state="get_x, set_x = mo.state(0)",
+        gate="import threading\ngate = threading.Event()",
+        worker=(
+            "v = get_x()\n"
+            "def _work():\n"
+            "    gate.wait()\n"
+            "    set_x(1)\n"
+            "thread = mo.Thread(target=_work)\n"
+            "thread.start()"
+        ),
+        reader="x = get_x()",
+    ) as c:
+        await c.run(*c.cells)
+        before = (await c.snapshot()).latest(c.cells["worker"])
+        assert before is not None
+
+        await c.run(code="gate.set()\nthread.join()")
+        await c.run(code="assert get_x() == 1")
+        current = await c.snapshot()
+        getter = next(
+            v for v in current.variables.values() if v.name == "get_x"
+        )
+        after = current.latest(c.cells["worker"])
+        assert after is not None
+        assert after.id == before.id
+        assert getter.revision.update == 1
+        assert after.state.depends_on["get_x"] == getter.revision
+        assert await c.outdated() == outdated
+        assert await c.kernel_stale() == set(outdated)
 
 
 async def test_reimporting_keeps_dependents_current(tmp_path: Path) -> None:
@@ -416,7 +591,7 @@ async def test_reimporting_keeps_dependents_current(tmp_path: Path) -> None:
         before = initial.latest(c.cells["value"])
         math = next(v for v in initial.variables.values() if v.name == "math")
         assert before is not None
-        assert before.depends_on == {"math": math.revision}
+        assert before.state.depends_on == {"math": math.revision}
 
         await c.edit("imports", "import math\nimport os")
         await c.run("imports")
@@ -445,7 +620,7 @@ async def test_binding_a_name_outdates_its_unbound_readers(
     name: str,
     expression: str,
     binding: str,
-    outcome: RunOutcome,
+    outcome: RunEnding,
 ) -> None:
     async with client(
         tmp_path,
@@ -461,7 +636,7 @@ async def test_binding_a_name_outdates_its_unbound_readers(
         await c.run("binder", "reader", outcome=outcome)
         reader = (await c.snapshot()).latest(c.cells["reader"])
         assert reader is not None
-        assert reader.depends_on == {name: None}
+        assert reader.state.depends_on == {name: None}
         assert await c.outdated() == {}
 
         await c.edit("binder", binding)
@@ -494,15 +669,15 @@ async def test_replaced_inputs_take_precedence_over_updates_and_edits(
 @pytest.mark.parametrize(
     ("code", "outcome", "reader"),
     [
-        ("if False:\n    x = 2", "succeeded", protocol.ErrorOutcome),
-        ("1 / 0\nx = 2", "failed", protocol.SkippedOutcome),
+        ("if False:\n    x = 2", "succeeded", protocol.ExecutionFailedOutcome),
+        ("1 / 0\nx = 2", "failed", protocol.ExecutionSkippedOutcome),
     ],
 )
 async def test_a_rerun_that_does_not_bind_a_name_outdates_its_readers(
     tmp_path: Path,
     code: str,
-    outcome: RunOutcome,
-    reader: type[protocol.Outcome],
+    outcome: RunEnding,
+    reader: type[protocol.ExecutionOutcome],
 ) -> None:
     async with client(
         tmp_path,
@@ -521,13 +696,13 @@ async def test_a_rerun_that_does_not_bind_a_name_outdates_its_readers(
         await c.run(
             "reader",
             outcome="failed"
-            if reader is protocol.ErrorOutcome
+            if reader is protocol.ExecutionFailedOutcome
             else "succeeded",
         )
         latest = (await c.snapshot()).latest(c.cells["reader"])
         assert latest is not None
-        assert isinstance(latest.outcome, reader)
-        assert latest.depends_on == {"x": None}
+        assert isinstance(latest.state.outcome, reader)
+        assert latest.state.depends_on == {"x": None}
         assert await c.outdated() == {}
 
 
@@ -544,38 +719,10 @@ async def test_a_ui_update_outdates_lazy_readers(tmp_path: Path) -> None:
         slider = next(
             v for v in before.variables.values() if v.name == "slider"
         )
-        start = len(c.events.records)
-        await c.run(code="print(slider._id)")
-        [object_id] = [
-            r["data"]["console"]["text"].strip()
-            for r in c.events.records[start:]
-            if r.get("event") == "console"
-            and r["data"]["console"]["text"].strip()
-        ]
         expected = replace(
             slider, preview="5", revision=replace(slider.revision, update=1)
         )
-        updated = asyncio.Event()
-
-        def observe(event: RoutedEvent) -> None:
-            if (
-                isinstance(event.event, protocol.VariableEvent)
-                and event.event.data.variable == expected
-            ):
-                updated.set()
-
-        host = c.app.state.host_context.bridge.host
-        unsubscribe = host.subscribe(observe, notebook_id=c.notebook_id)
-        try:
-            session = next(iter(c.app.state.session_manager.sessions.values()))
-            session.put_control_request(
-                UpdateUIElementCommand.from_ids_and_values([(object_id, 5)]),
-                from_consumer_id=None,
-            )
-            await updated.wait()
-        finally:
-            unsubscribe()
-
+        await c.set_ui_value("slider", 5)
         after = await c.snapshot()
         assert after.variables[slider.id] == expected
         assert after.latest(c.cells["reader"]) == before.latest(
@@ -613,7 +760,7 @@ async def test_state_updates_precede_nested_readers(tmp_path: Path) -> None:
             for i, r in enumerate(records)
             if r.get("event") == "execution"
             and r["data"]["execution"]["cell_id"] == c.cells["reader"]
-            and r["data"]["execution"]["status"] == "running"
+            and r["data"]["execution"]["state"]["status"] == "running"
         )
         assert updated < started
         current = await c.snapshot()
@@ -622,7 +769,7 @@ async def test_state_updates_precede_nested_readers(tmp_path: Path) -> None:
         )
         reader = current.latest(c.cells["reader"])
         assert reader is not None
-        assert reader.depends_on == {"get_x": getter.revision}
+        assert reader.state.depends_on == {"get_x": getter.revision}
         assert getter.revision.update == 1
         assert await c.outdated() == {}
 
@@ -685,7 +832,7 @@ async def test_restart_retains_results_without_restoring_python_values(
             lambda response: any(
                 r.get("event") == "runtime"
                 and r["data"]["runtime"]["id"] == runtime_id
-                and r["data"]["runtime"]["status"] == "running"
+                and r["data"]["runtime"]["state"]["status"] == "ready"
                 for r in response.records
             ),
             timeout=15,
@@ -701,7 +848,7 @@ async def test_restart_retains_results_without_restoring_python_values(
         reader = current.latest(c.cells["reader"])
         assert reader is not None
         assert reader.runtime_id == runtime_id
-        assert reader.depends_on == {"x": None}
+        assert reader.state.depends_on == {"x": None}
         assert current.latest(c.cells["binder"]) == binder
         assert next(
             v for v in current.variables.values() if v.name == "x"
@@ -730,3 +877,70 @@ async def test_formatting_preserves_freshness_but_output_suppression_does_not(
         assert await c.outdated() == {}
         await c.edit("y", "x + 2;")
         assert await c.outdated() == {"y": "edited"}
+
+
+async def test_outputs_restored_from_the_session_cache_are_current_results(
+    tmp_path: Path,
+) -> None:
+    shown, silent = "x = 41 + 1\nprint('hello')\nx", "y = 2"
+    # An earlier session of this notebook left its outputs on disk.
+    cache = get_session_cache_file(tmp_path / "notebook.py")
+    cache.parent.mkdir(parents=True)
+    cache.write_text(
+        json.dumps(
+            {
+                "version": "1",
+                "metadata": {
+                    "marimo_version": __version__,
+                    "script_metadata_hash": None,
+                },
+                "cells": [
+                    {
+                        "id": "earlier-shown",
+                        "code_hash": hash_code(shown),
+                        "outputs": [
+                            {"type": "data", "data": {"text/plain": "42"}}
+                        ],
+                        "console": [
+                            {
+                                "type": "stream",
+                                "name": "stdout",
+                                "text": "hello\n",
+                                "mimetype": "text/plain",
+                            }
+                        ],
+                    },
+                    {
+                        "id": "earlier-silent",
+                        "code_hash": hash_code(silent),
+                        "outputs": [],
+                        "console": [],
+                    },
+                ],
+            }
+        )
+    )
+
+    async with client(
+        tmp_path, on_cell_change="lazy", shown=shown, silent=silent
+    ) as c:
+        restored = (await c.snapshot()).latest(c.cells["shown"])
+        assert restored is not None
+        assert restored.state.outcome == protocol.SucceededOutcome()
+        # No run of this notebook's runtime produced it.
+        assert (restored.run_id, restored.runtime_id) == (None, None)
+        assert [
+            r["data"]["console"]["content"]["text"]
+            for r in c.events.records
+            if r.get("event") == "console"
+        ] == ["hello\n"]
+        # The cache cannot tell a cell that printed nothing from one that
+        # never ran, so that cell has no result.
+        assert (await c.snapshot()).latest(c.cells["silent"]) is None
+        assert await c.outdated() == {}
+
+        await c.run("shown")
+        rerun = (await c.snapshot()).latest(c.cells["shown"])
+        assert rerun is not None
+        assert rerun.id != restored.id
+        assert rerun.runtime_id is not None

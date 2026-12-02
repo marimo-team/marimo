@@ -1,5 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import { runId } from "@/__tests__/branded";
 import type { ProblemOf } from "@marimo-team/client";
 import type * as Protocol from "@marimo-team/client/protocol";
 import { createStore } from "jotai";
@@ -21,38 +22,45 @@ vi.mock("@/components/ui/use-toast", () => ({
 
 function run(
   id: string,
-  status: Protocol.Lifecycle = "running",
+  status: Protocol.RunState["status"] = "running",
   runtimeId = "r1",
-): Protocol.Run {
+): Protocol.RunOutput {
   return {
-    id,
+    id: runId(id),
     notebook_id: "n1",
     runtime_id: runtimeId,
-    cells: [],
-    status,
-    outcome: status === "completed" ? "succeeded" : null,
-    started_at: status === "queued" ? null : MockExecutions.T0,
-    completed_at: status === "completed" ? MockExecutions.T1 : null,
+    origin: { kind: "code", code: "pass" },
+    created_at: "2026-10-01T09:20:00Z",
+    state:
+      status === "completed"
+        ? {
+            status,
+            started_at: MockExecutions.T0,
+            completed_at: MockExecutions.T1,
+            outcome: { kind: "succeeded" },
+          }
+        : status === "running"
+          ? { status, started_at: MockExecutions.T0 }
+          : { status },
   };
 }
 
-function setup(runs: Protocol.Run[]) {
+function setup(runs: Protocol.RunOutput[]) {
   const store = createStore();
-  const replica = MockExecutions.seed(
-    store,
-    [],
-    MockExecutions.runtime("running"),
-  );
+  const replica = MockExecutions.seed(store, [], MockExecutions.runtime());
   const interrupt = vi.fn<FakeInterrupt>(async () => ({
     ok: true,
     status: 202,
-    data: MockExecutions.runtime("running"),
+    data: MockExecutions.runtime(),
   }));
   store.set(replica.backendAtom, fakeBackend({ interrupt }));
   store.set(replica.executionsAtom, {
+    variables: new Map(),
     runs: new Map(runs.map((run) => [run.id, run])),
     executions: new Map(),
     latest: new Map(),
+    results: new Map(),
+    scratch: null,
   });
   return { store, replica, interrupt };
 }

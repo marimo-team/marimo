@@ -555,41 +555,6 @@ async def test_anthropic_request_with_tool_history() -> None:
     }
 
 
-@pytest.mark.skipif(
-    not DependencyManager.anthropic.has()
-    or not DependencyManager.pydantic_ai.has(),
-    reason="anthropic or pydantic_ai not installed",
-)
-def test_anthropic_process_part_text_file() -> None:
-    """Test Anthropic converts text file parts to text parts."""
-    from pydantic_ai.ui.vercel_ai.request_types import FileUIPart, TextUIPart
-
-    config = AnyProviderConfig(api_key="test-key", base_url="http://test")
-    provider = AnthropicProvider("claude-3-opus-20240229", config)
-
-    # Test text file conversion - base64 encoded "Hello, World!"
-    text_file_part = FileUIPart(
-        type="file",
-        media_type="text/plain",
-        url="data:text/plain;base64,SGVsbG8sIFdvcmxkIQ==",
-        filename="test.txt",
-    )
-    result = provider.process_part(text_file_part)
-    assert isinstance(result, TextUIPart)
-    assert result.text == "Hello, World!"
-
-    # Test image file is not converted
-    image_file_part = FileUIPart(
-        type="file",
-        media_type="image/png",
-        url="data:image/png;base64,iVBORw0KGgo=",
-        filename="test.png",
-    )
-    result = provider.process_part(image_file_part)
-    assert isinstance(result, FileUIPart)
-    assert result.media_type == "image/png"
-
-
 @pytest.mark.parametrize(
     ("provider_kind", "model_name", "base_url", "expected_thinking"),
     [
@@ -1200,6 +1165,12 @@ def test_normalize_base_url(
         pytest.param(
             "https://openrouter.ai/api/v1/", "openrouter", id="openrouter"
         ),
+        pytest.param(
+            "https://api.fireworks.ai/inference/v1/",
+            "fireworks",
+            id="fireworks",
+        ),
+        pytest.param("https://api.together.xyz/v1", "together", id="together"),
         # Unknown and shared OpenAI endpoints retain the generic fallback.
         pytest.param("https://my.internal.llm/v1", None, id="unknown_host"),
         pytest.param("https://api.openai.com/v1", None, id="openai_host"),

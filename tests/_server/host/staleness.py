@@ -59,7 +59,13 @@ class Snapshot:
             elif event == "cell.removed":
                 cells.pop(record["data"]["id"], None)
             elif event == "execution.removed":
-                executions.pop(record["data"]["id"], None)
+                execution_id = record["data"]["id"]
+                executions.pop(execution_id, None)
+                variables = {
+                    key: variable
+                    for key, variable in variables.items()
+                    if variable.execution_id != execution_id
+                }
             elif event == "variable.removed":
                 variables.pop(record["data"]["id"], None)
         return cls(cells, executions, variables)
@@ -71,7 +77,7 @@ class Snapshot:
                 execution
                 for execution in self.executions.values()
                 if execution.cell_id == cell_id
-                and execution.status == "completed"
+                and isinstance(execution.state, protocol.ExecutionCompleted)
             ),
             None,
         )
@@ -92,9 +98,10 @@ class Snapshot:
 
     def _reason(self, execution: protocol.Execution) -> Outdated | None:
         assert execution.cell_id is not None
+        assert isinstance(execution.state, protocol.ExecutionCompleted)
         reasons = [
             reason
-            for name, revision in execution.depends_on.items()
+            for name, revision in execution.state.depends_on.items()
             if (reason := self._dependency(name, revision)) is not None
         ]
         if (
@@ -115,7 +122,7 @@ class Snapshot:
                 v
                 for v in self.variables.values()
                 if v.name == name
-                and v.revision.execution == revision.execution
+                and v.revision.execution_id == revision.execution_id
             ),
             None,
         )

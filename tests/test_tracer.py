@@ -389,6 +389,67 @@ class TestCreateTracer:
         assert not isinstance(tracer, MockTracer)
 
 
+class TestMockTracer:
+    def test_decorator_returns_function_unchanged(self) -> None:
+        from marimo._tracer import MockTracer
+
+        def fn(x: int) -> int:
+            return x + 1
+
+        decorated = MockTracer().start_as_current_span("span")(fn)
+
+        assert decorated is fn
+
+    def test_context_manager_yields_span_and_propagates_errors(self) -> None:
+        from marimo._tracer import MockSpan, MockTracer
+
+        tracer = MockTracer()
+        with tracer.start_as_current_span("span") as span:
+            assert isinstance(span, MockSpan)
+
+        with pytest.raises(ValueError, match="boom"):
+            with tracer.start_as_current_span("span"):
+                raise ValueError("boom")
+
+    def test_start_span_returns_a_span(self) -> None:
+        from marimo._tracer import MockSpan, MockTracer
+
+        tracer = MockTracer()
+        span = tracer.start_span("span")
+        assert isinstance(span, MockSpan)
+        span.set_attribute("key", "value")
+        span.end()
+
+        with tracer.start_span("span") as entered:
+            assert isinstance(entered, MockSpan)
+
+    def test_kernel_hooks_are_not_wrapped_when_tracing_is_off(self) -> None:
+        from marimo._runtime.runner.hooks_post_execution import (
+            FINALIZATION_HOOKS,
+            create_post_execution_hooks,
+        )
+        from marimo._runtime.runner.hooks_pre_execution import (
+            PRE_EXECUTION_HOOKS,
+        )
+        from marimo._tracer import (
+            MockTracer,
+            is_tracing_enabled,
+            kernel_tracer,
+        )
+
+        if is_tracing_enabled():
+            pytest.skip("kernel hooks are only unwrapped when tracing is off")
+        assert isinstance(kernel_tracer, MockTracer)
+        per_cell_hooks = (
+            PRE_EXECUTION_HOOKS
+            + create_post_execution_hooks()
+            + FINALIZATION_HOOKS
+        )
+        assert [
+            hook for hook in per_cell_hooks if hasattr(hook, "__wrapped__")
+        ] == []
+
+
 class TestInitializeTracing:
     def test_disabled_tracing_does_not_initialize(
         self,

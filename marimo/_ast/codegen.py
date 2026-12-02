@@ -8,6 +8,7 @@ import re
 import sys
 import textwrap
 import tokenize
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Literal
 
 from marimo import _loggers
@@ -387,8 +388,9 @@ def to_functiondef(
         sql_defs = (
             {
                 name
-                for name, value in variable_data.items()
-                if value.language == "sql"
+                for name in cell.defs
+                if (value := variable_data.get(name)) is not None
+                and value.language == "sql"
             }
             if variable_data
             else set()
@@ -515,18 +517,25 @@ def serialize_cell(
         raise ValueError("Unknown cell status, please report this issue.")
 
 
+@lru_cache(maxsize=4096)
+def _validate_serialized_cell(code: str) -> bool:
+    try:
+        ast_parse(code)
+    except SyntaxError as e:
+        LOGGER.debug("Invalid serialized cell: %s", e)
+        return False
+    return True
+
+
 def safe_serialize_cell(
     extraction: TopLevelExtraction, status: TopLevelStatus
 ) -> str:
     """Additional defensive layer- we should _never_ generate invalid code."""
     code = serialize_cell(extraction, status)
-    try:
-        ast_parse(code)
-    except SyntaxError as e:
+    if not _validate_serialized_cell(code):
         LOGGER.warning(
             f"Generated code for cell {status.name} is invalid, "
-            "falling back to unparsable cell. Please report this error. "
-            f"Error: {e}"
+            "falling back to unparsable cell. Please report this error."
         )
         return generate_unparsable_cell(
             code=status.code, config=status.cell_config, name=status.name
@@ -603,12 +612,19 @@ def _extract_header_comments(ir: NotebookSerializationV1) -> str | None:
             # YAML dict means frontmatter metadata; extract script preamble
             header = parsed.get("header", None)
             pyproject = parsed.get("pyproject", None)
-            if header:
-                return str(header)
             if pyproject:
                 from marimo._environments.script_metadata import wrap_block
 
-                return wrap_block(pyproject)
+                block = wrap_block(pyproject)
+                rest = str(header or "")
+                # A shebang only takes effect on the first line.
+                if rest.startswith("#!"):
+                    shebang, _, rest = rest.partition("\n")
+                    block = f"{shebang}\n{block}"
+                rest = rest.strip()
+                return f"{block}\n\n{rest}" if rest else block
+            if header:
+                return str(header)
             return None
     except (yaml.YAMLError, AssertionError):
         pass
@@ -639,7 +655,9 @@ def generate_filecontents(
     toplevel_defs: set[Name] = set()
     if setup_cell:
         toplevel_defs = set(setup_cell.defs)
-    extraction = TopLevelExtraction(codes, names, cell_configs, toplevel_defs)
+    extraction = TopLevelExtraction.from_codes(
+        codes, names, cell_configs, toplevel_defs
+    )
     if infer_types != "off":
         extraction.add_default_annotations(
             infer_annotations(

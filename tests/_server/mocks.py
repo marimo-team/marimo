@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
     from httpx import Response
-    from starlette.testclient import TestClient
+    from starlette.testclient import TestClient, WebSocketTestSession
 
 
 def get_session_manager(client: TestClient) -> SessionManager:
@@ -61,23 +61,25 @@ def run_cells(
     assert notebook is not None
     base = f"/api/marimo/v1/notebooks/{notebook.id}"
 
-    def etag(cell_id: str) -> str | None:
-        cell = notebook.document.cell(CellId_t(cell_id))
-        return None if cell is None else cell.etag
+    changes = []
+    for cell_id, code in cells.items():
+        cell = {"id": cell_id, "code": code}
+        existing = notebook.document.cell(CellId_t(cell_id))
+        if existing is None:
+            changes.append({"kind": "create_cell", "cell": cell})
+        else:
+            changes.append(
+                {
+                    "kind": "replace_cell",
+                    "cell": cell,
+                    "base_etag": existing.etag,
+                }
+            )
 
     edited = client.post(
         f"{base}/edits",
         headers={**headers, "Idempotency-Key": uuid4().hex},
-        json={
-            "changes": [
-                {
-                    "kind": "put_cell",
-                    "base_etag": etag(cell_id),
-                    "cell": {"id": cell_id, "code": code},
-                }
-                for cell_id, code in cells.items()
-            ]
-        },
+        json={"changes": changes},
     )
     assert edited.status_code == 200, edited.text
     return client.post(
@@ -181,6 +183,21 @@ def with_workspace(
     return decorator
 
 
+def await_host_startup(
+    client: TestClient, websocket: WebSocketTestSession
+) -> None:
+    """Wait for the instantiate the server sends when an edit session opens.
+
+    The kernel reports that instantiate on the socket and reorders the
+    document for it. A test starts once it has finished, so the kernel
+    reports nothing the test did not ask for.
+    """
+    from tests._server.api.endpoints.ws_helpers import receive_until
+
+    if get_session_manager(client).mode is SessionMode.EDIT:
+        receive_until("completed-run", websocket)
+
+
 def with_session(
     session_id: str,
     auto_shutdown: bool = True,
@@ -205,6 +222,7 @@ def with_session(
 
                     data = receive_until("kernel-ready", websocket)
                     assert data
+                    await_host_startup(client, websocket)
                     if "temp_marimo_file" in func.__code__.co_varnames:
                         func(
                             client,
@@ -246,6 +264,7 @@ def with_websocket_session(
 
                     data = receive_until("kernel-ready", websocket)
                     assert data
+                    await_host_startup(client, websocket)
 
                     func(client, websocket)
             finally:

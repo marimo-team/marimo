@@ -7,8 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from contract import Frame, Watch, frames
-from generate import openapi
+from contract import Frame, Watch, frames, openapi
 from jsonschema import Draft202012Validator, FormatChecker, ValidationError
 
 FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
@@ -32,7 +31,7 @@ async def lines(text: str) -> AsyncIterator[str]:
 
 @pytest.mark.parametrize(
     ("filename", "schema"),
-    [("analysis.json", "Analysis"), ("diagnostic.json", "Error")],
+    [("analysis.json", "Analysis"), ("diagnostic.json", "CellDiagnostic")],
 )
 def test_examples(filename: str, schema: str) -> None:
     validate(schema, json.loads((FIXTURES / filename).read_text()))

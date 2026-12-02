@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import subprocess
 import textwrap
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -35,6 +36,7 @@ from tests._server.mocks import (
     workspace_scope,
 )
 from tests._server.templates.utils import parse_mount_config
+from tests.utils import assert_call_counts
 
 if TYPE_CHECKING:
     from starlette.testclient import TestClient
@@ -62,6 +64,24 @@ def test_index(client: TestClient) -> None:
 
     # Check for /public file service worker
     assert "public-files-sw.js" in content
+
+
+def test_index_and_public_files_compile_no_cell(client: TestClient) -> None:
+    app_state = AppState.from_app(cast(Any, client.app))
+    file_key = app_state.session_manager.workspace.get_unique_file_key()
+    assert file_key is not None
+    public_dir = Path(file_key).parent / "public"
+    public_dir.mkdir(parents=True, exist_ok=True)
+    (public_dir / "served.txt").write_text("served")
+
+    with assert_call_counts({"marimo._ast.compiler.compile_cell": 0}):
+        index = client.get("/", headers=token_header())
+        public = client.get(
+            "/public/served.txt",
+            headers={**token_header(), "X-Notebook-Id": file_key},
+        )
+
+    assert (index.status_code, public.status_code) == (200, 200)
 
 
 @with_workspace(FixedFilesWorkspace([]))
@@ -690,6 +710,21 @@ def test_service_worker(client: TestClient) -> None:
     assert "X-Notebook-Id" in response.text
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js required")
+def test_service_worker_requests(client: TestClient) -> None:
+    response = client.get("/public-files-sw.js")
+    html = _inject_service_worker("<body></body>", "path/notebook.py")
+    script = html.split("<script>", 1)[1].split("</script>", 1)[0]
+    result = subprocess.run(
+        ["node", str(Path(__file__).with_name("public_files_sw.cjs"))],
+        input=json.dumps({"worker": response.text, "page": script}),
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_public_file_security(client: TestClient) -> None:
     # Setup app state
     app_state = AppState.from_app(cast(Any, client.app))
@@ -777,16 +812,6 @@ def test_inject_service_worker_escapes_file_key() -> None:
     script_payload = "__new__</script><script>alert(1)</script>"
     script_result = _inject_service_worker("<body></body>", script_payload)
     assert "</script><script>" not in script_result
-
-
-def test_inject_service_worker_null_check() -> None:
-    result = _inject_service_worker("<body></body>", "notebook.py")
-    # The helper function should check registration.active before posting
-    assert "function sendNotebookId(registration)" in result
-    assert "if (registration.active)" in result
-    # Should handle installing/waiting workers via statechange listener
-    assert "registration.installing || registration.waiting" in result
-    assert "statechange" in result
 
 
 def test_index_with_missing_local_file_and_asset_url(
@@ -1014,3 +1039,55 @@ def test_index_does_not_provision_a_notebook(
     assert "notebookId" not in config
     assert bridge.host.notebooks == initial_notebooks
     assert not state.session_manager.sessions
+
+
+@pytest.mark.parametrize(
+    ("filename", "immutable"),
+    [
+        ("index-Ab12_-Cd.js", True),
+        ("style-aBcD1234.css", True),
+        ("plain.js", False),
+        ("index.html", False),
+    ],
+)
+@pytest.mark.parametrize("encoding", ["gzip", "identity"])
+def test_asset_cache_and_compression(tmp_path, filename, immutable, encoding):
+    from starlette.applications import Starlette
+    from starlette.routing import Mount
+    from starlette.testclient import TestClient
+
+    from marimo._server.static_assets import static_assets
+
+    content = b"const value = 123;\n" * 1000
+    (tmp_path / filename).write_bytes(content)
+    app = Starlette(
+        routes=[
+            Mount(
+                "/assets",
+                static_assets(tmp_path),
+            )
+        ]
+    )
+    with TestClient(app) as client:
+        response = client.get(
+            f"/assets/{filename}", headers={"Accept-Encoding": encoding}
+        )
+        assert response.content == content
+        if encoding == "gzip":
+            assert int(response.headers["content-length"]) < len(content)
+            assert "Accept-Encoding" in response.headers["vary"]
+        assert response.headers.get("cache-control") == (
+            "public, max-age=31536000, immutable" if immutable else None
+        )
+        assert response.headers.get("content-encoding") == (
+            "gzip" if encoding == "gzip" else None
+        )
+        cached = client.get(
+            f"/assets/{filename}",
+            headers={"If-None-Match": response.headers["etag"]},
+        )
+        assert cached.status_code == 304
+        assert cached.headers.get("cache-control") == response.headers.get(
+            "cache-control"
+        )
+        assert client.get("/assets/missing-Ab12_-Cd.js").status_code == 404

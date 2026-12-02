@@ -8,16 +8,17 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { atom, createStore, Provider, useAtomValue } from "jotai";
+import { atom, createStore, Provider } from "jotai";
 import type React from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MockExecutions } from "@/__mocks__/executions";
 import { MockNotebook } from "@/__mocks__/notebook";
 import { cellId } from "@/__tests__/branded";
 import { PAIR_CONFIG } from "@/__tests__/fixtures/pair-config";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { toast } from "@/components/ui/use-toast";
 import type { Attachment } from "@/core/notebook/attachments";
-import { exportedForTesting, notebookAtom } from "@/core/cells/cells";
+import { notebookAtom } from "@/core/cells/cells";
 import {
   type CellOutputMessage,
   type ErrorMessageOutput,
@@ -25,44 +26,46 @@ import {
 } from "@/core/cells/error-report";
 import { pairConfigAtom } from "@/core/config/pair";
 import { readExport } from "@/core/cells/session";
-import type { MarimoError, OutputMessage } from "@/core/kernel/messages";
+import { cellOutputView, useCellOutput } from "@/core/executions";
 import {
-  type StableSessionId,
-  stableSessionIdAtom,
-} from "@/core/kernel/session";
-import { API } from "@/core/network/api";
-import { connectionAtom } from "@/core/network/connection";
-import { ConnectionState } from "@/core/session/types";
+  cell,
+  document as documentOf,
+  withCells,
+} from "@/core/notebook/document/__tests__/fixtures";
+import type { MarimoError } from "@/core/kernel/messages";
+import { activeNotebookReplicaAtom } from "@/core/session/active-notebook";
+import { createEditorBackend } from "@/core/session/backend";
 import { Deferred } from "@/utils/Deferred";
-import { HTTPError } from "@/utils/errors";
 import { MarimoErrorOutput } from "../../output/MarimoErrorOutput";
 import { MarimoTracebackOutput } from "../../output/MarimoTracebackOutput";
 import { OutputRenderer } from "../../Output";
 import { SendErrorReportButton } from "../send-error-report-button";
 
 vi.mock("@/components/ui/use-toast", () => ({ toast: vi.fn() }));
-vi.mock("@/core/network/api", () => ({ API: { post: vi.fn() } }));
 vi.mock("@/components/editor/chrome/wrapper/useOpenAiAssistant", () => ({
   useOpenAiAssistant: () => vi.fn(),
 }));
 
 const CELL_ID = cellId("test-cell");
-const STABLE_ID = "stable/test" as StableSessionId;
 const attachmentsAtom = atom<Attachment[]>([]);
-vi.mock("@/core/session/active-notebook", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/core/session/active-notebook")>()),
-  activeNotebookReplicaAtom: atom(() => ({ attachmentsAtom })),
-}));
 
 const AGENT: Attachment = {
   id: "a1",
   kind: "agent",
   name: "Pi",
-  since: "2026-10-14T00:00:00Z",
+  created_at: "2026-10-14T00:00:00Z",
   notebook_id: "nb-test",
   identity: "pi-thread",
 };
-const ROUTE = "/pair/notebooks/stable%2Ftest/messages";
+const OTHER_AGENT: Attachment = {
+  ...AGENT,
+  id: "a2",
+  identity: "claude-thread",
+  name: "Claude Code",
+};
+const NOTEBOOK_URL = "http://localhost/prefix/api/marimo/v1/notebooks/nb-test";
+const fetch =
+  vi.fn<(url: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
 const MESSAGE = "df is not defined";
 const CODE = "df.head()";
 const REPORT: CellOutputMessage<ErrorMessageOutput> = {
@@ -88,35 +91,85 @@ const ERRORS: MarimoError[] = [
 function renderButton({
   preview = true,
   attachments = [AGENT],
-  stableId = STABLE_ID,
+  canEmit = true,
   content = <SendErrorReportButton getContent={() => REPORT} />,
 }: {
   preview?: boolean;
   attachments?: Attachment[];
-  stableId?: StableSessionId | null;
+  canEmit?: boolean;
   content?: React.ReactNode;
 } = {}) {
   const store = createStore();
-  store.set(connectionAtom, { state: ConnectionState.OPEN });
   store.set(pairConfigAtom, { ...PAIR_CONFIG, hostEnabled: preview });
   store.set(attachmentsAtom, attachments);
-  store.set(stableSessionIdAtom, stableId);
+  const backend = createEditorBackend({
+    static: false,
+    snapshot: null,
+    transportType: "websocket",
+    url: () => "ws://localhost/ws",
+    headers: () => ({ "Marimo-Server-Token": "test-token" }),
+    notebookUrl: (id) => new URL(id, new URL(".", NOTEBOOK_URL)),
+    waitUntilReady: async () => undefined,
+    checkHealth: async () => true,
+  });
+  const seed = (...args: Parameters<typeof MockExecutions.seed>) => {
+    const replica = MockExecutions.seed(...args);
+    store.set(replica.backendAtom, backend);
+    store.set(replica.notebookAtom, {
+      ...MockExecutions.notebook("nb-test"),
+      operations: canEmit ? ["notebook.emit"] : [],
+    });
+    store.set(activeNotebookReplicaAtom, { ...replica, attachmentsAtom });
+    return replica;
+  };
+  seed(store, []);
   const wrapper = ({ children }: { children: React.ReactNode }) => (
     <Provider store={store}>
       <TooltipProvider>{children}</TooltipProvider>
     </Provider>
   );
-  return { store, ...render(content, { wrapper }) };
+  return { store, seed, ...render(content, { wrapper }) };
 }
 
 function send() {
   fireEvent.click(screen.getByRole("button", { name: "Send error to agent" }));
 }
 
+function openRecipients() {
+  fireEvent.keyDown(
+    screen.getByRole("button", { name: "Send error to agent" }),
+    {
+      key: "Enter",
+    },
+  );
+}
+
+async function lastRequest() {
+  const [url, init] = await waitFor(() => {
+    expect(fetch).toHaveBeenCalled();
+    return fetch.mock.lastCall!;
+  });
+  return new Request(url, init);
+}
+
+async function sentEvent() {
+  return (await lastRequest()).json();
+}
+
+function errorEvent(message: unknown, to: string | null = AGENT.identity) {
+  return {
+    type: "marimo.agents.message.v1",
+    data: { message, to, sender: "marimo error report" },
+  };
+}
+
 describe("SendErrorReportButton", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(API.post).mockResolvedValue("");
+    vi.stubGlobal("fetch", fetch);
+    fetch
+      .mockReset()
+      .mockImplementation(async () => new Response(null, { status: 204 }));
     vi.mocked(toast).mockReturnValue({
       id: "notice",
       dismiss: vi.fn(),
@@ -124,6 +177,7 @@ describe("SendErrorReportButton", () => {
       upsert: vi.fn(),
     });
   });
+  afterEach(() => vi.unstubAllGlobals());
 
   it("hides when host is disabled without building content", () => {
     const getContent = vi.fn(() => REPORT);
@@ -138,76 +192,180 @@ describe("SendErrorReportButton", () => {
 
   it.each([
     { attachments: [] },
-    { attachments: [{ ...AGENT, kind: "client" as const }] },
-    { stableId: null },
-  ])("disables sending without an agent or stable ID: %j", (options) => {
-    renderButton(options);
-    expect(screen.getByRole("button")).toBeDisabled();
-    send();
-    expect(API.post).not.toHaveBeenCalled();
-  });
-
-  it("builds content on click and sends it to all agents", async () => {
+    { attachments: [{ ...AGENT, kind: "client" }] },
+    {
+      attachments: [
+        { ...AGENT, identity: null },
+        { ...AGENT, id: "a2", identity: "" },
+      ],
+    },
+    { canEmit: false },
+  ])("hides without a recipient or emit capability: %j", (options) => {
     const getContent = vi.fn(() => REPORT);
     renderButton({
-      attachments: [AGENT, { ...AGENT, id: "a2", name: "Claude Code" }],
+      ...options,
       content: <SendErrorReportButton getContent={getContent} />,
     });
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
     expect(getContent).not.toHaveBeenCalled();
-    send();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("publishes to the selected identity after removing duplicate and anonymous attachments", async () => {
+    const getContent = vi.fn(() => REPORT);
+    renderButton({
+      attachments: [
+        AGENT,
+        { ...AGENT, id: "anon", identity: null },
+        OTHER_AGENT,
+        { ...AGENT, id: "duplicate", name: "Later Pi" },
+      ],
+      content: <SendErrorReportButton getContent={getContent} />,
+    });
+    openRecipients();
+    expect(
+      screen.getAllByRole("menuitem").map((item) => item.textContent),
+    ).toEqual(["Pi", "Claude Code", "Send to all agents"]);
+    expect(getContent).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Claude Code" }));
+    const request = await lastRequest();
+    expect(request.url).toBe(`${NOTEBOOK_URL}/emit`);
+    expect(request.method).toBe("POST");
+    expect(request.headers.get("Marimo-Server-Token")).toBe("test-token");
+    expect(request.headers.get("Idempotency-Key")).toMatch(/^[\da-f-]{36}$/);
+    expect(await request.json()).toEqual(
+      errorEvent(REPORT, OTHER_AGENT.identity),
+    );
     await waitFor(() =>
       expect(toast).toHaveBeenCalledWith({
-        title: "Sent to Pi, Claude Code",
+        title: "Sent",
         duration: 3000,
       }),
     );
-    expect(API.post).toHaveBeenCalledWith(ROUTE, REPORT);
+    expect(fetch).toHaveBeenCalledOnce();
     expect(getContent).toHaveBeenCalledOnce();
   });
 
+  it("distinguishes agents whose names and ID suffixes match", async () => {
+    renderButton({
+      attachments: [
+        { ...AGENT, name: "Lens", identity: "lens-a-thread" },
+        { ...OTHER_AGENT, name: "Lens", identity: "lens-b-thread" },
+      ],
+    });
+    openRecipients();
+    expect(
+      screen.getByRole("menuitem", { name: "Lens (lens-a-thread)" }),
+    ).toBeVisible();
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Lens (lens-b-thread)" }),
+    );
+    expect(await sentEvent()).toEqual(errorEvent(REPORT, "lens-b-thread"));
+  });
+
+  it("publishes a broadcast with a null recipient", async () => {
+    renderButton({ attachments: [AGENT, OTHER_AGENT] });
+    openRecipients();
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Send to all agents" }),
+    );
+    expect(await sentEvent()).toEqual(errorEvent(REPORT, null));
+  });
+
   it("prevents duplicate sends while a request is pending", async () => {
-    const deferred = new Deferred<string>();
-    vi.mocked(API.post).mockReturnValue(deferred.promise);
+    const deferred = new Deferred<Response>();
+    fetch.mockReturnValue(deferred.promise);
     renderButton();
     send();
     expect(screen.getByRole("button")).toBeDisabled();
     send();
-    expect(API.post).toHaveBeenCalledOnce();
-    await act(async () => deferred.resolve(""));
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(toast).not.toHaveBeenCalled();
+    await act(async () =>
+      deferred.resolve(new Response(null, { status: 204 })),
+    );
     expect(screen.getByRole("button")).toBeEnabled();
+    expect(toast).toHaveBeenCalledWith({ title: "Sent", duration: 3000 });
   });
 
-  it("disables the button after the last agent disconnects", () => {
+  it("hides the button after the last agent disconnects", () => {
     const { store } = renderButton();
     act(() => store.set(attachmentsAtom, []));
-    expect(screen.getByRole("button")).toBeDisabled();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
-  it.each([
-    [new HTTPError(409, "Conflict"), "No agent attached"],
-    [new HTTPError(500, "Server error"), "Could not send error"],
-  ])("reports request failures and permits retry", async (error, title) => {
-    vi.mocked(API.post).mockRejectedValueOnce(error);
-    renderButton();
+  it.each(["host", "network"])(
+    "shows a %s error and permits a new send",
+    async (failure) => {
+      const detail = "Publication failed";
+      if (failure === "host") {
+        fetch.mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              type: "urn:marimo:problem:internal",
+              title: "Internal error",
+              status: 500,
+              detail,
+            }),
+            {
+              status: 500,
+              headers: { "Content-Type": "application/problem+json" },
+            },
+          ),
+        );
+      } else {
+        fetch.mockRejectedValueOnce(new Error(detail));
+      }
+      renderButton();
+      send();
+      const failedId = (await lastRequest()).headers.get("Idempotency-Key");
+      await waitFor(() =>
+        expect(toast).toHaveBeenCalledWith({
+          variant: "danger",
+          title: "Could not send error",
+          description: detail,
+          duration: 5000,
+        }),
+      );
+      expect(toast).toHaveBeenCalledOnce();
+      expect(screen.getByRole("button")).toBeEnabled();
+      send();
+      await waitFor(() =>
+        expect(toast).toHaveBeenCalledWith({
+          title: "Sent",
+          duration: 3000,
+        }),
+      );
+      expect(fetch).toHaveBeenCalledTimes(2);
+      const request = await lastRequest();
+      expect(request.headers.get("Idempotency-Key")).not.toBe(failedId);
+      expect(await request.json()).toEqual(errorEvent(REPORT));
+    },
+  );
+
+  it("accepts 65,536 encoded bytes, including UTF-8, quotes, and escapes", async () => {
+    const message = `${"é".repeat(32_766)}\n`;
+    renderButton({
+      content: <SendErrorReportButton getContent={() => message} />,
+    });
     send();
-    await waitFor(() =>
-      expect(toast).toHaveBeenCalledWith({
-        variant: "danger",
-        title,
-        description: error.message,
-        duration: 5000,
-      }),
-    );
+    expect(await sentEvent()).toEqual(errorEvent(message));
+  });
+
+  it("rejects 65,537 encoded bytes before publication", async () => {
+    const message = `${"é".repeat(32_766)}\na`;
+    renderButton({
+      content: <SendErrorReportButton getContent={() => message} />,
+    });
+    send();
+    expect(toast).toHaveBeenCalledWith({
+      variant: "danger",
+      title: "Could not send error",
+      description: "The report exceeds 65,536 bytes as JSON.",
+      duration: 5000,
+    });
+    expect(fetch).not.toHaveBeenCalled();
     expect(screen.getByRole("button")).toBeEnabled();
-    send();
-    await waitFor(() =>
-      expect(toast).toHaveBeenCalledWith({
-        title: "Sent to Pi",
-        duration: 3000,
-      }),
-    );
-    expect(API.post).toHaveBeenCalledTimes(2);
-    expect(API.post).toHaveBeenLastCalledWith(ROUTE, REPORT);
   });
 
   it("sends captured code and full traceback from the error output", async () => {
@@ -226,8 +384,8 @@ describe("SendErrorReportButton", () => {
       ),
     });
     send();
-    await waitFor(() =>
-      expect(API.post).toHaveBeenCalledWith(ROUTE, {
+    expect(await sentEvent()).toEqual(
+      errorEvent({
         ...REPORT,
         output: {
           type: "error",
@@ -240,7 +398,7 @@ describe("SendErrorReportButton", () => {
   });
 
   it("sends a formatter error beside a normal main output", async () => {
-    const { store } = renderButton({
+    const { store, seed } = renderButton({
       content: (
         <OutputRenderer
           cellId={CELL_ID}
@@ -257,20 +415,17 @@ describe("SendErrorReportButton", () => {
       notebookAtom,
       MockNotebook.notebookState({
         cellData: { [CELL_ID]: { code: "later edit" } },
-        cellRuntime: {
-          [CELL_ID]: {
-            output: {
-              channel: "output",
-              mimetype: "text/plain",
-              data: "<Broken formatter>",
-            },
-          },
-        },
       }),
     );
+    seed(store, [
+      MockExecutions.shown(CELL_ID, {
+        mimetype: "text/plain",
+        data: "<Broken formatter>",
+      }),
+    ]);
     send();
-    await waitFor(() =>
-      expect(API.post).toHaveBeenCalledWith(ROUTE, {
+    expect(await sentEvent()).toEqual(
+      errorEvent({
         ...REPORT,
         output: {
           type: "error",
@@ -303,8 +458,8 @@ describe("SendErrorReportButton", () => {
       "<cell>",
     );
     send();
-    await waitFor(() =>
-      expect(API.post).toHaveBeenCalledWith(ROUTE, {
+    expect(await sentEvent()).toEqual(
+      errorEvent({
         ...REPORT,
         output: {
           type: "error",
@@ -317,14 +472,14 @@ describe("SendErrorReportButton", () => {
   });
 
   it("sends the restored exception type and complete traceback", async () => {
-    const { cellRuntime } = readExport({
+    const { snapshot } = readExport({
       session: {
         version: "1",
         metadata: { marimo_version: "1", script_metadata_hash: null },
         cells: [
           {
             id: CELL_ID,
-            code_hash: null,
+            code_hash: "h",
             console: [],
             outputs: [
               {
@@ -342,18 +497,35 @@ describe("SendErrorReportButton", () => {
           },
         ],
       },
-      notebook: null,
+      notebook: {
+        version: "1",
+        metadata: { marimo_version: "1" },
+        cells: [
+          { id: CELL_ID, code: CODE, code_hash: "h", name: null, config: {} },
+        ],
+      },
       filename: null,
       appConfig: {},
     });
-    const message = cellRuntime[CELL_ID].output;
-    expect(message).toBeDefined();
+    const message = cellOutputView(
+      {
+        ...MockExecutions.inputs(
+          (snapshot?.results ?? []).flatMap(({ execution, output }) =>
+            output === null ? [execution] : [execution, output],
+          ),
+        ),
+        cleared: new Map(),
+        cells: new Map(snapshot?.cells.map((cell) => [cell.id, cell])),
+      },
+      CELL_ID,
+    );
+    expect(message).not.toBeNull();
     renderButton({
       content: message && <OutputRenderer cellId={CELL_ID} message={message} />,
     });
     send();
-    await waitFor(() =>
-      expect(API.post).toHaveBeenCalledWith(ROUTE, {
+    expect(await sentEvent()).toEqual(
+      errorEvent({
         ...REPORT,
         output: {
           type: "error",
@@ -376,7 +548,7 @@ describe("SendErrorReportButton", () => {
     };
     rerender(<SendErrorReportButton getContent={() => updated} />);
     send();
-    await waitFor(() => expect(API.post).toHaveBeenCalledWith(ROUTE, updated));
+    expect(await sentEvent()).toEqual(errorEvent(updated));
   });
 
   it.each([
@@ -389,62 +561,60 @@ describe("SendErrorReportButton", () => {
       content: <SendErrorReportButton getContent={() => content} />,
     });
     send();
-    await waitFor(() => expect(API.post).toHaveBeenCalledWith(ROUTE, content));
+    expect(await sentEvent()).toEqual(errorEvent(content));
   });
 
-  it.each([false, true])(
-    "retains failed code after edits and a queued run (%s)",
-    async (queue) => {
-      const output: OutputMessage = {
-        channel: "marimo-error",
-        mimetype: "application/vnd.marimo+error",
-        data: ERRORS,
-        code: CODE,
-      };
-      // Render from the store so reducer changes reach the button.
-      const StoreOutput = () => {
-        const message = useAtomValue(notebookAtom).cellRuntime[CELL_ID]?.output;
-        return message ? (
-          <OutputRenderer cellId={CELL_ID} message={message} />
-        ) : null;
-      };
-      const { store } = renderButton({ content: <StoreOutput /> });
-      const actions = exportedForTesting.createActions((action) => {
-        store.set(notebookAtom, (state) =>
-          exportedForTesting.reducer(state, action),
-        );
-      });
-      act(() => {
-        store.set(
-          notebookAtom,
-          MockNotebook.notebookState({
-            cellData: { [CELL_ID]: { code: CODE } },
-            cellRuntime: { [CELL_ID]: { output } },
+  it("sends the source that raised while the host still has it", async () => {
+    const confirmed = (fingerprint: string) =>
+      withCells(
+        documentOf(),
+        {
+          c1: null,
+          c2: null,
+          [CELL_ID]: cell(CELL_ID, CODE, { code_fingerprint: fingerprint }),
+        },
+        [CELL_ID],
+      );
+    // Render from the store so the host's changes reach the button.
+    const StoreOutput = () => {
+      const message = useCellOutput(CELL_ID);
+      return message ? (
+        <OutputRenderer cellId={CELL_ID} message={message} />
+      ) : null;
+    };
+    const { store, seed, rerender } = renderButton({ content: <div /> });
+    const replica = seed(
+      store,
+      [
+        {
+          ...MockExecutions.failed(CELL_ID, {
+            name: "NameError",
+            message: MESSAGE,
           }),
-        );
-        store.set(notebookAtom, (state) => ({
-          ...state,
-          cellData: {
-            ...state.cellData,
-            [CELL_ID]: {
-              ...state.cellData[CELL_ID],
-              code: "print('edited')",
-            },
-          },
-        }));
-        if (queue) {
-          actions.prepareForRun({ cellId: CELL_ID });
-          actions.handleCellMessage({
-            cell_id: CELL_ID,
-            status: "queued",
-            timestamp: 2,
-          });
-        }
-      });
-      send();
-      await waitFor(() => expect(API.post).toHaveBeenCalledWith(ROUTE, REPORT));
-    },
-  );
+          code_fingerprint: "ran",
+        },
+      ],
+      null,
+      confirmed("ran"),
+    );
+    rerender(<StoreOutput />);
+    send();
+    expect(await sentEvent()).toEqual(errorEvent(REPORT));
+
+    // Once an edit is confirmed, the source that raised is gone.
+    fetch.mockClear();
+    act(() => {
+      store.set(replica.documentAtom, confirmed("edited"));
+    });
+    send();
+    expect(await sentEvent()).toEqual(
+      errorEvent({
+        type: REPORT.type,
+        cell_id: CELL_ID,
+        output: REPORT.output,
+      }),
+    );
+  });
 
   it("does not borrow an old console traceback for a cancelled descendant", async () => {
     const cancelled: MarimoError[] = [
@@ -469,7 +639,7 @@ describe("SendErrorReportButton", () => {
         },
         cellRuntime: {
           [CELL_ID]: {
-            consoleOutputs: [
+            embeddedConsole: [
               {
                 channel: "stderr",
                 mimetype: "application/vnd.marimo+traceback",
@@ -482,8 +652,8 @@ describe("SendErrorReportButton", () => {
       }),
     );
     send();
-    await waitFor(() =>
-      expect(API.post).toHaveBeenCalledWith(ROUTE, {
+    expect(await sentEvent()).toEqual(
+      errorEvent({
         type: "cell-output",
         cell_id: CELL_ID,
         code: "x + 1",
@@ -507,8 +677,8 @@ describe("SendErrorReportButton", () => {
       ),
     });
     send();
-    await waitFor(() =>
-      expect(API.post).toHaveBeenCalledWith(ROUTE, {
+    expect(await sentEvent()).toEqual(
+      errorEvent({
         type: "cell-output",
         cell_id: CELL_ID,
         code: "slow()",

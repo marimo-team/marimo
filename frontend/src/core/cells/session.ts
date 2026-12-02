@@ -6,14 +6,19 @@ import type * as Protocol from "@marimo-team/client/protocol";
 import type * as api from "@marimo-team/marimo-api";
 import { mergeArray } from "@/utils/edit-distance";
 import { Logger } from "@/utils/Logger";
-import { parseOutline } from "../dom/outline";
-import type { StaticNotebookSnapshot } from "../transports/static";
+import type {
+  StaticNotebookSnapshot,
+  StaticResult,
+} from "../transports/static";
 import { CellId, SETUP_CELL_ID } from "./ids";
 import { DEFAULT_CELL_NAME } from "./names";
 import { type CellRuntimeState, createCellRuntimeState } from "./types";
 
 /** The identity of a snapshot the page carries. A host's own stream replaces it. */
-const EMBEDDED = "embedded";
+export const EMBEDDED = "embedded";
+// SAFETY: This snapshot assigns one synthetic run ID to all its restored
+// executions. The fixed suffix satisfies RunId's nonempty-string requirement.
+const EMBEDDED_RUN_ID = `${EMBEDDED}:run` as Protocol.RunId;
 
 // Constants
 const DEFAULT_TIMESTAMP = 0;
@@ -166,7 +171,7 @@ function createEmptySessionCell(): SessionCell {
 }
 
 /** The cell as a host would describe it. A snapshot never changes, so its etags only need to be distinct. */
-function cellRecord(cellId: CellId, cell: NotebookCell): Protocol.Cell {
+function cellRecord(cellId: CellId, cell: NotebookCell): Protocol.CellOutput {
   return {
     id: cellId,
     notebook_id: EMBEDDED,
@@ -212,17 +217,19 @@ function normalizeTraceback(lines: readonly string[]): string | null {
  * current, with no runtime behind it.
  */
 function resultRecord(
-  cell: Protocol.Cell,
+  cell: Protocol.CellOutput,
   sessionCell: SessionCell | null | undefined,
-): Protocol.Execution | null {
+): StaticResult | null {
   const primary = primaryOutputOf(sessionCell);
-  let outcome: Protocol.Outcome;
+  const id = `${EMBEDDED}:${cell.id}:result`;
+  let outcome: Protocol.ExecutionOutcomeOutput;
+  let output: Protocol.Output | null = null;
   if (primary === undefined) {
     return null;
   } else if (primary.type === "error") {
     const traceback = normalizeTraceback(primary.traceback);
     outcome = {
-      kind: "error",
+      kind: "failed",
       error: {
         kind: "exception",
         name: primary.ename,
@@ -239,9 +246,11 @@ function resultRecord(
     };
   } else if (primary.type === "data") {
     const [mimetype, data] = Object.entries(primary.data)[0] ?? [];
-    outcome = {
-      kind: "value",
-      display:
+    outcome = { kind: "succeeded" };
+    output = {
+      id: `${id}:output`,
+      execution_id: id,
+      media:
         mimetype === undefined
           ? null
           : {
@@ -253,18 +262,23 @@ function resultRecord(
     return null;
   }
   return {
-    id: `${EMBEDDED}:${cell.id}:result`,
-    run_id: `${EMBEDDED}:run`,
-    runtime_id: EMBEDDED,
-    caused_by: null,
-    cell_id: cell.id,
-    code: null,
-    code_fingerprint: cell.code_fingerprint,
-    depends_on: {},
-    status: "completed",
-    outcome,
-    started_at: null,
-    completed_at: null,
+    execution: {
+      id,
+      run_id: EMBEDDED_RUN_ID,
+      runtime_id: EMBEDDED,
+      caused_by_id: null,
+      cell_id: cell.id,
+      code_fingerprint: cell.code_fingerprint,
+      created_at: null,
+      state: {
+        status: "completed",
+        started_at: null,
+        completed_at: null,
+        outcome,
+        depends_on: {},
+      },
+    },
+    output,
   };
 }
 
@@ -277,45 +291,11 @@ function createCellRuntimeFromSession(
     return runtimeState;
   }
 
-  const primaryOutput = primaryOutputOf(sessionCell);
-
-  if (primaryOutput) {
-    if (primaryOutput.type === "error") {
-      runtimeState.output = {
-        channel: "marimo-error",
-        data: [
-          {
-            type: "exception",
-            exception_type: primaryOutput.ename,
-            msg: primaryOutput.evalue,
-            raising_cell: null,
-            traceback: normalizeTraceback(primaryOutput.traceback),
-          },
-        ],
-        mimetype: "application/vnd.marimo+error",
-        timestamp: DEFAULT_TIMESTAMP,
-      };
-    } else if (primaryOutput.type === "data") {
-      const mimeType = Object.keys(primaryOutput.data)[0];
-      const data = Object.values(primaryOutput.data)[0];
-      runtimeState.output = {
-        channel: "output",
-        data: data as {},
-        mimetype: mimeType as "application/json",
-        timestamp: DEFAULT_TIMESTAMP,
-      };
-    }
-    if (runtimeState.output && primaryOutput.code !== undefined) {
-      runtimeState.output.code = primaryOutput.code;
-    }
-  }
-
   const consoleOutputs = sessionCell.console || [];
 
   return {
     ...runtimeState,
-    outline: runtimeState.output ? parseOutline(runtimeState.output) : null,
-    consoleOutputs: consoleOutputs.map((consoleOutput) => {
+    embeddedConsole: consoleOutputs.map((consoleOutput) => {
       // Handle StreamMediaOutput (type: "streamMedia")
       if (consoleOutput.type === "streamMedia") {
         return {
@@ -351,9 +331,9 @@ function createCellRuntimeFromSession(
 /**
  * Read the session and notebook a page embeds.
  *
- * The cells become a host snapshot the replica starts from, and the session's
- * outputs seed each cell's runtime until the kernel speaks. Null when the page
- * carries no cells.
+ * The cells become a host snapshot the replica starts from, with the
+ * session's outputs as its results. Its console output seeds each cell's
+ * runtime until the kernel speaks. Null when the page carries no cells.
  */
 export function readExport({
   session,
@@ -375,8 +355,8 @@ export function readExport({
     return { snapshot: null, cellRuntime: {} };
   }
 
-  const cells: Protocol.Cell[] = [];
-  const results: Protocol.Execution[] = [];
+  const cells: Protocol.CellOutput[] = [];
+  const results: StaticResult[] = [];
   const cellRuntime: Record<CellId, CellRuntimeState> = {};
   for (const cellId of cellIds) {
     const cell = cellRecord(
@@ -400,7 +380,7 @@ export function readExport({
         project_id: EMBEDDED,
         path: filename,
         name: filename ?? EMPTY_STRING,
-        updated_at: null,
+        modified_at: null,
       },
       document: {
         notebook_id: EMBEDDED,

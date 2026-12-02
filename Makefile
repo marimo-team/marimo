@@ -58,8 +58,16 @@ marimo/_static: $(shell find frontend/src) $(wildcard frontend/*)
 marimo/_lsp: $(shell find packages/lsp)
 	./scripts/buildlsp.sh
 
+.PHONY: license-snapshot
+# Generate the third-party dependency license snapshot
+license-snapshot:
+	./scripts/generate_license.sh
+
+# The backend serves index.html from marimo/_static, which Vite fetches as its
+# HTML template. It's not rebuilt on every frontend edit since Vite serves the
+# live sources.
 .PHONY: dev
-dev: fe-codegen
+dev: fe-codegen | marimo/_static
 	@echo "Starting development servers..."
 	@(cleanup() { \
 		trap - INT TERM; \
@@ -69,7 +77,7 @@ dev: fe-codegen
 	trap cleanup EXIT; trap 'exit 0' INT TERM; \
 	uv run marimo edit --no-token --headless /tmp --port 2718 & \
 	backend=$$!; pnpm --dir frontend exec vite)
-dev-sandbox:
+dev-sandbox: | marimo/_static
 	@echo "Starting development servers..."
 	@(cleanup() { \
 		trap - INT TERM; \
@@ -136,17 +144,13 @@ fe-codegen:
 .PHONY: host-protocol-codegen
 # Generate host protocol Python bindings
 host-protocol-codegen:
-	node packages/host-protocol/scripts/openapi.ts --experimental \
-		| uv run --no-config --locked --script protocols/host/generate.py
+	node packages/host-protocol/scripts/python.ts --experimental
 
 .PHONY: host-protocol-check
-# Check host model generation and portable protocol fixtures
+# Check host binding generation and portable protocol fixtures
 host-protocol-check:
-	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
-		node packages/host-protocol/scripts/openapi.ts \
-		| uv run --no-config --locked --script protocols/host/generate.py --output-dir "$$tmp"
-	node packages/host-protocol/scripts/openapi.ts --experimental \
-		| uv run --no-config --locked --script protocols/host/generate.py --check
+	node packages/host-protocol/scripts/python.ts --dry-run
+	node packages/host-protocol/scripts/python.ts --experimental --check
 	uv run --locked --project protocols/host/conformance pytest -c protocols/host/conformance/pyproject.toml protocols/host/conformance protocols/host/experimental
 
 .PHONY: fe-plugin-schema

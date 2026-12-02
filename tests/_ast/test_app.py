@@ -29,12 +29,15 @@ from marimo._ast.errors import (
 from marimo._ast.names import SETUP_CELL_NAME
 from marimo._dependencies.dependencies import DependencyManager
 from marimo._plugins.stateless.flex import vstack
+from marimo._runtime.app.kernel_runner import AppKernelRunner
 from marimo._runtime.commands import UpdateUIElementCommand
 from marimo._runtime.context.types import get_context
 from marimo._types.ids import CellId_t
 from tests.conftest import ExecReqProvider
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from marimo._runtime.runtime import Kernel
 
 
@@ -1718,9 +1721,6 @@ class TestAppComposition:
         assert "x is large" not in result_initial.output.text
         assert result_initial.defs["x"] == 10
 
-    @pytest.mark.xfail(
-        True, reason="Flaky in CI, can't repro locally", strict=False
-    )
     async def test_app_comp_basic(
         self, k: Kernel, exec_req: ExecReqProvider
     ) -> None:
@@ -1773,9 +1773,6 @@ class TestAppComposition:
         assert "value is first" not in html
         assert "value is second" in html
 
-    @pytest.mark.xfail(
-        True, reason="Flaky in CI, can't repro locally", strict=False
-    )
     async def test_app_comp_multiple_ui_elements(
         self, k: Kernel, exec_req: ExecReqProvider
     ) -> None:
@@ -2027,6 +2024,26 @@ class TestInternalAppApplyData:
     `app.cell_manager.document` as a property, so swapping in a fresh
     manager would orphan `session.document`.
     """
+
+    def test_snapshots_configs_from_iterator(self) -> None:
+        def configs() -> Iterator[CellConfig]:
+            config = CellConfig()
+            for column in (1, 2):
+                config.column = column
+                yield config
+
+        app = InternalApp(App())
+        app.apply_data(
+            cell_ids=[CellId_t("a"), CellId_t("b")],
+            codes=["x = 1", "y = 2"],
+            names=["x", "y"],
+            configs=configs(),
+        )
+
+        assert list(app.cell_manager.configs()) == [
+            CellConfig(column=1),
+            CellConfig(column=2),
+        ]
 
     def test_preserves_cell_manager_identity(self) -> None:
         app = App()
@@ -2287,9 +2304,6 @@ class TestInternalAppOverrides:
         assert not k.errors
         assert k.globals["overrides"] is None
 
-    @pytest.mark.xfail(
-        True, reason="Flaky in CI, can't repro locally", strict=False
-    )
     async def test_overrides_returns_overridden_defs_dict(
         self, k: Kernel, exec_req: ExecReqProvider
     ) -> None:
@@ -2327,9 +2341,6 @@ class TestInternalAppOverrides:
         assert not k.errors
         assert k.globals["overrides"] == {"x": 100}
 
-    @pytest.mark.xfail(
-        True, reason="Flaky in CI, can't repro locally", strict=False
-    )
     async def test_overrides_returns_multiple_defs(
         self, k: Kernel, exec_req: ExecReqProvider
     ) -> None:
@@ -2388,3 +2399,19 @@ class TestAppKernelRunnerRegistry:
         registry.remove_runner(app)
         registry.remove_runner(other)
         assert not registry._runners
+
+    def test_app_cleanup_during_runner_creation(
+        self, k: Kernel, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        del k
+        registry = get_context().app_kernel_runner_registry
+        app, other = App(), App()
+
+        def create_runner(internal_app: InternalApp) -> AppKernelRunner:
+            # An unrelated App's finalizer can run during construction.
+            registry.remove_runner(other)
+            return AppKernelRunner(internal_app)
+
+        monkeypatch.setattr("marimo._ast.app.AppKernelRunner", create_runner)
+        runner = registry.get_runner(app)
+        assert registry.get_runner(app) is runner

@@ -6,7 +6,12 @@ import { historyField } from "@codemirror/commands";
 import { atom, type Getter, type Setter, useSetAtom } from "jotai";
 import { useMemo } from "react";
 import { scrollAndHighlightCell } from "@/components/editor/links/cell-link";
-import { cellExecutionInputsAtom, runningCellIds } from "@/core/executions";
+import {
+  cellExecutionInputsAtom,
+  cellOutlineAtom,
+  clearCellOutputs,
+  runningCellIds,
+} from "@/core/executions";
 import type { EditableDocument } from "@/core/notebook/document";
 import { Logger } from "@/utils/Logger";
 import { clamp } from "@/utils/math";
@@ -40,6 +45,7 @@ import {
   useReducerActions,
 } from "./cells";
 import { resolveColumns } from "./columns";
+import { consoleExecution } from "./execution-console";
 import { documentOf, focusWhenMounted, modelOf } from "./edit";
 import {
   isCodeHidden,
@@ -196,7 +202,7 @@ export const splitCellAtom = atom(
       tx.setCode(cellId, beforeCursorCode);
       tx.createCell({ id, code: afterCursorCode }, { after: cellId });
     });
-    clearOutput(set, cellId);
+    clearOutput(get, set, cellId);
     focusWhenMounted(set, id);
     return id;
   },
@@ -227,16 +233,65 @@ export const undoSplitCellAtom = atom(
       }
     });
     releaseCellAtoms(newCellId);
-    clearOutput(set, cellId);
+    clearOutput(get, set, cellId);
   },
 );
 
 /** The output belonged to the code before the change; neither version has run. */
-function clearOutput(set: Setter, cellId: CellId): void {
-  set(notebookAtom, (state) =>
-    notebookReducer(state, { type: "clearCellOutput", payload: { cellId } }),
-  );
+function clearOutput(get: Getter, set: Setter, cellId: CellId): void {
+  clearOutputs({ get, set }, [cellId]);
 }
+
+/**
+ * Hide what `cellIds` show, in the output area and the console.
+ *
+ * The output stays hidden until a newer result lands. A prompt the kernel
+ * is still waiting on stays, since the cell cannot finish without it.
+ */
+function clearOutputs(
+  store: { get: Getter; set: Setter },
+  cellIds: readonly CellId[],
+): void {
+  clearCellOutputs(store, cellIds);
+  for (const cellId of cellIds) {
+    store.set(clearCellConsoleOutputAtom, { cellId });
+  }
+}
+
+export const clearCellConsoleOutputAtom = atom(
+  null,
+  (get, set, { cellId }: { cellId: CellId }) => {
+    const execution = consoleExecution(get, cellId);
+    const clearedConsole = execution && {
+      executionId: execution.record.id,
+      seq: execution.lastSeq ?? -1,
+      prompts: new Set(
+        [...execution.items.values()]
+          .filter((item) => item.kind === "input" && item.status === "pending")
+          .map((item) => item.id),
+      ),
+    };
+    set(notebookAtom, (state) =>
+      notebookReducer(state, {
+        type: "clearCellConsole",
+        payload: { cellId, clearedConsole },
+      }),
+    );
+  },
+);
+
+/** Clear one cell's output. */
+export const clearCellOutputAtom = atom(
+  null,
+  (get, set, { cellId }: { cellId: CellId }): void => {
+    clearOutputs({ get, set }, [cellId]);
+  },
+);
+
+/** Clear every cell's output. */
+export const clearAllCellOutputsAtom = atom(null, (get, set): void => {
+  clearOutputs({ get, set }, get(notebookAtom).cellIds);
+});
 
 /**
  * Focus the cell before or after `cellId`. Past the edge of the column,
@@ -350,7 +405,7 @@ function unfoldSections(set: Setter, headers: readonly CellId[]): void {
 export const collapseCellAtom = atom(
   null,
   (get, set, { cellId }: { cellId: CellId }): void => {
-    if (!canCollapseOutline(get(notebookAtom).cellRuntime[cellId]?.outline)) {
+    if (!canCollapseOutline(get(cellOutlineAtom(cellId)))) {
       return;
     }
     set(collapsedAtom, (collapsed) => new Set([...collapsed, cellId]));
@@ -369,11 +424,12 @@ export const expandCellAtom = atom(
 
 /** Fold every section in the notebook. */
 export const collapseAllCellsAtom = atom(null, (get, set): void => {
-  const { cellIds, cellRuntime } = get(notebookAtom);
   set(
     collapsedAtom,
     new Set(
-      cellIds.filter((id) => canCollapseOutline(cellRuntime[id]?.outline)),
+      get(notebookAtom).cellIds.filter((id) =>
+        canCollapseOutline(get(cellOutlineAtom(id))),
+      ),
     ),
   );
 });
@@ -450,7 +506,7 @@ export const deleteCellsAtom = atom(
         Logger.warn("Skipping delete for missing cellId", { cellId: id });
       }
     }
-    const order = document.order as CellId[];
+    const order = document.order;
     const deleting = order.flatMap((id) => {
       const cell = document.cells.get(id);
       return cell !== undefined && requested.has(id) ? [cell] : [];
@@ -461,11 +517,11 @@ export const deleteCellsAtom = atom(
     if (deleting.length === 0) {
       return false;
     }
-    const gone = new Set(deleting.map((cell) => cell.id as CellId));
+    const gone = new Set(deleting.map((cell) => cell.id));
     const firstSurvivor = order.find((id) => !gone.has(id));
 
     const cells: DeletedCell[] = deleting.map((cell) => {
-      const id = cell.id as CellId;
+      const id = cell.id;
       const index = order.indexOf(id);
       const code = cell.code ?? notebook.cellData[id]?.code ?? "";
       const editorView = notebook.cellHandles[id]?.current?.editorView;
@@ -485,7 +541,7 @@ export const deleteCellsAtom = atom(
     });
 
     // Focus the nearest visible survivor in the column, looking up before down.
-    const first = deleting[0].id as CellId;
+    const first = deleting[0].id;
     const column = columnOf(get(layoutAtom), first);
     const ids = column.visible.includes(first) ? column.visible : column.ids;
     const at = ids.indexOf(first);
@@ -578,7 +634,7 @@ export const undoDeleteCellAtom = atom(null, (get, set): void => {
     const next = new Map(states);
     for (const { cell, serializedEditorState } of last.cells) {
       if (serializedEditorState !== null) {
-        next.set(cell.id as CellId, serializedEditorState);
+        next.set(cell.id, serializedEditorState);
       }
     }
     return next;
@@ -586,7 +642,7 @@ export const undoDeleteCellAtom = atom(null, (get, set): void => {
   set(notebookAtom, (state) => ({
     ...state,
     history: state.history.slice(0, -1),
-    scrollKey: last.cells[0].cell.id as CellId,
+    scrollKey: last.cells[0].cell.id,
   }));
 });
 
@@ -600,7 +656,6 @@ export function useCellActions() {
   // The session feeds the kernel's messages and the document into the
   // notebook through `useReducerActions`; components get the operations.
   const {
-    handleCellMessage: _handleCellMessage,
     addLogs: _addLogs,
     reconcileDocument: _reconcileDocument,
     resetCellRuntimes: _resetCellRuntimes,
@@ -619,6 +674,9 @@ export function useCellActions() {
   const expandCell = useSetAtom(expandCellAtom);
   const collapseAllCells = useSetAtom(collapseAllCellsAtom);
   const expandAllCells = useSetAtom(expandAllCellsAtom);
+  const clearCellOutput = useSetAtom(clearCellOutputAtom);
+  const clearCellConsoleOutput = useSetAtom(clearCellConsoleOutputAtom);
+  const clearAllCellOutputs = useSetAtom(clearAllCellOutputsAtom);
   const showCellIfHidden = useSetAtom(showCellIfHiddenAtom);
   const moveCell = useSetAtom(moveCellAtom);
   const moveCellToIndex = useSetAtom(moveCellToIndexAtom);
@@ -668,6 +726,9 @@ export function useCellActions() {
       expandCell,
       collapseAllCells,
       expandAllCells,
+      clearCellOutput,
+      clearCellConsoleOutput,
+      clearAllCellOutputs,
       showCellIfHidden,
     }),
     // The reducer's actions and the atom setters are stable for the store's lifetime.

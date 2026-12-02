@@ -155,3 +155,24 @@ def test_deserialize_kernel_notification_name() -> None:
     original = CompletedRunNotification()
     serialized = serialize_kernel_message(original)
     assert deserialize_kernel_notification_name(serialized) == "completed-run"
+
+
+def test_notification_decoder_is_reused() -> None:
+    from unittest.mock import patch
+
+    from marimo._messaging.serde import _notification_decoder
+
+    _notification_decoder.cache_clear()
+    try:
+        with patch(
+            "msgspec.json.Decoder", wraps=msgspec.json.Decoder
+        ) as factory:
+            for notification in (
+                InterruptedNotification(),
+                CompletedRunNotification(),
+            ):
+                raw = serialize_kernel_message(notification)
+                assert deserialize_kernel_message(raw) == notification
+            factory.assert_called_once()
+    finally:
+        _notification_decoder.cache_clear()

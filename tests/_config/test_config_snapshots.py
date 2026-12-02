@@ -116,7 +116,7 @@ def test_default_configuration_snapshot(config_tree: Path) -> None:
                 "code_lens": True,
             },
             "runtime": {
-                "dotenv": ["<root>/home/project/.env"],
+                "dotenv": [],
                 "watcher_on_save": "lazy",
                 "auto_reload": "off",
                 "default_csv_encoding": "utf-8",
@@ -183,8 +183,22 @@ def test_default_configuration_snapshot(config_tree: Path) -> None:
                 "execution_type": "relaxed",
             },
             "server": {
+                "host": "127.0.0.1",
+                "port": None,
+                "proxy": None,
+                "base_url": "",
+                "allow_origins": [],
+                "headless": False,
+                "watch": False,
+                "skew_protection": True,
+                "timeout": None,
+                "token_password": None,
+                "token_password_file": None,
+                "include_code": False,
+                "redirect_console_to_browser": False,
                 "skip_update_check": False,
                 "session_cookie_secure": False,
+                "session_cookie_partitioned": False,
                 "session_secret": None,
                 "browser": "default",
                 "follow_symlink": False,
@@ -204,7 +218,7 @@ def test_default_configuration_snapshot(config_tree: Path) -> None:
     ) == snapshot({})
     assert normalized(
         manager.get_config_defaults(hide_secrets=False), config_tree
-    ) == snapshot({"runtime": {"dotenv": ["<root>/home/project/.env"]}})
+    ) == snapshot({"runtime": {"dotenv": []}})
 
 
 def test_layered_configuration_snapshot(
@@ -308,8 +322,22 @@ def test_layered_configuration_snapshot(
                     "pin_modules": True,
                 },
                 "server": {
+                    "host": "127.0.0.1",
+                    "port": None,
+                    "proxy": None,
+                    "base_url": "",
+                    "allow_origins": [],
+                    "headless": False,
+                    "watch": False,
+                    "skew_protection": True,
+                    "timeout": None,
+                    "token_password": None,
+                    "token_password_file": None,
+                    "include_code": False,
+                    "redirect_console_to_browser": False,
                     "skip_update_check": False,
                     "follow_symlink": False,
+                    "session_cookie_partitioned": False,
                     "session_secret": None,
                     "browser": "default",
                     "session_cookie_secure": False,
@@ -420,8 +448,22 @@ def test_layered_configuration_snapshot(
                     "pin_modules": True,
                 },
                 "server": {
+                    "host": "127.0.0.1",
+                    "port": None,
+                    "proxy": None,
+                    "base_url": "",
+                    "allow_origins": [],
+                    "headless": False,
+                    "watch": False,
+                    "skew_protection": True,
+                    "timeout": None,
+                    "token_password": None,
+                    "token_password_file": None,
+                    "include_code": False,
+                    "redirect_console_to_browser": False,
                     "skip_update_check": False,
                     "follow_symlink": False,
+                    "session_cookie_partitioned": False,
                     "session_secret": None,
                     "browser": "default",
                     "session_cookie_secure": False,
@@ -574,8 +616,22 @@ def test_layered_configuration_snapshot(
                 "file_browser": None,
                 "sharing": None,
                 "server": {
+                    "host": "127.0.0.1",
+                    "port": None,
+                    "proxy": None,
+                    "base_url": "",
+                    "allow_origins": [],
+                    "headless": False,
+                    "watch": False,
+                    "skew_protection": True,
+                    "timeout": None,
+                    "token_password": None,
+                    "token_password_file": None,
+                    "include_code": False,
+                    "redirect_console_to_browser": False,
                     "skip_update_check": False,
                     "session_cookie_secure": False,
+                    "session_cookie_partitioned": False,
                     "session_secret": None,
                     "browser": "default",
                     "follow_symlink": False,
@@ -664,21 +720,15 @@ def test_dotenv_fallbacks_snapshot(config_tree: Path) -> None:
     assert normalized(cases, config_tree) == snapshot(
         {
             "directory": {
-                "defaults": {
-                    "runtime": {"dotenv": ["<root>/home/project/.env"]}
-                },
-                "dotenv": ["<root>/home/project/.env"],
-                "masked_dotenv": None,
+                "defaults": {"runtime": {"dotenv": []}},
+                "dotenv": [],
+                "masked_dotenv": [],
                 "overrides": {},
             },
             "standalone_notebook": {
-                "defaults": {
-                    "runtime": {
-                        "dotenv": ["<root>/home/project/notebooks/.env"]
-                    }
-                },
-                "dotenv": ["<root>/home/project/notebooks/.env"],
-                "masked_dotenv": None,
+                "defaults": {"runtime": {"dotenv": []}},
+                "dotenv": [],
+                "masked_dotenv": [],
                 "overrides": {"formatting": {"line_length": 100}},
             },
             "home": {
@@ -687,11 +737,7 @@ def test_dotenv_fallbacks_snapshot(config_tree: Path) -> None:
                 "masked_dotenv": None,
                 "overrides": {},
             },
-            "project_notebook": {
-                "defaults": {
-                    "runtime": {"dotenv": ["<root>/home/project/.env"]}
-                }
-            },
+            "project_notebook": {"defaults": {"runtime": {"dotenv": []}}},
             "explicit_user": {"dotenv": ["chosen.env"]},
             "masked_empty_user": {"dotenv": []},
         }
@@ -861,11 +907,20 @@ autosave_delay = 1000
 format_on_save = false
 
 [server]
+allow_origins = []
+base_url = ""
 browser = "default"
 disable_file_downloads = false
 follow_symlink = false
+headless = false
+host = "127.0.0.1"
+include_code = false
+redirect_console_to_browser = false
+session_cookie_partitioned = false
 session_cookie_secure = false
+skew_protection = true
 skip_update_check = false
+watch = false
 
 [signing.trusted_signers]
 
@@ -1306,21 +1361,21 @@ def test_dotenv_workspace_session_snapshot(config_tree: Path) -> None:
     assert normalized(cases, config_tree) == snapshot(
         {
             "standalone_session": {
-                "workspace": ["<root>/home/project/.env"],
-                "masked_session": None,
-                "session": ["<root>/home/project/notebooks/.env"],
+                "workspace": [],
+                "masked_session": [],
+                "session": [],
                 "overrides": {},
             },
             "unsaved_session": {
-                "workspace": ["<root>/home/project/.env"],
-                "masked_session": None,
-                "session": ["<root>/home/project/.env"],
+                "workspace": [],
+                "masked_session": [],
+                "session": [],
                 "overrides": {},
             },
             "project_session": {
-                "workspace": ["<root>/home/project/.env"],
-                "masked_session": None,
-                "session": ["<root>/home/project/.env"],
+                "workspace": [],
+                "masked_session": [],
+                "session": [],
                 "overrides": {},
             },
         }
@@ -1371,20 +1426,16 @@ def test_dotenv_home_and_nested_project_snapshot(
                 "defaults": {},
             },
             "home_with_pyproject": {
-                "dotenv": ["<root>/home/.env"],
-                "defaults": {"runtime": {"dotenv": ["<root>/home/.env"]}},
+                "dotenv": [],
+                "defaults": {"runtime": {"dotenv": []}},
             },
             "parent_project": {
-                "dotenv": ["<root>/home/project/.env"],
-                "defaults": {
-                    "runtime": {"dotenv": ["<root>/home/project/.env"]}
-                },
+                "dotenv": [],
+                "defaults": {"runtime": {"dotenv": []}},
             },
             "nearest_project_with_different_cwd": {
-                "dotenv": ["<root>/home/project/nested/.env"],
-                "defaults": {
-                    "runtime": {"dotenv": ["<root>/home/project/nested/.env"]}
-                },
+                "dotenv": [],
+                "defaults": {"runtime": {"dotenv": []}},
             },
         }
     )
@@ -1663,6 +1714,8 @@ presets = ["context7"]
 copilot = "custom"
 [server]
 browser = "probe-browser"
+token_password = "probe-secret"
+token_password_file = "probe-password.txt"
 [file_browser]
 folders = [{ path = "/probe" }]
 [signing]
@@ -1709,6 +1762,8 @@ TRUST_PROBE_PATHS = (
     "mcp.presets",
     "completion.copilot",
     "server.browser",
+    "server.token_password",
+    "server.token_password_file",
     "file_browser.folders",
     "signing.private_key_path",
     "signing.trusted_signers",
@@ -1802,18 +1857,24 @@ def test_trust_boundary_matrix_snapshot(
             "xdg": [],
             "home": [],
             "workspace_cwd": [
+                "server.token_password",
+                "server.token_password_file",
                 "signing.private_key_path",
                 "signing.trusted_signers",
                 "cache.verification",
                 "cache.store",
             ],
             "workspace_parent": [
+                "server.token_password",
+                "server.token_password_file",
                 "signing.private_key_path",
                 "signing.trusted_signers",
                 "cache.verification",
                 "cache.store",
             ],
             "pyproject": [
+                "server.token_password",
+                "server.token_password_file",
                 "signing.private_key_path",
                 "signing.trusted_signers",
                 "cache.verification",
@@ -1823,6 +1884,8 @@ def test_trust_boundary_matrix_snapshot(
                 "mcp.presets",
                 "completion.copilot",
                 "server.browser",
+                "server.token_password",
+                "server.token_password_file",
                 "file_browser.folders",
                 "signing.private_key_path",
                 "signing.trusted_signers",

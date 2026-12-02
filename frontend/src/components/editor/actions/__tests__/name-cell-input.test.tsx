@@ -37,6 +37,7 @@ describe("NameCellContentEditable", () => {
     const model = createDocumentModel({
       store,
       documentAtom: source,
+      shownDocumentAtom: source,
       backendAtom: atom(fakeBackend()),
     });
     const controller = new AbortController();
@@ -62,7 +63,7 @@ describe("NameCellContentEditable", () => {
     Object.defineProperty(field, "innerText", { value: " renamed " });
     fireEvent.blur(field);
 
-    expect(store.get(model.documentAtom)?.cells.get("c1")?.name).toBe(
+    expect(store.get(model.documentAtom)?.cells.get(cellId("c1"))?.name).toBe(
       "renamed",
     );
   });

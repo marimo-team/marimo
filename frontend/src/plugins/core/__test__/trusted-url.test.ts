@@ -5,7 +5,10 @@ import { userConfigAtom } from "@/core/config/config";
 import { parseUserConfig } from "@/core/config/config-schema";
 import { initialModeAtom } from "@/core/mode";
 import { store } from "@/core/state/jotai";
-import { isTrustedVirtualFileUrl } from "../trusted-url";
+import {
+  isTrustedVirtualFileUrl,
+  resolveTrustedDataFetchUrl,
+} from "../trusted-url";
 
 type ExportContextWindow = Window & {
   __MARIMO_EXPORT_CONTEXT__?: {
@@ -200,5 +203,54 @@ describe("isTrustedVirtualFileUrl", () => {
         ),
       ).toBe(false);
     });
+  });
+});
+
+describe("resolveTrustedDataFetchUrl", () => {
+  let trustStateSnapshot: ReturnType<typeof snapshotTrustState>;
+
+  beforeEach(() => {
+    trustStateSnapshot = snapshotTrustState();
+    clearTrustSignals();
+  });
+
+  afterEach(() => {
+    restoreTrustState(trustStateSnapshot);
+  });
+
+  it.each([
+    "./@file/123-data.csv",
+    "@file/123-data.arrow",
+    `${window.location.origin}/@file/123-data.json`,
+    "https://cdn.jsdelivr.net/npm/vega-datasets@2/data/cars.json",
+    "data:text/csv;base64,YQox",
+  ])("accepts %s before the notebook is trusted", (url) => {
+    expect(resolveTrustedDataFetchUrl(url)).toBe(
+      new URL(url, document.baseURI).href,
+    );
+  });
+
+  it.each([
+    "/api/files/download?path=/etc/passwd",
+    "api/files/download?path=/etc/passwd",
+    `${window.location.origin}/api/files/download?path=/etc/passwd`,
+    "./@file/../api/files/download?path=/etc/passwd",
+    "./@file/%2e%2e/api/files/download?path=/etc/passwd",
+    "data.csv",
+    "file:///etc/passwd",
+    // `fetch` resolves these against the page, so they reach the server
+    "http:/api/files/download?path=/etc/passwd",
+    "http:api/files/download?path=/etc/passwd",
+    "HTTP:/api/files/download?path=/etc/passwd",
+    `//${window.location.host}/api/files/download?path=/etc/passwd`,
+  ])("rejects %s before the notebook is trusted", (url) => {
+    expect(resolveTrustedDataFetchUrl(url)).toBeNull();
+  });
+
+  it("returns same-origin URLs unchanged once the user has run a cell", () => {
+    store.set(hasRunAnyCellAtom, true);
+    expect(resolveTrustedDataFetchUrl("public/data.csv")).toBe(
+      "public/data.csv",
+    );
   });
 });

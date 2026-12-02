@@ -327,9 +327,8 @@ class NotificationListenerExtension(SessionExtension):
     ) -> None:
         """Best-effort persistence of code-mode mutations to disk.
 
-        Only `source="code-mode"` transactions persist; `"kernel"`
-        bookkeeping (e.g. instantiation cell-order broadcasts) is skipped
-        so opening or running a notebook never rewrites it on disk.
+        Only `source="code-mode"` transactions persist, so opening or
+        running a notebook never rewrites it on disk.
         Skipped in run mode and for unnamed notebooks. Failures surface as
         an `AlertNotification` toast; they never raise out of the
         interceptor.
@@ -484,8 +483,16 @@ class SessionViewExtension(EventAwareExtension):
     def on_notification_sent(
         self, session: Session, notification: KernelMessage
     ) -> None:
-        """Retain a notification before consumers receive it."""
         session.session_view.add_raw_notification(notification)
+
+    def on_notification_decoded(
+        self,
+        session: Session,
+        raw: KernelMessage,
+        notification: NotificationMessage,
+    ) -> None:
+        del raw
+        session.session_view.add_notification(notification)
 
 
 class QueueExtension(EventAwareExtension):

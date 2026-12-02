@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from math import isfinite
 from typing import TYPE_CHECKING
 
-from marimo._core import protocol, protocol_events
+from marimo._core import protocol
 from marimo._core.stream import RoutedEvent, removal, snapshot_event
 
 if TYPE_CHECKING:
@@ -73,7 +73,10 @@ class RunLog:
                         request_id if isinstance(request_id, str) else None,
                     )
                 entry.event = event
-                if run.status == "completed" and entry.completed_at is None:
+                if (
+                    isinstance(run.state, protocol.RunCompleted)
+                    and entry.completed_at is None
+                ):
                     entry.completed_at = self._clock()
                 return self._close(run.id)
             case protocol.ExecutionEvent(
@@ -88,14 +91,20 @@ class RunLog:
                             entry.scratch[execution.id] = _Scratch(event)
                         else:
                             scratch.execution = event
+            case protocol.OutputEvent(
+                data=protocol.OutputMessage(output=item)
+            ):
+                self._record_output(event, item)
             case protocol.ConsoleEvent(
                 data=protocol.ConsoleMessage(console=item)
             ):
                 self._record_output(event, item)
-            case protocol.DisplayEvent(
-                data=protocol.DisplayMessage(display=item)
+            case protocol.ConsoleRemovedEvent(
+                data=protocol.RemovedMessage(id=item_id)
             ):
-                self._record_output(event, item)
+                if (entry := self._entry(event)) is not None:
+                    for scratch in entry.scratch.values():
+                        scratch.outputs.pop(item_id, None)
             case protocol.InputEvent(data=protocol.InputMessage(input=item)):
                 self._record_output(event, item)
             case protocol.ExecutionRemovedEvent(
@@ -169,7 +178,7 @@ class RunLog:
     def _record_output(
         self,
         event: RoutedEvent,
-        item: protocol.Console | protocol.Display | protocol.Input,
+        item: protocol.Output | protocol.Console | protocol.Input,
     ) -> None:
         entry = self._entry(event)
         if entry is None:
@@ -182,16 +191,7 @@ class RunLog:
         """Remove a run's scratch, then the run if nothing else holds it."""
         entry = self._runs[run_id]
         events: list[RoutedEvent] = []
-        for execution_id, scratch in entry.scratch.items():
-            for output in scratch.outputs.values():
-                if isinstance(output.event, protocol.InputEvent):
-                    continue  # Inputs leave with their execution.
-                assert isinstance(
-                    output.event,
-                    (protocol.ConsoleEvent, protocol.DisplayEvent),
-                )
-                body = protocol_events.body(output.event)
-                events.append(self._removal(entry, type(body), body.id))
+        for execution_id in entry.scratch:
             events.append(
                 self._removal(entry, protocol.Execution, execution_id)
             )
@@ -215,7 +215,7 @@ class RunLog:
     def _removal(
         self,
         entry: _Run,
-        record_type: type[protocol_events.RemovableBody],
+        record_type: type[protocol.events.RemovableBody],
         object_id: str,
     ) -> RoutedEvent:
         return removal(
@@ -227,9 +227,9 @@ class RunLog:
         )
 
     def _snapshot_event(self, event: RoutedEvent, entry: _Run) -> RoutedEvent:
-        assert isinstance(event.event, protocol_events.RecordEvent)
-        body = protocol_events.body(event.event)
-        assert isinstance(body, protocol_events.SnapshotBody)
+        assert isinstance(event.event, protocol.events.RecordEvent)
+        body = event.event.record
+        assert isinstance(body, protocol.events.SnapshotBody)
         return snapshot_event(
             body,
             request_id=(

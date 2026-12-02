@@ -9,12 +9,14 @@ from typing import TYPE_CHECKING
 import msgspec
 import pytest
 
-from marimo._core import backend as be, protocol, protocol_events
+from marimo._core import backend as be, protocol
 from marimo._core.code import code_fingerprint
 from marimo._core.document import Document, DocumentCell
+from marimo._core.errors import PreconditionFailed
 from marimo._core.executions import CellExecution, Executions
 from marimo._core.host import Host
 from marimo._core.notebook import Notebook
+from marimo._core.result import Result
 from marimo._core.run_log import RetentionPolicy
 from marimo._core.stream import RoutedEvent, Sink, event_name
 
@@ -134,7 +136,7 @@ def record(
         path=path,
         name=path.removesuffix(".py"),
         operations=("runtime.start", "runtime.run"),
-        updated_at=None,
+        modified_at=None,
     )
 
 
@@ -216,7 +218,7 @@ class RecordingBridge:
         changes: Sequence[protocol.Change],
         *,
         request_id: str,
-    ) -> protocol.EditResponse:
+    ) -> Result[protocol.EditResponse, PreconditionFailed]:
         self.edits += 1
         self.started.set()
         await self.release.wait()
@@ -230,7 +232,7 @@ class RecordingBridge:
         if_match: Sequence[str] | None,
         decisions: Mapping[str, str],
         request_id: str,
-    ) -> protocol.EditResponse:
+    ) -> Result[protocol.EditResponse, PreconditionFailed]:
         del decisions
         self.preconditions.append(if_match)
         notebook = await self.host.notebook(notebook_id)
@@ -242,6 +244,7 @@ async def bridge() -> RecordingBridge:
     host = Host(
         operations=(
             "notebook.edit",
+            "notebook.emit",
             "notebook.save",
             "runtime.start",
             "runtime.run",
@@ -293,11 +296,7 @@ def plan(
     notebook.observe(
         be.Planned(
             run.id,
-            (
-                be.PlannedExecution(
-                    execution, cell, "hash", "code" if cell is None else None
-                ),
-            ),
+            (be.PlannedExecution(execution, cell, "hash"),),
         )
     )
     notebook.observe(be.Started(execution))
@@ -305,14 +304,7 @@ def plan(
 
 
 def finish(notebook: Notebook, execution: protocol.ExecutionId) -> None:
-    notebook.observe(
-        be.Completed(
-            execution,
-            protocol.ValueOutcome(
-                protocol.DisplayData(mimetype="text/plain", data="value")
-            ),
-        )
-    )
+    notebook.observe(be.Completed(execution, protocol.SucceededOutcome()))
 
 
 def fold(events: list[RoutedEvent], initial: dict | None = None) -> dict:
@@ -326,21 +318,29 @@ def fold(events: list[RoutedEvent], initial: dict | None = None) -> dict:
             (
                 protocol.RunEvent,
                 protocol.ExecutionEvent,
+                protocol.OutputEvent,
                 protocol.ConsoleEvent,
-                protocol.DisplayEvent,
+                protocol.InputEvent,
+                protocol.VariableEvent,
             ),
         ):
-            body = protocol_events.body(event)
+            body = event.record
             state[event_name(event), body.id] = body
         elif isinstance(
             event,
             (
                 protocol.RunRemovedEvent,
                 protocol.ExecutionRemovedEvent,
+                protocol.VariableRemovedEvent,
                 protocol.ConsoleRemovedEvent,
-                protocol.DisplayRemovedEvent,
             ),
         ):
+            if isinstance(event, protocol.ExecutionRemovedEvent):
+                state = {
+                    key: record
+                    for key, record in state.items()
+                    if getattr(record, "execution_id", None) != event.data.id
+                }
             state.pop(
                 (event_name(event).removesuffix(".removed"), event.data.id),
                 None,
@@ -358,25 +358,23 @@ def retained_execution(
             id=execution_id,
             run_id=None if run_id is None else protocol.RunId(run_id),
             runtime_id=None,
-            caused_by=None,
+            caused_by_id=None,
             cell_id=None if cell_id is None else protocol.CellId(cell_id),
-            code="42" if cell_id is None else None,
             code_fingerprint=code_fingerprint("42"),
-            depends_on={},
-            status="completed",
-            outcome=protocol.ValueOutcome(
-                protocol.DisplayData(mimetype="text/plain", data="42")
+            created_at=None,
+            state=protocol.ExecutionCompleted(
+                started_at=None,
+                completed_at=None,
+                outcome=protocol.SucceededOutcome(),
+                depends_on={},
             ),
-            started_at=None,
-            completed_at=None,
         ),
         (
             protocol.Console(
-                execution_id,
-                protocol.ItemId("restored-output"),
-                "stdout",
-                0,
-                "hello",
+                id=protocol.ItemId("restored-output"),
+                execution_id=execution_id,
+                seq=0,
+                content=protocol.ConsoleText(stream="stdout", text="hello"),
             ),
         ),
     )

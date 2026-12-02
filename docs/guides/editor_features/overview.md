@@ -70,6 +70,7 @@ mode](#command-mode) for notebook navigation.
 **Cell editing additions:**
 
 - `gd` - go to definition
+- `K` - show documentation for the symbol under the cursor
 - `dd` - delete empty cell
 - `:w` - save notebook
 
