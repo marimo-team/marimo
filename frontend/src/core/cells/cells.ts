@@ -167,6 +167,7 @@ export function initialNotebookState(): NotebookState {
 const {
   reducer,
   createActions,
+  getActionsForStore,
   useActions,
   valueAtom: notebookAtom,
 } = createReducerAndAtoms(initialNotebookState, {
@@ -404,6 +405,7 @@ function updateCellRuntimeState({
 
 export {
   createActions as createNotebookActions,
+  getActionsForStore as getNotebookActionsForStore,
   reducer as notebookReducer,
   notebookAtom,
 };

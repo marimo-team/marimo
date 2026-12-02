@@ -1,7 +1,8 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { atom, useSetAtom } from "jotai";
+import { atom, useStore } from "jotai";
 import type { Reducer } from "react";
+import type { JotaiStore } from "@/core/state/jotai";
 import { Logger } from "@/utils/Logger";
 
 type ReducerHandlers<State, Payloads> = {
@@ -93,6 +94,10 @@ type Middleware<State, Payloads> = (
   action: ReducerActionOf<Payloads>,
 ) => void;
 
+interface ReducerActionOptions {
+  skipMiddleware?: boolean;
+}
+
 export function createReducerAndAtoms<
   State,
   RH extends ReducerConstraints<NoInfer<State>>,
@@ -144,21 +149,18 @@ export function createReducerAndAtoms<
   };
 
   const valueAtom = atom(initialState());
-  type ActionsCache = WeakMap<
-    ReturnType<typeof useSetAtom<typeof valueAtom>>,
-    ReducerActions<Payloads>
-  >;
+  type ActionsCache = WeakMap<JotaiStore, ReducerActions<Payloads>>;
   const actionsMap: ActionsCache = new WeakMap();
   const plainActionsMap: ActionsCache = new WeakMap();
 
-  function useActions(
-    options: { skipMiddleware?: boolean } = {},
+  function getActionsForStore(
+    store: JotaiStore,
+    options?: ReducerActionOptions,
   ): ReducerActions<Payloads> {
-    const setState = useSetAtom(valueAtom);
-    const skipMiddleware = options.skipMiddleware === true;
+    const skipMiddleware = options?.skipMiddleware === true;
     const cache = skipMiddleware ? plainActionsMap : actionsMap;
 
-    const cachedActions = cache.get(setState);
+    const cachedActions = cache.get(store);
     if (cachedActions) {
       return cachedActions;
     }
@@ -166,7 +168,7 @@ export function createReducerAndAtoms<
       // Middleware runs after the write commits so it observes the new state.
       let prev: State | undefined;
       let next: State | undefined;
-      setState((state: State) => {
+      store.set(valueAtom, (state: State) => {
         prev = state;
         next = reduceSafely(state, action);
         return next;
@@ -175,14 +177,19 @@ export function createReducerAndAtoms<
         runMiddleware(prev, next, action);
       }
     });
-    cache.set(setState, actions);
+    cache.set(store, actions);
     return actions;
+  }
+
+  function useActions(options?: ReducerActionOptions) {
+    return getActionsForStore(useStore(), options);
   }
 
   return {
     reducer: reducerWithMiddleware,
     addMiddleware,
     createActions,
+    getActionsForStore,
     valueAtom,
     useActions,
   };
