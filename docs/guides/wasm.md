@@ -151,15 +151,11 @@ metadata works for local sandboxes and WASM exports. See also
 ## Including data
 
 **For notebooks exported to WASM HTML.**
-To include data files in notebooks [exported to WASM
-HTML](exporting/webassembly_html.md), place them
-in a `public/` folder in the same directory as your notebook. When you
-export to WASM HTML, the public folder will be copied to the export directory.
-
-In order to access data both locally and when an exported notebook runs via
-WebAssembly (e.g., hosted on GitHub Pages), use
-[`mo.notebook_location()`][marimo.notebook_location] to construct the path to
-your data:
+Put data files in a `public/` folder next to your notebook. When you export to
+WASM HTML, marimo copies this folder into the export, but single-file exports
+don't include this folder. In order to read a file from `public/`, you need to
+build its location using [`mo.notebook_location()`][marimo.notebook_location]
+and pass it to your library as a string:
 
 ```python
 import polars as pl
@@ -168,6 +164,37 @@ path_to_csv = mo.notebook_location() / "public" / "data.csv"
 df = pl.read_csv(str(path_to_csv))
 df.head()
 ```
+
+This works locally since `mo.notebook_location()` is the folder that holds
+your notebook. It works in the browser since it's the web address that the
+notebook was loaded from (for example: `https://my-org.github.io/my-repo`).
+Libraries that can read from URLs (like polars and pandas) work locally and in
+the browser.
+
+In the browser, the notebook has its own file system, which is separate from
+the web server, and the files in `public/` stay on the server. Python's
+`open()` never downloads anything, so
+`open(mo.notebook_location() / "public" / "notes.txt")` and
+`open("public/notes.txt")` both raise `FileNotFoundError`. These files don't
+appear in the file explorer because they're on the web server, not in that
+file system.
+
+To read a file with plain Python, fetch its URL when running in WebAssembly:
+
+```python
+import sys
+import urllib.request
+
+path = mo.notebook_location() / "public" / "notes.txt"
+if sys.platform == "emscripten":
+    with urllib.request.urlopen(str(path)) as response:
+        text = response.read().decode()
+else:
+    text = path.read_text()
+```
+
+If your code needs a file on disk, write the fetched bytes to a local file
+first.
 
 **Fetching data files from the web.**
 Instead of bundling data files with your notebook, you can host data files on
