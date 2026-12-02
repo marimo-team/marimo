@@ -24,6 +24,7 @@ export {
   type Execution,
   type Executions,
   type Item,
+  isWaitingForInput,
   itemsInOrder,
 } from "./resources/executions";
 export type { Result, Results } from "./resources/results";

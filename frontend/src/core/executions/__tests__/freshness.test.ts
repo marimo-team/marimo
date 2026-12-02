@@ -96,6 +96,7 @@ function execution(
     output: null,
     outputVersion: 0,
     items: new Map(),
+    pendingInputCount: 0,
     variables: new Map(variables.map((v) => [v.id, v])),
   };
 }

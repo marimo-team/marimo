@@ -136,6 +136,9 @@ function mirror(entries: ExecutionEntries): Executions {
       output: outputs.get(record.id) ?? null,
       outputVersion: 0,
       items: new Map(items.map((item) => [item.id, item])),
+      pendingInputCount: items.filter(
+        (item) => item.kind === "input" && item.status === "pending",
+      ).length,
     });
   }
   const scratch = [...executions.values()].findLast(
@@ -313,6 +316,7 @@ export const MockExecutions = {
       // backend to command.
       connectionAtom: atom<ConnectionStatus>({ state: ConnectionState.OPEN }),
       generationAtom: atom(1),
+      hostTimeOriginAtom: atom<number | null>(null),
       backendAtom: atom<NotebookBackend | null>(null),
       notebookAtom: atom<Protocol.Notebook | null>(MockExecutions.notebook()),
       analysisAtom: atom(null),
