@@ -13,10 +13,16 @@ import {
   selectCharRight,
   selectLineDown,
   selectLineUp,
+  selectParentSyntax,
   toggleBlockComment,
   toggleComment,
 } from "@codemirror/commands";
-import { type Extension, Prec } from "@codemirror/state";
+import {
+  type EditorSelection,
+  type Extension,
+  Prec,
+  type Text,
+} from "@codemirror/state";
 import {
   type Command,
   type EditorView,
@@ -39,9 +45,14 @@ export function keymapBundle(
 ): Extension[] {
   switch (config.preset) {
     case "default":
-      return [keymap.of(defaultKeymap()), keymap.of(overrideKeymap(hotkeys))];
+      return [
+        keymap.of(selectionKeymap(hotkeys)),
+        keymap.of(defaultKeymap()),
+        keymap.of(overrideKeymap(hotkeys)),
+      ];
     case "vim":
       return [
+        keymap.of(selectionKeymap(hotkeys)),
         keymap.of(defaultVimKeymap()),
         keymap.of(overrideKeymap(hotkeys)),
         // Add Enter back for insert mode only
@@ -124,6 +135,53 @@ const overrideKeymap = (keymap: HotkeyProvider): readonly KeyBinding[] => {
       run: copyLineDown,
     },
   ];
+};
+
+// Placed before the default keymap: on Windows/Linux these keys would
+// otherwise hit selectSyntaxLeft/Right.
+const selectionKeymap = (keymap: HotkeyProvider): readonly KeyBinding[] => [
+  { key: keymap.getHotkey("cell.expandSelection").key, run: expandSelection },
+  { key: keymap.getHotkey("cell.shrinkSelection").key, run: shrinkSelection },
+];
+
+// Selections before each expand, so shrink can retrace them.
+// Reset whenever the doc or selection changed since the last expand.
+const expansions = new WeakMap<
+  EditorView,
+  { doc: Text; last: EditorSelection; stack: EditorSelection[] }
+>();
+
+const isCurrent = (view: EditorView) => {
+  const entry = expansions.get(view);
+  return entry?.doc === view.state.doc && entry.last.eq(view.state.selection)
+    ? entry
+    : undefined;
+};
+
+export const expandSelection: Command = (view) => {
+  const before = view.state.selection;
+  const stack = isCurrent(view)?.stack ?? [];
+  if (!selectParentSyntax(view)) {
+    return false;
+  }
+  stack.push(before);
+  expansions.set(view, {
+    doc: view.state.doc,
+    last: view.state.selection,
+    stack,
+  });
+  return true;
+};
+
+export const shrinkSelection: Command = (view) => {
+  const entry = isCurrent(view);
+  const prev = entry?.stack.pop();
+  if (!entry || !prev) {
+    return false;
+  }
+  view.dispatch({ selection: prev, scrollIntoView: true });
+  entry.last = view.state.selection;
+  return true;
 };
 
 const defaultVimKeymap = once(() => {

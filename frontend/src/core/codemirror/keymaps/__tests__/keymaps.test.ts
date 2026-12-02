@@ -5,13 +5,19 @@ import {
   copyLineUp,
   defaultKeymap as originalDefaultKeymap,
 } from "@codemirror/commands";
+import { python } from "@codemirror/lang-python";
 import { EditorView, hoverTooltip } from "@codemirror/view";
 import { describe, expect, it, onTestFinished } from "vitest";
 import {
   HotkeyProvider,
   OverridingHotkeyProvider,
 } from "@/core/hotkeys/hotkeys";
-import { keymapBundle, visibleForTesting } from "../keymaps";
+import {
+  expandSelection,
+  keymapBundle,
+  shrinkSelection,
+  visibleForTesting,
+} from "../keymaps";
 
 const { defaultKeymap, defaultVimKeymap, overrideKeymap, OVERRIDDEN_COMMANDS } =
   visibleForTesting;
@@ -118,4 +124,41 @@ describe("keymaps", () => {
       ).toBe("Ctrl-d");
     },
   );
+});
+
+describe("expand/shrink selection", () => {
+  it("expands outward through brackets and shrinks back", () => {
+    const view = new EditorView({
+      doc: "f(g(x), y)",
+      selection: { anchor: 4 },
+      extensions: [python()],
+    });
+    onTestFinished(() => view.destroy());
+    const sel = () => {
+      const { from, to } = view.state.selection.main;
+      return view.state.sliceDoc(from, to);
+    };
+
+    expandSelection(view);
+    expect(sel()).toBe("x");
+    expandSelection(view);
+    expect(sel()).toBe("(x)");
+    expandSelection(view);
+    expect(sel()).toBe("g(x)");
+    expandSelection(view);
+    expect(sel()).toBe("(g(x), y)");
+
+    shrinkSelection(view);
+    expect(sel()).toBe("g(x)");
+    shrinkSelection(view);
+    shrinkSelection(view);
+    shrinkSelection(view);
+    expect(view.state.selection.main.head).toBe(4);
+    expect(shrinkSelection(view)).toBe(false);
+
+    // Moving the cursor manually forgets the history
+    expandSelection(view);
+    view.dispatch({ selection: { anchor: 0 } });
+    expect(shrinkSelection(view)).toBe(false);
+  });
 });
