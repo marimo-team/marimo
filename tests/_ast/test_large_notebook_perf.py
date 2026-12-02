@@ -15,7 +15,7 @@ from marimo._ast.parse import parse_notebook
 from marimo._ast.toplevel import TopLevelStatus
 from marimo._ast.visitor import VariableData
 from marimo._types.ids import CellId_t
-from tests._runtime._helpers.performance import (
+from tests.performance import (
     LookupOnlyDict,
     assert_gc_budget,
 )

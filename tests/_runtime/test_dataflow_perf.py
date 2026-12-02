@@ -11,7 +11,7 @@ from marimo._ast.compiler import compile_cell
 from marimo._runtime import dataflow
 from marimo._runtime.dataflow.topology import MutableGraphTopology
 from marimo._types.ids import CellId_t
-from tests._runtime._helpers.performance import (
+from tests.performance import (
     LookupOnlyDict,
     assert_memory_budget,
 )

@@ -27,9 +27,9 @@ from marimo._server.host.document import (
 )
 from marimo._session.notebook import AppFileManager
 from marimo._types.ids import CellId_t
-from tests._runtime._helpers.performance import assert_call_budget
 from tests._runtime._helpers.session import mocked_kernel_session
 from tests._server.host.conftest import FakeSession
+from tests.performance import assert_call_budget
 from tests.utils import assert_call_counts
 
 _PYTHON = '''

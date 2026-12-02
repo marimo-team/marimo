@@ -57,6 +57,7 @@ export function fakeBackend({
     transport,
     notebook: (notebookId) => ({
       edit: (...args) => edit(notebookId, ...args),
+      emit: vi.fn<Commands["emit"]>(),
       save: (...args) => save(notebookId, ...args),
       run: (...args) => run(notebookId, ...args),
       input: (...args) => input(notebookId, ...args),

@@ -47,7 +47,12 @@ from marimo._cli.pair.target import (
     resolve_inbox_target,
     resolve_target,
 )
-from marimo._messaging.messages import AGENT_MESSAGE_TYPE
+from marimo._core.protocol import CustomMessage
+from marimo._messaging.messages import (
+    AGENT_MESSAGE_V1,
+    AgentMessage,
+    validate_sender,
+)
 from marimo._utils.subprocess import kill_subprocess
 
 if TYPE_CHECKING:
@@ -277,6 +282,19 @@ def _wait_reconnect(inbox: Inbox, delay: float) -> bool:
     return False
 
 
+def _message_for_agent(data: str, identity: str) -> AgentMessage | None:
+    try:
+        custom = msgspec.json.decode(data, type=CustomMessage).custom
+        if custom.type == AGENT_MESSAGE_V1:
+            message = msgspec.convert(custom.data, type=AgentMessage)
+            validate_sender(message.sender)
+            if message.to is None or message.to == identity:
+                return message
+    except (msgspec.DecodeError, ValueError):
+        pass
+    return None
+
+
 def run_forwarder(
     config: ForwarderConfig,
     inbox: Inbox,
@@ -289,7 +307,6 @@ def run_forwarder(
     flush_at = 0.0
     check_at = time.monotonic()
     attached = False
-    attachment: str | None = None
     cursor: str | None = None
     reconnect_delay = 0.1
 
@@ -300,7 +317,8 @@ def run_forwarder(
             pending = ""
 
     while inbox.alive():
-        attachment = None
+        attachment: str | None = None
+        stream_ready = False
         incoming: queue.Queue[SSEEvent | Exception | None] = queue.Queue(
             maxsize=64
         )
@@ -355,26 +373,34 @@ def run_forwarder(
                     break
                 if event.name == "reset":
                     attachment = None
-                elif event.name == "attachment":
+                    stream_ready = False
+                elif event.name == "attachment" and not stream_ready:
+                    # The opening batch ends with this stream's attachment
+                    # among those with the same identity.
                     payload = json.loads(event.data)["attachment"]
                     if payload.get("identity") == config.identity:
                         attachment = payload["id"]
-                        if not attached:
-                            attached = True
-                            ready()
                 elif event.name == "ready":
                     if attachment is None:
                         raise PairError(
                             "The notebook stream did not confirm its attachment."
                         )
+                    stream_ready = True
+                    if not attached:
+                        attached = True
+                        ready()
                     reconnect_delay = 0.1
                 elif event.name == "attachment.removed":
                     if json.loads(event.data)["id"] == attachment:
-                        flush()
-                        return
+                        if stream_ready:
+                            flush()
+                            return
+                        attachment = None
                 elif event.name == "custom":
-                    payload = json.loads(event.data)["custom"]
-                    if payload["type"] != AGENT_MESSAGE_TYPE:
+                    agent_message = _message_for_agent(
+                        event.data, config.identity
+                    )
+                    if agent_message is None:
                         if event.id is not None:
                             cursor = event.id
                         continue
@@ -383,10 +409,11 @@ def run_forwarder(
                             "The notebook stream did not confirm its attachment."
                         )
                     message = inbox_message(
-                        payload["data"],
+                        agent_message.message,
                         notebook=config.notebook,
                         budget=inbox.inbox_bytes,
                         files=files,
+                        sender=agent_message.sender,
                     )
                     combined = (
                         f"{pending}\n\n{message}" if pending else message

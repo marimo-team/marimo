@@ -9,8 +9,11 @@ import sys
 import threading
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, closing
 from pathlib import Path
 from typing import TYPE_CHECKING
+from unittest.mock import Mock
 
 import msgspec
 import pytest
@@ -18,12 +21,16 @@ from click.testing import CliRunner
 
 from marimo._cli.cli import main as cli_main
 from marimo._cli.pair import commands
-from marimo._cli.pair.client import iter_sse, open_events, resolve_host
+from marimo._cli.pair.client import (
+    iter_sse,
+    open_events,
+    resolve_host,
+)
 from marimo._cli.pair.connection import ConnectionStore, connection_identity
 from marimo._cli.pair.delivery import DeliveryTarget, ProcessHandle
-from marimo._cli.pair.forwarder import ForwarderConfig
+from marimo._cli.pair.forwarder import ForwarderConfig, run_forwarder
 from marimo._cli.pair.harnesses.codex import CodexHarness
-from tests._cli._pair_server import pair_test_server
+from tests._cli._pair_server import emit_agent_message, pair_test_server
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -44,6 +51,134 @@ def wait_messages(path: Path, count: int) -> list[dict[str, str]]:
     raise AssertionError(
         "The detached forwarder did not deliver the expected messages."
     )
+
+
+@pytest.mark.parametrize("departing", [0, 1])
+def test_forwarders_with_one_identity_detach_independently(
+    tmp_path: Path, departing: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("marimo._cli.pair.forwarder._LIVENESS_SECONDS", 0.1)
+    with pair_test_server(tmp_path) as server, ThreadPoolExecutor() as pool:
+        host = resolve_host(server.url)
+        stopped = threading.Event()
+        messages = [queue.Queue[str](), queue.Queue[str]()]
+        forwarders = []
+        try:
+            for index, inbox in enumerate(messages):
+                ready = threading.Event()
+                target = DeliveryTarget("codex", str(index), f"Agent {index}")
+                config = ForwarderConfig(
+                    host.url, server.notebook_id, "shared", host.token, target
+                )
+                harness = Mock(inbox_bytes=8192)
+                harness.alive.side_effect = lambda: not stopped.is_set()
+                harness.send.side_effect = inbox.put
+                forwarders.append(
+                    pool.submit(
+                        run_forwarder, config, harness, ready=ready.set
+                    )
+                )
+                assert ready.wait(5)
+
+            emit_agent_message(host, server.notebook_id, "both", to="shared")
+            for inbox in messages:
+                assert inbox.get(timeout=5).endswith("\nboth")
+
+            with closing(
+                open_events(
+                    url=host.url,
+                    notebook=server.notebook_id,
+                    token=host.token,
+                    identity="observer",
+                    name="Observer",
+                    kind="human",
+                    kinds="attachment",
+                    read_timeout=5,
+                )
+            ) as stream:
+                for event in iter_sse(stream):
+                    if event.name == "ready":
+                        pytest.fail("Missing forwarder attachment")
+                    attachment = json.loads(event.data)["attachment"]
+                    if attachment["name"] == f"Agent {departing}":
+                        break
+                else:
+                    pytest.fail("Attachment stream closed")
+                detach = urllib.request.Request(
+                    f"{server.url}/api/pair/notebooks/{server.stable_session_id}/attachments/detach",
+                    data=msgspec.json.encode(
+                        {"attachment_id": attachment["id"]}
+                    ),
+                    headers={"Content-Type": "application/json"},
+                )
+                with urllib.request.urlopen(detach, timeout=5) as response:
+                    assert response.status == 204
+            forwarders[departing].result(timeout=5)
+            emit_agent_message(
+                host, server.notebook_id, "remaining", to="shared"
+            )
+            assert (
+                messages[1 - departing].get(timeout=5).endswith("\nremaining")
+            )
+        finally:
+            stopped.set()
+
+
+def test_cell_publishes_without_agents(tmp_path: Path) -> None:
+    with pair_test_server(
+        tmp_path,
+        token="editor-test-secret",
+        base_url="/prefix",
+        skew_protection=True,
+    ) as server:
+        host = resolve_host(server.url)
+        with closing(
+            open_events(
+                url=host.url,
+                notebook=server.notebook_id,
+                token=host.token,
+                identity="observer",
+                name="Observer",
+                kind="human",
+                read_timeout=5,
+            )
+        ) as response:
+            events = iter_sse(response)
+            assert any(event.name == "ready" for event in events)
+            stdout = server.run_cell(
+                r"""
+import marimo as mo
+
+print(mo._agents.send((1, 2), to="offline-agent"))
+print(mo._agents.broadcast("é" * 32766 + "\n"))
+try:
+    mo._agents.broadcast("é" * 32766 + "\nx")
+except ValueError as error:
+    print(error)
+print(mo._agents.broadcast("after validation"))
+""",
+                session_id=server.stable_session_id,
+                token="editor-test-secret",
+            )
+            targeted, broadcast, error, final = stdout.splitlines()
+            assert len({targeted, broadcast, final}) == 3
+            assert "65,536" in error
+            custom = (
+                json.loads(event.data)
+                for event in events
+                if event.name == "custom"
+            )
+            for message_id, data in (
+                (targeted, {"message": [1, 2], "to": "offline-agent"}),
+                (broadcast, {"message": "é" * 32766 + "\n", "to": None}),
+                (final, {"message": "after validation", "to": None}),
+            ):
+                event = next(custom)
+                assert event["request_id"] == message_id
+                assert event["custom"] == {
+                    "type": "marimo.agents.message.v1",
+                    "data": data,
+                }
 
 
 @pytest.mark.skipif(
@@ -166,20 +301,10 @@ def test_detached_delivery_replacement_and_files(
                     assert json.loads(again.stdout)["stdout"] == "automatic\n"
                     assert store.load(record.identity) == record
 
-            def send(payload: object) -> None:
-                request = urllib.request.Request(
-                    f"{server.url}/api/pair/notebooks/{server.stable_session_id}/messages",
-                    data=json.dumps(payload).encode("utf-8"),
-                    headers={
-                        "Content-Type": "application/json",
-                        "Authorization": "Bearer editor-test-secret",
-                    },
-                    method="POST",
-                )
-                with urllib.request.urlopen(request, timeout=5) as response:
-                    assert response.status == 202
-
-            send(
+            host = resolve_host(server.url)
+            emit_agent_message(
+                host,
+                server.notebook_id,
                 {
                     "type": "cell-output",
                     "code": "1/0",
@@ -187,7 +312,7 @@ def test_detached_delivery_replacement_and_files(
                         "message": "division by zero",
                         "traceback": "full\ntraceback",
                     },
-                }
+                },
             )
             first = wait_messages(inbox, 3)
             assert {message["thread"] for message in first} == {
@@ -198,7 +323,7 @@ def test_detached_delivery_replacement_and_files(
             assert first[0]["message"] == first[1]["message"]
 
             large = {"lens": "😀" * 10000}
-            send(large)
+            emit_agent_message(host, server.notebook_id, large)
             messages = wait_messages(inbox, 6)
             references = []
             for message in messages[3:]:
@@ -211,6 +336,70 @@ def test_detached_delivery_replacement_and_files(
                 assert json.loads(path.read_text(encoding="utf-8")) == large
                 references.append(path)
             assert references[0] != references[1]
+
+            def run_cell(code: str) -> None:
+                server.run_cell(
+                    f"import marimo as mo\n{code}",
+                    session_id=server.stable_session_id,
+                    token="editor-test-secret",
+                )
+
+            target_id = records[0].identity
+            with ExitStack() as stack:
+                streams = []
+                for record in records[:2]:
+                    response = stack.enter_context(
+                        closing(
+                            open_events(
+                                url=host.url,
+                                notebook=server.notebook_id,
+                                token=host.token,
+                                identity=record.identity,
+                                name="Observer",
+                                read_timeout=5,
+                            )
+                        )
+                    )
+                    events = iter_sse(response)
+                    assert any(event.name == "ready" for event in events)
+                    streams.append(events)
+
+                run_cell(
+                    f'mo._agents.send("targeted message", to={target_id!r}, sender="Lens")'
+                )
+                targeted = wait_messages(inbox, 7)[6]
+                assert targeted["thread"] == "first"
+                assert targeted["message"].endswith(
+                    "Sender (unverified): Lens\ntargeted message"
+                )
+
+                run_cell('mo._agents.broadcast("broadcast message")')
+                broadcast = wait_messages(inbox, 10)[7:]
+                assert {message["thread"] for message in broadcast} == {
+                    "first",
+                    "second",
+                    "editor",
+                }
+                assert all(
+                    message["message"].endswith("\nbroadcast message")
+                    for message in broadcast
+                )
+
+                for events in streams:
+                    custom = (
+                        json.loads(event.data)["custom"]["data"]
+                        for event in events
+                        if event.name == "custom"
+                    )
+                    assert next(custom) == {
+                        "message": "targeted message",
+                        "to": target_id,
+                        "sender": "Lens",
+                    }
+                    assert next(custom) == {
+                        "message": "broadcast message",
+                        "to": None,
+                    }
 
             previous = records[-1]
             result = runner.invoke(
@@ -296,6 +485,7 @@ def test_subprocess_reconnect_replays_messages_and_server_detach(
             token=host.token,
             identity="observer",
             name="Replay observer",
+            kind="human",
             read_timeout=10,
         )
         events = iter_sse(observer)
@@ -334,16 +524,6 @@ def test_subprocess_reconnect_replays_messages_and_server_detach(
                         return identity
             raise AssertionError("No forwarder attachment")
 
-        def send(message: str) -> None:
-            request = urllib.request.Request(
-                f"{server.url}/api/pair/notebooks/{server.stable_session_id}/messages",
-                method="POST",
-                data=json.dumps(message).encode(),
-                headers={"Content-Type": "application/json"},
-            )
-            with urllib.request.urlopen(request, timeout=5) as response:
-                assert response.status == 202
-
         assert process.stdout is not None
         output = process.stdout
 
@@ -371,21 +551,22 @@ def test_subprocess_reconnect_replays_messages_and_server_detach(
         try:
             assert receive() in (b"attached\n", b"attached\r\n")
             first_id = attachment()
-            send("before drop")
+            emit_agent_message(host, server.notebook_id, "before drop")
             wait_messages(tmp_path / "inbox.jsonl", 1)
             process.stdin.write(b"drop\n")
             process.stdin.flush()
             cursor = json.loads(receive())["cursor"]
             assert isinstance(cursor, str)
             assert cursor
-            # The observer keeps the producer guard satisfied during the gap.
-            send("during gap")
+            emit_agent_message(
+                host, server.notebook_id, "during gap", to=config.identity
+            )
             process.stdin.write(b"resume\n")
             process.stdin.flush()
             second_id = attachment()
             assert second_id != first_id
             wait_messages(tmp_path / "inbox.jsonl", 2)
-            send("after reconnect")
+            emit_agent_message(host, server.notebook_id, "after reconnect")
             messages = wait_messages(tmp_path / "inbox.jsonl", 3)
             assert [
                 message["message"].rsplit("\n", 1)[1] for message in messages

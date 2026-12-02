@@ -643,6 +643,31 @@ async def test_attachment_headers_name_the_client(harness: Harness) -> None:
     assert attachment.name == "Codex"
 
 
+async def test_simultaneous_streams_start_with_their_own_attachment(
+    harness: Harness,
+) -> None:
+    path = f"/notebooks/{harness.notebook_id}/events"
+    streams = {
+        name: request(
+            harness.app,
+            "GET",
+            path,
+            headers={**IDENTIFIED, api_module.ATTACHMENT_NAME: name},
+            query="kinds=attachment",
+        )
+        for name in ("first", "second")
+    }
+    try:
+        for name, (response, _, _) in streams.items():
+            await wait_for(response, until_ready)
+            snapshot = response.records[: response.names().index("ready")]
+            assert snapshot[-1]["data"]["attachment"]["name"] == name
+    finally:
+        for _, _, disconnect in streams.values():
+            disconnect()
+        await asyncio.gather(*(task for _, task, _ in streams.values()))
+
+
 async def test_an_empty_attachment_name_is_null(harness: Harness) -> None:
     attachment = await attachment_of(
         harness, {**AUTH, api_module.ATTACHMENT_NAME: ""}

@@ -28,7 +28,8 @@ def assert_call_budget(
     Pass the original function (or bound method), not a mock. Decorated
     functions are unwrapped to count their bodies. Use separate budgets for
     setup, per-run, and per-cell work; parameterize notebook sizes to catch
-    scans accidentally moved inside cell loops.
+    scans accidentally moved inside cell loops. For coroutines, the profiler
+    counts each resume as another call.
     """
     functions = {
         unwrap(function): limit for function, limit in budgets.items()

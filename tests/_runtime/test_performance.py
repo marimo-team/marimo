@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from tests._runtime._helpers.performance import (
+from tests.performance import (
     LookupOnlyDict,
     assert_call_budget,
     assert_memory_budget,

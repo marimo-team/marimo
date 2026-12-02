@@ -1,6 +1,7 @@
 # Copyright 2026 Marimo. All rights reserved.
 """Unit tests for the async context-based lint system."""
 
+from marimo._ast.names import SETUP_CELL_NAME
 from marimo._ast.parse import parse_notebook
 from marimo._lint.context import LintContext, RuleContext
 from marimo._lint.diagnostic import Diagnostic, Severity
@@ -8,6 +9,7 @@ from marimo._lint.rule_engine import RuleEngine
 from marimo._lint.rules.base import LintRule
 from marimo._lint.rules.breaking import MultipleDefinitionsRule, UnparsableRule
 from marimo._lint.rules.formatting import GeneralFormattingRule
+from marimo._types.ids import CellId_t
 from tests._lint.utils import lint_notebook
 
 
@@ -182,6 +184,93 @@ class TestLintContext:
         assert len(exceptions) == 0
         assert len(graphs) == 10
         assert all(graph is graphs[0] for graph in graphs)
+
+    def test_compiled_cells_align_with_notebook(self) -> None:
+        notebook = parse_notebook(
+            """import marimo
+
+app = marimo.App()
+
+with app.setup:
+    import math
+
+app._unparsable_cell("x = 1")
+
+@app.cell
+def _():
+    def broken(
+    return
+
+@app.cell
+def _():
+    y = math.pi
+    return
+"""
+        )
+        assert notebook is not None
+        ctx = LintContext(notebook)
+
+        compiled = ctx.get_compiled_cells()
+
+        graph_cells = ctx.get_graph().cells
+        setup, unparsable, broken, valid = compiled
+        assert setup is graph_cells[CellId_t(SETUP_CELL_NAME)]
+        assert unparsable is None
+        assert broken is None
+        assert valid is not None
+        assert graph_cells[valid.cell_id] is valid
+        assert valid.defs == {"y"}
+
+    def test_compiled_cells_wait_for_a_graph_under_construction(self) -> None:
+        import threading
+        from unittest.mock import patch
+
+        from marimo._ast import compiler
+
+        notebook = parse_notebook(
+            """import marimo
+
+app = marimo.App()
+
+@app.cell
+def _():
+    x = 1
+    return
+
+@app.cell
+def _():
+    y = 2
+    return
+"""
+        )
+        assert notebook is not None
+        ctx = LintContext(notebook)
+        compiling = threading.Event()
+        resume = threading.Event()
+        ir_cell_factory = compiler.ir_cell_factory
+
+        def paused_factory(*args: object, **kwargs: object):
+            compiling.set()
+            resume.wait(timeout=5)
+            return ir_cell_factory(*args, **kwargs)
+
+        results = []
+        with patch.object(compiler, "ir_cell_factory", paused_factory):
+            builder = threading.Thread(target=ctx.get_graph)
+            builder.start()
+            assert compiling.wait(timeout=5)
+            reader = threading.Thread(
+                target=lambda: results.append(ctx.get_compiled_cells())
+            )
+            reader.start()
+            # A reader that could see the half-built graph returns here.
+            reader.join(timeout=0.2)
+            resume.set()
+            builder.join(timeout=5)
+            reader.join(timeout=5)
+
+        (compiled,) = results
+        assert [cell.defs for cell in compiled if cell] == [{"x"}, {"y"}]
 
 
 class TestAsyncRuleEngine:

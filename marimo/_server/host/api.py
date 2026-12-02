@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from typing import TYPE_CHECKING
 
 import msgspec
@@ -49,6 +49,7 @@ if TYPE_CHECKING:
     from anyio import CancelScope
     from starlette.requests import HTTPConnection, Request
     from starlette.routing import BaseRoute
+    from starlette.types import Receive, Scope, Send
 
     from marimo._core.notebook import Notebook
     from marimo._core.stream import RoutedEvent
@@ -411,6 +412,35 @@ def _subscribe_events(
         unsubscribe()
 
 
+class _EventStreamResponse(StreamingResponse):
+    def __init__(
+        self, subscription: _EventSubscription, cleanup: ExitStack
+    ) -> None:
+        async def body() -> AsyncIterator[bytes]:
+            for event in subscription.initial:
+                yield _frame(event)
+            while True:
+                try:
+                    event = await asyncio.wait_for(
+                        subscription.next(), PING_SECONDS
+                    )
+                except TimeoutError:
+                    yield PING
+                    continue
+                yield _frame(event)
+
+        super().__init__(
+            body(), media_type="text/event-stream", headers=SSE_HEADERS
+        )
+        self._cleanup = cleanup
+
+    async def __call__(
+        self, scope: Scope, receive: Receive, send: Send
+    ) -> None:
+        with self._cleanup:
+            await super().__call__(scope, receive, send)
+
+
 def _stream(
     context: HostContext,
     cursor: str | None,
@@ -420,33 +450,20 @@ def _stream(
     run_id: str | None = None,
     on_close: Callable[[], None] | None = None,
 ) -> Response:
-    async def body() -> AsyncIterator[bytes]:
-        try:
-            with _subscribe_events(
+    # Capture the initial events in the same turn that created the attachment.
+    with ExitStack() as stack:
+        if on_close is not None:
+            stack.callback(on_close)
+        subscription = stack.enter_context(
+            _subscribe_events(
                 context.bridge,
                 cursor,
                 kinds,
                 notebook_id=notebook_id,
                 run_id=run_id,
-            ) as subscription:
-                for event in subscription.initial:
-                    yield _frame(event)
-                while True:
-                    try:
-                        event = await asyncio.wait_for(
-                            subscription.next(), PING_SECONDS
-                        )
-                    except TimeoutError:
-                        yield PING
-                        continue
-                    yield _frame(event)
-        finally:
-            if on_close is not None:
-                on_close()
-
-    return StreamingResponse(
-        body(), media_type="text/event-stream", headers=SSE_HEADERS
-    )
+            )
+        )
+        return _EventStreamResponse(subscription, stack.pop_all())
 
 
 def _frame(event: RoutedEvent) -> bytes:

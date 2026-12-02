@@ -21,10 +21,13 @@ from marimo._messaging.notification import StartupLogsNotification
 from marimo._runtime.commands import SerializedCLIArgs
 from marimo._runtime.parent_poller import start_parent_poller
 from marimo._server.api import lifespans
+from marimo._server.api.utils import format_url_host
 from marimo._server.config import (
     StarletteServerStateInit,
 )
+from marimo._server.host import HOST_API_PATH
 from marimo._server.host.lifespan import host as host_lifespan
+from marimo._server.host.record import host_url
 from marimo._server.lsp import CompositeLspServer, NoopLspServer
 from marimo._server.registry import LIFESPAN_REGISTRY
 from marimo._server.session_manager import SessionManager
@@ -301,6 +304,15 @@ def start(
         is_multi and config_reader.get_config().experimental.isolate_apps
     )
 
+    agent_messaging_url = None
+    if is_edit:
+        local_host_url = host_url(host, port, base_url)
+        if local_host_url is not None:
+            agent_messaging_url = local_host_url.removesuffix(HOST_API_PATH)
+        else:
+            url_host = format_url_host(host, port)
+            agent_messaging_url = f"http://{url_host}:{port}{base_url}"
+
     session_manager = SessionManager(
         workspace=workspace,
         mode=mode,
@@ -320,6 +332,7 @@ def start(
         sandbox=sandbox is not None,
         isolate_apps=isolate_apps,
         execute_opengraph_generators=execute_opengraph_generators,
+        agent_messaging_url=agent_messaging_url,
     )
 
     log_level = "info" if development_mode else "error"

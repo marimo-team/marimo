@@ -178,6 +178,7 @@ export function createStaticNotebookBackend(
       };
       return {
         edit: (_changes, options) => unsupported(options),
+        emit: (_event, options) => unsupported(options),
         save: unsupported,
         run: unsupported,
         input: (_inputId, _reply, options) => unsupported(options),

@@ -17,6 +17,8 @@ from weakref import WeakValueDictionary
 from marimo import _loggers
 from marimo._ast.load import read_notebook
 from marimo._config.manager import MarimoConfigManager
+from marimo._core.ids import mint
+from marimo._runtime.agent_messaging import AgentConnection
 from marimo._runtime.commands import (
     SerializedCLIArgs,
     SerializedQueryParams,
@@ -104,6 +106,7 @@ class SessionManager:
         sandbox: bool = False,
         isolate_apps: bool = False,
         execute_opengraph_generators: bool = False,
+        agent_messaging_url: str | None = None,
     ) -> None:
         # Core configuration
         self.workspace = workspace
@@ -118,6 +121,7 @@ class SessionManager:
         self._config_manager = config_manager
         self.sandbox = sandbox
         self.execute_opengraph_generators = execute_opengraph_generators
+        self._agent_messaging_url = agent_messaging_url
 
         # When running multiple apps, each app runs in an isolated  host
         # process, to avoid collisions in sys.modules and other Python global
@@ -405,8 +409,21 @@ class SessionManager:
                 )
             )
 
+        stable_id = mint(StableSessionId, "sess")
+        agent_connection = (
+            AgentConnection(
+                url=self._agent_messaging_url,
+                session_id=stable_id,
+                auth_token=str(self.auth_token),
+                server_token=str(self.skew_protection_token),
+            )
+            if self.mode == SessionMode.EDIT
+            and self._agent_messaging_url is not None
+            else None
+        )
         session = await SessionImpl.create(
             initialization_id=file_key,
+            stable_id=stable_id,
             startup=startup,
             session_consumer=None,
             mode=self.mode,
@@ -419,6 +436,7 @@ class SessionManager:
                 docstring=extract_docstring_from_header(
                     app_file_manager.app._app._header
                 ),
+                agent_connection=agent_connection,
             ),
             app_file_manager=app_file_manager,
             config_manager=self._config_manager,
