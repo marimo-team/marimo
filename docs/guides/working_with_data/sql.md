@@ -483,6 +483,13 @@ conn = ConnectorXConnection("redshift://user:pass@host:5439/db")
     ConnectorX only supports `SELECT` queries. The Data Sources panel will not
     list schemas or tables for ConnectorX connections.
 
+<div align="center">
+  <figure>
+    <img width="750" src="/_static/docs-sql-connectorx-demo.png"/>
+    <figcaption>ConnectorX engine selected and running in a SQL cell</figcaption>
+  </figure>
+</div>
+
 ///
 
 marimo will auto-discover the engine and let you select it in the SQL cell's connection dropdown.
