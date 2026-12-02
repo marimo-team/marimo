@@ -7,7 +7,6 @@ import os
 import queue
 import sys
 import threading
-import urllib.request
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING
@@ -22,7 +21,7 @@ from marimo._cli.pair.delivery import ProcessHandle
 from marimo._cli.pair.forwarder import ForwarderConfig, start_forwarder
 from marimo._cli.pair.harnesses import detect_target, harness_for
 from marimo._cli.pair.harnesses.opencode import OpenCodeHarness
-from tests._cli._pair_server import pair_test_server
+from tests._cli._pair_server import emit_agent_message, pair_test_server
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -360,14 +359,7 @@ def test_detached_forwarder_to_opencode(
                     "text": f"Notebook error {sequence}",
                     "opaque": [sequence],
                 }
-                request = urllib.request.Request(
-                    f"{notebook.url}/api/pair/notebooks/{notebook.stable_session_id}/messages",
-                    data=json.dumps(message).encode(),
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
-                )
-                with urllib.request.urlopen(request, timeout=5) as response:
-                    assert response.status == 202
+                emit_agent_message(host, notebook.notebook_id, message)
                 received = state.messages.get(timeout=5)
                 assert received["delivery"] == "queue"
                 assert (

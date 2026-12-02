@@ -24,6 +24,7 @@ import { Objects } from "@/utils/objects";
 import { ErrorBanner } from "../common/error-banner";
 import { fixRelativeUrl } from "./fix-relative-url";
 import { arrow } from "./formats";
+import { createEmbedLoader } from "./loader";
 import { makeSelectable } from "./make-selectable";
 import { getSelectionParamNames, ParamNames } from "./params";
 import { resolveVegaSpecData } from "./resolve-data";
@@ -138,6 +139,7 @@ const LoadedVegaComponent = ({
       fieldSelection,
     });
   }, [specMemo, chartSelection, fieldSelection]);
+  const embedLoader = useMemo(() => createEmbedLoader(specMemo), [specMemo]);
   const names = useMemo(
     () => getSelectionParamNames(selectableSpec),
     [selectableSpec],
@@ -277,6 +279,7 @@ const LoadedVegaComponent = ({
       mode: "vega-lite",
       tooltip: tooltipHandler.call,
       renderer: "canvas",
+      loader: embedLoader,
     },
     onError: handleError,
     onEmbed: handleNewView,

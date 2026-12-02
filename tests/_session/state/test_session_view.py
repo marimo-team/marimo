@@ -73,6 +73,7 @@ from marimo._runtime.commands import (
     ModelCommand,
     ModelCustomMessage,
     ModelUpdateMessage,
+    UpdateAgentAttachmentsCommand,
     UpdateUIElementCommand,
 )
 from marimo._runtime.layout.layout import LayoutConfig
@@ -1805,6 +1806,16 @@ def test_mark_auto_export(session_view: SessionView):
 
     session_view._touch()
     assert session_view.needs_export("session")
+
+
+def test_attachment_snapshot_preserves_exports(
+    session_view: SessionView,
+) -> None:
+    session_view.mark_auto_export_html()
+    session_view.add_control_request(
+        UpdateAgentAttachmentsCommand(attachments=())
+    )
+    assert not session_view.needs_export("html")
 
 
 def test_auto_export_html_tracks_layout(session_view: SessionView):

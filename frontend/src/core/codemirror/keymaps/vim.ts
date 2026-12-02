@@ -1,7 +1,14 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import type { Extension } from "@codemirror/state";
-import { EditorView, keymap, ViewPlugin } from "@codemirror/view";
+import {
+  activateHover,
+  closeHoverTooltips,
+  EditorView,
+  hasHoverTooltips,
+  keymap,
+  ViewPlugin,
+} from "@codemirror/view";
 import {
   type CodeMirror,
   type CodeMirrorV,
@@ -109,6 +116,22 @@ export function vimKeymapExtension(): Extension[] {
         return false;
       },
     }),
+    // Close the hover without consuming Vim's Escape key.
+    EditorView.domEventObservers({
+      keydown(event, view) {
+        if (
+          event.key === "Escape" &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          !event.metaKey &&
+          !event.shiftKey &&
+          isInVimNormalMode(view) &&
+          hasHoverTooltips(view.state)
+        ) {
+          view.dispatch({ effects: closeHoverTooltips });
+        }
+      },
+    }),
   ];
 }
 
@@ -148,6 +171,12 @@ const addCustomVimCommandsOnce = once(() => {
     return goToDefinitionAtCursorPosition(view);
   });
   Vim.mapCommand("gd", "action", "goToDefinition", {}, { context: "normal" });
+
+  Vim.defineAction("showHover", (cm: CodeMirror) => {
+    const view = cm.cm6;
+    activateHover(view, view.state.selection.main.head, 1);
+  });
+  Vim.mapCommand("K", "action", "showHover", {}, { context: "normal" });
 
   // Scroll cursor to center/top/bottom of viewport (mirrors zz/zt/zb in classic vim)
   Vim.defineAction("scrollCursorToCenter", (cm: CodeMirror) =>

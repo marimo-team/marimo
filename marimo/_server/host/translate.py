@@ -149,6 +149,8 @@ class RunTranslator:
                 and isinstance(output.data, list)
             ):
                 execution.errors.extend(output.data)
+                if isinstance(output.code, str):
+                    execution.code = output.code
             elif output.channel == CellChannel.OUTPUT:
                 display = (
                     None
@@ -232,6 +234,7 @@ class RunTranslator:
         # while the translator stays alive for late output.
         execution.outcome = protocol.SucceededOutcome()
         execution.errors.clear()
+        execution.code = None
         return out
 
     def finish(

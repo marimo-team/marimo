@@ -5,7 +5,7 @@ from functools import wraps
 
 import pytest
 
-from tests._runtime._helpers.performance import assert_call_budget
+from tests.performance import assert_call_budget
 
 
 def test_call_budget_counts_decorated_bound_methods() -> None:

@@ -69,3 +69,9 @@ Save regression tests run in the normal backend suite. Run them directly with:
 ```bash
 uv run --group test pytest tests/_ast/test_large_notebook_perf.py -q
 ```
+
+Run `make test-relay` to check the editor relay across Python and TypeScript.
+For queue and runtime hot paths, `tests.performance.assert_call_budget`
+checks upper bounds on calls to Python functions or bound methods without
+replacing them. For example, a queue with a backlog should create zero
+timeout contexts while it drains. The execution planning test checks payload size at 4 and 500 cells.

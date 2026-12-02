@@ -61,9 +61,9 @@ from marimo._types.ids import CellId_t
 from marimo._utils.parse_dataclass import parse_raw
 from tests._messaging.mocks import MockStderr, MockStream
 from tests._runtime._helpers.factories import default_app_metadata
-from tests._runtime._helpers.performance import assert_call_budget
 from tests._runtime._helpers.session import mocked_kernel_session
 from tests.conftest import ExecReqProvider, MockedKernel, mock_pyodide
+from tests.performance import assert_call_budget
 
 if TYPE_CHECKING:
     from collections.abc import Coroutine, Sequence
