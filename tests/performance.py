@@ -10,8 +10,11 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 import pytest
 
+from tests.utils import assert_call_counts
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
+    from contextlib import AbstractContextManager
     from typing import NoReturn
 
 K = TypeVar("K")
@@ -43,6 +46,11 @@ def assert_call_budget(
         assert count <= limit, (
             f"{function.__qualname__}: {count} calls exceeds budget of {limit}"
         )
+
+
+def assert_no_cell_compilation() -> AbstractContextManager[None]:
+    """Guard source-only notebook reads, including in server request threads."""
+    return assert_call_counts({"marimo._ast.compiler.compile_cell": 0})
 
 
 class LookupOnlyDict(dict[K, V]):

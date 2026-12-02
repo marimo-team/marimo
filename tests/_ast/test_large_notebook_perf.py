@@ -18,6 +18,7 @@ from marimo._types.ids import CellId_t
 from tests.performance import (
     LookupOnlyDict,
     assert_gc_budget,
+    assert_no_cell_compilation,
 )
 from tests.utils import assert_call_counts
 
@@ -138,7 +139,7 @@ def test_load_registers_cells_in_one_transaction(tmp_path, size: int) -> None:
     ]
 
 
-def _loaded_app(tmp_path: Path, size: int) -> App:
+def _write_notebook(tmp_path: Path, size: int) -> Path:
     path = tmp_path / "notebook.py"
     path.write_text(
         "import marimo\napp = marimo.App()\n"
@@ -147,7 +148,20 @@ def _loaded_app(tmp_path: Path, size: int) -> App:
         ),
         encoding="utf-8",
     )
-    notebook = load.read_notebook(path)
+    return path
+
+
+@pytest.mark.parametrize("size", [10, 501])
+def test_token_source_compiles_no_cells(tmp_path: Path, size: int) -> None:
+    notebook = load.read_notebook(_write_notebook(tmp_path, size))
+    assert notebook is not None
+    with assert_no_cell_compilation():
+        code = load.notebook_code(notebook)
+    assert code == "".join(f"x_{i} = {i}" for i in range(size))
+
+
+def _loaded_app(tmp_path: Path, size: int) -> App:
+    notebook = load.read_notebook(_write_notebook(tmp_path, size))
     assert notebook is not None
     return load.load_notebook_ir(notebook)
 
