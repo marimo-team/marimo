@@ -342,6 +342,38 @@ describe("cellExecutionView", () => {
     expect(cellExecutionView(over, C1).status).toBe("idle");
   });
 
+  it("indexes a requested cell list once across cell reads and run snapshots", () => {
+    const cellIds = [C1, C2];
+    const iterate = vi.spyOn(cellIds, Symbol.iterator);
+    onTestFinished(() => iterate.mockRestore());
+    const queued: Protocol.RunOutput = {
+      ...run([], "queued"),
+      origin: { kind: "cells", cell_ids: cellIds },
+    };
+    const running: Protocol.RunOutput = {
+      ...queued,
+      origin: { ...queued.origin },
+      state: { status: "running", started_at: T0 },
+    };
+
+    const before = inputs({ runs: [queued] });
+    const after = inputs({ runs: [running] });
+    expect(cellExecutionView(before, C1).status).toBe("queued");
+    expect(cellExecutionView(before, C2).status).toBe("queued");
+    expect(cellExecutionView(after, C2).status).toBe("queued");
+    expect(cellExecutionView(after, cellId("c3")).status).toBe("idle");
+    expect(iterate).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses each snapshot's requested list when run IDs match", () => {
+    const first = inputs({ runs: [run(["c1"], "queued")] });
+    const second = inputs({ runs: [run(["c2"], "queued")] });
+    expect(cellExecutionView(first, C1).status).toBe("queued");
+    expect(cellExecutionView(second, C1).status).toBe("idle");
+    expect(cellExecutionView(second, C2).status).toBe("queued");
+    expect(cellExecutionView(first, C2).status).toBe("idle");
+  });
+
   it("does not read as queued a named cell a run cannot reach", () => {
     const runs = [run(["c1", "c9"], "queued")];
     expect(

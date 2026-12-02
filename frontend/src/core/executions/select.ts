@@ -184,6 +184,23 @@ function awaited(inputs: CellExecutionInputs, id: Protocol.CellId): boolean {
   );
 }
 
+// The list is fixed when the run is accepted and can outlive a run snapshot.
+const requestedCellSets = new WeakMap<
+  readonly Protocol.CellId[],
+  ReadonlySet<Protocol.CellId>
+>();
+
+function requestedCellSet(
+  cellIds: readonly Protocol.CellId[],
+): ReadonlySet<Protocol.CellId> {
+  let index = requestedCellSets.get(cellIds);
+  if (index === undefined) {
+    index = new Set(cellIds);
+    requestedCellSets.set(cellIds, index);
+  }
+  return index;
+}
+
 export function awaitingRun(
   runs: Executions["runs"],
   id: Protocol.CellId,
@@ -194,7 +211,7 @@ export function awaitingRun(
       run.state.status !== "completed" &&
       run.id !== planned &&
       run.origin.kind === "cells" &&
-      run.origin.cell_ids.includes(id)
+      requestedCellSet(run.origin.cell_ids).has(id)
     ) {
       return true;
     }
