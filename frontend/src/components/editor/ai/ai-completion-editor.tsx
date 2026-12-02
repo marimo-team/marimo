@@ -175,14 +175,12 @@ export const AiCompletionEditor: React.FC<Props> = ({
       setCompletion(null);
       setIsLoading(true);
 
-      try {
-        await chat.sendMessage({ text: prompt }, { body });
-      } finally {
+      await chat.sendMessage({ text: prompt }, { body }).finally(() => {
         if (request.current === chat) {
           request.current = null;
           setIsLoading(false);
         }
-      }
+      });
     },
   );
 
@@ -361,13 +359,18 @@ function AiCompletionPrompt({
   );
   const includeOtherCellsCheckboxId = useId();
   const runtime = useRuntimeManager();
-  const [input, setInput] = useState(target.initialPrompt ?? "");
+  const [draft, setDraft] = useState<{
+    target: AiCompletionCell;
+    text: string;
+  }>();
+  const input =
+    draft?.target === target ? draft.text : (target.initialPrompt ?? "");
+  const setInput = useEvent((text: string) => setDraft({ target, text }));
   const submit = useEvent((prompt: string) => {
     void complete(prompt, includeOtherCells, runtime);
   });
 
   useEffect(() => {
-    setInput(target.initialPrompt ?? "");
     const { initialPrompt, triggerImmediately } = target;
     if (triggerImmediately && initialPrompt) {
       const timer = setTimeout(() => submit(initialPrompt), 100);

@@ -368,6 +368,20 @@ it("preserves the cursor when the user types before the prompt focus timer fires
   expect(input.state.selection.eq(selection)).toBe(true);
 });
 
+it("resets a draft when the same cell receives a fresh prompt", async () => {
+  const { store } = await setup(1);
+  const target = { cellId: cellId("c1") };
+  await act(async () => store.set(aiCompletionCellAtom, target));
+  const input = prompt();
+  const submit = screen.getByRole("button", { name: "Submit" });
+  act(() => input.dispatch({ changes: { from: 0, insert: "Fix this line" } }));
+  expect(submit).toBeEnabled();
+
+  await act(async () => store.set(aiCompletionCellAtom, { ...target }));
+  expect(prompt()).toBe(input);
+  expect(submit).toBeDisabled();
+});
+
 it("focuses the visible prompt after a banner rejection", async () => {
   const { store } = await setup(1);
   vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
