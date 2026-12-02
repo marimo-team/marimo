@@ -350,7 +350,7 @@ it("aborts a stopped request and can submit again", async () => {
   expect(screen.getByRole("button", { name: /^Keep change/ })).toBeEnabled();
 });
 
-it("preserves the cursor when the user types before the prompt focus timer fires", async () => {
+it("preserves focus and selection when the user types and leaves the prompt before autofocus", async () => {
   const { store } = await setup(1);
   await act(async () =>
     store.set(aiCompletionCellAtom, { cellId: cellId("c1") }),
@@ -364,7 +364,10 @@ it("preserves the cursor when the user types before the prompt focus timer fires
     });
   });
   const selection = input.state.selection;
+  const submit = screen.getByRole("button", { name: "Submit" });
+  act(() => submit.focus());
   await act(async () => vi.advanceTimersByTimeAsync(100));
+  expect(submit).toHaveFocus();
   expect(input.state.selection.eq(selection)).toBe(true);
 });
 

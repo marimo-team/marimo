@@ -379,7 +379,8 @@ function AiCompletionPrompt({
   }, [target, submit]);
 
   useEffect(() => {
-    if (!showInput) {
+    const prompt = inputRef.current;
+    if (!showInput || prompt?.view?.hasFocus) {
       return;
     }
     const timer = setTimeout(() => {
@@ -389,7 +390,12 @@ function AiCompletionPrompt({
         selectAllText(view);
       }
     }, 100);
-    return () => clearTimeout(timer);
+    const cancel = () => clearTimeout(timer);
+    prompt?.editor?.addEventListener("focusin", cancel, { once: true });
+    return () => {
+      cancel();
+      prompt?.editor?.removeEventListener("focusin", cancel);
+    };
   }, [target, showInput, inputRef]);
 
   const handleSubmit = () => submit(input);
