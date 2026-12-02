@@ -7,6 +7,7 @@ from marimo._utils.docs import (
     MarkdownConverter,
     _process_code_block_content,
     google_docstring_to_markdown,
+    untyped_arg_names,
 )
 from tests.mocks import snapshotter
 
@@ -284,6 +285,47 @@ Print a greeting for each name.
 | `*names` | `Tuple[list[str]]` | Names to greet. |
 | `**options` | `` | Extra options. |"""
     )
+
+
+def test_untyped_arg_names_covers_only_rows_filled_from_signature() -> None:
+    docstring = """Summary.
+
+    Args:
+        typed (int): Has an inline type.
+        untyped: Needs the signature.
+            continued: An indented continuation.
+        *args: Positional.
+        **kwargs: Keyword.
+
+    Attributes:
+        attribute: Also untyped.
+
+    Returns:
+        result: The result.
+
+    Examples:
+        typed: int = 1
+    """
+    param_types = dict.fromkeys(
+        (
+            "typed",
+            "untyped",
+            "continued",
+            "args",
+            "kwargs",
+            "attribute",
+            "result",
+            "undocumented",
+        ),
+        "T",
+    )
+    names = untyped_arg_names(docstring)
+
+    assert names == {"untyped", "args", "kwargs"}
+    assert google_docstring_to_markdown(
+        docstring,
+        param_types={k: v for k, v in param_types.items() if k in names},
+    ) == google_docstring_to_markdown(docstring, param_types=param_types)
 
 
 def test_process_code_block_content():
