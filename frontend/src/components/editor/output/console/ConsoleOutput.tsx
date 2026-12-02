@@ -10,6 +10,7 @@ import {
 import React, { useEffect, useLayoutEffect, useState } from "react";
 import { ToggleButton } from "react-aria-components";
 import { pendingPdbInputAtom } from "@/core/codemirror/cells/debugger-state";
+import { cellShowsRestoredOutputAtom } from "@/core/executions";
 import { kioskModeAtom } from "@/core/mode";
 import { getRequestClient } from "@/core/network/requests";
 import { DebuggerControls } from "@/components/debugger/debugger-code";
@@ -50,13 +51,20 @@ export const CONSOLE_CLEAR_DEBOUNCE_MS = 200;
  * - Transitions to empty are delayed by CONSOLE_CLEAR_DEBOUNCE_MS,
  *   giving new outputs a chance to arrive and replace the old ones
  *   without a visible flicker.
+ * - Outputs restored from the session file are cleared at once, so they are
+ *   never shown once their cell runs and its output is trusted.
  */
-function useDebouncedConsoleOutputs<T>(outputs: T[]): T[] {
-  const [debouncedOutputs, setDebouncedOutputs] = useState(outputs);
+function useDebouncedConsoleOutputs<T>(outputs: T[], restored: boolean): T[] {
+  const [debounced, setDebounced] = useState({ outputs, restored });
+  const debouncedOutputs = debounced.outputs;
 
   // Non-empty outputs: apply immediately. Effect cleanup cancels pending clears.
   if (outputs.length > 0 && debouncedOutputs !== outputs) {
-    setDebouncedOutputs(outputs);
+    setDebounced({ outputs, restored });
+  }
+  // Restored outputs: clear at once.
+  if (outputs.length === 0 && debounced.restored && debouncedOutputs.length) {
+    setDebounced({ outputs, restored });
   }
 
   // Empty outputs: delay the clear so new outputs can arrive first
@@ -65,7 +73,7 @@ function useDebouncedConsoleOutputs<T>(outputs: T[]): T[] {
       return;
     }
     const timer = setTimeout(() => {
-      setDebouncedOutputs([]);
+      setDebounced({ outputs: [], restored: false });
     }, CONSOLE_CLEAR_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [outputs]);
@@ -113,7 +121,10 @@ const ConsoleOutputInternal = (props: Props): React.ReactNode => {
   } = props;
 
   // Debounce clearing to prevent flickering when cells re-run
-  const consoleOutputs = useDebouncedConsoleOutputs(rawConsoleOutputs);
+  const consoleOutputs = useDebouncedConsoleOutputs(
+    rawConsoleOutputs,
+    useAtomValue(cellShowsRestoredOutputAtom(cellId)),
+  );
 
   const kioskMode = useAtomValue(kioskModeAtom);
   const prompt = useAtomValue(pendingPdbInputAtom);

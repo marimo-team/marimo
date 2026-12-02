@@ -88,6 +88,7 @@ import {
 } from "../../components/data-table/columns";
 import { DataTable } from "../../components/data-table/data-table";
 import { createPlugin } from "../core/builder";
+import { useOutputCell } from "../core/output-cell";
 import { rpc } from "../core/rpc";
 import { Banner } from "./common/error-banner";
 import { Labeled } from "./common/labeled";
@@ -517,6 +518,7 @@ export const LoadingDataTableComponent = memo(
     props: Omit<DataTableProps<T>, "sorting"> & { data: TableData<T> },
   ) => {
     const cellId = findCellId(props.host);
+    const outputCell = useOutputCell();
 
     const search = props.search;
     const setValue = props.setValue;
@@ -649,6 +651,7 @@ export const LoadingDataTableComponent = memo(
       const [data, rawData] = await loadTableAndRawData(
         tableData,
         rawTableData,
+        outputCell,
       );
       tableData = data;
       return {
@@ -672,6 +675,7 @@ export const LoadingDataTableComponent = memo(
       props.cellStyles,
       paginationState.pageSize,
       paginationState.pageIndex,
+      outputCell,
     ]);
 
     const policy = useAtomValue(downloadSizeLimitAtom);
@@ -718,12 +722,12 @@ export const LoadingDataTableComponent = memo(
           // Do not clamp number of columns since we are viewing a single row
           max_columns: null,
         });
-        const loadedData = await loadTableData(result.data);
+        const loadedData = await loadTableData(result.data, outputCell);
         return {
           rows: loadedData,
         };
       },
-      [search, sorting, filters, searchQuery],
+      [search, sorting, filters, searchQuery, outputCell],
     );
 
     const [previousTotalRows, setPreviousTotalRows] = useState(data?.totalRows);
