@@ -20,7 +20,7 @@ import { mergeProps } from "react-aria";
 import useEvent from "react-use-event-hook";
 import { StopButton } from "@/components/editor/cell/StopButton";
 import { Toolbar, ToolbarItem } from "@/components/editor/cell/toolbar";
-import { Tooltip, TooltipProvider } from "@/components/ui/tooltip";
+import { Tooltip } from "@/components/ui/tooltip";
 import { aiCompletionCellAtom } from "@/core/ai/state";
 import {
   consoleOutputIsStale,
@@ -618,156 +618,154 @@ const EditableCellComponent = ({
   };
 
   return (
-    <TooltipProvider>
-      <CellActionsContextMenu
+    <CellActionsContextMenu
+      cellId={cellId}
+      getEditorView={getEditorView}
+      disabled={isPresenting}
+    >
+      <SortableCell
+        tabIndex={-1}
+        ref={cellRef}
+        data-status={execution.status}
+        onBlur={closeCompletionHandler}
+        onKeyDown={resumeCompletionHandler}
         cellId={cellId}
-        getEditorView={getEditorView}
+        canMoveX={canMoveX}
         disabled={isPresenting}
+        hidden={presentHidden}
+        title={renderCellTitle()}
       >
-        <SortableCell
+        <div
           tabIndex={-1}
-          ref={cellRef}
-          data-status={execution.status}
-          onBlur={closeCompletionHandler}
-          onKeyDown={resumeCompletionHandler}
-          cellId={cellId}
-          canMoveX={canMoveX}
-          disabled={isPresenting}
-          hidden={presentHidden}
-          title={renderCellTitle()}
+          {...(isPresenting ? undefined : navigationProps)}
+          className={cn(
+            className,
+            !isPresenting && navigationProps.className,
+            !isPresenting &&
+              "focus:ring-1 focus:ring-(--slate-8) focus:ring-offset-2",
+          )}
+          ref={cellContainerRef}
+          {...cellDomProps(cellId, cellData.name)}
         >
+          {!isPresenting && (
+            <CellLeftSideActions cellId={cellId} actions={actions} />
+          )}
+          {cellOutput === "above" && (outputArea || emptyMarkdownPlaceholder)}
+          {/* The tray is hidden-but-mounted while presenting so CodeMirror
+              state survives mode toggles. Hide via the `hidden` attribute:
+              preflight's `[hidden] { display: none !important }` beats
+              `.tray { display: flex }`, which a display class would not. */}
           <div
-            tabIndex={-1}
-            {...(isPresenting ? undefined : navigationProps)}
-            className={cn(
-              className,
-              !isPresenting && navigationProps.className,
-              !isPresenting &&
-                "focus:ring-1 focus:ring-(--slate-8) focus:ring-offset-2",
-            )}
-            ref={cellContainerRef}
-            {...cellDomProps(cellId, cellData.name)}
+            data-testid="cell-tray"
+            className="tray"
+            hidden={isPresenting}
+            data-has-output-above={hasOutputAbove}
+            data-hidden={isMarkdownCodeHidden}
           >
-            {!isPresenting && (
-              <CellLeftSideActions cellId={cellId} actions={actions} />
-            )}
-            {cellOutput === "above" && (outputArea || emptyMarkdownPlaceholder)}
-            {/* The tray is hidden-but-mounted while presenting so CodeMirror
-                state survives mode toggles. Hide via the `hidden` attribute:
-                preflight's `[hidden] { display: none !important }` beats
-                `.tray { display: flex }`, which a display class would not. */}
-            <div
-              data-testid="cell-tray"
-              className="tray"
-              hidden={isPresenting}
-              data-has-output-above={hasOutputAbove}
-              data-hidden={isMarkdownCodeHidden}
-            >
-              <StagedAIDeletionMarker cellId={cellId} />
-              <div className="absolute right-2 -top-4 z-10">
-                <CellToolbar
-                  edited={freshness.sourceChanged}
-                  status={execution.status}
-                  blocked={execution.blocked}
-                  cellConfig={cellData.config}
-                  needsRun={needsRun}
-                  hasOutput={hasOutput}
-                  hasConsoleOutput={hasConsoleOutput}
-                  cellActionDropdownRef={cellActionDropdownRef}
-                  cellId={cellId}
-                  name={cellData.name}
-                  getEditorView={getEditorView}
-                  onRun={runCell}
-                />
-              </div>
-              <CellEditor
-                theme={theme}
-                showPlaceholder={showPlaceholder}
-                id={cellId}
-                code={cellData.code}
-                config={cellData.config}
+            <StagedAIDeletionMarker cellId={cellId} />
+            <div className="absolute right-2 -top-4 z-10">
+              <CellToolbar
+                edited={freshness.sourceChanged}
                 status={execution.status}
-                runCell={runCell}
-                setEditorView={setEditorView}
-                userConfig={userConfig}
-                editorViewRef={editorView}
-                editorViewParentRef={editorViewParentRef}
-                hidden={!isCellCodeShown}
+                blocked={execution.blocked}
+                cellConfig={cellData.config}
+                needsRun={needsRun}
                 hasOutput={hasOutput}
-                showHiddenCode={showHiddenCode}
-                languageAdapter={languageAdapter}
-                setLanguageAdapter={setLanguageAdapter}
-                outputArea={cellOutput}
+                hasConsoleOutput={hasConsoleOutput}
+                cellActionDropdownRef={cellActionDropdownRef}
+                cellId={cellId}
+                name={cellData.name}
+                getEditorView={getEditorView}
+                onRun={runCell}
               />
-              {/* Unmounted while presenting: the status timer re-renders every
-                  frame for running cells. */}
-              {!isPresenting && (
-                <CellRightSideActions
-                  className={cn(
-                    isMarkdownCodeHidden && cellOutput === "below" && "top-14",
-                  )}
-                  execution={execution}
-                  freshness={freshness}
-                  isCellStatusInline={isCellStatusInline}
-                  uninstantiated={uninstantiated}
-                  disabled={cellData.config.disabled}
+            </div>
+            <CellEditor
+              theme={theme}
+              showPlaceholder={showPlaceholder}
+              id={cellId}
+              code={cellData.code}
+              config={cellData.config}
+              status={execution.status}
+              runCell={runCell}
+              setEditorView={setEditorView}
+              userConfig={userConfig}
+              editorViewRef={editorView}
+              editorViewParentRef={editorViewParentRef}
+              hidden={!isCellCodeShown}
+              hasOutput={hasOutput}
+              showHiddenCode={showHiddenCode}
+              languageAdapter={languageAdapter}
+              setLanguageAdapter={setLanguageAdapter}
+              outputArea={cellOutput}
+            />
+            {/* Unmounted while presenting: the status timer re-renders every
+                frame for running cells. */}
+            {!isPresenting && (
+              <CellRightSideActions
+                className={cn(
+                  isMarkdownCodeHidden && cellOutput === "below" && "top-14",
+                )}
+                execution={execution}
+                freshness={freshness}
+                isCellStatusInline={isCellStatusInline}
+                uninstantiated={uninstantiated}
+                disabled={cellData.config.disabled}
+              />
+            )}
+            <div className="shoulder-bottom hover-action">
+              {canDelete && isCellCodeShown && (
+                <DeleteButton
+                  status={execution.status}
+                  connectionState={connection.state}
+                  onClick={() => {
+                    if (
+                      !loading &&
+                      !isAppInteractionDisabled(connection.state)
+                    ) {
+                      deleteCell({ cellId });
+                    }
+                  }}
                 />
               )}
-              <div className="shoulder-bottom hover-action">
-                {canDelete && isCellCodeShown && (
-                  <DeleteButton
-                    status={execution.status}
-                    connectionState={connection.state}
-                    onClick={() => {
-                      if (
-                        !loading &&
-                        !isAppInteractionDisabled(connection.state)
-                      ) {
-                        deleteCell({ cellId });
-                      }
-                    }}
-                  />
-                )}
-              </div>
             </div>
-            {!isPresenting && (
-              <SqlValidationErrorBanner
-                cellId={cellId}
-                hide={errored && !isStaleCell}
-              />
-            )}
-            {cellOutput === "below" && (outputArea || emptyMarkdownPlaceholder)}
-            {!isPresenting && reusable && (
-              <ReusableDefinitionBadge finding={reusable} />
-            )}
-            {!isPresenting && (
-              <ConsoleOutput
-                consoleOutputs={cellRuntime.consoleOutputs}
-                stale={consoleOutputStale}
-                cellName={reusable ? "_" : cellData.name}
-                onRefactorWithAI={handleRefactorWithAI}
-                onClear={() => {
-                  actions.clearCellConsoleOutput({ cellId });
-                  // The debugger "Clear" (trashcan) also drops this cell's
-                  // breakpoints; no-op when none are set.
-                  clearCellBreakpoints(cellId);
-                }}
-                onSubmitDebugger={answerPrompt}
-                cellId={cellId}
-              />
-            )}
-            <PendingDeleteConfirmation cellId={cellId} />
           </div>
-          {isCollapsed && !isPresenting && (
-            <CollapsedCellBanner
-              onClick={() => actions.expandCell({ cellId })}
-              count={collapseCount}
+          {!isPresenting && (
+            <SqlValidationErrorBanner
+              cellId={cellId}
+              hide={errored && !isStaleCell}
+            />
+          )}
+          {cellOutput === "below" && (outputArea || emptyMarkdownPlaceholder)}
+          {!isPresenting && reusable && (
+            <ReusableDefinitionBadge finding={reusable} />
+          )}
+          {!isPresenting && (
+            <ConsoleOutput
+              consoleOutputs={cellRuntime.consoleOutputs}
+              stale={consoleOutputStale}
+              cellName={reusable ? "_" : cellData.name}
+              onRefactorWithAI={handleRefactorWithAI}
+              onClear={() => {
+                actions.clearCellConsoleOutput({ cellId });
+                // The debugger "Clear" (trashcan) also drops this cell's
+                // breakpoints; no-op when none are set.
+                clearCellBreakpoints(cellId);
+              }}
+              onSubmitDebugger={answerPrompt}
               cellId={cellId}
             />
           )}
-        </SortableCell>
-      </CellActionsContextMenu>
-    </TooltipProvider>
+          <PendingDeleteConfirmation cellId={cellId} />
+        </div>
+        {isCollapsed && !isPresenting && (
+          <CollapsedCellBanner
+            onClick={() => actions.expandCell({ cellId })}
+            count={collapseCount}
+            cellId={cellId}
+          />
+        )}
+      </SortableCell>
+    </CellActionsContextMenu>
   );
 };
 
@@ -1066,152 +1064,150 @@ const SetupCellComponent = ({
   }, [isPresenting, editorView]);
 
   return (
-    <TooltipProvider>
-      <CellActionsContextMenu
-        cellId={cellId}
-        getEditorView={getEditorView}
-        disabled={isPresenting}
-      >
-        {/* The setup cell has no visible output, so it is hidden (but stays
-            mounted) while presenting. */}
-        <div hidden={isPresenting}>
+    <CellActionsContextMenu
+      cellId={cellId}
+      getEditorView={getEditorView}
+      disabled={isPresenting}
+    >
+      {/* The setup cell has no visible output, so it is hidden (but stays
+          mounted) while presenting. */}
+      <div hidden={isPresenting}>
+        <div
+          data-status={execution.status}
+          ref={cellRef}
+          {...mergeProps(navigationProps, {
+            className: cn(
+              className,
+              "focus:ring-1 focus:ring-(--slate-8) focus:ring-offset-2",
+            ),
+            onBlur: closeCompletionHandler,
+            onKeyDown: resumeCompletionHandler,
+          })}
+          {...cellDomProps(cellId, cellData.name)}
+          title={renderCellTitle()}
+          tabIndex={-1}
+          data-setup-cell={true}
+        >
           <div
-            data-status={execution.status}
-            ref={cellRef}
-            {...mergeProps(navigationProps, {
-              className: cn(
-                className,
-                "focus:ring-1 focus:ring-(--slate-8) focus:ring-offset-2",
-              ),
-              onBlur: closeCompletionHandler,
-              onKeyDown: resumeCompletionHandler,
-            })}
-            {...cellDomProps(cellId, cellData.name)}
-            title={renderCellTitle()}
-            tabIndex={-1}
-            data-setup-cell={true}
+            className={cn("tray")}
+            data-has-output-above={false}
+            data-hidden={!isCellCodeShown}
           >
-            <div
-              className={cn("tray")}
-              data-has-output-above={false}
-              data-hidden={!isCellCodeShown}
-            >
-              <StagedAIDeletionMarker cellId={cellId} />
-              <div className="absolute right-2 -top-4 z-10">
-                <CellToolbar
-                  edited={freshness.sourceChanged}
-                  status={execution.status}
-                  blocked={execution.blocked}
-                  cellConfig={cellData.config}
-                  needsRun={needsRun}
-                  hasOutput={hasOutput}
-                  hasConsoleOutput={hasConsoleOutput}
-                  cellActionDropdownRef={cellActionDropdownRef}
-                  cellId={cellId}
-                  name={cellData.name}
-                  getEditorView={getEditorView}
-                  onRun={runCell}
-                  includeCellActions={true}
-                />
-              </div>
-              <CellEditor
-                theme={theme}
-                showPlaceholder={showPlaceholder}
-                id={cellId}
-                code={cellData.code}
-                config={cellData.config}
+            <StagedAIDeletionMarker cellId={cellId} />
+            <div className="absolute right-2 -top-4 z-10">
+              <CellToolbar
+                edited={freshness.sourceChanged}
                 status={execution.status}
-                runCell={runCell}
-                setEditorView={setEditorView}
-                userConfig={userConfig}
-                editorViewRef={editorView}
-                editorViewParentRef={editorViewParentRef}
-                hidden={!isCellCodeShown}
+                blocked={execution.blocked}
+                cellConfig={cellData.config}
+                needsRun={needsRun}
                 hasOutput={hasOutput}
-                showHiddenCode={showHiddenCode}
-                languageAdapter={"python"}
-                setLanguageAdapter={Functions.NOOP}
-                showLanguageToggles={false}
-              />
-              {/* Unmounted while presenting: the status timer re-renders every
-                  frame for running cells. */}
-              {!isPresenting && (
-                <CellRightSideActions
-                  execution={execution}
-                  freshness={freshness}
-                  isCellStatusInline={false}
-                  uninstantiated={uninstantiated}
-                  disabled={cellData.config.disabled}
-                />
-              )}
-              <div className="shoulder-bottom hover-action">
-                {canDelete && (
-                  <DeleteButton
-                    connectionState={connection.state}
-                    status={execution.status}
-                    onClick={() => {
-                      if (
-                        !loading &&
-                        !isAppInteractionDisabled(connection.state)
-                      ) {
-                        deleteCell({ cellId });
-                      }
-                    }}
-                  />
-                )}
-              </div>
-            </div>
-            <div className="py-1 px-2 flex justify-end gap-2 last:rounded-b">
-              <span className="text-muted-foreground text-xs font-bold">
-                setup cell
-              </span>
-              <Tooltip
-                content={
-                  <span className="max-w-16">
-                    This <b>setup cell</b> is guaranteed to run before all other
-                    cells. Include <br />
-                    initialization or imports and constants required by
-                    top-level functions.
-                  </span>
-                }
-              >
-                <HelpCircleIcon
-                  size={16}
-                  strokeWidth={1.5}
-                  className="rounded-lg text-muted-foreground"
-                />
-              </Tooltip>
-            </div>
-            {isErrorOutput && (
-              <OutputArea
-                allowExpand={true}
-                forceExpand={true}
-                className={CSSClasses.outputArea}
+                hasConsoleOutput={hasConsoleOutput}
+                cellActionDropdownRef={cellActionDropdownRef}
                 cellId={cellId}
-                output={output}
-                stale={false}
-                loading={loading}
+                name={cellData.name}
+                getEditorView={getEditorView}
+                onRun={runCell}
+                includeCellActions={true}
+              />
+            </div>
+            <CellEditor
+              theme={theme}
+              showPlaceholder={showPlaceholder}
+              id={cellId}
+              code={cellData.code}
+              config={cellData.config}
+              status={execution.status}
+              runCell={runCell}
+              setEditorView={setEditorView}
+              userConfig={userConfig}
+              editorViewRef={editorView}
+              editorViewParentRef={editorViewParentRef}
+              hidden={!isCellCodeShown}
+              hasOutput={hasOutput}
+              showHiddenCode={showHiddenCode}
+              languageAdapter={"python"}
+              setLanguageAdapter={Functions.NOOP}
+              showLanguageToggles={false}
+            />
+            {/* Unmounted while presenting: the status timer re-renders every
+                frame for running cells. */}
+            {!isPresenting && (
+              <CellRightSideActions
+                execution={execution}
+                freshness={freshness}
+                isCellStatusInline={false}
+                uninstantiated={uninstantiated}
+                disabled={cellData.config.disabled}
               />
             )}
-            <ConsoleOutput
-              consoleOutputs={cellRuntime.consoleOutputs}
-              stale={consoleOutputStale}
-              // Don't show name
-              cellName={"_"}
-              onRefactorWithAI={handleRefactorWithAI}
-              onClear={() => {
-                actions.clearCellConsoleOutput({ cellId });
-                // The debugger "Clear" (trashcan) also drops this cell's
-                // breakpoints; no-op when none are set.
-                clearCellBreakpoints(cellId);
-              }}
-              onSubmitDebugger={answerPrompt}
-              cellId={cellId}
-            />
+            <div className="shoulder-bottom hover-action">
+              {canDelete && (
+                <DeleteButton
+                  connectionState={connection.state}
+                  status={execution.status}
+                  onClick={() => {
+                    if (
+                      !loading &&
+                      !isAppInteractionDisabled(connection.state)
+                    ) {
+                      deleteCell({ cellId });
+                    }
+                  }}
+                />
+              )}
+            </div>
           </div>
+          <div className="py-1 px-2 flex justify-end gap-2 last:rounded-b">
+            <span className="text-muted-foreground text-xs font-bold">
+              setup cell
+            </span>
+            <Tooltip
+              content={
+                <span className="max-w-16">
+                  This <b>setup cell</b> is guaranteed to run before all other
+                  cells. Include <br />
+                  initialization or imports and constants required by top-level
+                  functions.
+                </span>
+              }
+            >
+              <HelpCircleIcon
+                size={16}
+                strokeWidth={1.5}
+                className="rounded-lg text-muted-foreground"
+              />
+            </Tooltip>
+          </div>
+          {isErrorOutput && (
+            <OutputArea
+              allowExpand={true}
+              forceExpand={true}
+              className={CSSClasses.outputArea}
+              cellId={cellId}
+              output={output}
+              stale={false}
+              loading={loading}
+            />
+          )}
+          <ConsoleOutput
+            consoleOutputs={cellRuntime.consoleOutputs}
+            stale={consoleOutputStale}
+            // Don't show name
+            cellName={"_"}
+            onRefactorWithAI={handleRefactorWithAI}
+            onClear={() => {
+              actions.clearCellConsoleOutput({ cellId });
+              // The debugger "Clear" (trashcan) also drops this cell's
+              // breakpoints; no-op when none are set.
+              clearCellBreakpoints(cellId);
+            }}
+            onSubmitDebugger={answerPrompt}
+            cellId={cellId}
+          />
         </div>
-      </CellActionsContextMenu>
-    </TooltipProvider>
+      </div>
+    </CellActionsContextMenu>
   );
 };
 
