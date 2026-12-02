@@ -3,12 +3,19 @@ from __future__ import annotations
 
 import cProfile
 import gc
+import tracemalloc
 from contextlib import contextmanager
 from inspect import unwrap
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
+
+import pytest
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
+    from typing import NoReturn
+
+K = TypeVar("K")
+V = TypeVar("V")
 
 
 @contextmanager
@@ -36,6 +43,53 @@ def assert_call_budget(
         assert count <= limit, (
             f"{function.__qualname__}: {count} calls exceeds budget of {limit}"
         )
+
+
+class LookupOnlyDict(dict[K, V]):
+    """A dict that counts lookups by key and fails when it is scanned.
+
+    Swap it in for a collection that grows with the notebook to check that an
+    operation touches only the entries it needs.
+    """
+
+    lookups = 0
+
+    def __getitem__(self, key: K) -> V:
+        self.lookups += 1
+        return super().__getitem__(key)
+
+    def get(self, key: K, default: Any = None) -> Any:
+        self.lookups += 1
+        return super().get(key, default)
+
+    def _scan(self, *_args: object) -> NoReturn:
+        pytest.fail("Scanned a collection that must be looked up by key")
+
+    __iter__ = keys = values = items = _scan  # type: ignore[assignment]
+
+
+@contextmanager
+def assert_memory_budget(limit: int) -> Iterator[None]:
+    """Bound the peak memory, in bytes, that an operation allocates.
+
+    Catches work that call and lookup counts can't see, such as copying a
+    growing list on every step.
+    """
+    was_tracing = tracemalloc.is_tracing()
+    if not was_tracing:
+        tracemalloc.start()
+    try:
+        tracemalloc.reset_peak()
+        before, _ = tracemalloc.get_traced_memory()
+        yield
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        if not was_tracing:
+            tracemalloc.stop()
+    allocated = peak - before
+    assert allocated <= limit, (
+        f"allocated {allocated} bytes, which exceeds budget of {limit}"
+    )
 
 
 @contextmanager
