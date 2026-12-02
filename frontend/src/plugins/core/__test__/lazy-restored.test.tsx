@@ -139,6 +139,24 @@ describe("LazyRestored", () => {
     expect(observed).toEqual([]);
   });
 
+  it.each([
+    "<marimo-sidebar>Sidebar</marimo-sidebar>",
+    "<marimo-probe-lazy><div><marimo-sidebar>Sidebar</marimo-sidebar></div></marimo-probe-lazy>",
+  ])("keeps an offscreen sidebar mounted across cell remounts: %s", (html) => {
+    for (let i = 0; i < 2; i++) {
+      const { container, unmount } = renderOutput(
+        cellId("a"),
+        renderHTML({ html, alwaysSanitizeHtml: false }),
+      );
+      expect(container.querySelector("marimo-sidebar")?.textContent).toBe(
+        "Sidebar",
+      );
+      expect(container.querySelector(".marimo-lazy-placeholder")).toBeNull();
+      expect(observed).toEqual([]);
+      unmount();
+    }
+  });
+
   it("does not defer the output of a cell that ran", () => {
     const { container } = renderOutput(
       cellId("b"),

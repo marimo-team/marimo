@@ -72,6 +72,7 @@ import {
 } from "@/core/dom/ui-element-constants";
 import { slotsController } from "@/core/slots/slots";
 import { store } from "@/core/state/jotai";
+import { hasTrustedNotebookContext } from "@/core/static/export-context";
 import { isStaticNotebook } from "@/core/static/static-state";
 import { isIslands } from "@/core/islands/utils";
 import { isInVscodeExtension } from "@/core/vscode/is-in-vscode";
@@ -581,16 +582,19 @@ export const LoadingDataTableComponent = memo(
     // Data loading
     const { data, error, isPending, isFetching } = useAsyncData<{
       rows: T[];
+      alwaysSanitizeHtml: boolean;
       rawRows?: T[];
       totalRows: number | TooManyRows;
       hasNextPage?: boolean;
       cellStyles: CellStyleState | undefined | null;
       cellHoverTexts?: Record<string, Record<string, string | null>> | null;
     }>(async () => {
+      const alwaysSanitizeHtml = !hasTrustedNotebookContext(outputCell);
       // If there is no data, return an empty array
       if (props.totalRows === 0) {
         return {
           rows: Arrays.EMPTY,
+          alwaysSanitizeHtml,
           totalRows: 0,
           cellStyles: {},
         };
@@ -656,6 +660,7 @@ export const LoadingDataTableComponent = memo(
       tableData = data;
       return {
         rows: tableData,
+        alwaysSanitizeHtml,
         rawRows: rawData,
         totalRows: totalRows,
         hasNextPage,
@@ -806,6 +811,7 @@ export const LoadingDataTableComponent = memo(
       <DataTableComponent
         {...props}
         data={data?.rows ?? Arrays.EMPTY}
+        alwaysSanitizeHtml={data?.alwaysSanitizeHtml ?? true}
         rawData={data?.rawRows}
         columnSummaries={columnSummaries}
         sorting={sorting}
@@ -866,6 +872,7 @@ LoadingDataTableComponent.displayName = "LoadingDataTableComponent";
 const DataTableComponent = ({
   label,
   data,
+  alwaysSanitizeHtml,
   rawData,
   totalRows,
   hasNextPage,
@@ -922,6 +929,7 @@ const DataTableComponent = ({
 }: DataTableProps<unknown> &
   DataTableSearchProps & {
     data: unknown[];
+    alwaysSanitizeHtml: boolean;
     rawData?: unknown[];
     columnSummaries?: ColumnSummaries;
     getRow: (rowIdx: number) => Promise<GetRowResult>;
@@ -1022,6 +1030,7 @@ const DataTableComponent = ({
   const columns = useMemo(
     () =>
       generateColumns({
+        alwaysSanitizeHtml,
         rowHeaders: memoizedRowHeaders,
         selection: selection,
         chartSpecModel: memoizedChartSpecModel,
@@ -1036,6 +1045,7 @@ const DataTableComponent = ({
         fractionDigitsByColumn: fractionDigitsByColumn,
       }),
     [
+      alwaysSanitizeHtml,
       selection,
       showDataTypes,
       memoizedChartSpecModel,

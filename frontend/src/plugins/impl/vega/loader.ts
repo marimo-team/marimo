@@ -5,6 +5,7 @@ import type { Loader as VegaLoader } from "vega";
 // @ts-expect-error vega-loader has no types
 import { loader as createVegaLoader } from "vega-loader";
 import type { CellId } from "@/core/cells/ids";
+import { hasTrustedNotebookContext } from "@/core/static/export-context";
 import { resolveTrustedDataFetchUrl } from "@/plugins/core/trusted-url";
 import { Logger } from "@/utils/Logger";
 import { Objects } from "@/utils/objects";
@@ -150,8 +151,12 @@ typeParsers.boolean = customBooleanParser;
 
 export const vegaLoader = createBatchedLoader();
 
-function trustedDataUrl(url: string, cellId: CellId | null): string {
-  const href = resolveTrustedDataFetchUrl(url, cellId);
+function trustedDataUrl(
+  url: string,
+  cellId: CellId | null,
+  trusted: boolean,
+): string {
+  const href = resolveTrustedDataFetchUrl(url, cellId, trusted);
   if (href === null) {
     throw new Error(`Run the notebook to load data from ${url}`);
   }
@@ -171,9 +176,10 @@ function withTrustedDataUrls(
   return {
     ...loader,
     async sanitize(uri, options) {
+      const trusted = hasTrustedNotebookContext(cellId);
       const result = await loader.sanitize(uri, options);
       if (options?.context !== "href") {
-        result.href = trustedDataUrl(result.href, cellId);
+        result.href = trustedDataUrl(result.href, cellId, trusted);
       }
       return result;
     },
@@ -218,14 +224,17 @@ export async function vegaLoadData<T = object>(
     replacePeriod?: boolean;
     /** The cell whose output loads the data, null when unknown. */
     cellId?: CellId | null;
+    /** Keep the trust of the output that queued this request. */
+    trusted?: boolean;
   } = {},
 ): Promise<T[]> {
   const {
     handleBigIntAndNumberLike = false,
     replacePeriod = false,
     cellId = null,
+    trusted = hasTrustedNotebookContext(cellId),
   } = opts;
-  const href = trustedDataUrl(url, cellId);
+  const href = trustedDataUrl(url, cellId, trusted);
 
   // Handle arrow data
   if (url.endsWith(".arrow") || format?.type === "arrow") {

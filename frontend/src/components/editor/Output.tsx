@@ -77,6 +77,7 @@ export const OutputRenderer: React.FC<{
   cellId?: CellId;
   onRefactorWithAI?: OnRefactorWithAI;
   wrapText?: boolean;
+  alwaysSanitizeHtml?: boolean;
   metadata?: { width?: number; height?: number };
   renderFallback?: (mimetype: MimeType) => React.ReactNode;
 }> = memo((props) => {
@@ -85,6 +86,7 @@ export const OutputRenderer: React.FC<{
     onRefactorWithAI,
     cellId,
     wrapText,
+    alwaysSanitizeHtml = false,
     metadata,
     renderFallback,
   } = props;
@@ -137,7 +139,7 @@ export const OutputRenderer: React.FC<{
         <HtmlOutput
           className={channel}
           html={data}
-          alwaysSanitizeHtml={false}
+          alwaysSanitizeHtml={alwaysSanitizeHtml}
         />
       );
 
@@ -250,6 +252,7 @@ export const OutputRenderer: React.FC<{
     case "application/vnd.marimo+mimebundle":
       return (
         <MimeBundleOutputRenderer
+          alwaysSanitizeHtml={alwaysSanitizeHtml}
           channel={channel}
           data={parsedJsonData as Record<MimeType, OutputMessage>}
         />
@@ -289,7 +292,8 @@ const MimeBundleOutputRenderer: React.FC<{
   channel: OutputMessage["channel"];
   data: MimeBundleOrTuple;
   cellId?: CellId;
-}> = memo(({ data, channel, cellId }) => {
+  alwaysSanitizeHtml: boolean;
+}> = memo(({ data, channel, cellId, alwaysSanitizeHtml }) => {
   const mimebundle = Array.isArray(data) ? data[0] : data;
   const { mode } = useAtomValue(viewStateAtom);
   const appView = mode === "present" || mode === "read";
@@ -315,6 +319,7 @@ const MimeBundleOutputRenderer: React.FC<{
   if (mimeEntries.length === 1) {
     return (
       <OutputRenderer
+        alwaysSanitizeHtml={alwaysSanitizeHtml}
         cellId={cellId}
         message={{
           channel: channel,
@@ -352,6 +357,7 @@ const MimeBundleOutputRenderer: React.FC<{
             <TabsContent key={mime} value={mime}>
               <ErrorBoundary>
                 <OutputRenderer
+                  alwaysSanitizeHtml={alwaysSanitizeHtml}
                   cellId={cellId}
                   message={{
                     channel: channel,

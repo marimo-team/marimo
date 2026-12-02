@@ -72,8 +72,9 @@ export function isTrustedVirtualFileUrl(
 export function resolveTrustedDataFetchUrl(
   url: string,
   cellId: CellId | null = null,
+  trusted = hasTrustedNotebookContext(cellId),
 ): string | null {
-  if (hasTrustedNotebookContext(cellId)) {
+  if (trusted) {
     return url;
   }
   let resolved: URL;

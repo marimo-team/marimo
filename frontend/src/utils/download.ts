@@ -5,6 +5,7 @@ import { toast } from "@/components/ui/use-toast";
 import { type CellId, CellOutputId } from "@/core/cells/ids";
 import { getRequestClient } from "@/core/network/requests";
 import type { ExportedFile } from "@/core/network/types";
+import { mountDeferredElements } from "@/plugins/core/lazy-mount";
 import { Filenames } from "@/utils/filenames";
 import { prettyError } from "./errors";
 import { toPng } from "./html-to-image";
@@ -76,6 +77,11 @@ export async function getImageDataUrlForCell(
 ): Promise<string | undefined> {
   const element = findElementForCell(cellId);
   if (!element) {
+    return;
+  }
+
+  await mountDeferredElements(element);
+  if (element.querySelector(".marimo-lazy-placeholder")) {
     return;
   }
 

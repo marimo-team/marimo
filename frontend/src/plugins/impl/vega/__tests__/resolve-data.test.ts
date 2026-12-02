@@ -11,6 +11,7 @@ import {
   activeNotebookReplicaAtom,
 } from "@/core/session/active-notebook";
 import { store } from "@/core/state/jotai";
+import { Deferred } from "@/utils/Deferred";
 import { createEmbedLoader, vegaLoadData, vegaLoader } from "../loader";
 import { resolveVegaSpecData } from "../resolve-data";
 import type { VegaLiteSpec } from "../types";
@@ -406,6 +407,56 @@ describe("data URLs before the notebook is trusted", () => {
         expect.objectContaining({ datasets: expect.anything() }),
       );
     } finally {
+      store.set(activeNotebookReplicaAtom, null);
+      store.set(activeNotebookFrameAtom, null);
+    }
+  });
+
+  it("keeps queued restored requests untrusted after their cell runs", async () => {
+    const html = { mimetype: "text/html", data: "<p>out</p>" };
+    const restored = MockExecutions.shown("a", html, {
+      run_id: null,
+      runtime_id: null,
+    });
+    MockExecutions.seed(store, [restored]);
+    const pendingData = new Deferred<string>();
+    const load = vi
+      .spyOn(vegaLoader, "load")
+      .mockReturnValue(pendingData.promise);
+    const embedLoader = createEmbedLoader({}, cellId("a"));
+    const spec = asSpec({
+      layer: [
+        ...Array.from({ length: 5 }, (_, i) => `./@file/${i}.csv`),
+        download,
+      ].map((url) => ({
+        data: { url, format: { type: "csv" } },
+        mark: "point",
+      })),
+    });
+    try {
+      const request = resolveVegaSpecData(spec, cellId("a"));
+      await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(5));
+
+      const embeddedRequest = embedLoader.sanitize(download, dataflow);
+      MockExecutions.seed(store, [restored, MockExecutions.shown("a", html)]);
+      store.set(hasRunAnyCellAtom, true);
+      pendingData.resolve("a\n1");
+
+      await expect(embeddedRequest).rejects.toThrow(
+        "Run the notebook to load data",
+      );
+      await expect(request).rejects.toThrow("Run the notebook to load data");
+      expect(load).toHaveBeenCalledTimes(5);
+      await expect(
+        resolveVegaSpecData(
+          asSpec({ data: { url: download, format: { type: "csv" } } }),
+          cellId("a"),
+        ),
+      ).resolves.toMatchObject({
+        datasets: { "/api/files/download": [{ a: 1 }] },
+      });
+    } finally {
+      pendingData.resolve("a\n1");
       store.set(activeNotebookReplicaAtom, null);
       store.set(activeNotebookFrameAtom, null);
     }

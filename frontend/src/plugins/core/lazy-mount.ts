@@ -13,6 +13,10 @@ const QUIET_MS = 500;
 const MAX_WAIT_MS = 5000;
 /** Each later batch mounts at the latest this long after the previous one. */
 const BATCH_MAX_WAIT_MS = 1000;
+/** An output counts as rendered after this long with no DOM changes. */
+const SETTLE_QUIET_MS = 300;
+/** Stop waiting for an output to render after this long. */
+const SETTLE_MAX_WAIT_MS = 5000;
 
 /** Elements that are cheap, static display, and are never deferred. */
 const NEVER_DEFERRED = new Set(["marimo-tex"]);
@@ -124,6 +128,43 @@ export function defer(element: Element, onMount: () => void): () => void {
   };
 }
 
+/**
+ * Mounts the deferred elements inside `root` at once, and resolves once they
+ * have rendered, so that a screenshot of `root` shows them.
+ */
+export async function mountDeferredElements(root: Element): Promise<void> {
+  let mounted = false;
+  for (const element of pending.keys()) {
+    if (root.contains(element)) {
+      mount(element);
+      mounted = true;
+    }
+  }
+  if (mounted) {
+    // Lazy plugins can render in several asynchronous steps.
+    await new Promise<void>((resolve) => {
+      const finish = () => {
+        mutationObserver.disconnect();
+        clearTimeout(quietTimeout);
+        clearTimeout(maxTimeout);
+        resolve();
+      };
+      let quietTimeout = setTimeout(finish, SETTLE_QUIET_MS);
+      const maxTimeout = setTimeout(finish, SETTLE_MAX_WAIT_MS);
+      const mutationObserver = new MutationObserver(() => {
+        clearTimeout(quietTimeout);
+        quietTimeout = setTimeout(finish, SETTLE_QUIET_MS);
+      });
+      mutationObserver.observe(root, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        characterData: true,
+      });
+    });
+  }
+}
+
 /** Whether `element` is near the viewport, or has no layout to judge by. */
 export function nearViewport(element: Element): boolean {
   const rect = element.getBoundingClientRect();
@@ -132,6 +173,15 @@ export function nearViewport(element: Element): boolean {
   }
   return (
     rect.bottom >= -MARGIN_PX && rect.top <= window.innerHeight + MARGIN_PX
+  );
+}
+
+function containsSidebar(node: ParsedElement): boolean {
+  return (
+    node.name === "marimo-sidebar" ||
+    node.children.some(
+      (child) => child instanceof ParsedElement && containsSidebar(child),
+    )
   );
 }
 
@@ -151,6 +201,10 @@ export function deferredKind(node: DOMNode): string | null {
     if (p instanceof ParsedElement && p.name.startsWith("marimo-")) {
       return null;
     }
+  }
+  // Sidebars change the layout and can remount their own cell.
+  if (containsSidebar(node)) {
+    return null;
   }
   if (node.name === "marimo-ui-element") {
     const inner = node.children.find(
