@@ -36,7 +36,7 @@ from tests._server.mocks import (
     workspace_scope,
 )
 from tests._server.templates.utils import parse_mount_config
-from tests.utils import assert_call_counts
+from tests.performance import assert_no_cell_compilation
 
 if TYPE_CHECKING:
     from starlette.testclient import TestClient
@@ -74,7 +74,7 @@ def test_index_and_public_files_compile_no_cell(client: TestClient) -> None:
     public_dir.mkdir(parents=True, exist_ok=True)
     (public_dir / "served.txt").write_text("served")
 
-    with assert_call_counts({"marimo._ast.compiler.compile_cell": 0}):
+    with assert_no_cell_compilation():
         index = client.get("/", headers=token_header())
         public = client.get(
             "/public/served.txt",

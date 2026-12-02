@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 from weakref import WeakValueDictionary
 
 from marimo import _loggers
-from marimo._ast.load import read_notebook
+from marimo._ast.load import notebook_code, read_notebook
 from marimo._config.manager import MarimoConfigManager
 from marimo._core.ids import mint
 from marimo._runtime.agent_messaging import AgentConnection
@@ -140,10 +140,10 @@ class SessionManager:
         self._closed = False
 
         def _get_code() -> str:
-            defaults = AppDefaults.from_config_manager(config_manager)
-            if workspace.get_unique_file_key() is not None:
-                app = workspace.get_single_app_file_manager(defaults).app
-                return "".join(code for code in app.cell_manager.codes())
+            key = workspace.get_unique_file_key()
+            if key is not None:
+                notebook = read_notebook(workspace.resolve(key))
+                return notebook_code(notebook) if notebook is not None else ""
 
             files = list(flatten_files(workspace.files))
             entries = [

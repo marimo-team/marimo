@@ -29,8 +29,7 @@ from marimo._session.notebook import AppFileManager
 from marimo._types.ids import CellId_t
 from tests._runtime._helpers.session import mocked_kernel_session
 from tests._server.host.conftest import FakeSession
-from tests.performance import assert_call_budget
-from tests.utils import assert_call_counts
+from tests.performance import assert_call_budget, assert_no_cell_compilation
 
 _PYTHON = '''
 import marimo
@@ -98,7 +97,7 @@ def test_reading_a_file_compiles_no_cell(tmp_path) -> None:
     path = tmp_path / "notebook.py"
     path.write_text(_PYTHON, encoding="utf-8")
 
-    with assert_call_counts({"marimo._ast.compiler.compile_cell": 0}):
+    with assert_no_cell_compilation():
         cells, _ = from_file(str(path))
 
     assert [cell.name for cell in cells] == ["setup", "*double", "_", "broken"]
