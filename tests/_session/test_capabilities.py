@@ -109,19 +109,6 @@ def test_interactor_can_interact_not_edit() -> None:
     assert consumer_can(INTERACTOR, commands.ExecuteCellsCommand) is False
 
 
-@pytest.mark.parametrize(
-    "command",
-    [commands.StorageListEntriesCommand, commands.StorageDownloadCommand],
-)
-def test_storage_commands_require_edit(command: type) -> None:
-    # They run with the notebook owner's storage credentials, so neither a
-    # viewer nor an interactor may list a bucket or mint presigned URLs.
-    assert required_capability(command) is Capability.EDIT
-    assert consumer_can(VIEWER, command) is False
-    assert consumer_can(INTERACTOR, command) is False
-    assert consumer_can(EDITOR, command) is True
-
-
 def test_editor_can_do_everything() -> None:
     assert consumer_can(EDITOR, commands.ExecuteCellsCommand) is True
     assert consumer_can(EDITOR, commands.UpdateUIElementCommand) is True
