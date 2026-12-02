@@ -23,6 +23,7 @@ from marimo._server.api.endpoints.ws.notification_filter import (
 from marimo._server.api.endpoints.ws.session_handler import SessionHandler
 from marimo._server.codes import WebSocketCloseReason, WebSocketCodes
 from marimo._server.host.events import (
+    EditorAnalysis,
     EditorNotifications,
     MarimoEvent,
     serialize_event,
@@ -210,6 +211,10 @@ class SessionEventStream(SessionHandler):
         self,
     ) -> AsyncGenerator[RoutedEvent | _Close | None, None]:
         """Broker the session and deliver its host events until disconnect."""
+        revisions = (
+            self.connection.query_params.get("analysis_revisions") == "1"
+        )
+        analysis = EditorAnalysis() if revisions else None
         try:
             if self.notebook is not None:
                 self._subscribe(self.notebook)
@@ -240,7 +245,7 @@ class SessionEventStream(SessionHandler):
                             event.event.data.marimo.name, is_kiosk=viewer
                         ):
                             continue
-                    yield event
+                    yield analysis.project(event) if analysis else event
                     if isinstance(event.event, protocol.ReadyEvent):
                         self._ready_sent.set()
         finally:

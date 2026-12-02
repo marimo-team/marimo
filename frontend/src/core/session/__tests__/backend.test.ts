@@ -85,6 +85,9 @@ describe("createEditorBackend", () => {
         ? undefined
         : new URL(String(networkUrl)).searchParams;
     expect(params?.has("kinds")).toBeFalsy();
+    expect(params?.get("analysis_revisions")).toBe(
+      expected === "socket" || expected === "fetch" ? "1" : undefined,
+    );
     events.close();
   });
 

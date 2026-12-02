@@ -384,6 +384,18 @@ describe("NotebookReplica lifetime", () => {
     ["a malformed native envelope", { event: "marimo", id: "98", data: {} }],
     ["null native event data", { event: "marimo", id: "98", data: null }],
     ["an invalid protocol record", { event: "cell", id: "98", data: {} }],
+    [
+      "an analysis revision without its base",
+      {
+        event: "analysis.revision",
+        id: "98",
+        data: {
+          notebook_id: "n1",
+          previous_etag: "missing",
+          document_etag: "next",
+        },
+      },
+    ],
     ["an undecodable message", "{broken"],
     ["a changed notebook", { event: "notebook", id: "98", data: { notebook } }],
   ])(

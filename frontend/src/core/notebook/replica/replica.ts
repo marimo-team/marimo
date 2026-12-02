@@ -25,7 +25,7 @@ import {
   ConnectionState,
   type ConnectionStatus,
 } from "./connection";
-import { analysis } from "./resources/analysis";
+import { analysis, expandAnalysisRevision } from "./resources/analysis";
 import { attachments } from "./resources/attachments";
 import { type Document, document } from "./resources/document";
 import {
@@ -58,8 +58,9 @@ export const EDITOR_EVENT_KINDS = [
   "marimo",
 ] as const;
 
-type EditorEvent = NotebookStreamEvent<(typeof EDITOR_EVENT_KINDS)[number]>;
-
+// Only the server transport negotiates compact analysis revisions.
+const replicaKinds = [...EDITOR_EVENT_KINDS, "analysis.revision"] as const;
+type EditorEvent = NotebookStreamEvent<(typeof replicaKinds)[number]>;
 /** A native marimo notification, passed through without interpretation. */
 const MarimoMessage = z.object({ marimo: z.unknown() });
 
@@ -355,7 +356,7 @@ export function createNotebookReplica(
     const checkHealth = connected.checkHealth ?? (async () => true);
     store.set(backendAtom, connected);
     const { transport } = connected;
-    let events: NotebookEvents<(typeof EDITOR_EVENT_KINDS)[number]> | undefined;
+    let events: NotebookEvents<(typeof replicaKinds)[number]> | undefined;
     let checkingHealth = false;
     let pendingNotifications: unknown[] = [];
     /** Mirror one stream into the atoms until it closes. */
@@ -365,7 +366,7 @@ export function createNotebookReplica(
         setStream(reducer.initial);
       }
       const current = new NotebookEvents(transport, {
-        kinds: EDITOR_EVENT_KINDS,
+        kinds: replicaKinds,
         cursor,
         signal,
         // TODO(MO-8051): Gate editing and running on the notebook's operations
@@ -448,7 +449,11 @@ export function createNotebookReplica(
           ? before.resources.executions.executions.get(event.data.execution.id)
           : undefined;
       try {
-        setStream(reducer.reduce(before, event));
+        const fullEvent =
+          event.event === "analysis.revision"
+            ? expandAnalysisRevision(before.resources.analysis, event)
+            : event;
+        setStream(reducer.reduce(before, fullEvent));
         if (event.event === "reset") {
           store.set(generationAtom, (generation) => generation + 1);
         }
