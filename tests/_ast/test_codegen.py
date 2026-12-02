@@ -24,6 +24,7 @@ from marimo._ast.app_config import _AppConfig
 from marimo._ast.cell import CellConfig
 from marimo._ast.names import SETUP_CELL_NAME, is_internal_cell_name
 from marimo._schemas.notebook import NotebookV1
+from tests.performance import isolated_caches
 
 compile_cell = partial(compiler.compile_cell, cell_id="0")
 
@@ -744,28 +745,23 @@ app._unparsable_cell(
 
     def test_safe_serialize_cell_handles_syntax_error(self) -> None:
         """Invalid serialized output stays recoverable on cache hits."""
-        codegen._validate_serialized_cell.cache_clear()
-        try:
-            with (
-                patch(
-                    "marimo._ast.codegen.ast_parse",
-                    side_effect=SyntaxError("Mock syntax error"),
-                ) as mock_ast_parse,
-                patch("marimo._ast.codegen.LOGGER.warning") as mock_warning,
-            ):
-                for _ in range(2):
-                    result = wrap_generate_filecontents(
-                        ["x = 1"], ["test_cell"]
-                    )
-                    assert "x = 1" in result
-                    assert "app._unparsable_cell" in result
-                    assert "test_cell" in result
-                mock_ast_parse.assert_called_once()
-                warning_message = mock_warning.call_args[0][0]
-                assert "falling back to unparsable cell" in warning_message
-                assert "test_cell" in warning_message
-        finally:
-            codegen._validate_serialized_cell.cache_clear()
+        with (
+            isolated_caches(codegen._validate_serialized_cell),
+            patch(
+                "marimo._ast.codegen.ast_parse",
+                side_effect=SyntaxError("Mock syntax error"),
+            ) as mock_ast_parse,
+            patch("marimo._ast.codegen.LOGGER.warning") as mock_warning,
+        ):
+            for _ in range(2):
+                result = wrap_generate_filecontents(["x = 1"], ["test_cell"])
+                assert "x = 1" in result
+                assert "app._unparsable_cell" in result
+                assert "test_cell" in result
+            mock_ast_parse.assert_called_once()
+            warning_message = mock_warning.call_args[0][0]
+            assert "falling back to unparsable cell" in warning_message
+            assert "test_cell" in warning_message
 
     @staticmethod
     def test_generate_app_constructor_with_auto_download() -> None:
@@ -1729,8 +1725,8 @@ def test_needs_trailing_blank_line(code: str, expected: bool) -> None:
     but NOT when there's trailing content like comments on a new line.
     Inline comments (same line) are ignored by ruff.
     """
-    from marimo._ast.codegen import _needs_trailing_blank_line
     from marimo._ast.parse import ast_parse
+    from marimo._ast.serialization import _needs_trailing_blank_line
 
     assert _needs_trailing_blank_line(ast_parse(code), code) is expected
 
