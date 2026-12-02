@@ -15,10 +15,29 @@ from tests.utils import assert_call_counts
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
     from contextlib import AbstractContextManager
-    from typing import NoReturn
+    from typing import NoReturn, Protocol
+
+    class _ClearableCache(Protocol):
+        def cache_clear(self) -> None: ...
+
 
 K = TypeVar("K")
 V = TypeVar("V")
+
+
+@contextmanager
+def isolated_caches(*caches: _ClearableCache) -> Iterator[Callable[[], None]]:
+    """Start and finish cold. Call the yielded reset to replay an operation cold."""
+
+    def clear() -> None:
+        for cache in caches:
+            cache.cache_clear()
+
+    clear()
+    try:
+        yield clear
+    finally:
+        clear()
 
 
 @contextmanager
