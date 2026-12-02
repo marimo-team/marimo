@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 
 import msgspec
 
+from marimo._core.errors import expect
 from marimo._messaging.messages import (
     MAX_AGENT_MESSAGE_BYTES,
     AgentMessage,
@@ -39,8 +40,10 @@ def _publish(message: object, to: str | None, sender: str | None) -> str:
     if len(encoded) > MAX_AGENT_MESSAGE_BYTES:
         raise ValueError("Agent message exceeds 65,536 bytes of encoded JSON")
 
-    connection = _editor_kernel().app_metadata.agent_connection
-    assert connection is not None
+    connection = expect(
+        _editor_kernel().app_metadata.agent_connection,
+        "The editor kernel has no agent connection",
+    )
     return connection.publish(
         AgentMessage(message=msgspec.Raw(encoded), to=to, sender=sender)
     )
