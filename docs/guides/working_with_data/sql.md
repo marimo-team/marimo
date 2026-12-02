@@ -323,6 +323,7 @@ You can bring your own database via a **connection engine** with one of the foll
 - [Custom DuckDB connection](https://duckdb.org/docs/api/python/overview.html#connection-options)
 - [ClickHouse Connect](https://clickhouse.com/docs/integrations/python#introduction)
 - [chDB](https://clickhouse.com/docs/chdb)
+- [ConnectorX](https://github.com/sfu-db/connector-x) *(high-performance analytics on Trino, Redshift, PostgreSQL, and more)*
 
 By default, marimo uses the [in-memory duckdb connection](https://duckdb.org/docs/connect/overview.html#in-memory-database).
 
@@ -330,42 +331,42 @@ By default, marimo uses the [in-memory duckdb connection](https://duckdb.org/doc
 
     Updated: 2025-04-30. This list is not exhaustive.
 
-    | Database                   | Library                            |
-    | -------------------------- | ---------------------------------- |
-    | Amazon Athena              | `sqlalchemy`, `sqlmodel`, `ibis`   |
-    | Amazon Redshift            | `sqlalchemy`, `sqlmodel`           |
-    | Apache Drill               | `sqlalchemy`, `sqlmodel`           |
-    | Apache Druid               | `sqlalchemy`, `sqlmodel`, `ibis`   |
-    | Apache Hive and Presto     | `sqlalchemy`, `sqlmodel`           |
-    | Apache Solr                | `sqlalchemy`, `sqlmodel`           |
-    | BigQuery                   | `sqlalchemy`, `sqlmodel`, `ibis`   |
-    | ClickHouse                 | `clickhouse_connect`, `chdb`       |
-    | CockroachDB                | `sqlalchemy`, `sqlmodel`           |
-    | Databricks                 | `sqlalchemy`, `sqlmodel`, `ibis`   |
-    | dlt                        | `ibis`                             |
-    | Datafusion                 | `ibis`                             |
-    | DuckDB                     | `duckdb`                           |
-    | EXASolution                | `sqlalchemy`, `sqlmodel`, `ibis`   |
-    | Elasticsearch (readonly)   | `sqlalchemy`, `sqlmodel`           |
-    | Firebolt                   | `sqlalchemy`, `sqlmodel`           |
-    | Flink                      | `ibis`                             |
-    | Google Sheets              | `sqlalchemy`, `sqlmodel`           |
-    | Impala                     | `sqlalchemy`, `sqlmodel`, `ibis`   |
-    | Microsoft Access           | `sqlalchemy`, `sqlmodel`           |
-    | Microsoft SQL Server       | `sqlalchemy`, `sqlmodel`, `ibis`   |
-    | MonetDB                    | `sqlalchemy`, `sqlmodel`           |
-    | MySQL                      | `sqlalchemy`, `sqlmodel`, `ibis`   |
-    | OpenGauss                  | `sqlalchemy`, `sqlmodel`           |
-    | Oracle                     | `sqlalchemy`, `sqlmodel`, `ibis`   |
-    | PostgreSQL                 | `sqlalchemy`, `sqlmodel`, `ibis`   |
-    | PySpark                    | `ibis`                             |
-    | RisingWave                 | `ibis`                             |
-    | SAP HANA                   | `sqlalchemy`, `sqlmodel`           |
-    | Snowflake                  | `sqlalchemy`, `sqlmodel`, `ibis`   |
-    | SQLite                     | `sqlalchemy`, `sqlmodel`, `ibis`   |
-    | Teradata Vantage           | `sqlalchemy`, `sqlmodel`           |
-    | TimePlus                   | `sqlalchemy`, `sqlmodel`           |
-    | Trino                      | `sqlalchemy`, `sqlmodel`, `ibis`   |
+    | Database                   | Library                                        |
+    | -------------------------- | ---------------------------------------------- |
+    | Amazon Athena              | `sqlalchemy`, `sqlmodel`, `ibis`               |
+    | Amazon Redshift            | `sqlalchemy`, `sqlmodel`, `connectorx`         |
+    | Apache Drill               | `sqlalchemy`, `sqlmodel`                       |
+    | Apache Druid               | `sqlalchemy`, `sqlmodel`, `ibis`               |
+    | Apache Hive and Presto     | `sqlalchemy`, `sqlmodel`                       |
+    | Apache Solr                | `sqlalchemy`, `sqlmodel`                       |
+    | BigQuery                   | `sqlalchemy`, `sqlmodel`, `ibis`, `connectorx` |
+    | ClickHouse                 | `clickhouse_connect`, `chdb`, `connectorx`     |
+    | CockroachDB                | `sqlalchemy`, `sqlmodel`                       |
+    | Databricks                 | `sqlalchemy`, `sqlmodel`, `ibis`               |
+    | dlt                        | `ibis`                                         |
+    | Datafusion                 | `ibis`                                         |
+    | DuckDB                     | `duckdb`                                       |
+    | EXASolution                | `sqlalchemy`, `sqlmodel`, `ibis`               |
+    | Elasticsearch (readonly)   | `sqlalchemy`, `sqlmodel`                       |
+    | Firebolt                   | `sqlalchemy`, `sqlmodel`                       |
+    | Flink                      | `ibis`                                         |
+    | Google Sheets              | `sqlalchemy`, `sqlmodel`                       |
+    | Impala                     | `sqlalchemy`, `sqlmodel`, `ibis`               |
+    | Microsoft Access           | `sqlalchemy`, `sqlmodel`                       |
+    | Microsoft SQL Server       | `sqlalchemy`, `sqlmodel`, `ibis`, `connectorx` |
+    | MonetDB                    | `sqlalchemy`, `sqlmodel`                       |
+    | MySQL                      | `sqlalchemy`, `sqlmodel`, `ibis`, `connectorx` |
+    | OpenGauss                  | `sqlalchemy`, `sqlmodel`                       |
+    | Oracle                     | `sqlalchemy`, `sqlmodel`, `ibis`, `connectorx` |
+    | PostgreSQL                 | `sqlalchemy`, `sqlmodel`, `ibis`, `connectorx` |
+    | PySpark                    | `ibis`                                         |
+    | RisingWave                 | `ibis`                                         |
+    | SAP HANA                   | `sqlalchemy`, `sqlmodel`                       |
+    | Snowflake                  | `sqlalchemy`, `sqlmodel`, `ibis`               |
+    | SQLite                     | `sqlalchemy`, `sqlmodel`, `ibis`, `connectorx` |
+    | Teradata Vantage           | `sqlalchemy`, `sqlmodel`                       |
+    | TimePlus                   | `sqlalchemy`, `sqlmodel`                       |
+    | Trino                      | `sqlalchemy`, `sqlmodel`, `ibis`, `connectorx` |
 
 Define the engine as a Python variable in a cell:
 
@@ -447,6 +448,40 @@ connection = chdb.connect(":memory:")
 "file::memory:?verbose&log-level=test"       # In-memory with parameters
 "///path/to/test.db?param1=value1"           # Triple slash absolute path
 ```
+
+///
+
+/// tab | ConnectorX
+
+ConnectorX reads SQL directly into Arrow format using a Rust backend, making it
+well-suited for read-heavy analytics workloads on Trino, Redshift, PostgreSQL,
+and other databases. It requires no native Python drivers (e.g. no `psycopg2`).
+
+Install:
+
+```bash
+pip install "connectorx>=0.4.6"
+```
+
+```python
+from marimo._sql.engines.connectorx import ConnectorXConnection
+
+# PostgreSQL — zero-copy Arrow path, no psycopg2 needed
+conn = ConnectorXConnection("postgresql://user:pass@host:5432/db")
+
+# Trino (analytics warehouse, TLS + query params supported)
+conn = ConnectorXConnection(
+    "trino+https://user:pass@trino.example.com:8443/catalog?verify=false"
+)
+
+# Amazon Redshift
+conn = ConnectorXConnection("redshift://user:pass@host:5439/db")
+```
+
+!!! note "Read-only & no schema introspection"
+
+    ConnectorX only supports `SELECT` queries. The Data Sources panel will not
+    list schemas or tables for ConnectorX connections.
 
 ///
 
