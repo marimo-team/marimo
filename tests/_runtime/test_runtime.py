@@ -5829,7 +5829,7 @@ def test_missing_package_alert_after_mutation(
 @pytest.mark.parametrize("size", [10, 100])
 async def test_per_run_work_budget(k: Kernel, size: int) -> None:
     from marimo._runtime.executor import resolve_executor
-    from tests._runtime._helpers.performance import assert_call_budget
+    from tests.performance import assert_call_budget
 
     requests = [
         ExecuteCellCommand(cell_id=CellId_t(str(i)), code=f"x_{i} = {i}")

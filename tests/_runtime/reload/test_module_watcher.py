@@ -29,8 +29,8 @@ from marimo._runtime.reload.module_watcher import (
     _get_excluded_modules,
 )
 from marimo._runtime.runtime import Kernel
-from tests._runtime._helpers.performance import assert_call_budget
 from tests.conftest import ExecReqProvider, MockedKernel
+from tests.performance import assert_call_budget
 
 if TYPE_CHECKING:
     from collections.abc import Callable

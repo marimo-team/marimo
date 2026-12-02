@@ -15,7 +15,7 @@ from marimo._ast.parse import parse_notebook
 from marimo._ast.toplevel import TopLevelStatus
 from marimo._ast.visitor import VariableData
 from marimo._types.ids import CellId_t
-from tests._runtime._helpers.performance import assert_gc_budget
+from tests.performance import assert_gc_budget
 from tests.utils import assert_call_counts
 
 if TYPE_CHECKING:
