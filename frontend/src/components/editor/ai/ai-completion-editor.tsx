@@ -230,10 +230,13 @@ export const AiCompletionEditor: React.FC<Props> = ({
     }
   };
 
-  const showCompletion = aiCompletionCell !== null && hasCompletion;
-  const showComparison = showCompletion || previousCode !== undefined;
-
-  const showBanner = showCompletion || isLoading;
+  const comparison = renderCompletionComparison(
+    currentCode,
+    aiCompletionCell ? completion : null,
+    previousCode,
+    onChange,
+  );
+  const showBanner = hasCompletion || isLoading;
   const completionBanner = aiCompletionCell?.triggerImmediately && (
     <div
       className={cn(
@@ -281,20 +284,38 @@ export const AiCompletionEditor: React.FC<Props> = ({
         />
       )}
       {outputArea === "above" && completionBanner}
-      {showComparison && (
-        <CompletionComparison
-          originalCode={
-            showCompletion ? currentCode : (previousCode ?? currentCode)
-          }
-          modifiedCode={showCompletion ? completion : currentCode}
-          onChange={showCompletion ? onChange : undefined}
-        />
-      )}
-      <div hidden={showComparison}>{children}</div>
+      {comparison}
+      <div hidden={comparison !== null}>{children}</div>
       {outputArea === "below" && completionBanner}
     </div>
   );
 };
+
+function renderCompletionComparison(
+  currentCode: string,
+  proposal: string | null,
+  previousCode: string | undefined,
+  onChange: (code: string) => void,
+) {
+  if (proposal !== null) {
+    return (
+      <CompletionComparison
+        originalCode={currentCode}
+        modifiedCode={proposal}
+        onChange={onChange}
+      />
+    );
+  }
+  if (previousCode !== undefined) {
+    return (
+      <CompletionComparison
+        originalCode={previousCode}
+        modifiedCode={currentCode}
+      />
+    );
+  }
+  return null;
+}
 
 function CompletionComparison({
   originalCode,
