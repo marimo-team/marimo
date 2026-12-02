@@ -1,6 +1,7 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import html
 import io
 import os
 from pathlib import Path
@@ -144,7 +145,7 @@ def image(
     height: int | str | None = None,
     rounded: bool = False,
     style: dict[str, Any] | None = None,
-    caption: str | None = None,
+    caption: str | Html | None = None,
     vmin: float | None = None,
     vmax: float | None = None,
 ) -> Html:
@@ -192,7 +193,7 @@ def image(
         height: the height of the image in pixels or a string with units
         rounded: whether to round the corners of the image
         style: a dictionary of CSS styles to apply to the image
-        caption: the caption of the image
+        caption: the caption of the image as either `str` or `mo.Html`.
         vmin: minimum value for normalization when `src` is an array. Values
             below `vmin` are clipped. If `None`, defaults to the array
             minimum. Only used when `src` is array-like.
@@ -234,12 +235,15 @@ def image(
     )
     img = h.img(src=resolved_src, alt=alt, style=styles)
     if caption is not None:
+        caption_html = (
+            caption.text if isinstance(caption, Html) else html.escape(caption)
+        )
         return Html(
             h.figure(
                 [
                     img,
                     h.figcaption(
-                        [caption],
+                        [caption_html],
                         style="color: var(--muted-foreground); "
                         "text-align: center; margin-top: 0.5rem;",
                     ),
