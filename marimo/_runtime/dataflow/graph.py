@@ -124,18 +124,16 @@ class DirectedGraph(GraphTopology):
         """Check if any ancestor satisfies `predicate`, stopping at the first."""
         cells, parents = self.topology.cells, self.topology.parents
         seen = {cell_id}
-        stack: list[CellId_t] = []
-        cid = cell_id
-        while True:
-            # Queue each cell once, however many children share it.
-            unseen = parents[cid] - seen
-            seen |= unseen
-            stack.extend(unseen)
-            if not stack:
-                return False
-            cid = stack.pop()
-            if predicate(cells[cid]):
-                return True
+        stack = [cell_id]
+        while stack:
+            for parent in parents[stack.pop()]:
+                if parent in seen:
+                    continue
+                if predicate(cells[parent]):
+                    return True
+                seen.add(parent)
+                stack.append(parent)
+        return False
 
     def is_any_ancestor_stale(self, cell_id: CellId_t) -> bool:
         """Check if any ancestor of a cell is stale."""

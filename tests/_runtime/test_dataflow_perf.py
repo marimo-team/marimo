@@ -78,6 +78,24 @@ def test_ancestor_checks_stop_at_first_match(size: int) -> None:
     assert cells.lookups <= 5
 
 
+@pytest.mark.parametrize("disabled_parent", ["other", "499"])
+def test_is_disabled_checks_both_parents_before_descending(
+    disabled_parent: str,
+) -> None:
+    graph = chain(500)
+    other, child = CellId_t("other"), CellId_t("child")
+    graph.register_cell(other, compile_cell("y = 0", cell_id=other))
+    graph.register_cell(child, compile_cell("x_499 + y", cell_id=child))
+    graph.cells[CellId_t(disabled_parent)].configure({"disabled": True})
+    cells = LookupOnlyDict(graph.cells)
+    parents = LookupOnlyDict(graph.parents)
+    graph.topology._cells, graph.topology._parents = cells, parents
+
+    assert graph.is_disabled(child)
+    assert cells.lookups <= 3
+    assert parents.lookups <= 1
+
+
 def test_ancestor_check_queues_each_cell_once() -> None:
     size = 200
     # A chain whose cells all share the same inputs, none of them stale
