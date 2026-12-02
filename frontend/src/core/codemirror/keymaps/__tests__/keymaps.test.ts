@@ -5,15 +5,47 @@ import {
   copyLineUp,
   defaultKeymap as originalDefaultKeymap,
 } from "@codemirror/commands";
-import { describe, expect, it } from "vitest";
+import { EditorView, hoverTooltip } from "@codemirror/view";
+import { describe, expect, it, onTestFinished } from "vitest";
 import {
   HotkeyProvider,
   OverridingHotkeyProvider,
 } from "@/core/hotkeys/hotkeys";
-import { visibleForTesting } from "../keymaps";
+import { keymapBundle, visibleForTesting } from "../keymaps";
 
 const { defaultKeymap, defaultVimKeymap, overrideKeymap, OVERRIDDEN_COMMANDS } =
   visibleForTesting;
+
+async function setupVimHover() {
+  const hover = hoverTooltip((_view, pos) => ({
+    pos,
+    create: () => ({ dom: document.createElement("div") }),
+  }));
+  const view = new EditorView({
+    doc: "print()",
+    selection: { anchor: 2 },
+    extensions: [
+      keymapBundle({ preset: "vim", overrides: {} }, HotkeyProvider.create()),
+      hover,
+    ],
+    parent: document.body,
+  });
+  onTestFinished(() => view.destroy());
+  await new Promise(requestAnimationFrame);
+
+  const press = (key: string) => {
+    const event = new KeyboardEvent("keydown", {
+      key,
+      shiftKey: key === "K",
+      bubbles: true,
+      cancelable: true,
+    });
+    view.contentDOM.dispatchEvent(event);
+    return event;
+  };
+
+  return { press, activeHover: () => view.state.field(hover.active) };
+}
 
 describe("keymaps", () => {
   it("should filter out overridden commands from default keymap", () => {
@@ -37,6 +69,23 @@ describe("keymaps", () => {
   it("defaultVimKeymap should remove conflicting keys", () => {
     const vimKeymap = defaultVimKeymap();
     expect(vimKeymap.length).toBeLessThan(defaultKeymap().length);
+  });
+
+  it("opens hover with K and closes it with Escape in Vim Normal mode", async () => {
+    const { press, activeHover } = await setupVimHover();
+
+    press("K");
+    expect(activeHover()[0]?.pos).toBe(2);
+    press("Escape");
+    expect(activeHover()).toEqual([]);
+  });
+
+  it("does not intercept K or show hover in Vim Insert mode", async () => {
+    const { press, activeHover } = await setupVimHover();
+
+    press("i");
+    expect(press("K").defaultPrevented).toBe(false);
+    expect(activeHover()).toEqual([]);
   });
 
   it("overrideKeymap should have the same size as OVERRIDDEN_COMMANDS", () => {
