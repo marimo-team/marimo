@@ -13,7 +13,7 @@ import {
   ConnectionState,
   type Executions,
   type NotebookReplica,
-  type ReplicaFrame,
+  type FrameSource,
   type Results,
 } from "@/core/notebook/replica";
 import { atomWithSelectedInputs } from "@/core/state/atom-with-selected-inputs";
@@ -112,7 +112,7 @@ function current<T>(marks: Marks<T>, shown: ShownNotebook | null, empty: T): T {
     : empty;
 }
 
-type ReplicaSource = Atom<ReplicaFrame | null>;
+type ReplicaSource = Atom<FrameSource | null>;
 
 function createShownNotebookAtom(source: ReplicaSource) {
   return atom((get): ShownNotebook | null => {

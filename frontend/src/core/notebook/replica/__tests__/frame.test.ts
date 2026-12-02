@@ -162,7 +162,7 @@ it("unsubscribes and cancels publication on abort, while the replica keeps recei
 });
 
 it.each([5, 500])(
-  "shares one subscription across %s cell views and does no display work between frames",
+  "shares the frame's subscriptions across %s cell views and does no display work between frames",
   (count) => {
     const advanceFrame = mockAnimationFrames();
     const store = createStore();
@@ -173,7 +173,8 @@ it.each([5, 500])(
     const frame = createReplicaFrame(store, replica, {
       signal: lifetime.signal,
     });
-    expect(subscribe).toHaveBeenCalledOnce();
+    // One for the display atoms and one for the run history.
+    expect(subscribe).toHaveBeenCalledTimes(2);
     store.set(activeNotebookFrameAtom, frame);
     const changed = vi.fn();
     for (let i = 0; i < count; i++) {
