@@ -51,6 +51,7 @@ import type { AiCompletionRequest } from "@/core/network/types";
 import { useTheme } from "@/theme/useTheme";
 import { cn } from "@/utils/cn";
 import { prettyError } from "@/utils/errors";
+import { focusCell } from "../navigation/focus-utils";
 import { PromptInput } from "./prompt-input";
 import {
   AcceptCompletionButton,
@@ -95,12 +96,14 @@ export const AiCompletionEditor: React.FC<Props> = ({
   const previousCode =
     stagedCell?.type === "update_cell" ? stagedCell.previousCode : undefined;
 
-  const [completion, setCompletion] = useState("");
+  const [completion, setCompletion] = useState<string | null>(null);
+  const hasCompletion = completion !== null;
   const [isLoading, setIsLoading] = useState(false);
   const [showInputPrompt, setShowInputPrompt] = useState(false);
   const request = useRef<Chat<CompletionUIMessage> | null>(null);
   const chatId = useRef<string>(undefined);
   const restoreFocus = useRef(false);
+  const inputRef = useRef<ReactCodeMirrorRef>(null);
 
   useEffect(() => {
     return () => {
@@ -121,9 +124,11 @@ export const AiCompletionEditor: React.FC<Props> = ({
       }
 
       const body = {
-        ...getAICompletionBody({ input: prompt }),
+        ...getAICompletionBody({
+          input: prompt,
+          includeOtherCode: includeOtherCells ? getCodes(currentCode) : "",
+        }),
         prompt,
-        includeOtherCode: includeOtherCells ? getCodes(currentCode) : "",
         code: currentCode,
         language: currentLanguageAdapter ?? "python",
       } satisfies AiCompletionRequest;
@@ -149,7 +154,7 @@ export const AiCompletionEditor: React.FC<Props> = ({
         },
         onError: (error) => {
           if (request.current === chat) {
-            setCompletion("");
+            setCompletion(null);
             toast({
               title: "Completion failed",
               description: prettyError(error),
@@ -161,13 +166,13 @@ export const AiCompletionEditor: React.FC<Props> = ({
             request.current === chat &&
             (isAbort || isDisconnect || isError || finishReason !== "stop")
           ) {
-            setCompletion("");
+            setCompletion(null);
           }
         },
       });
       chatId.current = chat.id;
       request.current = chat;
-      setCompletion("");
+      setCompletion(null);
       setIsLoading(true);
 
       try {
@@ -184,7 +189,7 @@ export const AiCompletionEditor: React.FC<Props> = ({
   const stop = () => {
     const chat = request.current;
     request.current = null;
-    setCompletion("");
+    setCompletion(null);
     setIsLoading(false);
     void chat?.stop();
   };
@@ -194,30 +199,40 @@ export const AiCompletionEditor: React.FC<Props> = ({
     close();
   };
 
-  // The editor is visible again after the comparison leaves the DOM.
+  // Wait until the prompt leaves the DOM to restore focus.
   useLayoutEffect(() => {
     if (!aiCompletionCell && restoreFocus.current) {
       restoreFocus.current = false;
-      focusEditor();
+      if (previousCode !== undefined) {
+        focusCell(cellId);
+      } else {
+        focusEditor();
+      }
     }
-  }, [aiCompletionCell, focusEditor]);
+  }, [aiCompletionCell, cellId, focusEditor, previousCode]);
 
   const handleAccept = () => {
+    if (!hasCompletion) {
+      return;
+    }
     onChange(completion);
-    setCompletion("");
+    setCompletion(null);
     closeAndFocusEditor();
-  };
-
-  const handleReject = () => {
-    stop();
-    setShowInputPrompt(true);
   };
 
   const showInput = Boolean(
     aiCompletionCell &&
     (!aiCompletionCell.triggerImmediately || showInputPrompt),
   );
-  const showCompletion = Boolean(aiCompletionCell && completion);
+  const handleReject = () => {
+    stop();
+    setShowInputPrompt(true);
+    if (showInput) {
+      inputRef.current?.view?.focus();
+    }
+  };
+
+  const showCompletion = aiCompletionCell !== null && hasCompletion;
   const showComparison = showCompletion || previousCode !== undefined;
 
   const showBanner = showCompletion || isLoading;
@@ -252,9 +267,10 @@ export const AiCompletionEditor: React.FC<Props> = ({
       {aiCompletionCell && (
         <AiCompletionPrompt
           target={aiCompletionCell}
+          inputRef={inputRef}
           showInput={showInput}
           complete={complete}
-          completion={completion}
+          hasCompletion={hasCompletion}
           isLoading={isLoading}
           stop={stop}
           onAccept={handleAccept}
@@ -273,7 +289,7 @@ export const AiCompletionEditor: React.FC<Props> = ({
             showCompletion ? currentCode : (previousCode ?? currentCode)
           }
           modifiedCode={showCompletion ? completion : currentCode}
-          onChange={onChange}
+          onChange={showCompletion ? onChange : undefined}
         />
       )}
       <div hidden={showComparison}>{children}</div>
@@ -289,13 +305,15 @@ function CompletionComparison({
 }: {
   originalCode: string;
   modifiedCode: string;
-  onChange: (code: string) => void;
+  onChange?: (code: string) => void;
 }) {
   const { theme } = useTheme();
   return (
     <CodeMirrorMerge className="cm" theme={theme}>
       <Original
         onChange={onChange}
+        editable={onChange !== undefined}
+        readOnly={onChange === undefined}
         value={originalCode}
         extensions={baseExtensions}
       />
@@ -311,24 +329,26 @@ function CompletionComparison({
 
 function AiCompletionPrompt({
   target,
+  inputRef,
   showInput,
   complete,
-  completion,
+  hasCompletion,
   isLoading,
   stop,
   onAccept: handleAcceptCompletion,
-  onReject,
+  onReject: handleDeclineCompletion,
   onClose,
   runCell,
 }: {
   target: AiCompletionCell;
+  inputRef: React.RefObject<ReactCodeMirrorRef | null>;
   showInput: boolean;
   complete: (
     prompt: string,
     includeOtherCells: boolean,
     runtime: RuntimeManager,
   ) => Promise<void>;
-  completion: string;
+  hasCompletion: boolean;
   isLoading: boolean;
   stop: () => void;
   onAccept: () => void;
@@ -341,7 +361,6 @@ function AiCompletionPrompt({
   );
   const includeOtherCellsCheckboxId = useId();
   const runtime = useRuntimeManager();
-  const inputRef = useRef<ReactCodeMirrorRef>(null);
   const [input, setInput] = useState(target.initialPrompt ?? "");
   const submit = useEvent((prompt: string) => {
     void complete(prompt, includeOtherCells, runtime);
@@ -362,18 +381,14 @@ function AiCompletionPrompt({
     }
     const timer = setTimeout(() => {
       const view = inputRef.current?.view;
-      view?.focus();
-      selectAllText(view);
+      if (view && !view.hasFocus) {
+        view.focus();
+        selectAllText(view);
+      }
     }, 100);
     return () => clearTimeout(timer);
-  }, [target, showInput]);
+  }, [target, showInput, inputRef]);
 
-  const handleDeclineCompletion = () => {
-    onReject();
-    if (showInput) {
-      inputRef.current?.view?.focus();
-    }
-  };
   const handleSubmit = () => submit(input);
 
   const completionButtons = (
@@ -424,7 +439,7 @@ function AiCompletionPrompt({
           handleAcceptCompletion,
           handleDeclineCompletion,
           isLoading,
-          hasCompletion: completion.trim().length > 0,
+          hasCompletion,
         })}
       />
 
@@ -449,7 +464,7 @@ function AiCompletionPrompt({
             placeholder="Edit model"
           />
         </div>
-        {completion && (
+        {hasCompletion && (
           <div className="mt-1 flex items-center gap-1">
             {completionButtons}
           </div>

@@ -22,6 +22,7 @@ import type { CellData } from "@/core/cells/types";
 import type { CellRunStatus } from "@/core/executions";
 import { setupCodeMirror } from "@/core/codemirror/cm";
 import { acceptCompletionOnEnterAtom } from "@/core/codemirror/completion/accept-on-enter-atom";
+import { replaceEditorContent } from "@/core/codemirror/replace-editor-content";
 import { useLazyEditorMount } from "@/core/codemirror/use-lazy-editor-mount";
 import {
   getInitialLanguageAdapter,
@@ -411,13 +412,10 @@ const CellEditorInternal = ({
       })}
       focusEditor={useEvent(() => editorViewRef.current?.focus())}
       onChange={useEvent((newCode) => {
-        editorViewRef.current?.dispatch({
-          changes: {
-            from: 0,
-            to: editorViewRef.current.state.doc.length,
-            insert: newCode,
-          },
-        });
+        const view = editorViewRef.current;
+        if (view) {
+          replaceEditorContent(view, newCode);
+        }
       })}
       runCell={handleRunCell}
       outputArea={outputArea}

@@ -14,9 +14,12 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { stagedAICellsAtom } from "@/core/ai/staged-cells";
 import { aiCompletionCellAtom } from "@/core/ai/state";
 import { notebookAtom } from "@/core/cells/cells";
+import { HTMLCellId } from "@/core/cells/ids";
+import * as notebookCode from "@/core/codemirror/copilot/getCodes";
 import { editorMountScheduler } from "@/core/codemirror/editor-mount-scheduler";
 import { setupNotebook } from "@/core/cells/__tests__/harness";
 import { defaultUserConfig } from "@/core/config/config-schema";
+import { isPlatformMac } from "@/core/hotkeys/shortcuts";
 import { requestClientAtom } from "@/core/network/requests";
 import { invariant } from "@/utils/invariant";
 import { Cell } from "../notebook-cell";
@@ -85,6 +88,18 @@ function prompt() {
   const view = EditorView.findFromDOM(editor);
   invariant(view, "The AI prompt must have an editor view");
   return view;
+}
+
+const streamChunk = (value: object) => `data: ${JSON.stringify(value)}\n\n`;
+const completionChunk = (code: string) =>
+  streamChunk({ type: "data-cell-completion", data: { code } });
+const finishStream = `${streamChunk({ type: "finish", finishReason: "stop" })}data: [DONE]\n\n`;
+const streamHeaders = { "Content-Type": "text/event-stream" };
+
+function completionResponse(code: string) {
+  return new Response(completionChunk(code) + finishStream, {
+    headers: streamHeaders,
+  });
 }
 
 describe.each([2, 25])("cell render isolation with %i cells", (count) => {
@@ -188,15 +203,12 @@ it("preserves a streaming proposal across target switches and applies changes to
   const first = new TransformStream<Uint8Array>();
   const writer = first.writable.getWriter();
   const encoder = new TextEncoder();
-  const chunk = (value: object) => `data: ${JSON.stringify(value)}\n\n`;
-  const data = (code: string) =>
-    chunk({ type: "data-cell-completion", data: { code } });
-  const finish = `${chunk({ type: "finish", finishReason: "stop" })}data: [DONE]\n\n`;
-  const headers = { "Content-Type": "text/event-stream" };
   const fetch = vi
     .spyOn(globalThis, "fetch")
-    .mockResolvedValueOnce(new Response(first.readable, { headers }))
-    .mockResolvedValueOnce(new Response(data("x = 100") + finish, { headers }));
+    .mockResolvedValueOnce(
+      new Response(first.readable, { headers: streamHeaders }),
+    )
+    .mockResolvedValueOnce(completionResponse("x = 100"));
   const suggestion = () =>
     container.querySelector(".cm-mergeView .cm-merge-b .cm-content");
 
@@ -219,7 +231,7 @@ it("preserves a streaming proposal across target switches and applies changes to
   act(() => view.dispatch({ selection: { anchor: 0, head: 1 } }));
   const parent = view.dom.parentElement;
   const selection = view.state.selection;
-  await act(async () => writer.write(encoder.encode(data("x = 9"))));
+  await act(async () => writer.write(encoder.encode(completionChunk("x = 9"))));
   expect(suggestion()).toHaveTextContent("x = 9");
   expect(view.dom).not.toBeVisible();
   expect(view.dom.parentElement).toBe(parent);
@@ -228,7 +240,9 @@ it("preserves a streaming proposal across target switches and applies changes to
   expect(suggestion()).toBeNull();
   expect(view.dom).toBeVisible();
   await act(async () => {
-    await writer.write(encoder.encode(data("x = 99") + finish));
+    await writer.write(
+      encoder.encode(completionChunk("x = 99") + finishStream),
+    );
     await writer.close();
   });
   expect(suggestion()).toBeNull();
@@ -269,12 +283,21 @@ it("shows staged edits without allocating a chat", async () => {
   );
   const diff = container.querySelector(".cm-mergeView");
   expect(diff).toBeVisible();
+  expect(diff?.querySelector(".cm-merge-a .cm-content")).toHaveAttribute(
+    "contenteditable",
+    "false",
+  );
   expect(view.dom).not.toBeVisible();
 
   await act(async () =>
     store.set(aiCompletionCellAtom, { cellId: cellId("c2") }),
   );
   expect(container.querySelector(".cm-mergeView")).toBe(diff);
+  await act(async () => store.set(aiCompletionCellAtom, { cellId: a }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Discard AI completion" }),
+  );
+  expect(document.getElementById(HTMLCellId.create(a))).toHaveFocus();
   act(() => store.set(stagedAICellsAtom, new Map()));
   expect(view.dom).toBeVisible();
   expect(view.dom.parentElement).toBe(parent);
@@ -284,6 +307,7 @@ it("shows staged edits without allocating a chat", async () => {
 
 it("aborts a stopped request and can submit again", async () => {
   const { store } = await setup(2);
+  const getCodes = vi.spyOn(notebookCode, "getCodes").mockReturnValue("y = 2");
   const fetch = vi
     .spyOn(globalThis, "fetch")
     .mockImplementationOnce((_url, options) => {
@@ -295,14 +319,7 @@ it("aborts a stopped request and can submit again", async () => {
         });
       });
     })
-    .mockResolvedValueOnce(
-      new Response(
-        'data: {"type":"data-cell-completion","data":{"code":"x = 42"}}\n\n' +
-          'data: {"type":"finish","finishReason":"stop"}\n\n' +
-          "data: [DONE]\n\n",
-        { headers: { "Content-Type": "text/event-stream" } },
-      ),
-    );
+    .mockResolvedValueOnce(completionResponse("x = 42"));
   await act(async () =>
     store.set(aiCompletionCellAtom, {
       cellId: cellId("c1"),
@@ -311,12 +328,98 @@ it("aborts a stopped request and can submit again", async () => {
   );
 
   const submit = () => screen.getByRole("button", { name: "Submit" });
+  const allCode = screen.getByRole("checkbox", { name: "All code" });
+  expect(allCode).toBeChecked();
+  fireEvent.click(allCode);
   await act(async () => fireEvent.click(submit()));
+  expect(getCodes).not.toHaveBeenCalled();
+  expect(fetch.mock.calls[0][1]?.body).toEqual(
+    expect.stringContaining('"includeOtherCode":""'),
+  );
   const signal = fetch.mock.calls[0][1]?.signal;
   expect(signal?.aborted).toBe(false);
   fireEvent.click(screen.getByRole("button", { name: "Stop" }));
   expect(signal?.aborted).toBe(true);
+  fireEvent.click(allCode);
   await act(async () => fireEvent.click(submit()));
   expect(fetch).toHaveBeenCalledTimes(2);
+  expect(getCodes).toHaveBeenCalledExactlyOnceWith("x = 1");
+  expect(fetch.mock.calls[1][1]?.body).toEqual(
+    expect.stringContaining('"includeOtherCode":"y = 2"'),
+  );
   expect(screen.getByRole("button", { name: /^Keep change/ })).toBeEnabled();
 });
+
+it("preserves the cursor when the user types before the prompt focus timer fires", async () => {
+  const { store } = await setup(1);
+  await act(async () =>
+    store.set(aiCompletionCellAtom, { cellId: cellId("c1") }),
+  );
+  const input = prompt();
+  act(() => {
+    input.focus();
+    input.dispatch({
+      changes: { from: 0, insert: "Fix" },
+      selection: { anchor: 3 },
+    });
+  });
+  const selection = input.state.selection;
+  await act(async () => vi.advanceTimersByTimeAsync(100));
+  expect(input.state.selection.eq(selection)).toBe(true);
+});
+
+it("focuses the visible prompt after a banner rejection", async () => {
+  const { store } = await setup(1);
+  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+    completionResponse("x = 2"),
+  );
+  await act(async () =>
+    store.set(aiCompletionCellAtom, {
+      cellId: cellId("c1"),
+      initialPrompt: "Fix",
+      triggerImmediately: true,
+    }),
+  );
+  await act(async () => vi.advanceTimersByTimeAsync(100));
+  fireEvent.click(screen.getByRole("switch"));
+  await act(async () => vi.advanceTimersByTimeAsync(100));
+  const reject = screen.getByRole("button", { name: "Revert change" });
+  act(() => reject.focus());
+  fireEvent.click(reject);
+  expect(prompt().hasFocus).toBe(true);
+});
+
+it.each([
+  { proposal: "", cursor: 0 },
+  { proposal: "x = 1", cursor: 2 },
+])(
+  "can keep a proposal of '$proposal' without disturbing the cursor",
+  async ({ proposal, cursor }) => {
+    const { store, container } = await setup(1);
+    const a = cellId("c1");
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      completionResponse(proposal),
+    );
+    await act(async () =>
+      store.set(aiCompletionCellAtom, {
+        cellId: a,
+        initialPrompt: "Edit this cell",
+      }),
+    );
+    const view = editor(store, a);
+    invariant(view, "Opening the prompt must promote the editor");
+    act(() => view.dispatch({ selection: { anchor: 2 } }));
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "Submit" })),
+    );
+    expect(container.querySelector(".cm-mergeView")).toBeVisible();
+    expect(screen.getByRole("button", { name: /^Keep change/ })).toBeEnabled();
+    fireEvent.keyDown(prompt().contentDOM, {
+      key: "Enter",
+      [isPlatformMac() ? "metaKey" : "ctrlKey"]: true,
+    });
+    expect(store.get(aiCompletionCellAtom)).toBeNull();
+    expect(view.state.doc.toString()).toBe(proposal);
+    expect(view.state.selection.main.head).toBe(cursor);
+  },
+);

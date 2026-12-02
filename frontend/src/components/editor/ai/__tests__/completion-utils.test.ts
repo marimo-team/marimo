@@ -1,18 +1,9 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 import type { Variable } from "@marimo-team/client/protocol";
 import type { FileUIPart, UIMessage } from "ai";
-import {
-  afterEach,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  type Mock,
-  vi,
-} from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MockExecutions } from "@/__mocks__/executions";
 import * as aiContext from "@/core/ai/context/context";
-import { getCodes } from "@/core/codemirror/copilot/getCodes";
 import { dataSourceConnectionsAtom } from "@/core/datasets/data-source-connections";
 import { DUCKDB_ENGINE } from "@/core/datasets/engines";
 import { datasetsAtom } from "@/core/datasets/state";
@@ -43,6 +34,8 @@ function setBindings(bindings: Pick<Variable, "name" | "type" | "preview">[]) {
 }
 
 describe("getAICompletionBody", () => {
+  const includeOtherCode = "// Some other code";
+
   beforeEach(() => {
     // Reset the Jotai store before each test
     store.set(datasetsAtom, {
@@ -53,7 +46,6 @@ describe("getAICompletionBody", () => {
       connectionsMap: new Map(),
     });
     store.set(activeNotebookReplicaAtom, null);
-    (getCodes as Mock).mockReturnValue("// Some other code");
   });
 
   it("should return the correct completion body with mentioned datasets", () => {
@@ -77,7 +69,7 @@ describe("getAICompletionBody", () => {
     store.set(datasetsAtom, { tables: testDatasets } as DatasetsState);
 
     const input = "Use @data://dataset1 and @data://dataset2 for analysis";
-    const result = getAICompletionBody({ input });
+    const result = getAICompletionBody({ input, includeOtherCode });
 
     expect(result).toMatchInlineSnapshot(`
       {
@@ -99,7 +91,7 @@ describe("getAICompletionBody", () => {
 
   it("should handle input with no mentioned datasets", () => {
     const input = "Perform some analysis without mentioning @data://datasets";
-    const result = getAICompletionBody({ input });
+    const result = getAICompletionBody({ input, includeOtherCode });
 
     expect(result).toMatchInlineSnapshot(`
       {
@@ -128,7 +120,7 @@ describe("getAICompletionBody", () => {
 
     const input =
       "Use @data://existingDataset and @data://nonExistentDataset for analysis";
-    const result = getAICompletionBody({ input });
+    const result = getAICompletionBody({ input, includeOtherCode });
 
     expect(result).toMatchInlineSnapshot(`
       {
@@ -163,7 +155,7 @@ describe("getAICompletionBody", () => {
 
     const input =
       "Use @data://dataset.with.dots and @data://regular_dataset for analysis";
-    const result = getAICompletionBody({ input });
+    const result = getAICompletionBody({ input, includeOtherCode });
 
     expect(result).toMatchInlineSnapshot(`
       {
@@ -215,7 +207,7 @@ describe("getAICompletionBody", () => {
     });
 
     const input = "Use @data://table1 for analysis";
-    const result = getAICompletionBody({ input });
+    const result = getAICompletionBody({ input, includeOtherCode });
 
     expect(result).toMatchInlineSnapshot(`
       {
@@ -238,7 +230,7 @@ describe("getAICompletionBody", () => {
     ]);
 
     const input = "Use @variable://var1 and @variable://var2 for analysis";
-    const result = getAICompletionBody({ input });
+    const result = getAICompletionBody({ input, includeOtherCode });
 
     expect(result).toMatchInlineSnapshot(`
       {
@@ -270,7 +262,7 @@ describe("getAICompletionBody", () => {
     setBindings([{ name: "var1", type: "string", preview: "string value" }]);
 
     const input = "Use @data://dataset1 and @variable://var1 for analysis";
-    const result = getAICompletionBody({ input });
+    const result = getAICompletionBody({ input, includeOtherCode });
 
     expect(result).toMatchInlineSnapshot(`
       {
@@ -296,7 +288,7 @@ describe("getAICompletionBody", () => {
 
     const input =
       "Use @variable://existingVar and @variable://nonExistentVar for analysis";
-    const result = getAICompletionBody({ input });
+    const result = getAICompletionBody({ input, includeOtherCode });
 
     expect(result).toMatchInlineSnapshot(`
       {
@@ -325,7 +317,7 @@ describe("getAICompletionBody", () => {
     ]);
 
     const input = "Use @data://conflict for analysis";
-    const result = getAICompletionBody({ input });
+    const result = getAICompletionBody({ input, includeOtherCode });
 
     expect(result).toMatchInlineSnapshot(`
       {
