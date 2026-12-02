@@ -1092,6 +1092,12 @@ it.each(["live", "replay", "batched"])(
       }
     });
     expect(rows()).toEqual(["ABC"]);
+    const messages = () =>
+      store
+        .get(notebookAtom)
+        .cellLogs.flat()
+        .map((log) => log.message);
+    expect(messages()).toEqual(mode === "replay" ? [] : ["B", "C"]);
     act(() => {
       conn.receive({ event: "console.removed", data: { id: "line-0" } });
       conn.receive({ event: "console.removed", data: { id: "line-1" } });
@@ -1337,7 +1343,10 @@ it("clears the private debugger prompt and transcript when editing moves to anot
   });
   expect(rows()).toEqual([]);
   expect(
-    store.get(notebookAtom).cellLogs.map((log) => log.message),
+    store
+      .get(notebookAtom)
+      .cellLogs.flat()
+      .map((log) => log.message),
   ).not.toContain("private debugger");
   expect(store.get(pendingPdbInputAtom)).toBeNull();
 });
