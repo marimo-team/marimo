@@ -987,6 +987,21 @@ class Kernel:
         LOGGER.debug("parents: %s", self.graph.parents[cell_id])
         LOGGER.debug("children: %s", self.graph.children[cell_id])
 
+    def _compile_filename(self) -> str | None:
+        # In run mode or debugpy, tracebacks reference the real notebook.
+        if get_mode() == "run" or os.environ.get("DEBUGPY_RUNNING"):
+            return self.app_metadata.filename
+        return None
+
+    def seed_startup_cells(self, cells: Iterable[CellImpl]) -> None:
+        """Reuse cells compiled by the in-process notebook loader."""
+        if self._compile_filename() is not None:
+            return
+        for cell in cells:
+            self._startup_cell_cache.store(
+                cell.cell_id, cell.code, cell.as_compiled(), None
+            )
+
     def _try_compiling_cell(
         self, cell_id: CellId_t, code: str, carried_imports: list[ImportData]
     ) -> tuple[CellImpl | None, Error | None]:
@@ -996,17 +1011,11 @@ class Kernel:
 
         error: Error | None = None
         try:
-            # In run mode or debugpy, pass the notebook filename so
-            # tracebacks reference the real file instead of synthetic
-            # cell files.
-            filename = None
-            if get_mode() == "run" or os.environ.get("DEBUGPY_RUNNING"):
-                filename = self.app_metadata.filename
             cell = compile_cell(
                 code,
                 cell_id=cell_id,
                 carried_imports=carried_imports,
-                filename=filename,
+                filename=self._compile_filename(),
             )
         except Exception as e:
             cell = None
