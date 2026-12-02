@@ -19,10 +19,6 @@ import {
   replaceNext,
 } from "@/core/codemirror/find-replace/navigate";
 import {
-  clearGlobalSearchQuery,
-  setGlobalSearchQuery,
-} from "@/core/codemirror/find-replace/search-highlight";
-import {
   findReplaceAtom,
   openFindReplacePanel,
 } from "@/core/codemirror/find-replace/state";
@@ -68,18 +64,15 @@ export const FindReplace: React.FC = () => {
 
   useEffect(() => {
     if (!state.isOpen) {
-      clearGlobalSearchQuery();
       return;
     }
 
     if (state.findText === "") {
       setMatches(undefined);
-      clearGlobalSearchQuery();
       return;
     }
 
     resetMatches();
-    setGlobalSearchQuery();
   }, [
     // Re-search when any of these change
     state.findText,
@@ -245,6 +238,7 @@ export const FindReplace: React.FC = () => {
                         data-testid="undo-replace-all-button"
                         onClick={() => {
                           undo();
+                          resetMatches();
                           dismiss();
                         }}
                       />

@@ -13,14 +13,18 @@ export function mockIntersectionObservers() {
       unobserve: vi.fn(),
       disconnect: vi.fn(),
       takeRecords: () => [],
-      emit(target: Element, visible: boolean) {
+      emit(
+        target: Element,
+        visible: boolean,
+        intersectionRatio = visible ? 1 : 0,
+      ) {
         const rect = new DOMRect();
         callback(
           [
             {
               target,
               isIntersecting: visible,
-              intersectionRatio: visible ? 1 : 0,
+              intersectionRatio,
               time: 0,
               boundingClientRect: rect,
               intersectionRect: rect,
