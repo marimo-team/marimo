@@ -61,6 +61,9 @@ class MutableGraphTopology(GraphTopology):
     - No business logic, just data structure
     """
 
+    # Registration or removal can change variable declarations and uses.
+    node_version: int = field(default=0, init=False, compare=False)
+
     # Nodes in the graph
     _cells: dict[CellId_t, CellImpl] = field(default_factory=dict)
 
@@ -117,6 +120,7 @@ class MutableGraphTopology(GraphTopology):
     def add_node(self, cell_id: CellId_t, cell: CellImpl) -> None:
         """Add a cell to the graph topology."""
         assert cell_id not in self.cells, f"Cell {cell_id} already in graph"
+        self.node_version += 1
         self._cells[cell_id] = cell
         self._children[cell_id] = set()
         self._parents[cell_id] = set()
@@ -146,6 +150,7 @@ class MutableGraphTopology(GraphTopology):
         for name in cell.deleted_refs:
             self._deleting.discard(name, cell_id)
 
+        self.node_version += 1
         del self._cells[cell_id]
         del self._children[cell_id]
         del self._parents[cell_id]

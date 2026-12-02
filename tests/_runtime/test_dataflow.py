@@ -1067,6 +1067,7 @@ def test_is_disabled() -> None:
     graph.register_cell("3", fourth_cell)
 
     # No cells are disabled initially
+    assert graph.disabled_cells() == set()
     assert not graph.is_disabled("0")
     assert not graph.is_disabled("1")
     assert not graph.is_disabled("2")
@@ -1076,6 +1077,7 @@ def test_is_disabled() -> None:
     graph.cells["0"].config.disabled = True
 
     # All cells should be considered disabled
+    assert graph.disabled_cells() == {"0", "1", "2", "3"}
     assert graph.is_disabled("0")
     assert graph.is_disabled("1")
     assert graph.is_disabled("2")
@@ -1097,6 +1099,7 @@ def test_is_disabled() -> None:
     graph.cells["2"].config.disabled = True
 
     # Now all cells except the first should be disabled
+    assert graph.disabled_cells() == {"1", "2", "3"}
     assert not graph.is_disabled("0")
     assert graph.is_disabled("1")
     assert graph.is_disabled("2")
@@ -1125,6 +1128,7 @@ def test_is_disabled() -> None:
     graph.register_cell("2", third_cell)
 
     # The disconnected cell should not be affected by other disabled cells
+    assert graph.disabled_cells() == {"0", "1"}
     assert not graph.is_disabled("2")
 
 
@@ -1519,6 +1523,8 @@ def test_directed_graph_copy() -> None:
 
     graph.register_cell("0", cell1)
 
+    cell1.config.disabled = True
+
     # Mock compile_cell to verify it's called with filename
     with patch("marimo._ast.compiler.compile_cell") as mock_compile:
         mock_compile.return_value = parse_cell(code)
@@ -1534,6 +1540,8 @@ def test_directed_graph_copy() -> None:
         # Verify the copied graph has the same structure
         assert len(copied_graph.cells) == 1
         assert set(copied_graph.cells.keys()) == {"0"}
+
+        assert copied_graph.disabled_cells() == {"0"}
 
         # Verify import workspace data is preserved
         for cell_id in copied_graph.cells:

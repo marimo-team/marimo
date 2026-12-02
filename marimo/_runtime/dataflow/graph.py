@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import threading
+from copy import copy
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal
 
@@ -233,6 +234,15 @@ class DirectedGraph(GraphTopology):
         LOGGER.debug("Deleted cell %s and Released graph lock.", cell_id)
         return children
 
+    def disabled_cells(self) -> frozenset[CellId_t]:
+        """Return the explicitly disabled cells and all their descendants."""
+        from marimo._runtime.dataflow import transitive_closure
+
+        roots = {
+            cid for cid, cell in self.cells.items() if cell.config.disabled
+        }
+        return frozenset(transitive_closure(self, roots))
+
     def is_disabled(self, cell_id: CellId_t) -> bool:
         """Check if a cell is disabled (directly or transitively)."""
         if cell_id not in self.topology.cells:
@@ -372,9 +382,11 @@ class DirectedGraph(GraphTopology):
                     cell_id=cid,
                     filename=filename,
                 )
-                # Recompilation changes source locations, not runtime imports.
+                # Recompilation must preserve cell configuration and imports.
                 cell = replace(
-                    cell, import_workspace=old_cell.import_workspace
+                    cell,
+                    config=copy(old_cell.config),
+                    import_workspace=old_cell.import_workspace,
                 )
                 # Reregister
                 graph.register_cell(cid, cell)
