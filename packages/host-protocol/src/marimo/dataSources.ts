@@ -52,6 +52,6 @@ export default defineHostExtension({
   }).annotate({
     identifier: "DiscoveredDataSources",
     description:
-      "Database and storage connections suggested by the kernel environment when this runtime became ready.",
+      "Database and storage connections suggested by the kernel's startup environment, including its configured dotenv files.",
   }),
 });

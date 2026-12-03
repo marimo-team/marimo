@@ -2,22 +2,39 @@
 from __future__ import annotations
 
 import os
+import threading
+from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
 import msgspec
 import pytest
 
+from marimo._config.config_schema import MarimoConfig
 from marimo._data.data_source_discovery import discover_data_sources
 from marimo._data.data_source_discovery.plugins.duckdb import DUCKDB_PLUGIN
-from marimo._messaging.notification import (
-    DataSourceDiscoveryResultNotification,
-)
+from marimo._messaging.notification import DataSourcesDiscoveredNotification
 from marimo._runtime.commands import (
-    DiscoverDataSourcesCommand,
+    CreateNotebookCommand,
     ExecuteCellCommand,
+    UpdateUIElementCommand,
 )
-from marimo._types.ids import CellId_t, RequestId
+from marimo._types.ids import CellId_t
 from tests.conftest import MockedKernel
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from marimo._data.data_source_discovery.models import DetectedDataSource
+
+
+@pytest.fixture
+def startup() -> CreateNotebookCommand:
+    return CreateNotebookCommand(
+        execution_requests=(),
+        cell_ids=(),
+        set_ui_element_value_request=UpdateUIElementCommand([], []),
+        auto_run=False,
+    )
 
 
 @pytest.mark.parametrize(
@@ -57,37 +74,41 @@ from tests.conftest import MockedKernel
         ),
     ],
 )
-async def test_discovery_reads_live_kernel_environment(
+async def test_startup_publishes_dotenv_sources_once(
     mocked_kernel: MockedKernel,
+    tmp_path: Path,
+    startup: CreateNotebookCommand,
     environment: dict[str, str],
     integrations: list[str],
 ) -> None:
     kernel = mocked_kernel.k
     stream = mocked_kernel.stream
+    dotenv = tmp_path / ".env"
+    dotenv.write_text("\n".join(f"{k}={v}" for k, v in environment.items()))
+    kernel.user_config = MarimoConfig.from_dict(
+        {"runtime": {"dotenv": [str(dotenv)]}}
+    )
 
     with (
-        patch.dict(
-            os.environ,
-            environment,
-            clear=True,
-        ),
+        patch.dict(os.environ, {}, clear=True),
         patch(
             "marimo._data.data_source_discovery.plugins.pyiceberg."
             "_load_resolved_catalogs",
             return_value={},
         ) as load_resolved_catalogs,
     ):
-        await kernel.handle_message(
-            DiscoverDataSourcesCommand(request_id=RequestId("discovery"))
-        )
+        await kernel.handle_message(startup)
+        await kernel.handle_message(startup)
+        task = kernel.datasets_callbacks._discovery
+        assert task is not None
+        await task
 
     results = [
         operation
         for operation in stream.operations
-        if isinstance(operation, DataSourceDiscoveryResultNotification)
+        if isinstance(operation, DataSourcesDiscoveredNotification)
     ]
     assert len(results) == 1
-    assert results[0].request_id == RequestId("discovery")
     assert [
         source.integration for source in results[0].sources
     ] == integrations
@@ -95,6 +116,51 @@ async def test_discovery_reads_live_kernel_environment(
     for value in environment.values():
         assert value not in payload
     load_resolved_catalogs.assert_called_once_with(environment=environment)
+
+
+@pytest.mark.parametrize("in_worker", [False, True], ids=["native", "pyodide"])
+async def test_startup_defers_discovery(
+    mocked_kernel: MockedKernel,
+    startup: CreateNotebookCommand,
+    in_worker: bool,
+) -> None:
+    kernel_thread = threading.get_ident()
+    observations: list[tuple[bool, str]] = []
+
+    def scan(environment: dict[str, str]) -> list[DetectedDataSource]:
+        observations.append(
+            (threading.get_ident() == kernel_thread, environment["PGHOST"])
+        )
+        return []
+
+    with (
+        patch.dict(os.environ, PGHOST="at-startup"),
+        patch(
+            "marimo._runtime.callbacks.datasets.is_pyodide",
+            return_value=in_worker,
+        ),
+        patch(
+            "marimo._runtime.callbacks.datasets.discover_data_sources", scan
+        ),
+    ):
+        await mocked_kernel.k.handle_message(startup)
+        assert observations == []
+        os.environ["PGHOST"] = "after-startup"
+        task = mocked_kernel.k.datasets_callbacks._discovery
+        assert task is not None
+        await task
+    assert observations == [(in_worker, "at-startup")]
+    assert (
+        DataSourcesDiscoveredNotification([])
+        in mocked_kernel.stream.operations
+    )
+
+
+async def test_run_mode_skips_discovery(
+    run_mode_kernel: MockedKernel, startup: CreateNotebookCommand
+) -> None:
+    await run_mode_kernel.k.handle_message(startup)
+    assert run_mode_kernel.k.datasets_callbacks._discovery is None
 
 
 @pytest.mark.requires("duckdb")

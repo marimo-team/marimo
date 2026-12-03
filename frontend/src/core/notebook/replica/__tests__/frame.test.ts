@@ -215,6 +215,7 @@ it("replaces discovery from the notebook stream and drops it when the runtime en
   advanceFrame();
   expect(store.get(frame.dataSourcesAtom)).toEqual(record);
   receive({ event: "runtime.removed", data: { id: runtime.id } });
+  receive({ event: kind, data: { [kind]: record } });
   advanceFrame();
   expect(store.get(frame.dataSourcesAtom)).toBeNull();
 });

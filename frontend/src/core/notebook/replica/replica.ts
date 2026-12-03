@@ -345,7 +345,14 @@ export function createNotebookReplica(
     shownDocumentAtom,
     backendAtom,
     attachmentsAtom,
-    dataSourcesAtom: atom((get) => get(shownAtom).resources.dataSources),
+    dataSourcesAtom: atom((get) => {
+      const { dataSources, runtime } = get(shownAtom).resources;
+      return runtime &&
+        runtime.id === dataSources?.runtime_id &&
+        runtime.state.status !== "ended"
+        ? dataSources
+        : null;
+    }),
     breakpointsAtom: atom((get) => get(shownAtom).resources.breakpoints),
     runtimeAtom,
     executionsAtom,

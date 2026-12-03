@@ -865,16 +865,6 @@ class StorageDownloadCommand(Command):
     preview: bool = False
 
 
-class DiscoverDataSourcesCommand(Command):
-    """Discover datasource connections from the live kernel environment and configuration.
-
-    Attributes:
-        request_id: Unique identifier for this request.
-    """
-
-    request_id: RequestId
-
-
 class ListSecretKeysCommand(Command):
     """List available secret keys.
 
@@ -1021,7 +1011,6 @@ kernel side of the core `Backend` interface.
 CommandMessage = (
     ClientCommand
     | NotebookCommand
-    | DiscoverDataSourcesCommand
     # Requests the server converts to commands
     | CodeCompletionCommand
     | DebugCellCommand

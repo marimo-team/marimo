@@ -7,7 +7,6 @@ commands
   CreateNotebookCommand
   DebugCellCommand
   DeleteCellCommand
-  DiscoverDataSourcesCommand
   EditCellsCommand
   ExecuteCellCommand
   ExecuteCellsCommand

@@ -103,9 +103,10 @@ you can set its breakpoints even before starting a runtime. The set survives
 runtime restarts and is available on the notebook stream as `marimo.breakpoints`.
 
 Subscribe to `marimo.data_sources` to read the database and storage connections
-suggested by the kernel environment. Discovery runs once when the runtime
-becomes ready. A fresh subscription includes the result as soon as it is
-available, including an empty list when the kernel found no sources.
+suggested by the kernel environment. Discovery runs once after the kernel loads
+its configured dotenv files. A fresh subscription includes the result as soon as
+it is available. An empty list means the scan found no sources or the runtime
+that supplied them has detached.
 
 ```ts
 for await (const event of notebook.events({ kinds: ["marimo.data_sources"] })) {

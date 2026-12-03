@@ -1614,7 +1614,7 @@ export const DiscoveredDataSources = zod
     sources: zod.array(DetectedDataSource),
   })
   .describe(
-    "Database and storage connections suggested by the kernel environment when this runtime became ready.",
+    "Database and storage connections suggested by the kernel's startup environment, including its configured dotenv files.",
   );
 
 export type DiscoveredDataSources = zod.input<typeof DiscoveredDataSources>;

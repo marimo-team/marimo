@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import copy
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from itertools import groupby
-from typing import Any, Literal, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast
 
 import msgspec
 
@@ -19,6 +20,7 @@ from marimo._messaging.notification import (
     ConsoleInputsClearedNotification,
     DatasetsNotification,
     DataSourceConnectionsNotification,
+    DataSourcesDiscoveredNotification,
     EnvironmentOperationNotification,
     EnvironmentState,
     EnvironmentStateNotification,
@@ -70,6 +72,9 @@ from marimo._sql.engines.duckdb import INTERNAL_DUCKDB_ENGINE
 from marimo._types.ids import CellId_t, UIElementId, WidgetModelId
 from marimo._utils.code import hash_code
 from marimo._utils.lists import as_list
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
 
 LOGGER = _loggers.marimo_logger()
 
@@ -226,6 +231,10 @@ class SessionView:
         ] = {}
         # The most recent datasets notification.
         self.datasets = DatasetsNotification(tables=[])
+        self._discovery: DataSourcesDiscoveredNotification | None = None
+        self._discovery_listeners: list[
+            Callable[[DataSourcesDiscoveredNotification], None]
+        ] = []
         # The most recent data-connectors notification
         self.data_connectors = DataSourceConnectionsNotification(
             connections=[]
@@ -368,8 +377,27 @@ class SessionView:
                         cell_output.data = f"{cell_output.data} {stdin}\n"
                     return
 
+    @contextmanager
+    def watch_data_sources(
+        self, listener: Callable[[DataSourcesDiscoveredNotification], None]
+    ) -> Iterator[None]:
+        """Deliver this kernel's scan even when it finished before attachment."""
+        self._discovery_listeners.append(listener)
+        try:
+            if self._discovery is not None:
+                listener(self._discovery)
+            yield
+        finally:
+            self._discovery_listeners.remove(listener)
+
     def add_notification(self, notification: NotificationMessage) -> None:
         """Add a notification to the session view."""
+        if isinstance(notification, DataSourcesDiscoveredNotification):
+            self._discovery = notification
+            for listener in tuple(self._discovery_listeners):
+                listener(notification)
+            return
+
         self._touch()
 
         if isinstance(notification, ExecutionNotification):

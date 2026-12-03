@@ -47,7 +47,6 @@ _READ_COMMANDS: frozenset[type] = frozenset(
         commands.ListSQLTablesCommand,
         commands.ListSQLSchemasCommand,
         commands.ListDataSourceConnectionCommand,
-        commands.DiscoverDataSourcesCommand,
         commands.ListSecretKeysCommand,
         commands.GetCacheInfoCommand,
     }

@@ -1,16 +1,12 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
-import asyncio
 from typing import TYPE_CHECKING
 
 import pytest
 
 from marimo._data.data_source_discovery.discover import discover_data_sources
-from marimo._messaging.notification import (
-    DataSourceDiscoveryResultNotification,
-)
-from marimo._runtime.commands import DiscoverDataSourcesCommand
+from marimo._messaging.notification import DataSourcesDiscoveredNotification
 from marimo._server.extensions.data_sources import _generated as api
 from marimo._server.host.bridge import SessionBridge
 from marimo._session.model import SessionMode
@@ -46,57 +42,36 @@ async def test_discovery_belongs_to_the_runtime(
             if isinstance(e.event, api.MarimoDataSourcesEvent)
         ]
 
-    async def attach() -> tuple[FakeSession, DiscoverDataSourcesCommand]:
-        session = FakeSession(str(tmp_path / "a.py"))
-        await bridge.bind(notebook_id, session)  # type: ignore[arg-type]
-        await asyncio.sleep(0)
-        (command,) = [
-            c
-            for c in session.commands
-            if isinstance(c, DiscoverDataSourcesCommand)
-        ]
-        return session, command
-
+    first = FakeSession(str(tmp_path / "a.py"))
+    second = FakeSession(str(tmp_path / "a.py"))
+    sources = discover_data_sources(
+        {"PGHOST": "localhost", "PGDATABASE": "demo", "PGUSER": "editor"}
+    )
     try:
-        first, old_request = await attach()
-        assert snapshot() == []
-        first.close()
-        second, request = await attach()
-        old_reply = DataSourceDiscoveryResultNotification(
-            request_id=old_request.request_id, sources=[]
-        )
-        first.broadcast(old_reply)
-        second.broadcast(old_reply)
-        await asyncio.sleep(0)
-        assert snapshot() == []
-
-        sources = discover_data_sources(
-            {"PGHOST": "localhost", "PGDATABASE": "demo", "PGUSER": "editor"}
-        )
-        second.broadcast(
-            DataSourceDiscoveryResultNotification(
-                request_id=request.request_id, sources=sources
-            )
-        )
-        await asyncio.sleep(0)
-        (record,) = snapshot()
-        loaded = await bridge.host.notebook(notebook_id)
+        # Adoption can follow kernel startup.
+        first.broadcast(DataSourcesDiscoveredNotification(sources))
+        loaded = await bridge.bind(notebook_id, first)  # type: ignore[arg-type]
         assert loaded.live_runtime is not None
+        (record,) = snapshot()
         assert record.runtime_id == loaded.live_runtime.id
         assert [s.displayName for s in record.sources] == [
             s.display_name for s in sources
         ]
-        assert any(s.integration == "postgres" for s in record.sources)
-        assert snapshot() == [record]
-        assert [
-            c
-            for c in second.commands
-            if isinstance(c, DiscoverDataSourcesCommand)
-        ] == [request]
+        first.close()
+        withdrawn = api.DiscoveredDataSources(
+            runtime_id=record.runtime_id, sources=()
+        )
+        assert snapshot() == [withdrawn]
+
+        await bridge.bind(notebook_id, second)  # type: ignore[arg-type]
+        first.broadcast(DataSourcesDiscoveredNotification(sources))
+        assert snapshot() == [withdrawn]
+        second.broadcast(DataSourcesDiscoveredNotification([]))
+        (replacement,) = snapshot()
+        assert replacement.runtime_id != record.runtime_id
+        assert replacement.sources == ()
         second.close()
-        assert snapshot() == [
-            api.DiscoveredDataSources(runtime_id=record.runtime_id, sources=())
-        ]
+        assert snapshot() == [replacement]
     finally:
         bridge.close()
 
@@ -137,22 +112,7 @@ async def test_app_runs_only_extensions_declared_for_run_mode(
     try:
         notebook = await bridge.adopt(session)  # type: ignore[arg-type]
         assert notebook is not None
-        await asyncio.sleep(0)
-        requests = [
-            c
-            for c in session.commands
-            if isinstance(c, DiscoverDataSourcesCommand)
-        ]
-        if enable_in_run:
-            (command,) = requests
-            session.broadcast(
-                DataSourceDiscoveryResultNotification(
-                    request_id=command.request_id, sources=[]
-                )
-            )
-            await asyncio.sleep(0)
-        else:
-            assert requests == []
+        session.broadcast(DataSourcesDiscoveredNotification([]))
         events = bridge.initial_events(
             None,
             {"marimo.data_sources", "marimo.breakpoints"},

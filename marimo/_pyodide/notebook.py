@@ -4,8 +4,8 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import uuid
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -59,7 +59,7 @@ from marimo._server.extensions.data_sources import (
     _generated as discovery_api,
     extension as discovery,
 )
-from marimo._server.extensions.scope import NotebookScope
+from marimo._server.extensions.scope import NotebookScope, RuntimeAccess
 from marimo._server.host import document as documents
 from marimo._server.host.analysis import HostAnalyzer
 from marimo._server.host.events import EditorNotifications, serialize_event
@@ -420,6 +420,7 @@ class PyodideNotebook:
         self._load_packages: Callable[[str], Awaitable[None]] | None = None
         self._allow_input = False
         self._backend: WorkerBackend | None = None
+        self._discovery_binding = ExitStack()
         self._discovery: (
             NotebookScope[discovery_api.DiscoveredDataSources] | None
         ) = None
@@ -475,7 +476,9 @@ class PyodideNotebook:
             analyzer=HostAnalyzer(),
         )
         if self._session.mode in discovery_api.MODES:
-            self._discovery = NotebookScope(notebook, discovery_api.event)
+            self._discovery = NotebookScope(
+                notebook, RuntimeAccess(), discovery_api.event
+            )
         # The page starts the kernel; the notebook adopts it as its runtime.
         notebook.adopt(backend.attach)
         return notebook
@@ -489,19 +492,16 @@ class PyodideNotebook:
             notebook.observe(message)
             if self._discovery is not None:
                 if isinstance(message, be.Running):
-                    # The worker hosts the kernel in this process.
-                    from marimo._data.data_source_discovery.discover import (
-                        discover_data_sources,
-                    )
-
-                    self._discovery.put(
-                        discovery.record(
+                    self._discovery_binding.close()
+                    self._discovery_binding.enter_context(
+                        discovery.bind(
+                            self._discovery,
                             message.runtime_id,
-                            discover_data_sources(os.environ),
+                            self._session.session_view,
                         )
                     )
                 elif isinstance(message, (be.Stopped, be.Exited)):
-                    self._discovery.clear()
+                    self._discovery_binding.close()
 
     async def _load_packages_for(self, code: str) -> None:
         if self._load_packages is not None:
@@ -734,6 +734,7 @@ class PyodideNotebook:
 
     def close(self) -> None:
         self._closed = True
+        self._discovery_binding.close()
         if self._backend is not None:
             self._backend.close()
         for subscription_id in list(self._subscriptions):

@@ -2942,6 +2942,9 @@ class Kernel:
         if self._instantiated:
             return
         self._instantiated = True
+        ctx = get_context()
+        if isinstance(ctx, KernelRuntimeContext) and not ctx.is_embedded():
+            self.datasets_callbacks.start_discovery(ctx.session_mode)
         if self.graph.cells:
             LOGGER.info("App is already instantiated, skipping instantiation.")
             return

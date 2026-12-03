@@ -3,17 +3,13 @@
 
 from __future__ import annotations
 
-import asyncio
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 from typing import TYPE_CHECKING, Generic, Protocol, TypeVar
 
 from msgspec import UNSET, UnsetType
 
 from marimo._core.errors import Conflict
-from marimo._core.ids import mint
 from marimo._core.stream import RoutedEvent, utcnow
-from marimo._session.extensions.types import EventAwareExtension
-from marimo._types.ids import RequestId
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -22,9 +18,9 @@ if TYPE_CHECKING:
     from marimo._core import protocol
     from marimo._core.notebook import Notebook
     from marimo._core.stream import ExtensionEvent
-    from marimo._messaging.types import KernelMessage
     from marimo._runtime.commands import CommandMessage
     from marimo._session.session import Session
+    from marimo._session.state.session_view import SessionView
 
     RuntimeBinding = Callable[
         [protocol.RuntimeId], AbstractContextManager[None]
@@ -50,39 +46,6 @@ class EventFactory(Protocol[_Record_contra]):
     ) -> ExtensionEvent: ...
 
 
-class _CorrelatedReply(Protocol):
-    @property
-    def request_id(self) -> RequestId: ...
-
-
-_Reply = TypeVar("_Reply", bound=_CorrelatedReply)
-
-
-class _PendingReply(EventAwareExtension, Generic[_Reply]):
-    def __init__(self, reply_type: type[_Reply]) -> None:
-        super().__init__()
-        self.request_id = mint(RequestId, "req")
-        self.reply_type = reply_type
-        self.future: asyncio.Future[_Reply] = (
-            asyncio.get_running_loop().create_future()
-        )
-
-    def on_notification_decoded(
-        self, session: Session, raw: KernelMessage, notification: object
-    ) -> None:
-        del session, raw
-        if (
-            isinstance(notification, self.reply_type)
-            and notification.request_id == self.request_id
-            and not self.future.done()
-        ):
-            self.future.set_result(notification)
-
-    def on_detach(self) -> None:
-        self.future.cancel()
-        super().on_detach()
-
-
 class RuntimeAccess:
     """Access the notebook's current kernel session across runtime restarts."""
 
@@ -96,23 +59,12 @@ class RuntimeAccess:
             raise Conflict("The runtime is not ready")
         self._session.put_control_request(command, from_consumer_id=None)
 
-    async def request(
-        self,
-        command: Callable[[RequestId], CommandMessage],
-        reply: type[_Reply],
-    ) -> _Reply:
-        """Send a kernel command and await its reply on the attached session.
-
-        `command` receives a fresh request ID. The kernel must echo that ID
-        on a notification of type `reply`, so concurrent calls can finish
-        in any order. Returning or cancelling the call removes its listener.
-        """
+    @property
+    def session_view(self) -> SessionView:
+        """Retained kernel state for the session attached during `while_ready`."""
         if self._session is None:
             raise Conflict("The runtime is not ready")
-        pending = _PendingReply(reply)
-        with self._session.scoped(pending):
-            self.send(command(pending.request_id))
-            return await pending.future
+        return self._session.session_view
 
     @contextmanager
     def while_ready(self, bind: RuntimeBinding) -> Iterator[None]:

@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 from typing import TYPE_CHECKING
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 
 import msgspec
 import pytest
@@ -24,6 +24,7 @@ from marimo._core.handlers import (
 )
 from marimo._messaging.notebook import CreateCell, Transaction
 from marimo._messaging.notification import (
+    DataSourcesDiscoveredNotification,
     ModelLifecycleNotification,
     ModelOpen,
     NotebookDocumentTransactionNotification,
@@ -609,39 +610,19 @@ async def test_save_includes_kernel_document_edits(bridge):
     assert bridge.session._queue_manager.control_queue.empty()
 
 
-async def test_discovery_is_retained_when_a_worker_editor_reconnects(
-    bridge: PyodideBridge, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "early", [True, False], ids=["before-ready", "after-ready"]
+)
+async def test_worker_replays_kernel_discovery(
+    bridge: PyodideBridge, early: bool
 ) -> None:
     kind = "marimo.data_sources"
-    for key in ("PGHOST", "PGUSER", "PGDATABASE"):
-        monkeypatch.setenv(key, "worker-discovery-test")
-    updates: asyncio.Queue[str] = asyncio.Queue()
-    await bridge.notebook.subscribe("first", None, updates.put_nowait, kind)
-    assert json.loads(await updates.get())["event"] == "ready"
-    bridge.session.started.set()
-    event = json.loads(await asyncio.wait_for(updates.get(), timeout=5))
-    record = event["data"][kind]
-    assert any(
-        source["integration"] == "postgres" for source in record["sources"]
-    )
-    monkeypatch.delenv("PGHOST")
-    await bridge.notebook.subscribe("second", None, updates.put_nowait, kind)
-    assert json.loads(await updates.get())["data"] == {kind: record}
-    assert json.loads(await updates.get())["event"] == "ready"
-
-
-async def test_run_mode_worker_skips_data_source_discovery(
-    bridge: PyodideBridge, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    scan = Mock(return_value=[])
-    monkeypatch.setattr(
-        "marimo._data.data_source_discovery.discover.discover_data_sources",
-        scan,
-    )
-    bridge.session.mode = SessionMode.RUN
+    message = serialize_kernel_message(DataSourcesDiscoveredNotification([]))
+    if early:
+        bridge.session._on_message(message)
     updates: asyncio.Queue[str] = asyncio.Queue()
     await bridge.notebook.subscribe(
-        "reader", None, updates.put_nowait, "runtime,marimo.data_sources"
+        "first", None, updates.put_nowait, "runtime," + kind
     )
     bridge.session.started.set()
     while True:
@@ -650,5 +631,12 @@ async def test_run_mode_worker_skips_data_source_discovery(
             event["event"] == "runtime"
             and event["data"]["runtime"]["state"]["status"] == "ready"
         ):
+            runtime_id = event["data"]["runtime"]["id"]
             break
-    scan.assert_not_called()
+    if not early:
+        bridge.session._on_message(message)
+    record = {"runtime_id": runtime_id, "sources": []}
+    assert json.loads(await updates.get())["data"][kind] == record
+    await bridge.notebook.subscribe("second", None, updates.put_nowait, kind)
+    assert json.loads(await updates.get())["data"] == {kind: record}
+    assert json.loads(await updates.get())["event"] == "ready"

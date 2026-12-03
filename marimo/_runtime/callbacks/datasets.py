@@ -1,6 +1,7 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import asyncio
 import os
 from typing import TYPE_CHECKING, Any, assert_never, cast
 
@@ -13,7 +14,7 @@ from marimo._data.preview_column import (
 from marimo._messaging.notification import (
     DataColumnPreviewNotification,
     DataSourceConnectionsNotification,
-    DataSourceDiscoveryResultNotification,
+    DataSourcesDiscoveredNotification,
     SQLDatabaseMetadata,
     SQLMetadata,
     SQLSchemaListPreviewNotification,
@@ -22,22 +23,25 @@ from marimo._messaging.notification import (
 )
 from marimo._messaging.notification_utils import broadcast_notification
 from marimo._runtime.commands import (
-    DiscoverDataSourcesCommand,
     ListDataSourceConnectionCommand,
     ListSQLSchemasCommand,
     ListSQLTablesCommand,
     PreviewDatasetColumnCommand,
     PreviewSQLTableCommand,
 )
+from marimo._server.extensions.data_sources import _generated as discovery_api
 from marimo._sql.engines.duckdb import INTERNAL_DUCKDB_ENGINE, DuckDBEngine
 from marimo._sql.engines.types import EngineCatalog
 from marimo._sql.get_engines import engine_to_data_source_connection
 from marimo._tracer import kernel_tracer
 from marimo._types.ids import VariableName
+from marimo._utils.asyncio_utils import supervised_task
+from marimo._utils.platform import is_pyodide
 
 if TYPE_CHECKING:
     from marimo._runtime.request_router import RequestRouter
     from marimo._runtime.runtime import Kernel
+    from marimo._session.model import SessionMode
 
 LOGGER = _loggers.marimo_logger()
 
@@ -45,6 +49,7 @@ LOGGER = _loggers.marimo_logger()
 class DatasetCallbacks:
     def __init__(self, kernel: Kernel):
         self._kernel = kernel
+        self._discovery: asyncio.Task[None] | None = None
 
     def register(self, router: RequestRouter) -> None:
         router.register(
@@ -57,17 +62,33 @@ class DatasetCallbacks:
             ListDataSourceConnectionCommand,
             self.preview_datasource_connection,
         )
-        router.register(DiscoverDataSourcesCommand, self.discover_data_sources)
 
-    async def discover_data_sources(
-        self, request: DiscoverDataSourcesCommand
-    ) -> None:
-        broadcast_notification(
-            DataSourceDiscoveryResultNotification(
-                request_id=request.request_id,
-                sources=discover_data_sources(os.environ),
+    def start_discovery(self, mode: SessionMode) -> None:
+        """Scan the environment captured after dotenv loads on first instantiation."""
+        if mode not in discovery_api.MODES:
+            return
+        environment = dict(os.environ)
+
+        async def publish() -> None:
+            # Pyodide runs in a dedicated browser worker without Python threads.
+            sources = (
+                discover_data_sources(environment)
+                if is_pyodide()
+                else await asyncio.to_thread(
+                    discover_data_sources, environment
+                )
             )
+            broadcast_notification(
+                DataSourcesDiscoveredNotification(sources), self._kernel.stream
+            )
+
+        self._discovery = supervised_task(
+            publish(), name="discover data sources"
         )
+
+    def teardown(self) -> None:
+        if self._discovery is not None and not self._discovery.done():
+            self._discovery.cancel()
 
     def get_engine_catalog(
         self, variable_name: str

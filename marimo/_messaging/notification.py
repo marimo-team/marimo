@@ -878,18 +878,12 @@ class DataSourceConnectionsNotification(
     connections: list[DataSourceConnection]
 
 
-class DataSourceDiscoveryResultNotification(
-    Notification, tag="data-source-discovery-result"
+class DataSourcesDiscoveredNotification(
+    Notification, tag="data-sources-discovered"
 ):
-    """High-confidence datasource connections discovered by the kernel.
+    """Database and storage suggestions from this kernel's startup environment."""
 
-    Attributes:
-        request_id: Request ID this responds to.
-        sources: Detected datasource connection configurations.
-    """
-
-    name: ClassVar[str] = "data-source-discovery-result"
-    request_id: RequestId
+    name: ClassVar[str] = "data-sources-discovered"
     sources: list[DetectedDataSource]
 
 
@@ -1194,7 +1188,7 @@ EditorNotification = (
 NotificationMessage = (
     EditorNotification
     | CellNotification
-    | DataSourceDiscoveryResultNotification
+    | DataSourcesDiscoveredNotification
     | ExecutionNotification
     | InterruptedNotification
     | VariablesNotification
