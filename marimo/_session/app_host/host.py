@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import pickle
 import subprocess
 import sys
 import threading
@@ -16,11 +15,14 @@ from marimo._session.app_host.commands import (
     AppHostReadyResponse,
     Channel,
     CreateKernelCmd,
+    KernelCommand,
     KernelCreatedResponse,
     KernelExited,
     ShutdownAppHostCmd,
     StopKernelCmd,
     decode_mgmt_response,
+    decode_stream_message,
+    encode_kernel_command,
     encode_mgmt_command,
 )
 from marimo._session.app_host.connection import AppHostConnection
@@ -132,8 +134,12 @@ class AppHost:
                     continue
 
                 frames = conn.stream.recv_multipart()
+                if len(frames) != 2:
+                    raise ValueError(
+                        f"Expected 2 stream frames, got {len(frames)}"
+                    )
                 session_id = frames[0].decode()
-                payload = pickle.loads(frames[1])
+                payload = decode_stream_message(frames[1])
 
                 if isinstance(payload, KernelExited):
                     with self._session_lock:
@@ -233,7 +239,7 @@ class AppHost:
         )
 
     def send_command(
-        self, session_id: str, channel: Channel, payload: object
+        self, session_id: str, channel: Channel, payload: KernelCommand
     ) -> None:
         """Send a command to a kernel in the app host."""
         conn = self._conn
@@ -244,7 +250,7 @@ class AppHost:
                 [
                     session_id.encode(),
                     channel.value,
-                    pickle.dumps(payload),
+                    encode_kernel_command(payload),
                 ]
             )
         except Exception:
