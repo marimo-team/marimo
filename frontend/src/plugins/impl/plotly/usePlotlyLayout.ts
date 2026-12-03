@@ -149,8 +149,7 @@ export function usePlotlyLayout({
     return structuredClone(originalFigure);
   });
 
-  // Track the previous figure to detect trace type changes
-  const prevFigureRef = useRef(figure);
+  const previousInputs = useRef({ originalFigure, isScriptLoaded });
 
   const [layout, setLayout] = useState<Partial<Plotly.Layout>>(() => {
     return {
@@ -162,16 +161,24 @@ export function usePlotlyLayout({
 
   // Update figure and layout when originalFigure changes
   useEffect(() => {
+    const previous = previousInputs.current;
+    if (
+      previous.originalFigure === originalFigure &&
+      previous.isScriptLoaded === isScriptLoaded
+    ) {
+      return;
+    }
+    previousInputs.current = { originalFigure, isScriptLoaded };
     const nextFigure = structuredClone(originalFigure);
-    const prevFig = prevFigureRef.current;
-    prevFigureRef.current = nextFigure;
     setFigure(nextFigure);
     // Start with the new figure's layout, then only preserve user-interaction
     // values (dragmode, xaxis, yaxis) from the previous layout.
     // We don't want to preserve other properties like `shapes` from the previous
     // layout, as they should be fully controlled by the figure prop.
     // When trace types change, axis settings are reset to avoid distortion (#5898).
-    setLayout((prev) => computeLayoutOnFigureChange(nextFigure, prevFig, prev));
+    setLayout((prev) =>
+      computeLayoutOnFigureChange(nextFigure, previous.originalFigure, prev),
+    );
   }, [originalFigure, isScriptLoaded]);
 
   const prevFigure = usePrevious(figure) ?? figure;

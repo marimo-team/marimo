@@ -1,7 +1,8 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import { renderHook } from "@testing-library/react";
 import type * as Plotly from "plotly.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Figure } from "../Plot";
 import {
   computeLayoutOnFigureChange,
@@ -9,6 +10,7 @@ import {
   computeOmitKeys,
   createInitialLayout,
   hasCompatibleTraces,
+  usePlotlyLayout,
 } from "../usePlotlyLayout";
 
 function createFigure(
@@ -208,5 +210,32 @@ describe("computeLayoutUpdate", () => {
       { dragmode: "zoom" },
     );
     expect(result2.dragmode).toBe("pan");
+  });
+});
+
+describe("usePlotlyLayout", () => {
+  it("clones once on mount and refreshes on figure or MathJax changes", () => {
+    const first = createFigure({ title: { text: "First" } });
+    const second = createFigure({ title: { text: "Second" } });
+    const clone = vi.spyOn(globalThis, "structuredClone");
+    try {
+      const { result, rerender } = renderHook(usePlotlyLayout, {
+        initialProps: { originalFigure: first, isScriptLoaded: false },
+      });
+      expect(
+        clone.mock.calls.filter(([input]) => input === first),
+      ).toHaveLength(1);
+      expect(result.current.figure).not.toBe(first);
+
+      const initial = result.current.figure;
+      rerender({ originalFigure: first, isScriptLoaded: true });
+      expect(result.current.figure).not.toBe(initial);
+
+      rerender({ originalFigure: second, isScriptLoaded: true });
+      expect(result.current.layout.title).toEqual(second.layout.title);
+      expect(result.current.figure).not.toBe(second);
+    } finally {
+      clone.mockRestore();
+    }
   });
 });
