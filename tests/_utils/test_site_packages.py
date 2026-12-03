@@ -1,15 +1,22 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import importlib.metadata
+import json
 import pathlib
 import site
+from typing import TYPE_CHECKING
 from unittest.mock import Mock
 
 from marimo._utils.site_packages import (
     has_local_conflict,
+    is_editable_install,
     is_local_module,
     module_exists_in_site_packages,
 )
+
+if TYPE_CHECKING:
+    import pytest
 
 
 def test_is_local_module() -> None:
@@ -50,6 +57,45 @@ def test_is_local_module() -> None:
     # Should return True (local) if path can't be resolved properly
     result = is_local_module(spec_bad_path)
     assert isinstance(result, bool)  # Should handle gracefully
+
+
+def test_is_editable_install(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "src" / "fancylib"
+    source.mkdir(parents=True)
+    direct_url = json.dumps(
+        {"dir_info": {"editable": True}, "url": (tmp_path / "src").as_uri()}
+    )
+
+    def distribution(name: str) -> Mock:
+        if name != "fancylib":
+            raise importlib.metadata.PackageNotFoundError(name)
+        dist = Mock()
+        dist.read_text.return_value = direct_url
+        return dist
+
+    monkeypatch.setattr(importlib.metadata, "distribution", distribution)
+    monkeypatch.setattr(importlib.metadata, "packages_distributions", dict)
+
+    def spec(name: str, origin: pathlib.Path) -> Mock:
+        result = Mock()
+        result.name = name
+        result.origin = str(origin)
+        return result
+
+    assert is_editable_install(spec("fancylib", source / "__init__.py"))
+    assert is_editable_install(spec("fancylib.sub", source / "sub.py"))
+    # A user's file of the same name is not the installed package
+    assert not is_editable_install(
+        spec("fancylib", tmp_path / "notebooks" / "fancylib.py")
+    )
+    assert not is_editable_install(spec("otherlib", source / "__init__.py"))
+
+    direct_url = json.dumps(
+        {"dir_info": {}, "url": (tmp_path / "src").as_uri()}
+    )
+    assert not is_editable_install(spec("fancylib", source / "__init__.py"))
 
 
 def test_module_exists_in_site_packages() -> None:
