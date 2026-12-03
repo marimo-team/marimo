@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 import time
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -955,6 +955,19 @@ def test_to_numeric_coord_normalizes_naive_datetimes_to_utc() -> None:
         time.tzset()
 
 
+def test_bar_selection_numeric_object_array() -> None:
+    import numpy as np
+
+    fig = go.Figure(
+        go.Bar(x=np.array([10, 20, 30], dtype=object), y=[1, 2, 3])
+    )
+    fig.add_selection(x0=15, x1=25, y0=0, y1=3)
+
+    assert plotly(fig).value == [
+        {"x": 20, "y": 2, "curveNumber": 0, "pointIndex": 1, "pointNumber": 1}
+    ]
+
+
 def test_bar_selection_datetime_x_axis() -> None:
     """Test bar chart with datetime x-axis."""
     base_date = datetime(2024, 1, 1)
@@ -981,6 +994,117 @@ def test_bar_selection_datetime_x_axis() -> None:
     assert any(bar["x"] == dates[1] and bar["y"] == 20 for bar in result)
     assert any(bar["x"] == dates[2] and bar["y"] == 15 for bar in result)
     assert any(bar["x"] == dates[3] and bar["y"] == 25 for bar in result)
+
+
+@pytest.mark.parametrize("use_numpy", [True, False])
+@pytest.mark.parametrize(
+    "numpy_dates", [True, False], ids=["datetime64[D]", "date"]
+)
+@pytest.mark.parametrize(
+    "trace_type",
+    [
+        go.Bar,
+        go.Box,
+        go.Violin,
+        go.Waterfall,
+        go.Heatmap,
+        go.Histogram,
+        go.Scatter,
+    ],
+)
+def test_range_selection_on_date_axis(
+    trace_type: type,
+    numpy_dates: bool,
+    use_numpy: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import numpy as np
+
+    from marimo._dependencies.dependencies import DependencyManager
+
+    monkeypatch.setattr(DependencyManager.numpy, "has", lambda: use_numpy)
+    days = [date(2026, 1, day) for day in (5, 6, 7)]
+    x = np.array(days, dtype="datetime64[D]") if numpy_dates else days
+    if trace_type is go.Heatmap:
+        trace = go.Heatmap(x=x, y=[1], z=[[1, 2, 3]])
+    elif trace_type is go.Histogram:
+        trace = go.Histogram(x=x)
+    elif trace_type is go.Scatter:
+        trace = go.Scatter(x=x, y=[1, 2, 3], mode="lines")
+    else:
+        trace = trace_type(x=x, y=[1, 2, 3])
+    fig = go.Figure(trace)
+    fig.add_selection(x0="2026-01-05 12:00", x1="2026-01-06 12:00", y0=0, y1=4)
+    assert [point["x"] for point in plotly(fig).value] == [days[1]]
+
+
+def test_bar_selection_preserves_timestamp_precision() -> None:
+    import pandas as pd
+
+    start = pd.Timestamp("2026-01-05")
+    x = [start + pd.Timedelta(ns, unit="ns") for ns in (0, 1000, 1500)]
+    fig = go.Figure(go.Bar(x=x, y=[1, 2, 3]))
+    fig.add_selection(x0=start.isoformat(), x1=x[1].isoformat(), y0=0, y1=3)
+    assert [point["x"] for point in plotly(fig).value] == x[:2]
+
+
+@pytest.mark.parametrize("use_numpy", [True, False])
+def test_aware_bar_dates_with_aware_bounds(
+    use_numpy: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from marimo._dependencies.dependencies import DependencyManager
+
+    monkeypatch.setattr(DependencyManager.numpy, "has", lambda: use_numpy)
+    position = datetime.fromisoformat("2026-01-05T12:00:00+02:00")
+    fig = go.Figure(go.Bar(x=[position], y=[1]))
+    fig.add_selection(
+        x0="2026-01-05T09:00Z", x1="2026-01-05T11:00Z", y0=0, y1=2
+    )
+    assert [point["x"] for point in plotly(fig).value] == [position]
+
+
+@pytest.mark.parametrize("use_numpy", [True, False])
+@pytest.mark.parametrize(
+    "positions",
+    [
+        [date(2026, 1, 5), date(2026, 1, 6)],
+        ["2026-01-05", "2026-01-06"],
+        ["2026-01-05T20:00:00-05:00", "2026-01-06T20:00:00-05:00"],
+    ],
+)
+def test_bar_selection_date_positions(
+    positions: list[date] | list[str],
+    use_numpy: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from marimo._dependencies.dependencies import DependencyManager
+
+    monkeypatch.setattr(DependencyManager.numpy, "has", lambda: use_numpy)
+    fig = go.Figure(go.Bar(x=positions, y=[1, 2]))
+    fig.add_selection(x0="2026-01-05 23:00", x1="2026-01-06 23:00", y0=0, y1=3)
+    assert plotly(fig).value == [
+        {
+            "x": positions[1],
+            "y": 2,
+            "curveNumber": 0,
+            "pointIndex": 1,
+            "pointNumber": 1,
+        }
+    ]
+
+
+@pytest.mark.parametrize("unit", ["D", "us", "ns"])
+def test_bar_selection_numpy_date_positions(unit: str) -> None:
+    import numpy as np
+
+    positions = np.array(
+        ["2026-01-05", "2026-01-06", "2026-01-07"], dtype=f"datetime64[{unit}]"
+    )
+    if unit == "ns":
+        positions[2] = positions[1] + np.timedelta64(500, "ns")
+    fig = go.Figure(go.Bar(y=positions, x=[1, 2, 3], orientation="h"))
+    fig.add_selection(x0=0, x1=3, y0="2026-01-05", y1="2026-01-06")
+    assert [point["pointIndex"] for point in plotly(fig).value] == [0, 1]
 
 
 def test_bar_numpy_and_fallback_datetime_x_axis() -> None:
