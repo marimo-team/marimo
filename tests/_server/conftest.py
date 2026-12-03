@@ -35,12 +35,19 @@ _module_app = create_starlette_app(base_url="", enable_auth=True)
 
 @contextmanager
 def serve_in_thread(server: WebSocketServer) -> Iterator[None]:
+    stopping = threading.Event()
     error: BaseException | None = None
 
     def serve() -> None:
         nonlocal error
         try:
             server.serve_forever()
+        except OSError as exc:
+            # On Windows, closing the listening socket can interrupt select().
+            if not (
+                stopping.is_set() and getattr(exc, "winerror", None) == 10038
+            ):
+                error = exc
         except BaseException as exc:
             error = exc
 
@@ -50,6 +57,7 @@ def serve_in_thread(server: WebSocketServer) -> Iterator[None]:
         yield
     finally:
         try:
+            stopping.set()
             server.shutdown()
         finally:
             thread.join(timeout=5)
