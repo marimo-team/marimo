@@ -87,15 +87,6 @@ class NotebookWorkspace(abc.ABC):
             return AppFileManager(None, defaults=defaults)
         return AppFileManager(resolved, defaults=defaults)
 
-    def get_single_app_file_manager(
-        self,
-        defaults: AppDefaults | None = None,
-    ) -> AppFileManager:
-        """Convenience for workspaces with a unique single file."""
-        key = self.get_unique_file_key()
-        assert key is not None, "Expected a single file"
-        return self.load(key, defaults)
-
     # Optional capabilities — subclasses override only when supported.
 
     def register_allowed_path(self, path: str) -> None:

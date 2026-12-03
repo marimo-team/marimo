@@ -40,6 +40,8 @@ from marimo._types.ids import CellId_t
 from marimo._utils.marimo_path import MarimoPath
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from marimo._ast.cell_manager import CellManager
 
 LOGGER = _loggers.marimo_logger()
@@ -164,6 +166,20 @@ def _registered_code(cell_def: CellDef, cell: NotebookCell) -> str:
         return cell.code
 
 
+def _registered_codes(
+    notebook: NotebookSerialization, cells: list[NotebookCell]
+) -> Iterator[tuple[CellId_t, str]]:
+    for cell_def, cell in zip(notebook.cells, cells, strict=True):
+        yield cell.id, _registered_code(cell_def, cell)
+
+
+def notebook_code(notebook: NotebookSerialization) -> str:
+    """Concatenate cell code in the same order and form as a loaded app."""
+    return "".join(
+        code for _, code in _registered_codes(notebook, source_cells(notebook))
+    )
+
+
 def load_notebook_ir(
     notebook: NotebookSerialization,
     filepath: str | None = None,
@@ -182,10 +198,7 @@ def load_notebook_ir(
     manager = app._cell_manager
     cells = source_cells(notebook, manager._cell_id_generator)
     if previous is not None and cells:
-        codes = {
-            cell.id: _registered_code(cell_def, cell)
-            for cell_def, cell in zip(notebook.cells, cells, strict=True)
-        }
+        codes = dict(_registered_codes(notebook, cells))
         cells = [
             structs_replace(cell, id=cell_id)
             for cell, cell_id in zip(

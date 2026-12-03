@@ -1,7 +1,7 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 import { Chat, useChat } from "@ai-sdk/react";
 import { EditorView } from "@codemirror/view";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { Profiler } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DocumentWrapper } from "@/__mocks__/document";
@@ -101,6 +101,22 @@ function completionResponse(code: string) {
     headers: streamHeaders,
   });
 }
+
+it("shares the tooltip hover delay across cells", async () => {
+  await setup(2);
+  const [first, second] = screen
+    .getAllByTestId("cell-tray")
+    .map((tray) => within(tray).getByRole("button", { name: "Delete cell" }));
+
+  fireEvent.pointerMove(first, { pointerType: "mouse" });
+  expect(first).toHaveAttribute("data-state", "closed");
+  await act(async () => vi.advanceTimersByTimeAsync(400));
+  expect(first).toHaveAttribute("data-state", "delayed-open");
+
+  fireEvent.pointerLeave(first, { pointerType: "mouse" });
+  fireEvent.pointerMove(second, { pointerType: "mouse" });
+  expect(second).toHaveAttribute("data-state", "instant-open");
+});
 
 describe.each([2, 25])("cell render isolation with %i cells", (count) => {
   it("opens, switches, and closes AI completion without work in unrelated cells", async () => {

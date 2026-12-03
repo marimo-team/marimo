@@ -46,6 +46,7 @@ import { invariant } from "@/utils/invariant";
 import { mergeRefs } from "@/utils/mergeRefs";
 import { useAskAiAboutCell } from "../../chrome/wrapper/useAskAiAboutCell";
 import { AiCompletionEditor } from "../../ai/ai-completion-editor";
+import { focusEditor } from "../../navigation/focus-utils";
 import {
   closeSignatureHelp,
   useCellEditorNavigationProps,
@@ -424,7 +425,21 @@ const CellEditorInternal = ({
         className="relative w-full"
         ref={intersectionRef}
         {...navigationProps}
-        onPointerDownCapture={promote}
+        onPointerDownCapture={(event) => {
+          promote();
+          if (
+            !isEditorMounted &&
+            event.button === 0 &&
+            event.pointerType === "mouse" &&
+            event.target instanceof Element &&
+            event.target.closest(".mo-code-placeholder") &&
+            editorViewRef.current
+          ) {
+            // Mounting replaces the pointer target before the browser can focus it.
+            event.preventDefault();
+            focusEditor(editorViewRef.current);
+          }
+        }}
         onFocusCapture={promote}
         onDoubleClick={(e) => {
           if (hidden) {
