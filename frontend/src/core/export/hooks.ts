@@ -1,5 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
-import { useAtomValue } from "jotai";
+import { useAtomValue, useStore } from "jotai";
+import { flushSync } from "react-dom";
 import type { MimeType } from "@/components/editor/Output";
 import { toast } from "@/components/ui/use-toast";
 import { appConfigAtom } from "@/core/config/config";
@@ -17,6 +18,7 @@ import { useRequestClient } from "../network/requests";
 import type { UpdateCellOutputsRequest } from "../network/types";
 import { VirtualFileTracker } from "../static/virtual-file-tracker";
 import { ConnectionState } from "../session/types";
+import { activeNotebookFrameAtom } from "../session/active-notebook";
 
 const DELAY = 5000; // 5 seconds;
 
@@ -122,12 +124,13 @@ interface UseEnrichCellOutputsOptions {
 export function useEnrichCellOutputs(): (
   opts: UseEnrichCellOutputsOptions,
 ) => Promise<ScreenshotResults> {
-  const outputs = useAtomValue(cellOutputsAtom);
+  const store = useStore();
 
   return async (
     opts: UseEnrichCellOutputsOptions,
   ): Promise<ScreenshotResults> => {
     const { progress } = opts;
+    const outputs = store.get(cellOutputsAtom);
 
     // Prune tracked state for cells that no longer show anything
     captureTracker.prune(new Set(outputs.keys()));
@@ -160,8 +163,12 @@ export function useEnrichCellOutputs(): (
       return {};
     }
 
-    // Start the progress bar for new captures only
     if (cellsToCaptureScreenshot.length > 0) {
+      // The PNG comes from the DOM, which can still show the previous frame.
+      const frame = store.get(activeNotebookFrameAtom);
+      if (frame) {
+        flushSync(frame.flush);
+      }
       progress.addTotal(cellsToCaptureScreenshot.length);
     }
 

@@ -4,7 +4,7 @@ import { atom, type createStore } from "jotai/vanilla";
 import type { NotebookReplica } from "./replica";
 import { oncePerFrame } from "./once-per-frame";
 
-export type ReplicaFrame = Pick<
+export type FrameSource = Pick<
   NotebookReplica,
   | "notebookAtom"
   | "generationAtom"
@@ -16,10 +16,15 @@ export type ReplicaFrame = Pick<
   | "runtimeAtom"
 >;
 
+export interface ReplicaFrame extends FrameSource {
+  /** Publish pending state before an operation reads the rendered notebook. */
+  flush(): void;
+}
+
 /** The replica's display atoms, republished together once per frame. */
 export function createReplicaFrame(
   store: ReturnType<typeof createStore>,
-  replica: ReplicaFrame,
+  replica: FrameSource,
   { signal }: { signal: AbortSignal },
 ): ReplicaFrame {
   const currentAtom = atom((get) => ({
@@ -42,6 +47,7 @@ export function createReplicaFrame(
     signal.addEventListener("abort", unsubscribe, { once: true });
   }
   return {
+    flush: publish.flush,
     notebookAtom: atom((get) => get(frameAtom).notebook),
     generationAtom: atom((get) => get(frameAtom).generation),
     documentAtom: atom((get) => get(frameAtom).document),
