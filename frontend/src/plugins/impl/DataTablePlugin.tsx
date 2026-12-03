@@ -33,7 +33,9 @@ import { ColumnChartContext } from "@/components/data-table/column-summary/colum
 import { downloadSizeLimitAtom } from "@/components/data-table/download-policy/atoms";
 import { filtersToFilterGroup } from "@/components/data-table/filters";
 import { usePanelOwnership } from "@/components/data-table/hooks/use-panel-ownership";
+import { inferFieldTypes } from "@/components/data-table/infer-field-types";
 import { LoadingTable } from "@/components/data-table/loading-table";
+import { LazyTableExplorerPanel } from "@/components/data-table/table-explorer-panel/lazy-table-explorer-panel";
 import {
   type DownloadAsArgs,
   type DownloadAsFunction,
@@ -43,7 +45,6 @@ import {
   type GetExportMetadata,
   GetExportMetadataSchema,
 } from "@/components/data-table/schemas";
-import { TableExplorerPanel } from "@/components/data-table/table-explorer-panel/table-explorer-panel";
 import {
   type BinValues,
   type ColumnHeaderStats,
@@ -82,10 +83,7 @@ import { Arrays } from "@/utils/arrays";
 import { Functions } from "@/utils/functions";
 import { Logger } from "@/utils/Logger";
 import { prettyNumber } from "@/utils/numbers";
-import {
-  generateColumns,
-  inferFieldTypes,
-} from "../../components/data-table/columns";
+import { generateColumns } from "../../components/data-table/columns";
 import { DataTable } from "../../components/data-table/data-table";
 import { createPlugin } from "../core/builder";
 import { rpc } from "../core/rpc";
@@ -1120,7 +1118,7 @@ const DataTableComponent = ({
     }
     return (table: TanstackTable<unknown>) => (
       <ContextAwarePanelItem>
-        <TableExplorerPanel
+        <LazyTableExplorerPanel
           rowIdx={viewedRowIdx}
           setRowIdx={setViewedRow}
           totalRows={totalRows}

@@ -34,7 +34,9 @@ export const reactLazyWithPreload = <T,>(
       });
       // Fire-and-forget preloads must not surface as unhandled rejections;
       // rendering the component reports the failure through an error boundary.
-      component.catch(() => undefined);
+      component.catch(() => {
+        component = null;
+      });
     }
     return component;
   };

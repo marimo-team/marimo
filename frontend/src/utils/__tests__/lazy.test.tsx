@@ -31,3 +31,23 @@ it("shares one import between preloading and both components", async () => {
   expect(await screen.findByText("Lazy page")).toBeVisible();
   expect(factory).toHaveBeenCalledExactlyOnceWith();
 });
+
+it("retries a failed speculative preload when rendering", async () => {
+  const error = new Error("Chunk download failed");
+  const factory = vi
+    .fn()
+    .mockRejectedValueOnce(error)
+    .mockResolvedValue({ default: () => <div>Loaded after retry</div> });
+  const lazy = reactLazyWithPreload(factory);
+
+  await expect(lazy.preload()).rejects.toBe(error);
+  render(
+    <Suspense fallback="Loading">
+      <lazy.Component />
+    </Suspense>,
+  );
+
+  expect(await screen.findByText("Loaded after retry")).toBeVisible();
+  await lazy.preload();
+  expect(factory).toHaveBeenCalledTimes(2);
+});
