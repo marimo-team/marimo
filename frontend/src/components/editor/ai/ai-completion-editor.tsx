@@ -1,6 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { useChat } from "@ai-sdk/react";
+import { Chat } from "@ai-sdk/react";
 import { EditorView } from "@codemirror/view";
 import {
   CircleCheckIcon,
@@ -8,7 +8,14 @@ import {
   SparklesIcon,
   XIcon,
 } from "lucide-react";
-import React, { useCallback, useEffect, useId, useState } from "react";
+import React, {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import useEvent from "react-use-event-hook";
 import CodeMirrorMerge from "react-codemirror-merge";
 import { DefaultChatTransport } from "ai";
 import { Button } from "@/components/ui/button";
@@ -33,18 +40,18 @@ import {
   cellCompletionSchema,
   type CompletionUIMessage,
 } from "@/core/ai/completion-output";
-import { AI_SDK_UI_THROTTLE_MS } from "@/core/ai/constants";
 import { type AiCompletionCell, includeOtherCellsAtom } from "@/core/ai/state";
 import type { CellId } from "@/core/cells/ids";
 import { getCodes } from "@/core/codemirror/copilot/getCodes";
 import type { LanguageAdapterType } from "@/core/codemirror/language/types";
 import { selectAllText } from "@/core/codemirror/utils";
 import { useRuntimeManager } from "@/core/runtime/config";
+import type { RuntimeManager } from "@/core/runtime/runtime";
 import type { AiCompletionRequest } from "@/core/network/types";
 import { useTheme } from "@/theme/useTheme";
 import { cn } from "@/utils/cn";
 import { prettyError } from "@/utils/errors";
-import { retryWithTimeout } from "@/utils/timeout";
+import { focusCell } from "../navigation/focus-utils";
 import { PromptInput } from "./prompt-input";
 import {
   AcceptCompletionButton,
@@ -61,243 +68,358 @@ const Modified = CodeMirrorMerge.Modified;
 interface Props {
   cellId: CellId;
   aiCompletionCell: AiCompletionCell | null;
-  className?: string;
   currentCode: string;
   currentLanguageAdapter: LanguageAdapterType | undefined;
   onChange: (code: string) => void;
-  declineChange: () => void;
-  acceptChange: (rightHandCode: string) => void;
+  close: () => void;
+  focusEditor: () => void;
   runCell: () => void;
   outputArea?: "above" | "below";
-  /**
-   * Children shown when there is no completion
-   */
   children: React.ReactNode;
 }
 
 const baseExtensions = [customPythonLanguageSupport(), EditorView.lineWrapping];
 
-/**
- * Editor for AI completions that goes above a cell to modify it.
- *
- * This shows a left/right split with the original and modified code.
- */
 export const AiCompletionEditor: React.FC<Props> = ({
   cellId,
   aiCompletionCell,
-  className,
-  onChange,
-  currentLanguageAdapter,
   currentCode,
-  declineChange,
-  acceptChange,
+  currentLanguageAdapter,
+  onChange,
+  close,
+  focusEditor,
   runCell,
-  outputArea,
+  outputArea = "below",
   children,
 }) => {
+  const stagedCell = useStagedAICell(cellId);
+  const previousCode =
+    stagedCell?.type === "update_cell" ? stagedCell.previousCode : undefined;
+
+  const [completion, setCompletion] = useState<string | null>(null);
+  const hasCompletion = completion !== null;
+  const [isLoading, setIsLoading] = useState(false);
   const [showInputPrompt, setShowInputPrompt] = useState(false);
+  const request = useRef<Chat<CompletionUIMessage> | null>(null);
+  const chatId = useRef<string>(undefined);
+  const restoreFocus = useRef(false);
+  const inputRef = useRef<ReactCodeMirrorRef>(null);
 
-  const [includeOtherCells, setIncludeOtherCells] = useAtom(
-    includeOtherCellsAtom,
-  );
-  const includeOtherCellsCheckboxId = useId();
+  useEffect(() => {
+    return () => {
+      const chat = request.current;
+      request.current = null;
+      void chat?.stop();
+    };
+  }, []);
 
-  const runtimeManager = useRuntimeManager();
-
-  const {
-    initialPrompt,
-    triggerImmediately,
-    cellId: aiCellId,
-  } = aiCompletionCell ?? {};
-  const enabled = aiCellId === cellId;
-
-  const updatedCell = useStagedAICell(cellId);
-  let previousCellCode: string | undefined;
-  if (updatedCell?.type === "update_cell") {
-    previousCellCode = updatedCell.previousCode;
-  }
-
-  const [completion, setCompletion] = useState("");
-  const [input, setInput] = useState(initialPrompt ?? "");
-  const transport = React.useMemo(
-    () =>
-      new DefaultChatTransport<CompletionUIMessage>({
-        api: runtimeManager.getAiURL("completion").toString(),
-        headers: () => runtimeManager.headers(),
-        prepareSendMessagesRequest: ({ body, id }) => ({
-          body: { ...body, id },
-        }),
-      }),
-    [runtimeManager],
-  );
-  const {
-    sendMessage,
-    stop: stopChat,
-    status,
-  } = useChat<CompletionUIMessage>({
-    throttle: AI_SDK_UI_THROTTLE_MS,
-    transport,
-    onData: (part) => {
-      if (part.type === CELL_COMPLETION_DATA_TYPE) {
-        const completion = cellCompletionSchema.parse(part.data);
-        setCompletion(completion.code.trimEnd());
+  const complete = useEvent(
+    async (
+      prompt: string,
+      includeOtherCells: boolean,
+      runtime: RuntimeManager,
+    ) => {
+      if (request.current) {
+        return;
       }
-    },
-    onError: (error) => {
-      setCompletion("");
-      toast({
-        title: "Completion failed",
-        description: prettyError(error),
-      });
-    },
-    onFinish: ({ isAbort, isDisconnect, isError, finishReason }) => {
-      if (isAbort || isDisconnect || isError || finishReason !== "stop") {
-        setCompletion("");
-      }
-    },
-  });
-  const isLoading = status === "submitted" || status === "streaming";
-
-  const stop = useCallback(() => {
-    setCompletion("");
-    void stopChat();
-  }, [stopChat]);
-
-  const complete = useCallback(
-    async (prompt: string) => {
-      await stopChat();
-      setCompletion("");
 
       const body = {
-        ...getAICompletionBody({ input: prompt }),
+        ...getAICompletionBody({
+          input: prompt,
+          includeOtherCode: includeOtherCells ? getCodes(currentCode) : "",
+        }),
         prompt,
-        includeOtherCode: includeOtherCells ? getCodes(currentCode) : "",
         code: currentCode,
         language: currentLanguageAdapter ?? "python",
       } satisfies AiCompletionRequest;
 
-      await sendMessage({ text: prompt }, { body });
+      // A request can finish while another cell owns the prompt.
+      const chat = new Chat<CompletionUIMessage>({
+        id: chatId.current,
+        transport: new DefaultChatTransport({
+          api: runtime.getAiURL("completion").toString(),
+          headers: () => runtime.headers(),
+          prepareSendMessagesRequest: ({ body, id }) => ({
+            body: { ...body, id },
+          }),
+        }),
+        onData: (part) => {
+          if (
+            request.current === chat &&
+            part.type === CELL_COMPLETION_DATA_TYPE
+          ) {
+            const completion = cellCompletionSchema.parse(part.data);
+            setCompletion(completion.code.trimEnd());
+          }
+        },
+        onError: (error) => {
+          if (request.current === chat) {
+            setCompletion(null);
+            toast({
+              title: "Completion failed",
+              description: prettyError(error),
+            });
+          }
+        },
+        onFinish: ({ isAbort, isDisconnect, isError, finishReason }) => {
+          if (
+            request.current === chat &&
+            (isAbort || isDisconnect || isError || finishReason !== "stop")
+          ) {
+            setCompletion(null);
+          }
+        },
+      });
+      chatId.current = chat.id;
+      request.current = chat;
+      setCompletion(null);
+      setIsLoading(true);
+
+      await chat.sendMessage({ text: prompt }, { body }).finally(() => {
+        if (request.current === chat) {
+          request.current = null;
+          setIsLoading(false);
+        }
+      });
     },
-    [
-      currentCode,
-      currentLanguageAdapter,
-      includeOtherCells,
-      sendMessage,
-      stopChat,
-    ],
   );
 
-  const handleSubmit = useCallback(() => {
-    void complete(input);
-  }, [complete, input]);
-
-  const inputRef = React.useRef<ReactCodeMirrorRef>(null);
-
-  const initialSubmit = useCallback(() => {
-    if (triggerImmediately && !isLoading && initialPrompt) {
-      // Use complete to pass the prompt directly, else input might be empty
-      void complete(initialPrompt);
-    }
-    // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [triggerImmediately]);
-
-  // Focus the input
-  useEffect(() => {
-    if (enabled) {
-      retryWithTimeout(
-        () => {
-          const input = inputRef.current;
-          if (input?.view) {
-            input.view.focus();
-            initialSubmit();
-            return true;
-          }
-          return false;
-        },
-        { retries: 3, delay: 100, initialDelay: 100 },
-      ); // Wait for animation to complete
-
-      selectAllText(inputRef.current?.view);
-    }
-  }, [enabled, initialSubmit]);
-
-  // Reset the input when the prompt changes
-  useEffect(() => {
-    if (enabled) {
-      setInput(initialPrompt || "");
-    }
-  }, [enabled, initialPrompt, setInput]);
-
-  const { theme } = useTheme();
-
-  const handleAcceptCompletion = () => {
-    acceptChange(completion);
-    setCompletion("");
+  const stop = () => {
+    const chat = request.current;
+    request.current = null;
+    setCompletion(null);
+    setIsLoading(false);
+    void chat?.stop();
   };
 
-  // Reject discards the suggestion but keeps the prompt open for refinement.
-  const handleDeclineCompletion = () => {
+  const closeAndFocusEditor = () => {
+    restoreFocus.current = true;
+    close();
+  };
+
+  // Wait until the prompt leaves the DOM to restore focus.
+  useLayoutEffect(() => {
+    if (!aiCompletionCell && restoreFocus.current) {
+      restoreFocus.current = false;
+      if (previousCode !== undefined) {
+        focusCell(cellId);
+      } else {
+        focusEditor();
+      }
+    }
+  }, [aiCompletionCell, cellId, focusEditor, previousCode]);
+
+  const handleAccept = () => {
+    if (!hasCompletion) {
+      return;
+    }
+    onChange(completion);
+    setCompletion(null);
+    closeAndFocusEditor();
+  };
+
+  const showInput = Boolean(
+    aiCompletionCell &&
+    (!aiCompletionCell.triggerImmediately || showInputPrompt),
+  );
+  const handleReject = () => {
     stop();
     setShowInputPrompt(true);
-    inputRef.current?.view?.focus();
+    if (showInput) {
+      inputRef.current?.view?.focus();
+    }
   };
 
-  const showCompletionBanner =
-    enabled && triggerImmediately && (completion || isLoading);
-  // Set default output area to below if not specified
-  outputArea = outputArea ?? "below";
-
-  const showInput = enabled && (!triggerImmediately || showInputPrompt);
-
-  const completionBanner = (
+  const comparison = renderCompletionComparison(
+    currentCode,
+    aiCompletionCell ? completion : null,
+    previousCode,
+    onChange,
+  );
+  const showBanner = hasCompletion || isLoading;
+  const completionBanner = aiCompletionCell?.triggerImmediately && (
     <div
       className={cn(
         "w-full bg-(--cm-background) flex justify-center transition-all duration-300 ease-in-out overflow-hidden",
-        showCompletionBanner
+        showBanner
           ? "max-h-20 opacity-100 translate-y-0"
           : "max-h-0 opacity-0 -translate-y-2",
       )}
     >
-      <CompletionBanner
-        status={isLoading ? "loading" : "generated"}
-        onAccept={handleAcceptCompletion}
-        onReject={handleDeclineCompletion}
-        showInputPrompt={showInputPrompt}
-        setShowInputPrompt={setShowInputPrompt}
-        runCell={runCell}
-        className="mt-4 mb-3 w-lg"
-      />
+      {showBanner && (
+        <CompletionBanner
+          status={isLoading ? "loading" : "generated"}
+          onAccept={handleAccept}
+          onReject={handleReject}
+          showInputPrompt={showInputPrompt}
+          setShowInputPrompt={setShowInputPrompt}
+          runCell={runCell}
+          className="mt-4 mb-3 w-lg"
+        />
+      )}
     </div>
   );
 
-  const renderMergeEditor = (originalCode: string, modifiedCode: string) => {
-    return (
-      <CodeMirrorMerge className="cm" theme={theme}>
-        <Original
-          onChange={onChange}
-          value={originalCode}
-          extensions={baseExtensions}
+  return (
+    <div
+      data-ai-input-open={showInput}
+      className="flex flex-col w-full rounded-[inherit]"
+    >
+      {aiCompletionCell && (
+        <AiCompletionPrompt
+          target={aiCompletionCell}
+          inputRef={inputRef}
+          showInput={showInput}
+          complete={complete}
+          hasCompletion={hasCompletion}
+          isLoading={isLoading}
+          stop={stop}
+          onAccept={handleAccept}
+          onReject={handleReject}
+          onClose={() => {
+            stop();
+            closeAndFocusEditor();
+          }}
+          runCell={runCell}
         />
-        <Modified
-          value={modifiedCode}
-          editable={false}
-          readOnly={true}
-          extensions={baseExtensions}
-        />
-      </CodeMirrorMerge>
-    );
-  };
+      )}
+      {outputArea === "above" && completionBanner}
+      {comparison}
+      <div hidden={comparison !== null}>{children}</div>
+      {outputArea === "below" && completionBanner}
+    </div>
+  );
+};
 
-  const renderCompletionEditor = () => {
-    if (completion && enabled) {
-      return renderMergeEditor(currentCode, completion);
+function renderCompletionComparison(
+  currentCode: string,
+  proposal: string | null,
+  previousCode: string | undefined,
+  onChange: (code: string) => void,
+) {
+  if (proposal !== null) {
+    return (
+      <CompletionComparison
+        originalCode={currentCode}
+        modifiedCode={proposal}
+        onChange={onChange}
+      />
+    );
+  }
+  if (previousCode !== undefined) {
+    return (
+      <CompletionComparison
+        originalCode={previousCode}
+        modifiedCode={currentCode}
+      />
+    );
+  }
+  return null;
+}
+
+function CompletionComparison({
+  originalCode,
+  modifiedCode,
+  onChange,
+}: {
+  originalCode: string;
+  modifiedCode: string;
+  onChange?: (code: string) => void;
+}) {
+  const { theme } = useTheme();
+  return (
+    <CodeMirrorMerge className="cm" theme={theme}>
+      <Original
+        onChange={onChange}
+        editable={onChange !== undefined}
+        readOnly={onChange === undefined}
+        value={originalCode}
+        extensions={baseExtensions}
+      />
+      <Modified
+        value={modifiedCode}
+        editable={false}
+        readOnly={true}
+        extensions={baseExtensions}
+      />
+    </CodeMirrorMerge>
+  );
+}
+
+function AiCompletionPrompt({
+  target,
+  inputRef,
+  showInput,
+  complete,
+  hasCompletion,
+  isLoading,
+  stop,
+  onAccept: handleAcceptCompletion,
+  onReject: handleDeclineCompletion,
+  onClose,
+  runCell,
+}: {
+  target: AiCompletionCell;
+  inputRef: React.RefObject<ReactCodeMirrorRef | null>;
+  showInput: boolean;
+  complete: (
+    prompt: string,
+    includeOtherCells: boolean,
+    runtime: RuntimeManager,
+  ) => Promise<void>;
+  hasCompletion: boolean;
+  isLoading: boolean;
+  stop: () => void;
+  onAccept: () => void;
+  onReject: () => void;
+  onClose: () => void;
+  runCell: () => void;
+}) {
+  const [includeOtherCells, setIncludeOtherCells] = useAtom(
+    includeOtherCellsAtom,
+  );
+  const includeOtherCellsCheckboxId = useId();
+  const runtime = useRuntimeManager();
+  const [draft, setDraft] = useState<{
+    target: AiCompletionCell;
+    text: string;
+  }>();
+  const input =
+    draft?.target === target ? draft.text : (target.initialPrompt ?? "");
+  const setInput = useEvent((text: string) => setDraft({ target, text }));
+  const submit = useEvent((prompt: string) => {
+    void complete(prompt, includeOtherCells, runtime);
+  });
+
+  useEffect(() => {
+    const { initialPrompt, triggerImmediately } = target;
+    if (triggerImmediately && initialPrompt) {
+      const timer = setTimeout(() => submit(initialPrompt), 100);
+      return () => clearTimeout(timer);
     }
-    // If there is no completion and there is previous cell code, it means there is an AI change to the cell.
-    // And we want to render the previous cell code as the original
-    if (!completion && previousCellCode) {
-      return renderMergeEditor(previousCellCode, currentCode);
+  }, [target, submit]);
+
+  useEffect(() => {
+    const prompt = inputRef.current;
+    if (!showInput || prompt?.view?.hasFocus) {
+      return;
     }
-  };
+    const timer = setTimeout(() => {
+      const view = inputRef.current?.view;
+      if (view && !view.hasFocus) {
+        view.focus();
+        selectAllText(view);
+      }
+    }, 100);
+    const cancel = () => clearTimeout(timer);
+    prompt?.editor?.addEventListener("focusin", cancel, { once: true });
+    return () => {
+      cancel();
+      prompt?.editor?.removeEventListener("focusin", cancel);
+    };
+  }, [target, showInput, inputRef]);
+
+  const handleSubmit = () => submit(input);
 
   const completionButtons = (
     <>
@@ -322,115 +444,95 @@ export const AiCompletionEditor: React.FC<Props> = ({
 
   return (
     <div
-      data-ai-input-open={showInput}
-      className={cn("flex flex-col w-full rounded-[inherit]", className)}
+      className={cn(
+        "flex items-center gap-2 px-3 transition-all rounded-[inherit] rounded-b-none duration-300",
+        showInput && "max-h-[400px] border-b min-h-11 visible",
+        !showInput && "max-h-0 min-h-0 invisible",
+      )}
     >
-      <div
-        className={cn(
-          "flex items-center gap-2 px-3 transition-all rounded-[inherit] rounded-b-none duration-300",
-          showInput && "max-h-[400px] border-b min-h-11 visible",
-          !showInput && "max-h-0 min-h-0 invisible",
-        )}
-      >
-        {enabled && (
-          <>
-            <SparklesIcon className="text-(--blue-10) shrink-0" size={16} />
-            <PromptInput
-              inputRef={inputRef}
-              className="h-full my-0 py-2 flex items-center"
-              onClose={() => {
-                stop();
-                declineChange();
-              }}
-              value={input}
-              onChange={setInput}
-              onSubmit={() => {
-                if (!isLoading) {
-                  if (inputRef.current?.view) {
-                    storePrompt(inputRef.current.view);
-                  }
-                  handleSubmit();
-                }
-              }}
-              onKeyDown={createAiCompletionOnKeydown({
-                handleAcceptCompletion,
-                handleDeclineCompletion,
-                isLoading,
-                hasCompletion: completion.trim().length > 0,
-              })}
-            />
+      <SparklesIcon className="text-(--blue-10) shrink-0" size={16} />
+      <PromptInput
+        inputRef={inputRef}
+        className="h-full my-0 py-2 flex items-center"
+        onClose={onClose}
+        value={input}
+        onChange={setInput}
+        onSubmit={() => {
+          if (!isLoading) {
+            if (inputRef.current?.view) {
+              storePrompt(inputRef.current.view);
+            }
+            handleSubmit();
+          }
+        }}
+        onKeyDown={createAiCompletionOnKeydown({
+          handleAcceptCompletion,
+          handleDeclineCompletion,
+          isLoading,
+          hasCompletion,
+        })}
+      />
 
-            <div className="-mr-1.5 py-1.5">
-              <div className="flex flex-row items-center justify-end gap-0.5">
-                <SendButton
-                  isLoading={isLoading}
-                  onStop={stop}
-                  onSendClick={handleSubmit}
-                  isEmpty={!input.trim()}
-                  showStopLabel={true}
-                />
-                <AddContextButton
-                  handleAddContext={() => addContextCompletion(inputRef)}
-                  isLoading={isLoading}
-                />
-                <AIModelDropdown
-                  triggerClassName="h-7 text-xs"
-                  iconSize="small"
-                  forRole="edit"
-                  displayIconOnly={true}
-                  placeholder="Edit model"
-                />
-              </div>
-              {completion && (
-                <div className="mt-1 flex items-center gap-1">
-                  {completionButtons}
-                </div>
-              )}
-            </div>
-
-            <div className="h-full w-px bg-border mx-2" />
-            <Tooltip content="Include code from other cells">
-              <div className="flex flex-row items-start gap-1 overflow-hidden">
-                <Checkbox
-                  data-testid="include-other-cells-checkbox"
-                  id={includeOtherCellsCheckboxId}
-                  checked={includeOtherCells}
-                  onCheckedChange={(checked) =>
-                    setIncludeOtherCells(Boolean(checked))
-                  }
-                />
-                <Label
-                  htmlFor={includeOtherCellsCheckboxId}
-                  className="text-muted-foreground text-xs whitespace-nowrap ellipsis"
-                >
-                  All code
-                </Label>
-              </div>
-            </Tooltip>
-            <Button
-              aria-label="Discard AI completion"
-              data-testid="decline-completion-button"
-              variant="text"
-              size="icon"
-              disabled={isLoading}
-              onClick={() => {
-                stop();
-                declineChange();
-              }}
-            >
-              <XIcon className="text-(--red-10)" size={16} />
-            </Button>
-          </>
+      <div className="-mr-1.5 py-1.5">
+        <div className="flex flex-row items-center justify-end gap-0.5">
+          <SendButton
+            isLoading={isLoading}
+            onStop={stop}
+            onSendClick={handleSubmit}
+            isEmpty={!input.trim()}
+            showStopLabel={true}
+          />
+          <AddContextButton
+            handleAddContext={() => addContextCompletion(inputRef)}
+            isLoading={isLoading}
+          />
+          <AIModelDropdown
+            triggerClassName="h-7 text-xs"
+            iconSize="small"
+            forRole="edit"
+            displayIconOnly={true}
+            placeholder="Edit model"
+          />
+        </div>
+        {hasCompletion && (
+          <div className="mt-1 flex items-center gap-1">
+            {completionButtons}
+          </div>
         )}
       </div>
-      {outputArea === "above" && completionBanner}
-      {renderCompletionEditor()}
-      {(!completion || !enabled) && !previousCellCode && children}
-      {/* By default, show the completion banner below the code */}
-      {outputArea === "below" && completionBanner}
+
+      <div className="h-full w-px bg-border mx-2" />
+      <Tooltip content="Include code from other cells">
+        <div className="flex flex-row items-start gap-1 overflow-hidden">
+          <Checkbox
+            data-testid="include-other-cells-checkbox"
+            id={includeOtherCellsCheckboxId}
+            checked={includeOtherCells}
+            onCheckedChange={(checked) =>
+              setIncludeOtherCells(Boolean(checked))
+            }
+          />
+          <Label
+            htmlFor={includeOtherCellsCheckboxId}
+            className="text-muted-foreground text-xs whitespace-nowrap ellipsis"
+          >
+            All code
+          </Label>
+        </div>
+      </Tooltip>
+      <Button
+        aria-label="Discard AI completion"
+        data-testid="decline-completion-button"
+        variant="text"
+        size="icon"
+        disabled={isLoading}
+        onClick={onClose}
+      >
+        <XIcon className="text-(--red-10)" size={16} />
+      </Button>
     </div>
   );
-};
+}
 
 interface CompletionBannerProps {
   status: "loading" | "generated";
