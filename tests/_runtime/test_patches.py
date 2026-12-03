@@ -35,6 +35,24 @@ class TestMicropip:
         assert "micropip is only available in WASM notebooks" in message
 
     @staticmethod
+    def test_finder_survives_kernel_teardown(
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(
+            sys,
+            "meta_path",
+            [
+                f
+                for f in sys.meta_path
+                if type(f).__name__ != "_MicropipFinder"
+            ],
+        )
+        with mocked_kernel_session():
+            finder = sys.meta_path[-1]
+
+        assert finder.find_spec("micropip", None) is not None
+
+    @staticmethod
     async def test_micropip_available(
         executing_kernel: Kernel, exec_req: ExecReqProvider
     ) -> None:
