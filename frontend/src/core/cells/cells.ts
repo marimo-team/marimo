@@ -18,6 +18,7 @@ import {
   releaseCellOutputAtoms,
 } from "@/core/executions";
 import type { CellColumnId } from "./layout";
+import { arrayShallowEquals } from "@/utils/arrays";
 import { Functions } from "@/utils/functions";
 import { invariant } from "@/utils/invariant";
 import { Logger } from "@/utils/Logger";
@@ -446,35 +447,30 @@ export const runReasonAtom = atom((get) =>
 
 export const needsRunAtom = atom((get) => get(runReasonAtom) !== null);
 
-export const cellErrorsAtom = atom((get) => {
-  const { cellIds, cellData } = get(notebookAtom);
-  const errors = cellIds
-    .map((cellId) => {
-      const output = get(cellOutputAtom(cellId));
-      const { name } = cellData[cellId];
-      if (output !== null && isErrorMime(output.mimetype)) {
-        // Filter out ancestor-stopped errors
-        // These are errors that are caused by a cell that was stopped,
-        // but nothing the user can take action on.
-        invariant(Array.isArray(output.data), "Expected array data");
-        const nonAncestorErrors = output.data.filter(
-          (error) => !error.type.includes("ancestor"),
-        );
-
-        if (nonAncestorErrors.length > 0) {
-          return {
-            output: { ...output, data: nonAncestorErrors },
-            cellId: cellId,
-            cellName: name,
-          };
-        }
-      }
-
+const cellErrorAtom = atomFamily((cellId: CellId) => {
+  const errorOutputAtom = atom((get) => {
+    const output = get(cellOutputAtom(cellId));
+    if (output === null || !isErrorMime(output.mimetype)) {
       return null;
-    })
-    .filter(Boolean);
-  return errors;
+    }
+    invariant(Array.isArray(output.data), "Expected array data");
+    const data = output.data.filter(
+      (error) => !error.type.includes("ancestor"),
+    );
+    return data.length > 0 ? { ...output, data } : null;
+  });
+  const nameAtom = atom((get) => get(cellDataAtom(cellId))?.name);
+  return atom((get) => {
+    const output = get(errorOutputAtom);
+    return output && { output, cellId, cellName: get(nameAtom) };
+  });
 });
+
+export const cellErrorsAtom = selectAtom(
+  atom((get) => get(cellIdsAtom).map((id) => get(cellErrorAtom(id)))),
+  (entries) => entries.filter(Boolean),
+  arrayShallowEquals,
+);
 
 // Layout needs lookup by cell ID. Navigation needs the same headings in document order.
 const orderedCellOutlines = selectAtom(
@@ -616,6 +612,7 @@ export const cellHandleAtom = atomFamily((cellId: CellId) =>
  * @see https://jotai.org/docs/utilities/family#caveat-memory-leaks
  */
 export function releaseCellAtoms(cellId: CellId) {
+  cellErrorAtom.remove(cellId);
   cellDataAtom.remove(cellId);
   cellRuntimeAtom.remove(cellId);
   cellHandleAtom.remove(cellId);
