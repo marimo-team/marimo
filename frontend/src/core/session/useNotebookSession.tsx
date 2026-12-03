@@ -36,7 +36,6 @@ import { notebookCells } from "../cells/utils";
 import { capabilitiesAtom } from "../config/capabilities";
 import { connectionTransportTypeAtom } from "../config/config";
 import { useDataSourceActions } from "../datasets/data-source-connections";
-import { invalidateDataSourceDiscovery } from "../datasets/data-source-discovery";
 import type { ConnectionName } from "../datasets/engines";
 import {
   DiscoverDataSources,
@@ -148,12 +147,6 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
           setCapabilities,
         });
         store.set(savedLayoutAtom, layout);
-        if (!msg.data.resumed) {
-          // A freshly started kernel may expose a different environment
-          // (e.g. new env vars); re-run discovery instead of reusing stale
-          // suggestions from the previous kernel instance.
-          invalidateDataSourceDiscovery();
-        }
         setKioskMode(msg.data.kiosk);
         setStableSessionId(
           (msg.data.stable_session_id as StableSessionId | null | undefined) ??

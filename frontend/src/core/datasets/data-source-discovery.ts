@@ -2,7 +2,8 @@
 
 import { atom } from "jotai";
 import type { components } from "@marimo-team/marimo-api";
-import { waitForConnectionOpenIfNotebook } from "../network/connection";
+import type { RuntimeId } from "@marimo-team/client/protocol";
+import { activeNotebookReplicaAtom } from "../session/active-notebook";
 import { store } from "../state/jotai";
 import { DiscoverDataSources } from "./request-registry";
 
@@ -57,39 +58,37 @@ export function isDetectedSourceConnected(
   );
 }
 
-/**
- * Bumped when discovery should be re-fetched (kernel restart).
- */
-export const dataSourceDiscoveryEpochAtom = atom(0);
+/** A notebook snapshot can arrive before the server has created its session. */
+export const discoveryRuntimeIdAtom = atom((get) => {
+  const replica = get(activeNotebookReplicaAtom);
+  const runtime = replica && get(replica.runtimeAtom);
+  return runtime?.state.status === "ready" ? runtime.id : null;
+});
 
-/**
- * Kernel-managed datasource discovery scans the environment once per epoch.
- * Every consumer shares a single in-flight request.
- */
-let discoveryPromise: Promise<DetectedDataSource[]> | undefined;
-let discoveryEpoch = 0;
+let cached:
+  | {
+      runtimeId: RuntimeId;
+      sources: Promise<DetectedDataSource[]>;
+    }
+  | undefined;
 
 export function fetchDataSourceDiscovery(): Promise<DetectedDataSource[]> {
-  const epoch = store.get(dataSourceDiscoveryEpochAtom);
-  if (!discoveryPromise || discoveryEpoch !== epoch) {
-    discoveryEpoch = epoch;
-    discoveryPromise = waitForConnectionOpenIfNotebook()
-      .then(() => DiscoverDataSources.request({}))
-      .then((result) => result.sources)
-      .catch((error: unknown) => {
-        if (discoveryEpoch === epoch) {
-          discoveryPromise = undefined;
-        }
-        throw error;
-      });
+  const runtimeId = store.get(discoveryRuntimeIdAtom);
+  if (runtimeId === null) {
+    return Promise.resolve([]);
   }
-  return discoveryPromise;
-}
+  if (cached?.runtimeId === runtimeId) {
+    return cached.sources;
+  }
 
-/**
- * Clears the shared discovery cache and triggers consumers to refetch.
- */
-export function invalidateDataSourceDiscovery(): void {
-  discoveryPromise = undefined;
-  store.set(dataSourceDiscoveryEpochAtom, (value) => value + 1);
+  const sources = DiscoverDataSources.request({})
+    .then((result) => result.sources)
+    .catch((error: unknown) => {
+      if (cached?.sources === sources) {
+        cached = undefined;
+      }
+      throw error;
+    });
+  cached = { runtimeId, sources };
+  return sources;
 }
