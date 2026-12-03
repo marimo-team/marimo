@@ -36,10 +36,7 @@ from marimo._server.utils import (
     initialize_asyncio,
     initialize_fd_limit,
 )
-from marimo._server.uvicorn_utils import (
-    get_websocket_protocol,
-    initialize_signals,
-)
+from marimo._server.uvicorn_utils import initialize_signals
 from marimo._server.workspace import (
     DirectoryWorkspace,
     NotebookWorkspace,
@@ -214,8 +211,6 @@ def start(
     """
     Start the server.
     """
-    import packaging.version
-
     config_reader = config_manager
     server_config = config_reader.get_config(hide_secrets=False).server
     is_edit = mode == SessionMode.EDIT
@@ -411,28 +406,9 @@ def start(
     # requires SelectorEventLoop).
     initialize_asyncio()
 
-    if packaging.version.Version(
-        uvicorn.__version__
-    ) >= packaging.version.Version("0.36.0"):
-        # uvicorn 0.36.0 introduced custom event loop policies, and uses a loop
-        # factory instead of asyncio's global event loop policy (the latter was
-        # deprecated in Python 3.14).
-        #
-        # We have to use a SelectorEventLoop on Windows in particular (because
-        # we use the add_reader API); Selector is already the default on Unix.
-        #
-        # The syntax is awkward: <module>:function
-        edit_loop_policy = "asyncio:SelectorEventLoop"
-    else:
-        # Older versions of uvicorn use the globally configured event
-        # loop policy
-        edit_loop_policy = "asyncio"
-
-    # Under uvloop, reading the socket we monitor under add_reader()
-    # occasionally throws BlockingIOError (errno 11, or errno 35,
-    # ...). RUN mode no longer uses a socket (it has no IPC) but EDIT
-    # does, so force asyncio.
-    loop_policy = edit_loop_policy if mode == SessionMode.EDIT else "auto"
+    # Edit mode uses add_reader() for kernel IPC. Use a selector loop on
+    # Windows and avoid intermittent BlockingIOError under uvloop.
+    loop_policy = "asyncio:SelectorEventLoop" if is_edit else "auto"
 
     server = uvicorn.Server(
         uvicorn.Config(
@@ -446,7 +422,6 @@ def start(
             # seconds by default; for some reason breaks the server in
             # mysterious ways (it stops processing requests) in edit mode.
             timeout_keep_alive=300 if mode == SessionMode.RUN else int(1e9),
-            ws=get_websocket_protocol(),
             # ping the websocket once a second to prevent intermittent
             # disconnections
             ws_ping_interval=1,
