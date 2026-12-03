@@ -138,6 +138,8 @@ def test_start_uses_resolved_server_config(
         )
 
     uvicorn_config = server.call_args.args[0]
+    assert uvicorn_config.ws_ping_interval == 1
+    assert uvicorn_config.ws_ping_timeout == 60
     app = uvicorn_config.app
     session_manager = app.state.session_manager
     assert {

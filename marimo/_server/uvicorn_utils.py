@@ -1,14 +1,41 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import asyncio
 import signal
-from typing import Any
+from functools import cached_property
+from typing import Any, Literal
 
 import uvicorn
 
 from marimo import _loggers
 
 LOGGER = _loggers.marimo_logger()
+
+
+def get_websocket_protocol() -> type[asyncio.Protocol] | Literal["auto"]:
+    from packaging.version import Version
+    from websockets import __version__ as websockets_version
+
+    # Uvicorn 0.50 switched its default to Sans-I/O. Earlier versions
+    # use the legacy protocol, which lost its drain lock in websockets 16.
+    if Version(uvicorn.__version__) >= Version("0.50.0") or Version(
+        websockets_version
+    ) < Version("16.0"):
+        return "auto"
+
+    from uvicorn.protocols.websockets.websockets_impl import WebSocketProtocol
+
+    class SerializedDrainProtocol(WebSocketProtocol):
+        @cached_property
+        def _write_lock(self) -> asyncio.Lock:
+            return asyncio.Lock()
+
+        async def drain(self) -> None:
+            async with self._write_lock:
+                await super().drain()
+
+    return SerializedDrainProtocol
 
 
 def initialize_signals() -> None:

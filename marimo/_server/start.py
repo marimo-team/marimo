@@ -36,7 +36,10 @@ from marimo._server.utils import (
     initialize_asyncio,
     initialize_fd_limit,
 )
-from marimo._server.uvicorn_utils import initialize_signals
+from marimo._server.uvicorn_utils import (
+    get_websocket_protocol,
+    initialize_signals,
+)
 from marimo._server.workspace import (
     DirectoryWorkspace,
     NotebookWorkspace,
@@ -443,6 +446,7 @@ def start(
             # seconds by default; for some reason breaks the server in
             # mysterious ways (it stops processing requests) in edit mode.
             timeout_keep_alive=300 if mode == SessionMode.RUN else int(1e9),
+            ws=get_websocket_protocol(),
             # ping the websocket once a second to prevent intermittent
             # disconnections
             ws_ping_interval=1,
