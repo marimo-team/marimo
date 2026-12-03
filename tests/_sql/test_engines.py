@@ -327,6 +327,103 @@ def test_duckdb_execute_in_explain_mode():
     duckdb_conn.close()
 
 
+@pytest.mark.requires("duckdb")
+@pytest.mark.parametrize("autoload", [True, False])
+@pytest.mark.parametrize("error", [None, RuntimeError, KeyboardInterrupt])
+def test_duckdb_explain_restores_extension_autoloading(autoload, error):
+    import duckdb
+
+    with duckdb.connect() as connection:
+        connection.execute(f"SET autoload_known_extensions = {autoload}")
+        engine = DuckDBEngine(connection)
+
+        def execute(query: str) -> None:
+            assert query == "EXPLAIN SELECT 1"
+            assert connection.execute(
+                "SELECT current_setting('autoload_known_extensions')"
+            ).fetchone() == (False,)
+            if error is not None:
+                raise error("interrupted validation")
+
+        with patch.object(engine, "execute", side_effect=execute):
+            if error is KeyboardInterrupt:
+                with pytest.raises(KeyboardInterrupt):
+                    engine.execute_in_explain_mode("SELECT 1")
+            else:
+                assert engine.execute_in_explain_mode("SELECT 1") == (
+                    None,
+                    "interrupted validation" if error else None,
+                )
+
+        assert connection.execute(
+            "SELECT current_setting('autoload_known_extensions')"
+        ).fetchone() == (autoload,)
+
+
+@pytest.mark.requires("duckdb")
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT 1; INSERT INTO calls VALUES (1)",
+        "SELECT 1; LOAD quack; INSERT INTO calls VALUES (1)",
+        "EXPLAIN ANALYZE INSERT INTO calls VALUES (1)",
+        "/* comment */ EXPLAIN (ANALYZE true) INSERT INTO calls VALUES (1)",
+    ],
+)
+def test_duckdb_validation_refuses_executing_statements(query):
+    import duckdb
+
+    with duckdb.connect() as connection:
+        connection.execute("CREATE TABLE calls(n INTEGER)")
+        result, error = DuckDBEngine(connection).execute_in_explain_mode(query)
+        assert result is None
+        assert error is not None
+        assert connection.execute("SELECT * FROM calls").fetchall() == []
+
+
+@pytest.mark.requires("duckdb")
+@pytest.mark.parametrize("state", ["closed", "locked", "aborted"])
+def test_duckdb_validation_returns_setting_errors(state):
+    import duckdb
+
+    connection = duckdb.connect()
+    try:
+        if state == "closed":
+            connection.close()
+        elif state == "locked":
+            connection.execute("SET lock_configuration = true")
+        else:
+            connection.execute(
+                "CREATE TABLE t(n INTEGER PRIMARY KEY); INSERT INTO t VALUES (1)"
+            )
+            connection.execute("BEGIN")
+            with pytest.raises(duckdb.Error):
+                connection.execute("INSERT INTO t VALUES (1)")
+        result, error = DuckDBEngine(connection).execute_in_explain_mode(
+            "SELECT 1"
+        )
+        assert result is None
+        assert error is not None
+        assert ":" in error
+    finally:
+        connection.close()
+
+
+@pytest.mark.requires("duckdb")
+def test_duckdb_validation_explains_missing_extension():
+    import duckdb
+
+    with duckdb.connect() as connection:
+        result, error = DuckDBEngine(connection).execute_in_explain_mode(
+            "SELECT * FROM read_parquet('https://example.invalid/test.parquet')"
+        )
+        assert result is None
+        assert error == (
+            "Validation unavailable: This query needs an unloaded extension. "
+            "Run the cell or load the extension explicitly first."
+        )
+
+
 @pytest.mark.requires("sqlalchemy", "pandas", "polars")
 class TestExecuteExplainModeSQLAlchemy:
     @pytest.fixture
