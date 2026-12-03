@@ -252,6 +252,14 @@ const CommandBlock: React.FC<{
 }) => {
   const [copied, setCopied] = useState(false);
 
+  useEffect(() => {
+    if (!copied) {
+      return;
+    }
+    const timeout = setTimeout(() => setCopied(false), 2000);
+    return () => clearTimeout(timeout);
+  }, [copied]);
+
   const copy = Events.stopPropagation(async (e) => {
     e.preventDefault();
     if (disabled) {
@@ -259,7 +267,6 @@ const CommandBlock: React.FC<{
     }
     await copyToClipboard(command);
     setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
   });
 
   if (multiline) {
