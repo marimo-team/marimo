@@ -7,6 +7,7 @@ import { MockNotebook } from "@/__mocks__/notebook";
 import { cellId } from "@/__tests__/branded";
 import { CONFIG } from "@/core/notebook/document/__tests__/fixtures";
 import {
+  cellOutlinesAtom,
   createNotebookActions,
   notebookAtom,
   notebookOutline,
@@ -21,8 +22,8 @@ function showed(id: string, html: string) {
   return MockExecutions.shown(id, { mimetype: "text/html", data: html });
 }
 
-const firstItem = { name: "First", level: 1, by: { id: "first" } };
-const secondItem = { name: "Second", level: 2, by: { id: "second" } };
+const firstItem = { name: "First", level: 1, id: "first", cellId: first };
+const secondItem = { name: "Second", level: 2, id: "second", cellId: second };
 
 function setup() {
   const store = createStore();
@@ -56,6 +57,33 @@ describe("notebookOutline", () => {
     });
   });
 
+  it("keeps each store's outline identities independent", () => {
+    const firstNotebook = setup();
+    const secondNotebook = setup();
+    const outlines = firstNotebook.store.get(cellOutlinesAtom);
+    const outline = firstNotebook.store.get(notebookOutline);
+    expect(secondNotebook.store.get(cellOutlinesAtom)).toEqual(outlines);
+    expect(secondNotebook.store.get(cellOutlinesAtom)).not.toBe(outlines);
+
+    secondNotebook.report([showed(first, "<h1>Different heading</h1>")]);
+
+    expect(firstNotebook.store.get(cellOutlinesAtom)).toBe(outlines);
+    expect(firstNotebook.store.get(notebookOutline)).toBe(outline);
+    expect(
+      secondNotebook.store.get(notebookOutline).items.map(({ name }) => name),
+    ).toEqual(["Different heading"]);
+  });
+
+  it("returns an empty outline in a runtime without DOMParser", () => {
+    vi.stubGlobal("DOMParser", undefined);
+    try {
+      const { store } = setup();
+      expect(store.get(notebookOutline)).toEqual({ items: [] });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("does not notify outline subscribers when cell code changes", () => {
     const { store } = setup();
     const initial = store.get(notebookOutline);
@@ -83,7 +111,7 @@ describe("notebookOutline", () => {
       showed(second, '<h2 id="second">Second</h2>'),
     ]);
     expect(store.get(notebookOutline)).toEqual({
-      items: [{ name: "Updated", level: 1, by: { id: "updated" } }, secondItem],
+      items: [{ ...firstItem, name: "Updated", id: "updated" }, secondItem],
     });
 
     report([showed(second, '<h2 id="second">Second</h2>')]);
