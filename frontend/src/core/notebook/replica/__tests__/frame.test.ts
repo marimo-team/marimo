@@ -204,3 +204,17 @@ it.each([5, 500])(
     expect(changed).toHaveBeenCalledOnce();
   },
 );
+
+it("replaces discovery from the notebook stream and drops it when the runtime ends", async () => {
+  const { store, frame, receive, advanceFrame } = await setup();
+  const runtime = MockExecutions.runtime();
+  receive({ event: "runtime", data: { runtime } });
+  const kind = "marimo.data_sources";
+  const record = { runtime_id: runtime.id, sources: [] };
+  receive({ event: kind, data: { [kind]: record } });
+  advanceFrame();
+  expect(store.get(frame.dataSourcesAtom)).toEqual(record);
+  receive({ event: "runtime.removed", data: { id: runtime.id } });
+  advanceFrame();
+  expect(store.get(frame.dataSourcesAtom)).toBeNull();
+});

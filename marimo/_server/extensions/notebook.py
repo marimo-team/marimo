@@ -11,6 +11,10 @@ from marimo._server.extensions.breakpoints import (
     _generated as breakpoint_api,
     extension as breakpoints,
 )
+from marimo._server.extensions.data_sources import (
+    _generated as discovery_api,
+    extension as discovery,
+)
 from marimo._server.extensions.scope import NotebookScope, RuntimeAccess
 
 if TYPE_CHECKING:
@@ -46,6 +50,7 @@ class NotebookExtensions:
         self._breakpoints = self.install(
             breakpoints.open, breakpoint_api.event
         )
+        self.install(discovery.open, discovery_api.event)
 
     async def handle(self, call: Call) -> protocol.api.Result:
         """Dispatch a decoded call to the handler installed on this notebook."""
@@ -65,7 +70,7 @@ class NotebookExtensions:
         """
         scope = NotebookScope(self._notebook, self._runtime, event)
         handlers = self._lifetime.enter_context(factory(scope))
-        self._snapshots.append(scope._snapshot)
+        self._snapshots.append(scope.snapshot)
         return handlers
 
     def attach(self, runtime_id: protocol.RuntimeId, session: Session) -> None:

@@ -14,7 +14,7 @@ import type {
 const list = new Intl.ListFormat("en", { type: "conjunction" });
 const title = (kind: string) =>
   kind
-    .split(".")
+    .split(/[._]/)
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join("");
 const carriers = (streams: ReadonlyArray<StreamName>) =>

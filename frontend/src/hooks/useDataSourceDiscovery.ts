@@ -4,23 +4,13 @@ import { useAtomValue } from "jotai";
 import { useMemo } from "react";
 import { dataConnectionsMapAtom } from "@/core/datasets/data-source-connections";
 import {
-  discoveryRuntimeIdAtom,
+  discoveredSourcesAtom,
   type DataSourceDiscoveryGroup,
   type DetectedDataSource,
-  fetchDataSourceDiscovery,
   isDetectedSourceConnected,
   matchesDiscoveryGroup,
 } from "@/core/datasets/data-source-discovery";
 import { storageNamespacesAtom } from "@/core/storage/state";
-import { useAsyncData } from "./useAsyncData";
-
-/**
- * Reusable UI-facing hook for kernel-managed datasource discovery.
- */
-export function useDataSourceDiscovery() {
-  const runtimeId = useAtomValue(discoveryRuntimeIdAtom);
-  return useAsyncData(fetchDataSourceDiscovery, [runtimeId]);
-}
 
 /**
  * Detected sources from the kernel environment that are not already backed
@@ -29,7 +19,7 @@ export function useDataSourceDiscovery() {
 export function useDetectedDataSources(
   group?: DataSourceDiscoveryGroup,
 ): DetectedDataSource[] {
-  const { data } = useDataSourceDiscovery();
+  const data = useAtomValue(discoveredSourcesAtom);
   const connections = useAtomValue(dataConnectionsMapAtom);
   const storageNamespaces = useAtomValue(storageNamespacesAtom);
 

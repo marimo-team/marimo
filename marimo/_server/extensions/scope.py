@@ -3,13 +3,17 @@
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 from typing import TYPE_CHECKING, Generic, Protocol, TypeVar
 
 from msgspec import UNSET, UnsetType
 
 from marimo._core.errors import Conflict
+from marimo._core.ids import mint
 from marimo._core.stream import RoutedEvent, utcnow
+from marimo._session.extensions.types import EventAwareExtension
+from marimo._types.ids import RequestId
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -18,6 +22,7 @@ if TYPE_CHECKING:
     from marimo._core import protocol
     from marimo._core.notebook import Notebook
     from marimo._core.stream import ExtensionEvent
+    from marimo._messaging.types import KernelMessage
     from marimo._runtime.commands import CommandMessage
     from marimo._session.session import Session
 
@@ -45,6 +50,39 @@ class EventFactory(Protocol[_Record_contra]):
     ) -> ExtensionEvent: ...
 
 
+class _CorrelatedReply(Protocol):
+    @property
+    def request_id(self) -> RequestId: ...
+
+
+_Reply = TypeVar("_Reply", bound=_CorrelatedReply)
+
+
+class _PendingReply(EventAwareExtension, Generic[_Reply]):
+    def __init__(self, reply_type: type[_Reply]) -> None:
+        super().__init__()
+        self.request_id = mint(RequestId, "req")
+        self.reply_type = reply_type
+        self.future: asyncio.Future[_Reply] = (
+            asyncio.get_running_loop().create_future()
+        )
+
+    def on_notification_decoded(
+        self, session: Session, raw: KernelMessage, notification: object
+    ) -> None:
+        del session, raw
+        if (
+            isinstance(notification, self.reply_type)
+            and notification.request_id == self.request_id
+            and not self.future.done()
+        ):
+            self.future.set_result(notification)
+
+    def on_detach(self) -> None:
+        self.future.cancel()
+        super().on_detach()
+
+
 class RuntimeAccess:
     """Access the notebook's current kernel session across runtime restarts."""
 
@@ -57,6 +95,23 @@ class RuntimeAccess:
         if self._session is None:
             raise Conflict("The runtime is not ready")
         self._session.put_control_request(command, from_consumer_id=None)
+
+    async def request(
+        self,
+        command: Callable[[RequestId], CommandMessage],
+        reply: type[_Reply],
+    ) -> _Reply:
+        """Send a command and await the matching reply from this session.
+
+        The listener is installed before sending and removed when the caller
+        resumes or is cancelled. Other requests may complete in any order.
+        """
+        if self._session is None:
+            raise Conflict("The runtime is not ready")
+        pending = _PendingReply(reply)
+        with self._session.scoped(pending):
+            self.send(command(pending.request_id))
+            return await pending.future
 
     @contextmanager
     def while_ready(self, bind: RuntimeBinding) -> Iterator[None]:
@@ -144,11 +199,11 @@ class NotebookScope(Generic[_Record]):
             )
         return record
 
-    def _snapshot(self) -> RoutedEvent | None:
+    def snapshot(self) -> RoutedEvent | None:
         """Build this extension's contribution to a notebook snapshot.
 
-        `NotebookExtensions.install` saves this method for
-        `NotebookExtensions.snapshot` to call on a fresh snapshot or reset.
+        The host includes this event when a new subscriber connects or
+        the stream resets.
         """
         if self._record is None:
             return None

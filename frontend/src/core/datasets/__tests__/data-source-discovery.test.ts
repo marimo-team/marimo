@@ -1,16 +1,10 @@
 /* Copyright 2026 Marimo. All rights reserved. */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { requestId } from "@/__tests__/branded";
-import type { DataSourceDiscoveryResult } from "@/core/kernel/messages";
-import { MockExecutions } from "@/__mocks__/executions";
-import { store } from "@/core/state/jotai";
+import { describe, expect, it } from "vitest";
 import {
-  fetchDataSourceDiscovery,
   isDetectedSourceConnected,
   matchesDiscoveryGroup,
   type DetectedDataSource,
 } from "../data-source-discovery";
-import { DiscoverDataSources } from "../request-registry";
 
 function source(
   overrides: Partial<DetectedDataSource> &
@@ -25,109 +19,6 @@ function source(
     ...overrides,
   };
 }
-
-describe("fetchDataSourceDiscovery", () => {
-  beforeEach(({ task }) => {
-    MockExecutions.seed(store, [], {
-      ...MockExecutions.runtime(),
-      id: task.id,
-    });
-  });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
-  it("shares a single in-flight request across concurrent callers", async () => {
-    const request = vi
-      .spyOn(DiscoverDataSources, "request")
-      .mockResolvedValue({ request_id: requestId("request-id"), sources: [] });
-
-    await Promise.all([
-      fetchDataSourceDiscovery(),
-      fetchDataSourceDiscovery(),
-      fetchDataSourceDiscovery(),
-    ]);
-
-    expect(request).toHaveBeenCalledTimes(1);
-  });
-
-  it("re-runs discovery after the runtime changes", async () => {
-    const request = vi
-      .spyOn(DiscoverDataSources, "request")
-      .mockResolvedValue({ request_id: requestId("request-id"), sources: [] });
-
-    await fetchDataSourceDiscovery();
-    MockExecutions.seed(store, [], MockExecutions.runtime());
-    await fetchDataSourceDiscovery();
-
-    expect(request).toHaveBeenCalledTimes(2);
-  });
-
-  it("clears the cache on failure so the next call retries", async () => {
-    const request = vi
-      .spyOn(DiscoverDataSources, "request")
-      .mockRejectedValueOnce(new Error("boom"))
-      .mockResolvedValueOnce({
-        request_id: requestId("request-id"),
-        sources: [],
-      });
-
-    await expect(fetchDataSourceDiscovery()).rejects.toThrow("boom");
-    await expect(fetchDataSourceDiscovery()).resolves.toEqual([]);
-    expect(request).toHaveBeenCalledTimes(2);
-  });
-
-  it("does not clear a newer cache entry when an invalidated request fails", async () => {
-    let rejectFirstRequest: ((error: Error) => void) | undefined;
-    const firstRequest = new Promise<DataSourceDiscoveryResult>(
-      (_resolve, reject) => {
-        rejectFirstRequest = reject;
-      },
-    );
-    const request = vi
-      .spyOn(DiscoverDataSources, "request")
-      .mockReturnValueOnce(firstRequest)
-      .mockResolvedValueOnce({
-        request_id: requestId("request-id"),
-        sources: [],
-      });
-
-    const staleResult = fetchDataSourceDiscovery().catch((error) => error);
-    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
-    MockExecutions.seed(store, [], MockExecutions.runtime());
-    await fetchDataSourceDiscovery();
-
-    rejectFirstRequest?.(new Error("stale request failed"));
-    await staleResult;
-    await fetchDataSourceDiscovery();
-
-    expect(request).toHaveBeenCalledTimes(2);
-  });
-
-  it("returns sources from the kernel", async () => {
-    const sources: DetectedDataSource[] = [
-      source({
-        id: "postgres",
-        integration: "postgres",
-        category: "database",
-        displayName: "PostgreSQL",
-      }),
-      source({
-        id: "mysql",
-        integration: "mysql",
-        category: "database",
-        displayName: "MySQL",
-      }),
-    ];
-    vi.spyOn(DiscoverDataSources, "request").mockResolvedValue({
-      request_id: requestId("request-id"),
-      sources,
-    });
-
-    await expect(fetchDataSourceDiscovery()).resolves.toEqual(sources);
-  });
-});
 
 describe("matchesDiscoveryGroup", () => {
   const postgres = source({

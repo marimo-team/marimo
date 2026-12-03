@@ -1536,6 +1536,133 @@ export type MarimoBreakpointsEventOutput = zod.output<
   typeof MarimoBreakpointsEvent
 >;
 
+export const DiscoveryOrigin = zod.object({
+  type: zod.enum(["environment", "configuration"]),
+  label: zod.string(),
+});
+
+export type DiscoveryOrigin = zod.input<typeof DiscoveryOrigin>;
+export type DiscoveryOriginOutput = zod.output<typeof DiscoveryOrigin>;
+
+export const DiscoveryEnvironmentVariable = zod.object({
+  kind: zod.enum(["environment-variable"]),
+  name: zod.string(),
+});
+
+export type DiscoveryEnvironmentVariable = zod.input<
+  typeof DiscoveryEnvironmentVariable
+>;
+export type DiscoveryEnvironmentVariableOutput = zod.output<
+  typeof DiscoveryEnvironmentVariable
+>;
+
+export const DiscoverySafeLiteral = zod.object({
+  kind: zod.enum(["safe-literal"]),
+  value: zod.string(),
+});
+
+export type DiscoverySafeLiteral = zod.input<typeof DiscoverySafeLiteral>;
+export type DiscoverySafeLiteralOutput = zod.output<
+  typeof DiscoverySafeLiteral
+>;
+
+export const DiscoveryConfiguration = zod.object({
+  field: zod.string(),
+  value: zod.union([DiscoveryEnvironmentVariable, DiscoverySafeLiteral]),
+});
+
+export type DiscoveryConfiguration = zod.input<typeof DiscoveryConfiguration>;
+export type DiscoveryConfigurationOutput = zod.output<
+  typeof DiscoveryConfiguration
+>;
+
+export const DiscoveryDialect = zod.object({
+  kind: zod.enum(["dialect"]),
+  substrings: zod.array(zod.string()),
+});
+
+export type DiscoveryDialect = zod.input<typeof DiscoveryDialect>;
+export type DiscoveryDialectOutput = zod.output<typeof DiscoveryDialect>;
+
+export const DiscoveryStorage = zod.object({
+  kind: zod.enum(["storage"]),
+  protocols: zod.array(zod.string()),
+  backendTypes: zod.array(zod.string()),
+});
+
+export type DiscoveryStorage = zod.input<typeof DiscoveryStorage>;
+export type DiscoveryStorageOutput = zod.output<typeof DiscoveryStorage>;
+
+export const DetectedDataSource = zod.object({
+  id: zod.string(),
+  integration: zod.string(),
+  category: zod.enum(["database", "catalog", "object-storage"]),
+  displayName: zod.string(),
+  confidence: zod.enum(["high", "medium"]),
+  origins: zod.array(DiscoveryOrigin),
+  configuration: zod.array(DiscoveryConfiguration),
+  code: zod.string(),
+  hidesWhen: zod.union([DiscoveryDialect, DiscoveryStorage]),
+});
+
+export type DetectedDataSource = zod.input<typeof DetectedDataSource>;
+export type DetectedDataSourceOutput = zod.output<typeof DetectedDataSource>;
+
+export const DiscoveredDataSources = zod
+  .object({
+    runtime_id: RuntimeId,
+    sources: zod.array(DetectedDataSource),
+  })
+  .describe(
+    "Database and storage connections suggested by the kernel environment when this runtime became ready.",
+  );
+
+export type DiscoveredDataSources = zod.input<typeof DiscoveredDataSources>;
+export type DiscoveredDataSourcesOutput = zod.output<
+  typeof DiscoveredDataSources
+>;
+
+export const MarimoDataSourcesMessage = zod
+  .object({
+    request_id: zod
+      .string()
+      .optional()
+      .describe(
+        "The `Idempotency-Key` of the request that caused this event. Omitted when no request did, and on snapshots unless that request's work is still in progress.",
+      ),
+    time: Timestamp.optional().describe(
+      "When the host published this event. Present on live and replayed events; omitted on snapshots.",
+    ),
+    "marimo.data_sources": DiscoveredDataSources,
+  })
+  .describe(
+    "The data of the `marimo.data_sources` event. The marimo.data_sources as it now is.",
+  );
+
+export type MarimoDataSourcesMessage = zod.input<
+  typeof MarimoDataSourcesMessage
+>;
+export type MarimoDataSourcesMessageOutput = zod.output<
+  typeof MarimoDataSourcesMessage
+>;
+
+export const MarimoDataSourcesEvent = zod
+  .object({
+    event: zod.enum(["marimo.data_sources"]),
+    id: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe("The resume cursor. Omitted on snapshot and reset events."),
+    data: MarimoDataSourcesMessage,
+  })
+  .describe("The `marimo.data_sources` event, carried by the notebook stream.");
+
+export type MarimoDataSourcesEvent = zod.input<typeof MarimoDataSourcesEvent>;
+export type MarimoDataSourcesEventOutput = zod.output<
+  typeof MarimoDataSourcesEvent
+>;
+
 export const JsonValue = zod.json();
 
 export type JsonValue = zod.input<typeof JsonValue>;
@@ -1986,6 +2113,7 @@ export const Event = zod
     VariableEvent,
     AnalysisEvent,
     MarimoBreakpointsEvent,
+    MarimoDataSourcesEvent,
     CustomEvent,
     ProjectRemovedEvent,
     NotebookRemovedEvent,
@@ -2040,6 +2168,7 @@ export const NotebookStreamEvent = zod
     VariableEvent,
     AnalysisEvent,
     MarimoBreakpointsEvent,
+    MarimoDataSourcesEvent,
     CustomEvent,
     NotebookRemovedEvent,
     CellRemovedEvent,
@@ -2074,10 +2203,11 @@ export const ObjectKind = zod
     "variable",
     "analysis",
     "marimo.breakpoints",
+    "marimo.data_sources",
     "custom",
   ])
   .describe(
-    "The kinds a stream carries, and the values `kinds` accepts. The catalog stream carries host, project, notebook, runtime, and attachment. A notebook's stream carries notebook, document, cell, runtime, attachment, run, execution, output, console, input, variable, analysis, marimo.breakpoints, and custom. Custom events describe occurrences rather than object state.",
+    "The kinds a stream carries, and the values `kinds` accepts. The catalog stream carries host, project, notebook, runtime, and attachment. A notebook's stream carries notebook, document, cell, runtime, attachment, run, execution, output, console, input, variable, analysis, marimo.breakpoints, marimo.data_sources, and custom. Custom events describe occurrences rather than object state.",
   );
 
 export type ObjectKind = zod.input<typeof ObjectKind>;

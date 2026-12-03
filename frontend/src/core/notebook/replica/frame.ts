@@ -13,6 +13,7 @@ export type FrameSource = Pick<
   | "analysisAtom"
   | "executionsAtom"
   | "resultsAtom"
+  | "dataSourcesAtom"
   | "runtimeAtom"
 >;
 
@@ -36,6 +37,7 @@ export function createReplicaFrame(
     executions: get(replica.executionsAtom),
     results: get(replica.resultsAtom),
     runtime: get(replica.runtimeAtom),
+    dataSources: get(replica.dataSourcesAtom),
   }));
   const frameAtom = atom(store.get(currentAtom));
   const publish = oncePerFrame(
@@ -55,6 +57,7 @@ export function createReplicaFrame(
     analysisAtom: atom((get) => get(frameAtom).analysis),
     executionsAtom: atom((get) => get(frameAtom).executions),
     resultsAtom: atom((get) => get(frameAtom).results),
+    dataSourcesAtom: atom((get) => get(frameAtom).dataSources),
     runtimeAtom: atom((get) => get(frameAtom).runtime),
   };
 }

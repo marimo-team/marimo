@@ -12,15 +12,17 @@ export function defineHostExtension<
   const Endpoints extends readonly [
     HttpApiEndpoint.Constraint,
     ...HttpApiEndpoint.Constraint[],
-  ],
->(extension: { name: Name; record: S; endpoints: Endpoints }) {
+  ] = never,
+>(extension: { name: Name; record: S; endpoints?: Endpoints }) {
   const { name, record, endpoints } = extension;
   const prefix = `/extensions/${name}/notebooks/:notebook_id` as const;
-  const group = makeGroup(name, ...endpoints).prefix(prefix);
+  const groups = endpoints
+    ? [makeGroup(name, ...endpoints).prefix(prefix)]
+    : [];
   return {
     name,
     ...defineFeature({
-      groups: [group],
+      groups,
       objects: [
         { kind: name, schema: record, streams: ["notebook"], removable: false },
       ],

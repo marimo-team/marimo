@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, TypeAlias
 
 from marimo._core.stream import event_name
 from marimo._server.extensions.breakpoints import _generated as breakpoints
+from marimo._server.extensions.data_sources import _generated as data_sources
 
 if TYPE_CHECKING:
     from marimo._core import protocol
@@ -15,7 +16,12 @@ if TYPE_CHECKING:
 Call: TypeAlias = breakpoints.Call
 Operation: TypeAlias = type[breakpoints.Replace]
 OPERATIONS = breakpoints.OPERATIONS
-KINDS = frozenset({event_name(breakpoints.MarimoBreakpointsEvent)})
+KINDS = frozenset(
+    {
+        event_name(breakpoints.MarimoBreakpointsEvent),
+        event_name(data_sources.MarimoDataSourcesEvent),
+    }
+)
 
 
 async def handle(call: Call, bridge: SessionBridge) -> protocol.api.Result:

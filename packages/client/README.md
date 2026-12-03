@@ -102,6 +102,20 @@ notebook's `operations` list includes `notebook.extensions.breakpoints.replace`,
 you can set its breakpoints even before starting a runtime. The set survives
 runtime restarts and is available on the notebook stream as `marimo.breakpoints`.
 
+Subscribe to `marimo.data_sources` to read the database and storage connections
+suggested by the kernel environment. Discovery runs once when the runtime
+becomes ready. A fresh subscription includes the result as soon as it is
+available, including an empty list when the kernel found no sources.
+
+```ts
+for await (const event of notebook.events({ kinds: ["marimo.data_sources"] })) {
+  if (event.event === "marimo.data_sources") {
+    const { runtime_id, sources } = event.data["marimo.data_sources"];
+    console.log(runtime_id, sources.map((source) => source.displayName));
+  }
+}
+```
+
 Problems form a discriminated union. Checking `type` makes the fields for that
 problem available without presence checks:
 

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -54,6 +55,11 @@ from marimo._runtime.layout.layout import (
     LayoutConfig,
     layout_config_to_data_uri,
 )
+from marimo._server.extensions.data_sources import (
+    _generated as discovery_api,
+    extension as discovery,
+)
+from marimo._server.extensions.scope import NotebookScope
 from marimo._server.host import document as documents
 from marimo._server.host.analysis import HostAnalyzer
 from marimo._server.host.events import EditorNotifications, serialize_event
@@ -414,6 +420,9 @@ class PyodideNotebook:
         self._load_packages: Callable[[str], Awaitable[None]] | None = None
         self._allow_input = False
         self._backend: WorkerBackend | None = None
+        self._discovery: (
+            NotebookScope[discovery_api.DiscoveredDataSources] | None
+        ) = None
         self.host = Host(operations=_OPERATIONS)
         project_id = mint(protocol.ProjectId, "p")
         self.id = mint(protocol.NotebookId, "n")
@@ -465,6 +474,8 @@ class PyodideNotebook:
             saved_etag=document.etag,
             analyzer=HostAnalyzer(),
         )
+        if self._session.mode is SessionMode.EDIT:
+            self._discovery = NotebookScope(notebook, discovery_api.event)
         # The page starts the kernel; the notebook adopts it as its runtime.
         notebook.adopt(backend.attach)
         return notebook
@@ -476,6 +487,21 @@ class PyodideNotebook:
             return
         if notebook is not None:
             notebook.observe(message)
+            if self._discovery is not None:
+                if isinstance(message, be.Running):
+                    # The worker hosts the kernel in this process.
+                    from marimo._data.data_source_discovery.discover import (
+                        discover_data_sources,
+                    )
+
+                    self._discovery.put(
+                        discovery.record(
+                            message.runtime_id,
+                            discover_data_sources(os.environ),
+                        )
+                    )
+                elif isinstance(message, (be.Stopped, be.Exited)):
+                    self._discovery.clear()
 
     async def _load_packages_for(self, code: str) -> None:
         if self._load_packages is not None:
@@ -538,6 +564,12 @@ class PyodideNotebook:
 
         # Snapshot and subscriptions are established in the same event-loop turn.
         initial = self.host.events(cursor, notebook_id=self.id, kinds=wanted)
+        if self._discovery is not None and (
+            cursor is None or isinstance(initial[0].event, protocol.ResetEvent)
+        ):
+            event = self._discovery.snapshot()
+            if event is not None and event.wanted(wanted):
+                initial.insert(-1, event)
         unsubscribe = self.host.subscribe(
             lambda event: emit(serialize_event(event)),
             notebook_id=self.id,

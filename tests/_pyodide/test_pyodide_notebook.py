@@ -607,3 +607,24 @@ async def test_save_includes_kernel_document_edits(bridge):
         "y = 8",
     ]
     assert bridge.session._queue_manager.control_queue.empty()
+
+
+async def test_discovery_is_retained_when_a_worker_editor_reconnects(
+    bridge: PyodideBridge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kind = "marimo.data_sources"
+    for key in ("PGHOST", "PGUSER", "PGDATABASE"):
+        monkeypatch.setenv(key, "worker-discovery-test")
+    updates: asyncio.Queue[str] = asyncio.Queue()
+    await bridge.notebook.subscribe("first", None, updates.put_nowait, kind)
+    assert json.loads(await updates.get())["event"] == "ready"
+    bridge.session.started.set()
+    event = json.loads(await asyncio.wait_for(updates.get(), timeout=5))
+    record = event["data"][kind]
+    assert any(
+        source["integration"] == "postgres" for source in record["sources"]
+    )
+    monkeypatch.delenv("PGHOST")
+    await bridge.notebook.subscribe("second", None, updates.put_nowait, kind)
+    assert json.loads(await updates.get())["data"] == {kind: record}
+    assert json.loads(await updates.get())["event"] == "ready"

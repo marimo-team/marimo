@@ -36,7 +36,6 @@ import { connectionTransportTypeAtom } from "../config/config";
 import { useDataSourceActions } from "../datasets/data-source-connections";
 import type { ConnectionName } from "../datasets/engines";
 import {
-  DiscoverDataSources,
   PreviewSQLSchemaList,
   PreviewSQLTable,
   PreviewSQLTableList,
@@ -288,7 +287,7 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
         ValidateSQL.resolve(msg.data.request_id as RequestId, msg.data);
         return;
       case "data-source-discovery-result":
-        DiscoverDataSources.resolve(msg.data.request_id as RequestId, msg.data);
+        // Discovery is retained on the notebook stream.
         return;
       case "secret-keys-result":
         SECRETS_REGISTRY.resolve(msg.data.request_id, msg.data);

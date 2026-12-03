@@ -445,7 +445,6 @@ export class IslandsPyodideBridge implements RunRequests, EditRequests {
   public previewSQLTableList = throwNotImplemented;
   public previewSQLSchemaList = throwNotImplemented;
   public previewDataSourceConnection = throwNotImplemented;
-  public discoverDataSources = throwNotImplemented;
   public validateSQL = throwNotImplemented;
   public openFile = throwNotImplemented;
   public getFileRoots = throwNotImplemented;

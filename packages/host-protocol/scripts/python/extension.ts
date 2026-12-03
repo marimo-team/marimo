@@ -65,7 +65,7 @@ export function extensionModule(
         : `protocol.api.answered(${op.status}, ${call})`;
     return `        case ${op.name}.Call():\n            return ${reply}`;
   });
-  const source = `${body}
+  const recordSource = `${body}
 
 
 class ${record.event}(ExtensionEvent, frozen=True, tag="${record.field}"):
@@ -74,7 +74,11 @@ class ${record.event}(ExtensionEvent, frozen=True, tag="${record.field}"):
 
 def event(record: ${record.body}, *, request_id: str | UnsetType = UNSET, time: datetime | UnsetType = UNSET) -> ${record.event}:
     return ${record.event}(${record.message}(${record.field.replaceAll(".", "_")}=record, request_id=request_id, time=time))
-
+`;
+  const source =
+    endpoints.length === 0
+      ? recordSource
+      : `${recordSource}
 
 ${endpoints.map((op) => operation(op, op.name)).join("\n\n")}
 
@@ -106,10 +110,14 @@ ${cases.join("\n")}
 # ruff: noqa: TC003 - msgspec resolves annotations at runtime
 """Python bindings for the \`${extension.name}\` notebook extension.
 
-Each operation defines a \`Call\` type for its decoded request and a
+${
+  endpoints.length === 0
+    ? "The host publishes this read-only record with `event`."
+    : `Each operation defines a \`Call\` type for its decoded request and a
 \`Result\` type for its handler's response. The host uses \`event\`
 to publish the extension's record and \`handle\` to dispatch a call to
-the handlers for one notebook.
+the handlers for one notebook.`
+}
 """
 
 from __future__ import annotations
@@ -120,8 +128,7 @@ ${imports("typing", ["TYPE_CHECKING", "Annotated", "Any", "Final", "Literal", "N
 import msgspec
 ${imports("msgspec", ["UNSET", "Meta", "Struct", "UnsetType"]).join("\n")}
 
-from marimo._core import protocol, result
-${[...imports("marimo._core.protocol", [...portable].toSorted()), ...imports("marimo._core.protocol.api", ["CommonProblem", "MutationProblem"])].join("\n")}
+${[...imports("marimo._core", ["protocol", "result"]), ...imports("marimo._core.protocol", [...portable].toSorted()), ...imports("marimo._core.protocol.api", ["CommonProblem", "MutationProblem"])].join("\n")}
 from marimo._core.stream import ExtensionEvent
 
 ${source}`;

@@ -4,7 +4,8 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from contextlib import contextmanager
+from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
 
 import pytest
@@ -16,9 +17,13 @@ from marimo._messaging.notification import NotificationMessage
 from marimo._messaging.serde import serialize_kernel_message
 from marimo._session.consumer import SessionConsumer
 from marimo._session.events import SessionEventBus
+from marimo._session.extensions.types import SessionExtension
 from marimo._session.model import ConnectionState, SessionMode
 from marimo._session.types import KernelState
 from marimo._types.ids import ConsumerId
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 
 class FakeSession:
@@ -44,6 +49,16 @@ class FakeSession:
         self.session_view = MagicMock()
         self.config_manager = MagicMock()
         self.config_manager.get_config.return_value = DEFAULT_CONFIG
+
+    @contextmanager
+    def scoped(
+        self, extension: SessionExtension
+    ) -> Iterator[SessionExtension]:
+        extension.on_attach(self, self.event_bus)  # type: ignore[arg-type]
+        try:
+            yield extension
+        finally:
+            extension.on_detach()
 
     def connect_consumer(
         self, consumer: SessionConsumer, *, main: bool
@@ -96,6 +111,7 @@ class FakeSession:
     def broadcast(self, notification: Any) -> None:
         """Send a notification to every consumer."""
         message = serialize_kernel_message(notification)
+        self.event_bus.emit_notification_sent(self, message, notification)  # type: ignore[arg-type]
         for consumer, _ in list(self.consumers):
             consumer.notify(message)
 
