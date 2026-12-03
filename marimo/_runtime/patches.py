@@ -90,6 +90,7 @@ class _MicropipFinder(MetaPathFinder):
         path: Sequence[str] | None = None,
         target: types.ModuleType | None = None,
     ) -> ModuleSpec | None:
+        del path, target
         if fullname == "micropip":
             return spec_from_loader(fullname, _MicropipLoader())
         return None
