@@ -26,6 +26,8 @@ import { viewStateAtom } from "@/core/mode";
 import { useEventListener } from "@/hooks/useEventListener";
 import { useIframeCapabilities } from "@/hooks/useIframeCapabilities";
 import { useOverflowDetection } from "@/hooks/useOverflowDetection";
+import { LazyRestored } from "@/plugins/core/lazy-restored";
+import { OutputCellContext } from "@/plugins/core/output-cell";
 import { renderHTML } from "@/plugins/core/RenderHTML";
 import { Banner } from "@/plugins/impl/common/error-banner";
 import type { TopLevelFacetedUnitSpec } from "@/plugins/impl/data-explorer/queries/types";
@@ -70,6 +72,7 @@ export const OutputRenderer: React.FC<{
   cellId?: CellId;
   onRefactorWithAI?: OnRefactorWithAI;
   wrapText?: boolean;
+  alwaysSanitizeHtml?: boolean;
   metadata?: { width?: number; height?: number };
   renderFallback?: (mimetype: MimeType) => React.ReactNode;
 }> = memo((props) => {
@@ -78,6 +81,7 @@ export const OutputRenderer: React.FC<{
     onRefactorWithAI,
     cellId,
     wrapText,
+    alwaysSanitizeHtml = false,
     metadata,
     renderFallback,
   } = props;
@@ -116,7 +120,7 @@ export const OutputRenderer: React.FC<{
         <HtmlOutput
           className={channel}
           html={data}
-          alwaysSanitizeHtml={false}
+          alwaysSanitizeHtml={alwaysSanitizeHtml}
         />
       );
 
@@ -209,10 +213,15 @@ export const OutputRenderer: React.FC<{
     case "application/vnd.vega.v5+json":
     case "application/vnd.vegalite.v6+json":
     case "application/vnd.vega.v6+json":
-      return <VegaOutput spec={parsedJsonData as TopLevelFacetedUnitSpec} />;
+      return (
+        <LazyRestored kind="chart">
+          <VegaOutput spec={parsedJsonData as TopLevelFacetedUnitSpec} />
+        </LazyRestored>
+      );
     case "application/vnd.marimo+mimebundle":
       return (
         <MimeBundleOutputRenderer
+          alwaysSanitizeHtml={alwaysSanitizeHtml}
           channel={channel}
           data={parsedJsonData as Record<MimeType, OutputMessage>}
         />
@@ -252,7 +261,8 @@ const MimeBundleOutputRenderer: React.FC<{
   channel: OutputMessage["channel"];
   data: MimeBundleOrTuple;
   cellId?: CellId;
-}> = memo(({ data, channel, cellId }) => {
+  alwaysSanitizeHtml: boolean;
+}> = memo(({ data, channel, cellId, alwaysSanitizeHtml }) => {
   const mimebundle = Array.isArray(data) ? data[0] : data;
   const { mode } = useAtomValue(viewStateAtom);
   const appView = mode === "present" || mode === "read";
@@ -278,6 +288,7 @@ const MimeBundleOutputRenderer: React.FC<{
   if (mimeEntries.length === 1) {
     return (
       <OutputRenderer
+        alwaysSanitizeHtml={alwaysSanitizeHtml}
         cellId={cellId}
         message={{
           channel: channel,
@@ -315,6 +326,7 @@ const MimeBundleOutputRenderer: React.FC<{
             <TabsContent key={mime} value={mime}>
               <ErrorBoundary>
                 <OutputRenderer
+                  alwaysSanitizeHtml={alwaysSanitizeHtml}
                   cellId={cellId}
                   message={{
                     channel: channel,
@@ -389,7 +401,9 @@ export const OutputArea = React.memo(
             className,
           )}
         >
-          <OutputRenderer cellId={cellId} message={output} />
+          <OutputCellContext value={cellId}>
+            <OutputRenderer cellId={cellId} message={output} />
+          </OutputCellContext>
         </Container>
       </ErrorBoundary>
     );

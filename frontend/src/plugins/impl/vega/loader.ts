@@ -4,6 +4,8 @@ import { tableFromIPC } from "@uwdata/flechette";
 import type { Loader as VegaLoader } from "vega";
 // @ts-expect-error vega-loader has no types
 import { loader as createVegaLoader } from "vega-loader";
+import type { CellId } from "@/core/cells/ids";
+import { hasTrustedNotebookContext } from "@/core/static/export-context";
 import { resolveTrustedDataFetchUrl } from "@/plugins/core/trusted-url";
 import { Logger } from "@/utils/Logger";
 import { Objects } from "@/utils/objects";
@@ -149,8 +151,12 @@ typeParsers.boolean = customBooleanParser;
 
 export const vegaLoader = createBatchedLoader();
 
-function trustedDataUrl(url: string): string {
-  const href = resolveTrustedDataFetchUrl(url);
+function trustedDataUrl(
+  url: string,
+  cellId: CellId | null,
+  trusted: boolean,
+): string {
+  const href = resolveTrustedDataFetchUrl(url, cellId, trusted);
   if (href === null) {
     throw new Error(`Run the notebook to load data from ${url}`);
   }
@@ -163,13 +169,17 @@ function trustedDataUrl(url: string): string {
  * Link URLs (`context: "href"`) are navigated to, not fetched, so they are
  * left to the wrapped loader.
  */
-function withTrustedDataUrls(loader: VegaLoader): VegaLoader {
+function withTrustedDataUrls(
+  loader: VegaLoader,
+  cellId: CellId | null,
+): VegaLoader {
   return {
     ...loader,
     async sanitize(uri, options) {
+      const trusted = hasTrustedNotebookContext(cellId);
       const result = await loader.sanitize(uri, options);
       if (options?.context !== "href") {
-        result.href = trustedDataUrl(result.href);
+        result.href = trustedDataUrl(result.href, cellId, trusted);
       }
       return result;
     },
@@ -181,13 +191,17 @@ function withTrustedDataUrls(loader: VegaLoader): VegaLoader {
  * `usermeta.embedOptions.loader` options when it is given a loader, so the
  * loader is built from those options.
  */
-export function createEmbedLoader(spec: { usermeta?: unknown }): VegaLoader {
+export function createEmbedLoader(
+  spec: { usermeta?: unknown },
+  cellId: CellId | null = null,
+): VegaLoader {
   const usermeta = spec.usermeta as
     | { embedOptions?: { loader?: unknown } }
     | undefined;
   const options = usermeta?.embedOptions?.loader;
   return withTrustedDataUrls(
     createVegaLoader(typeof options === "object" ? options : undefined),
+    cellId,
   );
 }
 
@@ -208,10 +222,19 @@ export async function vegaLoadData<T = object>(
     // but Vega does not support BigInts
     handleBigIntAndNumberLike?: boolean;
     replacePeriod?: boolean;
+    /** The cell whose output loads the data, null when unknown. */
+    cellId?: CellId | null;
+    /** Keep the trust of the output that queued this request. */
+    trusted?: boolean;
   } = {},
 ): Promise<T[]> {
-  const { handleBigIntAndNumberLike = false, replacePeriod = false } = opts;
-  const href = trustedDataUrl(url);
+  const {
+    handleBigIntAndNumberLike = false,
+    replacePeriod = false,
+    cellId = null,
+    trusted = hasTrustedNotebookContext(cellId),
+  } = opts;
+  const href = trustedDataUrl(url, cellId, trusted);
 
   // Handle arrow data
   if (url.endsWith(".arrow") || format?.type === "arrow") {

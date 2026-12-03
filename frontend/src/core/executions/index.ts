@@ -10,6 +10,7 @@
  */
 
 export {
+  anyCellShowsRestoredOutputAtom,
   cellExecutionInputsAtom,
   cellFreshnessAtom,
   frameCellExecutionInputsAtom,
@@ -18,6 +19,7 @@ export {
   cellOutputAtom,
   cellOutputInputsAtom,
   cellOutputsAtom,
+  cellShowsRestoredOutputAtom,
   clearCellOutputs,
   notebookIsRunningAtom,
   notebookQueuedOrRunningCountAtom,
