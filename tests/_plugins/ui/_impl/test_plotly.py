@@ -1052,6 +1052,26 @@ def test_bar_selection_preserves_timestamp_precision() -> None:
 
 
 @pytest.mark.usefixtures("selection_backend")
+@pytest.mark.parametrize("representation", ["iso", "pandas", "numpy", "date"])
+def test_bar_selection_exact_nanosecond(representation: str) -> None:
+    import numpy as np
+    import pandas as pd
+
+    times = [f"2026-01-05T00:00:00.000000{ns}" for ns in (249, 250, 251)]
+    x: Any = times
+    if representation == "pandas":
+        x = [pd.Timestamp(t) for t in times]
+    elif representation == "numpy":
+        x = np.array(times, dtype="datetime64[ns]")
+    elif representation == "date":
+        x = [date(2026, 1, 5)]
+    fig = go.Figure(go.Bar(x=x, y=[1] * len(x)))
+    fig.add_selection(x0=times[1], x1=times[1], y0=0, y1=2)
+    expected = [] if representation == "date" else [1]
+    assert [point["pointIndex"] for point in plotly(fig).value] == expected
+
+
+@pytest.mark.usefixtures("selection_backend")
 def test_aware_bar_dates_with_aware_bounds() -> None:
     position = datetime.fromisoformat("2026-01-05T12:00:00+02:00")
     fig = go.Figure(go.Bar(x=[position], y=[1]))
@@ -3889,6 +3909,13 @@ def test_compute_waterfall_bar_extents_negative_relative() -> None:
     assert extents[0] == (0.0, 400.0)
     # bar goes from 400 down to 250 → stored as (250, 400)
     assert extents[1] == (250.0, 400.0)
+
+
+@pytest.mark.usefixtures("selection_backend")
+def test_waterfall_selection_with_missing_category() -> None:
+    fig = go.Figure(go.Waterfall(x=["A"], y=[1, 2]))
+    fig.add_selection(x0=-0.4, x1=0.4, y0=0, y1=3)
+    assert [point["pointIndex"] for point in plotly(fig).value] == [0]
 
 
 def test_waterfall_range_selection_partial() -> None:

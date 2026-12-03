@@ -5,6 +5,7 @@ import datetime
 import json
 import math
 import numbers
+import re
 from functools import cached_property
 from typing import (
     TYPE_CHECKING,
@@ -66,6 +67,34 @@ def _is_numpy_datetime(value: object) -> bool:
     return getattr(getattr(value, "dtype", None), "kind", None) == "M"
 
 
+_SUBMICROSECOND_DIGITS = re.compile(r"^[\dW-]+\D[\d:]+[.,]\d{6}(\d+)")
+
+
+def _coordinate_parts(value: Any) -> tuple[Any, str]:
+    """Keep fractional digits that datetime.fromisoformat would truncate."""
+    # A pandas Timestamp can carry nanoseconds beyond datetime.microsecond.
+    if isinstance(value, datetime.datetime) and getattr(
+        value, "nanosecond", None
+    ):
+        value = value.isoformat()
+    coordinate = _axis_coordinate(value)
+    if isinstance(value, str) and isinstance(coordinate, datetime.datetime):
+        fraction = _SUBMICROSECOND_DIGITS.match(value)
+        if fraction:
+            return coordinate, fraction[1].rstrip("0")
+    return coordinate, ""
+
+
+def _as_datetime64(value: Any, fraction: str) -> np.datetime64:
+    import numpy as np
+
+    if isinstance(value, datetime.datetime):
+        value = value.replace(tzinfo=None)
+        if fraction:
+            value = value.isoformat(timespec="microseconds") + fraction
+    return np.datetime64(value)
+
+
 class _AxisRange:
     """Inclusive Plotly selection bounds.
 
@@ -74,9 +103,8 @@ class _AxisRange:
     """
 
     def __init__(self, first: Any, last: Any) -> None:
-        # Keep the original strings for NumPy. Python parses only microseconds.
-        self._endpoints = (first, last)
-        first, last = _axis_coordinate(first), _axis_coordinate(last)
+        first, first_fraction = _coordinate_parts(first)
+        last, last_fraction = _coordinate_parts(last)
         if isinstance(first, datetime.datetime) and isinstance(
             last, datetime.datetime
         ):
@@ -85,28 +113,18 @@ class _AxisRange:
                     first.replace(tzinfo=None),
                     last.replace(tzinfo=None),
                 )
-        self.lower, self.upper = sorted((first, last))
+        (
+            (self.lower, self._lower_fraction),
+            (self.upper, self._upper_fraction),
+        ) = sorted(((first, first_fraction), (last, last_fraction)))
         self.temporal = isinstance(
             first, datetime.datetime
         ) or _is_numpy_datetime(first)
 
     @cached_property
     def _numpy_bounds(self) -> tuple[np.datetime64, np.datetime64]:
-        import numpy as np
-
-        def as_datetime64(value: Any) -> np.datetime64:
-            parsed = _axis_coordinate(value)
-            if isinstance(parsed, datetime.datetime):
-                if parsed.tzinfo is not None:
-                    return np.datetime64(parsed.replace(tzinfo=None))
-                if isinstance(value, str):
-                    try:
-                        return np.datetime64(value)
-                    except ValueError:
-                        pass
-            return np.datetime64(parsed)
-
-        first, last = map(as_datetime64, self._endpoints)
+        first = _as_datetime64(self.lower, self._lower_fraction)
+        last = _as_datetime64(self.upper, self._upper_fraction)
         return (first, last) if first <= last else (last, first)
 
     def contains(self, value: Any) -> bool | None:
@@ -117,17 +135,11 @@ class _AxisRange:
                 return bool(self.lower <= value <= self.upper)
             return None
 
-        value = _axis_coordinate(value)
+        value, fraction = _coordinate_parts(value)
         if isinstance(value, datetime.datetime) and _is_numpy_datetime(
             self.lower
         ):
-            import numpy as np
-
-            value = (
-                value.to_datetime64()
-                if hasattr(value, "to_datetime64")
-                else np.datetime64(value.replace(tzinfo=None))
-            )
+            value = _as_datetime64(value, fraction)
         if _is_numpy_datetime(value):
             start, end = self._numpy_bounds
             return bool(start <= value <= end)
@@ -141,7 +153,11 @@ class _AxisRange:
                 upper.replace(tzinfo=None),
             )
             value = value.replace(tzinfo=None)
-        return bool(lower <= value <= upper)
+        return (
+            (lower, self._lower_fraction)
+            <= (value, fraction)
+            <= (upper, self._upper_fraction)
+        )
 
     def mask(self, values: npt.NDArray[Any]) -> npt.NDArray[np.bool_] | None:
         import numpy as np
@@ -162,6 +178,7 @@ class _AxisRange:
             values.dtype == object
             and len(values)
             and isinstance(values[0], datetime.datetime)
+            and not (self._lower_fraction or self._upper_fraction)
         ):
             # Native comparisons preserve nanoseconds in pandas Timestamps.
             try:
@@ -2130,7 +2147,8 @@ def _extract_waterfall_bars_fallback(
 
         bounds = _AxisRange(cat_min, cat_max)
         for i, (bar_lo, bar_hi) in enumerate(extents):
-            if not bounds.contains_at(cat_data[i], i):
+            category = cat_data[i] if i < len(cat_data) else None
+            if not bounds.contains_at(category, i):
                 continue
             # Value check: bar [bar_lo, bar_hi] overlaps [val_min, val_max]
             if val_min >= bar_hi or val_max <= bar_lo:
