@@ -1,7 +1,7 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import type * as Protocol from "@marimo-team/client/protocol";
-import { type Atom, atom, type createStore } from "jotai/vanilla";
+import { atom, type createStore } from "jotai/vanilla";
 import { completedAt, sourceForCell, startedAt } from "./execution-state";
 import type { NotebookReplica } from "./replica";
 import type { Document } from "./resources/document";
@@ -36,6 +36,11 @@ export type RunHistory = ReadonlyMap<Protocol.RunId, RetainedRun>;
 
 const EMPTY: RunHistory = new Map();
 
+type DraftMembers = WeakMap<
+  RetainedRun["executions"],
+  Map<Protocol.ExecutionId, RetainedExecution>
+>;
+
 /** The records the history reads from the stream's executions. */
 type Reported = Pick<Executions, "runs"> & {
   readonly executions: ReadonlyMap<
@@ -48,21 +53,18 @@ function milliseconds(createdAt: string | null): number {
   return createdAt === null ? Number.NEGATIVE_INFINITY : Date.parse(createdAt);
 }
 
-/** Add what the stream reports now to the history, which only eviction shrinks. */
+/** Capture the reported records. Only unpublished member maps can be reused. */
 export function retainRuns(
   history: RunHistory,
   { runs, executions }: Reported,
   document: Document | null,
+  drafts: DraftMembers = new WeakMap(),
 ): RunHistory {
   let next: Map<Protocol.RunId, RetainedRun> | undefined;
   const put = (run: RetainedRun) => {
     next ??= new Map(history);
     next.set(run.id, run);
   };
-  const copied = new Map<
-    Protocol.RunId,
-    Map<Protocol.ExecutionId, RetainedExecution>
-  >();
   // The stream can still report a run that was evicted, which is older than
   // every run kept.
   const oldest =
@@ -87,7 +89,7 @@ export function retainRuns(
     if (retained?.record === record && retained.source === source) {
       continue;
     }
-    let members = copied.get(runId);
+    let members = run && drafts.get(run.executions);
     if (members === undefined) {
       const createdAt = run
         ? run.createdAt
@@ -99,7 +101,7 @@ export function retainRuns(
         continue;
       }
       members = new Map(run?.executions);
-      copied.set(runId, members);
+      drafts.set(members, members);
       put({ id: runId, createdAt, run: run?.run ?? null, executions: members });
     }
     members.set(record.id, { record, source });
@@ -124,7 +126,7 @@ export function retainRuns(
 }
 
 /**
- * Keep the runs a replica reports, from now until `signal` aborts.
+ * Keep the runs a replica reports and return a function that snapshots them.
  *
  * The history reads the replica itself. A frame can miss an execution that
  * arrives and leaves between two of its publications.
@@ -136,8 +138,9 @@ export function createRunHistory(
     "notebookAtom" | "executionsAtom" | "shownDocumentAtom"
   >,
   { signal }: { signal: AbortSignal },
-): Atom<RunHistory> {
-  const historyAtom = atom(EMPTY);
+): () => RunHistory {
+  let history = EMPTY;
+  let drafts: DraftMembers = new WeakMap();
   // Read together, so a reset never pairs one notebook's id with another's runs.
   const reportedAtom = atom((get) => ({
     notebookId: get(replica.notebookAtom)?.id ?? null,
@@ -148,13 +151,12 @@ export function createRunHistory(
 
   function retain() {
     const { notebookId, executions, document } = store.get(reportedAtom);
-    let history = store.get(historyAtom);
     // The id is null while disconnected or resetting, which keeps the history.
     if (notebookId !== null && notebookId !== followed) {
       history = followed === null ? history : EMPTY;
       followed = notebookId;
     }
-    store.set(historyAtom, retainRuns(history, executions, document));
+    history = retainRuns(history, executions, document, drafts);
   }
 
   if (!signal.aborted) {
@@ -163,5 +165,9 @@ export function createRunHistory(
       once: true,
     });
   }
-  return historyAtom;
+  return () => {
+    // Once a frame can read these maps, future updates must copy them.
+    drafts = new WeakMap();
+    return history;
+  };
 }

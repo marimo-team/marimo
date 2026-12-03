@@ -31,7 +31,7 @@ export function createReplicaFrame(
   replica: FrameSource,
   { signal }: { signal: AbortSignal },
 ): ReplicaFrame {
-  const runHistoryAtom = createRunHistory(store, replica, { signal });
+  const snapshotRunHistory = createRunHistory(store, replica, { signal });
   const currentAtom = atom((get) => ({
     notebook: get(replica.notebookAtom),
     generation: get(replica.generationAtom),
@@ -41,13 +41,15 @@ export function createReplicaFrame(
     executions: get(replica.executionsAtom),
     results: get(replica.resultsAtom),
     runtime: get(replica.runtimeAtom),
-    runHistory: get(runHistoryAtom),
   }));
-  const frameAtom = atom(store.get(currentAtom));
-  const publish = oncePerFrame(
-    () => store.set(frameAtom, store.get(currentAtom)),
-    { signal },
-  );
+  const snapshot = () => ({
+    ...store.get(currentAtom),
+    runHistory: snapshotRunHistory(),
+  });
+  const frameAtom = atom(snapshot());
+  const publish = oncePerFrame(() => store.set(frameAtom, snapshot()), {
+    signal,
+  });
   if (!signal.aborted) {
     const unsubscribe = store.sub(currentAtom, publish);
     signal.addEventListener("abort", unsubscribe, { once: true });
