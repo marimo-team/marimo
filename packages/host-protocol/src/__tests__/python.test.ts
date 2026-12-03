@@ -24,6 +24,9 @@ it("generates distinct calls for multiple endpoints on a notebook extension", ()
     new Set(Object.keys(portable.components.schemas)),
     options.command,
   );
+  expect(source).toContain(
+    "MODES: Final = frozenset({SessionMode.EDIT, SessionMode.RUN})",
+  );
   expect(source).toContain("Call: TypeAlias = Replace.Call | Clear.Call");
   expect(source).toContain("async def replace(self, call: Replace.Call, /)");
   expect(source).toContain(

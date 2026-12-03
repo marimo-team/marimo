@@ -15,7 +15,10 @@ preserves both. See the [notebook model](../../protocols/host/spec.md#the-notebo
 | [Marimo extension](src/marimo.ts) | The marimo editor needs the feature and there is no current plan to standardize it. Extensions use the same HTTP transport and notebook stream. They are outside the protocol and can change between marimo releases. |
 
 Use [`defineHostExtension`](src/marimo/defineHostExtension.ts) to declare
-a notebook-scoped record and its operations on the marimo host.
+a notebook-scoped record, its session modes, and any operations on the marimo host.
+For example, `modes: ["edit"]` opens the extension in `marimo edit`. Use
+`["edit", "run"]` to open it in served apps as well. A client's permissions
+still govern which operations it can call.
 The [binding generators](../../protocols/host/README.md#change-a-contract)
 use that definition for Python and TypeScript.
 

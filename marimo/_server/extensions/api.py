@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 Call: TypeAlias = breakpoints.Call
 Operation: TypeAlias = type[breakpoints.Replace]
-OPERATIONS = breakpoints.OPERATIONS
+OPERATION_MODES = dict.fromkeys(breakpoints.OPERATIONS, breakpoints.MODES)
 KINDS = frozenset(
     {
         event_name(breakpoints.MarimoBreakpointsEvent),

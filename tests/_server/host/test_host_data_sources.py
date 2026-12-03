@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING
 
+import pytest
+
 from marimo._data.data_source_discovery.discover import discover_data_sources
 from marimo._messaging.notification import (
     DataSourceDiscoveryResultNotification,
@@ -11,6 +13,8 @@ from marimo._messaging.notification import (
 from marimo._runtime.commands import DiscoverDataSourcesCommand
 from marimo._server.extensions.data_sources import _generated as api
 from marimo._server.host.bridge import SessionBridge
+from marimo._session.model import SessionMode
+from tests._core.conftest import names
 from tests._server.api.endpoints.ws_helpers import headers, receive_event
 from tests._server.host.conftest import FakeSession
 from tests._server.host.test_host_bridge import prepare
@@ -18,7 +22,6 @@ from tests._server.host.test_host_bridge import prepare
 if TYPE_CHECKING:
     from pathlib import Path
 
-    import pytest
     from starlette.testclient import TestClient
 
     from tests._server.host.conftest import FakeManager
@@ -117,3 +120,46 @@ def test_editor_receives_kernel_discovery_without_a_request(
             "/ws?session_id=viewer&kiosk=true", headers=headers("viewer")
         ) as viewer:
             assert receive_event(viewer, kind) == {kind: record}
+
+
+@pytest.mark.parametrize(
+    "enable_in_run", [False, True], ids=["edit-only", "run-enabled"]
+)
+async def test_app_runs_only_extensions_declared_for_run_mode(
+    manager: FakeManager, monkeypatch: pytest.MonkeyPatch, enable_in_run: bool
+) -> None:
+    if enable_in_run:
+        monkeypatch.setattr(api, "MODES", frozenset({SessionMode.RUN}))
+    manager.mode = SessionMode.RUN
+    bridge = SessionBridge(manager)  # type: ignore[arg-type]
+    await bridge.open()
+    session = FakeSession(path=None)
+    try:
+        notebook = await bridge.adopt(session)  # type: ignore[arg-type]
+        assert notebook is not None
+        await asyncio.sleep(0)
+        requests = [
+            c
+            for c in session.commands
+            if isinstance(c, DiscoverDataSourcesCommand)
+        ]
+        if enable_in_run:
+            (command,) = requests
+            session.broadcast(
+                DataSourceDiscoveryResultNotification(
+                    request_id=command.request_id, sources=[]
+                )
+            )
+            await asyncio.sleep(0)
+        else:
+            assert requests == []
+        events = bridge.initial_events(
+            None,
+            {"marimo.data_sources", "marimo.breakpoints"},
+            notebook_id=notebook.id,
+        )
+        assert names(events) == (
+            ["marimo.data_sources", "ready"] if enable_in_run else ["ready"]
+        )
+    finally:
+        bridge.close()

@@ -186,6 +186,7 @@ it("scopes endpoint names to the extension that declares them", () => {
   const extension = <const Name extends string>(name: Name) =>
     defineHostExtension({
       name: `marimo.${name}`,
+      modes: ["edit"],
       record: Schema.Struct({}).annotate({ identifier: name }),
       endpoints: [
         remove.annotate(

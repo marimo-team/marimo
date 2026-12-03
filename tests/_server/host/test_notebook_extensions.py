@@ -13,6 +13,7 @@ from marimo._core.errors import Conflict
 from marimo._core.stream import ExtensionEvent
 from marimo._runtime.commands import StopKernelCommand
 from marimo._server.host.bridge import SessionBridge
+from marimo._session.model import SessionMode
 from tests._core.conftest import names
 from tests._server.host.conftest import FakeSession
 from tests._server.host.test_host_bridge import prepare
@@ -76,7 +77,8 @@ async def test_a_notebook_extension_outlives_its_session(
             finally:
                 lifetime.append("close")
 
-    scope = extensions.install(runtime_info, event)
+    scope = extensions.install(runtime_info, event, modes=(SessionMode.EDIT,))
+    assert scope is not None
     with pytest.raises(Conflict):
         scope.runtime.send(StopKernelCommand())
     session = FakeSession(str(tmp_path / "a.py"))
@@ -153,8 +155,9 @@ async def test_binding_failure_releases_the_session(
         with scope.runtime.while_ready(bind):
             yield
 
-    healthy = extensions.install(track_detach, event)
-    extensions.install(faulty, event)
+    healthy = extensions.install(track_detach, event, modes=(SessionMode.EDIT,))
+    extensions.install(faulty, event, modes=(SessionMode.EDIT,))
+    assert healthy is not None
     session = FakeSession(str(tmp_path / "a.py"))
     loaded = await bridge.bind(notebook.id, session)  # type: ignore[arg-type]
     if fail_on == "detach":
@@ -196,7 +199,7 @@ async def test_shutdown_closes_other_notebooks_after_a_factory_raises(
 
     for notebook in bridge.host.notebooks.values():
         extensions = await bridge.extensions(notebook.id)
-        extensions.install(factory, event)
+        extensions.install(factory, event, modes=(SessionMode.EDIT,))
 
     bridge.close()
     assert closed == list(bridge.host.notebooks)

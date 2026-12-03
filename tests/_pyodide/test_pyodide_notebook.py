@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 from typing import TYPE_CHECKING
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import msgspec
 import pytest
@@ -628,3 +628,27 @@ async def test_discovery_is_retained_when_a_worker_editor_reconnects(
     await bridge.notebook.subscribe("second", None, updates.put_nowait, kind)
     assert json.loads(await updates.get())["data"] == {kind: record}
     assert json.loads(await updates.get())["event"] == "ready"
+
+
+async def test_run_mode_worker_skips_data_source_discovery(
+    bridge: PyodideBridge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scan = Mock(return_value=[])
+    monkeypatch.setattr(
+        "marimo._data.data_source_discovery.discover.discover_data_sources",
+        scan,
+    )
+    bridge.session.mode = SessionMode.RUN
+    updates: asyncio.Queue[str] = asyncio.Queue()
+    await bridge.notebook.subscribe(
+        "reader", None, updates.put_nowait, "runtime,marimo.data_sources"
+    )
+    bridge.session.started.set()
+    while True:
+        event = json.loads(await asyncio.wait_for(updates.get(), timeout=5))
+        if (
+            event["event"] == "runtime"
+            and event["data"]["runtime"]["state"]["status"] == "ready"
+        ):
+            break
+    scan.assert_not_called()

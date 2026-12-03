@@ -474,7 +474,7 @@ class PyodideNotebook:
             saved_etag=document.etag,
             analyzer=HostAnalyzer(),
         )
-        if self._session.mode is SessionMode.EDIT:
+        if self._session.mode in discovery_api.MODES:
             self._discovery = NotebookScope(notebook, discovery_api.event)
         # The page starts the kernel; the notebook adopts it as its runtime.
         notebook.adopt(backend.attach)

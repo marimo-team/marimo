@@ -45,7 +45,7 @@ if TYPE_CHECKING:
 LOGGER = _loggers.marimo_logger()
 api = protocol.api
 _Operation = api.Operation | extensions.Operation
-_OPERATIONS = (*api.OPERATIONS, *extensions.OPERATIONS)
+_OPERATIONS = (*api.OPERATIONS, *extensions.OPERATION_MODES)
 
 # The operations a host's catalog serves, which the editor does not.
 _CATALOG: tuple[api.Operation, ...] = (
@@ -347,7 +347,7 @@ def _connection_may_call(request: Request, operation: _Operation) -> bool:
     session = app_state.get_current_session()
     if session is None:
         return False
-    if operation in extensions.OPERATIONS and session is not _context(
+    if operation in extensions.OPERATION_MODES and session is not _context(
         request
     ).bridge.session_for_notebook(request.path_params["notebook_id"]):
         return False

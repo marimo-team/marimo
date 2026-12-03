@@ -29,11 +29,11 @@ from marimo._runtime.commands import (
 )
 from marimo._server.app_defaults import AppDefaults
 from marimo._server.extensions.notebook import NotebookExtensions
-from marimo._server.host import OPERATIONS, document as documents
+from marimo._server.host import document as documents
 from marimo._server.host.analysis import HostAnalyzer
 from marimo._server.host.backend import RequestMetadata, SessionBackend
 from marimo._server.host.events import notification_event
-from marimo._server.host.index import WorkspaceIndex
+from marimo._server.host.index import EDITOR_OPERATIONS, WorkspaceIndex
 from marimo._server.host.restore import restored_executions
 from marimo._server.host.sessions import AppSessionNotebooks
 from marimo._session.events import SessionEventListener
@@ -123,7 +123,9 @@ class SessionBridge(SessionEventListener):
         # app config, for the edit that caused it. Ends with the mirror.
         self._mirrored: dict[protocol.NotebookId, protocol.EditResponse] = {}
         self.host: Host = Host(
-            operations=OPERATIONS if manager.mode is SessionMode.EDIT else ()
+            operations=EDITOR_OPERATIONS
+            if manager.mode is SessionMode.EDIT
+            else ()
         )
         self._extensions: dict[protocol.NotebookId, NotebookExtensions] = {}
         self._closed = False
@@ -197,7 +199,9 @@ class SessionBridge(SessionEventListener):
             executions = await self._restore(Path(path), cells)
             # The session may have closed while its file was read.
             self.app_sessions.session(record.id)
-        return Notebook(
+        if self._closed:
+            raise NotFound("The host has closed")
+        notebook = Notebook(
             record.id,
             document,
             executions,
@@ -205,6 +209,10 @@ class SessionBridge(SessionEventListener):
             sink,
             saved_etag=document.etag,
         )
+        self._extensions[record.id] = NotebookExtensions(
+            notebook, self._manager.mode
+        )
+        return notebook
 
     async def _initialize_notebook(
         self, record: protocol.Notebook, sink: Sink
@@ -250,7 +258,9 @@ class SessionBridge(SessionEventListener):
                 saved_etag=saved_etag,
                 analyzer=HostAnalyzer(),
             )
-            self._extensions[record.id] = NotebookExtensions(notebook)
+            self._extensions[record.id] = NotebookExtensions(
+                notebook, self._manager.mode
+            )
             return notebook
 
     async def _restore(
@@ -484,12 +494,12 @@ class SessionBridge(SessionEventListener):
     async def extensions(
         self, notebook_id: protocol.NotebookId
     ) -> NotebookExtensions:
-        """Load the editor notebook and return its scoped handlers."""
+        """Load the notebook and return its installed extensions."""
         await self.host.notebook(notebook_id)
         try:
             return self._extensions[notebook_id]
         except KeyError:
-            raise NotFound(f"No editor notebook {notebook_id}") from None
+            raise NotFound(f"No notebook {notebook_id}") from None
 
     def initial_events(
         self,

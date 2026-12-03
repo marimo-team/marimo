@@ -45,6 +45,7 @@ const Source = Schema.Struct({
 
 export default defineHostExtension({
   name: "marimo.data_sources",
+  modes: ["edit"],
   record: Schema.Struct({
     runtime_id: RuntimeId,
     sources: Schema.Array(Source),

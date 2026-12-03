@@ -22,6 +22,10 @@ from marimo._core import protocol, result
 from marimo._core.protocol import Timestamp
 from marimo._core.protocol.api import MutationProblem
 from marimo._core.stream import ExtensionEvent
+from marimo._session.model import SessionMode
+
+MODES: Final = frozenset({SessionMode.EDIT})
+
 
 BreakpointLine: TypeAlias = Annotated[int, Meta(ge=1)]
 

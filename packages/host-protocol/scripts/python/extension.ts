@@ -6,11 +6,15 @@ import { referencePolicy } from "../../src/Host.ts";
 import { makeHostContract } from "../../src/contract.ts";
 import { features } from "../../src/experimental/index.ts";
 import type { Feature } from "../../src/experimental/defineFeature.ts";
+import type { ExtensionModes } from "../../src/marimo/defineHostExtension.ts";
 import { operation, operations, problemUnion } from "./calls.ts";
 import { carried } from "./events.ts";
 import { modelDefinitions } from "./models.ts";
 
-export type NotebookExtension = Feature & { readonly name: `marimo.${string}` };
+export type NotebookExtension = Feature & {
+  readonly name: `marimo.${string}`;
+  readonly modes: ExtensionModes;
+};
 
 export function extensionModule(
   extension: NotebookExtension,
@@ -65,7 +69,13 @@ export function extensionModule(
         : `protocol.api.answered(${op.status}, ${call})`;
     return `        case ${op.name}.Call():\n            return ${reply}`;
   });
-  const recordSource = `${body}
+  const modes = extension.modes.map(
+    (mode) => `SessionMode.${mode.toUpperCase()}`,
+  );
+  const recordSource = `MODES: Final = frozenset({${modes.join(", ")}})
+
+
+${body}
 
 
 class ${record.event}(ExtensionEvent, frozen=True, tag="${record.field}"):
@@ -130,6 +140,7 @@ ${imports("msgspec", ["UNSET", "Meta", "Struct", "UnsetType"]).join("\n")}
 
 ${[...imports("marimo._core", ["protocol", "result"]), ...imports("marimo._core.protocol", [...portable].toSorted()), ...imports("marimo._core.protocol.api", ["CommonProblem", "MutationProblem"])].join("\n")}
 from marimo._core.stream import ExtensionEvent
+from marimo._session.model import SessionMode
 
 ${source}`;
 }

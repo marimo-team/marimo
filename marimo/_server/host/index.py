@@ -15,13 +15,38 @@ from msgspec.structs import replace
 
 from marimo._core import protocol
 from marimo._core.ids import mint
-from marimo._server.host import OPERATIONS
+from marimo._server.extensions import api as extensions
 from marimo._server.workspace import NEW_FILE, flatten_files
+from marimo._session.model import SessionMode
 
 if TYPE_CHECKING:
     from marimo._core.host import Host, NotebookInitializer
     from marimo._server.models.files import FileInfo
     from marimo._server.workspace import NotebookWorkspace
+
+EDITOR_OPERATIONS = [
+    "notebook.create",
+    "notebook.update",
+    "notebook.delete",
+    "notebook.open",
+    "notebook.edit",
+    "notebook.emit",
+    *(
+        op.ID
+        for op, modes in extensions.OPERATION_MODES.items()
+        if SessionMode.EDIT in modes
+    ),
+    "notebook.save",
+    "runtime.start",
+    "runtime.stop",
+    "runtime.restart",
+    "runtime.run",
+    "input.reply",
+    "runtime.execute",
+    "runtime.interrupt",
+    "runtime.cancel",
+]
+"""Operations advertised by a `marimo edit` host."""
 
 _TRUNCATED = "The scan stopped at its depth, file count, or time limit"
 
@@ -83,7 +108,7 @@ class WorkspaceIndex:
                 root=None if self._root is None else str(self._root),
                 status="partial" if truncated else "indexed",
                 message=_TRUNCATED if truncated else None,
-                operations=tuple(OPERATIONS),
+                operations=tuple(EDITOR_OPERATIONS),
             )
         )
         seen: set[protocol.NotebookId] = set()
@@ -155,7 +180,7 @@ class WorkspaceIndex:
             name=self._names.get(notebook_id, file.stem),
             operations=tuple(
                 op
-                for op in OPERATIONS
+                for op in EDITOR_OPERATIONS
                 if op
                 not in {
                     "notebook.create",
@@ -189,7 +214,7 @@ class WorkspaceIndex:
             name="Untitled",
             operations=tuple(
                 op
-                for op in OPERATIONS
+                for op in EDITOR_OPERATIONS
                 if op in {"notebook.edit", "notebook.emit", "input.reply"}
                 or op.startswith(("runtime.", "notebook.extensions."))
             ),
@@ -315,7 +340,7 @@ class WorkspaceIndex:
             path=str(relative),
             name=self._names.get(notebook_id, relative.stem),
             operations=tuple(
-                op for op in OPERATIONS if op != "notebook.create"
+                op for op in EDITOR_OPERATIONS if op != "notebook.create"
             ),
             modified_at=None
             if modified is None

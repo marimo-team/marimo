@@ -10,13 +10,16 @@ The host publishes this read-only record with `event`.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Final, Literal
 
 import msgspec
 from msgspec import UNSET, Meta, Struct, UnsetType
 
 from marimo._core.protocol import RuntimeId, Timestamp
 from marimo._core.stream import ExtensionEvent
+from marimo._session.model import SessionMode
+
+MODES: Final = frozenset({SessionMode.EDIT})
 
 
 class DetectedDataSource(Struct, frozen=True):

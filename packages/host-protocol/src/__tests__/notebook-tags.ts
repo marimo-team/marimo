@@ -43,6 +43,7 @@ const clear = HttpApiEndpoint.post("clearTags", "/:tag_set/clear", {
   .annotate(OpenApi.Summary, "Clear the notebook tags");
 export const notebookTags = defineHostExtension({
   name: "marimo.tags",
+  modes: ["edit", "run"],
   record,
   endpoints: [replace, clear],
 });

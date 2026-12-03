@@ -41,6 +41,7 @@ const Replace = HttpApiEndpoint.put("replaceBreakpoints", "/", {
 
 export default defineHostExtension({
   name: "marimo.breakpoints",
+  modes: ["edit"],
   record: Breakpoints,
   endpoints: [Replace],
 });
