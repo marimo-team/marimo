@@ -1,12 +1,9 @@
 {
-  "name": "PR labeling and CLA checks",
+  "name": "CLA Assistant",
   "enforcement": "active",
   "conditions": {
     "workflow_path": {
-      "include": [
-        ".github/workflows/labeler.yml",
-        ".github/workflows/cla.yml"
-      ],
+      "include": [".github/workflows/cla.yml"],
       "exclude": []
     }
   },
