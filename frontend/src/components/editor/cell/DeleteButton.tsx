@@ -46,11 +46,20 @@ export const DeleteButton = (props: {
         // This is needed to delete cells when the cell editor
         // is shown temporarily (e.g. when set to `hidden`)
         onMouseDown={Events.preventFocus}
+        onKeyDown={(evt) => {
+          // Keep native Enter/Space activation from reaching cell navigation.
+          if (
+            !Events.hasModifier(evt) &&
+            (evt.key === "Enter" || evt.key === " ")
+          ) {
+            evt.stopPropagation();
+          }
+        }}
         className={cn(
-          "hover:bg-transparent text-destructive/60 hover:text-destructive",
+          // shadow-none keeps the focus ring, which an inline boxShadow removes.
+          "shadow-none hover:bg-transparent text-destructive/60 hover:text-destructive",
           (isDisabled || loading) && "inactive-button",
         )}
-        style={{ boxShadow: "none" }}
       >
         <Trash2Icon size={14} />
       </Button>

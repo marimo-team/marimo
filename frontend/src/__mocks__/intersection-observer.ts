@@ -9,28 +9,25 @@ export function mockIntersectionObservers() {
       rootMargin: "0px",
       scrollMargin: "0px",
       thresholds: [0],
-      observe: vi.fn(),
+      observe: vi.fn<(target: Element) => void>(),
       unobserve: vi.fn(),
       disconnect: vi.fn(),
       takeRecords: () => [],
-      emit(
-        target: Element,
-        visible: boolean,
-        intersectionRatio = visible ? 1 : 0,
-      ) {
+      emit(target: Element, visible: boolean, intersectionRatio?: number) {
+        observer.emitBatch([[target, visible, intersectionRatio]]);
+      },
+      emitBatch(changes: [Element, boolean, number?][]) {
         const rect = new DOMRect();
         callback(
-          [
-            {
-              target,
-              isIntersecting: visible,
-              intersectionRatio,
-              time: 0,
-              boundingClientRect: rect,
-              intersectionRect: rect,
-              rootBounds: rect,
-            },
-          ],
+          changes.map(([target, isIntersecting, ratio]) => ({
+            target,
+            isIntersecting,
+            intersectionRatio: ratio ?? (isIntersecting ? 1 : 0),
+            time: 0,
+            boundingClientRect: rect,
+            intersectionRect: rect,
+            rootBounds: rect,
+          })),
           observer,
         );
       },

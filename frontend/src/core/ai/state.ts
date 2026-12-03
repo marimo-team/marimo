@@ -5,6 +5,7 @@ import type { FileUIPart } from "ai";
 import { atom } from "jotai";
 import { atomWithStorage } from "jotai/utils";
 import { toast } from "@/components/ui/use-toast";
+import { createKeyedSelectorHook } from "@/core/state/create-keyed-selector-hook";
 import { uniqueBy } from "@/utils/arrays";
 import { Logger } from "@/utils/Logger";
 import { adaptForLocalStorage, jotaiJsonStorage } from "@/utils/storage/jotai";
@@ -23,6 +24,11 @@ export interface AiCompletionCell {
 }
 
 export const aiCompletionCellAtom = atom<AiCompletionCell | null>(null);
+
+export const useAiCompletionCell = createKeyedSelectorHook(
+  aiCompletionCellAtom,
+  (target, cellId: CellId) => (target?.cellId === cellId ? target : null),
+);
 
 /**
  * A prompt queued to be delivered to the AI assistant panel.

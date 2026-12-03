@@ -5,13 +5,13 @@ import { CodePlaceholder } from "../code-placeholder";
 
 afterEach(cleanup);
 
-it("keeps every line searchable, highlighted, and escaped without an editor", () => {
+it("renders searchable, escaped text without token spans or an editor", () => {
   const code = Array.from({ length: 100 }, (_, i) => `x${i} = "<script>"`).join(
     "\n",
   );
   const { container } = render(<CodePlaceholder code={code} />);
   expect(container.textContent).toBe(code);
-  expect(container.querySelector(".tok-string")).not.toBeNull();
+  expect(container.querySelector("span")).toBeNull();
   expect(container.querySelector("script")).toBeNull();
   expect(container.querySelector(".cm-editor")).toBeNull();
 });
