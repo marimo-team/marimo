@@ -44,7 +44,12 @@ export const ChartSkeleton: React.FC<Props> = ({ seed, width, height }) => {
   const barWidth = width / numBars;
   const heights = generateHeights({ numBars, maxHeight: height - 15, seed });
   return (
-    <div className="flex items-end gap-px pb-2" style={{ width, height }}>
+    <div
+      className="flex items-end gap-px pb-2"
+      // Skeletons stay mounted for off-screen columns; without this, every
+      // one of them keeps animating and forces continuous style recalcs.
+      style={{ width, height, contentVisibility: "auto" }}
+    >
       {heights.map((barHeight, index) => (
         <div
           key={index}
