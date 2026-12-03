@@ -1,12 +1,13 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { atom, useAtomValue, useSetAtom } from "jotai";
+import { atom, useSetAtom } from "jotai";
 import { useMemo } from "react";
 import { cellFocusAtom } from "@/core/cells/focus";
 import { outputIsLoading } from "@/core/cells/cell";
 import type { CellId } from "@/core/cells/ids";
 import type { CellRunStatus } from "@/core/executions";
 import { isAppInteractionDisabled } from "@/core/session/connection-utils";
+import { createKeyedAtomHook } from "@/core/state/create-keyed-atom-hook";
 import type { ConnectionState } from "@/core/session/types";
 import { useFinePointer } from "@/hooks/useFinePointer";
 import { DeleteButton } from "./DeleteButton";
@@ -30,18 +31,13 @@ export function useCellHoverProps(cellId: CellId) {
   );
 }
 
-function useIsCellActive(cellId: CellId): boolean {
-  const isActiveAtom = useMemo(
-    () =>
-      atom(
-        (get) =>
-          get(hoveredCellIdAtom) === cellId ||
-          get(cellFocusAtom).focusedCellId === cellId,
-      ),
-    [cellId],
-  );
-  return useAtomValue(isActiveAtom);
-}
+const useIsCellActive = createKeyedAtomHook((cellId: CellId) =>
+  atom(
+    (get) =>
+      get(hoveredCellIdAtom) === cellId ||
+      get(cellFocusAtom).focusedCellId === cellId,
+  ),
+);
 
 /**
  * The delete control at the bottom corner of a cell.

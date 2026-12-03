@@ -21,12 +21,13 @@
 }
 
 /*
- * Keep the cell's delete control visible while focus moves from the cell to
- * the control. The rule must match on the cell, because a hidden control
- * cannot take focus. Focus in the code editor does not show the control.
+ * Let the cell's delete control take and keep keyboard focus. A hidden
+ * control cannot take focus, so the first selector keeps the control visible
+ * in the moment when focus leaves the cell and no element holds focus yet.
+ * Focus on any other element in the cell does not show the control.
  */
-.marimo-cell:focus-within:not(:has(.cm-editor:focus-within))
-  .shoulder-bottom.hover-action {
+.marimo-cell:focus-within:not(:has(:focus)) .shoulder-bottom.hover-action,
+.shoulder-bottom.hover-action:focus-within {
   display: inline-flex !important;
 }
 

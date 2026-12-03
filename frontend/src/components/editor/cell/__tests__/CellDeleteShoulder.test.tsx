@@ -5,6 +5,7 @@ import { createStore, Provider } from "jotai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cellFocusAtom } from "@/core/cells/focus";
 import type { CellId } from "@/core/cells/ids";
+import type { ConnectionState } from "@/core/session/types";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { CellDeleteShoulder, useCellHoverProps } from "../CellDeleteShoulder";
 
@@ -33,6 +34,7 @@ const CELL_B = "b" as CellId;
 function Cell(props: {
   cellId: CellId;
   status?: "idle" | "running";
+  connectionState?: ConnectionState;
   showButton?: boolean;
   onKeyDown?: () => void;
 }) {
@@ -47,7 +49,7 @@ function Cell(props: {
         <CellDeleteShoulder
           cellId={props.cellId}
           status={props.status ?? "idle"}
-          connectionState={{ state: "OPEN" } as never}
+          connectionState={props.connectionState ?? "OPEN"}
           showButton={props.showButton ?? true}
         />
       </div>
@@ -150,6 +152,13 @@ describe("CellDeleteShoulder", () => {
 
   it("does not delete a running cell", () => {
     render(<Cell cellId={CELL_A} status="running" />);
+    fireEvent.pointerEnter(screen.getByTestId("cell-a"));
+    fireEvent.click(screen.getByTestId("delete-button"));
+    expect(deleteCell).not.toHaveBeenCalled();
+  });
+
+  it("does not delete while the connection is closed", () => {
+    render(<Cell cellId={CELL_A} connectionState="CLOSED" />);
     fireEvent.pointerEnter(screen.getByTestId("cell-a"));
     fireEvent.click(screen.getByTestId("delete-button"));
     expect(deleteCell).not.toHaveBeenCalled();
