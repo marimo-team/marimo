@@ -16,7 +16,6 @@ import { type ResolvedTheme, useTheme } from "@/theme/useTheme";
 import { cn } from "@/utils/cn";
 import { Objects } from "@/utils/objects";
 import { ErrorBanner } from "../common/error-banner";
-import { useOutputCell } from "@/plugins/core/output-cell";
 import { vegaLoadData } from "../vega/loader";
 import { getContainerWidth } from "../vega/utils";
 import { ColumnSummary } from "./components/column-summary";
@@ -94,7 +93,6 @@ export const DataExplorerComponent = ({
   data: dataUrl,
 }: DataTableProps): JSX.Element => {
   const actions = useChartSpecActions();
-  const outputCell = useOutputCell();
   const { data, isPending, error } = useAsyncData(async () => {
     if (!dataUrl) {
       return {};
@@ -107,13 +105,12 @@ export const DataExplorerComponent = ({
       },
       {
         replacePeriod: true,
-        cellId: outputCell,
       },
     );
     const schema = cql.schema.build(chartData);
     actions.setSchema(schema);
     return { chartData, schema };
-  }, [dataUrl, outputCell]);
+  }, [dataUrl]);
 
   const { mark } = useAtomValue(chartSpecAtom);
   const charts = useAtomValue(relatedChartSpecsAtom);

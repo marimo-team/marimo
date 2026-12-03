@@ -11,7 +11,6 @@ import { type ExecutionEntries, MockExecutions } from "@/__mocks__/executions";
 import { cellId } from "@/__tests__/branded";
 import { CellOutputId } from "@/core/cells/ids";
 import type { CellOutput } from "@/core/executions";
-import { defer } from "@/plugins/core/lazy-mount";
 import { ProgressState } from "@/utils/progress";
 import {
   captureTracker,
@@ -173,61 +172,6 @@ describe("useEnrichCellOutputs", () => {
     output = await takeScreenshots({ progress });
     expect(output).toEqual({}); // Empty because output hasn't changed
     expect(toPng).toHaveBeenCalledTimes(1); // Still only 1 call
-  });
-
-  it("captures settled deferred output and retries remaining placeholders", async () => {
-    const cid = cellId("cell-1");
-    const element = document.createElement("div");
-    element.innerHTML = '<div class="marimo-lazy-placeholder"></div>';
-    const placeholder = element.firstElementChild!;
-    const html = "<table><tbody><tr><td>Restored row</td></tr></tbody></table>";
-    const dataUrl = "data:image/png;base64,table";
-    vi.spyOn(document, "getElementById").mockReturnValue(element);
-    vi.mocked(toPng).mockImplementation(async (root) => {
-      expect(root.querySelector("td")?.textContent).toBe("Restored row");
-      expect(root.querySelector(".marimo-lazy-placeholder")).toBeNull();
-      return dataUrl;
-    });
-    setCellsRuntime([
-      MockExecutions.shown(
-        cid,
-        { mimetype: "text/html", data: html },
-        { run_id: null, runtime_id: null },
-      ),
-    ]);
-    const { result } = renderHook(() => useEnrichCellOutputs(), { wrapper });
-
-    // A placeholder that has not registered yet must remain eligible for capture.
-    expect(await result.current({ progress })).toEqual({});
-    expect(toPng).not.toHaveBeenCalled();
-
-    vi.useFakeTimers();
-    const cancel = defer(placeholder, () => {
-      element.innerHTML = '<span role="status">Loading...</span>';
-      setTimeout(() => {
-        element.firstElementChild!.setAttribute("aria-busy", "false");
-      }, 200);
-      setTimeout(() => {
-        element.innerHTML = html.replace("Restored row", "Loading row");
-      }, 400);
-      setTimeout(() => {
-        element.querySelector("td")!.firstChild!.nodeValue = "Restored row";
-      }, 600);
-    });
-    try {
-      const capture = result.current({ progress });
-      await vi.advanceTimersByTimeAsync(850);
-      expect(toPng).not.toHaveBeenCalled();
-      await vi.advanceTimersByTimeAsync(100);
-      expect(await capture).toEqual({
-        [cid]: ["image/png", dataUrl],
-      });
-      expect(toPng).toHaveBeenCalledOnce();
-      expect(await result.current({ progress })).toEqual({});
-    } finally {
-      cancel();
-      vi.useRealTimers();
-    }
   });
 
   it("should handle screenshot errors gracefully", async () => {

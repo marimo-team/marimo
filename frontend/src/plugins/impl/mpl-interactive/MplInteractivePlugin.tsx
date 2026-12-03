@@ -6,8 +6,6 @@ import { z } from "zod";
 import { useEventListener } from "@/hooks/useEventListener";
 import { createPlugin } from "@/plugins/core/builder";
 import { isTrustedVirtualFileUrl } from "@/plugins/core/trusted-url";
-import { useOutputCell } from "@/plugins/core/output-cell";
-import type { CellId } from "@/core/cells/ids";
 import type { Model } from "@/plugins/impl/anywidget/model";
 import { WIDGET_REGISTRY } from "@/plugins/impl/anywidget/registry";
 import type { ModelState, WidgetModelId } from "@/plugins/impl/anywidget/types";
@@ -74,14 +72,11 @@ export const MplInteractivePlugin = createPlugin<ModelIdRef>(
 
 let mplJsLoading: Promise<void> | null = null;
 
-async function ensureMplJs(
-  jsUrl: string,
-  cellId: CellId | null = null,
-): Promise<void> {
+async function ensureMplJs(jsUrl: string): Promise<void> {
   if (window.mpl) {
     return;
   }
-  if (!isTrustedVirtualFileUrl(jsUrl, cellId)) {
+  if (!isTrustedVirtualFileUrl(jsUrl)) {
     throw new Error(
       `Refusing to load mpl.js from untrusted URL: ${String(jsUrl)}`,
     );
@@ -160,12 +155,8 @@ function patchToolbarImages(
   return () => observer.disconnect();
 }
 
-function injectCss(
-  container: HTMLElement,
-  cssUrl: string,
-  cellId: CellId | null = null,
-): () => void {
-  if (!isTrustedVirtualFileUrl(cssUrl, cellId)) {
+function injectCss(container: HTMLElement, cssUrl: string): () => void {
+  if (!isTrustedVirtualFileUrl(cssUrl)) {
     Logger.error(
       `Refusing to load mpl CSS from untrusted URL: ${String(cssUrl)}`,
     );
@@ -179,7 +170,6 @@ function injectCss(
 }
 
 const MplInteractiveSlot = (props: IPluginProps<ModelIdRef, Data>) => {
-  const cellId = useOutputCell();
   const { mplJsUrl, cssUrl, toolbarImages, width, height } = props.data;
   const { model_id: modelId } = props.value;
   const containerRef = useRef<HTMLDivElement>(null);
@@ -290,7 +280,7 @@ const MplInteractiveSlot = (props: IPluginProps<ModelIdRef, Data>) => {
     container.innerHTML = "";
 
     // Inject CSS
-    const removeCss = injectCss(container, cssUrl, cellId);
+    const removeCss = injectCss(container, cssUrl);
 
     // Patch toolbar images
     const removeImageObserver = patchToolbarImages(
@@ -302,7 +292,7 @@ const MplInteractiveSlot = (props: IPluginProps<ModelIdRef, Data>) => {
 
     const setup = async () => {
       // Load mpl.js globally (only once, via <script src>)
-      await ensureMplJs(mplJsUrl, cellId);
+      await ensureMplJs(mplJsUrl);
 
       if (!window.mpl) {
         Logger.error("mpl.js failed to load");
@@ -358,7 +348,7 @@ const MplInteractiveSlot = (props: IPluginProps<ModelIdRef, Data>) => {
       // Clear DOM on unmount so stale content doesn't linger
       container.innerHTML = "";
     };
-  }, [mplJsUrl, cssUrl, width, height, bindModel, cellId]);
+  }, [mplJsUrl, cssUrl, width, height, bindModel]);
 
   // Rebind to a new model when the cell re-runs, keeping the rendered figure
   // and toolbar in place. The initial bind is owned by the mount effect, so

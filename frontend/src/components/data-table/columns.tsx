@@ -110,7 +110,6 @@ export function inferFieldTypes<T>(items: T[]): FieldTypesWithExternalType {
 }
 
 export function generateColumns<T>({
-  alwaysSanitizeHtml,
   rowHeaders,
   selection,
   fieldTypes,
@@ -123,7 +122,6 @@ export function generateColumns<T>({
   fractionDigitsByColumn,
   columnWidths,
 }: {
-  alwaysSanitizeHtml?: boolean;
   rowHeaders: FieldTypesWithExternalType;
   selection: DataTableSelection;
   fieldTypes: FieldTypesWithExternalType;
@@ -308,7 +306,6 @@ export function generateColumns<T>({
       });
 
       const renderedCell = renderCellValue({
-        alwaysSanitizeHtml,
         column,
         renderValue,
         getValue,
@@ -613,7 +610,6 @@ function renderDate({
 }
 
 export function renderCellValue<TData, TValue>({
-  alwaysSanitizeHtml,
   column,
   renderValue,
   getValue,
@@ -621,7 +617,6 @@ export function renderCellValue<TData, TValue>({
   cellStyles,
   highlightPattern,
 }: {
-  alwaysSanitizeHtml?: boolean;
   column: Column<TData, TValue>;
   renderValue: () => TValue | null;
   getValue: () => TValue;
@@ -797,11 +792,7 @@ export function renderCellValue<TData, TValue>({
     return (
       <div onClick={selectCell} className={cellStyles}>
         {mimeValues.map((mimeValue, idx) => (
-          <MimeCell
-            key={idx}
-            value={mimeValue}
-            alwaysSanitizeHtml={alwaysSanitizeHtml}
-          />
+          <MimeCell key={idx} value={mimeValue} />
         ))}
       </div>
     );

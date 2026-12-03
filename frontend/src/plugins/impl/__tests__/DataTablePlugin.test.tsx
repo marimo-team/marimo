@@ -16,16 +16,6 @@ import { Provider } from "jotai";
 import { useState } from "react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { SetupMocks } from "@/__mocks__/common";
-import { MockExecutions } from "@/__mocks__/executions";
-import { cellId } from "@/__tests__/branded";
-import { hasRunAnyCellAtom } from "@/components/editor/cell/useRunCells";
-import { userConfigAtom } from "@/core/config/config";
-import { initialModeAtom } from "@/core/mode";
-import {
-  activeNotebookFrameAtom,
-  activeNotebookReplicaAtom,
-} from "@/core/session/active-notebook";
-import { OutputCellContext } from "@/plugins/core/output-cell";
 import type { DownloadAsFunction } from "@/components/data-table/schemas";
 import type { FieldTypesWithExternalType } from "@/components/data-table/types";
 import { store } from "@/core/state/jotai";
@@ -35,7 +25,6 @@ import {
   type GetRowIds,
   LoadingDataTableComponent,
 } from "../DataTablePlugin";
-import { vegaLoader } from "../vega/loader";
 
 // Default to normal (non-static) mode; individual tests flip this on.
 const mockIsStatic = vi.fn().mockReturnValue(false);
@@ -550,80 +539,6 @@ describe("table pagination and static notebook control suppression", () => {
 
   beforeEach(() => {
     mockIsStatic.mockReturnValue(false);
-  });
-
-  it("keeps restored rows sanitized while live rows are loading", async () => {
-    const config = store.get(userConfigAtom);
-    const mode = store.get(initialModeAtom);
-    const hasRun = store.get(hasRunAnyCellAtom);
-    const output = { mimetype: "text/html", data: "<marimo-table />" };
-    const restored = MockExecutions.shown("a", output, {
-      run_id: null,
-      runtime_id: null,
-    });
-    store.set(userConfigAtom, {
-      ...config,
-      runtime: { ...config.runtime, auto_instantiate: false },
-    });
-    store.set(initialModeAtom, "edit");
-    store.set(hasRunAnyCellAtom, true);
-    MockExecutions.seed(store, [restored]);
-
-    const rows = (label: string) =>
-      JSON.stringify([
-        {
-          name: {
-            mimetype: "text/html",
-            data: `<p>${label}</p><iframe title="${label}"></iframe>`,
-          },
-        },
-      ]);
-    const pendingRows = new Deferred<string>();
-    const load = vi
-      .spyOn(vegaLoader, "load")
-      .mockReturnValue(pendingRows.promise);
-    const props = makeProps();
-    const view = (data: string) => (
-      <Wrapper>
-        <OutputCellContext value={cellId("a")}>
-          <LoadingDataTableComponent
-            {...props}
-            data={data}
-            totalRows={1}
-            showColumnSummaries={false}
-          />
-        </OutputCellContext>
-      </Wrapper>
-    );
-    const { container, rerender, unmount } = render(view(rows("Restored row")));
-    try {
-      await screen.findByText("Restored row");
-      expect(container.querySelector("iframe")).toBeNull();
-
-      act(() => {
-        MockExecutions.seed(store, [
-          restored,
-          MockExecutions.shown("a", output),
-        ]);
-        rerender(view("./@file/new-rows.json"));
-      });
-      await waitFor(() => expect(load).toHaveBeenCalledOnce());
-      expect(screen.getByText("Restored row")).toBeInTheDocument();
-      expect(container.querySelector("iframe")).toBeNull();
-
-      await act(async () => pendingRows.resolve(rows("Live row")));
-      expect(screen.queryByText("Restored row")).not.toBeInTheDocument();
-      expect(screen.getByText("Live row")).toBeInTheDocument();
-      expect(container.querySelector("iframe")?.title).toBe("Live row");
-    } finally {
-      unmount();
-      load.mockRestore();
-      store.set(userConfigAtom, config);
-      store.set(initialModeAtom, mode);
-      store.set(hasRunAnyCellAtom, hasRun);
-      store.set(activeNotebookReplicaAtom, null);
-      store.set(activeNotebookFrameAtom, null);
-    }
   });
 
   it("preserves the preview banner for ordinary paginated tables with unknown totals", async () => {

@@ -1,8 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import type { CellId } from "@/core/cells/ids";
 import { asRemoteURL } from "@/core/runtime/config";
-import { hasTrustedNotebookContext } from "@/core/static/export-context";
 import { Semaphore } from "@/utils/semaphore";
 import { vegaLoadData } from "./loader";
 import type {
@@ -29,13 +27,11 @@ const VEGA_DATA_FETCH_CONCURRENCY = 5;
  */
 export async function resolveVegaSpecData(
   spec: VegaLiteSpec,
-  cellId: CellId | null = null,
 ): Promise<VegaLiteSpec> {
   if (!spec) {
     return spec;
   }
 
-  const trusted = hasTrustedNotebookContext(cellId);
   const datasets = "datasets" in spec ? { ...spec.datasets } : {};
   // Single semaphore shared across the whole spec so total in-flight fetches
   // (across all nested layers/hconcat/vconcat) stay bounded.
@@ -91,9 +87,7 @@ export async function resolveVegaSpecData(
       return spec;
     }
     const format = spec.data.format;
-    const data = await fetchSem.run(() =>
-      vegaLoadData(url.href, format, { cellId, trusted }),
-    );
+    const data = await fetchSem.run(() => vegaLoadData(url.href, format));
 
     datasets[url.pathname] = data;
 

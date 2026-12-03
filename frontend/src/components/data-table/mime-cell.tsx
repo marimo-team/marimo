@@ -6,7 +6,6 @@ import { OutputRenderer } from "../editor/Output";
 
 interface MimeCellProps {
   value: MimeValue;
-  alwaysSanitizeHtml?: boolean;
 }
 
 interface MimeValue {
@@ -14,7 +13,7 @@ interface MimeValue {
   data: string;
 }
 
-export const MimeCell = ({ value, alwaysSanitizeHtml }: MimeCellProps) => {
+export const MimeCell = ({ value }: MimeCellProps) => {
   const message = {
     channel: "output",
     data: value.data,
@@ -24,10 +23,7 @@ export const MimeCell = ({ value, alwaysSanitizeHtml }: MimeCellProps) => {
 
   return (
     <div className={cn("flex items-center space-x-2")}>
-      <OutputRenderer
-        message={message}
-        alwaysSanitizeHtml={alwaysSanitizeHtml}
-      />
+      <OutputRenderer message={message} />
     </div>
   );
 };

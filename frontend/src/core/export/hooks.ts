@@ -12,7 +12,7 @@ import { getImageDataUrlForCell } from "@/utils/download";
 import { Logger } from "@/utils/Logger";
 import { Objects } from "@/utils/objects";
 import { ProgressState } from "@/utils/progress";
-import type { CellId } from "../cells/ids";
+import { type CellId, CellOutputId } from "../cells/ids";
 import { type CellOutput, cellOutputsAtom } from "../executions";
 import { getExportLayout } from "./layout";
 import { connectionAtom } from "../network/connection";
@@ -178,9 +178,16 @@ export function useEnrichCellOutputs(): (
     for (const [cellId, output] of cellsToCaptureScreenshot) {
       const handle = captureTracker.startCapture(cellId, output.data);
       try {
-        const dataUrl = await getImageDataUrlForCell(cellId, {
-          requireVegaReady: VEGA_MIME_TYPES.has(output.mimetype),
-        });
+        if (
+          VEGA_MIME_TYPES.has(output.mimetype) &&
+          !document
+            .getElementById(CellOutputId.create(cellId))
+            ?.querySelector("[data-marimo-vega-ready]")
+        ) {
+          handle.markFailed();
+          continue;
+        }
+        const dataUrl = await getImageDataUrlForCell(cellId);
         if (handle.signal.aborted) {
           continue;
         }
