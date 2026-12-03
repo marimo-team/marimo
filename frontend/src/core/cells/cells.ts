@@ -40,6 +40,7 @@ import { consoleExecution, consoleView } from "./execution-console";
 import { applyDocument } from "./document";
 import { isCodeHidden, shownHiddenCodeAtom } from "./editor";
 import { type CellId, SCRATCH_CELL_ID } from "./ids";
+import { appendCellLogs, type CellLogChunks } from "./cell-log-chunks";
 import { type CellLog, getCellLogsForMessage } from "./logs";
 import type { NotebookOutlineItem, Outline } from "./outline";
 import { focusAndScrollCellIntoView } from "./scrollCellIntoView";
@@ -120,7 +121,7 @@ export interface NotebookState {
   /**
    * Logs of all cell messages
    */
-  cellLogs: CellLog[];
+  cellLogs: CellLogChunks;
 }
 
 function withScratchCell(notebookState: NotebookState): NotebookState {
@@ -203,10 +204,10 @@ const {
       ? next
       : {
           ...next,
-          cellLogs: [
-            ...next.cellLogs,
-            ...getCellLogsForMessage({ cell_id, console: entries }),
-          ],
+          cellLogs: appendCellLogs(
+            next.cellLogs,
+            getCellLogsForMessage({ cell_id, console: entries }),
+          ),
         };
   },
   hideConsoleInputs: (
@@ -250,9 +251,12 @@ const {
     return { ...state, cellRuntime };
   },
   addLogs: (state, action: { logs: CellLog[] }) => {
+    if (action.logs.length === 0) {
+      return state;
+    }
     return {
       ...state,
-      cellLogs: [...state.cellLogs, ...action.logs],
+      cellLogs: appendCellLogs(state.cellLogs, action.logs),
     };
   },
   /** Follow the host document's cells and order. */
