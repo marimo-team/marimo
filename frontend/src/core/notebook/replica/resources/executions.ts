@@ -251,7 +251,22 @@ function sameShown(
   a: Pick<Result, "record" | "output">,
   b: Pick<Result, "record" | "output">,
 ): boolean {
-  return JSON.stringify(shown(a)) === JSON.stringify(shown(b));
+  const left = shown(a);
+  const right = shown(b);
+  if (left === right) {
+    return true;
+  }
+  if (left === null || right === null || left.kind !== right.kind) {
+    return false;
+  }
+  if (left.kind === "output" && right.kind === "output") {
+    return (
+      left.media === right.media ||
+      (left.media?.mimetype === right.media?.mimetype &&
+        left.media?.data === right.media?.data)
+    );
+  }
+  return JSON.stringify(left) === JSON.stringify(right);
 }
 
 /** Replace an execution and keep its retained copies in step. */
