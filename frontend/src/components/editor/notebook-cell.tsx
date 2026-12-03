@@ -70,7 +70,6 @@ import {
   shouldHidePublishedCell,
 } from "../../core/cells/utils";
 import type { UserConfig } from "../../core/config/config-schema";
-import { isAppInteractionDisabled } from "../../core/session/connection-utils";
 import { useCellRenderCount } from "../../hooks/useCellRenderCount";
 import type { Theme } from "../../theme/useTheme";
 import { Functions } from "../../utils/functions";
@@ -86,11 +85,13 @@ import {
 import { CellActionsContextMenu } from "./cell/cell-context-menu";
 import { CellEditor } from "./cell/code/cell-editor";
 import { CollapsedCellBanner, CollapseToggle } from "./cell/collapse";
-import { DeleteButton } from "./cell/DeleteButton";
+import {
+  CellDeleteShoulder,
+  useCellHoverProps,
+} from "./cell/CellDeleteShoulder";
 import { PendingDeleteConfirmation } from "./cell/PendingDeleteConfirmation";
 import { RunButton } from "./cell/RunButton";
 import { StagedAIDeletionMarker } from "./cell/StagedAICell";
-import { useDeleteCellCallback } from "./cell/useDeleteCell";
 import { useRunCell } from "./cell/useRunCells";
 import { cellDomProps } from "./common";
 import { SqlValidationErrorBanner } from "./errors/sql-validation-errors";
@@ -392,7 +393,6 @@ const EditableCellComponent = ({
   const actions = useCellActions();
   const connection = useAtomValue(connectionAtom);
   const setAiCompletionCell = useSetAtom(aiCompletionCellAtom);
-  const deleteCell = useDeleteCellCallback();
   const runCell = useRunCell(cellId);
   const answerPrompt = useAnswerPrompt(cellId);
   const isPendingCut = useIsPendingCut(cellId);
@@ -409,8 +409,6 @@ const EditableCellComponent = ({
   const uninstantiated = isUninstantiated(execution);
 
   const needsRun = cellRunReason(execution, freshness, cellData) !== null;
-
-  const loading = outputIsLoading(execution.status);
 
   const isPresenting = mode === "present";
 
@@ -466,6 +464,7 @@ const EditableCellComponent = ({
     editorView,
     cellActionDropdownRef,
   });
+  const hoverProps = useCellHoverProps(cellId);
   const canCollapse = canCollapseOutline(outline);
   const hasOutput = !isOutputEmpty(output);
   // While presenting, pending edits do not dim the output as stale,
@@ -638,6 +637,7 @@ const EditableCellComponent = ({
         <div
           tabIndex={-1}
           {...(isPresenting ? undefined : navigationProps)}
+          {...(isPresenting ? undefined : hoverProps)}
           className={cn(
             className,
             !isPresenting && navigationProps.className,
@@ -712,22 +712,12 @@ const EditableCellComponent = ({
                 disabled={cellData.config.disabled}
               />
             )}
-            <div className="shoulder-bottom hover-action">
-              {canDelete && isCellCodeShown && (
-                <DeleteButton
-                  status={execution.status}
-                  connectionState={connection.state}
-                  onClick={() => {
-                    if (
-                      !loading &&
-                      !isAppInteractionDisabled(connection.state)
-                    ) {
-                      deleteCell({ cellId });
-                    }
-                  }}
-                />
-              )}
-            </div>
+            <CellDeleteShoulder
+              cellId={cellId}
+              status={execution.status}
+              connectionState={connection.state}
+              showButton={canDelete && isCellCodeShown}
+            />
           </div>
           {!isPresenting && (
             <SqlValidationErrorBanner
@@ -978,7 +968,6 @@ const SetupCellComponent = ({
   const connection = useAtomValue(connectionAtom);
 
   const actions = useCellActions();
-  const deleteCell = useDeleteCellCallback();
   const setAiCompletionCell = useSetAtom(aiCompletionCellAtom);
   const runCell = useRunCell(cellId);
   const answerPrompt = useAnswerPrompt(cellId);
@@ -1015,6 +1004,7 @@ const SetupCellComponent = ({
     editorView,
     cellActionDropdownRef,
   });
+  const hoverProps = useCellHoverProps(cellId);
   const hasOutput = !isOutputEmpty(output);
   const hasConsoleOutput = cellRuntime.consoleOutputs.length > 0;
   const isErrorOutput = isErrorMime(output?.mimetype);
@@ -1075,7 +1065,7 @@ const SetupCellComponent = ({
         <div
           data-status={execution.status}
           ref={cellRef}
-          {...mergeProps(navigationProps, {
+          {...mergeProps(navigationProps, hoverProps, {
             className: cn(
               className,
               "focus:ring-1 focus:ring-(--slate-8) focus:ring-offset-2",
@@ -1141,22 +1131,12 @@ const SetupCellComponent = ({
                 disabled={cellData.config.disabled}
               />
             )}
-            <div className="shoulder-bottom hover-action">
-              {canDelete && (
-                <DeleteButton
-                  connectionState={connection.state}
-                  status={execution.status}
-                  onClick={() => {
-                    if (
-                      !loading &&
-                      !isAppInteractionDisabled(connection.state)
-                    ) {
-                      deleteCell({ cellId });
-                    }
-                  }}
-                />
-              )}
-            </div>
+            <CellDeleteShoulder
+              cellId={cellId}
+              status={execution.status}
+              connectionState={connection.state}
+              showButton={canDelete}
+            />
           </div>
           <div className="py-1 px-2 flex justify-end gap-2 last:rounded-b">
             <span className="text-muted-foreground text-xs font-bold">
