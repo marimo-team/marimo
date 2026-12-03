@@ -2,7 +2,7 @@
 
 import { act, fireEvent, renderHook, waitFor } from "@testing-library/react";
 import { createStore, Provider } from "jotai";
-import type { ReactNode } from "react";
+import type { ComponentType, ReactNode } from "react";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { mockAnimationFrames } from "@/__mocks__/animation-frames";
 import { MockModules } from "@/__mocks__/common";
@@ -26,8 +26,19 @@ import { filenameAtom } from "@/core/saving/file-state";
 import { activeNotebookFrameAtom } from "@/core/session/active-notebook";
 import { ConnectionState } from "@/core/session/types";
 import { Deferred } from "@/utils/Deferred";
+import { ProgressState } from "@/utils/progress";
 import { toPng } from "@/utils/html-to-image";
-import { captureTracker, useAutoExport } from "../hooks";
+import { captureTracker, useAutoExport, useEnrichCellOutputs } from "../hooks";
+
+interface ChartProps {
+  onEmbed: () => void;
+  "data-marimo-vega-ready"?: boolean;
+}
+const chartModule = new Deferred<{ default: ComponentType<ChartProps> }>();
+vi.mock("@/components/charts/lazy", async () => {
+  const { lazy } = await import("react");
+  return { LazyVegaEmbed: lazy(() => chartModule.promise) };
+});
 
 vi.mock(
   "@/components/ui/use-toast",
@@ -83,6 +94,60 @@ function useAutomaticExport(): ExportTrigger {
 }
 
 describe("IPYNB output snapshots", () => {
+  it("retries the same chart after its module and view finish loading", async () => {
+    const store = createStore();
+    const chart = vi.fn((props: ChartProps) => (
+      <div data-marimo-vega-ready={props["data-marimo-vega-ready"]}>
+        rendered chart
+      </div>
+    ));
+    captureTracker.reset();
+    onTestFinished(() => {
+      releaseCellOutputAtoms(CELL_ID);
+      captureTracker.reset();
+    });
+    const showChart = (mark: string) =>
+      MockExecutions.seed(store, [
+        MockExecutions.shown(CELL_ID, {
+          mimetype: "application/vnd.vegalite.v5+json",
+          data: JSON.stringify({ mark }),
+        }),
+      ]);
+    showChart("point");
+    vi.mocked(toPng)
+      .mockClear()
+      .mockImplementation(async (node) => png(node.textContent ?? ""));
+    const { result } = renderHook(useEnrichCellOutputs, {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <Provider store={store}>
+          <Output />
+          {children}
+        </Provider>
+      ),
+    });
+    const capture = () =>
+      result.current({ progress: ProgressState.indeterminate() });
+    expect(document.getElementById(OUTPUT_ID)).toHaveTextContent(
+      "Loading chart",
+    );
+    expect(await capture()).toEqual({});
+    await act(async () => chartModule.resolve({ default: chart }));
+    expect(await capture()).toEqual({});
+    expect(toPng).not.toHaveBeenCalled();
+    act(() => chart.mock.lastCall![0].onEmbed());
+    expect(await capture()).toEqual({
+      [CELL_ID]: ["image/png", png("rendered chart")],
+    });
+    expect(await capture()).toEqual({});
+    expect(toPng).toHaveBeenCalledOnce();
+
+    act(() => {
+      showChart("bar");
+    });
+    expect(await capture()).toEqual({});
+    expect(toPng).toHaveBeenCalledOnce();
+  });
+
   it.each([
     { mode: "manual", useExport: useManualExport, request: "exportAsIPYNB" },
     {
