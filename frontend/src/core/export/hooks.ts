@@ -1,5 +1,8 @@
 /* Copyright 2026 Marimo. All rights reserved. */
-import { useAtomValue } from "jotai";
+import { useAtomValue, useStore } from "jotai";
+// Screenshot capture reads the DOM immediately after publishing a pending frame.
+// react-doctor-disable-next-line react-doctor/no-flush-sync
+import { flushSync } from "react-dom";
 import type { MimeType } from "@/components/editor/Output";
 import { toast } from "@/components/ui/use-toast";
 import { appConfigAtom } from "@/core/config/config";
@@ -9,14 +12,15 @@ import { getImageDataUrlForCell } from "@/utils/download";
 import { Logger } from "@/utils/Logger";
 import { Objects } from "@/utils/objects";
 import { ProgressState } from "@/utils/progress";
-import type { CellId } from "../cells/ids";
-import { cellOutputsAtom } from "../executions";
+import { type CellId, CellOutputId } from "../cells/ids";
+import { type CellOutput, cellOutputsAtom } from "../executions";
 import { getExportLayout } from "./layout";
 import { connectionAtom } from "../network/connection";
 import { useRequestClient } from "../network/requests";
 import type { UpdateCellOutputsRequest } from "../network/types";
 import { VirtualFileTracker } from "../static/virtual-file-tracker";
 import { ConnectionState } from "../session/types";
+import { activeNotebookFrameAtom } from "../session/active-notebook";
 
 const DELAY = 5000; // 5 seconds;
 
@@ -91,9 +95,7 @@ export function useAutoExport() {
   );
 }
 
-// MIME types to capture screenshots for
-const MIME_TYPES_TO_CAPTURE_SCREENSHOTS = new Set<MimeType>([
-  "text/html",
+const VEGA_MIME_TYPES = new Set<MimeType>([
   "application/vnd.vegalite.v5+json",
   "application/vnd.vega.v5+json",
   "application/vnd.vegalite.v6+json",
@@ -122,17 +124,18 @@ interface UseEnrichCellOutputsOptions {
 export function useEnrichCellOutputs(): (
   opts: UseEnrichCellOutputsOptions,
 ) => Promise<ScreenshotResults> {
-  const outputs = useAtomValue(cellOutputsAtom);
+  const store = useStore();
 
   return async (
     opts: UseEnrichCellOutputsOptions,
   ): Promise<ScreenshotResults> => {
     const { progress } = opts;
+    const outputs = store.get(cellOutputsAtom);
 
     // Prune tracked state for cells that no longer show anything
     captureTracker.prune(new Set(outputs.keys()));
 
-    const cellsToCaptureScreenshot: [CellId, unknown][] = [];
+    const cellsToCaptureScreenshot: [CellId, CellOutput][] = [];
     const inFlightWaiters: {
       cellId: CellId;
       promise: Promise<ScreenshotResult | undefined>;
@@ -141,11 +144,12 @@ export function useEnrichCellOutputs(): (
     for (const [cellId, output] of outputs) {
       const outputData = output.data;
       if (
-        MIME_TYPES_TO_CAPTURE_SCREENSHOTS.has(output.mimetype) &&
+        (output.mimetype === "text/html" ||
+          VEGA_MIME_TYPES.has(output.mimetype)) &&
         outputData
       ) {
         if (captureTracker.needsCapture(cellId, outputData)) {
-          cellsToCaptureScreenshot.push([cellId, outputData]);
+          cellsToCaptureScreenshot.push([cellId, output]);
         } else {
           // If already in-flight with the same value, await its result
           const promise = captureTracker.waitForInFlight(cellId, outputData);
@@ -160,17 +164,29 @@ export function useEnrichCellOutputs(): (
       return {};
     }
 
-    // Start the progress bar for new captures only
     if (cellsToCaptureScreenshot.length > 0) {
+      const frame = store.get(activeNotebookFrameAtom);
+      if (frame) {
+        flushSync(frame.flush);
+      }
       progress.addTotal(cellsToCaptureScreenshot.length);
     }
 
     // Capture screenshots — each key gets its own AbortSignal so
     // aborting one cell does not affect the others.
     const results: ScreenshotResults = {};
-    for (const [cellId, outputData] of cellsToCaptureScreenshot) {
-      const handle = captureTracker.startCapture(cellId, outputData);
+    for (const [cellId, output] of cellsToCaptureScreenshot) {
+      const handle = captureTracker.startCapture(cellId, output.data);
       try {
+        if (
+          VEGA_MIME_TYPES.has(output.mimetype) &&
+          !document
+            .getElementById(CellOutputId.create(cellId))
+            ?.querySelector("[data-marimo-vega-ready]")
+        ) {
+          handle.markFailed();
+          continue;
+        }
         const dataUrl = await getImageDataUrlForCell(cellId);
         if (handle.signal.aborted) {
           continue;

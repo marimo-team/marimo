@@ -323,7 +323,7 @@ export const MockExecutions = {
     } satisfies NotebookReplica;
     store.set(activeNotebookReplicaAtom, replica);
     // Selector tests share current inputs; frame scheduling is tested separately.
-    store.set(activeNotebookFrameAtom, replica);
+    store.set(activeNotebookFrameAtom, { ...replica, flush: () => undefined });
     return replica;
   },
 };

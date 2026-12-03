@@ -3,7 +3,11 @@
 /** Backend-confirmed notebook state, independent of React and transports. */
 
 export type { NotebookBackend } from "./backend";
-export { createReplicaFrame, type ReplicaFrame } from "./frame";
+export {
+  createReplicaFrame,
+  type FrameSource,
+  type ReplicaFrame,
+} from "./frame";
 export {
   type CloseDecision,
   ConnectionClosedReason,

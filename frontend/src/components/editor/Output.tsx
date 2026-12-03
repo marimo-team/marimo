@@ -1,5 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
-import React, { memo, Suspense, useMemo, useRef } from "react";
+import React, { memo, useMemo, useRef } from "react";
 import { type CellId, CellOutputId } from "@/core/cells/ids";
 import type { CellOutput } from "@/core/executions";
 import type { OutputMessage } from "@/core/kernel/messages";
@@ -21,7 +21,6 @@ import {
   ExpandIcon,
   ShrinkIcon,
 } from "lucide-react";
-import { tooltipHandler } from "@/components/charts/tooltip";
 import { useExpandedOutput } from "@/core/cells/outputs";
 import { viewStateAtom } from "@/core/mode";
 import { useEventListener } from "@/hooks/useEventListener";
@@ -30,15 +29,12 @@ import { useOverflowDetection } from "@/hooks/useOverflowDetection";
 import { renderHTML } from "@/plugins/core/RenderHTML";
 import { Banner } from "@/plugins/impl/common/error-banner";
 import type { TopLevelFacetedUnitSpec } from "@/plugins/impl/data-explorer/queries/types";
-import { getContainerWidth } from "@/plugins/impl/vega/utils";
-import { useTheme } from "@/theme/useTheme";
 import { Events } from "@/utils/events";
 import { invariant } from "@/utils/invariant";
 import { Logger } from "@/utils/Logger";
 import { processMimeBundle } from "@/utils/mime-types";
 import { Objects } from "@/utils/objects";
-import { LazyVegaEmbed } from "../charts/lazy";
-import { ChartLoadingState } from "../data-table/charts/components/chart-states";
+import { VegaOutput } from "./output/VegaOutput";
 import { Button } from "../ui/button";
 import { useIsFullScreen } from "../ui/fullscreen";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
@@ -85,7 +81,6 @@ export const OutputRenderer: React.FC<{
     metadata,
     renderFallback,
   } = props;
-  const { theme } = useTheme();
 
   // Memoize parsing the json data
   const parsedJsonData = useMemo(() => {
@@ -214,20 +209,7 @@ export const OutputRenderer: React.FC<{
     case "application/vnd.vega.v5+json":
     case "application/vnd.vegalite.v6+json":
     case "application/vnd.vega.v6+json":
-      return (
-        <Suspense fallback={<ChartLoadingState />}>
-          <LazyVegaEmbed
-            spec={parsedJsonData as TopLevelFacetedUnitSpec}
-            data-container-width={getContainerWidth(parsedJsonData)}
-            options={{
-              theme: theme === "dark" ? "dark" : undefined,
-              mode: "vega-lite",
-              tooltip: tooltipHandler.call,
-              renderer: "canvas",
-            }}
-          />
-        </Suspense>
-      );
+      return <VegaOutput spec={parsedJsonData as TopLevelFacetedUnitSpec} />;
     case "application/vnd.marimo+mimebundle":
       return (
         <MimeBundleOutputRenderer
