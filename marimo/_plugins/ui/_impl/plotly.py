@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import math
 import numbers
 from functools import cached_property
 from typing import (
@@ -66,9 +67,14 @@ def _is_numpy_datetime(value: object) -> bool:
 
 
 class _AxisRange:
-    """Inclusive coordinate bounds. A result of None requests categorical placement."""
+    """Inclusive Plotly selection bounds.
+
+    `contains` and `mask` return `None` when the trace must supply
+    the position of a category on the axis.
+    """
 
     def __init__(self, first: Any, last: Any) -> None:
+        # Keep the original strings for NumPy. Python parses only microseconds.
         self._endpoints = (first, last)
         first, last = _axis_coordinate(first), _axis_coordinate(last)
         if isinstance(first, datetime.datetime) and isinstance(
@@ -94,7 +100,6 @@ class _AxisRange:
                 if parsed.tzinfo is not None:
                     return np.datetime64(parsed.replace(tzinfo=None))
                 if isinstance(value, str):
-                    # NumPy can retain fractional seconds beyond Python's microseconds.
                     try:
                         return np.datetime64(value)
                     except ValueError:
@@ -113,21 +118,21 @@ class _AxisRange:
             return None
 
         value = _axis_coordinate(value)
-        if _is_numpy_datetime(value):
-            lower, upper = self._numpy_bounds
-            return bool(lower <= value <= upper)
-        if not isinstance(value, datetime.datetime):
-            return False
-        if _is_numpy_datetime(self.lower):
+        if isinstance(value, datetime.datetime) and _is_numpy_datetime(
+            self.lower
+        ):
             import numpy as np
 
-            lower, upper = self._numpy_bounds
-            native = (
+            value = (
                 value.to_datetime64()
                 if hasattr(value, "to_datetime64")
                 else np.datetime64(value.replace(tzinfo=None))
             )
-            return bool(lower <= native <= upper)
+        if _is_numpy_datetime(value):
+            start, end = self._numpy_bounds
+            return bool(start <= value <= end)
+        if not isinstance(value, datetime.datetime):
+            return False
         lower, upper = self.lower, self.upper
         if (lower.tzinfo is None) != (value.tzinfo is None):
             # Plotly sends naive wall-time bounds even for offset-aware coordinates.
@@ -158,7 +163,7 @@ class _AxisRange:
             and len(values)
             and isinstance(values[0], datetime.datetime)
         ):
-            # Compare datetime objects directly to preserve precision and skip conversion.
+            # Native comparisons preserve nanoseconds in pandas Timestamps.
             try:
                 return np.asarray(
                     (values >= self.lower) & (values <= self.upper), dtype=bool
@@ -169,33 +174,45 @@ class _AxisRange:
             (self.contains(v) for v in values), dtype=bool, count=len(values)
         )
 
+    def contains_at(self, value: Any, position: float) -> bool:
+        """A category occupies one axis unit. Touching its edge is insufficient."""
+        match = self.contains(value)
+        if match is None:
+            return bool(
+                self.lower < position + 0.5 and self.upper > position - 0.5
+            )
+        return match
+
+    def category_mask(
+        self, positions: npt.NDArray[Any]
+    ) -> npt.NDArray[np.bool_]:
+        import numpy as np
+
+        return np.asarray(
+            (self.lower < positions + 0.5) & (self.upper > positions - 0.5),
+            dtype=bool,
+        )
+
+    def indexed_mask(self, values: npt.NDArray[Any]) -> npt.NDArray[np.bool_]:
+        """Use the row index for traces that place categories in data order."""
+        import numpy as np
+
+        mask = self.mask(values)
+        if mask is None:
+            return self.category_mask(np.arange(len(values)))
+        return mask
+
 
 def _to_numeric_coord(value: object) -> float | None:
     """Convert a numeric/datetime-like value to a float for geometry tests."""
 
-    def _to_utc_timestamp(dt: datetime.datetime) -> float:
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=datetime.UTC)
-        else:
-            dt = dt.astimezone(datetime.UTC)
-        return dt.timestamp()
-
+    value = _axis_coordinate(value)
     if isinstance(value, (int, float)):
         return float(value)
     if isinstance(value, datetime.datetime):
-        return _to_utc_timestamp(value)
-    if isinstance(value, datetime.date):
-        return _to_utc_timestamp(
-            datetime.datetime.combine(
-                value,
-                datetime.time(),
-                tzinfo=datetime.UTC,
-            )
-        )
-    if isinstance(value, str):
-        parsed = _axis_coordinate(value)
-        if isinstance(parsed, datetime.datetime):
-            return _to_utc_timestamp(parsed)
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=datetime.UTC)
+        return value.timestamp()
     return None
 
 
@@ -376,7 +393,6 @@ class plotly(UIElement[PlotlySelection, list[dict[str, Any]]]):
                 for point_idx, (x, y) in enumerate(
                     zip(x_data, y_data, strict=False)
                 ):
-                    # Early exit if x is not in range
                     if not x_bounds.contains(x):
                         continue
                     if y_bounds.contains(y):
@@ -689,21 +705,8 @@ def _extract_heatmap_cells_numpy(
         y_arr = np.asarray(y_data)
         z_arr = np.asarray(z_data)
 
-        x_mask = _AxisRange(x_min, x_max).mask(x_arr)
-        if x_mask is None:
-            # Categorical: cell spans (index - 0.5) to (index + 0.5)
-            # Strict overlap: x_max > cell_x_min and x_min < cell_x_max
-            x_indices = np.arange(len(x_arr))
-            x_mask = (x_max > x_indices - 0.5) & (x_min < x_indices + 0.5)
-
-        y_mask = _AxisRange(y_min, y_max).mask(y_arr)
-        if y_mask is None:
-            # Categorical: cell spans (index - 0.5) to (index + 0.5)
-            # Strict overlap: y_max > cell_y_min and y_min < cell_y_max
-            y_indices = np.arange(len(y_arr))
-            y_mask = (y_max > y_indices - 0.5) & (y_min < y_indices + 0.5)
-
-        # Get indices where masks are True
+        x_mask = _AxisRange(x_min, x_max).indexed_mask(x_arr)
+        y_mask = _AxisRange(y_min, y_max).indexed_mask(y_arr)
         y_idx = np.where(y_mask)[0]
         x_idx = np.where(x_mask)[0]
 
@@ -1039,55 +1042,21 @@ def _extract_scatter_points_fallback(
             continue
 
         has_y_range = y_min is not None and y_max is not None
-        selected_indices: set[int] = set()
         x_bounds = _AxisRange(x_min, x_max)
         y_bounds = _AxisRange(y_min, y_max) if has_y_range else None
+        x_positions = _category_position_map(x_data)
+        y_positions = _category_position_map(y_data) if has_y_range else {}
 
-        x_category_positions = _category_position_map(x_data)
-        y_category_positions = _category_position_map(y_data)
-
-        # First pass: include points directly inside current selection bounds.
         for point_idx, (x_val, y_val) in enumerate(
             zip(x_data, y_data, strict=False)
         ):
-            x_in_range = x_bounds.contains(x_val)
-            if x_in_range is None:
-                # TypeError can occur when x_val is unhashable (e.g. a list or
-                # dict), which dict.get() cannot accept as a key.
-                try:
-                    x_position = x_category_positions.get(x_val)
-                except TypeError:
-                    continue
-                if x_position is None:
-                    continue
-                cell_x_min = x_position - 0.5
-                cell_x_max = x_position + 0.5
-                x_in_range = not (x_max <= cell_x_min or x_min >= cell_x_max)
-
-            y_in_range: bool | None = True
+            x_pos = _safe_category_get(x_positions, x_val, math.nan)
+            if not x_bounds.contains_at(x_val, x_pos):
+                continue
             if y_bounds is not None:
-                y_in_range = y_bounds.contains(y_val)
-                if y_in_range is None:
-                    # TypeError can occur when y_val is unhashable (e.g. a list or
-                    # dict), which dict.get() cannot accept as a key.
-                    try:
-                        y_position = y_category_positions.get(y_val)
-                    except TypeError:
-                        continue
-                    if y_position is None:
-                        continue
-                    cell_y_min = y_position - 0.5
-                    cell_y_max = y_position + 0.5
-                    y_in_range = not (
-                        y_max <= cell_y_min or y_min >= cell_y_max
-                    )
-
-            if x_in_range and y_in_range:
-                selected_indices.add(point_idx)
-
-        for point_idx in sorted(selected_indices):
-            x_val = x_data[point_idx]
-            y_val = y_data[point_idx]
+                y_pos = _safe_category_get(y_positions, y_val, math.nan)
+                if not y_bounds.contains_at(y_val, y_pos):
+                    continue
             point_dict = {
                 x_field: x_val,
                 y_field: y_val,
@@ -1285,30 +1254,11 @@ def _extract_heatmap_cells_fallback(
 
         x_range = _AxisRange(x_min, x_max)
         y_range = _AxisRange(y_min, y_max)
-        # Iterate through the heatmap cells
         for i, y_val in enumerate(y_data):
+            if not y_range.contains_at(y_val, i):
+                continue
             for j, x_val in enumerate(x_data):
-                x_in_range = x_range.contains(x_val)
-                if x_in_range is None:
-                    # Categorical - each cell spans from (index - 0.5) to (index + 0.5)
-                    # Include cell if selection range strictly overlaps with cell bounds
-                    cell_x_min = j - 0.5
-                    cell_x_max = j + 0.5
-                    x_in_range = not (
-                        x_max <= cell_x_min or x_min >= cell_x_max
-                    )
-
-                y_in_range = y_range.contains(y_val)
-                if y_in_range is None:
-                    # Categorical - each cell spans from (index - 0.5) to (index + 0.5)
-                    # Include cell if selection range strictly overlaps with cell bounds
-                    cell_y_min = i - 0.5
-                    cell_y_max = i + 0.5
-                    y_in_range = not (
-                        y_max <= cell_y_min or y_min >= cell_y_max
-                    )
-
-                if x_in_range and y_in_range:
+                if x_range.contains_at(x_val, j):
                     # Bounds check for z_data to handle malformed/ragged arrays
                     if i >= len(z_data) or j >= len(z_data[i]):
                         continue
@@ -1730,16 +1680,7 @@ def _extract_bars_numpy(
             pos_min, pos_max = y_min, y_max
             value_min, value_max = x_min, x_max
 
-        pos_mask = _AxisRange(pos_min, pos_max).mask(position_data)
-        if pos_mask is None:
-            # Categorical axis: each bar spans (index - 0.5) to (index + 0.5)
-            # Selection overlaps if: pos_max > bar_min AND pos_min < bar_max
-            pos_indices = np.arange(len(position_data))
-            pos_mask = (pos_max > pos_indices - 0.5) & (
-                pos_min < pos_indices + 0.5
-            )
-
-        # Get indices where mask is True
+        pos_mask = _AxisRange(pos_min, pos_max).indexed_mask(position_data)
         selected_indices = np.where(pos_mask)[0]
 
         # Iterate only over selected indices
@@ -1816,15 +1757,7 @@ def _extract_bars_fallback(
 
         position_range = _AxisRange(pos_min, pos_max)
         for i, pos_val in enumerate(position_data):
-            pos_in_range = position_range.contains(pos_val)
-            if pos_in_range is None:
-                # Categorical axis: each bar spans (index - 0.5) to (index + 0.5)
-                # Include bar if selection range strictly overlaps with bar bounds
-                bar_min = i - 0.5
-                bar_max = i + 0.5
-                pos_in_range = not (pos_max <= bar_min or pos_min >= bar_max)
-
-            if not pos_in_range:
+            if not position_range.contains_at(pos_val, i):
                 continue
             if not _bar_value_in_selection_range(
                 trace, i, value_data[i], value_min, value_max
@@ -2129,14 +2062,11 @@ def _extract_waterfall_bars_numpy(
             cat_min, cat_max = x_min, x_max
             val_min, val_max = y_min, y_max
 
-        # Category axis: orderable (numeric/datetime) or positional (categorical)
         cat_arr = np.asarray(cat_data)
-        cat_mask = _AxisRange(cat_min, cat_max).mask(cat_arr)
+        bounds = _AxisRange(cat_min, cat_max)
+        cat_mask = bounds.mask(cat_arr)
         if cat_mask is None:
-            cat_positions = np.arange(n, dtype=np.float64)
-            cat_mask = (cat_max > cat_positions - 0.5) & (
-                cat_min < cat_positions + 0.5
-            )
+            cat_mask = bounds.category_mask(np.arange(n))
 
         # Value axis: use stacked extents (low, high) for each bar
         extents = _compute_waterfall_bar_extents(val_data, measures, base)
@@ -2200,10 +2130,7 @@ def _extract_waterfall_bars_fallback(
 
         bounds = _AxisRange(cat_min, cat_max)
         for i, (bar_lo, bar_hi) in enumerate(extents):
-            in_range = bounds.contains(cat_data[i])
-            if in_range is None:
-                in_range = cat_min < i + 0.5 and cat_max > i - 0.5
-            if not in_range:
+            if not bounds.contains_at(cat_data[i], i):
                 continue
             # Value check: bar [bar_lo, bar_hi] overlaps [val_min, val_max]
             if val_min >= bar_hi or val_max <= bar_lo:
@@ -2488,6 +2415,38 @@ def _extract_violin_points_from_range(
     return _extract_violin_points_fallback(figure, range_data)
 
 
+def _sample_category_mask(
+    data: Any,
+    default: Any,
+    count: int,
+    selection: list[Any] | None,
+    order: dict[Any, float] | None = None,
+) -> npt.NDArray[np.bool_]:
+    """Box and violin traces can share one category across all samples."""
+    import numpy as np
+
+    if not selection:
+        return np.ones(count, dtype=bool)
+    categories = np.asarray(default if data is None else data)
+    if categories.ndim == 0:
+        categories = np.repeat(categories, count)
+    elif len(categories) != count:
+        category = categories[0] if len(categories) else None
+        categories = np.asarray([category] * count)
+
+    bounds = _AxisRange(min(selection), max(selection))
+    mask = bounds.mask(categories)
+    if mask is not None:
+        return mask
+
+    if order is None:
+        order = _category_position_map(categories)
+    positions = np.array(
+        [_safe_category_get(order, v, -1) for v in categories]
+    )
+    return bounds.category_mask(positions)
+
+
 def _extract_violin_points_numpy(
     figure: go.Figure, range_data: dict[str, Any]
 ) -> list[dict[str, Any]]:
@@ -2530,40 +2489,9 @@ def _extract_violin_points_numpy(
         if n == 0:
             continue
 
-        if cat_data is None:
-            cat_arr = np.full(n, getattr(trace, "name", trace_idx))
-        else:
-            cat_arr_raw = np.asarray(cat_data)
-            if cat_arr_raw.ndim == 0 or len(cat_arr_raw) != n:
-                cat_val = (
-                    cat_arr_raw.item()
-                    if hasattr(cat_arr_raw, "item") and cat_arr_raw.ndim == 0
-                    else (cat_arr_raw[0] if len(cat_arr_raw) > 0 else None)
-                )
-                cat_arr = np.asarray([cat_val] * n)
-            else:
-                cat_arr = cat_arr_raw
-
-        if cat_range:
-            cat_min, cat_max = min(cat_range), max(cat_range)
-            cat_mask = _AxisRange(cat_min, cat_max).mask(cat_arr)
-            if cat_mask is None:
-                seen_order: dict[Any, float] = {}
-                for v in cat_arr:
-                    try:
-                        if v not in seen_order:
-                            seen_order[v] = float(len(seen_order))
-                    except TypeError:
-                        pass
-                positions = np.array(
-                    [_safe_category_get(seen_order, v, -1) for v in cat_arr],
-                    dtype=np.float64,
-                )
-                cat_mask = (cat_max > positions - 0.5) & (
-                    cat_min < positions + 0.5
-                )
-        else:
-            cat_mask = np.ones(n, dtype=bool)
+        cat_mask = _sample_category_mask(
+            cat_data, getattr(trace, "name", trace_idx), n, cat_range
+        )
 
         if val_range:
             bounds = _AxisRange(min(val_range), max(val_range))
@@ -2913,47 +2841,13 @@ def _extract_box_points_numpy(
         if n == 0:
             continue
 
-        # Build per-sample category array.  A box trace can have:
-        #   - cat_data as an array (one category per sample, same length as val)
-        #   - cat_data as a scalar / None (all samples share one category)
-        if cat_data is None:
-            # No explicit category; Plotly uses the trace name / index.
-            cat_arr = np.full(n, getattr(trace, "name", trace_idx))
-        else:
-            cat_arr_raw = np.asarray(cat_data)
-            if cat_arr_raw.ndim == 0 or len(cat_arr_raw) != n:
-                # Scalar category
-                cat_val = (
-                    cat_arr_raw.item()
-                    if hasattr(cat_arr_raw, "item") and cat_arr_raw.ndim == 0
-                    else (cat_arr_raw[0] if len(cat_arr_raw) > 0 else None)
-                )
-                cat_arr = np.asarray([cat_val] * n)
-            else:
-                cat_arr = cat_arr_raw
-
-        # --- Category filter ---
-        if cat_range:
-            cat_min, cat_max = min(cat_range), max(cat_range)
-            cat_mask = _AxisRange(cat_min, cat_max).mask(cat_arr)
-            if cat_mask is None:
-                # Use the global order so positions are consistent across traces
-                positions = np.array(
-                    [
-                        _safe_category_get(global_cat_order, v, -1)
-                        for v in cat_arr
-                    ],
-                    dtype=np.float64,
-                )
-                cat_mask = (cat_max > positions - 0.5) & (
-                    cat_min < positions + 0.5
-                )
-        else:
-            cat_mask = np.ones(n, dtype=bool)
-
-        # --- Value filter ---
-        # Exclude samples whose value coordinate falls outside the selection
-        # rectangle (category match alone is insufficient).
+        cat_mask = _sample_category_mask(
+            cat_data,
+            getattr(trace, "name", trace_idx),
+            n,
+            cat_range,
+            global_cat_order,
+        )
         if val_range:
             bounds = _AxisRange(min(val_range), max(val_range))
             val_mask = bounds.mask(val_arr)
@@ -3158,13 +3052,7 @@ def _extract_violin_points_fallback(
         if cat_range:
             cat_min, cat_max = min(cat_range), max(cat_range)
             cat_bounds = _AxisRange(cat_min, cat_max)
-            seen_order: dict[Any, int] = {}
-            for v in cat_list:
-                try:
-                    if v not in seen_order:
-                        seen_order[v] = len(seen_order)
-                except TypeError:
-                    pass
+            seen_order = _category_position_map(cat_list)
 
         val_bounds = (
             _AxisRange(min(val_range), max(val_range)) if val_range else None

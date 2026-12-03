@@ -14,6 +14,7 @@ pytest.importorskip("plotly.graph_objects")
 import plotly.express as px
 import plotly.graph_objects as go
 
+from marimo._dependencies.dependencies import DependencyManager
 from marimo._plugins.ui._impl.plotly import (
     _bar_value_in_selection_range,
     _compute_waterfall_bar_extents,
@@ -996,7 +997,14 @@ def test_bar_selection_datetime_x_axis() -> None:
     assert any(bar["x"] == dates[3] and bar["y"] == 25 for bar in result)
 
 
-@pytest.mark.parametrize("use_numpy", [True, False])
+@pytest.fixture(params=[True, False], ids=["numpy", "python"])
+def selection_backend(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(DependencyManager.numpy, "has", lambda: request.param)
+
+
+@pytest.mark.usefixtures("selection_backend")
 @pytest.mark.parametrize(
     "numpy_dates", [True, False], ids=["datetime64[D]", "date"]
 )
@@ -1015,14 +1023,9 @@ def test_bar_selection_datetime_x_axis() -> None:
 def test_range_selection_on_date_axis(
     trace_type: type,
     numpy_dates: bool,
-    use_numpy: bool,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import numpy as np
 
-    from marimo._dependencies.dependencies import DependencyManager
-
-    monkeypatch.setattr(DependencyManager.numpy, "has", lambda: use_numpy)
     days = [date(2026, 1, day) for day in (5, 6, 7)]
     x = np.array(days, dtype="datetime64[D]") if numpy_dates else days
     if trace_type is go.Heatmap:
@@ -1048,13 +1051,8 @@ def test_bar_selection_preserves_timestamp_precision() -> None:
     assert [point["x"] for point in plotly(fig).value] == x[:2]
 
 
-@pytest.mark.parametrize("use_numpy", [True, False])
-def test_aware_bar_dates_with_aware_bounds(
-    use_numpy: bool, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from marimo._dependencies.dependencies import DependencyManager
-
-    monkeypatch.setattr(DependencyManager.numpy, "has", lambda: use_numpy)
+@pytest.mark.usefixtures("selection_backend")
+def test_aware_bar_dates_with_aware_bounds() -> None:
     position = datetime.fromisoformat("2026-01-05T12:00:00+02:00")
     fig = go.Figure(go.Bar(x=[position], y=[1]))
     fig.add_selection(
@@ -1063,7 +1061,7 @@ def test_aware_bar_dates_with_aware_bounds(
     assert [point["x"] for point in plotly(fig).value] == [position]
 
 
-@pytest.mark.parametrize("use_numpy", [True, False])
+@pytest.mark.usefixtures("selection_backend")
 @pytest.mark.parametrize(
     "positions",
     [
@@ -1074,12 +1072,7 @@ def test_aware_bar_dates_with_aware_bounds(
 )
 def test_bar_selection_date_positions(
     positions: list[date] | list[str],
-    use_numpy: bool,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from marimo._dependencies.dependencies import DependencyManager
-
-    monkeypatch.setattr(DependencyManager.numpy, "has", lambda: use_numpy)
     fig = go.Figure(go.Bar(x=positions, y=[1, 2]))
     fig.add_selection(x0="2026-01-05 23:00", x1="2026-01-06 23:00", y0=0, y1=3)
     assert plotly(fig).value == [
@@ -1093,6 +1086,7 @@ def test_bar_selection_date_positions(
     ]
 
 
+@pytest.mark.usefixtures("selection_backend")
 @pytest.mark.parametrize("unit", ["D", "us", "ns"])
 def test_bar_selection_numpy_date_positions(unit: str) -> None:
     import numpy as np
@@ -1101,9 +1095,12 @@ def test_bar_selection_numpy_date_positions(unit: str) -> None:
         ["2026-01-05", "2026-01-06", "2026-01-07"], dtype=f"datetime64[{unit}]"
     )
     if unit == "ns":
-        positions[2] = positions[1] + np.timedelta64(500, "ns")
+        positions[1] += np.timedelta64(250, "ns")
+        positions[2] = positions[1] + np.timedelta64(1, "ns")
     fig = go.Figure(go.Bar(y=positions, x=[1, 2, 3], orientation="h"))
-    fig.add_selection(x0=0, x1=3, y0="2026-01-05", y1="2026-01-06")
+    fig.add_selection(
+        x0=0, x1=3, y0="2026-01-05", y1="2026-01-06T00:00:00.000000250"
+    )
     assert [point["pointIndex"] for point in plotly(fig).value] == [0, 1]
 
 
