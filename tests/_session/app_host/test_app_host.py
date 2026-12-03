@@ -7,6 +7,8 @@ import msgspec
 import pytest
 from hypothesis import given, settings, strategies as st
 
+from marimo._session.startup import SessionStartup
+
 _MSGPACK_VALUES = st.recursive(
     st.one_of(
         st.none(),
@@ -25,8 +27,6 @@ _MSGPACK_VALUES = st.recursive(
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-from marimo._session.startup import SessionStartup
 
 
 @pytest.mark.requires("zmq")
@@ -444,6 +444,86 @@ class TestAppHost:
             attacker.close(linger=0)
             attacker_context.destroy(linger=0)
             app_host.shutdown()
+
+    @pytest.mark.parametrize(
+        ("channel", "malformed"),
+        [
+            (
+                b"control",
+                {"type": "execute-cells", "cellIds": ["a"], "codes": []},
+            ),
+            (
+                b"ui_element",
+                {
+                    "type": "update-ui-element",
+                    "objectIds": ["ui"],
+                    "values": [],
+                },
+            ),
+        ],
+        ids=["execute-cells", "update-ui-element"],
+    )
+    def test_kernel_runs_after_malformed_command(
+        self, channel: bytes, malformed: dict[str, object]
+    ) -> None:
+        import queue
+
+        import zmq
+
+        from marimo._ast.app_config import _AppConfig
+        from marimo._messaging.notification import CompletedRunNotification
+        from marimo._messaging.serde import deserialize_kernel_message
+        from marimo._messaging.types import KernelMessage
+        from marimo._runtime.commands import (
+            AppMetadata,
+            ExecuteCellCommand,
+            ExecuteCellsCommand,
+        )
+        from marimo._session.app_host.commands import Channel
+        from marimo._session.app_host.host import AppHost
+
+        host = AppHost("/tmp/test_app.py")
+        stream: queue.Queue[KernelMessage | None] = queue.Queue()
+        try:
+            host.start()
+            host.register_stream("s1", stream)
+            assert host.create_kernel(
+                session_id="s1",
+                configs={},
+                app_metadata=AppMetadata(
+                    query_params={}, cli_args={}, app_config=_AppConfig()
+                ),
+                user_config={},
+                virtual_file_storage=None,
+                redirect_console_to_browser=False,
+                log_level=30,
+            ).success
+            assert host._conn is not None
+            # Bound the shutdown send if the malformed command kills the host.
+            host._conn.mgmt.setsockopt(zmq.SNDTIMEO, 1000)
+            host._conn.cmd.send_multipart(
+                [b"s1", channel, msgspec.msgpack.encode(malformed)]
+            )
+            host.send_command(
+                "s1",
+                Channel.CONTROL,
+                ExecuteCellsCommand(
+                    execution_requests=[
+                        ExecuteCellCommand(cell_id="a", code="x = 1")
+                    ],
+                    run_id="after-malformed",
+                ),
+            )
+            while True:
+                message = stream.get(timeout=5)
+                assert message is not None
+                notification = deserialize_kernel_message(message)
+                if isinstance(notification, CompletedRunNotification):
+                    assert notification.run_id == "after-malformed"
+                    assert notification.outcome == "succeeded"
+                    break
+        finally:
+            host.shutdown()
 
     def test_management_channel_survives_malformed_messages(self) -> None:
         import time
