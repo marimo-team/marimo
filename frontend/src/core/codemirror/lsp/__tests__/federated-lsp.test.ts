@@ -158,4 +158,159 @@ describe("FederatedLanguageServerClient", () => {
       expect(child.textDocumentDidSave).toHaveBeenCalledWith(saveParams);
     }
   });
+
+  it("merges diagnostics across clients without letting empty publishes overwrite other servers", () => {
+    const listeners = new Map<
+      ILanguageServerClient,
+      (n: {
+        jsonrpc: "2.0";
+        id?: null | undefined;
+        method: "textDocument/publishDiagnostics";
+        params: LSP.PublishDiagnosticsParams;
+      }) => void
+    >();
+
+    const first = createClient();
+    const second = createClient();
+    for (const child of [first, second]) {
+      child.onNotification.mockImplementation((cb) => {
+        listeners.set(child, cb);
+        return () => listeners.delete(child);
+      });
+    }
+
+    const client = new FederatedLanguageServerClient([first, second]);
+    const received: LSP.PublishDiagnosticsParams[] = [];
+    const unsubscribe = client.onNotification((n) => {
+      received.push(n.params);
+    });
+
+    const uri = "file:///cell1";
+    const tyDiag: LSP.Diagnostic = {
+      range: {
+        start: { line: 0, character: 0 },
+        end: { line: 0, character: 5 },
+      },
+      message: "invalid-parameter-default",
+      severity: 1,
+      source: "ty",
+    };
+    const ruffDiag: LSP.Diagnostic = {
+      range: {
+        start: { line: 1, character: 0 },
+        end: { line: 1, character: 3 },
+      },
+      message: "F401 unused import",
+      severity: 2,
+      source: "ruff",
+    };
+
+    // ty reports a diagnostic (at a higher per-client version)
+    listeners.get(first)?.({
+      jsonrpc: "2.0",
+      method: "textDocument/publishDiagnostics",
+      params: { uri, version: 5, diagnostics: [tyDiag] },
+    });
+
+    // pylsp/ruff reports empty diagnostics at a lower per-client version
+    listeners.get(second)?.({
+      jsonrpc: "2.0",
+      method: "textDocument/publishDiagnostics",
+      params: { uri, version: 1, diagnostics: [] },
+    });
+
+    expect(received).toHaveLength(2);
+    expect(received[0].diagnostics).toEqual([tyDiag]);
+    expect(received[1].diagnostics).toEqual([tyDiag]);
+    expect(received[1].version).toBeGreaterThan(received[0].version!);
+
+    // pylsp/ruff now reports its own diagnostic
+    listeners.get(second)?.({
+      jsonrpc: "2.0",
+      method: "textDocument/publishDiagnostics",
+      params: { uri, version: 2, diagnostics: [ruffDiag] },
+    });
+
+    expect(received).toHaveLength(3);
+    expect(received[2].diagnostics).toEqual([tyDiag, ruffDiag]);
+    expect(received[2].version).toBeGreaterThan(received[1].version!);
+
+    // ty clears its diagnostic; ruff diagnostic should remain
+    listeners.get(first)?.({
+      jsonrpc: "2.0",
+      method: "textDocument/publishDiagnostics",
+      params: { uri, version: 6, diagnostics: [] },
+    });
+
+    expect(received).toHaveLength(4);
+    expect(received[3].diagnostics).toEqual([ruffDiag]);
+    expect(received[3].version).toBeGreaterThan(received[2].version!);
+
+    // ruff clears its diagnostic; now all diagnostics for the cell are cleared
+    listeners.get(second)?.({
+      jsonrpc: "2.0",
+      method: "textDocument/publishDiagnostics",
+      params: { uri, version: 3, diagnostics: [] },
+    });
+
+    expect(received).toHaveLength(5);
+    expect(received[4].diagnostics).toEqual([]);
+    expect(received[4].version).toBeGreaterThan(received[3].version!);
+
+    unsubscribe();
+    expect(listeners.size).toBe(0);
+  });
+
+  it("clears cached diagnostics for a document when it is closed", async () => {
+    const listeners = new Map<
+      ILanguageServerClient,
+      (n: {
+        jsonrpc: "2.0";
+        id?: null | undefined;
+        method: "textDocument/publishDiagnostics";
+        params: LSP.PublishDiagnosticsParams;
+      }) => void
+    >();
+
+    const first = createClient();
+    const second = createClient();
+    for (const child of [first, second]) {
+      child.onNotification.mockImplementation((cb) => {
+        listeners.set(child, cb);
+        return () => listeners.delete(child);
+      });
+    }
+
+    const client = new FederatedLanguageServerClient([first, second]);
+    const received: LSP.PublishDiagnosticsParams[] = [];
+    client.onNotification((n) => {
+      received.push(n.params);
+    });
+
+    const uri = "file:///cell1";
+    const diag: LSP.Diagnostic = {
+      range: {
+        start: { line: 0, character: 0 },
+        end: { line: 0, character: 1 },
+      },
+      message: "old error",
+    };
+
+    listeners.get(first)?.({
+      jsonrpc: "2.0",
+      method: "textDocument/publishDiagnostics",
+      params: { uri, version: 1, diagnostics: [diag] },
+    });
+
+    await client.textDocumentDidClose({ textDocument: { uri } });
+
+    listeners.get(second)?.({
+      jsonrpc: "2.0",
+      method: "textDocument/publishDiagnostics",
+      params: { uri, version: 1, diagnostics: [] },
+    });
+
+    expect(received).toHaveLength(2);
+    expect(received[1].diagnostics).toEqual([]);
+  });
 });
