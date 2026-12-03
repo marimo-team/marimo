@@ -196,11 +196,20 @@ async def test_unknown_routes_are_problems(harness: Harness) -> None:
     assert response.headers["content-type"] == "application/problem+json"
 
 
-async def test_a_wrong_method_on_a_known_route_is_a_405_problem(
+@pytest.mark.parametrize("root_path", ["", "/mounted"])
+def test_a_wrong_method_on_a_known_route_is_a_405_problem(
     harness: Harness,
+    root_path: str,
 ) -> None:
-    response = await finished(harness.app, "GET", "/notebooks", headers=AUTH)
-    assert response.status == 405
+    with TestClient(
+        with_client_address(harness.app),
+        base_url=f"http://{AUTHORITY}",
+        root_path=root_path,
+    ) as client:
+        response = client.get(
+            f"{root_path}{HOST_API_PATH}/notebooks", headers=AUTH
+        )
+    assert response.status_code == 405
     assert response.headers["content-type"] == "application/problem+json"
     assert response.json()["type"].endswith(":method-not-allowed")
     assert "POST" in response.headers["allow"]

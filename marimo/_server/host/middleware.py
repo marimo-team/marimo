@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from starlette._utils import get_route_path
 from starlette.exceptions import HTTPException
 from starlette.requests import HTTPConnection
 from starlette.routing import Match, Route
@@ -51,7 +52,7 @@ class HostApiMiddleware:
         if scope["type"] not in (
             "http",
             "websocket",
-        ) or not self._is_host_path(scope["path"]):
+        ) or not self._is_host_path(get_route_path(scope)):
             await self.app(scope, receive, send)
             return
 
@@ -87,7 +88,11 @@ class HostApiMiddleware:
             )
             response.headers["WWW-Authenticate"] = "Bearer"
         else:
-            scope = {**scope, "root_path": self.prefix}
+            scope = {
+                **scope,
+                "path": get_route_path(scope),
+                "root_path": self.prefix,
+            }
             started = False
 
             async def guarded(message: Message) -> None:
