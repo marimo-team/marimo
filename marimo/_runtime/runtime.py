@@ -745,7 +745,7 @@ class Kernel:
         patches.patch_webbrowser()
         # micropip only patched in non-pyodide environments.
         if not is_pyodide():
-            patches.patch_micropip(self.globals)
+            patches.patch_micropip()
 
         exec("import marimo as __marimo__", self.globals)
 
