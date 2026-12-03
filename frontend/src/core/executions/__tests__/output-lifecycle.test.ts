@@ -241,6 +241,22 @@ describe("output lifetime", () => {
     }
   });
 
+  it.each([text("43"), { mimetype: "text/html", data: "42" }])(
+    "keeps equivalent output cleared until the media changes to %o",
+    async (changed) => {
+      const { store, emit, snapshot } = await setup();
+      const [result, output] = MockExecutions.shown(C1, text("42"));
+      snapshot([result, output]);
+      clearCellOutputs(store, [C1]);
+
+      emit(MockExecutions.output(result, text("42")));
+      expect(store.get(cellOutputAtom(C1))).toBeNull();
+
+      emit(MockExecutions.output(result, changed));
+      expect(store.get(cellOutputAtom(C1))).toMatchObject(changed);
+    },
+  );
+
   it("keeps a changed display visible after its execution retires", async () => {
     const { store, replica, emit, remove, snapshot } = await setup();
     const [result, output] = MockExecutions.shown(C1, text("A"));
