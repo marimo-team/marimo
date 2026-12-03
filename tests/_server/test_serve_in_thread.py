@@ -102,3 +102,17 @@ def test_joins_worker_on_exit(monkeypatch, body_fails, shutdown_fails):
     server.shutdown.assert_called_once_with()
     join.assert_called_once_with(timeout=5)
     assert not worker.is_alive()
+
+
+def test_windows_select_interrupted_by_shutdown():
+    stopped = threading.Event()
+    closed_socket = OSError("not a socket")
+    closed_socket.winerror = 10038
+
+    def serve():
+        assert stopped.wait(timeout=5)
+        raise closed_socket
+
+    server = Mock(serve_forever=serve, shutdown=stopped.set)
+    with serve_in_thread(server):
+        pass

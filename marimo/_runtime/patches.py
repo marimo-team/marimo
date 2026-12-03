@@ -6,8 +6,9 @@ import contextlib
 import functools
 import sys
 import types
-from importlib.abc import Loader, MetaPathFinder
-from importlib.util import spec_from_loader
+from importlib.abc import MetaPathFinder
+from importlib.util import spec_from_file_location
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from marimo._ast.parse import ast_parse
@@ -92,48 +93,10 @@ class _MicropipFinder(MetaPathFinder):
     ) -> ModuleSpec | None:
         del path, target
         if fullname == "micropip":
-            return spec_from_loader(fullname, _MicropipLoader())
+            return spec_from_file_location(
+                fullname, Path(__file__).with_name("_micropip_stub.py")
+            )
         return None
-
-
-class _MicropipLoader(Loader):
-    def exec_module(self, module: types.ModuleType) -> None:
-        exec(
-            """\
-def _warn_uninstalled(prefix=""):
-    import sys
-    sys.stderr.write(prefix + 'micropip is only available in WASM notebooks.')
-
-async def install(
-    requirements, keep_going=False, deps=True,
-    credentials=None, pre=False, index_urls=None, *,
-    constraints=None, reinstall=False, verbose=False
-):
-    _warn_uninstalled(prefix=f'{requirements} was not installed: ')
-
-def list():
-    _warn_uninstalled()
-
-def freeze():
-    _warn_uninstalled()
-
-def add_mock_package(name, version, *, modules=None, persistent=False):
-    _warn_uninstalled()
-
-def list_mock_packages():
-    _warn_uninstalled()
-
-def remove_mock_package(name):
-    _warn_uninstalled()
-
-def uninstall(packages, *, verbose=False):
-    _warn_uninstalled()
-
-def set_index_urls(urls):
-    _warn_uninstalled()
-""",
-            vars(module),
-        )
 
 
 def patch_micropip() -> None:
