@@ -1,15 +1,10 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import { useAtomValue } from "jotai";
-import {
-  BotIcon,
-  CheckIcon,
-  Loader2Icon,
-  UnplugIcon,
-  XIcon,
-} from "lucide-react";
+import { BotIcon, ExternalLinkIcon, Loader2Icon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { ExternalLink } from "@/components/ui/links";
 import {
   Popover,
   PopoverContent,
@@ -79,10 +74,15 @@ export function AttachmentStatus() {
     return null;
   }
   const identities = new Set(agents.map((agent) => agent.identity ?? agent.id));
+  const nameCounts = new Map<string, number>();
+  for (const agent of agents) {
+    const name = attachmentLabel(agent);
+    nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+  }
   const label =
     identities.size === 1
-      ? `${attachmentLabel(agents[0])} connected`
-      : `${identities.size} agents connected`;
+      ? `Paired with ${attachmentLabel(agents[0])}`
+      : `Paired with ${identities.size} agents`;
 
   return (
     <Popover
@@ -96,6 +96,7 @@ export function AttachmentStatus() {
       <PopoverTrigger asChild={true}>
         <FooterItem
           asChild={true}
+          className="text-xs"
           tooltip={label}
           selected={open}
           data-testid="footer-attachment-status"
@@ -110,7 +111,7 @@ export function AttachmentStatus() {
         </FooterItem>
       </PopoverTrigger>
       <PopoverContent
-        className="w-80 p-0 text-sm"
+        className="w-72 p-1 text-sm"
         side="top"
         align="start"
         onOpenAutoFocus={preserveEditorFocus}
@@ -130,22 +131,39 @@ export function AttachmentStatus() {
           stopTimer();
         }}
       >
-        <h4 className="font-medium px-4 py-3 border-b">{label}</h4>
+        <div className="flex items-center justify-between px-2 py-1.5">
+          <h4 className="font-semibold">Paired agents</h4>
+          <ExternalLink href="https://links.marimo.app/docs-marimo-pair">
+            <span className="text-xs font-normal flex items-center gap-1">
+              Docs
+              <ExternalLinkIcon className="w-3 h-3" />
+            </span>
+          </ExternalLink>
+        </div>
+        <div className="-mx-1 my-1 h-px bg-border" />
         <div className="max-h-72 overflow-auto divide-y">
           {agents.map((attachment) => (
-            <AttachmentStatusItem key={attachment.id} attachment={attachment} />
+            <AttachmentStatusItem
+              key={attachment.id}
+              attachment={attachment}
+              hasDuplicateName={
+                (nameCounts.get(attachmentLabel(attachment)) ?? 0) > 1
+              }
+            />
           ))}
         </div>
-        <p className="px-4 py-3 border-t text-xs text-muted-foreground">
-          Disconnect removes the notebook connection. The agent session keeps
-          running.
-        </p>
       </PopoverContent>
     </Popover>
   );
 }
 
-function AttachmentStatusItem({ attachment }: { attachment: Attachment }) {
+function AttachmentStatusItem({
+  attachment,
+  hasDuplicateName,
+}: {
+  attachment: Attachment;
+  hasDuplicateName: boolean;
+}) {
   const stableSessionId = useAtomValue(stableSessionIdAtom);
   const [state, setState] = useState<"idle" | "confirming" | "disconnecting">(
     "idle",
@@ -179,59 +197,63 @@ function AttachmentStatusItem({ attachment }: { attachment: Attachment }) {
   };
 
   return (
-    <div className="flex items-start gap-3 px-4 py-3">
-      <div className="min-w-0 flex-1">
-        <h5 className="font-medium">{label}</h5>
-        <p className="text-xs text-muted-foreground mt-1">
-          Connected {timeAgo(attachment.created_at)}
-        </p>
-        <p
-          className="text-xs font-mono text-muted-foreground truncate mt-1"
-          title={attachment.id}
-        >
+    <div className="px-2 py-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <h5 className="min-w-0 truncate font-medium" title={label}>
+          {label}
+        </h5>
+        <div className="flex shrink-0 items-center gap-2">
+          {confirming && (
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={disconnecting}
+              onClick={() => {
+                setState("idle");
+                disconnectButton.current?.focus();
+              }}
+              aria-label={`Cancel disconnect ${label}`}
+              title={`Cancel disconnect ${label}`}
+            >
+              Cancel
+            </Button>
+          )}
+          <Button
+            ref={disconnectButton}
+            size="xs"
+            variant={confirming ? "destructive" : "outline"}
+            className="gap-1.5 shadow-none"
+            disabled={disconnecting || !stableSessionId}
+            onClick={confirming ? disconnect : () => setState("confirming")}
+            aria-label={disconnectLabel}
+            title={disconnectLabel}
+            aria-busy={disconnecting}
+          >
+            {disconnecting && (
+              <Loader2Icon
+                className="size-3.5 animate-spin"
+                aria-hidden={true}
+              />
+            )}
+            {disconnecting
+              ? "Disconnecting…"
+              : confirming
+                ? "Disconnect?"
+                : "Disconnect"}
+          </Button>
+        </div>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        Paired{" "}
+        {timeAgo(attachment.created_at).replace(/^(Today|Yesterday)/, (day) =>
+          day.toLowerCase(),
+        )}
+      </p>
+      {hasDuplicateName && (
+        <p className="text-xs font-mono text-muted-foreground break-all">
           {attachment.id}
         </p>
-      </div>
-      <div className="flex shrink-0 items-center gap-1">
-        {confirming && (
-          <span className="text-xs text-muted-foreground">
-            {disconnecting ? "Disconnecting…" : "Disconnect?"}
-          </span>
-        )}
-        <Button
-          ref={disconnectButton}
-          size="icon"
-          variant="outlineDestructive"
-          disabled={disconnecting || !stableSessionId}
-          onClick={confirming ? disconnect : () => setState("confirming")}
-          aria-label={disconnectLabel}
-          title={disconnectLabel}
-          aria-busy={disconnecting}
-        >
-          {disconnecting ? (
-            <Loader2Icon className="size-3.5 animate-spin" aria-hidden={true} />
-          ) : confirming ? (
-            <CheckIcon className="size-3.5" aria-hidden={true} />
-          ) : (
-            <UnplugIcon className="size-3.5" aria-hidden={true} />
-          )}
-        </Button>
-        {confirming && (
-          <Button
-            size="icon"
-            variant="outline"
-            disabled={disconnecting}
-            onClick={() => {
-              setState("idle");
-              disconnectButton.current?.focus();
-            }}
-            aria-label={`Cancel disconnect ${label}`}
-            title={`Cancel disconnect ${label}`}
-          >
-            <XIcon className="size-3.5" aria-hidden={true} />
-          </Button>
-        )}
-      </div>
+      )}
     </div>
   );
 }
