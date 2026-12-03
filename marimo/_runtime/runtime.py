@@ -145,6 +145,7 @@ from marimo._runtime.context.utils import get_mode
 from marimo._runtime.control_flow import MarimoInterrupt
 from marimo._runtime.execution import ExecutionAttempt
 from marimo._runtime.executor import Executor, resolve_executor
+from marimo._runtime.gui_loop import maybe_gui_loop_factory
 from marimo._runtime.input_override import getpass_override
 from marimo._runtime.kernel_request_handlers import KernelRequestHandlers
 from marimo._runtime.packages.module_registry import ModuleRegistry
@@ -3164,41 +3165,6 @@ def _bootstrap_subprocess(
     return None
 
 
-def _maybe_gui_loop_factory(
-    user_config: MarimoConfig,
-    is_subprocess: bool,
-    fallback: Callable[[], asyncio.AbstractEventLoop] | None,
-) -> Callable[[], asyncio.AbstractEventLoop] | None:
-    """Resolve `runtime.gui_event_loop` to a loop factory, if configured.
-
-    A misconfigured or missing GUI toolkit must not prevent the kernel from
-    starting, so failures fall back to `fallback` with an error logged.
-    """
-    kind = user_config.runtime.gui_event_loop
-    if not kind:
-        return fallback
-    if not is_subprocess:
-        # The kernel runs on a thread in run mode, but GUI toolkits require
-        # the process's main thread.
-        LOGGER.warning(
-            "runtime.gui_event_loop is only supported when editing "
-            "a notebook; ignoring it."
-        )
-        return fallback
-    try:
-        from marimo._runtime.gui_loop import make_gui_loop_factory
-
-        return make_gui_loop_factory(kind)
-    except Exception as e:
-        LOGGER.error(
-            "Failed to set up the %r GUI event loop; "
-            "falling back to the default event loop: %s",
-            kind,
-            e,
-        )
-        return fallback
-
-
 def _asyncio_run(
     coro: Coroutine[None, None, None],
     loop_factory: Callable[[], asyncio.AbstractEventLoop] | None,
@@ -3382,8 +3348,10 @@ def launch_kernel(
     LOGGER.debug("Launching kernel")
     is_subprocess = is_edit_mode or is_ipc
     loop_factory = _bootstrap_subprocess(parent_pid, log_level, is_subprocess)
-    loop_factory = _maybe_gui_loop_factory(
-        user_config, is_subprocess, fallback=loop_factory
+    loop_factory = maybe_gui_loop_factory(
+        user_config.runtime.gui_event_loop,
+        owns_process=is_subprocess,
+        fallback=loop_factory,
     )
 
     with _maybe_profile(profile_path):

@@ -8,14 +8,24 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from marimo._config.config import merge_default_config
 from marimo._runtime import gui_loop
-from marimo._runtime.runtime import _asyncio_run, _maybe_gui_loop_factory
+from marimo._runtime.gui_loop import maybe_gui_loop_factory
+from marimo._runtime.runtime import _asyncio_run
 
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from marimo._config.types import GuiEventLoopType
+
 FAKE_BINDING = "PySide6"
+
+
+@pytest.fixture(autouse=True)
+def _qt_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Isolate from the developer's environment: no binding is forced, and a
+    # display is available unless a test removes it.
+    monkeypatch.delenv("QT_API", raising=False)
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
 
 
 def _install_fake_binding(
@@ -60,8 +70,8 @@ def _install_fake_qasync(
             assert set_running_loop is False
             self.app = app
 
-    qasync.QApplication = FakeQApplication
-    qasync.QEventLoop = FakeQEventLoop
+    setattr(qasync, "QApplication", FakeQApplication)  # noqa: B010
+    setattr(qasync, "QEventLoop", FakeQEventLoop)  # noqa: B010
     monkeypatch.setitem(sys.modules, "qasync", qasync)
     return qasync
 
@@ -133,50 +143,72 @@ def test_factory_builds_qasync_loop(monkeypatch: pytest.MonkeyPatch) -> None:
         loop.close()
 
 
-def _config(gui_event_loop: str | None):
-    partial = (
-        {"runtime": {"gui_event_loop": gui_event_loop}}
-        if gui_event_loop is not None
-        else {}
+def _fallback() -> asyncio.AbstractEventLoop:
+    raise AssertionError("only compared by identity")
+
+
+def _resolve(
+    kind: GuiEventLoopType | None, *, owns_process: bool = True
+) -> object:
+    return maybe_gui_loop_factory(
+        kind, owns_process=owns_process, fallback=_fallback
     )
-    return merge_default_config(partial)
 
 
 def test_resolve_unset_returns_fallback() -> None:
-    fallback = object()
-    assert (
-        _maybe_gui_loop_factory(
-            _config(None), is_subprocess=True, fallback=fallback
-        )
-        is fallback
-    )
+    assert _resolve(None) is _fallback
 
 
-def test_resolve_ignored_in_run_mode(
+def test_resolve_ignored_without_own_process(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(gui_loop, "QT_BINDINGS", (FAKE_BINDING,))
     _install_fake_binding(monkeypatch)
     _install_fake_qasync(monkeypatch)
-    fallback = object()
-    assert (
-        _maybe_gui_loop_factory(
-            _config("qt"), is_subprocess=False, fallback=fallback
-        )
-        is fallback
-    )
+    assert _resolve("qt", owns_process=False) is _fallback
 
 
 def test_resolve_failure_falls_back(monkeypatch: pytest.MonkeyPatch) -> None:
     # missing toolkit must not prevent the kernel from starting
     monkeypatch.setattr(gui_loop, "QT_BINDINGS", ())
-    fallback = object()
-    assert (
-        _maybe_gui_loop_factory(
-            _config("qt"), is_subprocess=True, fallback=fallback
-        )
-        is fallback
-    )
+    assert _resolve("qt") is _fallback
+
+
+def test_resolve_qapplication_failure_falls_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The QApplication is created while resolving, not when the loop is
+    # built, so that its failures fall back instead of killing the kernel.
+    monkeypatch.setattr(gui_loop, "QT_BINDINGS", (FAKE_BINDING,))
+    _install_fake_binding(monkeypatch)
+    qasync = _install_fake_qasync(monkeypatch)
+
+    def broken_init(self: object, argv: list[str]) -> None:
+        del self, argv
+        raise RuntimeError("could not create QApplication")
+
+    monkeypatch.setattr(qasync.QApplication, "__init__", broken_init)
+    assert _resolve("qt") is _fallback
+
+
+@pytest.mark.skipif(
+    sys.platform in ("win32", "darwin"),
+    reason="only X11/Wayland platforms need a display variable",
+)
+def test_resolve_without_display_falls_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Qt aborts the process when it cannot connect to a display, so this
+    # must be caught before a QApplication is created.
+    for var in ("DISPLAY", "WAYLAND_DISPLAY", "QT_QPA_PLATFORM"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(gui_loop, "QT_BINDINGS", (FAKE_BINDING,))
+    _install_fake_binding(monkeypatch)
+    qasync = _install_fake_qasync(monkeypatch)
+    with pytest.raises(RuntimeError, match="no display"):
+        gui_loop.make_gui_loop_factory("qt")
+    assert _resolve("qt") is _fallback
+    assert qasync.QApplication.instance() is None
 
 
 def test_resolve_returns_gui_factory(
@@ -185,15 +217,60 @@ def test_resolve_returns_gui_factory(
     monkeypatch.setattr(gui_loop, "QT_BINDINGS", (FAKE_BINDING,))
     _install_fake_binding(monkeypatch)
     qasync = _install_fake_qasync(monkeypatch)
-    factory = _maybe_gui_loop_factory(
-        _config("qt"), is_subprocess=True, fallback=None
-    )
+    factory = maybe_gui_loop_factory("qt", owns_process=True, fallback=None)
     assert factory is not None
     loop = factory()
     try:
         assert isinstance(loop, qasync.QEventLoop)
     finally:
         loop.close()
+
+
+@pytest.mark.parametrize(
+    ("qt_api", "expected"),
+    [("pyside6", "PySide6"), ("PyQt6", "PyQt6"), ("pyqt", "PyQt6")],
+)
+def test_qt_api_selects_binding(
+    monkeypatch: pytest.MonkeyPatch, qt_api: str, expected: str
+) -> None:
+    # QT_API wins over an already-imported binding, matching qasync, which
+    # would otherwise load a second binding into the process.
+    monkeypatch.setenv("QT_API", qt_api)
+    _install_fake_binding(monkeypatch, "PyQt5")
+    _install_fake_binding(monkeypatch, expected)
+    assert gui_loop._import_qt_binding() == expected
+
+
+def test_qt_api_does_not_fall_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("QT_API", "pyside6")
+    monkeypatch.setitem(sys.modules, "PySide6", None)
+    _install_fake_binding(monkeypatch, "PyQt5")
+    with pytest.raises(ImportError, match="QT_API='pyside6' requests"):
+        gui_loop._import_qt_binding()
+
+
+def test_qt_api_invalid(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("QT_API", "tk")
+    with pytest.raises(ImportError, match="QT_API='tk' is not one of"):
+        gui_loop._import_qt_binding()
+
+
+def test_broken_binding_error_is_chained(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # An installed binding whose native libraries fail to load must not be
+    # reported as merely missing.
+    pkg = tmp_path / "BrokenQt"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("")
+    (pkg / "QtCore.py").write_text(
+        "raise ImportError('libGL.so.1: cannot open shared object file')"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setattr(gui_loop, "QT_BINDINGS", ("BrokenQt", "AbsentQt"))
+    with pytest.raises(ModuleNotFoundError) as excinfo:
+        gui_loop._import_qt_binding()
+    assert "libGL" in str(excinfo.value.__cause__)
 
 
 def test_asyncio_run_with_factory(monkeypatch: pytest.MonkeyPatch) -> None:

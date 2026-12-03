@@ -148,8 +148,17 @@ Currently only `"qt"` is supported. It requires
 pip install qasync PySide6
 ```
 
-If either is missing, the kernel starts normally with the default event loop
-and logs an error.
+The setting takes effect when the kernel starts, so restart the kernel after
+changing it.
+
+If several Qt bindings are installed, marimo uses the one named by the
+`QT_API` environment variable (for example `QT_API=pyside6`), or else the
+first of PyQt5, PyQt6, PySide2 and PySide6 that imports. Set `QT_API` if your
+GUI library expects a particular binding, so that only one is loaded.
+
+If the requirements are missing, or no display is available (for example
+over SSH without X forwarding), the kernel starts normally with the default
+event loop and logs an error.
 
 _This setting only applies when editing a notebook. When running as an app
 with `marimo run`, the kernel does not own the process's main thread, which
