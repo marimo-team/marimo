@@ -41,7 +41,7 @@ def open(scope: NotebookScope[api.DiscoveredDataSources]) -> Iterator[None]:  # 
     """Retain the first scan for editors that connect after the kernel is ready."""
 
     async def discover(runtime_id: protocol.RuntimeId) -> None:
-        reply = await scope.runtime.request(
+        reply = await scope.runtime.invoke(
             DiscoverDataSourcesCommand, DataSourceDiscoveryResultNotification
         )
         scope.put(record(runtime_id, reply.sources))

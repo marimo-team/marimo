@@ -96,15 +96,16 @@ class RuntimeAccess:
             raise Conflict("The runtime is not ready")
         self._session.put_control_request(command, from_consumer_id=None)
 
-    async def request(
+    async def invoke(
         self,
         command: Callable[[RequestId], CommandMessage],
         reply: type[_Reply],
     ) -> _Reply:
-        """Send a command and await the matching reply from this session.
+        """Send a kernel command and await its reply on the attached session.
 
-        The listener is installed before sending and removed when the caller
-        resumes or is cancelled. Other requests may complete in any order.
+        `command` receives a fresh request ID. The kernel must echo that ID
+        on a notification of type `reply`, so concurrent calls can finish
+        in any order. Returning or cancelling the call removes its listener.
         """
         if self._session is None:
             raise Conflict("The runtime is not ready")
