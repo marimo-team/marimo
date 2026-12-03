@@ -140,6 +140,9 @@ class ConnectorXEngine(QueryEngine["ConnectorXConnection"]):
             "to execute SQL queries with ConnectorX",
             min_version="0.4.6",
         )
+        DependencyManager.pyarrow.require(
+            "to read ConnectorX results as Arrow"
+        )
         import connectorx as cx
 
         sql_output_format = self.sql_output_format()
@@ -160,6 +163,7 @@ class ConnectorXEngine(QueryEngine["ConnectorXConnection"]):
             msg = str(exc)
             if raw_password:
                 msg = msg.replace(raw_password, "***")
+                msg = msg.replace(urllib.parse.unquote(raw_password), "***")
             raise RuntimeError(
                 f"ConnectorX query failed"
                 f" ({mask_uri(self._connection.uri)}): {msg}"

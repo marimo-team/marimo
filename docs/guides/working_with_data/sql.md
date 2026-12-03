@@ -460,7 +460,7 @@ and other databases. It requires no native Python drivers (e.g. no `psycopg2`).
 Install:
 
 ```bash
-pip install "connectorx>=0.4.6"
+pip install "connectorx>=0.4.6" pyarrow
 ```
 
 ```python
@@ -469,9 +469,9 @@ from marimo._sql.engines.connectorx import ConnectorXConnection
 # PostgreSQL — zero-copy Arrow path, no psycopg2 needed
 conn = ConnectorXConnection("postgresql://user:pass@host:5432/db")
 
-# Trino (analytics warehouse, TLS + query params supported)
+# Trino (analytics warehouse)
 conn = ConnectorXConnection(
-    "trino+https://user:pass@trino.example.com:8443/catalog?verify=false"
+    "trino+https://user:pass@trino.example.com:8443/catalog"
 )
 
 # Amazon Redshift
@@ -482,6 +482,12 @@ conn = ConnectorXConnection("redshift://user:pass@host:5439/db")
 
     ConnectorX only supports `SELECT` queries. The Data Sources panel will not
     list schemas or tables for ConnectorX connections.
+
+!!! warning "TLS certificate verification"
+
+    TLS verification is enabled by default. Appending `?verify=false` disables
+    it and should only be used in isolated test environments — never in
+    production, as it exposes credentials to man-in-the-middle attacks.
 
 <div align="center">
   <figure>

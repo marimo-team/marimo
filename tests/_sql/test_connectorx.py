@@ -198,6 +198,28 @@ def test_credential_masking_on_error() -> None:
     assert "***" in error_text
 
 
+@pytest.mark.requires("connectorx")
+def test_credential_masking_url_encoded() -> None:
+    """URL-decoded password must also be redacted from error messages."""
+    engine = ConnectorXEngine(
+        ConnectorXConnection(
+            "postgresql://user:p%40ss@nonexistent:5432/db"
+        )
+    )
+
+    with (
+        patch(
+            "connectorx.read_sql",
+            side_effect=RuntimeError("auth error: password=p@ss rejected"),
+        ),
+        pytest.raises(RuntimeError) as exc_info,
+    ):
+        engine.execute("SELECT 1")
+
+    assert "p@ss" not in str(exc_info.value)
+    assert "***" in str(exc_info.value)
+
+
 # ── Trino URI pass-through ────────────────────────────────────────────────────
 
 
