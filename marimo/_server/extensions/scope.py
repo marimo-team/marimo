@@ -96,7 +96,7 @@ class RuntimeAccess:
             raise Conflict("The runtime is not ready")
         self._session.put_control_request(command, from_consumer_id=None)
 
-    async def invoke(
+    async def request(
         self,
         command: Callable[[RequestId], CommandMessage],
         reply: type[_Reply],
