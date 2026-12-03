@@ -17,7 +17,7 @@ from marimo._ast.app_config import _AppConfig
 from marimo._ast.cell_manager import CellManager
 from marimo._ast.compiler import compile_cell
 from marimo._config.config import DEFAULT_CONFIG, merge_config
-from marimo._config.config_schema import FileBrowserConfig
+from marimo._config.config_schema import FileBrowserConfig, MarimoConfig
 from marimo._dependencies.dependencies import DependencyManager
 from marimo._messaging.input import InputReply
 from marimo._messaging.serde import deserialize_kernel_notification_name
@@ -137,7 +137,7 @@ async def pyodide_session(
             app_config=_AppConfig(),
             filename=str(pyodide_app_file),
         ),
-        user_config=DEFAULT_CONFIG,
+        user_config=MarimoConfig(),
     )
     yield session
     teardown_context()
@@ -1003,6 +1003,7 @@ def test_pyodide_bridge_file_roots(
         ),
     )
 
+    assert DEFAULT_CONFIG.file_browser is None
     response = json.loads(pyodide_bridge.file_roots())
 
     assert response == {
