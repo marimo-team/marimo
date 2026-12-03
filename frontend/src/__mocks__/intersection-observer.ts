@@ -13,16 +13,16 @@ export function mockIntersectionObservers() {
       unobserve: vi.fn(),
       disconnect: vi.fn(),
       takeRecords: () => [],
-      emit(target: Element, visible: boolean) {
-        observer.emitBatch([[target, visible]]);
+      emit(target: Element, visible: boolean, intersectionRatio?: number) {
+        observer.emitBatch([[target, visible, intersectionRatio]]);
       },
-      emitBatch(changes: [Element, boolean][]) {
+      emitBatch(changes: [Element, boolean, number?][]) {
         const rect = new DOMRect();
         callback(
-          changes.map(([target, isIntersecting]) => ({
+          changes.map(([target, isIntersecting, ratio]) => ({
             target,
             isIntersecting,
-            intersectionRatio: isIntersecting ? 1 : 0,
+            intersectionRatio: ratio ?? (isIntersecting ? 1 : 0),
             time: 0,
             boundingClientRect: rect,
             intersectionRect: rect,
