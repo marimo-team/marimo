@@ -96,7 +96,7 @@ describe("createTransport", () => {
       params: { uri: "file:///a", diagnostics: [] },
     });
 
-    expect(store.get(notebookAtom).cellLogs).toMatchObject([
+    expect(store.get(notebookAtom).cellLogs.flat()).toMatchObject([
       {
         level: "stderr",
         message: "pylsp failed to start",

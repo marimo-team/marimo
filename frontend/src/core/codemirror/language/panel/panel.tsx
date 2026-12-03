@@ -1,5 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
-import type { EditorView } from "@codemirror/view";
+import type { EditorView, ViewUpdate } from "@codemirror/view";
 import type { QuotePrefixKind } from "@marimo-team/smart-cells";
 import { InfoIcon, PaintRollerIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -24,6 +24,14 @@ import {
 import type { LanguageMetadataOf } from "../types";
 import { getQuotePrefix, MarkdownQuotePrefixTooltip } from "./markdown";
 import { SQLEngineSelect, SQLModeSelect } from "./sql";
+
+export function languagePanelInputsChanged(update: ViewUpdate): boolean {
+  return (
+    update.startState.field(languageMetadataField) !==
+      update.state.field(languageMetadataField) ||
+    update.startState.facet(cellIdState) !== update.state.facet(cellIdState)
+  );
+}
 
 const Divider = () => <div className="h-4 border-r border-border" />;
 
@@ -58,7 +66,6 @@ export const LanguagePanelComponent: React.FC<{
     const sanitizeAndTriggerUpdate = (
       e: React.SyntheticEvent<HTMLInputElement>,
     ) => {
-      // Normalize the name to a valid variable name
       const name = normalizeName(e.currentTarget.value, false);
       e.currentTarget.value = name;
 
@@ -79,9 +86,6 @@ export const LanguagePanelComponent: React.FC<{
           <input
             {...inputProps}
             defaultValue={metadata.dataframeName}
-            onChange={(e) => {
-              inputProps.onChange?.(e);
-            }}
             onBlur={sanitizeAndTriggerUpdate}
             onKeyDown={(e) => {
               if (e.key === "Enter" && e.shiftKey) {
@@ -136,7 +140,6 @@ export const LanguagePanelComponent: React.FC<{
     const metadata = view.state.field(languageMetadataField) as Metadata2;
     let { quotePrefix } = metadata;
 
-    // Handle the case where the quote prefix is not set
     if (quotePrefix === undefined) {
       quotePrefix = "r";
       triggerUpdate<Metadata2>({ quotePrefix });

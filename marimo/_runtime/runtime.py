@@ -174,6 +174,7 @@ from marimo._sql.bindings import (
     existing_sql_bindings,
     get_sql_bindings,
 )
+from marimo._sql.engines.duckdb import get_attached_duckdb_catalogs
 from marimo._sql.engines.types import (
     EngineCatalog,
     QueryEngine,
@@ -539,19 +540,6 @@ class Binding:
     sql: SQLBinding | None = None
 
 
-def _get_attached_catalogs() -> set[str]:
-    """Fetch the names of all catalogs currently attached to DuckDB."""
-    import duckdb
-
-    try:
-        result = duckdb.sql("SELECT database_name FROM duckdb_databases()")
-        if result is None:
-            return set()
-        return {row[0].lower() for row in result.fetchall()}
-    except Exception:
-        return set()
-
-
 def _in_memory_qualified_name(
     variable: VariableData,
     name: Name,
@@ -757,7 +745,7 @@ class Kernel:
         patches.patch_webbrowser()
         # micropip only patched in non-pyodide environments.
         if not is_pyodide():
-            patches.patch_micropip(self.globals)
+            patches.patch_micropip()
 
         exec("import marimo as __marimo__", self.globals)
 
@@ -987,6 +975,21 @@ class Kernel:
         LOGGER.debug("parents: %s", self.graph.parents[cell_id])
         LOGGER.debug("children: %s", self.graph.children[cell_id])
 
+    def _compile_filename(self) -> str | None:
+        # In run mode or debugpy, tracebacks reference the real notebook.
+        if get_mode() == "run" or os.environ.get("DEBUGPY_RUNNING"):
+            return self.app_metadata.filename
+        return None
+
+    def seed_startup_cells(self, cells: Iterable[CellImpl]) -> None:
+        """Reuse cells compiled by the in-process notebook loader."""
+        if self._compile_filename() is not None:
+            return
+        for cell in cells:
+            self._startup_cell_cache.store(
+                cell.cell_id, cell.code, cell.as_compiled(), None
+            )
+
     def _try_compiling_cell(
         self, cell_id: CellId_t, code: str, carried_imports: list[ImportData]
     ) -> tuple[CellImpl | None, Error | None]:
@@ -996,17 +999,11 @@ class Kernel:
 
         error: Error | None = None
         try:
-            # In run mode or debugpy, pass the notebook filename so
-            # tracebacks reference the real file instead of synthetic
-            # cell files.
-            filename = None
-            if get_mode() == "run" or os.environ.get("DEBUGPY_RUNNING"):
-                filename = self.app_metadata.filename
             cell = compile_cell(
                 code,
                 cell_id=cell_id,
                 carried_imports=carried_imports,
-                filename=filename,
+                filename=self._compile_filename(),
             )
         except Exception as e:
             cell = None
@@ -1169,7 +1166,9 @@ class Kernel:
         def get_attached_catalogs() -> set[str]:
             nonlocal attached_catalogs
             if attached_catalogs is None:
-                attached_catalogs = _get_attached_catalogs()
+                attached_catalogs = {
+                    catalog.name for catalog in get_attached_duckdb_catalogs()
+                }
             return attached_catalogs
 
         with self._state_lock:

@@ -1,5 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
-import React, { memo, Suspense, useMemo, useRef } from "react";
+import React, { memo, useMemo, useRef } from "react";
 import { type CellId, CellOutputId } from "@/core/cells/ids";
 import type { CellOutput } from "@/core/executions";
 import type { OutputMessage } from "@/core/kernel/messages";
@@ -21,27 +21,22 @@ import {
   ExpandIcon,
   ShrinkIcon,
 } from "lucide-react";
-import { tooltipHandler } from "@/components/charts/tooltip";
 import { useExpandedOutput } from "@/core/cells/outputs";
 import { viewStateAtom } from "@/core/mode";
 import { useEventListener } from "@/hooks/useEventListener";
 import { useIframeCapabilities } from "@/hooks/useIframeCapabilities";
 import { useOverflowDetection } from "@/hooks/useOverflowDetection";
 import { LazyRestored } from "@/plugins/core/lazy-restored";
-import { OutputCellContext, useOutputCell } from "@/plugins/core/output-cell";
-import { createEmbedLoader } from "@/plugins/impl/vega/loader";
+import { OutputCellContext } from "@/plugins/core/output-cell";
 import { renderHTML } from "@/plugins/core/RenderHTML";
 import { Banner } from "@/plugins/impl/common/error-banner";
 import type { TopLevelFacetedUnitSpec } from "@/plugins/impl/data-explorer/queries/types";
-import { getContainerWidth } from "@/plugins/impl/vega/utils";
-import { useTheme } from "@/theme/useTheme";
 import { Events } from "@/utils/events";
 import { invariant } from "@/utils/invariant";
 import { Logger } from "@/utils/Logger";
 import { processMimeBundle } from "@/utils/mime-types";
 import { Objects } from "@/utils/objects";
-import { LazyVegaEmbed } from "../charts/lazy";
-import { ChartLoadingState } from "../data-table/charts/components/chart-states";
+import { VegaOutput } from "./output/VegaOutput";
 import { Button } from "../ui/button";
 import { useIsFullScreen } from "../ui/fullscreen";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
@@ -90,8 +85,6 @@ export const OutputRenderer: React.FC<{
     metadata,
     renderFallback,
   } = props;
-  const { theme } = useTheme();
-  const outputCell = useOutputCell();
 
   // Memoize parsing the json data
   const parsedJsonData = useMemo(() => {
@@ -108,18 +101,6 @@ export const OutputRenderer: React.FC<{
         return;
     }
   }, [message.mimetype, message.data]);
-
-  const vegaLoader = useMemo(() => {
-    switch (message.mimetype) {
-      case "application/vnd.vegalite.v5+json":
-      case "application/vnd.vega.v5+json":
-      case "application/vnd.vegalite.v6+json":
-      case "application/vnd.vega.v6+json":
-        return createEmbedLoader(parsedJsonData ?? {}, outputCell);
-      default:
-        return undefined;
-    }
-  }, [message.mimetype, parsedJsonData, outputCell]);
 
   const { channel, data, mimetype } = message;
 
@@ -234,19 +215,7 @@ export const OutputRenderer: React.FC<{
     case "application/vnd.vega.v6+json":
       return (
         <LazyRestored kind="chart">
-          <Suspense fallback={<ChartLoadingState />}>
-            <LazyVegaEmbed
-              spec={parsedJsonData as TopLevelFacetedUnitSpec}
-              data-container-width={getContainerWidth(parsedJsonData)}
-              options={{
-                loader: vegaLoader,
-                theme: theme === "dark" ? "dark" : undefined,
-                mode: "vega-lite",
-                tooltip: tooltipHandler.call,
-                renderer: "canvas",
-              }}
-            />
-          </Suspense>
+          <VegaOutput spec={parsedJsonData as TopLevelFacetedUnitSpec} />
         </LazyRestored>
       );
     case "application/vnd.marimo+mimebundle":
@@ -425,6 +394,7 @@ export const OutputArea = React.memo(
           cellId={cellId}
           forceExpand={forceExpand}
           id={CellOutputId.create(cellId)}
+          data-cell-role="output"
           className={cn(
             stale && "marimo-output-stale",
             loading && "marimo-output-loading",
@@ -532,7 +502,6 @@ const ExpandableOutput = React.memo(
           </div>
           <div
             {...props}
-            data-cell-role="output"
             className={cn(
               "relative fullscreen:bg-background fullscreen:flex fullscreen:items-center fullscreen:justify-center",
               "fullscreen:items-center-safe",

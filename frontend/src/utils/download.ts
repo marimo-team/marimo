@@ -74,6 +74,7 @@ const HIDE_SCROLLBAR_STYLES = `
  */
 export async function getImageDataUrlForCell(
   cellId: CellId,
+  { requireVegaReady = false } = {},
 ): Promise<string | undefined> {
   const element = findElementForCell(cellId);
   if (!element) {
@@ -81,7 +82,10 @@ export async function getImageDataUrlForCell(
   }
 
   await mountDeferredElements(element);
-  if (element.querySelector(".marimo-lazy-placeholder")) {
+  if (
+    element.querySelector(".marimo-lazy-placeholder") ||
+    (requireVegaReady && !element.querySelector("[data-marimo-vega-ready]"))
+  ) {
     return;
   }
 

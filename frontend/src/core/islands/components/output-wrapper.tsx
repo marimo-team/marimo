@@ -4,7 +4,7 @@ import { useAtomValue } from "jotai";
 import { Loader2Icon } from "lucide-react";
 import React, { type PropsWithChildren, useEffect, useRef } from "react";
 import { OutputRenderer } from "@/components/editor/Output";
-import type { CellId } from "@/core/cells/ids";
+import { type CellId, CellOutputId } from "@/core/cells/ids";
 import { isOutputEmpty } from "@/core/cells/outputs";
 import {
   type CellRunStatus,
@@ -83,7 +83,12 @@ export const MarimoOutputWrapper: React.FC<MarimoOutputWrapperProps> = ({
   }
 
   return (
-    <div ref={wrapperRef} className="relative min-h-6">
+    <div
+      ref={wrapperRef}
+      id={CellOutputId.create(cellId)}
+      data-cell-role="output"
+      className="relative min-h-6"
+    >
       <OutputRenderer message={output} />
       <RunningIndicator status={status} />
       <IslandControls
