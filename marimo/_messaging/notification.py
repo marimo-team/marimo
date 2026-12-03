@@ -1170,7 +1170,6 @@ EditorNotification = (
     | SQLTableListPreviewNotification
     | SQLSchemaListPreviewNotification
     | DataSourceConnectionsNotification
-    | DataSourceDiscoveryResultNotification
     | ValidateSQLResultNotification
     # Storage
     | StorageNamespacesNotification
@@ -1195,6 +1194,7 @@ EditorNotification = (
 NotificationMessage = (
     EditorNotification
     | CellNotification
+    | DataSourceDiscoveryResultNotification
     | ExecutionNotification
     | InterruptedNotification
     | VariablesNotification

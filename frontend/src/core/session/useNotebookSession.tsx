@@ -286,9 +286,6 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
       case "validate-sql-result":
         ValidateSQL.resolve(msg.data.request_id as RequestId, msg.data);
         return;
-      case "data-source-discovery-result":
-        // Discovery is retained on the notebook stream.
-        return;
       case "secret-keys-result":
         SECRETS_REGISTRY.resolve(msg.data.request_id, msg.data);
         return;

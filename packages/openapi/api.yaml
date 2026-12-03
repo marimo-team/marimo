@@ -764,12 +764,10 @@ components:
       - $ref: '#/components/schemas/ListSQLSchemasCommand'
       - $ref: '#/components/schemas/ValidateSQLCommand'
       - $ref: '#/components/schemas/ListDataSourceConnectionCommand'
-      - $ref: '#/components/schemas/DiscoverDataSourcesCommand'
       - $ref: '#/components/schemas/ListSecretKeysCommand'
       discriminator:
         mapping:
           delete-cell: '#/components/schemas/DeleteCellCommand'
-          discover-data-sources: '#/components/schemas/DiscoverDataSourcesCommand'
           execute-cells: '#/components/schemas/ExecuteCellsCommand'
           execute-scratchpad: '#/components/schemas/ExecuteScratchpadCommand'
           install-packages: '#/components/schemas/InstallPackagesCommand'
@@ -1206,26 +1204,6 @@ components:
       - connections
       title: DataSourceConnectionsNotification
       type: object
-    DataSourceDiscoveryResultNotification:
-      description: "High-confidence datasource connections discovered by the kernel.\n\
-        \nAttributes:\n    request_id: Request ID this responds to.\n    sources:\
-        \ Detected datasource connection configurations."
-      properties:
-        op:
-          enum:
-          - data-source-discovery-result
-        request_id:
-          $ref: '#/components/schemas/RequestId'
-        sources:
-          items:
-            $ref: '#/components/schemas/DetectedDataSource'
-          type: array
-      required:
-      - op
-      - request_id
-      - sources
-      title: DataSourceDiscoveryResultNotification
-      type: object
     DataTable:
       description: "Represents a data table.\n\nAttributes:\n    source_type (DataTableSource):\
         \ Type of data source ('local', 'duckdb', 'connection').\n    source (str):\
@@ -1511,86 +1489,6 @@ components:
       - context
       title: DependencyTreeResponse
       type: object
-    DetectedDataSource:
-      description: A secret-free datasource suggestion produced by the kernel.
-      properties:
-        category:
-          enum:
-          - catalog
-          - database
-          - object-storage
-        code:
-          type: string
-        confidence:
-          enum:
-          - high
-          - medium
-        configuration:
-          items:
-            $ref: '#/components/schemas/DetectedDataSourceConfiguration'
-          type: array
-        displayName:
-          type: string
-        hidesWhen:
-          anyOf:
-          - $ref: '#/components/schemas/DialectHidesWhen'
-          - $ref: '#/components/schemas/StorageHidesWhen'
-          discriminator:
-            mapping:
-              dialect: '#/components/schemas/DialectHidesWhen'
-              storage: '#/components/schemas/StorageHidesWhen'
-            propertyName: kind
-        id:
-          type: string
-        integration:
-          type: string
-        origins:
-          items:
-            $ref: '#/components/schemas/DetectedDataSourceOrigin'
-          type: array
-      required:
-      - id
-      - integration
-      - category
-      - displayName
-      - confidence
-      - origins
-      - configuration
-      - code
-      - hidesWhen
-      title: DetectedDataSource
-      type: object
-    DetectedDataSourceConfiguration:
-      properties:
-        field:
-          type: string
-        value:
-          anyOf:
-          - $ref: '#/components/schemas/EnvironmentVariableDiscoveryValue'
-          - $ref: '#/components/schemas/SafeLiteralDiscoveryValue'
-          discriminator:
-            mapping:
-              environment-variable: '#/components/schemas/EnvironmentVariableDiscoveryValue'
-              safe-literal: '#/components/schemas/SafeLiteralDiscoveryValue'
-            propertyName: kind
-      required:
-      - field
-      - value
-      title: DetectedDataSourceConfiguration
-      type: object
-    DetectedDataSourceOrigin:
-      properties:
-        label:
-          type: string
-        type:
-          enum:
-          - configuration
-          - environment
-      required:
-      - type
-      - label
-      title: DetectedDataSourceOrigin
-      type: object
     DiagnosticsConfig:
       description: Configuration options for diagnostics.
       properties:
@@ -1604,45 +1502,6 @@ components:
       required:
       - sql_linter
       title: DiagnosticsConfig
-      type: object
-    DialectHidesWhen:
-      description: Hide this suggestion when a live SQL engine dialect contains a
-        substring.
-      properties:
-        kind:
-          enum:
-          - dialect
-        substrings:
-          items:
-            type: string
-          type: array
-      required:
-      - kind
-      - substrings
-      title: DialectHidesWhen
-      type: object
-    DiscoverDataSourcesCommand:
-      description: "Discover datasource connections from the live kernel environment\
-        \ and configuration.\n\nAttributes:\n    request_id: Unique identifier for\
-        \ this request."
-      properties:
-        requestId:
-          $ref: '#/components/schemas/RequestId'
-        type:
-          enum:
-          - discover-data-sources
-      required:
-      - type
-      - requestId
-      title: DiscoverDataSourcesCommand
-      type: object
-    DiscoverDataSourcesRequest:
-      properties:
-        requestId:
-          $ref: '#/components/schemas/RequestId'
-      required:
-      - requestId
-      title: DiscoverDataSourcesRequest
       type: object
     DisplayConfig:
       description: Configuration for display.
@@ -1872,19 +1731,6 @@ components:
       - source
       - state
       title: EnvironmentStateNotification
-      type: object
-    EnvironmentVariableDiscoveryValue:
-      description: A reference to an environment variable, never its value.
-      properties:
-        kind:
-          enum:
-          - environment-variable
-        name:
-          type: string
-      required:
-      - kind
-      - name
-      title: EnvironmentVariableDiscoveryValue
       type: object
     EsmSpec:
       description: "Where the frontend imports a widget's ESM from, and which version.\n\
@@ -4258,7 +4104,6 @@ components:
       - $ref: '#/components/schemas/SQLTableListPreviewNotification'
       - $ref: '#/components/schemas/SQLSchemaListPreviewNotification'
       - $ref: '#/components/schemas/DataSourceConnectionsNotification'
-      - $ref: '#/components/schemas/DataSourceDiscoveryResultNotification'
       - $ref: '#/components/schemas/ValidateSQLResultNotification'
       - $ref: '#/components/schemas/StorageNamespacesNotification'
       - $ref: '#/components/schemas/StorageEntriesNotification'
@@ -4285,7 +4130,6 @@ components:
           consumer-capabilities: '#/components/schemas/ConsumerCapabilitiesNotification'
           data-column-preview: '#/components/schemas/DataColumnPreviewNotification'
           data-source-connections: '#/components/schemas/DataSourceConnectionsNotification'
-          data-source-discovery-result: '#/components/schemas/DataSourceDiscoveryResultNotification'
           datasets: '#/components/schemas/DatasetsNotification'
           environment-operation: '#/components/schemas/EnvironmentOperationNotification'
           environment-state: '#/components/schemas/EnvironmentStateNotification'
@@ -5189,19 +5033,6 @@ components:
       - table
       title: SQLTablePreviewNotification
       type: object
-    SafeLiteralDiscoveryValue:
-      description: Non-sensitive metadata that is safe to send to the frontend.
-      properties:
-        kind:
-          enum:
-          - safe-literal
-        value:
-          type: string
-      required:
-      - kind
-      - value
-      title: SafeLiteralDiscoveryValue
-      type: object
     SandboxPackageContext:
       properties:
         backend:
@@ -5937,26 +5768,6 @@ components:
       - size
       - lastModified
       title: StorageEntry
-      type: object
-    StorageHidesWhen:
-      description: Hide this suggestion when a live storage namespace matches.
-      properties:
-        backendTypes:
-          items:
-            type: string
-          type: array
-        kind:
-          enum:
-          - storage
-        protocols:
-          items:
-            type: string
-          type: array
-      required:
-      - kind
-      - protocols
-      - backendTypes
-      title: StorageHidesWhen
       type: object
     StorageListEntriesRequest:
       properties:
@@ -6715,27 +6526,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/SuccessResponse'
           description: Get cache statistics
-  /api/datasources/discover:
-    post:
-      parameters:
-      - in: header
-        name: Marimo-Session-Id
-        required: true
-        schema:
-          type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/DiscoverDataSourcesRequest'
-        required: true
-      responses:
-        200:
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SuccessResponse'
-          description: Discover datasource connections
   /api/datasources/preview_column:
     post:
       parameters:

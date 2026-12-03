@@ -10,7 +10,6 @@ from marimo._runtime.commands import (
     ClearCacheCommand,
     CodeCompletionCommand,
     DebugCellCommand,
-    DiscoverDataSourcesCommand,
     ExecuteScratchpadCommand,
     GetCacheInfoCommand,
     HTTPRequest,
@@ -35,11 +34,6 @@ from marimo._types.ids import CellId_t
 class ListSecretKeysRequest(ListSecretKeysCommand, tag=False):
     def as_command(self) -> ListSecretKeysCommand:
         return ListSecretKeysCommand(request_id=self.request_id)
-
-
-class DiscoverDataSourcesRequest(DiscoverDataSourcesCommand, tag=False):
-    def as_command(self) -> DiscoverDataSourcesCommand:
-        return DiscoverDataSourcesCommand(request_id=self.request_id)
 
 
 class ClearCacheRequest(ClearCacheCommand, tag=False):

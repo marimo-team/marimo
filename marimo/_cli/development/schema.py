@@ -400,7 +400,6 @@ def generate_server_api_schema() -> dict[str, Any]:
         models.CopyNotebookRequest,
         models.DebugCellRequest,
         models.PdbInputReplyRequest,
-        models.DiscoverDataSourcesRequest,
         models.ExecuteScratchpadRequest,
         models.FormatCellsRequest,
         models.FormatResponse,

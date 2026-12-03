@@ -999,7 +999,6 @@ ClientCommand = (
     | ListSQLSchemasCommand
     | ValidateSQLCommand
     | ListDataSourceConnectionCommand
-    | DiscoverDataSourcesCommand
     | ListSecretKeysCommand
 )
 """Kernel commands the frontend can construct and submit directly."""
@@ -1022,6 +1021,7 @@ kernel side of the core `Backend` interface.
 CommandMessage = (
     ClientCommand
     | NotebookCommand
+    | DiscoverDataSourcesCommand
     # Requests the server converts to commands
     | CodeCompletionCommand
     | DebugCellCommand

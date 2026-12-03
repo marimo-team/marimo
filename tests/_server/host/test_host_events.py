@@ -16,6 +16,7 @@ from marimo._messaging.notification import (
     CallbackOutputNotification,
     CellNotification,
     CompletedRunNotification,
+    DataSourceDiscoveryResultNotification,
     ExecutionNotification,
     InterruptedNotification,
     NotebookDocumentTransactionNotification,
@@ -33,7 +34,7 @@ from marimo._server.host.events import (
     serialize_event,
 )
 from marimo._session.state.session_view import SessionView
-from marimo._types.ids import CellId_t
+from marimo._types.ids import CellId_t, RequestId
 
 
 def test_execution_clear_removes_only_command_transcripts_the_editor_received() -> (
@@ -159,6 +160,7 @@ def test_extension_routing_and_control_filters() -> None:
             transaction=Transaction(changes=(), source="code-mode")
         ),
         InterruptedNotification(run_id="run"),
+        DataSourceDiscoveryResultNotification(RequestId("discovery"), []),
         VariablesNotification(variables=[]),
         VariableValuesNotification(variables=[]),
     ],
