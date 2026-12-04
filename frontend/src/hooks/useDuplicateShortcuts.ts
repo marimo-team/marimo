@@ -31,6 +31,16 @@ export function normalizeShortcutKey(key: string): string {
   return key.toLowerCase().replaceAll("+", "-").trim();
 }
 
+type ShortcutScope = "completion" | "default";
+
+/**
+ * Completion navigation actions only activate while the autocomplete popup is
+ * open, so they do not conflict with global or editor shortcuts.
+ */
+function getShortcutScope(action: HotkeyAction): ShortcutScope {
+  return action.startsWith("completion.") ? "completion" : "default";
+}
+
 /**
  * Detects duplicate keyboard shortcuts in a hotkey provider.
  * Returns information about which shortcuts are duplicated and provides utilities
@@ -51,8 +61,11 @@ export function findDuplicateShortcuts(
     ? new Set(groups[ignoreGroup] || [])
     : new Set();
 
-  // Group actions by their key binding
-  const keyMap = new Map<string, { action: HotkeyAction; name: string }[]>();
+  // Group actions by their scope and normalized key binding
+  const keyMap = new Map<
+    string,
+    { key: string; actions: { action: HotkeyAction; name: string }[] }
+  >();
 
   for (const action of hotkeys.iterate()) {
     // Skip actions in ignored groups
@@ -68,48 +81,41 @@ export function findDuplicateShortcuts(
     }
 
     const normalizedKey = normalizeShortcutKey(hotkey.key);
+    const scopeKey = `${getShortcutScope(action)}:${normalizedKey}`;
 
-    if (!keyMap.has(normalizedKey)) {
-      keyMap.set(normalizedKey, []);
+    let existing = keyMap.get(scopeKey);
+    if (!existing) {
+      existing = { key: normalizedKey, actions: [] };
+      keyMap.set(scopeKey, existing);
     }
 
-    const existing = keyMap.get(normalizedKey);
-    if (existing) {
-      existing.push({
-        action,
-        name: hotkey.name,
-      });
-    }
+    existing.actions.push({
+      action,
+      name: hotkey.name,
+    });
   }
 
-  // Filter to only groups with duplicates (more than one action per key)
+  // Filter to only groups with duplicates (more than one action per scope+key)
   const duplicates: DuplicateGroup[] = [];
-  const duplicateActionSet = new Set<HotkeyAction>();
+  const duplicateGroupByAction = new Map<HotkeyAction, DuplicateGroup>();
 
-  for (const [key, actions] of keyMap.entries()) {
-    if (actions.length > 1) {
-      duplicates.push({ key, actions });
-      for (const { action } of actions) {
-        duplicateActionSet.add(action);
+  for (const group of keyMap.values()) {
+    if (group.actions.length > 1) {
+      duplicates.push(group);
+      for (const { action } of group.actions) {
+        duplicateGroupByAction.set(action, group);
       }
     }
   }
 
   // Helper to check if an action has duplicates
   const hasDuplicate = (action: HotkeyAction): boolean => {
-    return duplicateActionSet.has(action);
+    return duplicateGroupByAction.has(action);
   };
 
   // Helper to get all duplicates for a specific action
   const getDuplicatesFor = (action: HotkeyAction): HotkeyAction[] => {
-    const hotkey = hotkeys.getHotkey(action);
-    if (!hotkey.key || hotkey.key.trim() === "") {
-      return [];
-    }
-
-    const normalizedKey = normalizeShortcutKey(hotkey.key);
-
-    const group = duplicates.find((d) => d.key === normalizedKey);
+    const group = duplicateGroupByAction.get(action);
     if (!group || group.actions.length <= 1) {
       return [];
     }

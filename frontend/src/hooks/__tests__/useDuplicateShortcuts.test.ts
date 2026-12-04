@@ -446,4 +446,99 @@ describe("findDuplicateShortcuts", () => {
       expect(result.hasDuplicate("markdown.italic")).toBe(false);
     });
   });
+
+  describe("completion scope and default keymap", () => {
+    it("should report no duplicate shortcuts in the default keymap on any platform", () => {
+      for (const platform of ["mac", "windows", "linux"] as const) {
+        const provider = HotkeyProvider.create(platform);
+        const result = findDuplicateShortcuts(provider, "Markdown");
+        expect(result.duplicates).toEqual([]);
+      }
+    });
+
+    it("should not report completion actions as duplicating global actions", () => {
+      const hotkeys = createHotkeys({
+        "completion.moveDown": {
+          name: "Move completion selection down",
+          group: "Editing",
+          key: "Ctrl-j",
+        },
+        "completion.moveUp": {
+          name: "Move completion selection up",
+          group: "Editing",
+          key: "Ctrl-k",
+        },
+        "global.togglePanel": {
+          name: "Toggle developer panel",
+          group: "Other",
+          key: "Mod-j",
+        },
+        "global.commandPalette": {
+          name: "Show command palette",
+          group: "Other",
+          key: "Mod-k",
+        },
+      });
+
+      for (const platform of ["linux", "windows"] as const) {
+        const provider = new HotkeyProvider(hotkeys, { platform });
+        const result = findDuplicateShortcuts(provider);
+
+        expect(result.duplicates).toHaveLength(0);
+        expect(result.hasDuplicate("completion.moveDown")).toBe(false);
+        expect(result.hasDuplicate("completion.moveUp")).toBe(false);
+        expect(result.hasDuplicate("global.togglePanel")).toBe(false);
+        expect(result.hasDuplicate("global.commandPalette")).toBe(false);
+        expect(result.getDuplicatesFor("completion.moveUp")).toEqual([]);
+        expect(result.getDuplicatesFor("global.commandPalette")).toEqual([]);
+      }
+    });
+
+    it("should detect duplicates within completion actions and isolate scopes sharing the same key", () => {
+      const hotkeys = createHotkeys({
+        "completion.moveDown": {
+          name: "Move completion selection down",
+          group: "Editing",
+          key: "Ctrl-k",
+        },
+        "completion.moveUp": {
+          name: "Move completion selection up",
+          group: "Editing",
+          key: "Ctrl-k",
+        },
+        "global.commandPalette": {
+          name: "Show command palette",
+          group: "Other",
+          key: "Ctrl-k",
+        },
+        "cell.format": {
+          name: "Format cell",
+          group: "Editing",
+          key: "Ctrl-k",
+        },
+      });
+
+      const provider = new HotkeyProvider(hotkeys, { platform: "linux" });
+      const result = findDuplicateShortcuts(provider);
+
+      expect(result.duplicates).toHaveLength(2);
+      expect(result.hasDuplicate("completion.moveDown")).toBe(true);
+      expect(result.hasDuplicate("completion.moveUp")).toBe(true);
+      expect(result.hasDuplicate("global.commandPalette")).toBe(true);
+      expect(result.hasDuplicate("cell.format")).toBe(true);
+
+      expect(result.getDuplicatesFor("completion.moveUp")).toEqual([
+        "completion.moveDown",
+      ]);
+      expect(result.getDuplicatesFor("completion.moveDown")).toEqual([
+        "completion.moveUp",
+      ]);
+      expect(result.getDuplicatesFor("global.commandPalette")).toEqual([
+        "cell.format",
+      ]);
+      expect(result.getDuplicatesFor("cell.format")).toEqual([
+        "global.commandPalette",
+      ]);
+    });
+  });
 });
