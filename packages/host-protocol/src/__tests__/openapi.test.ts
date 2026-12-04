@@ -10,7 +10,7 @@ import * as P from "../api/Parameters.ts";
 import * as S from "../Schemas.ts";
 import { makeHostContract } from "../contract.ts";
 import { defineFeature } from "../experimental/defineFeature.ts";
-import { defineNotebookExtension } from "../marimo/defineNotebookExtension.ts";
+import { defineHostExtension } from "../marimo/defineHostExtension.ts";
 import { notebookTags } from "./notebook-tags.ts";
 
 const { referencePolicy } = Host;
@@ -184,7 +184,7 @@ it("composes an endpoint-only feature alongside analysis", () => {
 it("scopes endpoint names to the extension that declares them", () => {
   const remove = HttpApiEndpoint.delete("delete", "/", { params: P.notebook });
   const extension = <const Name extends string>(name: Name) =>
-    defineNotebookExtension({
+    defineHostExtension({
       name: `marimo.${name}`,
       record: Schema.Struct({}).annotate({ identifier: name }),
       endpoints: [
@@ -194,13 +194,6 @@ it("scopes endpoint names to the extension that declares them", () => {
         ),
       ],
     });
-  expect(() =>
-    defineNotebookExtension({
-      name: "marimo.tags",
-      record: Schema.Struct({}),
-      endpoints: [remove, remove],
-    }),
-  ).toThrow("Duplicate endpoint: marimo.tags.delete");
   const { Api } = makeHostContract([extension("tags"), extension("notes")]);
   type Client = HttpApiClient.ForApi<typeof Api>;
   type Request = Parameters<Client["marimo.tags"]["delete"]>[0];

@@ -14,8 +14,8 @@ preserves both. See the [notebook model](../../protocols/host/spec.md#the-notebo
 | [Experimental protocol](../../protocols/host/experimental/README.md) | The feature is a candidate for the host protocol. Try it in a host and client to learn what should be standardized. An RFC can start during that work. |
 | [Marimo extension](src/marimo.ts) | The marimo editor needs the feature and there is no current plan to standardize it. Extensions use the same HTTP transport and notebook stream. They are outside the protocol and can change between marimo releases. |
 
-For a marimo notebook extension, declare the record and its operations with
-[`defineNotebookExtension`](src/marimo/defineNotebookExtension.ts).
+Use [`defineHostExtension`](src/marimo/defineHostExtension.ts) to declare
+a notebook-scoped record and its operations on the marimo host.
 The [binding generators](../../protocols/host/README.md#change-a-contract)
 use that definition for the TypeScript client.
 

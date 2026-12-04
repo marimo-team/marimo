@@ -1,6 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { notebookExtensions } from "../extensions.ts";
+import { notebookExtensions } from "../operations.ts";
 import type * as Protocol from "../protocol.ts";
 import type { NotebookKind } from "../kinds.ts";
 import {

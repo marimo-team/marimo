@@ -5,8 +5,8 @@ import type { HttpApiEndpoint } from "effect/http-api";
 import { defineFeature } from "../experimental/defineFeature.ts";
 import { makeGroup } from "../internal/http.ts";
 
-/** Define a notebook singleton and mount its relative routes under its name. */
-export function defineNotebookExtension<
+/** Define a marimo host extension scoped to one notebook. */
+export function defineHostExtension<
   const Name extends `marimo.${string}`,
   S extends Schema.Constraint,
   const Endpoints extends readonly [

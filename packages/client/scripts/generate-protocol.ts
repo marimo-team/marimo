@@ -66,6 +66,7 @@ function refName(ref: string | undefined): string {
  */
 function operationsModule(spec: OpenApiDocument): string {
   const entries: string[] = [];
+  const extensionMethods = new Map<string, string[]>();
   for (const [path, item] of Object.entries(spec.paths ?? {})) {
     for (const [method, value] of Object.entries(item ?? {})) {
       if (!["get", "post", "put", "patch", "delete"].includes(method)) {
@@ -73,6 +74,15 @@ function operationsModule(spec: OpenApiDocument): string {
       }
       const operation = value as Operation;
       const id = operation.operationId;
+      if (id.startsWith("notebook.extensions.")) {
+        const [, , group, name, ...extra] = id.split(".");
+        if (!group || !name || extra.length > 0) {
+          throw new Error(`Invalid notebook extension operation: ${id}`);
+        }
+        const methods = extensionMethods.get(group) ?? [];
+        methods.push(`${JSON.stringify(name)}: bind(${JSON.stringify(id)})`);
+        extensionMethods.set(group, methods);
+      }
       const query: string[] = [];
       const headers: string[] = [];
       const pathNames: string[] = [];
@@ -135,7 +145,12 @@ function operationsModule(spec: OpenApiDocument): string {
       );
     }
   }
+  const groups = Array.from(
+    extensionMethods,
+    ([name, methods]) => `${JSON.stringify(name)}: { ${methods.join(", ")} }`,
+  );
   return `${header}import * as Protocol from "./protocol.ts";
+import type { bindNotebookExtension } from "./request.ts";
 
 /**
  * The host API's operations by id.
@@ -151,31 +166,9 @@ ${entries.join("\n")}
 
 /** An operation id, such as \`notebook.edit\`. */
 export type OperationId = keyof typeof operations;
-`;
-}
 
-function notebookExtensionsModule(spec: OpenApiDocument): string {
-  const groups = new Map<string, string[]>();
-  for (const item of Object.values(spec.paths ?? {})) {
-    for (const value of Object.values(item ?? {})) {
-      const { operationId } = value as Operation;
-      if (!operationId.startsWith("notebook.extensions.")) {
-        continue;
-      }
-      const [, , group, method, ...extra] = operationId.split(".");
-      if (!group || !method || extra.length > 0) {
-        throw new Error(`Invalid notebook extension operation: ${operationId}`);
-      }
-      const methods = groups.get(group) ?? [];
-      methods.push(
-        `${JSON.stringify(method)}: bind(${JSON.stringify(operationId)})`,
-      );
-      groups.set(group, methods);
-    }
-  }
-  return `${header}import type { bindNotebookExtension } from "./request.ts";
 export function notebookExtensions(bind: ReturnType<typeof bindNotebookExtension>) {
-  return { ${Array.from(groups, ([name, methods]) => `${JSON.stringify(name)}: { ${methods.join(",")} }`).join(",")} };
+  return { ${groups.join(", ")} };
 }
 `;
 }
@@ -271,17 +264,9 @@ export type RemovedMessageOutput = zod.output<typeof RemovedMessage>;
   NodeFs.writeFileSync(output, header + generated);
   const table = NodePath.join(temporary, "operations-table.ts");
   NodeFs.writeFileSync(table, operationsModule(spec));
-  const extensions = NodePath.join(temporary, "extensions.ts");
-  NodeFs.writeFileSync(extensions, notebookExtensionsModule(spec));
   NodeChildProcess.execFileSync(
     NodePath.join(root, "node_modules/.bin/oxfmt"),
-    [
-      "--config",
-      NodePath.join(root, ".oxfmtrc.json"),
-      output,
-      table,
-      extensions,
-    ],
+    ["--config", NodePath.join(root, ".oxfmtrc.json"), output, table],
   );
   if (!args.check) {
     NodeFs.mkdirSync(source, { recursive: true });
@@ -289,7 +274,6 @@ export type RemovedMessageOutput = zod.output<typeof RemovedMessage>;
   for (const [generated, name] of [
     [output, "protocol.ts"],
     [table, "operations.ts"],
-    [extensions, "extensions.ts"],
   ] as const) {
     const content = NodeFs.readFileSync(generated, "utf8");
     const destination = NodePath.join(source, name);

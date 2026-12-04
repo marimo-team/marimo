@@ -3,6 +3,7 @@
 // Regenerate with: pnpm --dir packages/client codegen
 
 import * as Protocol from "./protocol.ts";
+import type { bindNotebookExtension } from "./request.ts";
 
 /**
  * The host API's operations by id.
@@ -327,3 +328,9 @@ export const operations = {
 
 /** An operation id, such as `notebook.edit`. */
 export type OperationId = keyof typeof operations;
+
+export function notebookExtensions(
+  bind: ReturnType<typeof bindNotebookExtension>,
+) {
+  return {};
+}

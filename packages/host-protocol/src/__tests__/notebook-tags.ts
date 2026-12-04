@@ -3,7 +3,7 @@
 import { Schema } from "effect";
 import { HttpApiEndpoint, OpenApi } from "effect/http-api";
 import * as P from "../api/Parameters.ts";
-import { defineNotebookExtension } from "../marimo/defineNotebookExtension.ts";
+import { defineHostExtension } from "../marimo/defineHostExtension.ts";
 import * as Problems from "../Problems.ts";
 
 const record = Schema.Struct({ tags: Schema.Array(Schema.String) }).annotate({
@@ -24,7 +24,7 @@ const replace = HttpApiEndpoint.put("replaceTags", "/", {
 const clear = HttpApiEndpoint.post("clearTags", "/clear", common)
   .annotate(OpenApi.Identifier, "notebook.extensions.tags.clear")
   .annotate(OpenApi.Summary, "Clear the notebook tags");
-export const notebookTags = defineNotebookExtension({
+export const notebookTags = defineHostExtension({
   name: "marimo.tags",
   record,
   endpoints: [replace, clear],
