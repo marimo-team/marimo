@@ -15,6 +15,7 @@ from marimo._messaging.input import InputReply
 from marimo._runtime.commands import (
     DebugCellCommand,
     HTTPRequest,
+    SetBreakpointsCommand,
     UpdateUIElementCommand,
 )
 from marimo._server.api.deps import AppState
@@ -464,6 +465,8 @@ async def set_breakpoints(
     request: Request,
 ) -> BaseResponse | Response:
     """
+    deprecated: true
+    description: Use the notebook.extensions.breakpoints.replace operation.
     parameters:
         - in: header
           name: Marimo-Session-Id
@@ -485,8 +488,7 @@ async def set_breakpoints(
     """
     state = AppState(request)
     body = await parse_request(request, cls=SetBreakpointsRequest)
-    command = body.as_command()
-    enforce_consumer_capability(state, command)
+    enforce_consumer_capability(state, SetBreakpointsCommand)
     try:
         replacement = msgspec.convert(
             {"cells": body.breakpoints},
@@ -498,7 +500,9 @@ async def set_breakpoints(
     host = state.host_context
     notebook = state.notebook_for_session(state.require_current_session())
     if notebook is None or host is None:
-        return await dispatch_control_request(request, command)
+        return await dispatch_control_request(
+            request, SetBreakpointsCommand(breakpoints=body.breakpoints)
+        )
     call = breakpoint_api.Replace.Call(
         params=breakpoint_api.Replace.Params(notebook_id=notebook.id),
         headers=breakpoint_api.Replace.Headers(idempotency_key=str(uuid4())),

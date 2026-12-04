@@ -315,6 +315,7 @@ export const MockExecutions = {
       backendAtom: atom<NotebookBackend | null>(null),
       notebookAtom: atom<Protocol.Notebook | null>(MockExecutions.notebook()),
       analysisAtom: atom(null),
+      breakpointsAtom: atom<Protocol.BreakpointsOutput | null>(null),
       documentAtom,
       shownDocumentAtom: documentAtom,
       runtimeAtom: atom(runtime),

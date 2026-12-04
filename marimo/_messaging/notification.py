@@ -1080,13 +1080,6 @@ class PdbInputNotification(Notification, tag="pdb-input"):
     input_id: str | None
 
 
-class BreakpointsNotification(Notification, tag="breakpoints"):
-    """The session's complete breakpoint set, restored on connection."""
-
-    name: ClassVar[str] = "breakpoints"
-    breakpoints: dict[CellId_t, list[int]]
-
-
 class ActiveLineNotification(Notification, tag="active-line"):
     """Reports the line a cell's frame watcher is currently executing.
 
@@ -1194,7 +1187,6 @@ EditorNotification = (
     | PdbOutputNotification
     | ConsoleInputsClearedNotification
     | PdbInputNotification
-    | BreakpointsNotification
     | ActiveLineNotification
     # Consumer
     | ConsumerCapabilitiesNotification

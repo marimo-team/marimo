@@ -192,13 +192,6 @@ def test_snapshot_is_private_and_precedes_updates_during_accept(
                         },
                     }
                     for source in ("kernel", "server")
-                ] + [
-                    {
-                        "event": "marimo",
-                        "data": {
-                            "marimo": {"op": "breakpoints", "breakpoints": {}}
-                        },
-                    },
                 ]
                 with client.websocket_connect(
                     url, headers=dict(AUTH)
