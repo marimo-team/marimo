@@ -70,17 +70,6 @@ describe("debugger-state", () => {
       );
     });
 
-    it("sends lines sorted ascending for a cell with multiple breakpoints", async () => {
-      toggleBreakpoint(cell1, 5);
-      toggleBreakpoint(cell1, 2);
-
-      await vi.waitFor(() =>
-        expect(replace).toHaveBeenLastCalledWith({
-          body: { cells: { [cell1]: [2, 5] } },
-        }),
-      );
-    });
-
     it("sends rapid edits in order even if the first stream record is skipped", async () => {
       const first =
         Promise.withResolvers<Awaited<ReturnType<typeof replace>>>();

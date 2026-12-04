@@ -139,10 +139,7 @@ function replaceBreakpoints(lines: LinesByCell): void {
       ? previous.pending
       : Promise.resolve();
   const cells = Objects.fromEntries(
-    [...lines].map(([id, values]) => [
-      id,
-      [...values].toSorted((a, b) => a - b),
-    ]),
+    [...lines].map(([id, values]) => [id, [...values]]),
   );
   // A full replacement must finish before a later click can send its set.
   const send = async () => {
