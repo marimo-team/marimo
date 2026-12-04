@@ -77,7 +77,12 @@ describe("debugger-state", () => {
       toggleBreakpoint(cell1, 1);
       await vi.waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
       toggleBreakpoint(cell2, 2);
-      expect(store.get(breakpointsAtom).get(cell2)).toEqual(new Set([2]));
+      expect(store.get(breakpointsAtom)).toEqual(
+        new Map([
+          [cell1, new Set([1])],
+          [cell2, new Set([2])],
+        ]),
+      );
       expect(replace).toHaveBeenCalledTimes(1);
       first.resolve({
         ok: true,
@@ -133,14 +138,6 @@ describe("debugger-state", () => {
       await vi.waitFor(() =>
         expect(store.get(breakpointsAtom).has(cell1)).toBe(false),
       );
-    });
-
-    it("keeps breakpoints for other cells independent", () => {
-      toggleBreakpoint(cell1, 1);
-      toggleBreakpoint(cell2, 2);
-
-      expect(store.get(breakpointsAtom).get(cell1)).toEqual(new Set([1]));
-      expect(store.get(breakpointsAtom).get(cell2)).toEqual(new Set([2]));
     });
   });
 

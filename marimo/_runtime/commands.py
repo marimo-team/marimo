@@ -231,15 +231,9 @@ class SetBreakpointsCommand(Command):
 
     The host sends one-based line numbers for each cell. The frame watcher
     uses them when the `debugger` experimental feature is enabled.
-
-    Attributes:
-        breakpoints: Map of cell id to lines that have a breakpoint.
-        request: HTTP request context if available.
     """
 
     breakpoints: dict[CellId_t, list[int]]
-    # incoming request, e.g. from Starlette or FastAPI
-    request: HTTPRequest | None = None
 
     def __repr__(self) -> str:
         count = sum(len(lines) for lines in self.breakpoints.values())
