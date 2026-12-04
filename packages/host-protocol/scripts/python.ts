@@ -10,6 +10,8 @@ import { HttpApi, OpenApi } from "effect/http-api";
 import { Api as ExperimentalApi } from "../src/experimental/Host.ts";
 import { Api as StableApi, referencePolicy } from "../src/Host.ts";
 
+import { extensions } from "../src/marimo.ts";
+import { extensionModule, type NotebookExtension } from "./python/extension.ts";
 import { calls } from "./python/calls.ts";
 import { events } from "./python/events.ts";
 import { models } from "./python/models.ts";
@@ -39,7 +41,7 @@ const [document, api] = args.values.experimental
       calls((visit) => HttpApi.reflect(StableApi, visit), options),
     ];
 
-const modules = {
+const modules: Record<string, string> = {
   // The package is its records, and it loads the modules that build on them.
   "__init__.py": `${models(document, options)}
 from marimo._core.protocol import api as api, events as events  # noqa: E402
@@ -47,6 +49,19 @@ from marimo._core.protocol import api as api, events as events  # noqa: E402
   "events.py": events(document, options),
   "api.py": api,
 };
+
+if (args.values.experimental) {
+  const portable = new Set(Object.keys(document.components.schemas));
+  const installed: readonly NotebookExtension[] = extensions;
+  for (const extension of installed) {
+    const directory = extension.name.slice("marimo.".length);
+    if (!/^[a-z][a-z0-9_]*$/.test(directory)) {
+      throw new Error(`Invalid extension module name: ${extension.name}`);
+    }
+    modules[`../../_server/extensions/${directory}/_generated.py`] =
+      extensionModule(extension, portable, options.command);
+  }
+}
 
 let stale = false;
 for (const [name, source] of Object.entries(modules)) {
@@ -64,7 +79,7 @@ for (const [name, source] of Object.entries(modules)) {
   }
   stale = true;
   if (!args.values.check) {
-    NodeFs.mkdirSync(PACKAGE, { recursive: true });
+    NodeFs.mkdirSync(NodePath.dirname(target), { recursive: true });
     NodeFs.writeFileSync(target, formatted);
   }
 }

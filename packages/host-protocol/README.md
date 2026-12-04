@@ -17,7 +17,7 @@ preserves both. See the [notebook model](../../protocols/host/spec.md#the-notebo
 Use [`defineHostExtension`](src/marimo/defineHostExtension.ts) to declare
 a notebook-scoped record and its operations on the marimo host.
 The [binding generators](../../protocols/host/README.md#change-a-contract)
-use that definition for the TypeScript client.
+use that definition for Python and TypeScript.
 
 ## Implement a host
 

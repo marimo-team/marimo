@@ -263,7 +263,11 @@ function struct(
     .filter((field) => field !== tag?.field)
     .map((field) => {
       const { default: preset, ...property } = properties[field] as Node;
-      if (!/^[a-z_][a-z0-9_]*$/i.test(field)) {
+      const member = field.replaceAll(".", "_");
+      if (
+        !/^[a-z_][a-z0-9_]*$/i.test(member) ||
+        (member !== field && member in properties)
+      ) {
         throw new Error(`${name}.${field} is not a Python name`);
       }
       const optional = !required.has(field);
@@ -282,9 +286,9 @@ function struct(
       return {
         value,
         // A union reads best with `None` last.
-        line: `${field}: ${annotation}${optional ? " | UnsetType" : ""}${
+        line: `${member}: ${annotation}${optional ? " | UnsetType" : ""}${
           written === expression ? "" : " | None"
-        }${value === undefined ? "" : ` = ${value}`}`,
+        }${member !== field ? ` = msgspec.field(name=${literal(field)}${value === undefined ? "" : `, default=${value}`})` : value === undefined ? "" : ` = ${value}`}`,
       };
     })
     // msgspec takes the fields without a default first.
@@ -383,10 +387,7 @@ function needs(node: Node): ReadonlyArray<string> {
 }
 
 /** Write the module for the document's component schemas. */
-export function models(
-  document: unknown,
-  options: { readonly command: string },
-): string {
+export function modelDefinitions(document: unknown) {
   const components = isNode(document) ? document.components : undefined;
   const schemas = isNode(components) ? components.schemas : undefined;
   if (!isNode(schemas)) {
@@ -528,7 +529,14 @@ export function models(
       ].join("\n"),
     );
   }
-  const body = definitions.join("\n\n\n");
+  return { body: definitions.join("\n\n\n"), generic: cursor !== undefined };
+}
+
+export function models(
+  document: unknown,
+  options: { readonly command: string },
+): string {
+  const { body, generic } = modelDefinitions(document);
 
   return `# Copyright 2026 Marimo. All rights reserved.
 # AUTO-GENERATED FILE — DO NOT EDIT.
@@ -540,10 +548,10 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import TYPE_CHECKING, Annotated${/\bAny\b/.test(body) ? ", Any" : ""}${
-    cursor === undefined ? "" : ", Generic"
-  }, Literal, NewType, TypeAlias${cursor === undefined ? "" : ", TypeVar"}
+    generic ? ", Generic" : ""
+  }, Literal, NewType, TypeAlias${generic ? ", TypeVar" : ""}
 
-from msgspec import UNSET, Meta, Struct, UnsetType
+${body.includes("msgspec.field(") ? "import msgspec\n" : ""}from msgspec import UNSET, Meta, Struct, UnsetType
 
 ${body}
 `;

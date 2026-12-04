@@ -177,7 +177,7 @@ class SessionEventStream(SessionHandler):
         self._unsubscribe = self.bridge.host.subscribe(
             self._on_host_event, notebook_id=notebook.id, kinds=self.kinds
         )
-        initial = self.bridge.host.events(
+        initial = self.bridge.initial_events(
             self.cursor, notebook_id=notebook.id, kinds=self.kinds
         )
         self._ready_id = initial[-1].position or 0
