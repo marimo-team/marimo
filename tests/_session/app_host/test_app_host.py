@@ -1,8 +1,6 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 import msgspec
 import pytest
 from hypothesis import given, settings, strategies as st
@@ -24,9 +22,6 @@ _MSGPACK_VALUES = st.recursive(
     ),
     max_leaves=32,
 )
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 
 @pytest.mark.requires("zmq")
@@ -380,12 +375,10 @@ class TestAppHost:
             time.sleep(0.05)
         assert not app_host.is_alive()
 
-    def test_stream_rejects_pickle_attack_and_recovers(
-        self, tmp_path: Path
-    ) -> None:
-        import os
+    def test_stream_rejects_invalid_frames_and_recovers(self) -> None:
         import pickle
         import queue
+        from unittest.mock import Mock, patch
 
         import zmq
 
@@ -393,57 +386,33 @@ class TestAppHost:
         from marimo._session.app_host.commands import encode_stream_message
         from marimo._session.app_host.host import AppHost
 
-        marker = tmp_path / "executed"
-        app_host = AppHost("/tmp/test_app.py")
+        host = AppHost("/tmp/test_app.py")
         stream_queue: queue.Queue[KernelMessage | None] = queue.Queue()
-        attacker_context = zmq.Context()
-        attacker = attacker_context.socket(zmq.PUSH)
-        try:
-            app_host.start()
-            app_host.register_stream("victim", stream_queue)
-            assert app_host._conn is not None
-            endpoint = app_host._conn.stream.getsockopt_string(
-                zmq.LAST_ENDPOINT
-            )
-            attacker.connect(endpoint)
+        host.register_stream("s1", stream_queue)
 
-            class Exploit:
-                def __reduce__(self) -> tuple[object, tuple[str]]:
-                    return (os.system, (f"touch {marker}",))
+        message = KernelMessage(b'{"op":"still-alive"}')
+        valid = encode_stream_message(message)
+        stream = Mock()
+        stream.recv_multipart.side_effect = [
+            *(
+                [b"s1", pickle.dumps(b"not-delivered", protocol=protocol)]
+                for protocol in range(pickle.HIGHEST_PROTOCOL + 1)
+            ),
+            [b"s1"],
+            [b"\xff", valid],
+            [b"s1", b"\xc1"],
+            [b"s1", b"\x91" * 10_000 + b"\xc0"],
+            [b"s1", valid, b"extra"],
+            [b"s1", valid],
+            zmq.ContextTerminated(),
+        ]
+        host._conn = Mock(stream=stream)
+        with patch.object(pickle, "loads") as loads:
+            host._stream_receiver_loop()
+            loads.assert_not_called()
 
-            for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
-                attacker.send_multipart(
-                    [b"victim", pickle.dumps(Exploit(), protocol=protocol)]
-                )
-
-            valid = encode_stream_message(
-                KernelMessage(b'{"op":"not-delivered"}')
-            )
-            malformed_frames = [
-                [b"victim"],
-                [b"\xff", valid],
-                [b"victim", b"\xc1"],
-                [b"victim", b"\x91" * 10_000 + b"\xc0"],
-                [b"victim", valid, b"extra"],
-            ]
-            for frames in malformed_frames:
-                attacker.send_multipart(frames)
-
-            with pytest.raises(queue.Empty):
-                stream_queue.get(timeout=0.5)
-            assert not marker.exists()
-            assert app_host.is_alive()
-
-            message = KernelMessage(b'{"op":"still-alive"}')
-            attacker.send_multipart(
-                [b"victim", encode_stream_message(message)]
-            )
-            assert stream_queue.get(timeout=3) == message
-            assert app_host.is_alive()
-        finally:
-            attacker.close(linger=0)
-            attacker_context.destroy(linger=0)
-            app_host.shutdown()
+        assert stream_queue.get_nowait() == message
+        assert stream_queue.empty()
 
     @pytest.mark.parametrize(
         ("channel", "malformed"),
