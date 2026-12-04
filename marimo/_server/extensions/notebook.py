@@ -7,7 +7,7 @@ from contextlib import ExitStack
 from typing import TYPE_CHECKING, TypeVar
 
 from marimo import _loggers
-from marimo._server.extensions.scope import NotebookScope
+from marimo._server.extensions.scope import NotebookScope, RuntimeAccess
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from marimo._core import protocol
     from marimo._core.notebook import Notebook
     from marimo._core.stream import RoutedEvent
-    from marimo._server.extensions.scope import EventFactory, RuntimeAccess
+    from marimo._server.extensions.scope import EventFactory
     from marimo._session.session import Session
 
 LOGGER = _loggers.marimo_logger()
@@ -37,7 +37,7 @@ class NotebookExtensions:
         self._lifetime = ExitStack()
         self._bound = ExitStack()
         self._snapshots: list[Callable[[], RoutedEvent | None]] = []
-        self._runtimes: list[RuntimeAccess] = []
+        self._runtime = RuntimeAccess()
 
     def install(
         self,
@@ -51,21 +51,15 @@ class NotebookExtensions:
         Install before the first session attaches. The factory stays open
         until `close`. Its scope uses `event` to wrap records for the stream.
         """
-        scope = NotebookScope(self._notebook, event)
+        scope = NotebookScope(self._notebook, self._runtime, event)
         handlers = self._lifetime.enter_context(factory(scope))
         self._snapshots.append(scope._snapshot)
-        self._runtimes.append(scope.runtime)
         return handlers
 
     def attach(self, runtime_id: protocol.RuntimeId, session: Session) -> None:
         """Bind every extension to the session. On failure, unwind them all."""
         self.detach()
-        try:
-            for runtime in self._runtimes:
-                self._bound.enter_context(runtime._bind(runtime_id, session))
-        except BaseException:
-            self.detach()
-            raise
+        self._bound.enter_context(self._runtime._bind(runtime_id, session))
 
     def detach(self) -> None:
         """Exit the runtime bindings. The extension factories stay open."""
@@ -88,7 +82,6 @@ class NotebookExtensions:
             self.detach()
         finally:
             self._snapshots.clear()
-            self._runtimes.clear()
             try:
                 self._lifetime.close()
             except Exception:

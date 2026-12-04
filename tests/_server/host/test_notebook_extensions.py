@@ -140,7 +140,7 @@ async def test_binding_failure_releases_the_session(
     @contextmanager
     def faulty(
         scope: NotebookScope[RuntimeInfo],
-    ) -> Iterator[NotebookScope[RuntimeInfo]]:
+    ) -> Iterator[None]:
         @contextmanager
         def bind(_: protocol.RuntimeId) -> Iterator[None]:
             if fail_on == "attach":
@@ -152,10 +152,10 @@ async def test_binding_failure_releases_the_session(
                     raise RuntimeError("detach failed")
 
         with scope.runtime.while_ready(bind):
-            yield scope
+            yield
 
     healthy = extensions.install(retain, event)
-    broken = extensions.install(faulty, event)
+    extensions.install(faulty, event)
     session = FakeSession(str(tmp_path / "a.py"))
     loaded = await bridge.bind(notebook.id, session)  # type: ignore[arg-type]
     if fail_on == "detach":
@@ -167,9 +167,8 @@ async def test_binding_failure_releases_the_session(
     assert session.app_file_manager.on_config_changed is None
     assert session.app_file_manager.on_persisted is None
     assert healthy.record is None
-    for scope in (healthy, broken):
-        with pytest.raises(Conflict):
-            scope.runtime.send(StopKernelCommand())
+    with pytest.raises(Conflict):
+        healthy.runtime.send(StopKernelCommand())
 
     fail_on = ""
     replacement = FakeSession(str(tmp_path / "a.py"))

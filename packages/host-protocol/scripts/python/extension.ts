@@ -58,12 +58,12 @@ export function extensionModule(
       `    async def ${op.handler}(self, call: ${op.name}.Call, /) -> ${op.name}.Result: ...`,
   );
   const cases = endpoints.map((op) => {
-    const outcome = `outcome_${op.handler}`;
-    const handle =
+    const call = `await handlers.${op.handler}(call)`;
+    const reply =
       op.status === undefined
-        ? `            return await handlers.${op.handler}(call)`
-        : `            ${outcome} = await handlers.${op.handler}(call)\n            if ${outcome}.ok:\n                return result.Ok((${op.status}, ${outcome}.value))\n            return ${outcome}`;
-    return `        case ${op.name}.Call():\n${handle}`;
+        ? call
+        : `protocol.api.answered(${op.status}, ${call})`;
+    return `        case ${op.name}.Call():\n            return ${reply}`;
   });
   const source = `${body}
 

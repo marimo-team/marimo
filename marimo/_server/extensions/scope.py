@@ -102,10 +102,13 @@ class NotebookScope(Generic[_Record]):
     """
 
     def __init__(
-        self, notebook: Notebook, event: EventFactory[_Record]
+        self,
+        notebook: Notebook,
+        runtime: RuntimeAccess,
+        event: EventFactory[_Record],
     ) -> None:
         self.notebook = notebook
-        self.runtime = RuntimeAccess()
+        self.runtime = runtime
         self._event = event
         self._record: _Record | None = None
 

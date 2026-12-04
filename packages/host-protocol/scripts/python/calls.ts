@@ -321,7 +321,7 @@ _T = TypeVar("_T")
 _E = TypeVar("_E")
 
 
-def _answered(
+def answered(
     status: int, outcome: result.Result[_T, _E]
 ) -> result.Result[tuple[int, _T], _E]:
     if outcome.ok:
@@ -346,7 +346,7 @@ ${indent(
           `case ${name}.${op.name}.Call():\n    return ${
             op.status === undefined
               ? `await self._${name.toLowerCase()}.${op.handler}(call, context)`
-              : `_answered(${op.status}, await self._${name.toLowerCase()}.${op.handler}(call, context))`
+              : `answered(${op.status}, await self._${name.toLowerCase()}.${op.handler}(call, context))`
           }`,
       ),
     )

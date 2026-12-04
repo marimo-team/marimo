@@ -26,7 +26,9 @@ it("generates distinct calls for multiple endpoints on a notebook extension", ()
   );
   expect(source).toContain("Call: TypeAlias = Replace.Call | Clear.Call");
   expect(source).toContain("async def replace(self, call: Replace.Call, /)");
-  expect(source).toContain("await handlers.clear(call)");
+  expect(source).toContain(
+    "return protocol.api.answered(200, await handlers.clear(call))",
+  );
   expect(source).toContain(
     'PATH: Final = "/extensions/marimo.tags/notebooks/{notebook_id}/{tag_set}/clear"',
   );
@@ -341,7 +343,7 @@ it("has a handler name the status only where it chooses one", () => {
     "Result: TypeAlias = result.Result[protocol.Runtime, MutationProblem | protocol.NoRuntimeProblem]",
   );
   expect(source).toContain(
-    "case Notebook.Stop.Call():\n                return _answered(202, await self._notebook.stop(call, context))",
+    "case Notebook.Stop.Call():\n                return answered(202, await self._notebook.stop(call, context))",
   );
   // An operation with nothing to answer gives nothing.
   expect(source).toContain(
