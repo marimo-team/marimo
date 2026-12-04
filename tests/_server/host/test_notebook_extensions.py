@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 
 
 class RuntimeInfo(msgspec.Struct, frozen=True):
-    runtime_id: protocol.RuntimeId
+    last_runtime_id: protocol.RuntimeId
 
 
 class RuntimeInfoEvent(ExtensionEvent, frozen=True, tag="marimo.runtime_info"):
@@ -67,7 +67,6 @@ async def test_a_notebook_extension_outlives_its_session(
             try:
                 yield
             finally:
-                scope.clear()
                 lifetime.append("detach")
 
         with scope.runtime.while_ready(bind):
@@ -84,15 +83,15 @@ async def test_a_notebook_extension_outlives_its_session(
     await bridge.bind(notebook_id, session)  # type: ignore[arg-type]
     first = scope.record
     assert first is not None
+    scope.runtime.send(StopKernelCommand())
+    assert session.commands[-1] == StopKernelCommand()
+    session.close()
+    assert scope.record == first
     reset = bridge.initial_events(
         "expired", {"marimo.runtime_info"}, notebook_id=notebook_id
     )
     assert names(reset) == ["reset", "marimo.runtime_info", "ready"]
     assert reset[1].event == event(first)
-    scope.runtime.send(StopKernelCommand())
-    assert session.commands[-1] == StopKernelCommand()
-    session.close()
-    assert scope.record is None
 
     replacement = FakeSession(str(tmp_path / "a.py"))
     await bridge.bind(notebook_id, replacement)  # type: ignore[arg-type]
@@ -121,18 +120,18 @@ async def test_binding_failure_releases_the_session(
     await bridge.open()
     (notebook,) = bridge.host.notebooks.values()
     extensions = await bridge.extensions(notebook.id)
+    detached: list[protocol.RuntimeId] = []
 
     @contextmanager
-    def retain(
+    def track_detach(
         scope: NotebookScope[RuntimeInfo],
     ) -> Iterator[NotebookScope[RuntimeInfo]]:
         @contextmanager
         def bind(runtime_id: protocol.RuntimeId) -> Iterator[None]:
-            scope.put(RuntimeInfo(runtime_id))
             try:
                 yield
             finally:
-                scope.clear()
+                detached.append(runtime_id)
 
         with scope.runtime.while_ready(bind):
             yield scope
@@ -154,26 +153,24 @@ async def test_binding_failure_releases_the_session(
         with scope.runtime.while_ready(bind):
             yield
 
-    healthy = extensions.install(retain, event)
+    healthy = extensions.install(track_detach, event)
     extensions.install(faulty, event)
     session = FakeSession(str(tmp_path / "a.py"))
     loaded = await bridge.bind(notebook.id, session)  # type: ignore[arg-type]
     if fail_on == "detach":
-        assert healthy.record is not None
         session.close()
 
     assert loaded.runtime is not None
     assert isinstance(loaded.runtime.state, protocol.RuntimeEnded)
     assert session.app_file_manager.on_config_changed is None
     assert session.app_file_manager.on_persisted is None
-    assert healthy.record is None
+    assert detached == [loaded.runtime.id]
     with pytest.raises(Conflict):
         healthy.runtime.send(StopKernelCommand())
 
     fail_on = ""
     replacement = FakeSession(str(tmp_path / "a.py"))
     await bridge.bind(notebook.id, replacement)  # type: ignore[arg-type]
-    assert healthy.record is not None
     healthy.runtime.send(StopKernelCommand())
     assert replacement.commands[-1] == StopKernelCommand()
     replacement.close()

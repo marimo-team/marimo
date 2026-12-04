@@ -116,8 +116,8 @@ class NotebookScope(Generic[_Record]):
     def record(self) -> _Record | None:
         """The record a newly connected client would see in its snapshot.
 
-        Starts at `None` and returns to `None` after `clear`. Treat the
-        value as immutable. To publish a change, pass a new value to `put`.
+        Starts at `None`. Once published, the record survives runtime
+        restarts. Treat it as immutable and use `put` to publish a change.
         """
         return self._record
 
@@ -143,14 +143,6 @@ class NotebookScope(Generic[_Record]):
                 )
             )
         return record
-
-    def clear(self) -> None:
-        """Forget the record so subsequent snapshots omit it.
-
-        Connected clients receive no removal event. To show them an empty
-        value, publish it with `put`.
-        """
-        self._record = None
 
     def _snapshot(self) -> RoutedEvent | None:
         """Build this extension's contribution to a notebook snapshot.
