@@ -2137,6 +2137,51 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/kernel/pdb/breakpoints": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * @deprecated
+     * @description Use the notebook.extensions.breakpoints.replace operation.
+     */
+    post: {
+      parameters: {
+        query?: never;
+        header: {
+          "Marimo-Session-Id": string;
+        };
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: {
+        content: {
+          "application/json": components["schemas"]["SetBreakpointsRequest"];
+        };
+      };
+      responses: {
+        /** @description Set the live debugger's breakpoints for the session. */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["SuccessResponse"];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/kernel/pdb/pm": {
     parameters: {
       query?: never;
@@ -6980,6 +7025,14 @@ export interface components {
     };
     /** Format: session-id */
     SessionId: TypedString<"SessionId">;
+    /** SetBreakpointsRequest */
+    SetBreakpointsRequest: {
+      breakpoints: {
+        [key: string]: number[];
+      };
+      /** @default null */
+      request?: components["schemas"]["HTTPRequest"] | null;
+    };
     /** SetupRootError */
     SetupRootError: {
       edges_with_vars: [string, string[], string][];

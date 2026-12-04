@@ -32,6 +32,16 @@ def test_breakpoint_replacements_reach_viewers_and_reconnects(
                 e["data"][kind] for e in snapshot if e["event"] == kind
             )
             assert empty["cells"] == {}
+            legacy = client.post(
+                "/api/kernel/pdb/breakpoints",
+                headers=headers("editor"),
+                json={"breakpoints": {"cell-1": [2]}},
+            )
+            assert legacy.status_code == 200, legacy.text
+            assert legacy.json() == {"success": True}
+            assert receive_event(viewer, kind)[kind]["cells"] == {
+                "cell-1": [2]
+            }
             body = {"cells": {"cell-1": [3, 1, 3]}}
             write = {**headers("editor"), "Idempotency-Key": "set-lines"}
             denied = client.put(

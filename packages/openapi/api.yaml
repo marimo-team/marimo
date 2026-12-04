@@ -5558,6 +5558,23 @@ components:
     SessionId:
       format: session-id
       type: string
+    SetBreakpointsRequest:
+      properties:
+        breakpoints:
+          additionalProperties:
+            items:
+              type: integer
+            type: array
+          type: object
+        request:
+          anyOf:
+          - $ref: '#/components/schemas/HTTPRequest'
+          - type: 'null'
+          default: null
+      required:
+      - breakpoints
+      title: SetBreakpointsRequest
+      type: object
     SetupRootError:
       properties:
         edges_with_vars:
@@ -7450,6 +7467,28 @@ paths:
               schema:
                 $ref: '#/components/schemas/SuccessResponse'
           description: Install missing packages
+  /api/kernel/pdb/breakpoints:
+    post:
+      deprecated: true
+      description: Use the notebook.extensions.breakpoints.replace operation.
+      parameters:
+      - in: header
+        name: Marimo-Session-Id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetBreakpointsRequest'
+      responses:
+        200:
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+          description: Set the live debugger's breakpoints for the session.
   /api/kernel/pdb/pm:
     post:
       parameters:
