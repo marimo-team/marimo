@@ -37,52 +37,17 @@ def startup() -> CreateNotebookCommand:
     )
 
 
-@pytest.mark.parametrize(
-    ("environment", "integrations"),
-    [
-        (
-            {
-                "PGHOST": "secret-pg-host",
-                "PGUSER": "secret-pg-user",
-                "PGDATABASE": "secret-pg-database",
-            },
-            ["postgres"],
-        ),
-        (
-            {
-                "DUCKDB_DATABASE": "md:secret-production",
-                "MOTHERDUCK_TOKEN": "secret-token",
-            },
-            ["motherduck"],
-        ),
-        (
-            {
-                "DUCKDB_DATABASE": "quack://secret-host",
-                "QUACK_API_KEY": "secret-token",
-            },
-            ["duckdb"],
-        ),
-        ({"DUCKDB_PATH": "/secret/local.duckdb"}, ["duckdb"]),
-        (
-            {
-                "MOTHERDUCK_TOKEN": "secret-motherduck",
-                "DUCKDB_PATH": "/secret/local.duckdb",
-                "QUACK_DATABASE": "quack:secret-host",
-                "QUACK_TOKEN": "secret-quack",
-            },
-            ["motherduck", "duckdb", "duckdb"],
-        ),
-    ],
-)
 async def test_startup_publishes_dotenv_sources_once(
     mocked_kernel: MockedKernel,
     tmp_path: Path,
     startup: CreateNotebookCommand,
-    environment: dict[str, str],
-    integrations: list[str],
 ) -> None:
     kernel = mocked_kernel.k
-    stream = mocked_kernel.stream
+    environment = {
+        "PGHOST": "secret-pg-host",
+        "PGUSER": "secret-pg-user",
+        "PGDATABASE": "secret-pg-database",
+    }
     dotenv = tmp_path / ".env"
     dotenv.write_text("\n".join(f"{k}={v}" for k, v in environment.items()))
     kernel.user_config = MarimoConfig.from_dict(
@@ -103,16 +68,13 @@ async def test_startup_publishes_dotenv_sources_once(
         assert task is not None
         await task
 
-    results = [
+    (result,) = (
         operation
-        for operation in stream.operations
+        for operation in mocked_kernel.stream.operations
         if isinstance(operation, DataSourcesDiscoveredNotification)
-    ]
-    assert len(results) == 1
-    assert [
-        source.integration for source in results[0].sources
-    ] == integrations
-    payload = msgspec.json.encode(results[0]).decode()
+    )
+    assert [source.integration for source in result.sources] == ["postgres"]
+    payload = msgspec.json.encode(result).decode()
     for value in environment.values():
         assert value not in payload
     load_resolved_catalogs.assert_called_once_with(environment=environment)

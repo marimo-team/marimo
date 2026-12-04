@@ -563,13 +563,10 @@ class PyodideNotebook:
             notify(deserialize_kernel_message(message))
 
         # Snapshot and subscriptions are established in the same event-loop turn.
-        initial = self.host.events(cursor, notebook_id=self.id, kinds=wanted)
-        if self._discovery is not None and (
-            cursor is None or isinstance(initial[0].event, protocol.ResetEvent)
-        ):
-            event = self._discovery.snapshot()
-            if event is not None and event.wanted(wanted):
-                initial.insert(-1, event)
+        snapshot = self._discovery.snapshot() if self._discovery else ()
+        initial = self.host.events(
+            cursor, notebook_id=self.id, kinds=wanted, extra_snapshot=snapshot
+        )
         unsubscribe = self.host.subscribe(
             lambda event: emit(serialize_event(event)),
             notebook_id=self.id,

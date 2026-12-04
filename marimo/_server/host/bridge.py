@@ -45,7 +45,7 @@ from marimo._utils.generated_with import (
 from marimo._utils.http import HTTPException, HTTPStatus
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Iterator, Mapping, Sequence
 
     from marimo._config.manager import MarimoConfigManager
     from marimo._core.backend import Message
@@ -510,53 +510,35 @@ class SessionBridge(SessionEventListener):
         run_id: str | None = None,
         include_session: bool = False,
     ) -> list[RoutedEvent]:
-        """Return the events that bring a subscriber up to date.
-
-        A fresh notebook snapshot or a reset includes each matching
-        extension record before the final `ready` event. A valid cursor
-        uses the event log, where extension updates retain their original
-        order and request IDs.
-        """
-        events = self.host.events(
-            cursor, notebook_id=notebook_id, kinds=kinds, run_id=run_id
+        """Include retained extension and session records in notebook snapshots."""
+        return self.host.events(
+            cursor,
+            notebook_id=notebook_id,
+            kinds=kinds,
+            run_id=run_id,
+            extra_snapshot=self._notebook_snapshot(
+                notebook_id, include_session
+            ),
         )
-        if notebook_id is None or (
-            cursor is not None
-            and not isinstance(events[0].event, protocol.ResetEvent)
-        ):
-            return events
-        ready = events.pop()
-        extensions = self._extensions.get(notebook_id)
-        if extensions is not None:
-            events.extend(
-                event
-                for event in extensions.snapshot()
-                if event.wanted(kinds, run_id)
-            )
-        if include_session:
-            events.extend(
-                event
-                for event in self.session_snapshot(notebook_id)
-                if event.wanted(kinds, run_id)
-            )
-        events.append(ready)
-        return events
 
-    def session_snapshot(
-        self, notebook_id: protocol.NotebookId
-    ) -> list[RoutedEvent]:
-        """Return retained marimo events for one client without publishing them."""
-        session = self.session_for_notebook(notebook_id)
+    def _notebook_snapshot(
+        self, notebook_id: protocol.NotebookId | None, include_session: bool
+    ) -> Iterator[RoutedEvent]:
+        if notebook_id is None:
+            return
+        if extensions := self._extensions.get(notebook_id):
+            yield from extensions.snapshot()
+        session = (
+            self.session_for_notebook(notebook_id) if include_session else None
+        )
         if session is None:
-            return []
-        return [
-            event
-            for notification in session.session_view.snapshot_notifications(
-                scope="host"
-            )
-            if (event := notification_event(notebook_id, notification))
-            is not None
-        ]
+            return
+        for notification in session.session_view.snapshot_notifications(
+            scope="host"
+        ):
+            event = notification_event(notebook_id, notification)
+            if event is not None:
+                yield event
 
     def session_for_notebook(
         self, notebook_id: protocol.NotebookId

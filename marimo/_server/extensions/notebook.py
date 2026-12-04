@@ -48,7 +48,7 @@ class NotebookExtensions:
         self._notebook = notebook
         self._lifetime = ExitStack()
         self._bound = ExitStack()
-        self._snapshots: list[Callable[[], RoutedEvent | None]] = []
+        self._snapshots: list[Callable[[], Iterator[RoutedEvent]]] = []
         self._runtime = RuntimeAccess()
         self._breakpoints = self.install(
             breakpoints.open, breakpoint_api.event, modes=breakpoint_api.MODES
@@ -101,8 +101,7 @@ class NotebookExtensions:
     def snapshot(self) -> Iterator[RoutedEvent]:
         """Yield each retained extension record for inclusion before `ready`."""
         for read in self._snapshots:
-            if (event := read()) is not None:
-                yield event
+            yield from read()
 
     def close(self) -> None:
         """Detach the runtime, then exit the factories in reverse install order."""

@@ -1516,10 +1516,15 @@ async def test_session_notifications_join_the_notebook_stream_once(
         prompt,
         progress,
     ]
-    assert [e.event.data for e in bridge.session_snapshot(a.id)] == [
-        MarimoMessage(progress)
-    ]
-
+    event, ready = bridge.initial_events(
+        None, {"marimo"}, notebook_id=a.id, include_session=True
+    )
+    assert event.event.data == MarimoMessage(progress)
+    cursor = ready.event.id
+    assert isinstance(cursor, str)
+    assert bridge.initial_events(
+        cursor, {"marimo"}, notebook_id=a.id, include_session=True
+    ) == [ready]
     session.session_view.snapshot_notifications.assert_called_once_with(
         scope="host"
     )

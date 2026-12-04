@@ -152,14 +152,9 @@ class NotebookScope(Generic[_Record]):
             )
         return record
 
-    def snapshot(self) -> RoutedEvent | None:
-        """Build this extension's contribution to a notebook snapshot.
-
-        The host includes this event when a new subscriber connects or
-        the stream resets.
-        """
-        if self._record is None:
-            return None
-        return RoutedEvent(
-            self._event(self._record), notebook_id=self.notebook.id
-        )
+    def snapshot(self) -> Iterator[RoutedEvent]:
+        """Yield the extension's retained record, if published."""
+        if self._record is not None:
+            yield RoutedEvent(
+                self._event(self._record), notebook_id=self.notebook.id
+            )

@@ -23,7 +23,7 @@ from marimo._core.stream import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Iterator, Sequence
+    from collections.abc import Collection, Iterable, Iterator, Sequence
     from contextlib import AbstractContextManager
 
     from marimo._core.protocol.events import Body
@@ -304,12 +304,13 @@ class Host:
         notebook_id: str | None = None,
         kinds: Collection[str] | None = None,
         run_id: str | None = None,
+        extra_snapshot: Iterable[RoutedEvent] = (),
     ) -> list[RoutedEvent]:
         """Return a snapshot or replay followed by `ready`.
 
         A cursor requests the events after it. A cursor this stream did not
         issue, or whose events it no longer has, returns `reset` and a
-        snapshot.
+        snapshot. Only snapshots consume the caller's extra records.
         """
         scope = None
         if notebook_id is not None:
@@ -319,18 +320,15 @@ class Host:
         ready = RoutedEvent(
             protocol.ReadyEvent(data={}, id=self._stream.cursor)
         )
-        if cursor is None:
+        position = None if cursor is None else self._stream.position(cursor)
+        missed = None if position is None else self._stream.since(position)
+        if missed is None:
             events = self._snapshot(scope)
+            events.extend(extra_snapshot)
+            if cursor is not None:
+                events.insert(0, RoutedEvent(protocol.ResetEvent(data={})))
         else:
-            position = self._stream.position(cursor)
-            missed = None if position is None else self._stream.since(position)
-            if missed is None:
-                events = [
-                    RoutedEvent(protocol.ResetEvent(data={})),
-                    *self._snapshot(scope),
-                ]
-            else:
-                events = [e for e in missed if e.visible_in(notebook_id)]
+            events = [e for e in missed if e.visible_in(notebook_id)]
         return [e for e in [*events, ready] if e.wanted(kinds, run_id)]
 
     def expire(self) -> None:
