@@ -4,7 +4,7 @@
  * This script tests the built marimo wheel in Pyodide to verify basic functionality works.
  *
  * Usage:
- *   node --experimental-wasm-jspi tests/_pyodide/test_pyodide_acceptance.mjs ./dist/marimo-*.whl
+ *   node tests/_pyodide/test_pyodide_acceptance.mjs ./dist/marimo-*.whl
  *
  * Exit codes:
  *   0 - Success: session created, bridge verified
