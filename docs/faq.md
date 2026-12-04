@@ -575,6 +575,22 @@ notebook to an `ipynb` file, or export to `HTML`:
 1. export to ipynb: `marimo export ipynb my_notebook.py -o my_notebook.ipynb --include-outputs`
 2. export to HTML: `marimo export html my_notebook.py -o my_notebook.html`
 
+### Should I add `__marimo__/` to my `.gitignore`?
+
+Yes, if you're sharing just the notebook source. Commit the `.py` file and
+any inputs the notebook needs. Adding `__marimo__/` to your `.gitignore`
+doesn't affect local runs, but Git will skip new files in that directory,
+including saved cell outputs.
+
+To share outputs, [thumbnails](guides/publishing/thumbnails.md), or HTML and
+`.ipynb` exports, replace the whole-directory rule with
+`**/__marimo__/cache/` to ignore only [persistent caches](api/caching.md).
+
+For [static molab previews](guides/publishing/github.md) to show cell outputs,
+commit the notebook's [session JSON file](guides/exporting/sessions.md).
+Check it for sensitive data first. To exclude saved outputs while keeping
+other files, add `**/__marimo__/session/` to your `.gitignore`.
+
 <a name="faq-github-preview"></a>
 
 ### How do I preview notebooks on GitHub?
