@@ -136,6 +136,7 @@ from marimo._runtime.context import (
     ContextNotInitializedError,
     ExecutionContext,
     get_context,
+    runtime_context_installed,
 )
 from marimo._runtime.context.filename import NOTEBOOK_FILENAME
 from marimo._runtime.context.kernel_context import (
@@ -2123,6 +2124,11 @@ class Kernel:
         """Delete a cell from kernel and graph."""
         cell_id = request.cell_id
         self._startup_cell_cache.invalidate(cell_id)
+        if runtime_context_installed():
+            ctx = get_context()
+            ctx.app_kernel_runner_registry.invalidate_cell_clones(
+                id(ctx), cell_id
+            )
         if cell_id in self._pending_execution_requests:
             del self._pending_execution_requests[cell_id]
 
@@ -2334,6 +2340,12 @@ class Kernel:
             execution_requests: Sequence[ExecuteCellCommand],
         ) -> None:
             requests = self.prepare_execution_requests(execution_requests)
+            if runtime_context_installed():
+                ctx = get_context()
+                for req in requests:
+                    ctx.app_kernel_runner_registry.invalidate_cell_clones(
+                        id(ctx), req.cell_id
+                    )
             await self._run_cells(
                 self.mutate_graph(
                     requests,
@@ -2658,6 +2670,14 @@ class Kernel:
                                     binding, language="python"
                                 )
                             )
+                        embed_callers = (
+                            ctx.app_kernel_runner_registry.get_embed_callers(
+                                child_context.app._app
+                            )
+                        )
+                        for caller_id in embed_callers:
+                            if caller_id in self.graph.cells:
+                                referring_cells.add(caller_id)
 
                 # KeyError: Trying to access an unnamed UIElement
                 # RuntimeError: UIElement was deleted somehow
