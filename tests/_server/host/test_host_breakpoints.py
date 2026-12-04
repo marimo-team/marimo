@@ -100,5 +100,7 @@ def test_legacy_breakpoints_while_runtime_is_stopping(
                 headers=headers("editor"),
                 json={"breakpoints": {"cell-1": [1]}},
             )
-        assert response.status_code == 409, response.text
-        assert response.json()["type"] == "urn:marimo:problem:conflict"
+        assert response.status_code == 200, response.text
+        assert receive_event(editor, "marimo.breakpoints")[
+            "marimo.breakpoints"
+        ] == {"cells": {"cell-1": [1]}}

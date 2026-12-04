@@ -19,7 +19,7 @@ import msgspec
 from msgspec import UNSET, Meta, Struct, UnsetType
 
 from marimo._core import protocol, result
-from marimo._core.protocol import RuntimeId, Timestamp
+from marimo._core.protocol import Timestamp
 from marimo._core.protocol.api import MutationProblem
 from marimo._core.stream import ExtensionEvent
 
@@ -31,7 +31,6 @@ class Breakpoints(Struct, frozen=True):
         dict[str, tuple[BreakpointLine, ...]],
         Meta(description="One-based breakpoint lines by cell id."),
     ]
-    runtime_id: RuntimeId
 
 
 class MarimoBreakpointsMessage(Struct, frozen=True):
@@ -85,7 +84,7 @@ def event(
 
 
 class Replace:
-    """Replace the current runtime's debugger breakpoints."""
+    """Replace the notebook's debugger breakpoints."""
 
     ID: Final = "notebook.extensions.breakpoints.replace"
     METHOD: Final = "PUT"
@@ -107,9 +106,7 @@ class Replace:
         headers: Replace.Headers
         body: ReplaceBreakpointsRequest
 
-    Result: TypeAlias = result.Result[
-        Breakpoints, MutationProblem | protocol.NoRuntimeProblem
-    ]
+    Result: TypeAlias = result.Result[Breakpoints, MutationProblem]
 
 
 class Handlers(Protocol):
@@ -124,10 +121,7 @@ Call: TypeAlias = Replace.Call
 
 async def handle(
     handlers: Handlers, call: Call
-) -> result.Result[
-    tuple[int, msgspec.Struct | None],
-    MutationProblem | protocol.NoRuntimeProblem,
-]:
+) -> result.Result[tuple[int, msgspec.Struct | None], MutationProblem]:
     match call:
         case Replace.Call():
             return protocol.api.answered(200, await handlers.replace(call))

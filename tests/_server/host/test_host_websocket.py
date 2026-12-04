@@ -16,6 +16,7 @@ from marimo._messaging.notification import (
     CellNotification,
     CompletedRunNotification,
 )
+from marimo._runtime.commands import SetBreakpointsCommand
 from marimo._server.host import HOST_API_PATH
 from marimo._server.host.bridge import SessionBridge
 from marimo._server.host.context import HostContext
@@ -32,6 +33,7 @@ from tests._server.host.drive import (
     socket_snapshot,
     with_client_address,
 )
+from tests._server.host.test_host_bridge import running
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -81,9 +83,8 @@ def session_host(
 
 def test_host_breakpoint_update_reaches_the_kernel_and_filtered_stream(
     session_host: tuple[Starlette, SessionBridge, FakeSession],
+    manager: FakeManager,
 ) -> None:
-    from marimo._runtime.commands import SetBreakpointsCommand
-
     app, bridge, session = session_host
     with TestClient(with_client_address(app)) as client:
         assert client.portal is not None
@@ -124,6 +125,25 @@ def test_host_breakpoint_update_reaches_the_kernel_and_filtered_stream(
             ) as resumed:
                 replay, ready = socket_snapshot(resumed)
                 assert replay == update
+                assert ready["event"] == "ready"
+
+            async def restart() -> None:
+                notebook = await bridge.host.notebook(notebook_id)
+                await running(bridge, notebook.restart().unwrap())
+
+            replacement = manager.next_session = FakeSession(
+                session.app_file_manager.path
+            )
+            client.portal.call(restart)
+            assert (
+                SetBreakpointsCommand(breakpoints=lines)
+                in replacement.commands
+            )
+            with client.websocket_connect(url, headers=AUTH) as reconnected:
+                initial, ready = socket_snapshot(reconnected)
+                assert initial["data"] == {
+                    "marimo.breakpoints": {"cells": lines}
+                }
                 assert ready["event"] == "ready"
         finally:
             client.portal.call(bridge.close)

@@ -1484,13 +1484,12 @@ export type BreakpointLineOutput = zod.output<typeof BreakpointLine>;
 
 export const Breakpoints = zod
   .object({
-    runtime_id: RuntimeId,
     cells: zod
       .record(CellId, zod.array(BreakpointLine))
       .describe("One-based breakpoint lines by cell id."),
   })
   .describe(
-    "The breakpoint set requested for the live runtime. Reconnecting restores the set. A replacement runtime starts with an empty set.",
+    "The loaded notebook's breakpoint set. Each runtime starts with the notebook's current set.",
   );
 
 export type Breakpoints = zod.input<typeof Breakpoints>;

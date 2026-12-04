@@ -102,7 +102,6 @@ describe("host protocol bindings", () => {
 
   it("decodes breakpoint keys as cell IDs", () => {
     const set = Protocol.Breakpoints.parse({
-      runtime_id: "rt",
       cells: { a: [1, 3] },
     });
     expectTypeOf<keyof typeof set.cells>().toEqualTypeOf<Protocol.CellId>();
