@@ -1,0 +1,17 @@
+name: Agent Review
+on:
+  pull_request_target:
+    types: [labeled]
+
+permissions: {}
+
+jobs:
+  agent-review:
+    if: github.event.label.name == 'agent-review'
+    concurrency:
+      group: agent-review-${{ github.event.pull_request.number }}
+    permissions:
+      contents: read
+      pull-requests: write # inline comments and the summary
+      id-token: write # fetch the model key from Doppler
+    uses: marimo-team/.github/.github/workflows/agent-review.yml@c6c000e09aeba528a48376da5f8d1e63607fb461
