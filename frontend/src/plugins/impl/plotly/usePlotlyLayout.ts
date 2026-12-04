@@ -154,8 +154,7 @@ export function usePlotlyLayout({
   const [layout, setLayout] = useState<Partial<Plotly.Layout>>(() => {
     return {
       ...createInitialLayout(figure),
-      // Override with persisted values (dragmode, xaxis, yaxis)
-      ...initialValue,
+      ...Objects.pick(initialValue ?? {}, PERSISTED_LAYOUT_KEYS),
     };
   });
 

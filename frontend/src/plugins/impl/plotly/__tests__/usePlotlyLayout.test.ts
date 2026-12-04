@@ -214,6 +214,23 @@ describe("computeLayoutUpdate", () => {
 });
 
 describe("usePlotlyLayout", () => {
+  it("restores zoom and drag mode while taking selection overlays from the figure", () => {
+    const originalFigure = createFigure();
+    const { result } = renderHook(() =>
+      usePlotlyLayout({
+        originalFigure,
+        initialValue: {
+          dragmode: "zoom",
+          xaxis: { range: [2, 5] },
+          selections: [],
+        },
+      }),
+    );
+    expect(result.current.layout.dragmode).toBe("zoom");
+    expect(result.current.layout.xaxis?.range).toEqual([2, 5]);
+    expect(result.current.layout.selections).toBeUndefined();
+  });
+
   it("clones once on mount and refreshes on figure or MathJax changes", () => {
     const first = createFigure({ title: { text: "First" } });
     const second = createFigure({ title: { text: "Second" } });
