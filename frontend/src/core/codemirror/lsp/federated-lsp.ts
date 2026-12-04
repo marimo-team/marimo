@@ -2,7 +2,11 @@
 
 import type * as LSP from "vscode-languageserver-protocol";
 import { Objects } from "@/utils/objects";
-import type { ILanguageServerClient, RoutableLspMethod } from "./types";
+import type {
+  CellDocumentUri,
+  ILanguageServerClient,
+  RoutableLspMethod,
+} from "./types";
 import { getLspDocumentUri } from "./utils";
 
 function removeFalseyValues<T extends object>(obj: T): T {
@@ -24,18 +28,24 @@ interface PublishDiagnosticsNotification {
 type NotificationListener = (n: PublishDiagnosticsNotification) => void;
 
 export class FederatedLanguageServerClient implements ILanguageServerClient {
-  private readonly clients: ILanguageServerClient[] = [];
-  private readonly diagnosticsByUri = new Map<
-    string,
-    Map<ILanguageServerClient, LSP.Diagnostic[]>
+  private readonly diagnosticsByClient = new Map<
+    ILanguageServerClient,
+    LSP.Diagnostic[]
   >();
   private diagnosticsVersion = 0;
   private readonly notificationListeners = new Set<NotificationListener>();
   private childUnsubscribes: (() => boolean)[] = [];
   public readonly documentUri: string;
 
-  public constructor(clients: ILanguageServerClient[]) {
+  private readonly clients: ILanguageServerClient[];
+  private readonly cellUri: CellDocumentUri;
+
+  public constructor(
+    clients: ILanguageServerClient[],
+    cellUri: CellDocumentUri,
+  ) {
     this.clients = clients;
+    this.cellUri = cellUri;
     this.documentUri = getLspDocumentUri();
   }
 
@@ -76,24 +86,13 @@ export class FederatedLanguageServerClient implements ILanguageServerClient {
     }
 
     const { uri, diagnostics } = notification.params;
-    let perClient = this.diagnosticsByUri.get(uri);
-    if (!perClient) {
-      perClient = new Map();
-      this.diagnosticsByUri.set(uri, perClient);
+    if (uri !== this.cellUri) {
+      return;
     }
-    perClient.set(sourceClient, diagnostics);
-
-    const mergedDiagnostics: LSP.Diagnostic[] = [];
-    for (const client of this.clients) {
-      const clientDiagnostics = perClient.get(client);
-      if (clientDiagnostics) {
-        mergedDiagnostics.push(...clientDiagnostics);
-      }
-    }
-
-    if (mergedDiagnostics.length === 0) {
-      this.diagnosticsByUri.delete(uri);
-    }
+    this.diagnosticsByClient.set(sourceClient, diagnostics);
+    const mergedDiagnostics = this.clients.flatMap(
+      (client) => this.diagnosticsByClient.get(client) ?? [],
+    );
 
     const mergedNotification: PublishDiagnosticsNotification = {
       ...notification,
@@ -179,7 +178,7 @@ export class FederatedLanguageServerClient implements ILanguageServerClient {
   }
 
   public async close(): Promise<void> {
-    this.diagnosticsByUri.clear();
+    this.diagnosticsByClient.clear();
     this.unsubscribeChildren();
     this.notificationListeners.clear();
     await Promise.all(this.clients.map((client) => client.close()));
@@ -285,7 +284,9 @@ export class FederatedLanguageServerClient implements ILanguageServerClient {
   public async textDocumentDidClose(
     params: LSP.DidCloseTextDocumentParams,
   ): Promise<void> {
-    this.diagnosticsByUri.delete(params.textDocument.uri);
+    if (params.textDocument.uri === this.cellUri) {
+      this.diagnosticsByClient.clear();
+    }
     await Promise.all(
       this.clients.map((client) => client.textDocumentDidClose(params)),
     );

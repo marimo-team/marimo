@@ -2,8 +2,11 @@
 
 import { describe, expect, it, type Mocked, vi } from "vitest";
 import type * as LSP from "vscode-languageserver-protocol";
+import { cellId } from "@/__tests__/branded";
 import { FederatedLanguageServerClient } from "../federated-lsp";
-import type { ILanguageServerClient } from "../types";
+import { CellDocumentUri, type ILanguageServerClient } from "../types";
+
+const uri = CellDocumentUri.of(cellId("cell1"));
 
 function createClient(
   supportedMethods: string[] = [],
@@ -48,10 +51,10 @@ describe("FederatedLanguageServerClient", () => {
       },
     };
     dynamicClient.textDocumentDefinition.mockResolvedValue(definition);
-    const client = new FederatedLanguageServerClient([
-      staticOnlyClient,
-      dynamicClient,
-    ]);
+    const client = new FederatedLanguageServerClient(
+      [staticOnlyClient, dynamicClient],
+      uri,
+    );
     const params: LSP.DefinitionParams = {
       textDocument: { uri: "file:///notebook.py" },
       position: { line: 0, character: 0 },
@@ -90,7 +93,7 @@ describe("FederatedLanguageServerClient", () => {
         newText: "second",
       },
     ]);
-    const client = new FederatedLanguageServerClient([first, second]);
+    const client = new FederatedLanguageServerClient([first, second], uri);
 
     await expect(
       client.textDocumentWillSaveWaitUntil({
@@ -117,7 +120,7 @@ describe("FederatedLanguageServerClient", () => {
       new Error("server exploded"),
     );
     working.textDocumentWillSaveWaitUntil.mockResolvedValue(edits);
-    const client = new FederatedLanguageServerClient([failing, working]);
+    const client = new FederatedLanguageServerClient([failing, working], uri);
 
     await expect(
       client.textDocumentWillSaveWaitUntil({
@@ -131,7 +134,7 @@ describe("FederatedLanguageServerClient", () => {
     const first = createClient();
     const second = createClient();
     second.textDocumentDidOpen.mockResolvedValue(true);
-    const client = new FederatedLanguageServerClient([first, second]);
+    const client = new FederatedLanguageServerClient([first, second], uri);
     const openParams: LSP.DidOpenTextDocumentParams = {
       textDocument: {
         uri: "file:///notebook.py",
@@ -179,13 +182,12 @@ describe("FederatedLanguageServerClient", () => {
       });
     }
 
-    const client = new FederatedLanguageServerClient([first, second]);
+    const client = new FederatedLanguageServerClient([first, second], uri);
     const received: LSP.PublishDiagnosticsParams[] = [];
     const unsubscribe = client.onNotification((n) => {
       received.push(n.params);
     });
 
-    const uri = "file:///cell1";
     const tyDiag: LSP.Diagnostic = {
       range: {
         start: { line: 0, character: 0 },
@@ -261,6 +263,55 @@ describe("FederatedLanguageServerClient", () => {
     expect(listeners.size).toBe(0);
   });
 
+  it("only forwards diagnostics for the editor's own cell", () => {
+    const otherUri = CellDocumentUri.of(cellId("cell2"));
+    const first = createClient();
+    const second = createClient();
+    const servers = [first, second];
+    const editorA = new FederatedLanguageServerClient(servers, uri);
+    const editorB = new FederatedLanguageServerClient(servers, otherUri);
+    const receivedA = vi.fn();
+    const receivedB = vi.fn();
+    editorA.onNotification(receivedA);
+    editorB.onNotification(receivedB);
+
+    function publish(
+      server: typeof first,
+      params: LSP.PublishDiagnosticsParams,
+    ) {
+      for (const [listener] of server.onNotification.mock.calls) {
+        listener({
+          jsonrpc: "2.0",
+          method: "textDocument/publishDiagnostics",
+          params,
+        });
+      }
+    }
+
+    const diagnostic: LSP.Diagnostic = {
+      range: {
+        start: { line: 0, character: 0 },
+        end: { line: 0, character: 1 },
+      },
+      message: "type error",
+    };
+    publish(first, { uri, diagnostics: [diagnostic] });
+    publish(second, { uri: otherUri, diagnostics: [] });
+    publish(second, { uri, diagnostics: [] });
+
+    expect(receivedA).toHaveBeenCalledTimes(2);
+    expect(receivedA).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        params: expect.objectContaining({ uri, diagnostics: [diagnostic] }),
+      }),
+    );
+    expect(receivedB).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        params: expect.objectContaining({ uri: otherUri, diagnostics: [] }),
+      }),
+    );
+  });
+
   it("clears cached diagnostics for a document when it is closed", async () => {
     const listeners = new Map<
       ILanguageServerClient,
@@ -281,13 +332,12 @@ describe("FederatedLanguageServerClient", () => {
       });
     }
 
-    const client = new FederatedLanguageServerClient([first, second]);
+    const client = new FederatedLanguageServerClient([first, second], uri);
     const received: LSP.PublishDiagnosticsParams[] = [];
     client.onNotification((n) => {
       received.push(n.params);
     });
 
-    const uri = "file:///cell1";
     const diag: LSP.Diagnostic = {
       range: {
         start: { line: 0, character: 0 },
