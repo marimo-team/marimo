@@ -93,12 +93,10 @@ export const PlotlyComponent = memo(
     const scriptStatus = useScript(
       "https://cdn.jsdelivr.net/npm/mathjax-full@3.2.2/es5/tex-mml-svg.min.js",
     );
-    const isScriptLoaded = scriptStatus === "ready";
 
     const { figure, layout, setLayout, handleReset } = usePlotlyLayout({
       originalFigure,
       initialValue: value,
-      isScriptLoaded,
     });
 
     const handleResetWithClear = useEvent(() => {
@@ -154,6 +152,7 @@ export const PlotlyComponent = memo(
     return (
       <LazyPlot
         {...figure}
+        mathJaxReady={scriptStatus === "ready"}
         layout={layout}
         onRelayout={(layoutUpdate) => {
           // Persist dragmode in the state to keep it across re-renders

@@ -214,34 +214,26 @@ describe("computeLayoutUpdate", () => {
 });
 
 describe("usePlotlyLayout", () => {
-  it.each(["MathJax", "figure"])(
-    "keeps zoom across a %s refresh",
-    (refresh) => {
-      const originalFigure = createFigure({ xaxis: { range: [0, 10] } });
-      const { result, rerender } = renderHook(usePlotlyLayout, {
-        initialProps: { originalFigure, isScriptLoaded: false },
-      });
+  it("keeps zoom across a figure refresh", () => {
+    const originalFigure = createFigure({ xaxis: { range: [0, 10] } });
+    const { result, rerender } = renderHook(usePlotlyLayout, {
+      initialProps: { originalFigure },
+    });
 
-      // Plotly mutates the rendered axis in place during zoom.
-      const axis = result.current.layout.xaxis;
-      assert.isDefined(axis);
-      axis.range = [2, 5];
-      rerender({
-        originalFigure:
-          refresh === "figure"
-            ? structuredClone(originalFigure)
-            : originalFigure,
-        isScriptLoaded: refresh === "MathJax",
-      });
-      expect(result.current.layout.xaxis?.range).toEqual([2, 5]);
+    // Plotly mutates the rendered axis in place during zoom.
+    const axis = result.current.layout.xaxis;
+    assert.isDefined(axis);
+    axis.range = [2, 5];
+    rerender({
+      originalFigure: structuredClone(originalFigure),
+    });
+    expect(result.current.layout.xaxis?.range).toEqual([2, 5]);
 
-      rerender({
-        originalFigure: createFigure({ xaxis: { range: [10, 20] } }),
-        isScriptLoaded: true,
-      });
-      expect(result.current.layout.xaxis?.range).toEqual([10, 20]);
-    },
-  );
+    rerender({
+      originalFigure: createFigure({ xaxis: { range: [10, 20] } }),
+    });
+    expect(result.current.layout.xaxis?.range).toEqual([10, 20]);
+  });
 
   it("restores zoom and drag mode while taking selection overlays from the figure", () => {
     const originalFigure = createFigure();
@@ -260,13 +252,13 @@ describe("usePlotlyLayout", () => {
     expect(result.current.layout.selections).toBeUndefined();
   });
 
-  it("clones once on mount and refreshes on figure or MathJax changes", () => {
+  it("clones once on mount and refreshes on figure changes", () => {
     const first = createFigure({ title: { text: "First" } });
     const second = createFigure({ title: { text: "Second" } });
     const clone = vi.spyOn(globalThis, "structuredClone");
     try {
       const { result, rerender } = renderHook(usePlotlyLayout, {
-        initialProps: { originalFigure: first, isScriptLoaded: false },
+        initialProps: { originalFigure: first },
       });
       expect(
         clone.mock.calls.filter(([input]) => input === first),
@@ -274,10 +266,10 @@ describe("usePlotlyLayout", () => {
       expect(result.current.figure).not.toBe(first);
 
       const initial = result.current.figure;
-      rerender({ originalFigure: first, isScriptLoaded: true });
-      expect(result.current.figure).not.toBe(initial);
+      rerender({ originalFigure: first });
+      expect(result.current.figure).toBe(initial);
 
-      rerender({ originalFigure: second, isScriptLoaded: true });
+      rerender({ originalFigure: second });
       expect(result.current.layout.title).toEqual(second.layout.title);
       expect(result.current.figure).not.toBe(second);
     } finally {
