@@ -31,6 +31,7 @@ from tests._server.api.endpoints.ws_helpers import (
     headers,
     receive_event,
     receive_notification,
+    receive_until,
 )
 from tests._server.host.drive import socket_snapshot
 from tests._server.mocks import (
@@ -121,19 +122,21 @@ def test_notebook_breakpoints_survive_restart(
     client: TestClient, refresh: bool
 ) -> None:
     kind = "marimo.breakpoints"
+    breakpoints = {"cells": {"cell2": [2]}}
     with client.websocket_connect(_create_ws_url("editor")) as websocket:
         notebook_id = receive_event(websocket, "notebook")["notebook"]["id"]
         assert receive_event(websocket, kind)[kind] == {"cells": {}}
+        receive_until("kernel-ready", websocket)
         response = client.put(
             f"/api/marimo/v1/extensions/marimo.breakpoints/notebooks/{notebook_id}",
             headers={**headers("editor"), "Idempotency-Key": "set-lines"},
-            json={"cells": {"cell2": [2]}},
+            json=breakpoints,
         )
         assert response.status_code == 200, response.text
 
     session_id = "refreshed" if refresh else "editor"
     with client.websocket_connect(_create_ws_url(session_id)) as websocket:
-        assert receive_event(websocket, kind)[kind] == {"cells": {"cell2": [2]}}
+        assert receive_event(websocket, kind)[kind] == breakpoints
 
     response = client.post(
         "/api/home/shutdown_session",
@@ -142,7 +145,9 @@ def test_notebook_breakpoints_survive_restart(
     )
     assert response.status_code == 200, response.text
     with client.websocket_connect(_create_ws_url(session_id)) as websocket:
-        assert receive_event(websocket, kind)[kind] == {"cells": {"cell2": [2]}}
+        assert receive_event(websocket, kind)[kind] == breakpoints
+        ready = receive_until("kernel-ready", websocket)
+        assert ready["data"]["resumed"] is False
 
 
 def test_refresh_resumes_directory_workspace_session(
