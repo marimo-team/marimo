@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import msgspec
@@ -41,6 +42,56 @@ class MarimoEvent(ExtensionEvent, frozen=True, tag="marimo"):
     """A typed envelope for internal marimo notifications."""
 
     data: MarimoMessage
+
+
+class AnalysisRevisionMessage(msgspec.Struct, frozen=True):
+    notebook_id: protocol.NotebookId
+    previous_etag: protocol.Etag
+    document_etag: protocol.Etag
+    request_id: str | msgspec.UnsetType
+    time: protocol.Timestamp | msgspec.UnsetType
+
+
+class AnalysisRevisionEvent(
+    ExtensionEvent, frozen=True, tag="analysis.revision"
+):
+    data: AnalysisRevisionMessage
+
+
+class EditorAnalysis:
+    """Reuse only analysis already delivered on this connection."""
+
+    def __init__(self) -> None:
+        self._previous: protocol.Analysis | None = None
+
+    def project(self, routed: RoutedEvent) -> RoutedEvent:
+        event = routed.event
+        if isinstance(
+            event, (protocol.ResetEvent, protocol.NotebookRemovedEvent)
+        ):
+            self._previous = None
+        if not isinstance(event, protocol.AnalysisEvent):
+            return routed
+        current = event.record
+        previous = self._previous
+        self._previous = current
+        if (
+            event.id is msgspec.UNSET
+            or previous is None
+            or previous.notebook_id != current.notebook_id
+            or previous.cells != current.cells
+        ):
+            return routed
+        revision = AnalysisRevisionMessage(
+            notebook_id=current.notebook_id,
+            previous_etag=previous.document_etag,
+            document_etag=current.document_etag,
+            request_id=event.data.request_id,
+            time=event.data.time,
+        )
+        return replace(
+            routed, event=AnalysisRevisionEvent(id=event.id, data=revision)
+        )
 
 
 class EditorNotifications:

@@ -26,6 +26,7 @@ from marimo._messaging.notification import (
 )
 from marimo._server.host.api import _frame
 from marimo._server.host.events import (
+    EditorAnalysis,
     EditorNotifications,
     MarimoEvent,
     MarimoMessage,
@@ -34,6 +35,55 @@ from marimo._server.host.events import (
 )
 from marimo._session.state.session_view import SessionView
 from marimo._types.ids import CellId_t
+
+
+@pytest.mark.parametrize("size", [4, 500])
+def test_editor_analysis_reuses_only_cells_delivered_on_this_connection(
+    size: int,
+) -> None:
+    notebook = protocol.NotebookId("n1")
+    cells = {
+        str(i): protocol.CellAnalysis(defs=("x",), refs=(), diagnostics=())
+        for i in range(size)
+    }
+
+    def analysis(etag: str, cursor: str) -> RoutedEvent:
+        return RoutedEvent(
+            protocol.AnalysisEvent(
+                id=cursor,
+                data=protocol.AnalysisMessage(
+                    analysis=protocol.Analysis(
+                        notebook_id=notebook,
+                        document_etag=etag,
+                        cells=cells.copy(),
+                    ),
+                    request_id="edit",
+                ),
+            )
+        )
+
+    project = EditorAnalysis().project
+    first = analysis("one", "1")
+    assert project(first) is first
+    same = analysis("two", "2")
+    compact = serialize_event(project(same))
+    assert len(compact) < len(serialize_event(same))
+    assert json.loads(compact) == {
+        "event": "analysis.revision",
+        "id": "2",
+        "data": {
+            "request_id": "edit",
+            "previous_etag": "one",
+            "document_etag": "two",
+            "notebook_id": "n1",
+        },
+    }
+    cells.pop("0")
+    changed = analysis("three", "3")
+    assert project(changed) is changed
+    assert EditorAnalysis().project(changed) is changed
+    project(RoutedEvent(protocol.ResetEvent(data={})))
+    assert project(changed) is changed
 
 
 def test_execution_clear_removes_only_command_transcripts_the_editor_received() -> (

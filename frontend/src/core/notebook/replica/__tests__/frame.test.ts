@@ -136,6 +136,21 @@ it.each([false, true])(
     advanceFrame();
     expect(store.get(frame.analysisAtom)).toEqual(expected);
     expect(changed).toHaveBeenCalledOnce();
+
+    const cells = store.get(replica.analysisAtom)?.analysis.cells;
+    receive({
+      event: "analysis.revision",
+      id: "edit-2",
+      data: {
+        notebook_id: base.notebook_id,
+        previous_etag: base.document_etag,
+        document_etag: "next",
+      },
+    });
+    const current = store.get(replica.analysisAtom);
+    expect(current?.freshness).toBe("current");
+    expect(current?.analysis.cells).toBe(cells);
+    expect(current?.analysis.document_etag).toBe("next");
   },
 );
 

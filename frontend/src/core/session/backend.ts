@@ -61,7 +61,9 @@ function afterStartup({
     }
     // The replica filters locally. A host may reject a filter naming an
     // experimental kind it does not implement.
-    return new URL(url());
+    const target = new URL(url());
+    target.searchParams.set("analysis_revisions", "1");
+    return target;
   };
 }
 
