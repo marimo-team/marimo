@@ -74,20 +74,3 @@ for interactive elements](../guides/interactivity.md).
 Write cells whose outputs and behavior are the same
 when given the same inputs (references); such cells are called idempotent. This
 will help you avoid bugs and cache expensive intermediate computations.
-
-**Choose what to track in Git.** Commit your notebook's `.py` file and any
-files it needs to run. You can ignore the entire `__marimo__/` directory if
-you don't need to share anything in it. Ignoring it doesn't stop marimo from
-reading or writing files there locally.
-
-To share selected files, replace `__marimo__/` in your `.gitignore` with the
-rule below. It ignores [persistent caches](../api/caching.md) at any depth.
-
-    **/__marimo__/cache/
-
-Add `**/__marimo__/session/` if you don't want to share saved outputs. To show
-outputs in [static molab previews of notebooks hosted on GitHub](publishing/github.md),
-leave that rule out and commit the [session JSON file](exporting/sessions.md).
-Review the outputs for sensitive data before committing. You can also commit
-assets such as [thumbnails](publishing/thumbnails.md) and any HTML or
-`.ipynb` exports you want to share.
