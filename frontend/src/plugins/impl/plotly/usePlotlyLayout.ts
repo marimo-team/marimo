@@ -1,6 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { usePrevious } from "@uidotdev/usehooks";
 import { dequal as isEqual } from "dequal";
 import type * as Plotly from "plotly.js";
 import { useEffect, useRef, useState } from "react";
@@ -175,19 +174,20 @@ export function usePlotlyLayout({
     // We don't want to preserve other properties like `shapes` from the previous
     // layout, as they should be fully controlled by the figure prop.
     // When trace types change, axis settings are reset to avoid distortion (#5898).
-    setLayout((prev) =>
-      computeLayoutOnFigureChange(nextFigure, previous.originalFigure, prev),
-    );
+    setLayout((prev) => {
+      const layout = computeLayoutOnFigureChange(
+        nextFigure,
+        previous.originalFigure,
+        prev,
+      );
+      // Plotly mutates rendered axes during zoom. Compare against the input spec.
+      return computeLayoutUpdate(
+        nextFigure.layout,
+        previous.originalFigure.layout,
+        layout,
+      );
+    });
   }, [originalFigure, isScriptLoaded]);
-
-  const prevFigure = usePrevious(figure) ?? figure;
-
-  // Sync layout when figure.layout changes
-  useEffect(() => {
-    setLayout((prev) =>
-      computeLayoutUpdate(figure.layout, prevFigure.layout, prev),
-    );
-  }, [figure.layout, prevFigure.layout]);
 
   const handleReset = () => {
     const nextFigure = structuredClone(originalFigure);
