@@ -6,6 +6,7 @@ import {
   defaultKeymap as originalDefaultKeymap,
 } from "@codemirror/commands";
 import { python } from "@codemirror/lang-python";
+import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView, hoverTooltip } from "@codemirror/view";
 import { describe, expect, it, onTestFinished } from "vitest";
 import {
@@ -146,10 +147,13 @@ describe("expand/shrink selection", () => {
     expandSelection(view);
     expect(sel()).toBe("g(x)");
     expandSelection(view);
+    expect(sel()).toBe("g(x), y");
+    expandSelection(view);
     expect(sel()).toBe("(g(x), y)");
 
     shrinkSelection(view);
-    expect(sel()).toBe("g(x)");
+    expect(sel()).toBe("g(x), y");
+    shrinkSelection(view);
     shrinkSelection(view);
     shrinkSelection(view);
     shrinkSelection(view);
@@ -164,12 +168,30 @@ describe("expand/shrink selection", () => {
 
   // Each case: doc, cursor marker (first occurrence), expected selections
   const chains: [string, string, string[]][] = [
-    ["f(g(x), y)", "x", ["x", "(x)", "g(x)", "(g(x), y)", "f(g(x), y)"]],
-    ["a[b[0]:]", "0", ["0", "b[0]", "a[b[0]:]"]],
-    ['{"k": [1, 2]}', "2", ["2", "[1, 2]", '{"k": [1, 2]}']],
-    ['f("ab", x)', "b", ['"ab"', '("ab", x)', 'f("ab", x)']],
-    ["f('ab', x)", "b", ["'ab'", "('ab', x)", "f('ab', x)"]],
+    [
+      'def hello(who="world"): pass',
+      "who",
+      ["who", 'who="world"', '(who="world")', 'def hello(who="world"): pass'],
+    ],
+    [
+      "f(g(x), y)",
+      "x",
+      ["x", "(x)", "g(x)", "g(x), y", "(g(x), y)", "f(g(x), y)"],
+    ],
+    ["f()", ")", [")", "()", "f()"]],
+    ["a[1:n]", "1", ["1", "1:n", "[1:n]", "a[1:n]"]],
+    ["a[b[0]:]", "0", ["0", "[0]", "b[0]", "b[0]:", "[b[0]:]", "a[b[0]:]"]],
+    [
+      '{"k": [1, 2]}',
+      "2",
+      ["2", "1, 2", "[1, 2]", '"k": [1, 2]', '{"k": [1, 2]}'],
+    ],
+    ["[x for x in y]", "y", ["y", "x for x in y", "[x for x in y]"]],
+    ['f("ab", x)', "b", ['"ab"', '"ab", x', '("ab", x)', 'f("ab", x)']],
+    ["f('ab', x)", "b", ["'ab'", "'ab', x", "('ab', x)", "f('ab', x)"]],
     ['f"a{b}c"', "b", ["b", "{b}", 'f"a{b}c"']],
+    // Unclosed brackets end in an error node, so they add no steps.
+    ["f(x, y", "x", ["x", "(x, y", "f(x, y"]],
   ];
 
   it.each(chains)("%s from %s", (doc, marker, expected) => {
@@ -197,11 +219,29 @@ describe("expand/shrink selection", () => {
     expect(back).toEqual([...expected.slice(0, -1).toReversed(), ""]);
   });
 
-  // Known gaps: lezer-python has no node for a subscript's brackets
-  // or a string's contents, so these steps are skipped.
+  it("expands each cursor independently", () => {
+    const view = new EditorView({
+      doc: "f(a, b) + g(c)",
+      selection: EditorSelection.create([
+        EditorSelection.cursor(2),
+        EditorSelection.cursor(12),
+      ]),
+      extensions: [python(), EditorState.allowMultipleSelections.of(true)],
+    });
+    onTestFinished(() => view.destroy());
+    const sels = () =>
+      view.state.selection.ranges.map((r) => view.state.sliceDoc(r.from, r.to));
+
+    expandSelection(view);
+    expect(sels()).toEqual(["a", "c"]);
+    expandSelection(view);
+    expect(sels()).toEqual(["a, b", "(c)"]);
+  });
+
+  // Known gap: lezer-python has no node for a string's quotes,
+  // so its contents are skipped.
   it.fails.each([
-    ["a[1:n]", "1", ["1", "1:n", "[1:n]", "a[1:n]"]],
-    ['f("ab", x)', "b", ["ab", '"ab"', '("ab", x)', 'f("ab", x)']],
+    ['f("ab", x)', "b", ["ab", '"ab"', '"ab", x', '("ab", x)', 'f("ab", x)']],
   ] as const)("gap: %s from %s", (doc, marker, expected) => {
     const view = new EditorView({
       doc,
