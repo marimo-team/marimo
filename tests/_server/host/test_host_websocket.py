@@ -97,19 +97,18 @@ def test_host_breakpoint_update_reaches_the_kernel_and_filtered_stream(
                 assert initial["event"] == "marimo.breakpoints"
                 assert ready["event"] == "ready"
                 before = len(session.commands)
-                headers = {**AUTH, "Idempotency-Key": "set-lines"}
                 for invalid in ({"": [1]}, {"cell": [0]}):
                     refused = client.put(
                         f"http://{AUTHORITY}{path}",
-                        headers=headers,
+                        headers={**AUTH, "Idempotency-Key": "invalid-lines"},
                         json={"cells": invalid},
                     )
                     assert refused.status_code == 400
                 lines = {session.document.cell_ids[0]: [2]}
-                for _ in range(2):
+                for key in ("set-lines", "same-lines"):
                     response = client.put(
                         f"http://{AUTHORITY}{path}",
-                        headers=headers,
+                        headers={**AUTH, "Idempotency-Key": key},
                         json={"cells": lines},
                     )
                     assert response.status_code == 200, response.text

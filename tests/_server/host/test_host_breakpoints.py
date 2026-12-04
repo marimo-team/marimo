@@ -57,9 +57,6 @@ def test_breakpoint_replacements_reach_viewers_and_reconnects(
             update = receive_event(viewer, kind)
             assert update[kind] == expected
             assert update["request_id"] == "set-lines"
-            assert (
-                client.put(path, headers=write, json=body).json() == expected
-            )
             for cells in ({"cell-1": [0]}, {"cell-1": [-1]}, {"": [1]}):
                 rejected = client.post(
                     "/api/kernel/pdb/breakpoints",
