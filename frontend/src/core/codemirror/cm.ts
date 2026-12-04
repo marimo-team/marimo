@@ -306,7 +306,6 @@ export const basicBundle = (opts: CodeMirrorSetupOpts): Extension[] => {
           }
           return false;
         },
-        preventDefault: true,
       },
       {
         key: hotkeys.getHotkey("completion.moveUp").key,
@@ -317,7 +316,6 @@ export const basicBundle = (opts: CodeMirrorSetupOpts): Extension[] => {
           }
           return false;
         },
-        preventDefault: true,
       },
     ]),
     keymap.of([...historyKeymap, indentWithTab]),
