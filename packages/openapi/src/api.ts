@@ -6649,6 +6649,11 @@ export interface components {
        */
       execution_type?: "relaxed" | "strict";
       /**
+       * @description integrate a GUI toolkit's event loop with the kernel, so that windows opened by GUI libraries (Qt, and libraries built on it such as napari or MNE-Python) stay responsive while the kernel is idle. Currently only `"qt"` is supported; it requires `qasync` and a Qt binding (e.g. PySide6) to be installed in the kernel's environment. Only supported when editing a notebook, not when running as an application.
+       * @default null
+       */
+      gui_event_loop: "qt" | null;
+      /**
        * @description if `lazy`, cells will be marked stale when their ancestors run but won't autorun; if `autorun`, cells will automatically run when their ancestors run.
        * @default autorun
        * @enum {unknown}
