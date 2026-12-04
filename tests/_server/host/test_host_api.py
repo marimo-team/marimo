@@ -590,6 +590,7 @@ async def test_a_notebook_stream_attaches_the_client(harness: Harness) -> None:
         "document",
         "analysis",
         "attachment",
+        "marimo.breakpoints",
         "ready",
     ]
     assert response.records[2]["data"]["document"]["order"] == [
@@ -1240,6 +1241,20 @@ async def test_execution_permissions_are_independent(
             assert len(harness.backend().calls) == calls_before
 
 
+async def test_breakpoints_can_be_set_before_starting_a_runtime(
+    harness: Harness,
+) -> None:
+    response = await finished(
+        harness.app,
+        "PUT",
+        f"/extensions/marimo.breakpoints/notebooks/{harness.notebook_id}",
+        headers=key("set"),
+        body=b'{"cells":{"a":[3,1,3]}}',
+    )
+    assert response.status == 200
+    assert response.json() == {"cells": {"a": [1, 3]}}
+
+
 async def test_runtime_interrupt_over_http(harness: Harness) -> None:
     app, nid = harness.app, harness.notebook_id
     interrupt = f"/notebooks/{nid}/runtime/interrupt"
@@ -1833,6 +1848,7 @@ async def test_the_notebook_stream_carries_cells_then_the_document(
         "cell",
         "document",
         "attachment",
+        "marimo.breakpoints",
         "ready",
     ]
     assert names.count("analysis") == 1

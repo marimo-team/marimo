@@ -7,6 +7,10 @@ from contextlib import ExitStack
 from typing import TYPE_CHECKING, TypeVar
 
 from marimo import _loggers
+from marimo._server.extensions.breakpoints import (
+    _generated as breakpoint_api,
+    extension as breakpoints,
+)
 from marimo._server.extensions.scope import NotebookScope, RuntimeAccess
 
 if TYPE_CHECKING:
@@ -16,6 +20,7 @@ if TYPE_CHECKING:
     from marimo._core import protocol
     from marimo._core.notebook import Notebook
     from marimo._core.stream import RoutedEvent
+    from marimo._server.extensions.api import Call
     from marimo._server.extensions.scope import EventFactory
     from marimo._session.session import Session
 
@@ -38,6 +43,13 @@ class NotebookExtensions:
         self._bound = ExitStack()
         self._snapshots: list[Callable[[], RoutedEvent | None]] = []
         self._runtime = RuntimeAccess()
+        self._breakpoints = self.install(
+            breakpoints.open, breakpoint_api.event
+        )
+
+    async def handle(self, call: Call) -> protocol.api.Result:
+        """Dispatch a decoded call to the handler installed on this notebook."""
+        return await breakpoint_api.handle(self._breakpoints, call)
 
     def install(
         self,
