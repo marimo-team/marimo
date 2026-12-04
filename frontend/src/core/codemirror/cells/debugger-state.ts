@@ -3,9 +3,15 @@
 import { atom } from "jotai";
 import type { CellId } from "@/core/cells/ids";
 import type { ActiveLineInfo } from "@/core/codemirror/cells/line-timing-decorations";
-import type { BreakpointsOutput } from "@marimo-team/client/protocol";
+import type {
+  BreakpointsOutput,
+  NotebookOutput,
+} from "@marimo-team/client/protocol";
 import { kioskModeAtom } from "@/core/mode";
-import { activeNotebookReplicaAtom } from "@/core/session/active-notebook";
+import {
+  activeNotebookAtom,
+  activeNotebookReplicaAtom,
+} from "@/core/session/active-notebook";
 import { Objects } from "@/utils/objects";
 import { store } from "@/core/state/jotai";
 import { Logger } from "@/utils/Logger";
@@ -17,7 +23,7 @@ import { Logger } from "@/utils/Logger";
  *   currently executing (driven by `active-line` notifications), plus when
  *   the frontend first saw execution on that line. Only one cell runs at a
  *   time, so a single global value suffices.
- * - `breakpointsAtom` shows the runtime’s breakpoints and pending gutter edits.
+ * - `breakpointsAtom` shows the notebook’s breakpoints and pending gutter edits.
  */
 
 export interface ActiveLine {
@@ -61,7 +67,7 @@ const confirmedAtom = atom((get) => {
 });
 
 interface GutterEdit {
-  runtimeId: BreakpointsOutput["runtime_id"];
+  notebookId: NotebookOutput["id"];
   lines: LinesByCell;
   pending: Promise<void>;
   untilNextRecord?: BreakpointsOutput;
@@ -76,7 +82,8 @@ export const breakpointsAtom = atom((get): LinesByCell => {
   const edit = editAtom && get(editAtom);
   if (
     edit &&
-    edit.runtimeId === confirmed?.runtime_id &&
+    confirmed &&
+    edit.notebookId === get(activeNotebookAtom)?.id &&
     (!edit.untilNextRecord || edit.untilNextRecord === confirmed)
   ) {
     return edit.lines;
@@ -135,9 +142,7 @@ function replaceBreakpoints(lines: LinesByCell): void {
   }
   const previous = store.get(editAtom);
   const pending =
-    previous?.runtimeId === base.runtime_id
-      ? previous.pending
-      : Promise.resolve();
+    previous?.notebookId === notebook.id ? previous.pending : Promise.resolve();
   const cells = Objects.fromEntries(
     [...lines].map(([id, values]) => [id, [...values]]),
   );
@@ -153,7 +158,7 @@ function replaceBreakpoints(lines: LinesByCell): void {
         store.get(activeNotebookReplicaAtom) !== replica ||
         store.get(replica.notebookAtom)?.id !== notebook.id ||
         store.get(kioskModeAtom) ||
-        sentAgainst?.runtime_id !== base.runtime_id
+        !sentAgainst
       ) {
         return;
       }
@@ -161,14 +166,12 @@ function replaceBreakpoints(lines: LinesByCell): void {
       if (response.ok) {
         // Keep the accepted edit visible until the stream advances. The next
         // record may already include a replacement from another editor.
-        if (response.data.runtime_id === base.runtime_id) {
-          accepted = { ...edit, untilNextRecord: sentAgainst };
-        }
+        accepted = { ...edit, untilNextRecord: sentAgainst };
       } else {
-        Logger.warn("Failed to update runtime breakpoints", response.problem);
+        Logger.warn("Failed to update notebook breakpoints", response.problem);
       }
     } catch (error) {
-      Logger.warn("Failed to update runtime breakpoints", error);
+      Logger.warn("Failed to update notebook breakpoints", error);
     } finally {
       if (store.get(editAtom) === edit) {
         store.set(editAtom, accepted);
@@ -176,7 +179,7 @@ function replaceBreakpoints(lines: LinesByCell): void {
     }
   };
   const edit: GutterEdit = {
-    runtimeId: base.runtime_id,
+    notebookId: notebook.id,
     lines,
     pending: pending.then(send),
   };

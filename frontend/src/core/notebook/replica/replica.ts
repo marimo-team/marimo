@@ -123,7 +123,7 @@ export interface NotebookReplica {
    * disconnection keeps it. Connecting again or disconnecting replaces it.
    */
   readonly backendAtom: Atom<NotebookBackend | null>;
-  /** Breakpoints requested for the live runtime. */
+  /** Breakpoints requested for the notebook. */
   readonly breakpointsAtom: Atom<BreakpointsOutput | null>;
   /** Live attachments, empty until the stream is ready or while disconnected. */
   readonly attachmentsAtom: Atom<readonly Attachment[]>;

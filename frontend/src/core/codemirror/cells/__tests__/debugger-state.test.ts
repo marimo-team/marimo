@@ -26,7 +26,7 @@ describe("debugger-state", () => {
   let replica: ReturnType<typeof MockExecutions.seed>;
   beforeEach(() => {
     replica = MockExecutions.seed(store, []);
-    store.set(replica.breakpointsAtom, { runtime_id: "r1", cells: {} });
+    store.set(replica.breakpointsAtom, { cells: {} });
     store.set(replica.notebookAtom, {
       ...MockExecutions.notebook(),
       operations: ["notebook.extensions.breakpoints.replace"],
@@ -40,7 +40,7 @@ describe("debugger-state", () => {
       }),
     });
     replace.mockImplementation(async ({ body }) => {
-      const data = { runtime_id: "r1", cells: body.cells };
+      const data = { cells: body.cells };
       store.set(replica.breakpointsAtom, data);
       return { ok: true, status: 200, data };
     });
@@ -82,7 +82,7 @@ describe("debugger-state", () => {
       first.resolve({
         ok: true,
         status: 200,
-        data: { runtime_id: "r1", cells: { [cell1]: [1] } },
+        data: { cells: { [cell1]: [1] } },
       });
       await vi.waitFor(() =>
         expect(replace).toHaveBeenLastCalledWith({
@@ -95,13 +95,12 @@ describe("debugger-state", () => {
       replace.mockResolvedValueOnce({
         ok: true,
         status: 200,
-        data: { runtime_id: "r1", cells: { [cell1]: [3] } },
+        data: { cells: { [cell1]: [3] } },
       });
       toggleBreakpoint(cell1, 3);
       await vi.waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
       expect(store.get(breakpointsAtom).get(cell1)).toEqual(new Set([3]));
       store.set(replica.breakpointsAtom, {
-        runtime_id: "r1",
         cells: { [cell2]: [4] },
       });
       expect(store.get(breakpointsAtom)).toEqual(
@@ -124,8 +123,8 @@ describe("debugger-state", () => {
         ok: false,
         status: 409,
         problem: {
-          type: "urn:marimo:problem:no-runtime",
-          title: "No runtime",
+          type: "urn:marimo:problem:conflict",
+          title: "Conflict",
           status: 409,
         },
       });

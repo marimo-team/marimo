@@ -1424,7 +1424,7 @@ it("opens and closes the debugger prompt on the failed cell", async () => {
   expect(store.get(pendingPdbInputAtom)).toBeNull();
 });
 
-it("shows the runtime's streamed breakpoints and clears them on removal", async () => {
+it("keeps streamed notebook breakpoints when the runtime is removed", async () => {
   const store = createStore();
   const currentCell = cellId("current");
   const fake = withTransport();
@@ -1439,17 +1439,15 @@ it("shows the runtime's streamed breakpoints and clears them on removal", async 
       event: "marimo.breakpoints",
       data: {
         "marimo.breakpoints": {
-          runtime_id: "r1",
           cells: { [currentCell]: [2, 4] },
         },
       },
     }),
   );
+  act(() => conn.receive({ event: "runtime.removed", data: { id: "r1" } }));
   expect(store.get(breakpointsAtom)).toEqual(
     new Map([[currentCell, new Set([2, 4])]]),
   );
-  act(() => conn.receive({ event: "runtime.removed", data: { id: "r1" } }));
-  expect(store.get(breakpointsAtom)).toEqual(new Map());
 });
 
 describe("connection notice", () => {

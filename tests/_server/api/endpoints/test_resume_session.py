@@ -117,14 +117,13 @@ def test_refresh_session(client: TestClient) -> None:
 
 
 @pytest.mark.parametrize("refresh", [False, True])
-def test_breakpoints_follow_the_runtime(
+def test_notebook_breakpoints_survive_restart(
     client: TestClient, refresh: bool
 ) -> None:
     kind = "marimo.breakpoints"
     with client.websocket_connect(_create_ws_url("editor")) as websocket:
         notebook_id = receive_event(websocket, "notebook")["notebook"]["id"]
-        initial = receive_event(websocket, kind)[kind]
-        assert initial["cells"] == {}
+        assert receive_event(websocket, kind)[kind] == {"cells": {}}
         response = client.put(
             f"/api/marimo/v1/extensions/marimo.breakpoints/notebooks/{notebook_id}",
             headers={**headers("editor"), "Idempotency-Key": "set-lines"},
@@ -134,10 +133,7 @@ def test_breakpoints_follow_the_runtime(
 
     session_id = "refreshed" if refresh else "editor"
     with client.websocket_connect(_create_ws_url(session_id)) as websocket:
-        assert receive_event(websocket, kind)[kind] == {
-            **initial,
-            "cells": {"cell2": [2]},
-        }
+        assert receive_event(websocket, kind)[kind] == {"cells": {"cell2": [2]}}
 
     response = client.post(
         "/api/home/shutdown_session",
@@ -146,9 +142,7 @@ def test_breakpoints_follow_the_runtime(
     )
     assert response.status_code == 200, response.text
     with client.websocket_connect(_create_ws_url(session_id)) as websocket:
-        replacement = receive_event(websocket, kind)[kind]
-        assert replacement["cells"] == {}
-        assert replacement["runtime_id"] != initial["runtime_id"]
+        assert receive_event(websocket, kind)[kind] == {"cells": {"cell2": [2]}}
 
 
 def test_refresh_resumes_directory_workspace_session(
