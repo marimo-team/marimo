@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 from unittest.mock import Mock, patch
 
+from marimo._runtime.app_meta import AppMeta
 from marimo._runtime.context import (
     ContextNotInitializedError,
 )
@@ -37,19 +38,28 @@ def test_get_mode_kernel_edit():
 
 
 def test_get_mode_kernel_export():
-    """Test get_mode() returns 'export' for a kernel started by an exporter.
+    """Test that only the user-facing mode reports 'export'.
 
-    Exporters run the kernel in edit mode (to capture console output), so the
-    export flag must take precedence over the session mode.
+    Exporters run the kernel in edit mode (to capture console output and
+    tracebacks), so the internal get_mode() must keep returning 'edit' while
+    AppMeta().mode reports 'export'.
     """
     mock_context = Mock(spec=KernelRuntimeContext)
     mock_context.session_mode = SessionMode.EDIT
     mock_context.is_export = True
 
-    with patch(
-        "marimo._runtime.context.utils.get_context", return_value=mock_context
+    with (
+        patch(
+            "marimo._runtime.context.utils.get_context",
+            return_value=mock_context,
+        ),
+        patch(
+            "marimo._runtime.app_meta.get_context",
+            return_value=mock_context,
+        ),
     ):
-        assert get_mode() == "export"
+        assert get_mode() == "edit"
+        assert AppMeta().mode == "export"
 
 
 def test_get_mode_script():
