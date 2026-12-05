@@ -119,7 +119,6 @@ export function computeLayoutUpdate(
 interface UsePlotlyLayoutOptions {
   originalFigure: Figure;
   initialValue?: Partial<Plotly.Layout>;
-  isScriptLoaded?: boolean;
 }
 
 interface UsePlotlyLayoutResult {
@@ -141,14 +140,13 @@ interface UsePlotlyLayoutResult {
 export function usePlotlyLayout({
   originalFigure,
   initialValue,
-  isScriptLoaded = true,
 }: UsePlotlyLayoutOptions): UsePlotlyLayoutResult {
   const [figure, setFigure] = useState(() => {
     // We clone the figure since Plotly mutates the figure in place
     return structuredClone(originalFigure);
   });
 
-  const previousInputs = useRef({ originalFigure, isScriptLoaded });
+  const previousFigure = useRef(originalFigure);
 
   const [layout, setLayout] = useState<Partial<Plotly.Layout>>(() => {
     return {
@@ -159,14 +157,11 @@ export function usePlotlyLayout({
 
   // Update figure and layout when originalFigure changes
   useEffect(() => {
-    const previous = previousInputs.current;
-    if (
-      previous.originalFigure === originalFigure &&
-      previous.isScriptLoaded === isScriptLoaded
-    ) {
+    const previous = previousFigure.current;
+    if (previous === originalFigure) {
       return;
     }
-    previousInputs.current = { originalFigure, isScriptLoaded };
+    previousFigure.current = originalFigure;
     const nextFigure = structuredClone(originalFigure);
     setFigure(nextFigure);
     // Start with the new figure's layout, then only preserve user-interaction
@@ -175,19 +170,11 @@ export function usePlotlyLayout({
     // layout, as they should be fully controlled by the figure prop.
     // When trace types change, axis settings are reset to avoid distortion (#5898).
     setLayout((prev) => {
-      const layout = computeLayoutOnFigureChange(
-        nextFigure,
-        previous.originalFigure,
-        prev,
-      );
+      const layout = computeLayoutOnFigureChange(nextFigure, previous, prev);
       // Plotly mutates rendered axes during zoom. Compare against the input spec.
-      return computeLayoutUpdate(
-        nextFigure.layout,
-        previous.originalFigure.layout,
-        layout,
-      );
+      return computeLayoutUpdate(nextFigure.layout, previous.layout, layout);
     });
-  }, [originalFigure, isScriptLoaded]);
+  }, [originalFigure]);
 
   const handleReset = () => {
     const nextFigure = structuredClone(originalFigure);
