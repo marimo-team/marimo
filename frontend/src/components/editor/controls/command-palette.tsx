@@ -44,8 +44,29 @@ const CommandPalette = () => {
     }
   });
 
+  const handleDialogKeyDownCapture: React.KeyboardEventHandler<
+    HTMLDivElement
+  > = (e) => {
+    if (!open || e.defaultPrevented) {
+      return;
+    }
+    if (
+      parseShortcut(hotkeys.getHotkey("global.commandPalette").key)(
+        e.nativeEvent,
+      )
+    ) {
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+    }
+  };
+
   return (
-    <CommandDialog open={open} onOpenChange={setOpen}>
+    <CommandDialog
+      open={open}
+      onOpenChange={setOpen}
+      onKeyDownCapture={handleDialogKeyDownCapture}
+    >
       <CommandPaletteContent />
     </CommandDialog>
   );

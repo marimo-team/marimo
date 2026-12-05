@@ -325,7 +325,7 @@ const DEFAULT_HOT_KEY = {
     key: {
       main: "Ctrl-Cmd-;",
       windows: "Mod-Shift-:",
-      linux: "Mod-Shift-:",
+      linux: "Alt-Shift-u",
     },
   },
   "global.showHelp": {

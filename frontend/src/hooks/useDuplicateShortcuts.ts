@@ -31,14 +31,25 @@ export function normalizeShortcutKey(key: string): string {
   return key.toLowerCase().replaceAll("+", "-").trim();
 }
 
-type ShortcutScope = "completion" | "default";
-
 /**
- * Completion navigation actions only activate while the autocomplete popup is
- * open, so they do not conflict with global or editor shortcuts.
+ * Intentional completion/global fallback pairs: while the autocomplete list has
+ * options, completion navigation handles the shortcut and prevents the
+ * document-level global shortcut from firing; otherwise the event falls through
+ * to the global shortcut.
  */
-function getShortcutScope(action: HotkeyAction): ShortcutScope {
-  return action.startsWith("completion.") ? "completion" : "default";
+const INTENTIONAL_FALLBACK_PAIRS: readonly (readonly [
+  HotkeyAction,
+  HotkeyAction,
+])[] = [
+  ["completion.moveUp", "global.commandPalette"],
+  ["completion.moveDown", "global.togglePanel"],
+];
+
+function isIntentionalFallbackPair(a: HotkeyAction, b: HotkeyAction): boolean {
+  return INTENTIONAL_FALLBACK_PAIRS.some(
+    ([first, second]) =>
+      (a === first && b === second) || (a === second && b === first),
+  );
 }
 
 /**
@@ -61,11 +72,8 @@ export function findDuplicateShortcuts(
     ? new Set(groups[ignoreGroup] || [])
     : new Set();
 
-  // Group actions by their scope and normalized key binding
-  const keyMap = new Map<
-    string,
-    { key: string; actions: { action: HotkeyAction; name: string }[] }
-  >();
+  // Group actions by their normalized key binding
+  const keyMap = new Map<string, { action: HotkeyAction; name: string }[]>();
 
   for (const action of hotkeys.iterate()) {
     // Skip actions in ignored groups
@@ -81,28 +89,40 @@ export function findDuplicateShortcuts(
     }
 
     const normalizedKey = normalizeShortcutKey(hotkey.key);
-    const scopeKey = `${getShortcutScope(action)}:${normalizedKey}`;
 
-    let existing = keyMap.get(scopeKey);
+    let existing = keyMap.get(normalizedKey);
     if (!existing) {
-      existing = { key: normalizedKey, actions: [] };
-      keyMap.set(scopeKey, existing);
+      existing = [];
+      keyMap.set(normalizedKey, existing);
     }
 
-    existing.actions.push({
+    existing.push({
       action,
       name: hotkey.name,
     });
   }
 
-  // Filter to only groups with duplicates (more than one action per scope+key)
+  // Filter to only groups with non-exempt conflicts
   const duplicates: DuplicateGroup[] = [];
   const duplicateGroupByAction = new Map<HotkeyAction, DuplicateGroup>();
 
-  for (const group of keyMap.values()) {
-    if (group.actions.length > 1) {
+  for (const [key, actions] of keyMap.entries()) {
+    if (actions.length <= 1) {
+      continue;
+    }
+
+    const conflictingActions = actions.filter(({ action }) =>
+      actions.some(
+        (other) =>
+          other.action !== action &&
+          !isIntentionalFallbackPair(action, other.action),
+      ),
+    );
+
+    if (conflictingActions.length > 1) {
+      const group: DuplicateGroup = { key, actions: conflictingActions };
       duplicates.push(group);
-      for (const { action } of group.actions) {
+      for (const { action } of conflictingActions) {
         duplicateGroupByAction.set(action, group);
       }
     }
@@ -121,7 +141,10 @@ export function findDuplicateShortcuts(
     }
 
     return group.actions
-      .filter((a) => a.action !== action)
+      .filter(
+        (a) =>
+          a.action !== action && !isIntentionalFallbackPair(action, a.action),
+      )
       .map((a) => a.action);
   };
 

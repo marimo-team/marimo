@@ -4,6 +4,7 @@ import { defaultUserConfig } from "@/core/config/config-schema";
 
 import {
   completionStatus,
+  currentCompletions,
   selectedCompletion,
   startCompletion,
 } from "@codemirror/autocomplete";
@@ -209,15 +210,18 @@ test("go to definition falls through to lower-priority LSP keymap", () => {
   }
 });
 
-test("completion.moveUp/moveDown only preventDefault when autocomplete is open", async () => {
-  const requestSpy = vi.spyOn(AUTOCOMPLETER, "request").mockResolvedValue({
-    completion_id: requestId("test-completion"),
-    prefix_length: 2,
-    options: [
-      { name: "alpha", type: "variable", completion_info: null },
-      { name: "alphanumeric", type: "variable", completion_info: null },
-    ],
-  });
+test("completion.moveUp/moveDown only preventDefault when autocomplete has options", async () => {
+  let resolveCompletion!: (value: {
+    completion_id: ReturnType<typeof requestId>;
+    prefix_length: number;
+    options: { name: string; type: string; completion_info: null }[];
+  }) => void;
+  const requestSpy = vi.spyOn(AUTOCOMPLETER, "request").mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        resolveCompletion = resolve;
+      }),
+  );
 
   const cellContainer = document.createElement("div");
   cellContainer.id = HTMLCellId.create(cellId("0"));
@@ -254,9 +258,27 @@ test("completion.moveUp/moveDown only preventDefault when autocomplete is open",
     expect(dispatchCtrlKey("k").defaultPrevented).toBe(false);
     expect(dispatchCtrlKey("j").defaultPrevented).toBe(false);
 
-    // Autocomplete open: Ctrl+J and Ctrl+K navigate completions and call
-    // preventDefault so global shortcuts ignore the event.
+    // Initial completion request pending with no visible options: Ctrl+K and
+    // Ctrl+J must still fall through to global shortcuts.
     startCompletion(view);
+    await waitFor(() => {
+      expect(completionStatus(view.state)).toBe("pending");
+      expect(requestSpy).toHaveBeenCalledOnce();
+    });
+    expect(currentCompletions(view.state)).toEqual([]);
+    expect(dispatchCtrlKey("k").defaultPrevented).toBe(false);
+    expect(dispatchCtrlKey("j").defaultPrevented).toBe(false);
+
+    // Once resolved with options: Ctrl+J and Ctrl+K navigate completions and
+    // call preventDefault so global shortcuts ignore the event.
+    resolveCompletion({
+      completion_id: requestId("test-completion"),
+      prefix_length: 2,
+      options: [
+        { name: "alpha", type: "variable", completion_info: null },
+        { name: "alphanumeric", type: "variable", completion_info: null },
+      ],
+    });
     await waitFor(() => expect(completionStatus(view.state)).toBe("active"));
     expect(selectedCompletion(view.state)?.label).toBe("alpha");
 

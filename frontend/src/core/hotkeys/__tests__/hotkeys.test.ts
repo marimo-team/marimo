@@ -7,6 +7,7 @@ import {
   normalizeKeyString,
   OverridingHotkeyProvider,
 } from "../hotkeys";
+import { parseShortcut } from "../shortcuts";
 
 /**
  * Just a helper.
@@ -88,8 +89,32 @@ describe("HotkeyProvider platform separation", () => {
     expect(linux.getHotkey("cell.foldAll").key).toBe("Ctrl-Alt-[");
     expect(linux.getHotkey("cell.unfoldAll").key).toBe("Ctrl-Alt-]");
     expect(linux.getHotkey("global.foldCode").key).toBe("Ctrl-Shift-l");
-    expect(linux.getHotkey("global.unfoldCode").key).toBe("Ctrl-Shift-:");
+    expect(linux.getHotkey("global.unfoldCode").key).toBe("Alt-Shift-u");
     expect(linux.getHotkey("cell.viewAsSQL").key).toBe("Alt-Shift-l");
+
+    const matchesLinuxUnfold = parseShortcut(
+      linux.getHotkey("global.unfoldCode").key,
+    );
+    expect(
+      matchesLinuxUnfold({
+        key: "U",
+        code: "KeyU",
+        altKey: true,
+        shiftKey: true,
+        ctrlKey: false,
+        metaKey: false,
+      }),
+    ).toBe(true);
+    expect(
+      matchesLinuxUnfold({
+        key: "u",
+        code: "KeyU",
+        altKey: true,
+        shiftKey: false,
+        ctrlKey: false,
+        metaKey: false,
+      }),
+    ).toBe(false);
 
     expect(windows.getHotkey("cell.fold").key).toBe("Ctrl-Shift-[");
     expect(windows.getHotkey("cell.unfold").key).toBe("Ctrl-Shift-]");
