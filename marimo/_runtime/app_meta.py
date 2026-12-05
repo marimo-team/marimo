@@ -69,6 +69,9 @@ class AppMeta:
         Returns:
             - "edit": The notebook is being edited in the marimo editor
             - "run": The notebook is being run as an app
+            - "export": The notebook is being executed by `marimo export`
+              (for example `marimo export session` or `marimo export html
+              --execute`) to capture its outputs, without a browser attached
             - "script": The notebook is being run as a script
             - "test": The cell has been invoked by a test
             - None: The mode could not be determined

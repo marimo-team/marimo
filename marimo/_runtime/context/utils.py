@@ -8,7 +8,7 @@ from marimo._output.rich_help import mddoc
 from marimo._runtime.context import ContextNotInitializedError, get_context
 from marimo._session.model import SessionMode
 
-RunMode = Literal["run", "edit", "script", "test"]
+RunMode = Literal["run", "edit", "export", "script", "test"]
 
 
 @mddoc
@@ -29,8 +29,8 @@ def get_mode() -> RunMode | None:
     """Returns the current mode of the marimo app.
 
     Returns:
-        Optional[Literal["run", "edit", "script", "test"]]: The current mode,
-        or None if marimo has no context initialized.
+        Optional[Literal["run", "edit", "export", "script", "test"]]: The
+        current mode, or None if marimo has no context initialized.
     """
     try:
         from marimo._runtime.context.kernel_context import KernelRuntimeContext
@@ -38,6 +38,11 @@ def get_mode() -> RunMode | None:
 
         context = get_context()
         if isinstance(context, KernelRuntimeContext):
+            # Exporters (`marimo export ...`) run the kernel in edit mode so
+            # that console output is captured; check the export flag first so
+            # a headless export is not reported as an editing session.
+            if context.is_export:
+                return "export"
             if context.session_mode == SessionMode.RUN:
                 return "run"
             elif context.session_mode == SessionMode.EDIT:

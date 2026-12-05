@@ -120,6 +120,16 @@ class KernelRuntimeContext(RuntimeContext):
         """Get the session mode."""
         return self._session_mode
 
+    @property
+    def is_export(self) -> bool:
+        """Whether the kernel was started by an exporter.
+
+        Exporters run the kernel in edit mode so that console output is
+        captured, so this is the only way to tell a headless export apart
+        from an interactive editing session.
+        """
+        return self._kernel.app_metadata.is_export
+
     @contextmanager
     def provide_ui_ids(self, prefix: str) -> Iterator[None]:
         old_id_provider = self._id_provider

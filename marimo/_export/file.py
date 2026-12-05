@@ -687,7 +687,9 @@ async def run_notebook(
         # Any initialization ID will do
         initialization_id="_any_",
         session_consumer=session_consumer,
-        # Run in EDIT mode so that console outputs are captured
+        # Run in EDIT mode so that console outputs are captured. The kernel
+        # learns it is an export through `is_export` below, so that
+        # `mo.app_meta().mode` reports "export" instead of "edit".
         mode=SessionMode.EDIT,
         app_metadata=AppMetadata(
             query_params={},
@@ -698,6 +700,7 @@ async def run_notebook(
             docstring=extract_docstring_from_header(
                 file_manager.app._app._header
             ),
+            is_export=True,
         ),
         app_file_manager=file_manager,
         config_manager=config_manager,

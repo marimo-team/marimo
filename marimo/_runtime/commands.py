@@ -540,6 +540,9 @@ class AppMetadata(msgspec.Struct, rename="camel"):
         argv: Full argument vector if available.
         filename: Path to the notebook file.
         docstring: Module docstring extracted from the notebook header.
+        is_export: Whether the kernel was started by an exporter (e.g.
+            `marimo export session`) to run the notebook headlessly, rather
+            than by an interactive editing or app-serving session.
     """
 
     query_params: SerializedQueryParams
@@ -550,6 +553,7 @@ class AppMetadata(msgspec.Struct, rename="camel"):
     filename: str | None = None
     docstring: str | None = None
     agent_connection: AgentConnection | None = None
+    is_export: bool = False
 
 
 # TODO(MO-8007): Replace with graph reconciliation against the revision.
