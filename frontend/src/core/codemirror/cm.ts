@@ -3,7 +3,7 @@ import {
   acceptCompletion,
   closeBrackets,
   closeBracketsKeymap,
-  completionStatus,
+  currentCompletions,
   moveCompletionSelection,
   startCompletion,
 } from "@codemirror/autocomplete";
@@ -300,24 +300,20 @@ export const basicBundle = (opts: CodeMirrorSetupOpts): Extension[] => {
       {
         key: hotkeys.getHotkey("completion.moveDown").key,
         run: (cm) => {
-          if (completionStatus(cm.state) !== null) {
-            moveCompletionSelection(true)(cm);
-            return true;
+          if (currentCompletions(cm.state).length > 0) {
+            return moveCompletionSelection(true)(cm);
           }
           return false;
         },
-        preventDefault: true,
       },
       {
         key: hotkeys.getHotkey("completion.moveUp").key,
         run: (cm) => {
-          if (completionStatus(cm.state) !== null) {
-            moveCompletionSelection(false)(cm);
-            return true;
+          if (currentCompletions(cm.state).length > 0) {
+            return moveCompletionSelection(false)(cm);
           }
           return false;
         },
-        preventDefault: true,
       },
     ]),
     keymap.of([...historyKeymap, indentWithTab]),

@@ -2,10 +2,18 @@
 
 import { defaultUserConfig } from "@/core/config/config-schema";
 
+import {
+  completionStatus,
+  currentCompletions,
+  selectedCompletion,
+  startCompletion,
+} from "@codemirror/autocomplete";
 import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
+import { waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { cellId } from "@/__tests__/branded";
+import { cellId, requestId } from "@/__tests__/branded";
+import { HTMLCellId } from "@/core/cells/ids";
 import { configOverridesAtom } from "@/core/config/config";
 import type { ExperimentalFeatures } from "@/core/config/feature-flag";
 import { OverridingHotkeyProvider } from "@/core/hotkeys/hotkeys";
@@ -14,6 +22,7 @@ import { invariant } from "@/utils/invariant";
 import { Objects } from "@/utils/objects";
 import type { CodemirrorCellActions } from "../cells/state";
 import { type CodeMirrorSetupOpts, setupCodeMirror } from "../cm";
+import { AUTOCOMPLETER } from "../completion/Autocompleter";
 import { PythonLanguageAdapter } from "../language/languages/python";
 
 vi.mock("@/core/config/config", async (importOriginal) => {
@@ -198,6 +207,98 @@ test("go to definition falls through to lower-priority LSP keymap", () => {
     expect(lspGoToDefinition).toHaveBeenCalledOnce();
   } finally {
     view.destroy();
+  }
+});
+
+test("completion.moveUp/moveDown only preventDefault when autocomplete has options", async () => {
+  let resolveCompletion!: (value: {
+    completion_id: ReturnType<typeof requestId>;
+    prefix_length: number;
+    options: { name: string; type: string; completion_info: null }[];
+  }) => void;
+  const requestSpy = vi.spyOn(AUTOCOMPLETER, "request").mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        resolveCompletion = resolve;
+      }),
+  );
+
+  const cellContainer = document.createElement("div");
+  cellContainer.id = HTMLCellId.create(cellId("0"));
+  document.body.append(cellContainer);
+
+  const view = new EditorView({
+    state: EditorState.create({
+      doc: "al",
+      selection: { anchor: 2 },
+      extensions: setup({
+        hotkeys: new OverridingHotkeyProvider({}, { platform: "linux" }),
+      }),
+    }),
+    parent: cellContainer,
+  });
+
+  const dispatchCtrlKey = (key: "j" | "k") => {
+    const event = new KeyboardEvent("keydown", {
+      key,
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    view.contentDOM.dispatchEvent(event);
+    return event;
+  };
+
+  try {
+    view.focus();
+
+    // Autocomplete closed: Ctrl+K and Ctrl+J must not call preventDefault so
+    // global shortcuts (command palette / developer panel) still fire.
+    expect(completionStatus(view.state)).toBeNull();
+    expect(dispatchCtrlKey("k").defaultPrevented).toBe(false);
+    expect(dispatchCtrlKey("j").defaultPrevented).toBe(false);
+
+    // Initial completion request pending with no visible options: Ctrl+K and
+    // Ctrl+J must still fall through to global shortcuts.
+    startCompletion(view);
+    await waitFor(() => {
+      expect(completionStatus(view.state)).toBe("pending");
+      expect(requestSpy).toHaveBeenCalledOnce();
+    });
+    expect(currentCompletions(view.state)).toEqual([]);
+    expect(dispatchCtrlKey("k").defaultPrevented).toBe(false);
+    expect(dispatchCtrlKey("j").defaultPrevented).toBe(false);
+
+    // Once resolved with options: Ctrl+J and Ctrl+K navigate completions and
+    // call preventDefault so global shortcuts ignore the event.
+    resolveCompletion({
+      completion_id: requestId("test-completion"),
+      prefix_length: 2,
+      options: [
+        { name: "alpha", type: "variable", completion_info: null },
+        { name: "alphanumeric", type: "variable", completion_info: null },
+      ],
+    });
+    await waitFor(() => expect(completionStatus(view.state)).toBe("active"));
+    expect(selectedCompletion(view.state)?.label).toBe("alpha");
+
+    // Advance past CodeMirror's default 75ms autocomplete interactionDelay.
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 100);
+    try {
+      const moveDown = dispatchCtrlKey("j");
+      expect(moveDown.defaultPrevented).toBe(true);
+      expect(selectedCompletion(view.state)?.label).toBe("alphanumeric");
+
+      const moveUp = dispatchCtrlKey("k");
+      expect(moveUp.defaultPrevented).toBe(true);
+      expect(selectedCompletion(view.state)?.label).toBe("alpha");
+    } finally {
+      nowSpy.mockRestore();
+    }
+  } finally {
+    requestSpy.mockRestore();
+    view.destroy();
+    cellContainer.remove();
   }
 });
 

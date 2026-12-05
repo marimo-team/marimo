@@ -7,6 +7,7 @@ import {
   normalizeKeyString,
   OverridingHotkeyProvider,
 } from "../hotkeys";
+import { parseShortcut } from "../shortcuts";
 
 /**
  * Just a helper.
@@ -76,6 +77,63 @@ describe("HotkeyProvider platform separation", () => {
     expect(mac.getHotkey("cell.format").key).toBe("Cmd-Option-F");
     expect(windows.getHotkey("cell.format").key).toBe("Ctrl-Alt-F");
     expect(linux.getHotkey("cell.format").key).toBe("Ctrl-Shift-L");
+  });
+
+  it("should resolve default Linux shortcuts without Cmd or fold collisions", () => {
+    const linux = HotkeyProvider.create("linux");
+    const windows = HotkeyProvider.create("windows");
+    const mac = HotkeyProvider.create("mac");
+
+    expect(linux.getHotkey("cell.fold").key).toBe("Ctrl-Shift-[");
+    expect(linux.getHotkey("cell.unfold").key).toBe("Ctrl-Shift-]");
+    expect(linux.getHotkey("cell.foldAll").key).toBe("Ctrl-Alt-[");
+    expect(linux.getHotkey("cell.unfoldAll").key).toBe("Ctrl-Alt-]");
+    expect(linux.getHotkey("global.foldCode").key).toBe("Ctrl-Shift-l");
+    expect(linux.getHotkey("global.unfoldCode").key).toBe("Alt-Shift-u");
+    expect(linux.getHotkey("cell.viewAsSQL").key).toBe("Alt-Shift-l");
+
+    const matchesLinuxUnfold = parseShortcut(
+      linux.getHotkey("global.unfoldCode").key,
+    );
+    expect(
+      matchesLinuxUnfold({
+        key: "U",
+        code: "KeyU",
+        altKey: true,
+        shiftKey: true,
+        ctrlKey: false,
+        metaKey: false,
+      }),
+    ).toBe(true);
+    expect(
+      matchesLinuxUnfold({
+        key: "u",
+        code: "KeyU",
+        altKey: true,
+        shiftKey: false,
+        ctrlKey: false,
+        metaKey: false,
+      }),
+    ).toBe(false);
+
+    expect(windows.getHotkey("cell.fold").key).toBe("Ctrl-Shift-[");
+    expect(windows.getHotkey("cell.unfold").key).toBe("Ctrl-Shift-]");
+    expect(windows.getHotkey("global.foldCode").key).toBe("Ctrl-Shift-l");
+    expect(windows.getHotkey("global.unfoldCode").key).toBe("Ctrl-Shift-:");
+    expect(windows.getHotkey("cell.viewAsSQL").key).toBe("Alt-Shift-l");
+
+    expect(mac.getHotkey("cell.fold").key).toBe("Cmd-Alt-[");
+    expect(mac.getHotkey("cell.unfold").key).toBe("Cmd-Alt-]");
+    expect(mac.getHotkey("global.foldCode").key).toBe("Ctrl-Cmd-l");
+    expect(mac.getHotkey("global.unfoldCode").key).toBe("Ctrl-Cmd-;");
+    expect(mac.getHotkey("cell.viewAsSQL").key).toBe("Cmd-Shift-l");
+
+    for (const platform of ["linux", "windows"] as const) {
+      const provider = HotkeyProvider.create(platform);
+      for (const action of provider.iterate()) {
+        expect(provider.getHotkey(action).key).not.toContain("Cmd");
+      }
+    }
   });
 });
 

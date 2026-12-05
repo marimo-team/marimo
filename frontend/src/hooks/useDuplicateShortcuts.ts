@@ -32,6 +32,27 @@ export function normalizeShortcutKey(key: string): string {
 }
 
 /**
+ * Intentional completion/global fallback pairs: while the autocomplete list has
+ * options, completion navigation handles the shortcut and prevents the
+ * document-level global shortcut from firing; otherwise the event falls through
+ * to the global shortcut.
+ */
+const INTENTIONAL_FALLBACK_PAIRS: readonly (readonly [
+  HotkeyAction,
+  HotkeyAction,
+])[] = [
+  ["completion.moveUp", "global.commandPalette"],
+  ["completion.moveDown", "global.togglePanel"],
+];
+
+function isIntentionalFallbackPair(a: HotkeyAction, b: HotkeyAction): boolean {
+  return INTENTIONAL_FALLBACK_PAIRS.some(
+    ([first, second]) =>
+      (a === first && b === second) || (a === second && b === first),
+  );
+}
+
+/**
  * Detects duplicate keyboard shortcuts in a hotkey provider.
  * Returns information about which shortcuts are duplicated and provides utilities
  * to check if specific actions have duplicates.
@@ -51,7 +72,7 @@ export function findDuplicateShortcuts(
     ? new Set(groups[ignoreGroup] || [])
     : new Set();
 
-  // Group actions by their key binding
+  // Group actions by their normalized key binding
   const keyMap = new Map<string, { action: HotkeyAction; name: string }[]>();
 
   for (const action of hotkeys.iterate()) {
@@ -69,53 +90,61 @@ export function findDuplicateShortcuts(
 
     const normalizedKey = normalizeShortcutKey(hotkey.key);
 
-    if (!keyMap.has(normalizedKey)) {
-      keyMap.set(normalizedKey, []);
+    let existing = keyMap.get(normalizedKey);
+    if (!existing) {
+      existing = [];
+      keyMap.set(normalizedKey, existing);
     }
 
-    const existing = keyMap.get(normalizedKey);
-    if (existing) {
-      existing.push({
-        action,
-        name: hotkey.name,
-      });
-    }
+    existing.push({
+      action,
+      name: hotkey.name,
+    });
   }
 
-  // Filter to only groups with duplicates (more than one action per key)
+  // Filter to only groups with non-exempt conflicts
   const duplicates: DuplicateGroup[] = [];
-  const duplicateActionSet = new Set<HotkeyAction>();
+  const duplicateGroupByAction = new Map<HotkeyAction, DuplicateGroup>();
 
   for (const [key, actions] of keyMap.entries()) {
-    if (actions.length > 1) {
-      duplicates.push({ key, actions });
-      for (const { action } of actions) {
-        duplicateActionSet.add(action);
+    if (actions.length <= 1) {
+      continue;
+    }
+
+    const conflictingActions = actions.filter(({ action }) =>
+      actions.some(
+        (other) =>
+          other.action !== action &&
+          !isIntentionalFallbackPair(action, other.action),
+      ),
+    );
+
+    if (conflictingActions.length > 1) {
+      const group: DuplicateGroup = { key, actions: conflictingActions };
+      duplicates.push(group);
+      for (const { action } of conflictingActions) {
+        duplicateGroupByAction.set(action, group);
       }
     }
   }
 
   // Helper to check if an action has duplicates
   const hasDuplicate = (action: HotkeyAction): boolean => {
-    return duplicateActionSet.has(action);
+    return duplicateGroupByAction.has(action);
   };
 
   // Helper to get all duplicates for a specific action
   const getDuplicatesFor = (action: HotkeyAction): HotkeyAction[] => {
-    const hotkey = hotkeys.getHotkey(action);
-    if (!hotkey.key || hotkey.key.trim() === "") {
-      return [];
-    }
-
-    const normalizedKey = normalizeShortcutKey(hotkey.key);
-
-    const group = duplicates.find((d) => d.key === normalizedKey);
+    const group = duplicateGroupByAction.get(action);
     if (!group || group.actions.length <= 1) {
       return [];
     }
 
     return group.actions
-      .filter((a) => a.action !== action)
+      .filter(
+        (a) =>
+          a.action !== action && !isIntentionalFallbackPair(action, a.action),
+      )
       .map((a) => a.action);
   };
 
