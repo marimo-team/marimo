@@ -8,7 +8,7 @@ from marimo._output.rich_help import mddoc
 from marimo._runtime.context import ContextNotInitializedError, get_context
 from marimo._session.model import SessionMode
 
-RunMode = Literal["run", "edit", "script", "test"]
+RunMode = Literal["run", "edit", "export", "script", "test"]
 
 
 @mddoc
