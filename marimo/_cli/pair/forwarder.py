@@ -174,26 +174,25 @@ def detached_options() -> _DetachedOptions:
     return {"start_new_session": True}
 
 
-def _interpreter() -> tuple[str, dict[str, str] | None]:
-    # A Windows venv python.exe is a launcher that runs the base interpreter
-    # as a child, so its PID is not the forwarder's. Like multiprocessing,
-    # start the base interpreter directly and point it at the venv.
-    base: str = getattr(sys, "_base_executable", sys.executable)
-    launcher = os.path.normcase(base) != os.path.normcase(sys.executable)
-    if sys.platform == "win32" and launcher:
-        return base, {**os.environ, "__PYVENV_LAUNCHER__": sys.executable}
-    return sys.executable, None
-
-
 def start_forwarder(
     config: ForwarderConfig, store: ConnectionStore
 ) -> Connection:
     import psutil
 
     assert config.target.process is not None
-    executable, env = _interpreter()
+    python = sys.executable
+    env = None
+    base: str = getattr(sys, "_base_executable", python)
+    if sys.platform == "win32" and os.path.normcase(base) != os.path.normcase(
+        python
+    ):
+        # A Windows venv python.exe is a launcher that runs the base
+        # interpreter as a child, so its PID is not the forwarder's. Like
+        # multiprocessing, start the base interpreter and point it at the venv.
+        env = {**os.environ, "__PYVENV_LAUNCHER__": python}
+        python = base
     process = subprocess.Popen(
-        [executable, "-P", "-m", "marimo._cli.pair.forwarder"],
+        [python, "-P", "-m", "marimo._cli.pair.forwarder"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
