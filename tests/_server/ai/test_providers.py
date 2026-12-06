@@ -6,7 +6,7 @@ import asyncio
 import hashlib
 import json
 import os
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -755,7 +755,7 @@ def test_anthropic_settings_split(
 @pytest.mark.parametrize(
     ("model_name", "expected_payload_kind"),
     [
-        # Adaptive-only / adaptive-supported models route to {'type': 'adaptive'}.
+        # Models that support adaptive thinking use it.
         pytest.param("claude-opus-4-7", "adaptive", id="opus_4_7_adaptive"),
         pytest.param("claude-opus-4-6", "adaptive", id="opus_4_6_adaptive"),
         pytest.param(
@@ -776,12 +776,11 @@ def test_anthropic_settings_split(
     reason="anthropic or pydantic_ai not installed",
 )
 def test_anthropic_thinking_payload_translation(
-    model_name: str, expected_payload_kind: str
+    model_name: str, expected_payload_kind: Literal["adaptive", "enabled"]
 ) -> None:
-    """End-to-end: per-model Anthropic API payload via pydantic-ai's profile.
+    """Check thinking payloads derived from Pydantic AI's model profiles.
 
-    Opus 4.7 is the critical case here: it only accepts `{"type": "adaptive"}`
-    and rejects `{"type": "enabled", "budget_tokens": ...}` with HTTP 400.
+    Opus 4.7 requires adaptive thinking and rejects a manual token budget.
     """
     from pydantic_ai.models import ModelRequestParameters
     from pydantic_ai.models.anthropic import (
@@ -803,7 +802,13 @@ def test_anthropic_thinking_payload_translation(
         prepared_params,
     )
     if expected_payload_kind == "adaptive":
-        assert payload == {"type": "adaptive"}
+        expected_payload = {"type": "adaptive"}
+        # Pydantic AI 2.77.0 began requesting thinking summaries by default.
+        if DependencyManager.pydantic_ai.has_at_version(
+            min_version="2.77.0", quiet=True
+        ):
+            expected_payload["display"] = "summarized"
+        assert payload == expected_payload
     else:
         assert payload["type"] == "enabled"
         assert payload["budget_tokens"] > 0
