@@ -227,6 +227,21 @@ def test_find_python_code_in_github_issue_multiple_codes() -> None:
     assert actual == expected
 
 
+def test_find_python_code_in_github_issue_ignores_later_blocks() -> None:
+    body = """
+    ```python
+    print("hello")
+    ```
+    Traceback:
+    ```
+    ValueError: boom
+    ```
+    """
+    expected = '\n    print("hello")\n    '
+    actual = GitHubIssueReader._find_python_code_in_github_issue(body)
+    assert actual == expected
+
+
 def test_validate_name_with_invalid_extension():
     with pytest.raises(click.ClickException):
         validate_name(
