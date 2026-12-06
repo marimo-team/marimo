@@ -13,15 +13,20 @@ import {
 import { userConfigAtom } from "@/core/config/config";
 import { requestClientAtom } from "@/core/network/requests";
 import { sandboxAtom } from "@/core/packages/sandbox-state";
-import { PackageAlert } from "../package-alert";
+import {
+  buildPackageRequirement,
+  PackageAlert,
+  parsePackageRequirement,
+} from "../package-alert";
 
-vi.mock("@/hooks/usePackageMetadata", () => ({
-  usePackageMetadata: () => ({
-    data: { versions: ["1.2.3"], extras: [] },
+const { usePackageMetadata } = vi.hoisted(() => ({
+  usePackageMetadata: vi.fn((_packageName: string) => ({
+    data: { versions: ["1.2.3"], extras: [] as string[] },
     error: null,
     isPending: false,
-  }),
+  })),
 }));
+vi.mock("@/hooks/usePackageMetadata", () => ({ usePackageMetadata }));
 
 function mountPackageAlert({
   configuredManager,
@@ -157,5 +162,67 @@ it("uses the configured package manager for a server installation", () => {
     manager: "uv",
     versions: { polars: "" },
     source: "server",
+  });
+});
+
+// Keep in sync with `test_package_requirement_matches_frontend_parser`.
+it.each([
+  ["polars", { name: "polars", extras: [], specifier: "" }],
+  ["polars[pyarrow]", { name: "polars", extras: ["pyarrow"], specifier: "" }],
+  ["duckdb>=1.0.0", { name: "duckdb", extras: [], specifier: ">=1.0.0" }],
+  [
+    "polars[pyarrow, sql]>=1.9.0,<2",
+    { name: "polars", extras: ["pyarrow", "sql"], specifier: ">=1.9.0,<2" },
+  ],
+  ["duckdb(>=1.0.0)", { name: "duckdb", extras: [], specifier: "(>=1.0.0)" }],
+  ["duckdb (>=1.0.0)", { name: "duckdb", extras: [], specifier: "(>=1.0.0)" }],
+  ["\tduckdb>=1", { name: "duckdb", extras: [], specifier: ">=1" }],
+])("parses %j", (requirement, expected) => {
+  expect(parsePackageRequirement(requirement)).toEqual(expected);
+  const { name, extras, specifier } = expected;
+  expect(
+    parsePackageRequirement(buildPackageRequirement(name, extras, specifier)),
+  ).toEqual(expected);
+});
+
+it("installs an upgrade with its version range", () => {
+  usePackageMetadata.mockClear();
+  const client = mountPackageAlert({
+    configuredManager: "uv",
+    sandboxBackend: null,
+    packages: ["polars[pyarrow]>=1.9.0"],
+  });
+
+  expect(screen.getByText(">=1.9.0")).toBeInTheDocument();
+  expect(usePackageMetadata).toHaveBeenCalledWith("polars");
+  expect(usePackageMetadata).not.toHaveBeenCalledWith(
+    expect.stringContaining(">="),
+  );
+
+  fireEvent.click(screen.getByTestId("install-packages-button"));
+  expect(client.sendInstallMissingPackages).toHaveBeenCalledExactlyOnceWith({
+    manager: "uv",
+    source: "kernel",
+    versions: { "polars[pyarrow]>=1.9.0": "" },
+  });
+});
+
+it("replaces the version range with a pinned version", () => {
+  const client = mountPackageAlert({
+    configuredManager: "uv",
+    sandboxBackend: null,
+    packages: ["duckdb>=1.0.0"],
+  });
+
+  fireEvent.change(screen.getByDisplayValue("latest"), {
+    target: { value: "1.2.3" },
+  });
+  expect(screen.queryByText(">=1.0.0")).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByTestId("install-packages-button"));
+  expect(client.sendInstallMissingPackages).toHaveBeenCalledExactlyOnceWith({
+    manager: "uv",
+    source: "kernel",
+    versions: { duckdb: "1.2.3" },
   });
 });

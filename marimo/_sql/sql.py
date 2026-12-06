@@ -104,7 +104,9 @@ def _resolve_default_duckdb_deps(
         DependencyManager.sqlglot,
     ]
     polars_with_pyarrow = Dependency(
-        "polars", pkg_name_to_install="polars[pyarrow]"
+        "polars",
+        min_version=DependencyManager.polars.min_version,
+        pkg_name_to_install="polars[pyarrow]",
     )
 
     if sql_output == "polars" or sql_output == "lazy-polars":

@@ -144,9 +144,7 @@ def render_extension(load_timeout: int = 500, loaded: bool = False) -> str:
             enable_mathjax="auto",
         )
         autoload_kwargs: dict[str, object] = {}
-        if DependencyManager.panel.has_at_version(
-            min_version="1.10.0", quiet=True
-        ):
+        if DependencyManager.panel.has_at_version(min_version="1.10.0"):
             resource_kwargs: dict[str, object] = {"resources": resources}
             configs, requirements, exports, skip_imports, require_skip = (
                 require_components(**resource_kwargs)  # type: ignore[no-untyped-call]

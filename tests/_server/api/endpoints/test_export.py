@@ -195,6 +195,9 @@ def test_export_availability_reports_available_pdf(
     probe = AsyncMock(return_value=True)
     with (
         patch.object(DependencyManager.nbformat, "has", return_value=True),
+        patch.object(
+            DependencyManager.nbformat, "get_version", return_value="5.10.4"
+        ),
         patch.object(DependencyManager.nbconvert, "has", return_value=True),
         patch.object(DependencyManager.playwright, "has", return_value=True),
         patch(
@@ -226,6 +229,9 @@ def test_export_availability_reports_missing_pdf_setup(
     get_session_manager(client).mode = SessionMode.RUN
     with (
         patch.object(DependencyManager.nbformat, "has", return_value=True),
+        patch.object(
+            DependencyManager.nbformat, "get_version", return_value="5.10.4"
+        ),
         patch.object(DependencyManager.nbconvert, "has", return_value=True),
         patch.object(DependencyManager.playwright, "has", return_value=True),
         patch(
@@ -266,6 +272,9 @@ def test_export_availability_handles_pdf_setup_probe_failure(
     error = RuntimeError("driver failed")
     with (
         patch.object(DependencyManager.nbformat, "has", return_value=True),
+        patch.object(
+            DependencyManager.nbformat, "get_version", return_value="5.10.4"
+        ),
         patch.object(DependencyManager.nbconvert, "has", return_value=True),
         patch.object(DependencyManager.playwright, "has", return_value=True),
         patch(
@@ -308,7 +317,7 @@ def test_install_export_requirements_resolves_server_requirements(
         name="playwright-chromium",
         command="uv run playwright install chromium",
     )
-    install_packages = AsyncMock()
+    install_packages = AsyncMock(return_value=[])
 
     async def assert_packages_installed_first(requirement: str) -> None:
         assert requirement == "playwright-chromium"
@@ -362,7 +371,7 @@ def test_install_export_requirements_resolves_server_requirements(
 def test_install_export_requirements_is_idempotent(
     client: TestClient,
 ) -> None:
-    install_packages = AsyncMock()
+    install_packages = AsyncMock(return_value=[])
     install_setup = AsyncMock()
     with (
         patch(
@@ -395,7 +404,7 @@ def test_install_export_requirements_is_idempotent(
 def test_install_export_requirements_fails_when_unresolved(
     client: TestClient,
 ) -> None:
-    install_packages = AsyncMock()
+    install_packages = AsyncMock(return_value=[])
     missing = _format_availability("ipynb", missing_packages=("nbformat",))
     with (
         patch(
@@ -427,7 +436,7 @@ def test_install_export_requirements_fails_when_unresolved(
 def test_install_export_requirements_enforces_consumer_capability(
     client: TestClient,
 ) -> None:
-    install_packages = AsyncMock()
+    install_packages = AsyncMock(return_value=[])
     install_setup = AsyncMock()
     with (
         patch(

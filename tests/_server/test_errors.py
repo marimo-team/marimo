@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
 import msgspec
@@ -7,10 +8,16 @@ import pytest
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
 
-from marimo._dependencies.errors import ManyModulesNotFoundError
+from marimo._dependencies.errors import (
+    DependencyNotFoundError,
+    ManyModulesNotFoundError,
+)
 from marimo._server.errors import handle_error
 from marimo._session.model import SessionMode
 from marimo._utils.http import HTTPException as MarimoHTTPException
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 async def test_http_exception_403_page_request():
@@ -449,3 +456,93 @@ async def test_appstate_initialization_failure():
         # Should still return 500 even if AppState fails
         response = await handle_error(Request({"type": "http"}), exc)
         assert response.status_code == 500
+
+
+@pytest.mark.parametrize(
+    ("exc", "expected_packages"),
+    [
+        (ModuleNotFoundError("No module named 'PIL'", name="PIL"), ["Pillow"]),
+        (
+            ModuleNotFoundError(
+                "No module named 'marimo_missing.sub'",
+                name="marimo_missing.sub",
+            ),
+            ["marimo_missing"],
+        ),
+        (
+            DependencyNotFoundError("PIL is required", name="PIL"),
+            ["Pillow"],
+        ),
+        (
+            DependencyNotFoundError(
+                "google.genai is required", name="google.genai"
+            ),
+            ["google.genai"],
+        ),
+    ],
+)
+async def test_module_not_found_error_maps_to_pypi_name(
+    exc: ModuleNotFoundError, expected_packages: list[str]
+):
+    mock_app_state = MagicMock()
+    mock_app_state.mode = SessionMode.EDIT
+    mock_app_state.get_current_session_id.return_value = "test_session"
+    mock_app_state.get_current_session.return_value = MagicMock()
+    with (
+        patch("marimo._server.errors.AppState", return_value=mock_app_state),
+        patch(
+            "marimo._server.errors.send_message_to_consumer"
+        ) as mock_send_message,
+    ):
+        response = await handle_error(Request({"type": "http"}), exc)
+
+    assert response.status_code == 500
+    operation = mock_send_message.call_args.kwargs["operation"]
+    assert operation.packages == expected_packages
+
+
+async def test_missing_module_in_namespace_package_offers_dotted_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Namespace packages like `google` don't mean `google.genai` is installed."""
+    (tmp_path / "marimo_ns_pkg").mkdir()
+    monkeypatch.syspath_prepend(str(tmp_path))
+    mock_app_state = MagicMock()
+    mock_app_state.mode = SessionMode.EDIT
+    mock_app_state.get_current_session_id.return_value = "test_session"
+    mock_app_state.get_current_session.return_value = MagicMock()
+    with (
+        patch("marimo._server.errors.AppState", return_value=mock_app_state),
+        patch(
+            "marimo._server.errors.send_message_to_consumer"
+        ) as mock_send_message,
+    ):
+        exc = ModuleNotFoundError(
+            "No module named 'marimo_ns_pkg.genai'", name="marimo_ns_pkg.genai"
+        )
+        await handle_error(Request({"type": "http"}), exc)
+
+    operation = mock_send_message.call_args.kwargs["operation"]
+    assert operation.packages == ["marimo_ns_pkg.genai"]
+
+
+async def test_missing_submodule_of_installed_package_has_no_alert():
+    """An installed package missing a submodule is a version mismatch."""
+    mock_app_state = MagicMock()
+    mock_app_state.mode = SessionMode.EDIT
+    mock_app_state.get_current_session_id.return_value = "test_session"
+    mock_app_state.get_current_session.return_value = MagicMock()
+    with (
+        patch("marimo._server.errors.AppState", return_value=mock_app_state),
+        patch(
+            "marimo._server.errors.send_message_to_consumer"
+        ) as mock_send_message,
+    ):
+        exc = ModuleNotFoundError(
+            "No module named 'msgspec._events'", name="msgspec._events"
+        )
+        response = await handle_error(Request({"type": "http"}), exc)
+
+    assert response.status_code == 500
+    assert response.body == b'{"detail":"No module named \'msgspec._events\'"}'
+    mock_send_message.assert_not_called()

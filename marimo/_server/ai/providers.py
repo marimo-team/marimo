@@ -838,9 +838,10 @@ GITHUB_COPILOT_DEPENDENCY = Dependency(
 
 
 def _require_github_copilot_dependency() -> None:
-    if GITHUB_COPILOT_DEPENDENCY.has_required_version(
-        quiet=True
-    ) and DependencyManager.openai.has(quiet=True):
+    if (
+        GITHUB_COPILOT_DEPENDENCY.has_required_version()
+        and DependencyManager.openai.has()
+    ):
         return
 
     raise ManyModulesNotFoundError(

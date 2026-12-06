@@ -150,7 +150,7 @@ def _load_resolved_catalogs(
     """Resolve catalogs with the same PyIceberg configuration used at runtime."""
     # PyIceberg's `Config` reads the live process environment directly. Only
     # use it when the caller has not supplied an environment snapshot.
-    if environment is None and DependencyManager.pyiceberg.has(quiet=True):
+    if environment is None and DependencyManager.pyiceberg.has():
         from pyiceberg.utils.config import Config
 
         config = Config()

@@ -309,6 +309,21 @@ class TestDefaultDuckDBDepsEndToEnd:
         assert excinfo.value.source == "kernel"
 
 
+@pytest.mark.requires("duckdb")
+def test_sql_prompts_upgrade_for_outdated_duckdb() -> None:
+    """duckdb < 1.0 also disables SQL dependency analysis, so don't run on it."""
+    with (
+        patch.object(
+            DependencyManager.duckdb, "get_version", return_value="0.9.2"
+        ),
+        pytest.raises(ManyModulesNotFoundError) as excinfo,
+    ):
+        sql("SELECT 1")
+
+    # The dataframe library may also be missing, depending on the env.
+    assert excinfo.value.package_names[0] == "duckdb>=1.0.0"
+
+
 @pytest.mark.skipif(not HAS_SQLALCHEMY, reason="SQLAlchemy not installed")
 def test_empty_sql(
     sqlite_engine: sa.Engine, duckdb_connection: duckdb.DuckDBPyConnection
