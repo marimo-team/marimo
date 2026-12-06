@@ -180,26 +180,28 @@ def find_free_port(port: int, attempts: int = 100, addr: str = "") -> int:
     # Valid port range is 1-65535
     port = max(1, min(port, 65535))
 
-    if attempts == 0:
-        raise RuntimeError("Could not find a free port")
-
     # Based on logic from Jupyter server:
     # https://github.com/jupyter-server/jupyter_server/blob/56e2478a728ff292d8270e62d27dd50c316ee6b7/jupyter_server/serverapp.py#L2670
-    try:
-        sockets = _bind_sockets(port, addr)
-        sockets[0].close()
-        return port
-    except OSError as e:
-        if e.errno == errno.EADDRINUSE:
-            LOGGER.debug("Port %d already in use, trying another port.", port)
-        elif e.errno in (
-            errno.EACCES,
-            getattr(errno, "WSAEACCES", errno.EACCES),
-        ):
-            LOGGER.warning("Permission to listen on port %d denied.", port)
+    for candidate in range(port, 65536):
+        if attempts == 0:
+            raise RuntimeError("Could not find a free port")
+        attempts -= 1
+        try:
+            sockets = _bind_sockets(candidate, addr)
+            sockets[0].close()
+            return candidate
+        except OSError as e:
+            if e.errno == errno.EADDRINUSE:
+                LOGGER.debug(
+                    "Port %d already in use, trying another port.",
+                    candidate,
+                )
+            elif e.errno in (
+                errno.EACCES,
+                getattr(errno, "WSAEACCES", errno.EACCES),
+            ):
+                LOGGER.warning(
+                    "Permission to listen on port %d denied.", candidate
+                )
 
-    next_port = min(port + 1, 65535)
-    if next_port == port:
-        raise RuntimeError("No more ports available")
-
-    return find_free_port(next_port, attempts - 1, addr=addr)
+    raise RuntimeError("No more ports available")
