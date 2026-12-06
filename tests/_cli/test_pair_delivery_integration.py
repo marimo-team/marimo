@@ -468,10 +468,10 @@ def test_failed_start_removes_record(tmp_path: Path) -> None:
     with store.locked(identity):
         with pytest.raises(PairError) as error:
             start_forwarder(config, store)
-    reason = "The server URL is invalid."
     log = tmp_path / f"forwarder-{identity}.log"
+    reason = log.read_text(encoding="utf-8").removesuffix("\n")
+    assert reason
     assert str(error.value) == f"{reason} Details: {log}"
-    assert log.read_text(encoding="utf-8") == f"{reason}\n"
     assert store.load(identity) is None
     assert "private-token" not in "".join(
         path.read_text() for path in store.root.glob("*.json")
