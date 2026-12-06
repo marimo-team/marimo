@@ -79,7 +79,7 @@ async def test_snippets_with_multiple_markdown_cells() -> None:
     assert snippet.title == "Multi Markdown Snippet"
 
     html_sections = [s for s in snippet.sections if s.html is not None]
-    code_sections = [s for s in snippet.sections if s.code is not None]
+    code_sections = [s for s in snippet.sections if s.html is None]
 
     # Both markdown cells should be rendered as HTML sections
     assert len(html_sections) == 2, (
@@ -87,6 +87,12 @@ async def test_snippets_with_multiple_markdown_cells() -> None:
     )
     # The code cell should be rendered
     assert len(code_sections) == 1
+    assert code_sections[0].code == "x = 1 + 1"
+    # Markdown sections carry their source so they can be inserted too
+    assert all(
+        s.code is not None and s.code.startswith("mo.md(")
+        for s in html_sections
+    )
 
 
 total_snippets = len(list(read_snippet_filenames(True, [])))

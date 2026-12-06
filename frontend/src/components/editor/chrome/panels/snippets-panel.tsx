@@ -15,6 +15,7 @@ import { useAsyncData } from "@/hooks/useAsyncData";
 import { renderHTML } from "@/plugins/core/RenderHTML";
 import { ErrorBanner } from "@/plugins/impl/common/error-banner";
 import { PanelEmptyState } from "./empty-state";
+import { getSnippetCellsToInsert } from "./snippet-sections";
 
 import "./snippets-panel.css";
 import { EditorView } from "@codemirror/view";
@@ -128,16 +129,19 @@ const SnippetViewer: React.FC<{ snippet: Snippet; onClose: () => void }> = ({
   const { createCell } = useCellActions();
   const lastFocusedCellId = useLastFocusedCellId();
 
-  const handleInsertSnippet = () => {
+  const codeCells = getSnippetCellsToInsert(snippet, {
+    includeMarkdown: false,
+  });
+  const allCells = getSnippetCellsToInsert(snippet, { includeMarkdown: true });
+
+  const handleInsertCells = (cells: string[]) => {
     // Add below last focused cell in reverse order
-    for (const section of snippet.sections.toReversed()) {
-      if (section.code) {
-        createCell({
-          after: lastFocusedCellId,
-          code: section.code,
-          skipIfCodeExists: true,
-        });
-      }
+    for (const code of cells.toReversed()) {
+      createCell({
+        after: lastFocusedCellId,
+        code,
+        skipIfCodeExists: true,
+      });
     }
   };
 
@@ -161,15 +165,26 @@ const SnippetViewer: React.FC<{ snippet: Snippet; onClose: () => void }> = ({
       <div className="px-2 py-2 space-y-4 overflow-auto flex-1">
         <div className="flex justify-end">
           <HideInKioskMode>
-            <Button
-              className="float-right"
-              size="xs"
-              variant="outline"
-              onClick={handleInsertSnippet}
-            >
-              Insert snippet
-              <BetweenHorizontalStartIcon className="ml-2 h-4 w-4" />
-            </Button>
+            <div className="flex gap-2">
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => handleInsertCells(codeCells)}
+              >
+                Insert code
+                <BetweenHorizontalStartIcon className="ml-2 h-4 w-4" />
+              </Button>
+              {allCells.length > codeCells.length && (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => handleInsertCells(allCells)}
+                >
+                  Insert snippet
+                  <BetweenHorizontalStartIcon className="ml-2 h-4 w-4" />
+                </Button>
+              )}
+            </div>
           </HideInKioskMode>
         </div>
         {snippet.sections.map((section) => {
