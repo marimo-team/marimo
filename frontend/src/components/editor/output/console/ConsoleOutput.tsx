@@ -10,6 +10,7 @@ import {
 import React, { useEffect, useLayoutEffect, useState } from "react";
 import { ToggleButton } from "react-aria-components";
 import { pendingPdbInputAtom } from "@/core/codemirror/cells/debugger-state";
+import { cellShowsRestoredOutputAtom } from "@/core/executions";
 import { kioskModeAtom } from "@/core/mode";
 import { getRequestClient } from "@/core/network/requests";
 import { DebuggerControls } from "@/components/debugger/debugger-code";
@@ -27,6 +28,7 @@ import {
 } from "@/hooks/useInputHistory";
 import { useOverflowDetection } from "@/hooks/useOverflowDetection";
 import { useSelectAllContent } from "@/hooks/useSelectAllContent";
+import { OutputCellContext } from "@/plugins/core/output-cell";
 import { cn } from "@/utils/cn";
 import { invariant } from "@/utils/invariant";
 import { NameCellContentEditable } from "../../actions/name-cell-input";
@@ -49,13 +51,20 @@ export const CONSOLE_CLEAR_DEBOUNCE_MS = 200;
  * - Transitions to empty are delayed by CONSOLE_CLEAR_DEBOUNCE_MS,
  *   giving new outputs a chance to arrive and replace the old ones
  *   without a visible flicker.
+ * - Outputs restored from the session file are cleared at once, so they are
+ *   never shown once their cell runs and its output is trusted.
  */
-function useDebouncedConsoleOutputs<T>(outputs: T[]): T[] {
-  const [debouncedOutputs, setDebouncedOutputs] = useState(outputs);
+function useDebouncedConsoleOutputs<T>(outputs: T[], restored: boolean): T[] {
+  const [debounced, setDebounced] = useState({ outputs, restored });
+  const debouncedOutputs = debounced.outputs;
 
   // Non-empty outputs: apply immediately. Effect cleanup cancels pending clears.
   if (outputs.length > 0 && debouncedOutputs !== outputs) {
-    setDebouncedOutputs(outputs);
+    setDebounced({ outputs, restored });
+  }
+  // Restored outputs: clear at once.
+  if (outputs.length === 0 && debounced.restored && debouncedOutputs.length) {
+    setDebounced({ outputs, restored });
   }
 
   // Empty outputs: delay the clear so new outputs can arrive first
@@ -64,7 +73,7 @@ function useDebouncedConsoleOutputs<T>(outputs: T[]): T[] {
       return;
     }
     const timer = setTimeout(() => {
-      setDebouncedOutputs([]);
+      setDebounced({ outputs: [], restored: false });
     }, CONSOLE_CLEAR_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [outputs]);
@@ -83,13 +92,13 @@ interface Props {
   onSubmitDebugger: (text: string, inputId?: string) => void;
 }
 
-export const ConsoleOutput = (props: Props) => {
+export const ConsoleOutput = React.memo((props: Props) => {
   return (
     <ErrorBoundary>
       <ConsoleOutputInternal {...props} />
     </ErrorBoundary>
   );
-};
+});
 
 const ConsoleOutputInternal = (props: Props): React.ReactNode => {
   const ref = React.useRef<HTMLDivElement>(null);
@@ -112,7 +121,10 @@ const ConsoleOutputInternal = (props: Props): React.ReactNode => {
   } = props;
 
   // Debounce clearing to prevent flickering when cells re-run
-  const consoleOutputs = useDebouncedConsoleOutputs(rawConsoleOutputs);
+  const consoleOutputs = useDebouncedConsoleOutputs(
+    rawConsoleOutputs,
+    useAtomValue(cellShowsRestoredOutputAtom(cellId)),
+  );
 
   const kioskMode = useAtomValue(kioskModeAtom);
   const prompt = useAtomValue(pendingPdbInputAtom);
@@ -133,7 +145,7 @@ const ConsoleOutputInternal = (props: Props): React.ReactNode => {
   // always work perfectly when moved form the bottom and back.
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!el) {
+    if (!el || !hasOutputs) {
       return;
     }
     // N.B. This won't handle large jumps in the scroll position
@@ -146,7 +158,7 @@ const ConsoleOutputInternal = (props: Props): React.ReactNode => {
     if (distanceFromBottom < threshold) {
       el.scrollTop = scrollOffset;
     }
-  });
+  }, [consoleOutputs, hasOutputs, pdbInput, isExpanded, wrapText]);
 
   if (!hasOutputs && isInternalCellName(cellName)) {
     return null;
@@ -164,55 +176,17 @@ const ConsoleOutputInternal = (props: Props): React.ReactNode => {
     (output) => output.channel === "stdin",
   );
 
-  const getOutputString = (): string => {
-    const text = consoleOutputs
-      .filter((output) => output.channel !== "pdb")
-      .map((output) => processOutput(output))
-      .join("\n");
-    return text;
-  };
-
   return (
     <div className="relative group">
       {hasOutputs && (
-        <div className="absolute top-1 right-4 z-10 opacity-0 group-hover:opacity-100 flex items-center gap-1 print:hidden">
-          <CopyClipboardIcon
-            tooltip="Copy console output"
-            value={getOutputString}
-            className="h-4 w-4"
-          />
-          <Tooltip content={wrapText ? "Disable wrap text" : "Wrap text"}>
-            <span>
-              <ToggleButton
-                aria-label="Toggle text wrapping"
-                className="p-1 rounded bg-transparent text-muted-foreground data-hovered:text-foreground data-selected:text-foreground"
-                isSelected={wrapText}
-                onChange={setWrapText}
-              >
-                <WrapTextIcon className="h-4 w-4" />
-              </ToggleButton>
-            </span>
-          </Tooltip>
-          {(isOverflowing || isExpanded) && (
-            <Button
-              aria-label={isExpanded ? "Collapse output" : "Expand output"}
-              className="p-0 mb-px"
-              onClick={() => setIsExpanded(!isExpanded)}
-              size="xs"
-              variant={null}
-            >
-              {isExpanded ? (
-                <Tooltip content="Collapse output">
-                  <ChevronsDownUpIcon className="h-4 w-4" />
-                </Tooltip>
-              ) : (
-                <Tooltip content="Expand output">
-                  <ChevronsUpDownIcon className="h-4 w-4 " />
-                </Tooltip>
-              )}
-            </Button>
-          )}
-        </div>
+        <ConsoleOutputToolbar
+          consoleOutputs={consoleOutputs}
+          wrapText={wrapText}
+          setWrapText={setWrapText}
+          isExpanded={isExpanded}
+          setIsExpanded={setIsExpanded}
+          isOverflowing={isOverflowing}
+        />
       )}
       <div
         title={stale ? "This console output is stale" : undefined}
@@ -293,14 +267,14 @@ const ConsoleOutputInternal = (props: Props): React.ReactNode => {
           }
 
           return (
-            <React.Fragment key={key}>
+            <OutputCellContext key={key} value={cellId}>
               <OutputRenderer
                 cellId={cellId}
                 onRefactorWithAI={onRefactorWithAI}
                 message={output}
                 wrapText={wrapText}
               />
-            </React.Fragment>
+            </OutputCellContext>
           );
         })}
         <NameCellContentEditable
@@ -309,6 +283,71 @@ const ConsoleOutputInternal = (props: Props): React.ReactNode => {
           className="bg-(--slate-4) border-(--slate-4) hover:bg-(--slate-5) dark:border-(--sky-5) dark:bg-(--sky-6) dark:text-(--sky-12) text-(--slate-12) rounded-l rounded-br-lg absolute right-0 bottom-0 text-xs px-1.5 py-0.5 font-mono max-w-[75%] whitespace-nowrap overflow-hidden"
         />
       </div>
+    </div>
+  );
+};
+
+const ConsoleOutputToolbar = ({
+  consoleOutputs,
+  wrapText,
+  setWrapText,
+  isExpanded,
+  setIsExpanded,
+  isOverflowing,
+}: {
+  consoleOutputs: ConsoleOutputMessage[];
+  wrapText: boolean;
+  setWrapText: (wrap: boolean) => void;
+  isExpanded: boolean;
+  setIsExpanded: (expanded: boolean) => void;
+  isOverflowing: boolean;
+}) => {
+  const getOutputString = (): string => {
+    const text = consoleOutputs
+      .filter((output) => output.channel !== "pdb")
+      .map((output) => processOutput(output))
+      .join("\n");
+    return text;
+  };
+
+  return (
+    <div className="absolute top-1 right-4 z-10 opacity-0 group-hover:opacity-100 flex items-center gap-1 print:hidden">
+      <CopyClipboardIcon
+        tooltip="Copy console output"
+        value={getOutputString}
+        className="h-4 w-4"
+      />
+      <Tooltip content={wrapText ? "Disable wrap text" : "Wrap text"}>
+        <span>
+          <ToggleButton
+            aria-label="Toggle text wrapping"
+            className="p-1 rounded bg-transparent text-muted-foreground data-hovered:text-foreground data-selected:text-foreground"
+            isSelected={wrapText}
+            onChange={setWrapText}
+          >
+            <WrapTextIcon className="h-4 w-4" />
+          </ToggleButton>
+        </span>
+      </Tooltip>
+      {(isOverflowing || isExpanded) && (
+        <Button
+          aria-label={isExpanded ? "Collapse output" : "Expand output"}
+          className="p-0 mb-px"
+          onClick={() => setIsExpanded(!isExpanded)}
+          size="xs"
+          variant={null}
+        >
+          {isExpanded ? (
+            <Tooltip content="Collapse output">
+              <ChevronsDownUpIcon className="h-4 w-4" />
+            </Tooltip>
+          ) : (
+            <Tooltip content="Expand output">
+              <ChevronsUpDownIcon className="h-4 w-4 " />
+            </Tooltip>
+          )}
+        </Button>
+      )}
     </div>
   );
 };

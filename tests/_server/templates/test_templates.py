@@ -5,10 +5,11 @@ import json
 import shutil
 import tempfile
 import unittest
+from contextlib import contextmanager
 from copy import deepcopy
 from functools import partial
 from pathlib import Path
-from typing import Literal, cast
+from typing import TYPE_CHECKING, Literal, cast
 from unittest.mock import patch
 
 import pytest
@@ -40,9 +41,22 @@ from tests._server.templates.utils import (
 )
 from tests.mocks import snapshotter
 
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
 snapshot = snapshotter(__file__)
 default_config = merge_default_config({})
 default_config.package_management.manager = "uv"
+
+
+@contextmanager
+def _patch_template_version(version: str) -> Iterator[None]:
+    templates.get_version.cache_clear()
+    try:
+        with patch.object(templates, "__version__", version):
+            yield
+    finally:
+        templates.get_version.cache_clear()
 
 
 def _assert_no_leftover_replacements(result: str) -> None:
@@ -194,6 +208,63 @@ def test_page_config_by_mode(
     _assert_no_leftover_replacements(result)
     assert config == original_config
     assert overrides == original_overrides
+
+
+@pytest.mark.parametrize("page", ["edit", "run", "static"])
+@pytest.mark.parametrize(
+    "title",
+    ["Notebook title", "\\", '<Title & "quotes">', "Report {{ user_config }}"],
+)
+def test_page_config_preserves_title_placeholders(
+    page: str, title: str
+) -> None:
+    template = (Path(__file__).parent / "data" / "index.html").read_text()
+    app_config = _AppConfig.from_untrusted_dict(
+        {
+            "app_title": title,
+            "auto_download": ["{{ title }}", "+(1)]},//"],
+        }
+    )
+    if page == "static":
+        render = partial(
+            templates.static_notebook_template,
+            filepath="notebook.py",
+            code="",
+            code_hash="",
+            session_snapshot=NotebookSessionV1(
+                version=VERSION,
+                metadata=NotebookSessionMetadata(marimo_version="1.0.0"),
+                cells=[],
+            ),
+            notebook_snapshot=NotebookV1(
+                version=VERSION,
+                metadata=NotebookMetadata(marimo_version="1.0.0"),
+                cells=[],
+            ),
+            files={},
+        )
+    else:
+        render = partial(
+            templates.notebook_page_template,
+            base_url="",
+            filename="notebook.py",
+            mode=SessionMode.EDIT if page == "edit" else SessionMode.RUN,
+        )
+    result = render(
+        html=template,
+        user_config={},
+        config_overrides={},
+        server_token=SkewProtectionToken("token"),
+        app_config=app_config,
+    )
+
+    config = parse_mount_config(result)
+    assert config["appConfig"] == {
+        key: value
+        for key, value in app_config.asdict().items()
+        if value is not None and value != ""
+    }
+    assert f"<title>{html.escape(title)}</title>" in result
 
 
 @pytest.mark.parametrize("mode", ["edit", "home", "read", "gallery"])
@@ -1303,7 +1374,7 @@ mo.md("<img src=x onerror=alert(1)>")
         # jsdelivr treats `.dev` as a separate path segment, so dev versions
         # like "0.16.5.dev6+gabc" must be normalized to "0.16.5-dev6+gabc"
         # for the CDN URL to resolve.
-        with patch.object(templates, "__version__", "0.16.5.dev6+gabc"):
+        with _patch_template_version("0.16.5.dev6+gabc"):
             result = templates.static_notebook_template(
                 self.html,
                 self.user_config,
@@ -1328,7 +1399,7 @@ mo.md("<img src=x onerror=alert(1)>")
     def test_static_notebook_template_release_version_in_asset_url(
         self,
     ) -> None:
-        with patch.object(templates, "__version__", "0.16.5"):
+        with _patch_template_version("0.16.5"):
             result = templates.static_notebook_template(
                 self.html,
                 self.user_config,

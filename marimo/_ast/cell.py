@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING, Any, Literal
 import msgspec
 
 from marimo import _loggers
-from marimo._ast.parse import ast_parse
 from marimo._ast.sql_visitor import SQLRef, SQLVisitor
 from marimo._ast.visitor import ImportData, Language, Name, VariableData
 from marimo._messaging.msgspec_encoder import asdict
@@ -238,6 +237,24 @@ class CellImpl:
         self.config.configure(update)
         return self
 
+    def as_compiled(self) -> CellImpl:
+        """A copy as the compiler returns it.
+
+        Keeps the analysis of the code and drops the mutable fields: the
+        config and everything a runtime records on the cell.
+        """
+        return dataclasses.replace(
+            self,
+            config=CellConfig(),
+            import_workspace=ImportWorkspace(
+                is_import_block=self.import_workspace.is_import_block
+            ),
+            _status=RuntimeState(),
+            _run_result_status=RunResultStatus(),
+            _stale=CellStaleState(),
+            _output=CellOutput(),
+        )
+
     @property
     def runtime_state(self) -> RuntimeStateType | None:
         """Gets the current runtime state of the cell.
@@ -257,9 +274,12 @@ class CellImpl:
         return self._run_result_status.state
 
     def _get_sqls(self, raw: bool = False) -> list[str]:
+        # SQL lives in `.sql(...)` / `.execute(...)` calls.
+        if "sql" not in self.code and "execute" not in self.code:
+            return []
         try:
             visitor = SQLVisitor(raw=raw)
-            visitor.visit(ast_parse(self.code))
+            visitor.visit(self.mod)
             return visitor.get_sqls()
         except Exception:
             return []

@@ -11,7 +11,7 @@ import sys
 import threading
 import time
 from functools import partial
-from multiprocessing import get_context
+from multiprocessing import connection, get_context
 from multiprocessing.queues import Queue as MPQueue
 from pathlib import Path
 from textwrap import dedent
@@ -55,6 +55,7 @@ from marimo._session.managers import (
 )
 from marimo._session.model import ConnectionState, SessionMode
 from marimo._session.notebook import AppFileManager
+from marimo._session.requests import InstantiateNotebookRequest
 from marimo._session.session import (
     SessionImpl,
 )
@@ -177,6 +178,73 @@ async def test_kernel_manager_edit_mode() -> None:
     # these are known to be mp.Queue
     queue_manager.input_queue.join_thread()  # type: ignore
     queue_manager.control_queue.join_thread()  # type: ignore
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Windows streams over a loopback socket"
+)
+async def test_edit_kernel_streams_without_a_listening_port(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def no_listening(*_args: Any, **_kwargs: Any) -> NoReturn:
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(connection, "Listener", no_listening)
+    queue_manager = QueueManagerImpl(use_multiprocessing=True)
+    kernel_manager = KernelManagerImpl(
+        queue_manager=queue_manager,
+        mode=SessionMode.EDIT,
+        configs={},
+        app_metadata=app_metadata,
+        config_manager=get_default_config_manager(current_path=None),
+        virtual_file_storage="shared_memory",
+        redirect_console_to_browser=False,
+    )
+    await kernel_manager.start_kernel()
+    # Startup must not return before the kernel can survive an interrupt.
+    kernel_manager.interrupt_kernel()
+
+    async def receive_message() -> NotificationMessage:
+        while not kernel_manager.kernel_connection.poll():  # noqa: ASYNC110
+            await asyncio.sleep(0.01)
+        return deserialize_kernel_message(
+            kernel_manager.kernel_connection.recv()
+        )
+
+    async def completed_run() -> None:
+        while not isinstance(
+            await receive_message(), CompletedRunNotification
+        ):
+            pass
+
+    try:
+        queue_manager.put_control_request(
+            CreateNotebookCommand(
+                execution_requests=(
+                    ExecuteCellCommand(cell_id="1", code="x = 1"),
+                ),
+                cell_ids=("1",),
+                set_ui_element_value_request=UpdateUIElementCommand(
+                    object_ids=[], values=[]
+                ),
+                auto_run=True,
+            )
+        )
+        await asyncio.wait_for(completed_run(), timeout=30)
+
+        queue_manager.put_control_request(
+            ExecuteCellsCommand(
+                execution_requests=[
+                    ExecuteCellCommand(
+                        cell_id="1", code="import os; os._exit(0)"
+                    )
+                ]
+            )
+        )
+        with pytest.raises(EOFError):
+            await asyncio.wait_for(completed_run(), timeout=30)
+    finally:
+        kernel_manager.close_kernel()
 
 
 _INTERRUPT_DEADLINE_SECONDS = 30
@@ -1215,12 +1283,8 @@ def __():
         )
 
         # Create a mock session consumer
-        session_consumer = MagicMock()
-        session_consumer.connection_state.return_value = ConnectionState.OPEN
-        operations: list[Any] = []
-        session_consumer.notify = lambda op, *_args: operations.append(
-            deserialize_kernel_message(op)
-        )
+        session_consumer = MockSessionConsumer()
+        operations = session_consumer.notify_calls
 
         # Create a session
         await session_manager.create_session(
@@ -1759,3 +1823,40 @@ async def test_session_script_stays_below_environment_and_explicit_overrides(
         )
     finally:
         session.close()
+
+
+@pytest.mark.parametrize("fail_first", [False, True])
+async def test_session_instantiates_only_once_per_kernel(
+    fail_first: bool,
+) -> None:
+    request = InstantiateNotebookRequest(
+        object_ids=[], values=[], auto_run=False
+    )
+    for _ in range(2):
+        session = SessionImpl(
+            session_view=SessionView(),
+            initialization_id="notebook.py",
+            session_consumer=MagicMock(),
+            kernel_manager=MagicMock(spec=KernelManagerImpl),
+            app_file_manager=AppFileManager.from_app(InternalApp(App())),
+            config_manager=get_default_config_manager(current_path=None),
+            ttl_seconds=None,
+            extensions=[],
+        )
+        received = MagicMock()
+        session._event_bus.emit_received_command = received
+        try:
+            if fail_first:
+                received.side_effect = RuntimeError("submission failed")
+                with pytest.raises(RuntimeError, match="submission failed"):
+                    session.instantiate(request, http_request=None)
+                received.side_effect = None
+                received.reset_mock()
+            for _ in range(10):
+                session.instantiate(request, http_request=None)
+            received.assert_called_once()
+            assert isinstance(
+                received.call_args.args[1], CreateNotebookCommand
+            )
+        finally:
+            session.close()

@@ -17,11 +17,18 @@ from marimo._core.errors import (
     DecisionRequired,
     Invalid,
     NotFound,
+    PreconditionFailed,
 )
 from marimo._core.executions import Executions
 from marimo._core.host import Host
 from marimo._core.notebook import Notebook
-from marimo._runtime.commands import RenameNotebookCommand
+from marimo._core.result import Err, Ok, Result
+from marimo._runtime.commands import (
+    RenameNotebookCommand,
+    UpdateAgentAttachmentsCommand,
+)
+from marimo._server.app_defaults import AppDefaults
+from marimo._server.extensions.notebook import NotebookExtensions
 from marimo._server.host import OPERATIONS, document as documents
 from marimo._server.host.analysis import HostAnalyzer
 from marimo._server.host.backend import RequestMetadata, SessionBackend
@@ -118,6 +125,8 @@ class SessionBridge(SessionEventListener):
         self.host: Host = Host(
             operations=OPERATIONS if manager.mode is SessionMode.EDIT else ()
         )
+        self._extensions: dict[protocol.NotebookId, NotebookExtensions] = {}
+        self._closed = False
         self._backends: dict[protocol.NotebookId, SessionBackend] = {}
         self._index: WorkspaceIndex | None = (
             WorkspaceIndex(
@@ -132,7 +141,7 @@ class SessionBridge(SessionEventListener):
             else None
         )
         self._unsubscribe = self.host.subscribe(
-            self._on_host_event, kinds={"notebook"}
+            self._on_host_event, kinds={"attachment", "notebook"}
         )
 
     @property
@@ -154,6 +163,10 @@ class SessionBridge(SessionEventListener):
     def close(self) -> None:
         self._manager.event_bus.unsubscribe(self)
         self._unsubscribe()
+        self._closed = True
+        for extensions in self._extensions.values():
+            extensions.close()
+        self._extensions.clear()
 
     def notebook_for_session(self, session: Session) -> Notebook | None:
         """Return the host notebook that owns this session's runtime."""
@@ -225,16 +238,20 @@ class SessionBridge(SessionEventListener):
             saved_etag = document.etag if session is None else None
             if session is not None and loaded is not None:
                 saved_etag = Document(loaded.cells, loaded.app_config).etag
-            backend = self._make_backend(record.id, sink)
-            return Notebook(
+            executions = await self._restore(file, cells)
+            if self._closed:
+                raise NotFound("The host has closed")
+            notebook = Notebook(
                 record.id,
                 document,
-                await self._restore(file, cells),
-                backend,
+                executions,
+                self._make_backend(record.id, sink),
                 sink,
                 saved_etag=saved_etag,
                 analyzer=HostAnalyzer(),
             )
+            self._extensions[record.id] = NotebookExtensions(notebook)
+            return notebook
 
     async def _restore(
         self, file: Path | None, cells: Sequence[DocumentCell]
@@ -256,21 +273,18 @@ class SessionBridge(SessionEventListener):
         # The text is read first, so that a change landing between the
         # two reads makes the next save ask rather than overwrite.
         text = _read_text(file)
-        cells, app_config = documents.from_file_manager(
-            self._file_manager(str(file))
-        )
+        cells, app_config = documents.from_file(str(file), self._defaults())
         return _FileContents(text, cells, app_config)
 
+    def _defaults(self) -> AppDefaults | None:
+        if self._config_manager is None:
+            return None
+        return AppDefaults.from_config_manager(self._config_manager)
+
     def _file_manager(self, path: str) -> AppFileManager:
-        from marimo._server.app_defaults import AppDefaults
         from marimo._session.notebook import AppFileManager
 
-        defaults = (
-            None
-            if self._config_manager is None
-            else AppDefaults.from_config_manager(self._config_manager)
-        )
-        return AppFileManager(path, defaults=defaults)
+        return AppFileManager(path, defaults=self._defaults())
 
     async def save(
         self,
@@ -279,7 +293,7 @@ class SessionBridge(SessionEventListener):
         if_match: Sequence[str] | None,
         decisions: Mapping[str, str] | None = None,
         request_id: str,
-    ) -> protocol.EditResponse:
+    ) -> Result[protocol.EditResponse, PreconditionFailed | DecisionRequired]:
         """Write the document to its file and record the revision written.
 
         With a session attached, the session's own file manager writes
@@ -316,15 +330,19 @@ class SessionBridge(SessionEventListener):
                 raise Conflict("The notebook has no file to save to")
             # Check and snapshot only after waiting for the file lock.
             if if_match is not None:
-                notebook.require_revision(if_match)
+                current = notebook.require_revision(if_match)
+                if not current.ok:
+                    return current
             revision = notebook.document
             session = self.session_for_notebook(notebook.id)
             if session is None and await self._file_changed(notebook.id, file):
                 answer = (decisions or {}).get(_FILE_CHANGED.id)
                 if answer is None:
-                    raise DecisionRequired(
-                        "The file changed outside marimo",
-                        decisions=(_FILE_CHANGED,),
+                    return Err(
+                        DecisionRequired(
+                            "The file changed outside marimo",
+                            decisions=(_FILE_CHANGED,),
+                        )
                     )
                 if answer == "reload":
                     return await self._reload(
@@ -355,7 +373,7 @@ class SessionBridge(SessionEventListener):
             if session is None:
                 self._file_texts[notebook.id] = text
             document = notebook.mark_saved(etag, request_id=request_id)
-            return protocol.EditResponse(document=document, cells={})
+            return Ok(protocol.EditResponse(document=document, cells={}))
 
     def _write(
         self,
@@ -403,18 +421,25 @@ class SessionBridge(SessionEventListener):
         notebook: Notebook,
         file: Path,
         before: protocol.Etag,
-        request_id: str,
-    ) -> protocol.EditResponse:
+        request_id: str | None,
+    ) -> Result[protocol.EditResponse, PreconditionFailed]:
         """Replace the document with the file's contents as the saved revision."""
         loaded = await self._load(file)
         if loaded is None:
             raise Conflict("The notebook file could not be loaded")
         # An edit may have landed while the file was read. Replacing the
         # document now would lose it.
-        notebook.require_revision([before])
+        current = notebook.require_revision([before])
+        if not current.ok:
+            return current
         self._file_texts[notebook.id] = loaded.text
-        return notebook.replace(
-            loaded.cells, loaded.app_config, saved=True, request_id=request_id
+        return Ok(
+            notebook.replace(
+                loaded.cells,
+                loaded.app_config,
+                saved=True,
+                request_id=request_id,
+            )
         )
 
     async def edit(
@@ -423,32 +448,89 @@ class SessionBridge(SessionEventListener):
         changes: Sequence[protocol.Change],
         *,
         request_id: str,
-    ) -> protocol.EditResponse:
+    ) -> Result[protocol.EditResponse, PreconditionFailed]:
         """Apply an edit to the document, and to the session when there is one.
 
         The file is not written. The session mirrors the edit back with
         its own app config, so the response carries the document as it
         stands after that, which is the one the client reads next.
 
+        Returns `PreconditionFailed` if a precondition is stale.
+
         Raises:
-            PreconditionFailed: If a precondition is stale.
             Invalid: If a change could not apply to any state.
         """
         notebook = await self.host.notebook(notebook_id)
-        response = notebook.edit(changes, request_id=request_id)
+        edited = notebook.edit(changes, request_id=request_id)
+        if not edited.ok:
+            return edited
+        response = edited.value
         session = self.session_for_notebook(notebook.id)
         if session is None:
-            return response
+            return edited
         self._mirrored.pop(notebook.id, None)
         documents.apply_to_session(
             session, notebook.document, self._put_for(notebook.id)
         )
         mirrored = self._mirrored.pop(notebook.id, None)
         if mirrored is None:
-            return response
-        return protocol.EditResponse(
-            cells=response.cells, document=mirrored.document
+            return edited
+        return Ok(
+            protocol.EditResponse(
+                cells=response.cells, document=mirrored.document
+            )
         )
+
+    async def extensions(
+        self, notebook_id: protocol.NotebookId
+    ) -> NotebookExtensions:
+        """Load the editor notebook and return its scoped handlers."""
+        await self.host.notebook(notebook_id)
+        try:
+            return self._extensions[notebook_id]
+        except KeyError:
+            raise NotFound(f"No editor notebook {notebook_id}") from None
+
+    def initial_events(
+        self,
+        cursor: str | None,
+        kinds: set[str] | None = None,
+        *,
+        notebook_id: protocol.NotebookId | None,
+        run_id: str | None = None,
+        include_session: bool = False,
+    ) -> list[RoutedEvent]:
+        """Return the events that bring a subscriber up to date.
+
+        A fresh notebook snapshot or a reset includes each matching
+        extension record before the final `ready` event. A valid cursor
+        uses the event log, where extension updates retain their original
+        order and request IDs.
+        """
+        events = self.host.events(
+            cursor, notebook_id=notebook_id, kinds=kinds, run_id=run_id
+        )
+        if notebook_id is None or (
+            cursor is not None
+            and not isinstance(events[0].event, protocol.ResetEvent)
+        ):
+            return events
+        ready = events.pop()
+        extensions = self._extensions.get(notebook_id)
+        if extensions is not None:
+            events.extend(
+                event
+                for event in extensions.snapshot()
+                if event.wanted(kinds, run_id)
+            )
+        if include_session:
+            events.extend(
+                event
+                for event in self.session_snapshot(notebook_id)
+                if event.wanted(kinds, run_id)
+            )
+        events.append(ready)
+        return events
 
     def session_snapshot(
         self, notebook_id: protocol.NotebookId
@@ -501,6 +583,26 @@ class SessionBridge(SessionEventListener):
             return
         cells, app_config = documents.from_session(session)
         notebook.replace(cells, app_config, saved=True)
+
+    def _send_attachment_snapshot(
+        self, notebook_id: protocol.NotebookId
+    ) -> None:
+        if self.app_sessions is not None:
+            return
+        session = self.session_for_notebook(notebook_id)
+        if session is None:
+            return
+        try:
+            notebook = self.host.peek_notebook(notebook_id)
+        except NotFound:
+            return
+        if notebook is not None:
+            session.put_control_request(
+                UpdateAgentAttachmentsCommand(
+                    attachments=tuple(notebook.attachments)
+                ),
+                from_consumer_id=None,
+            )
 
     # TODO(MO-7927): Following the editor's config ends when the notebook
     # owns the app config and the editor changes it through the host.
@@ -603,7 +705,10 @@ class SessionBridge(SessionEventListener):
         if notebook is not None:
             notebook.mark_saved(etag)
 
-    def _mirror(self, notebook_id: protocol.NotebookId) -> None:
+    # TODO(MO-7927): Remove this mirror. https://linear.app/marimo/issue/MO-7927
+    def _mirror(
+        self, notebook_id: protocol.NotebookId, *, saved: bool = False
+    ) -> None:
         """Bring the document up to date with the session's after it changed."""
         session = self.session_for_notebook(notebook_id)
         try:
@@ -613,7 +718,9 @@ class SessionBridge(SessionEventListener):
         if session is None or notebook is None:
             return
         cells, app_config = documents.from_session(session)
-        self._mirrored[notebook_id] = notebook.replace(cells, app_config)
+        self._mirrored[notebook_id] = notebook.replace(
+            cells, app_config, saved=saved
+        )
 
     def _project_path(self, path: Path) -> Path:
         root = self.index.root
@@ -768,6 +875,23 @@ class SessionBridge(SessionEventListener):
                 return ()
             return [cell.id for cell in notebook.document]
 
+        def session_attached(
+            runtime_id: protocol.RuntimeId, session: Session
+        ) -> None:
+            self._send_attachment_snapshot(notebook_id)
+            try:
+                self._attach_document(notebook_id)
+                if extensions := self._extensions.get(notebook_id):
+                    extensions.attach(runtime_id, session)
+            except BaseException:
+                self._detach_document(notebook_id, session)
+                raise
+
+        def session_detached(session: Session) -> None:
+            if extensions := self._extensions.get(notebook_id):
+                extensions.detach()
+            self._detach_document(notebook_id, session)
+
         backend = SessionBackend(
             notebook_id,
             file_key,
@@ -775,25 +899,32 @@ class SessionBridge(SessionEventListener):
             observe,
             sink,
             cell_order=cell_order,
-            document_changed=lambda: self._mirror(notebook_id),
-            session_attached=lambda: self._attach_document(notebook_id),
-            session_detached=lambda session: self._detach_document(
-                notebook_id, session
+            document_changed=lambda saved: self._mirror(
+                notebook_id, saved=saved
             ),
+            session_attached=session_attached,
+            session_detached=session_detached,
             request_metadata=self._request_metadata,
         )
         self._backends[notebook_id] = backend
         return backend
 
     def _on_host_event(self, event: RoutedEvent) -> None:
-        if (
-            isinstance(event.event, protocol.NotebookRemovedEvent)
-            and event.notebook_id is not None
+        notebook_id = event.notebook_id
+        if notebook_id is None:
+            return
+        if isinstance(event.event, protocol.NotebookRemovedEvent):
+            if extensions := self._extensions.pop(notebook_id, None):
+                extensions.close()
+            self._backends.pop(notebook_id, None)
+            self._file_texts.pop(notebook_id, None)
+            self._rebaselining.pop(notebook_id, None)
+            self._mirrored.pop(notebook_id, None)
+        elif isinstance(
+            event.event,
+            (protocol.AttachmentEvent, protocol.AttachmentRemovedEvent),
         ):
-            self._backends.pop(event.notebook_id, None)
-            self._file_texts.pop(event.notebook_id, None)
-            self._rebaselining.pop(event.notebook_id, None)
-            self._mirrored.pop(event.notebook_id, None)
+            self._send_attachment_snapshot(notebook_id)
 
     async def adopt(self, session: Session) -> Notebook | None:
         """Expose the notebook selected by the existing session lifecycle."""
@@ -808,20 +939,10 @@ class SessionBridge(SessionEventListener):
         if self.app_sessions is not None:
             notebook_id = self.app_sessions.register(session)
             notebook = self.host.notebooks[notebook_id]
+        elif path is None:
+            notebook = self.index.untitled(session.initialization_id)
         else:
-            notebook = self.index.notebook_for(path)
-            if notebook is None:
-                notebook = (
-                    self.index.untitled(session.initialization_id)
-                    if path is None
-                    else self.index.ensure(path)
-                )
-            if notebook is None and path is not None:
-                try:
-                    notebook = self.index.register_open_notebook(path)
-                except HTTPException as exc:
-                    if exc.status_code != HTTPStatus.NOT_FOUND:
-                        raise
+            notebook = self._record(path)
         if notebook is None:
             LOGGER.debug("Not publishing session for %s", path)
             return None
@@ -830,6 +951,50 @@ class SessionBridge(SessionEventListener):
         except Conflict:
             LOGGER.debug("Not publishing a second session for %s", path)
             return None
+
+    def _record(self, path: str) -> protocol.Notebook | None:
+        """The catalog record for a notebook file, added if it is new."""
+        notebook = self.index.notebook_for(path) or self.index.ensure(path)
+        if notebook is None:
+            try:
+                notebook = self.index.register_open_notebook(path)
+            except HTTPException as exc:
+                if exc.status_code != HTTPStatus.NOT_FOUND:
+                    raise
+        return notebook
+
+    async def notebook_at(self, file_key: str) -> Notebook | None:
+        """Load the notebook whose file a session under `file_key` opens.
+
+        A document read earlier is read again, so it has the cells the
+        session is about to load, unless it has edits the file does not.
+
+        Return `None` for an app, a notebook without a file, and a file
+        that cannot be read, which the session reports when it starts.
+        """
+        if self.app_sessions is not None:
+            return None
+        path = self._manager.resolve_file_key(file_key)
+        if path is None:
+            return None
+        record = self._record(path)
+        if record is None:
+            return None
+        try:
+            notebook = self.host.peek_notebook(record.id)
+            if notebook is None:
+                return await self.host.notebook(record.id)
+            async with self._files_lock:
+                if (
+                    self.session_for_notebook(record.id) is None
+                    and notebook.saved_etag == notebook.document.etag
+                ):
+                    await self._reload(
+                        notebook, Path(path), notebook.document.etag, None
+                    )
+        except Conflict:
+            return None
+        return notebook
 
     async def bind(
         self, notebook_id: protocol.NotebookId, session: Session

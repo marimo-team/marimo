@@ -21,10 +21,13 @@ from marimo._messaging.notification import StartupLogsNotification
 from marimo._runtime.commands import SerializedCLIArgs
 from marimo._runtime.parent_poller import start_parent_poller
 from marimo._server.api import lifespans
+from marimo._server.api.utils import format_url_host
 from marimo._server.config import (
     StarletteServerStateInit,
 )
+from marimo._server.host import HOST_API_PATH
 from marimo._server.host.lifespan import host as host_lifespan
+from marimo._server.host.record import host_url
 from marimo._server.lsp import CompositeLspServer, NoopLspServer
 from marimo._server.registry import LIFESPAN_REGISTRY
 from marimo._server.session_manager import SessionManager
@@ -208,8 +211,6 @@ def start(
     """
     Start the server.
     """
-    import packaging.version
-
     config_reader = config_manager
     server_config = config_reader.get_config(hide_secrets=False).server
     is_edit = mode == SessionMode.EDIT
@@ -301,6 +302,15 @@ def start(
         is_multi and config_reader.get_config().experimental.isolate_apps
     )
 
+    agent_messaging_url = None
+    if is_edit:
+        local_host_url = host_url(host, port, base_url)
+        if local_host_url is not None:
+            agent_messaging_url = local_host_url.removesuffix(HOST_API_PATH)
+        else:
+            url_host = format_url_host(host, port)
+            agent_messaging_url = f"http://{url_host}:{port}{base_url}"
+
     session_manager = SessionManager(
         workspace=workspace,
         mode=mode,
@@ -320,6 +330,7 @@ def start(
         sandbox=sandbox is not None,
         isolate_apps=isolate_apps,
         execute_opengraph_generators=execute_opengraph_generators,
+        agent_messaging_url=agent_messaging_url,
     )
 
     log_level = "info" if development_mode else "error"
@@ -395,28 +406,9 @@ def start(
     # requires SelectorEventLoop).
     initialize_asyncio()
 
-    if packaging.version.Version(
-        uvicorn.__version__
-    ) >= packaging.version.Version("0.36.0"):
-        # uvicorn 0.36.0 introduced custom event loop policies, and uses a loop
-        # factory instead of asyncio's global event loop policy (the latter was
-        # deprecated in Python 3.14).
-        #
-        # We have to use a SelectorEventLoop on Windows in particular (because
-        # we use the add_reader API); Selector is already the default on Unix.
-        #
-        # The syntax is awkward: <module>:function
-        edit_loop_policy = "asyncio:SelectorEventLoop"
-    else:
-        # Older versions of uvicorn use the globally configured event
-        # loop policy
-        edit_loop_policy = "asyncio"
-
-    # Under uvloop, reading the socket we monitor under add_reader()
-    # occasionally throws BlockingIOError (errno 11, or errno 35,
-    # ...). RUN mode no longer uses a socket (it has no IPC) but EDIT
-    # does, so force asyncio.
-    loop_policy = edit_loop_policy if mode == SessionMode.EDIT else "auto"
+    # Edit mode uses add_reader() for kernel IPC. Use a selector loop on
+    # Windows and avoid intermittent BlockingIOError under uvloop.
+    loop_policy = "asyncio:SelectorEventLoop" if is_edit else "auto"
 
     server = uvicorn.Server(
         uvicorn.Config(

@@ -107,7 +107,15 @@ vi.mock("@/core/wasm/store", () => ({
 // Import after all mocks are set up
 import { store } from "@/core/state/jotai";
 import { initialModeAtom } from "@/core/mode";
-import type { NotebookReplica } from "@/core/notebook/replica";
+import {
+  createNotebookReplica,
+  createReplicaFrame,
+  type NotebookReplica,
+} from "@/core/notebook/replica";
+import { MockExecutions } from "@/__mocks__/executions";
+import { mockAnimationFrames } from "@/__mocks__/animation-frames";
+import { fixtureMessages } from "@/core/notebook/replica/__tests__/fixtures";
+import { notebookIsRunningAtom } from "@/core/executions";
 import { activeNotebookReplicaAtom } from "@/core/session/active-notebook";
 import { fallbackFileStore, notebookFileStore } from "../store";
 import { getWasmWorkerName, PyodideBridge } from "../bridge";
@@ -521,6 +529,70 @@ it("signals an interrupt once across pending, completed, and lost-reply retries"
   } finally {
     buffer[0] = 0;
     clock.mockRestore();
+    store.set(initialModeAtom, undefined);
+  }
+});
+
+it("cancels a received running event before the display frame catches up", async () => {
+  vi.clearAllMocks();
+  const advanceFrame = mockAnimationFrames();
+  store.set(initialModeAtom, "read");
+  rpcListeners.initialized();
+  mockNotebookSubscribe.mockResolvedValue(undefined);
+  mockNotebookUnsubscribe.mockResolvedValue(undefined);
+  const backend = await PyodideBridge.INSTANCE.createNotebookBackend();
+  const replica = createNotebookReplica(store);
+  store.set(activeNotebookReplicaAtom, replica);
+  const lifetime = new AbortController();
+  const frame = createReplicaFrame(store, replica, { signal: lifetime.signal });
+  const disconnect = replica.connect(backend, { onNotification: vi.fn() });
+  const buffer = workerState.interruptBuffer!;
+  buffer[0] = 0;
+  try {
+    await vi.waitFor(() =>
+      expect(mockNotebookSubscribe).toHaveBeenCalledOnce(),
+    );
+    const [{ id }] = mockNotebookSubscribe.mock.calls[0];
+    const receive = (event: unknown) =>
+      rpcListeners.notebookEvent({ id, event: JSON.stringify(event) });
+    fixtureMessages("notebook-events.sse").forEach(receive);
+    advanceFrame();
+    const before = store.get(frame.executionsAtom);
+    const run = {
+      id: "run-cancel-before-frame",
+      notebook_id: "n1",
+      runtime_id: "r1",
+      origin: { kind: "code", code: "pass" },
+      created_at: "2026-10-01T09:20:00Z",
+      state: { status: "running", started_at: "2026-10-01T09:20:11Z" },
+    };
+    receive({ event: "run", id: "1000", data: { run } });
+    receive({
+      event: "execution",
+      id: "1001",
+      data: { execution: { ...MockExecutions.running("c1"), run_id: run.id } },
+    });
+    expect(store.get(notebookIsRunningAtom)).toBe(true);
+    expect(store.get(frame.executionsAtom)).toBe(before);
+    expect(buffer[0]).toBe(0);
+    mockNotebookCall.mockImplementationOnce(async () => {
+      expect(buffer[0]).toBe(2);
+      return { status: 202, body: run };
+    });
+    expect((await backend.notebook("n1").cancel({ runId: run.id })).ok).toBe(
+      true,
+    );
+    expect(buffer[0]).toBe(2);
+    expect(store.get(frame.executionsAtom)).toBe(before);
+    advanceFrame();
+    expect(store.get(frame.executionsAtom)).toBe(
+      store.get(replica.executionsAtom),
+    );
+  } finally {
+    lifetime.abort();
+    disconnect();
+    buffer[0] = 0;
+    store.set(activeNotebookReplicaAtom, null);
     store.set(initialModeAtom, undefined);
   }
 });

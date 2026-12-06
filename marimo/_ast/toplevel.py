@@ -8,17 +8,18 @@ from typing import TYPE_CHECKING, Literal, get_args
 from marimo._ast.app import InternalApp
 from marimo._ast.cell import CellConfig, CellImpl
 from marimo._ast.compiler import compile_cell
-from marimo._ast.dedent import split_source_lines
 from marimo._ast.names import (
     DEFAULT_CELL_NAME,
     SETUP_CELL_NAME,
     TOPLEVEL_CELL_PREFIX,
 )
+from marimo._ast.serialization import CellAnalysis
 from marimo._ast.variables import BUILTINS
 from marimo._ast.visitor import AnnotationData, Name, VariableData
 from marimo._runtime.dataflow import topological_sort
 from marimo._runtime.dataflow.topology import GraphTopology
 from marimo._types.ids import CellId_t
+from marimo._utils.memoize import lru_cache_with_copy
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -55,22 +56,19 @@ TopLevelHints = Literal["Valid"] | TopLevelInvalidHints
 HINT_VALID: Literal["Valid"] = "Valid"
 
 
-def has_trailing_comment(cell: CellImpl) -> bool:
-    """Whether the cell's last nonblank line is an unindented comment."""
-    # Only blank lines and comments can follow the last statement.
-    body = cell.mod.body
-    tail = split_source_lines(cell.code)[body[-1].end_lineno if body else 0 :]
-    return next(
-        (line.startswith("#") for line in reversed(tail) if line.strip()),
-        False,
-    )
-
-
 class TopLevelType(Enum):
     CELL = "cell"
     TOPLEVEL = "toplevel"
     UNPARSABLE = "unparsable"
     UNRESOLVED = "unresolved"
+
+
+@lru_cache_with_copy(
+    maxsize=4096, copy_result=CellAnalysis.copy_for_extraction
+)
+def _compile_for_serialization(code: str, cell_id: CellId_t) -> CellAnalysis:
+    # Local names are mangled with the cell ID, so it belongs in the key.
+    return CellAnalysis.from_cell(compile_cell(code, cell_id=cell_id))
 
 
 class TopLevelStatus:
@@ -90,7 +88,7 @@ class TopLevelStatus:
         self.previous_name = name
         self._type: TopLevelType = TopLevelType.UNPARSABLE
         self.dependencies: set[Name] = set()
-        self._cell = compiled
+        self.analysis = CellAnalysis.from_cell(compiled) if compiled else None
         self.hint: TopLevelHints | None = None
 
         self.code = code
@@ -120,11 +118,11 @@ class TopLevelStatus:
         if toplevel is None:
             toplevel = set()
 
-        if self._cell is None:
+        if self.analysis is None:
             try:
-                self._cell = compile_cell(
-                    self.code, cell_id=self.cell_id
-                ).configure(self.cell_config)
+                self.analysis = _compile_for_serialization(
+                    self.code, self.cell_id
+                )
             except SyntaxError:
                 # Keep default
                 self.type = TopLevelType.UNPARSABLE
@@ -132,7 +130,7 @@ class TopLevelStatus:
                 return
 
         # Check that def matches the single definition
-        var = self._cell.toplevel_variable
+        var = self.analysis.toplevel_variable
         if var is None:
             self.demote(HINT_NOT_SINGLE)
             return
@@ -141,14 +139,14 @@ class TopLevelStatus:
             self.demote(HINT_NO_PRIVATES)
             return
 
-        (self.name,) = self._cell.defs
+        (self.name,) = self.analysis.defs
         if self.name in ("app", "__generated_with", "__name__"):
             self.demote(HINT_BAD_NAME)
             return
 
         # Trailing comments are not allowed, since no easy way to recapture
         # them.
-        if has_trailing_comment(self._cell):
+        if self.analysis.trailing_comment:
             self.demote(HINT_HAS_COMMENT)
             return
 
@@ -166,7 +164,7 @@ class TopLevelStatus:
         # SQL refs are runtime dependencies, not definition-time dependencies.
         # Exclude them from top-level resolution so SQL-using functions are not
         # incorrectly demoted. General ref tracking in visitor.py is unchanged.
-        dependent_refs = (self._cell.refs - self._cell.sql_refs.keys()) - (
+        dependent_refs = set(self.analysis.refs - self.analysis.sql_refs) - (
             allowed_refs | toplevel
         )
         if not dependent_refs:
@@ -187,16 +185,16 @@ class TopLevelStatus:
         self.hint = hint
 
     @property
-    def defs(self) -> set[Name]:
-        if self._cell is None:
-            return set()
-        return self._cell.defs
+    def defs(self) -> frozenset[Name]:
+        if self.analysis is None:
+            return frozenset()
+        return self.analysis.defs
 
     @property
-    def refs(self) -> set[Name]:
-        if self._cell is None:
-            return set()
-        return self._cell.refs
+    def refs(self) -> frozenset[Name]:
+        if self.analysis is None:
+            return frozenset()
+        return self.analysis.refs
 
     @property
     def type(self) -> TopLevelType:
@@ -373,15 +371,15 @@ class TopLevelExtraction:
         variables = {}
 
         for status in self.statuses:
-            if status._cell:
+            if status.analysis:
                 # init_variable_data is a collected on the visitor level
                 # if a var is first defined with a type like:
                 #   x: int = 1
-                variables.update(status._cell.init_variable_data)
+                variables.update(status.analysis.init_variable_data)
         # Top level defs can also be "variables" since exposed.
         for var, status in self.toplevel.items():
-            if status._cell:
-                toplevel_variable = status._cell.toplevel_variable
+            if status.analysis:
+                toplevel_variable = status.analysis.toplevel_variable
                 if toplevel_variable:
                     variables[var] = toplevel_variable
         self._variables = variables

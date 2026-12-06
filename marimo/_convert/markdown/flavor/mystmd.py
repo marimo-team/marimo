@@ -24,6 +24,7 @@ from marimo._convert.markdown.flavor.base import (
     MarkdownFlavorName,
     MarkdownImportContext,
     _escape_attribute,
+    _split_script_metadata,
 )
 
 if TYPE_CHECKING:
@@ -49,11 +50,6 @@ _MARIMO_CONFIG_HEADER_RE = re.compile(
 _FENCE_HEADER_RE = re.compile(r"^[ ]{0,3}(?P<fence>`{3,}).*$")
 # MyST directive options, e.g. `:hide-code: true`.
 _DIRECTIVE_OPTION_RE = re.compile(r"^:([A-Za-z0-9_-]+):(?:\s+(.*))?$")
-# PEP 723 script metadata blocks embedded in exported notebook headers.
-_SCRIPT_METADATA_RE = re.compile(
-    r"(?m)^# /// (?P<type>[a-zA-Z0-9-]+)$\s"
-    r"(?P<content>(^#(| .*)$\s)+)^# ///$"
-)
 
 
 class _MystmdMarkdownImportDialect:
@@ -224,29 +220,6 @@ def _mystmd_config(
         guard,
         "",
     ]
-
-
-def _split_script_metadata(header: str) -> tuple[str, str]:
-    pyproject = ""
-
-    def replace(match: re.Match[str]) -> str:
-        nonlocal pyproject
-        if match.group("type") != "script":
-            return match.group(0)
-        if not pyproject:
-            pyproject = _uncomment_script_metadata(
-                match.group("content")
-            ).strip()
-        return ""
-
-    return _SCRIPT_METADATA_RE.sub(replace, header).strip(), pyproject
-
-
-def _uncomment_script_metadata(content: str) -> str:
-    return "".join(
-        line[2:] if line.startswith("# ") else line[1:]
-        for line in content.splitlines(keepends=True)
-    )
 
 
 def _mystmd_option_name(key: str) -> str:

@@ -4,15 +4,11 @@
 from __future__ import annotations
 
 import asyncio
-import threading
-from contextlib import contextmanager
-from pathlib import Path
+from contextlib import ExitStack, contextmanager
 from typing import TYPE_CHECKING
-from urllib.parse import quote
 
 import msgspec
 from anyio import create_task_group
-from starlette.exceptions import HTTPException
 from starlette.responses import Response, StreamingResponse
 from starlette.routing import Route, Router, WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
@@ -23,14 +19,12 @@ from marimo._core.errors import (
     Conflict,
     NotFound,
 )
-from marimo._core.operations import Reply
-from marimo._server.api.auth import TOKEN_QUERY_PARAM, validate_auth
+from marimo._server.api.auth import validate_auth
 from marimo._server.api.deps import AppState, AppStateBase
 from marimo._server.api.endpoints.ws.ws_connection_validator import (
     ConnectionRejection,
     parse_connection_params,
 )
-from marimo._server.api.utils import format_url_host, open_url_in_browser
 from marimo._server.host import (
     ATTACHMENT_IDENTITY,
     ATTACHMENT_KIND,
@@ -41,15 +35,13 @@ from marimo._server.host import (
 from marimo._server.host.events import serialize_event, serialize_sse_event
 from marimo._server.host.notebook_api import (
     _context,
-    _decode,
-    _mutation,
     editor_notebook_routes,
-    notebook_routes,
+    operation_routes,
     problem,
 )
 from marimo._server.host.session import SessionEventStream
 from marimo._server.sse import SSE_HEADERS
-from marimo._server.tokens import AuthToken
+from marimo._utils.asyncio_utils import AsyncQueueReader
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable, Iterator
@@ -57,6 +49,7 @@ if TYPE_CHECKING:
     from anyio import CancelScope
     from starlette.requests import HTTPConnection, Request
     from starlette.routing import BaseRoute
+    from starlette.types import Receive, Scope, Send
 
     from marimo._core.notebook import Notebook
     from marimo._core.stream import RoutedEvent
@@ -81,11 +74,6 @@ def build_app() -> Router:
     """Build the host API router."""
     routes = [
         Route("/events", _events, methods=["GET"]),
-        Route("/notebooks", _create_notebook, methods=["POST"]),
-        Route("/notebooks/{notebook_id}", _update_notebook, methods=["PATCH"]),
-        Route(
-            "/notebooks/{notebook_id}", _delete_notebook, methods=["DELETE"]
-        ),
         Route(
             "/notebooks/{notebook_id}/events",
             _notebook_events,
@@ -94,10 +82,7 @@ def build_app() -> Router:
         WebSocketRoute(
             "/notebooks/{notebook_id}/events/ws", _notebook_events_ws
         ),
-        Route(
-            "/notebooks/{notebook_id}/open", _open_notebook, methods=["POST"]
-        ),
-        *notebook_routes(),
+        *operation_routes(),
     ]
     for route in routes:
         # Starlette implies HEAD for every GET route, but a HEAD here would
@@ -125,15 +110,6 @@ async def _notebook(request: HTTPConnection) -> Notebook:
     return await _context(request).bridge.host.notebook(
         request.path_params["notebook_id"]
     )
-
-
-def _record(request: Request) -> protocol.Notebook:
-    notebook_id = request.path_params["notebook_id"]
-    host = _context(request).bridge.host
-    record = host.notebooks.get(notebook_id)
-    if record is None:
-        raise NotFound(f"no notebook {notebook_id}")
-    return record
 
 
 # ---- streams -------------------------------------------------------------------
@@ -243,15 +219,13 @@ async def _editor_events_ws(websocket: WebSocket) -> None:
         await websocket.close(code=1008, reason=str(exc))
         return
     manager = app_state.session_manager
-    app = manager.app_manager(params.file_key)
-    record = bridge.index.notebook_for(app.path)
+    path = manager.notebook_path(params.file_key)
+    record = bridge.index.notebook_for(path)
     existing = manager.get_session(params.session_id)
     if (
         record is None
         or record.id != notebook.id
-        or (
-            existing is not None and existing.app_file_manager.path != app.path
-        )
+        or (existing is not None and existing.app_file_manager.path != path)
     ):
         await websocket.close(
             code=1008, reason="Session notebook does not match"
@@ -363,45 +337,18 @@ def _attachment_problem(error: msgspec.ValidationError) -> str:
     return "attachment headers are invalid"
 
 
-def _initial_events(
-    bridge: SessionBridge,
-    cursor: str | None,
-    kinds: set[str] | None,
-    *,
-    notebook_id: protocol.NotebookId | None,
-    run_id: str | None = None,
-    include_session: bool = False,
-) -> list[RoutedEvent]:
-    """Capture a snapshot or replay, with `ready` marking its end."""
-    events = bridge.host.events(
-        cursor, notebook_id=notebook_id, kinds=kinds, run_id=run_id
-    )
-    needs_snapshot = cursor is None or isinstance(
-        events[0].event, protocol.ResetEvent
-    )
-    if include_session and notebook_id is not None and needs_snapshot:
-        ready = events.pop()
-        events.extend(
-            event
-            for event in bridge.session_snapshot(notebook_id)
-            if event.wanted(kinds, run_id)
-        )
-        events.append(ready)
-    return events
-
-
 class _EventSubscription:
     def __init__(
         self, initial: list[RoutedEvent], queue: asyncio.Queue[RoutedEvent]
     ) -> None:
         self.initial = initial
-        self._queue = queue
+        self._reader = AsyncQueueReader(queue)
         self._ready_id = initial[-1].position or 0
 
     async def next(self) -> RoutedEvent:
         """Wait for a live event not already covered by the initial state."""
         while True:
-            event = await self._queue.get()
+            event = await self._reader.get()
             if event.position is None or event.position > self._ready_id:
                 return event
 
@@ -425,8 +372,7 @@ def _subscribe_events(
         run_id=run_id,
     )
     try:
-        initial = _initial_events(
-            bridge,
+        initial = bridge.initial_events(
             cursor,
             kinds,
             notebook_id=notebook_id,
@@ -438,6 +384,35 @@ def _subscribe_events(
         unsubscribe()
 
 
+class _EventStreamResponse(StreamingResponse):
+    def __init__(
+        self, subscription: _EventSubscription, cleanup: ExitStack
+    ) -> None:
+        async def body() -> AsyncIterator[bytes]:
+            for event in subscription.initial:
+                yield _frame(event)
+            while True:
+                try:
+                    event = await asyncio.wait_for(
+                        subscription.next(), PING_SECONDS
+                    )
+                except TimeoutError:
+                    yield PING
+                    continue
+                yield _frame(event)
+
+        super().__init__(
+            body(), media_type="text/event-stream", headers=SSE_HEADERS
+        )
+        self._cleanup = cleanup
+
+    async def __call__(
+        self, scope: Scope, receive: Receive, send: Send
+    ) -> None:
+        with self._cleanup:
+            await super().__call__(scope, receive, send)
+
+
 def _stream(
     context: HostContext,
     cursor: str | None,
@@ -447,136 +422,25 @@ def _stream(
     run_id: str | None = None,
     on_close: Callable[[], None] | None = None,
 ) -> Response:
-    async def body() -> AsyncIterator[bytes]:
-        try:
-            with _subscribe_events(
+    # Capture the initial events in the same turn that created the attachment.
+    with ExitStack() as stack:
+        if on_close is not None:
+            stack.callback(on_close)
+        subscription = stack.enter_context(
+            _subscribe_events(
                 context.bridge,
                 cursor,
                 kinds,
                 notebook_id=notebook_id,
                 run_id=run_id,
-            ) as subscription:
-                for event in subscription.initial:
-                    yield _frame(event)
-                while True:
-                    try:
-                        event = await asyncio.wait_for(
-                            subscription.next(), PING_SECONDS
-                        )
-                    except TimeoutError:
-                        yield PING
-                        continue
-                    yield _frame(event)
-        finally:
-            if on_close is not None:
-                on_close()
-
-    return StreamingResponse(
-        body(), media_type="text/event-stream", headers=SSE_HEADERS
-    )
+            )
+        )
+        return _EventStreamResponse(subscription, stack.pop_all())
 
 
 def _frame(event: RoutedEvent) -> bytes:
     """Encode an event as an SSE frame."""
     return serialize_sse_event(event).encode()
-
-
-# ---- notebooks -----------------------------------------------------------------
-
-
-def _inside_project(path: str) -> Path:
-    if "\x00" in path:
-        raise HTTPException(400, "path must not contain NUL")
-    relative = Path(path)
-    if relative.is_absolute() or ".." in relative.parts:
-        raise HTTPException(400, "path must stay in the project")
-    return relative
-
-
-@_mutation("notebook.create")
-async def _create_notebook(request: Request) -> Reply:
-    """Create an empty notebook in the project."""
-    context = _context(request)
-    key = request.headers["Idempotency-Key"]
-    body = await _decode(request, protocol.CreateNotebookRequest)
-
-    index = context.bridge.index
-    if index.root is None or body.project_id != index.project_id:
-        raise HTTPException(404, f"No project {body.project_id}")
-    if body.path is msgspec.UNSET:
-        raise HTTPException(400, "path is required")
-    relative = _inside_project(body.path)
-    file = index.root / relative
-    notebook = await context.bridge.create(
-        file,
-        name=None if body.name is msgspec.UNSET else body.name,
-        request_id=key,
-    )
-    return 201, notebook
-
-
-@_mutation("notebook.update")
-async def _update_notebook(request: Request) -> Reply:
-    """Change a notebook's path or display name, preserving its runtime."""
-    context = _context(request)
-    key = request.headers["Idempotency-Key"]
-    record = _record(request)
-    body = await _decode(request, protocol.UpdateNotebookRequest)
-
-    if body.path is msgspec.UNSET and body.name is msgspec.UNSET:
-        raise HTTPException(400, "path or name is required")
-    index = context.bridge.index
-    target = None
-    if body.path is not msgspec.UNSET:
-        if index.root is None:
-            raise HTTPException(409, "The notebook has no file to move")
-        relative = _inside_project(body.path)
-        target = index.root / relative
-    notebook = await context.bridge.update(
-        record.id,
-        target=target,
-        name=None if body.name is msgspec.UNSET else body.name,
-        request_id=key,
-    )
-    return 200, notebook
-
-
-@_mutation("notebook.delete")
-async def _delete_notebook(request: Request) -> Reply:
-    """Delete the notebook and its file if it has no runtime."""
-    context = _context(request)
-    key = request.headers["Idempotency-Key"]
-    await context.bridge.delete(_record(request).id, request_id=key)
-    return 204, None
-
-
-@_mutation("notebook.open")
-async def _open_notebook(request: Request) -> Reply:
-    """Open the notebook in the configured browser."""
-    record = _record(request)
-    file = _context(request).bridge.index.file_of(record.id)
-    if file is None:
-        raise HTTPException(409, "The notebook has no file to open")
-
-    state = AppStateBase.from_app(request.app)
-    authority = f"{format_url_host(state.host, state.port)}:{state.port}"
-    url = f"http://{authority}{state.base_url}/?file={quote(str(file))}"
-    auth_token = state.session_manager.auth_token
-    if not AuthToken.is_empty(auth_token):
-        url += f"&{TOKEN_QUERY_PARAM}={quote(str(auth_token))}"
-    browser = state.config_manager.get_config().server.browser
-    # Keep blocking browser discovery off the event loop.
-    threading.Thread(
-        target=_open_quietly, args=(browser, url), daemon=True
-    ).start()
-    return 200, protocol.OpenNotebookResponse(url=url)
-
-
-def _open_quietly(browser: str, url: str) -> None:
-    try:
-        open_url_in_browser(browser, url)
-    except Exception as e:
-        LOGGER.warning("Could not open the notebook in a browser: %s", e)
 
 
 # ---- runtimes ------------------------------------------------------------------

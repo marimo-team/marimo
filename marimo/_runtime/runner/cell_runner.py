@@ -47,6 +47,7 @@ from marimo._runtime.executor import (
     DebuggerLifecycle,
     Evaluator,
     ExecutionLifecycle,
+    Executor,
     StrictLifecycle,
     resolve_executor,
 )
@@ -170,6 +171,7 @@ class Runner:
         | None = None,
         get_inputs: Callable[[CellImpl], dict[str, Revision | None] | None]
         | None = None,
+        executor: Executor | None = None,
     ):
         self.graph = graph
         self.debugger = debugger
@@ -245,8 +247,10 @@ class Runner:
             lifecycles.append(
                 DebuggerLifecycle(self.debugger if debugger_on else None)
             )
+        # Resolving scans the entry points of every installed distribution.
         self._evaluator = Evaluator(
-            executor=resolve_executor(), lifecycles=lifecycles
+            executor=executor if executor is not None else resolve_executor(),
+            lifecycles=lifecycles,
         )
 
     @staticmethod
@@ -552,20 +556,26 @@ class Runner:
         ), unwrapped_exception
 
     async def evaluate_interruptible(self, cell: CellImpl) -> RunResult:
-        """Evaluate `cell`. Coroutine cells run as a scheduler-tracked
-        task so the SIGINT-handler's `cancel_all` can preempt them — a
-        plain `await` is not cancellable from another thread."""
-        coro = self._evaluator.evaluate(cell, self.glbls)
+        """Evaluate `cell`.
+
+        A coroutine cell executes as a task that the scheduler tracks, so
+        the SIGINT handler can stop it with `cancel_all`. A plain `await`
+        creates no task to cancel.
+        """
         if not cell.is_coroutine():
-            return await coro
+            return await self._evaluator.evaluate(cell, self.glbls)
+        coro = self._evaluator.evaluate(
+            cell, self.glbls, body=self._scheduler.cell_body()
+        )
         try:
             async with self._scheduler.start_task(cell.cell_id, coro) as task:
                 return await task
         except asyncio.CancelledError as exc:
-            # SIGINT cancelled the task at any point — either pre-admit
-            # (start_task refused entry) or mid-await. Hand back to
-            # `_finalize_run_result` so it converts to MarimoInterrupt
-            # rather than escaping to the broad except below.
+            # A SIGINT cancelled the task, either before `start_task`
+            # accepted it or during an `await`. Return the error in the
+            # result, so that `_finalize_run_result` converts it to
+            # `MarimoInterrupt` rather than letting the broad except below
+            # catch it.
             return RunResult(output=None, exception=exc)
 
     async def run(self, cell_id: CellId_t) -> RunResult:
@@ -639,6 +649,12 @@ class Runner:
             return raw_result
 
         if isinstance(exc, asyncio.exceptions.CancelledError):
+            self.cancel(cell_id)
+            if self.interrupted:
+                # The interrupt handler cancelled the cell. A sync cell and
+                # a body that took the interrupt directly print nothing, so
+                # neither does this path.
+                return RunResult(output=None, exception=MarimoInterrupt())
             # Drop the two marimo frames above user code (the evaluator's
             # `await execute_cell_async` and the executor's `await eval`)
             # before surfacing as MarimoInterrupt.
@@ -865,7 +881,9 @@ class Runner:
             if run_result is not None:
                 self._finalize_cell(cell, post_exec_ctx, run_result)
 
-    async def run_all(self) -> None:
+    async def run_all(
+        self, disabled_cells: frozenset[CellId_t] | None = None
+    ) -> None:
         from marimo._runtime.runner.hook_context import (
             OnFinishHookContext,
             PostExecutionHookContext,
@@ -873,7 +891,10 @@ class Runner:
             PreparationHookContext,
         )
 
+        if disabled_cells is None:
+            disabled_cells = self.graph.disabled_cells()
         prep_ctx = PreparationHookContext(
+            disabled_cells=disabled_cells,
             graph=self.graph,
             execution_mode=self.execution_mode,
             cells_to_run=self.cells_to_run,
@@ -917,7 +938,9 @@ class Runner:
         # and the kernel control loop doesn't see a `BaseException`.
         async with self._scheduler:
             try:
-                await self._dispatch_runnable(pre_exec_ctx, post_exec_ctx)
+                await self._dispatch_runnable(
+                    pre_exec_ctx, post_exec_ctx, disabled_cells
+                )
             except KeyboardInterrupt:
                 LOGGER.info("Runner interrupted via SIGINT")
 
@@ -959,6 +982,7 @@ class Runner:
         self,
         pre_exec_ctx: Any,
         post_exec_ctx: Any,
+        disabled_cells: frozenset[CellId_t],
     ) -> None:
         """Filter the queue then run each runnable cell.
 
@@ -1020,7 +1044,7 @@ class Runner:
                 cell.set_run_result_status("disabled")
                 cell.set_runtime_state("idle")
                 continue
-            if self.graph.is_disabled(cell_id):
+            if cell_id in disabled_cells:
                 LOGGER.debug("%s disabled transitively", cell_id)
                 cell.set_run_result_status("disabled")
                 cell.set_runtime_state("disabled-transitively")

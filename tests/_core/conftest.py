@@ -9,12 +9,14 @@ from typing import TYPE_CHECKING
 import msgspec
 import pytest
 
-from marimo._core import backend as be, protocol, protocol_events
+from marimo._core import backend as be, protocol
 from marimo._core.code import code_fingerprint
 from marimo._core.document import Document, DocumentCell
+from marimo._core.errors import PreconditionFailed
 from marimo._core.executions import CellExecution, Executions
 from marimo._core.host import Host
 from marimo._core.notebook import Notebook
+from marimo._core.result import Result
 from marimo._core.run_log import RetentionPolicy
 from marimo._core.stream import RoutedEvent, Sink, event_name
 
@@ -216,7 +218,7 @@ class RecordingBridge:
         changes: Sequence[protocol.Change],
         *,
         request_id: str,
-    ) -> protocol.EditResponse:
+    ) -> Result[protocol.EditResponse, PreconditionFailed]:
         self.edits += 1
         self.started.set()
         await self.release.wait()
@@ -230,7 +232,7 @@ class RecordingBridge:
         if_match: Sequence[str] | None,
         decisions: Mapping[str, str],
         request_id: str,
-    ) -> protocol.EditResponse:
+    ) -> Result[protocol.EditResponse, PreconditionFailed]:
         del decisions
         self.preconditions.append(if_match)
         notebook = await self.host.notebook(notebook_id)
@@ -242,6 +244,7 @@ async def bridge() -> RecordingBridge:
     host = Host(
         operations=(
             "notebook.edit",
+            "notebook.emit",
             "notebook.save",
             "runtime.start",
             "runtime.run",
@@ -317,19 +320,27 @@ def fold(events: list[RoutedEvent], initial: dict | None = None) -> dict:
                 protocol.ExecutionEvent,
                 protocol.OutputEvent,
                 protocol.ConsoleEvent,
+                protocol.InputEvent,
+                protocol.VariableEvent,
             ),
         ):
-            body = protocol_events.body(event)
+            body = event.record
             state[event_name(event), body.id] = body
         elif isinstance(
             event,
             (
                 protocol.RunRemovedEvent,
                 protocol.ExecutionRemovedEvent,
-                protocol.OutputRemovedEvent,
+                protocol.VariableRemovedEvent,
                 protocol.ConsoleRemovedEvent,
             ),
         ):
+            if isinstance(event, protocol.ExecutionRemovedEvent):
+                state = {
+                    key: record
+                    for key, record in state.items()
+                    if getattr(record, "execution_id", None) != event.data.id
+                }
             state.pop(
                 (event_name(event).removesuffix(".removed"), event.data.id),
                 None,

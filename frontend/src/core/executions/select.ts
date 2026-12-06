@@ -43,7 +43,10 @@ export interface CellExecutionInputs {
    * The cells of the confirmed document. A run can only reach a cell the
    * document has, and the kernel sets aside one the document has disabled.
    */
-  readonly cells: ReadonlyMap<Protocol.CellId, Pick<Protocol.Cell, "config">>;
+  readonly cells: ReadonlyMap<
+    Protocol.CellId,
+    Pick<Protocol.CellOutput, "config">
+  >;
   /**
    * Cells this browser has asked to run, while the stream has not yet
    * shown the run.
@@ -60,8 +63,29 @@ export function outcomeOf(record: Protocol.Execution): CellOutcome | null {
   return record.state.status === "completed" ? record.state.outcome.kind : null;
 }
 
-function millis(iso: string | null): Milliseconds | null {
-  return iso === null ? null : Time.parse(iso).toMilliseconds();
+// Records are immutable and shared across console and output updates.
+const timings = new WeakMap<
+  Protocol.Execution,
+  { startedAt: Time | null; duration: Milliseconds | null }
+>();
+
+function timing(record: Protocol.Execution) {
+  const cached = timings.get(record);
+  if (cached) {
+    return cached;
+  }
+  const began = startedAtOf(record);
+  const ended = completedAt(record);
+  const startedAt = began === null ? null : Time.parse(began);
+  const value = {
+    startedAt,
+    duration:
+      startedAt === null || ended === null
+        ? null
+        : Time.parse(ended).since(startedAt),
+  };
+  timings.set(record, value);
+  return value;
 }
 
 function latestOf(
@@ -76,19 +100,24 @@ function latestOf(
 
 /** Cells with a distinct disabled ancestor in the host's dependency graph. */
 export function blockedDescendants(
-  analysis: Protocol.Analysis,
-  cells: Iterable<Protocol.Cell>,
+  analysis: Protocol.AnalysisOutput,
+  cells: Iterable<Protocol.CellOutput>,
 ): ReadonlySet<Protocol.CellId> {
   const blocked = new Set<Protocol.CellId>();
-  const roots = [...cells].filter((cell) => cell.config.disabled);
+  const documentCells = [...cells];
+  const roots = documentCells.filter((cell) => cell.config.disabled);
   if (roots.length === 0) {
     return blocked;
   }
-  const children = new Map<Protocol.CellId, Protocol.CellId[]>();
-  for (const id of Object.keys(analysis.cells)) {
-    children.set(id, []);
-  }
-  for (const [id, { parents }] of Object.entries(analysis.cells)) {
+  const children = new Map<Protocol.CellId, Protocol.CellId[]>(
+    documentCells.map(({ id }) => [id, []]),
+  );
+  for (const { id } of documentCells) {
+    const entry = analysis.cells[id];
+    if (!entry) {
+      continue;
+    }
+    const { parents } = entry;
     if (parents === undefined) {
       return blocked;
     }
@@ -136,9 +165,9 @@ function runnable(inputs: CellExecutionInputs, id: Protocol.CellId): boolean {
  * this happens before the kernel plans their executions. Until the cell's
  * execution in that run appears, the run itself is what makes the cell
  * queued. A request this browser has made works the same way until its
- * run shows up on the stream. The host keeps one execution per cell, so
- * the cell's latest execution, or its retained result once the stream has
- * let that execution go, tells which run has already planned it.
+ * run shows up on the stream. The cell's latest execution, or its retained
+ * result once the stream has let that execution go, tells which run
+ * has already planned it.
  */
 function awaited(inputs: CellExecutionInputs, id: Protocol.CellId): boolean {
   if (!runnable(inputs, id)) {
@@ -147,15 +176,42 @@ function awaited(inputs: CellExecutionInputs, id: Protocol.CellId): boolean {
   if (inputs.requested.has(id)) {
     return true;
   }
-  const planned =
+  return awaitingRun(
+    inputs.executions.runs,
+    id,
     latestOf(inputs.executions, id)?.record.run_id ??
-    inputs.results.get(id)?.record.run_id;
-  for (const run of inputs.executions.runs.values()) {
+      inputs.results.get(id)?.record.run_id,
+  );
+}
+
+// The list is fixed when the run is accepted and can outlive a run snapshot.
+const requestedCellSets = new WeakMap<
+  readonly Protocol.CellId[],
+  ReadonlySet<Protocol.CellId>
+>();
+
+function requestedCellSet(
+  cellIds: readonly Protocol.CellId[],
+): ReadonlySet<Protocol.CellId> {
+  let index = requestedCellSets.get(cellIds);
+  if (index === undefined) {
+    index = new Set(cellIds);
+    requestedCellSets.set(cellIds, index);
+  }
+  return index;
+}
+
+export function awaitingRun(
+  runs: Executions["runs"],
+  id: Protocol.CellId,
+  planned: Protocol.RunId | null | undefined,
+): boolean {
+  for (const run of runs.values()) {
     if (
       run.state.status !== "completed" &&
       run.id !== planned &&
       run.origin.kind === "cells" &&
-      run.origin.cell_ids.includes(id)
+      requestedCellSet(run.origin.cell_ids).has(id)
     ) {
       return true;
     }
@@ -169,35 +225,49 @@ export function cellExecutionView(
 ): CellExecutionView {
   const latest = latestOf(inputs.executions, id);
   const result = inputs.results.get(id)?.record ?? null;
+  return executionView({
+    latest: latest?.record ?? null,
+    result,
+    queued: awaited(inputs, id),
+    blocked: inputs.blocked.has(id),
+    shownBlocked: inputs.shownBlocked.has(id),
+    runtimeId: inputs.runtimeId,
+  });
+}
+
+export function executionView({
+  latest,
+  result,
+  queued,
+  blocked,
+  shownBlocked,
+  runtimeId,
+}: {
+  latest: Protocol.ExecutionOutput | null;
+  result: Protocol.ExecutionOutput | null;
+  queued: boolean;
+  blocked: boolean;
+  shownBlocked: boolean;
+  runtimeId: Protocol.RuntimeId | null;
+}): CellExecutionView {
   let status: CellRunStatus = "idle";
-  const began = result === null ? null : startedAtOf(result);
-  const ended = result === null ? null : completedAt(result);
-  let startedAt = millis(began);
-  if (latest !== null && latest.record.state.status !== "completed") {
-    status = latest.record.state.status;
-    startedAt = millis(startedAtOf(latest.record)) ?? startedAt;
-  } else if (awaited(inputs, id)) {
+  const resultTiming = result === null ? null : timing(result);
+  let startedAt = resultTiming?.startedAt?.toMilliseconds() ?? null;
+  if (latest !== null && latest.state.status !== "completed") {
+    status = latest.state.status;
+    startedAt = timing(latest).startedAt?.toMilliseconds() ?? startedAt;
+  } else if (queued) {
     status = "queued";
   }
   const settled = status === "idle";
-  const duration =
-    settled && began !== null && ended !== null
-      ? Time.parse(ended).since(Time.parse(began))
-      : null;
-  const blocked = inputs.blocked.has(id);
+  const duration = settled ? (resultTiming?.duration ?? null) : null;
   return {
     status,
     blocked,
-    shownBlock: blocked
-      ? "current"
-      : inputs.shownBlocked.has(id)
-        ? "stale"
-        : null,
+    shownBlock: blocked ? "current" : shownBlocked ? "stale" : null,
     outcome: settled && result !== null ? outcomeOf(result) : null,
     live:
-      result === null ||
-      inputs.runtimeId === null ||
-      result.runtime_id === inputs.runtimeId,
+      result === null || runtimeId === null || result.runtime_id === runtimeId,
     startedAt,
     duration,
   };

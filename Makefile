@@ -63,8 +63,11 @@ marimo/_lsp: $(shell find packages/lsp)
 license-snapshot:
 	./scripts/generate_license.sh
 
+# The backend serves index.html from marimo/_static, which Vite fetches as its
+# HTML template. It's not rebuilt on every frontend edit since Vite serves the
+# live sources.
 .PHONY: dev
-dev: fe-codegen
+dev: fe-codegen | marimo/_static
 	@echo "Starting development servers..."
 	@(cleanup() { \
 		trap - INT TERM; \
@@ -74,7 +77,7 @@ dev: fe-codegen
 	trap cleanup EXIT; trap 'exit 0' INT TERM; \
 	uv run marimo edit --no-token --headless /tmp --port 2718 & \
 	backend=$$!; pnpm --dir frontend exec vite)
-dev-sandbox:
+dev-sandbox: | marimo/_static
 	@echo "Starting development servers..."
 	@(cleanup() { \
 		trap - INT TERM; \
@@ -105,6 +108,22 @@ fe-check: fe-lint fe-typecheck
 # 🧪 Test frontend
 fe-test:
 	CI=true pnpm turbo --filter @marimo-team/frontend test -- --run
+
+.PHONY: test-relay
+# Test editor relay behavior and execution planning payloads
+test-relay:
+	uv run --group test pytest -q \
+		tests/_utils/test_asyncio_utils.py \
+		tests/_server/host/test_host_translate.py \
+		tests/_server/host/test_host_events.py \
+		tests/_server/host/test_editor_websocket.py \
+		tests/_runtime/test_execution_lifecycle.py \
+		tests/_runtime/test_runtime.py::test_cell_cleanup_includes_virtual_files_without_widgets \
+		tests/_runtime/test_runtime.py::test_cached_widget_cleanup_before_replacement
+	pnpm --dir frontend exec vitest run \
+		src/core/transports/__tests__ \
+		src/core/session/__tests__/useNotebookSession.hook.test.tsx \
+		src/core/static/__tests__/virtual-file-tracker.test.ts
 
 .PHONY: e2e
 # 🧪 Test end-to-end
@@ -141,17 +160,13 @@ fe-codegen:
 .PHONY: host-protocol-codegen
 # Generate host protocol Python bindings
 host-protocol-codegen:
-	node packages/host-protocol/scripts/openapi.ts --experimental \
-		| uv run --no-config --locked --script protocols/host/generate.py
+	node packages/host-protocol/scripts/python.ts --experimental
 
 .PHONY: host-protocol-check
-# Check host model generation and portable protocol fixtures
+# Check host binding generation and portable protocol fixtures
 host-protocol-check:
-	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
-		node packages/host-protocol/scripts/openapi.ts \
-		| uv run --no-config --locked --script protocols/host/generate.py --output-dir "$$tmp"
-	node packages/host-protocol/scripts/openapi.ts --experimental \
-		| uv run --no-config --locked --script protocols/host/generate.py --check
+	node packages/host-protocol/scripts/python.ts --dry-run
+	node packages/host-protocol/scripts/python.ts --experimental --check
 	uv run --locked --project protocols/host/conformance pytest -c protocols/host/conformance/pyproject.toml protocols/host/conformance protocols/host/experimental
 
 .PHONY: fe-plugin-schema

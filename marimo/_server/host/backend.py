@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, cast
 
 from marimo import _loggers
 from marimo._core import backend as be, protocol
-from marimo._core.errors import NoRuntime
+from marimo._core.errors import Conflict
 from marimo._messaging.input import InputReply
 from marimo._messaging.notification import (
     NotebookDocumentTransactionNotification,
@@ -100,8 +100,9 @@ class SessionBackend(SessionConsumer):
         manager: SessionManager,
         observe: Observe,
         sink: Sink,
-        document_changed: Callable[[], None] | None = None,
-        session_attached: Callable[[], None] | None = None,
+        document_changed: Callable[[bool], None] | None = None,
+        session_attached: Callable[[protocol.RuntimeId, Session], None]
+        | None = None,
         session_detached: Callable[[Session], None] | None = None,
         *,
         cell_order: Callable[[], Sequence[str]] = tuple,
@@ -400,7 +401,7 @@ class SessionBackend(SessionConsumer):
     def reply_input(self, input_id: protocol.ItemId, value: str) -> None:
         session = self.session
         if session is None:
-            raise NoRuntime("The runtime waiting for input has ended")
+            raise Conflict("The runtime waiting for input has ended")
         session.reply_input(InputReply(input_id, value))
 
     def interrupt(self) -> None:
@@ -489,10 +490,13 @@ class SessionBackend(SessionConsumer):
         kernel = self._kernel
         if kernel is None:
             return
+        if kernel.session is session:
+            return
         kernel.session = session
-        if self._session_attached is not None:
-            self._session_attached()
-        self._observe(be.Running(kernel.runtime_id, __version__))
+        with self._sink.deferred():
+            if self._session_attached is not None:
+                self._session_attached(kernel.runtime_id, session)
+            self._observe(be.Running(kernel.runtime_id, __version__))
 
     def on_detach(self) -> None:
         """Report session closure and release any waiting run."""
@@ -517,7 +521,14 @@ class SessionBackend(SessionConsumer):
         self._observe(report)
 
     def notify(self, notification: KernelMessage) -> None:
-        message = deserialize_kernel_message(notification)
+        self.notify_decoded(
+            notification, deserialize_kernel_message(notification)
+        )
+
+    def notify_decoded(
+        self, raw: KernelMessage, message: NotificationMessage
+    ) -> None:
+        del raw
         with self._sink.deferred():
             event = notification_event(self._notebook_id, message)
             if event is not None:
@@ -531,7 +542,9 @@ class SessionBackend(SessionConsumer):
             return
         if isinstance(message, NotebookDocumentTransactionNotification):
             if self._document_changed is not None and self.session is not None:
-                self._document_changed()
+                self._document_changed(
+                    message.transaction.source == "file-watch"
+                )
             return
         if isinstance(message, StartupProgressNotification):
             if (kernel := self._kernel) is not None:

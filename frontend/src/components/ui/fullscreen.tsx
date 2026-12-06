@@ -7,11 +7,10 @@ type PopoverContentProps = Popover.PopoverContentProps;
 import React, {
   type RefObject,
   useLayoutEffect,
-  useState,
   useSyncExternalStore,
 } from "react";
+import { createSharedSubscription } from "@/utils/shared-resource";
 import { isInVscodeExtension } from "@/core/vscode/is-in-vscode";
-import { useEventListener } from "@/hooks/useEventListener";
 
 const VSCODE_OUTPUT_CONTAINER_SELECTOR = "[data-vscode-output-container]";
 
@@ -30,9 +29,9 @@ export function useFullScreenClass() {
     };
 
     syncFullScreenClass();
-    document.addEventListener("fullscreenchange", syncFullScreenClass);
+    const unsubscribe = subscribeToFullScreen(syncFullScreenClass);
     return () => {
-      document.removeEventListener("fullscreenchange", syncFullScreenClass);
+      unsubscribe();
       document.documentElement.classList.remove("marimo-fullscreen");
     };
   }, []);
@@ -58,43 +57,13 @@ export function getFullScreenElement(): Element | null {
  * Get the full screen element if we are in full screen mode
  */
 export function useFullScreenElement() {
-  const [fullScreenElement, setFullScreenElement] = useState<Element | null>(
-    getFullScreenElement,
-  );
-  useEventListener(document, "fullscreenchange", () => {
-    setFullScreenElement(getFullScreenElement());
-  });
-  return fullScreenElement;
+  return useSyncExternalStore(subscribeToFullScreen, getFullScreenElement);
 }
 
-const fullScreenSubscribers = new Set<() => void>();
-
-function notifyFullScreenSubscribers() {
-  for (const subscriber of fullScreenSubscribers) {
-    subscriber();
-  }
-}
-
-/**
- * One document listener serves every subscriber, so the cost of a full screen
- * transition does not grow with the number of mounted components.
- */
-function subscribeToFullScreen(onStoreChange: () => void) {
-  if (fullScreenSubscribers.size === 0) {
-    document.addEventListener("fullscreenchange", notifyFullScreenSubscribers);
-  }
-  fullScreenSubscribers.add(onStoreChange);
-
-  return () => {
-    fullScreenSubscribers.delete(onStoreChange);
-    if (fullScreenSubscribers.size === 0) {
-      document.removeEventListener(
-        "fullscreenchange",
-        notifyFullScreenSubscribers,
-      );
-    }
-  };
-}
+const subscribeToFullScreen = createSharedSubscription((notify) => {
+  document.addEventListener("fullscreenchange", notify);
+  return () => document.removeEventListener("fullscreenchange", notify);
+});
 
 /**
  * Whether the given element is the full screen element.
@@ -109,6 +78,29 @@ export function useIsFullScreen(ref: RefObject<Element | null>): boolean {
   });
 }
 
+/** Resolve once per mount; both portal HOCs share the same shadow-DOM lookup. */
+function VscodeOutputContainer({
+  children,
+}: {
+  children: (container: Element | null) => React.ReactNode;
+}) {
+  const [container, setContainer] = React.useState<Element | null>(null);
+  const ref = React.useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (ref.current) {
+      setContainer(
+        closestThroughShadowDOMs(ref.current, VSCODE_OUTPUT_CONTAINER_SELECTOR),
+      );
+    }
+  }, []);
+  return (
+    <>
+      <div ref={ref} className="contents invisible" />
+      {children(container)}
+    </>
+  );
+}
+
 /**
  * HOC wrapping a Portal component to use the
  * full screen element as the container if we are in full screen mode
@@ -118,37 +110,17 @@ export function withFullScreenAsRoot<
     container?: Element | DocumentFragment | null;
   },
 >(Component: React.ComponentType<T>) {
-  const FindClosestVscodeOutputContainer = (props: T) => {
-    const [closest, setClosest] = React.useState<Element | null>(null);
-    const el = React.useRef<HTMLDivElement>(null);
-
-    React.useLayoutEffect(() => {
-      if (!el.current) {
-        return;
-      }
-
-      const found = closestThroughShadowDOMs(
-        el.current,
-        VSCODE_OUTPUT_CONTAINER_SELECTOR,
-      );
-      setClosest(found);
-    }, []);
-
-    return (
-      <>
-        <div ref={el} className="contents invisible" />
-        <Component {...props} container={closest} />
-      </>
-    );
-  };
-
   const Comp = (props: T) => {
     const fullScreenElement = useFullScreenElement();
 
     // If we are in the VSCode extension, we use the VSCode output container
     const vscodeOutputContainer = isInVscodeExtension();
     if (vscodeOutputContainer) {
-      return <FindClosestVscodeOutputContainer {...props} />;
+      return (
+        <VscodeOutputContainer>
+          {(container) => <Component {...props} container={container} />}
+        </VscodeOutputContainer>
+      );
     }
 
     if (!fullScreenElement) {
@@ -171,35 +143,17 @@ export function withSmartCollisionBoundary<
     collisionBoundary?: PopoverContentProps["collisionBoundary"];
   },
 >(Component: React.ComponentType<T>) {
-  const FindClosestVscodeOutputContainer = (props: T) => {
-    const [closest, setClosest] = React.useState<Element | null>(null);
-    const el = React.useRef<HTMLDivElement>(null);
-
-    React.useLayoutEffect(() => {
-      if (!el.current) {
-        return;
-      }
-
-      const found = closestThroughShadowDOMs(
-        el.current,
-        VSCODE_OUTPUT_CONTAINER_SELECTOR,
-      );
-      setClosest(found);
-    }, []);
-
-    return (
-      <>
-        <div ref={el} className="contents invisible" />
-        <Component {...props} collisionBoundary={closest} />
-      </>
-    );
-  };
-
   const Comp = (props: T) => {
     // If we are in the VSCode extension, we use the VSCode output container
     const vscodeOutputContainer = isInVscodeExtension();
     if (vscodeOutputContainer) {
-      return <FindClosestVscodeOutputContainer {...props} />;
+      return (
+        <VscodeOutputContainer>
+          {(container) => (
+            <Component {...props} collisionBoundary={container} />
+          )}
+        </VscodeOutputContainer>
+      );
     }
 
     return <Component {...props} />;

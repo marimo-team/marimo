@@ -27,7 +27,7 @@ const [h1, a, h2, b, c, h1b, d] = ["h1", "a", "h2", "b", "c", "h1b", "d"].map(
 const ids = [h1, a, h2, b, c, h1b, d];
 
 function heading(level: number): Outline {
-  return { items: [{ name: `H${level}`, level, by: { id: `h${level}` } }] };
+  return { items: [{ name: `H${level}`, level, id: `h${level}` }] };
 }
 const outlines = new Map<CellId, Outline>([
   [h1, heading(1)],
@@ -137,7 +137,7 @@ describe("layoutAtom", () => {
   function reporter(store: ReturnType<typeof setupNotebook>["store"]) {
     const results = new Map<
       CellId,
-      readonly [Protocol.Execution, Protocol.Output]
+      readonly [Protocol.ExecutionOutput, Protocol.Output]
     >();
     return (id: CellId, html: string) => {
       results.set(
@@ -147,6 +147,19 @@ describe("layoutAtom", () => {
       MockExecutions.seed(store, [...results.values()]);
     };
   }
+
+  it("keeps the layout on a code edit and updates it on a column edit", () => {
+    const { store, model } = setupNotebook(stops);
+    const layout = store.get(layoutAtom);
+
+    store.set(model.editAtom, (tx) => tx.setCode(c2, "y = 3"));
+    expect(store.get(layoutAtom)).toBe(layout);
+
+    store.set(model.editAtom, (tx) => tx.updateConfig(c2, { column: 1 }));
+    expect(
+      store.get(layoutAtom).columns.map((column) => column.visible),
+    ).toEqual([[c1], [c2]]);
+  });
 
   it("is the same layout after output that changes no heading", () => {
     const { store } = setupNotebook(stops);

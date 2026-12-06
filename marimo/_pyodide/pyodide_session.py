@@ -92,12 +92,11 @@ from marimo._utils.parse_dataclass import parse_raw
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from marimo._ast.cell import CellConfig
+    from marimo._ast.cell_manager import CellManager
     from marimo._messaging.types import KernelMessage
     from marimo._pyodide.notebook import PyodideNotebook
     from marimo._runtime.context.types import RuntimeContext
     from marimo._session.notebook.file_manager import AppFileManager
-    from marimo._types.ids import CellId_t
 
 LOGGER = _loggers.marimo_logger()
 
@@ -180,7 +179,7 @@ class PyodideSession:
                 input_queue=self._queue_manager.input_queue,
                 on_message=self._on_message,
                 session_mode=self.mode,
-                configs=self.app_manager.app.cell_manager.config_map(),
+                cell_manager=self.app_manager.app.cell_manager,
                 app_metadata=self.app_metadata,
                 user_config=self._initial_user_config,
             )
@@ -602,7 +601,7 @@ def _launch_pyodide_kernel(
     input_queue: asyncio.Queue[InputReply],
     on_message: Callable[[KernelMessage], None],
     session_mode: SessionMode,
-    configs: dict[CellId_t, CellConfig],
+    cell_manager: CellManager,
     app_metadata: AppMetadata,
     user_config: MarimoConfig,
 ) -> RestartableTask:
@@ -643,7 +642,7 @@ def _launch_pyodide_kernel(
                 stream=stream, stdout=stdout, stderr=stderr, stdin=stdin
             ),
             debugger=debugger,
-            configs=configs,
+            configs=cell_manager.config_map(),
             app_metadata=app_metadata,
             user_config=user_config,
             mode=session_mode,
@@ -651,6 +650,10 @@ def _launch_pyodide_kernel(
             set_ui_element_queue=set_ui_element_queue,
             virtual_file_storage=None,
         )
+    )
+
+    kernel.seed_startup_cells(
+        cell._cell for cell in cell_manager.cells() if cell is not None
     )
 
     if is_edit_mode:

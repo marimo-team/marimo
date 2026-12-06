@@ -13,6 +13,7 @@ from starlette.applications import Starlette
 from starlette.responses import PlainTextResponse, Response
 from starlette.routing import Route, WebSocketRoute
 from starlette.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from marimo._server.asgi import (
     ASGIAppBuilder,
@@ -20,6 +21,7 @@ from marimo._server.asgi import (
     _slash_redirect_url,
     create_asgi_app,
 )
+from marimo._server.host import HOST_API_PATH
 from tests._server.conftest import join_kernel_thread_tasks
 
 if TYPE_CHECKING:
@@ -37,6 +39,7 @@ app = marimo.App()
 @app.cell
 def __():
     import marimo as mo
+    # private-source-marker
     print("Hello from placeholder")
     return mo,
 
@@ -107,11 +110,23 @@ class TestASGIAppBuilder(unittest.TestCase):
                     ]
                     assert ids[0] != ids[1]
                     for events in snapshots:
-                        assert all(
-                            e["data"]["cell"]["code"] is None
+                        assert "private-source-marker" not in str(events)
+                        assert [
+                            e["data"]["cell"]["code"]
                             for e in events
                             if e["event"] == "cell"
-                        )
+                        ] == [None]
+                    with pytest.raises(WebSocketDisconnect) as exc:
+                        with client.websocket_connect(
+                            f"/one{HOST_API_PATH}/notebooks/unknown/events/ws"
+                        ):
+                            pytest.fail(
+                                "Mounted app accepted a host connection"
+                            )
+                    assert exc.value.code == 1008
+                    assert (
+                        exc.value.reason == "Host API request rejected (404)"
+                    )
             finally:
                 assert client.portal is not None
                 for manager in managers:

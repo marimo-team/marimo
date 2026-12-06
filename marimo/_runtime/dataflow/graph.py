@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import threading
+from copy import copy
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal
 
@@ -19,7 +20,7 @@ from marimo._runtime.dataflow.topology import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Mapping, Set as AbstractSet
 
     from marimo._ast.cell import CellImpl
     from marimo._ast.visitor import ImportData, Name, VariableData
@@ -118,25 +119,40 @@ class DirectedGraph(GraphTopology):
         if self.is_any_ancestor_disabled(cell_id):
             cell.set_runtime_state(status="disabled-transitively")
 
+    def _is_any_ancestor(
+        self, cell_id: CellId_t, predicate: Callable[[CellImpl], bool]
+    ) -> bool:
+        """Check if any ancestor satisfies `predicate`, stopping at the first."""
+        cells, parents = self.topology.cells, self.topology.parents
+        seen = {cell_id}
+        stack = [cell_id]
+        while stack:
+            for parent in parents[stack.pop()]:
+                if parent in seen:
+                    continue
+                if predicate(cells[parent]):
+                    return True
+                seen.add(parent)
+                stack.append(parent)
+        return False
+
     def is_any_ancestor_stale(self, cell_id: CellId_t) -> bool:
         """Check if any ancestor of a cell is stale."""
-        return any(
-            self.topology.cells[cid].stale for cid in self.ancestors(cell_id)
-        )
+        return self._is_any_ancestor(cell_id, lambda cell: cell.stale)
 
     def is_any_ancestor_disabled(self, cell_id: CellId_t) -> bool:
         """Check if any ancestor of a cell is disabled."""
-        return any(
-            self.topology.cells[cid].config.disabled
-            for cid in self.ancestors(cell_id)
+        return self._is_any_ancestor(
+            cell_id, lambda cell: cell.config.disabled
         )
 
     def is_any_ancestor_errored(self, cell_id: CellId_t) -> bool:
         """Check if any ancestor of a cell has an error."""
-        return any(
-            self.topology.cells[cid].run_result_status
-            in ("exception", "marimo-error")
-            for cid in self.ancestors(cell_id)
+        return self._is_any_ancestor(
+            cell_id,
+            lambda cell: (
+                cell.run_result_status in ("exception", "marimo-error")
+            ),
         )
 
     def disable_cell(self, cell_id: CellId_t) -> None:
@@ -218,26 +234,21 @@ class DirectedGraph(GraphTopology):
         LOGGER.debug("Deleted cell %s and Released graph lock.", cell_id)
         return children
 
+    def disabled_cells(self) -> frozenset[CellId_t]:
+        """Return the explicitly disabled cells and all their descendants."""
+        from marimo._runtime.dataflow import transitive_closure
+
+        roots = {
+            cid for cid, cell in self.cells.items() if cell.config.disabled
+        }
+        return frozenset(transitive_closure(self, roots))
+
     def is_disabled(self, cell_id: CellId_t) -> bool:
         """Check if a cell is disabled (directly or transitively)."""
         if cell_id not in self.topology.cells:
             raise ValueError(f"Cell {cell_id} not in graph.")
         cell = self.topology.cells[cell_id]
-        if cell.config.disabled:
-            return True
-        seen: set[CellId_t] = set()
-        queue = [cell_id]
-        while queue:
-            cid = queue.pop()
-            seen.add(cid)
-            for parent_id in self.topology.parents[cid]:
-                if parent_id in seen:
-                    continue
-                elif self.topology.cells[parent_id].config.disabled:
-                    return True
-                else:
-                    queue.append(parent_id)
-        return False
+        return cell.config.disabled or self.is_any_ancestor_disabled(cell_id)
 
     def get_imports(
         self, cell_id: CellId_t | None = None
@@ -371,9 +382,11 @@ class DirectedGraph(GraphTopology):
                     cell_id=cid,
                     filename=filename,
                 )
-                # Recompilation changes source locations, not runtime imports.
+                # Recompilation must preserve cell configuration and imports.
                 cell = replace(
-                    cell, import_workspace=old_cell.import_workspace
+                    cell,
+                    config=copy(old_cell.config),
+                    import_workspace=old_cell.import_workspace,
                 )
                 # Reregister
                 graph.register_cell(cid, cell)
@@ -399,6 +412,14 @@ class DirectedGraph(GraphTopology):
     ) -> list[tuple[CellId_t, CellId_t]]:
         """Get a path from `source` to `dst`, if any."""
         return self.topology.get_path(source, dst)
+
+    def referring_cells(self, name: Name) -> AbstractSet[CellId_t]:
+        """Get all cells that have a ref to `name`, as a live view."""
+        return self.topology.referring_cells(name)
+
+    def deleting_cells(self, name: Name) -> AbstractSet[CellId_t]:
+        """Get all cells that delete `name`, as a live view."""
+        return self.topology.deleting_cells(name)
 
     def descendants(self, cell_id: CellId_t) -> set[CellId_t]:
         """Get all descendants of a cell."""

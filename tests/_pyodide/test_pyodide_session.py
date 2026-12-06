@@ -14,10 +14,13 @@ import msgspec
 import pytest
 
 from marimo._ast.app_config import _AppConfig
+from marimo._ast.cell_manager import CellManager
+from marimo._ast.compiler import compile_cell
 from marimo._config.config import DEFAULT_CONFIG, merge_config
-from marimo._config.config_schema import FileBrowserConfig
+from marimo._config.config_schema import FileBrowserConfig, MarimoConfig
 from marimo._dependencies.dependencies import DependencyManager
 from marimo._messaging.input import InputReply
+from marimo._messaging.serde import deserialize_kernel_notification_name
 from marimo._messaging.types import KernelMessage
 from marimo._pyodide.pyodide_session import (
     AsyncQueueManager,
@@ -134,7 +137,7 @@ async def pyodide_session(
             app_config=_AppConfig(),
             filename=str(pyodide_app_file),
         ),
-        user_config=DEFAULT_CONFIG,
+        user_config=MarimoConfig(),
     )
     yield session
     teardown_context()
@@ -158,21 +161,29 @@ async def test_async_queue_manager() -> None:
     )
 
 
-async def test_pyodide_session_start(
+async def test_pyodide_session_start_reuses_loaded_cells(
     pyodide_session: PyodideSession,
     mock_pyodide_http: MagicMock,
 ) -> None:
-    # Test starting the session
-    start_task = asyncio.create_task(pyodide_session.start())
-    await asyncio.sleep(0)  # Let the task start
-    assert pyodide_session.kernel_task is not None
-    mock_pyodide_http.patch_all.assert_called_once()
-    pyodide_session.kernel_task.stop()
-    start_task.cancel()
-    try:
-        await start_task
-    except asyncio.CancelledError:
-        pass
+    completed = asyncio.Event()
+
+    def on_message(message: KernelMessage) -> None:
+        if deserialize_kernel_notification_name(message) == "completed-run":
+            completed.set()
+
+    pyodide_session.consumers.append(on_message)
+    pyodide_session.instantiate(auto_run=True)
+    with patch(
+        "marimo._runtime.runtime.compile_cell", wraps=compile_cell
+    ) as kernel_compile:
+        task = asyncio.create_task(pyodide_session.start())
+        try:
+            await asyncio.wait_for(completed.wait(), timeout=10)
+            mock_pyodide_http.patch_all.assert_called_once()
+            kernel_compile.assert_not_called()
+        finally:
+            pyodide_session.kernel_task.stop()
+            await task
 
 
 async def test_pyodide_kernel_teardown_runs_on_stop(
@@ -246,7 +257,7 @@ async def test_pyodide_kernel_teardown_runs_on_stop(
             input_queue=asyncio.Queue(),
             on_message=lambda _msg: None,
             session_mode=SessionMode.EDIT,
-            configs={},
+            cell_manager=CellManager(),
             app_metadata=AppMetadata(
                 query_params={},
                 cli_args={},
@@ -325,7 +336,7 @@ async def test_pyodide_kernel_teardown_logs_wasm_shutdown_timeout(
             input_queue=asyncio.Queue(),
             on_message=lambda _msg: None,
             session_mode=SessionMode.EDIT,
-            configs={},
+            cell_manager=CellManager(),
             app_metadata=AppMetadata(
                 query_params={},
                 cli_args={},
@@ -992,6 +1003,7 @@ def test_pyodide_bridge_file_roots(
         ),
     )
 
+    assert DEFAULT_CONFIG.file_browser is None
     response = json.loads(pyodide_bridge.file_roots())
 
     assert response == {

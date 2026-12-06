@@ -3,11 +3,22 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Any, Literal
+
+from msgspec.structs import replace as structs_replace
 
 from marimo import _loggers
 from marimo._ast.app import App, InternalApp
 from marimo._ast.app_config import _AppConfig
+from marimo._ast.cell import CellConfig
+from marimo._ast.cell_id import CellIdGenerator, notebook_cell_ids
+from marimo._ast.compiler import ir_cell_factory
+from marimo._ast.dedent import fixed_dedent
+from marimo._ast.names import (
+    DEFAULT_CELL_NAME,
+    SETUP_CELL_NAME,
+    TOPLEVEL_CELL_PREFIX,
+)
 from marimo._ast.parse import (
     MarimoFileError,
     NonMarimoPythonScriptError,
@@ -15,13 +26,23 @@ from marimo._ast.parse import (
     is_non_marimo_markdown,
     is_non_marimo_python_script,
 )
+from marimo._messaging.notebook.document import NotebookCell
 from marimo._schemas.serialization import (
     CellDef,
+    ClassCell,
+    FunctionCell,
     NotebookSerialization,
+    SetupCell,
     UnparsableCell,
 )
 from marimo._session.notebook.serializer import get_notebook_serializer
+from marimo._types.ids import CellId_t
 from marimo._utils.marimo_path import MarimoPath
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from marimo._ast.cell_manager import CellManager
 
 LOGGER = _loggers.marimo_logger()
 
@@ -80,26 +101,118 @@ def find_cell(filename: str, lineno: int) -> CellDef | None:
     return previous
 
 
-def load_notebook_ir(
+def app_options(
     notebook: NotebookSerialization, filepath: str | None = None
+) -> dict[str, Any]:
+    """The options the notebook's file passes to its app."""
+    filepath = filepath or notebook.filename
+    # Markdown frontmatter may contain non-config metadata (e.g., author,
+    # description). Filter to only pass recognized config keys to App().
+    if filepath and MarimoPath(filepath).is_markdown():
+        return _AppConfig.sanitize(notebook.app.options)
+    return notebook.app.options
+
+
+def source_cells(
+    notebook: NotebookSerialization, ids: CellIdGenerator | None = None
+) -> list[NotebookCell]:
+    """The notebook's cells as a loaded app holds them, without compiling.
+
+    One cell per cell of `notebook`, in order. `ids` mints the cell ids.
+    Without it they are the ids of an app loaded from the notebook.
+    """
+    ids = ids or notebook_cell_ids()
+    setup_id = CellId_t(ids.prefix + SETUP_CELL_NAME)
+    cells: list[NotebookCell] = []
+    for cell in notebook.cells:
+        if isinstance(cell, UnparsableCell):
+            options = dict(cell.options)
+            name = options.pop("name", None)
+            # An unparsable first cell named setup is the setup cell.
+            is_setup = not cells and name == SETUP_CELL_NAME
+            cells.append(
+                NotebookCell(
+                    id=setup_id if is_setup else ids.create_cell_id(),
+                    code=fixed_dedent(cell.code).strip(),
+                    name=name or DEFAULT_CELL_NAME,
+                    config=CellConfig.from_dict(options),
+                )
+            )
+            continue
+        toplevel = isinstance(cell, (FunctionCell, ClassCell))
+        cells.append(
+            NotebookCell(
+                id=setup_id
+                if isinstance(cell, SetupCell)
+                else ids.create_cell_id(),
+                code=cell.code,
+                name=f"{TOPLEVEL_CELL_PREFIX}{cell.name}"
+                if toplevel
+                else cell.name,
+                config=CellConfig.from_dict(cell.options),
+            )
+        )
+    return cells
+
+
+def _registered_code(cell_def: CellDef, cell: NotebookCell) -> str:
+    """The code that registering `cell` gives its document entry."""
+    # Compiling replaces non-breaking spaces, unless the cell fails to compile.
+    if isinstance(cell_def, UnparsableCell) or "\u00a0" not in cell.code:
+        return cell.code
+    try:
+        return ir_cell_factory(cell_def, cell_id=cell.id)._cell.code
+    except SyntaxError:
+        return cell.code
+
+
+def _registered_codes(
+    notebook: NotebookSerialization, cells: list[NotebookCell]
+) -> Iterator[tuple[CellId_t, str]]:
+    for cell_def, cell in zip(notebook.cells, cells, strict=True):
+        yield cell.id, _registered_code(cell_def, cell)
+
+
+def notebook_code(notebook: NotebookSerialization) -> str:
+    """Concatenate cell code in the same order and form as a loaded app."""
+    return "".join(
+        code for _, code in _registered_codes(notebook, source_cells(notebook))
+    )
+
+
+def load_notebook_ir(
+    notebook: NotebookSerialization,
+    filepath: str | None = None,
+    previous: CellManager | None = None,
 ) -> App:
-    """Load a notebook IR into an App."""
+    """Load a notebook IR into an App.
+
+    With `previous`, cells take the ids of the `previous` cells they match,
+    and reuse their compiled cells when the code is unchanged.
+    """
     # Use filepath from notebook if not explicitly provided
     if filepath is None:
         filepath = notebook.filename
 
-    # Markdown frontmatter may contain non-config metadata (e.g., author,
-    # description). Filter to only pass recognized config keys to App().
-    options = notebook.app.options
-    if filepath and MarimoPath(filepath).is_markdown():
-        options = _AppConfig.sanitize(options)
-
-    app = App(**options, _filename=filepath)
-    for cell in notebook.cells:
-        if isinstance(cell, UnparsableCell):
-            app._unparsable_cell(cell.code, **cell.options)
-            continue
-        app._cell_manager.register_ir_cell(cell, InternalApp(app))
+    app = App(**app_options(notebook, filepath), _filename=filepath)
+    manager = app._cell_manager
+    cells = source_cells(notebook, manager._cell_id_generator)
+    if previous is not None and cells:
+        codes = dict(_registered_codes(notebook, cells))
+        cells = [
+            structs_replace(cell, id=cell_id)
+            for cell, cell_id in zip(
+                cells, manager.match_ids(previous, codes), strict=True
+            )
+        ]
+    with manager.batch_registration():
+        for cell_def, cell in zip(notebook.cells, cells, strict=True):
+            if isinstance(cell_def, UnparsableCell):
+                app._unparsable_source(cell_def.code, cell)
+                continue
+            manager.register_ir_cell(
+                cell_def, cell, InternalApp(app), previous
+            )
     if notebook.header and notebook.header.value:
         app._header = notebook.header.value
     return app
@@ -165,23 +278,22 @@ FAILED_LOAD_NOTEBOOK_MESSAGE = (
 )
 
 
-def load_app(filename: str | Path | None) -> App | None:
-    """Load and return app from a marimo-generated module.
+def read_notebook(filename: str | Path | None) -> NotebookSerialization | None:
+    """Parse a notebook file without building its app.
 
     Args:
         filename: Path to a marimo notebook file (.py or .md)
 
     Returns:
-        The marimo App instance if the file exists and contains valid code,
-        None if the file is empty or contains only comments.
+        The parsed notebook, or `None` if the file is empty, contains only
+        comments, or is not a valid marimo notebook.
 
     Raises:
         MarimoFileError: If the file exists but doesn't define a valid marimo app
-        RuntimeError: If there are issues loading the module
+        NonMarimoPythonScriptError: If the file is a Python script
         SyntaxError: If the file contains a syntax error
         FileNotFoundError: If the file doesn't exist
     """
-
     if filename is None:
         return None
 
@@ -194,18 +306,48 @@ def load_app(filename: str | Path | None) -> App | None:
 
     try:
         notebook_ir = handler.deserialize(contents, filepath=str(path))
-        if notebook_ir and is_non_marimo_python_script(notebook_ir):
-            # Should fail instead of overriding contents
-            raise NonMarimoPythonScriptError(
-                f"Python script {path} is not a marimo notebook."
-            )
+    except MarimoFileError as e:
+        LOGGER.error(FAILED_LOAD_NOTEBOOK_MESSAGE)
+        raise MarimoFileError(FAILED_LOAD_NOTEBOOK_MESSAGE) from e
+    if notebook_ir and is_non_marimo_python_script(notebook_ir):
+        # Should fail instead of overriding contents
+        raise NonMarimoPythonScriptError(
+            f"Python script {path} is not a marimo notebook."
+        )
 
-        if not notebook_ir.valid:
-            LOGGER.error(f"Notebook {path} is not a valid marimo notebook.")
-            return None
+    if not notebook_ir.valid:
+        LOGGER.error(f"Notebook {path} is not a valid marimo notebook.")
+        return None
+    return notebook_ir
 
-        app = load_notebook_ir(notebook_ir)
-        app._cell_manager.ensure_one_cell()
+
+def load_app(
+    filename: str | Path | None, previous: CellManager | None = None
+) -> App | None:
+    """Load and return app from a marimo-generated module.
+
+    Args:
+        filename: Path to a marimo notebook file (.py or .md)
+        previous: Cell manager of an earlier load of the notebook. Cells
+            take the ids of the cells they match in it, and reuse its
+            compiled cells when the code is unchanged.
+
+    Returns:
+        The marimo App instance if the file exists and contains valid code,
+        None if the file is empty or contains only comments.
+
+    Raises:
+        MarimoFileError: If the file exists but doesn't define a valid marimo app
+        RuntimeError: If there are issues loading the module
+        SyntaxError: If the file contains a syntax error
+        FileNotFoundError: If the file doesn't exist
+    """
+    notebook_ir = read_notebook(filename)
+    if notebook_ir is None:
+        return None
+    try:
+        app = load_notebook_ir(notebook_ir, previous=previous)
+        app._cell_manager.ensure_one_cell(previous)
         return app
     except MarimoFileError as e:
         LOGGER.error(FAILED_LOAD_NOTEBOOK_MESSAGE)

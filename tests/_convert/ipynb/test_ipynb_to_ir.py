@@ -200,6 +200,12 @@ def test_transform_add_marimo_import_already_but_in_comment_or_definition():
     assert result == ["import marimo as mo"] + sources
 
 
+def test_transform_add_marimo_import_with_wildcard_import():
+    sources = ["mo.md('# Hello')", "from statsmodels.api import *"]
+    result = strip_cells(transform_add_marimo_import)(sources)
+    assert result == ["import marimo as mo"] + sources
+
+
 def test_transform_magic_commands():
     sources = [
         "%%sql\nSELECT * FROM table",

@@ -3,6 +3,7 @@
 import { createNotebookReducer, NotebookEvents } from "@marimo-team/client";
 import type * as Protocol from "@marimo-team/client/protocol";
 import { afterEach, assert, describe, expect, it, vi } from "vitest";
+import { runId } from "@/__tests__/branded";
 import type { NotebookBackend } from "../../notebook/replica";
 import { document as documentResource } from "../../notebook/replica/resources/document";
 import { executions } from "../../notebook/replica/resources/executions";
@@ -108,9 +109,9 @@ describe("static notebook backend", () => {
   it("delivers embedded results as completed executions after the document", async () => {
     const source = snapshot();
     const cell = source.cells[0];
-    const execution: Protocol.Execution = {
+    const execution: Protocol.ExecutionOutput = {
       id: "embedded:result",
-      run_id: "embedded:run",
+      run_id: runId("embedded:run"),
       runtime_id: "embedded",
       caused_by_id: null,
       cell_id: cell.id,
@@ -205,25 +206,28 @@ describe("static notebook backend", () => {
     expect(events.at(-1)).toEqual({ event: "ready", id: "static", data: {} });
   });
 
-  it.each(["edit", "save"] as const)(
-    "rejects direct %s commands",
-    async (operation) => {
-      const backend = createStaticNotebookBackend(snapshot());
-      const client = backend.notebook(snapshot().notebook.id);
-      const result =
-        operation === "edit" ? await client.edit([]) : await client.save();
-      expect(result).toEqual({
-        ok: false,
+  it.each([
+    ["edit", (client) => client.edit([])],
+    ["emit", (client) => client.emit({ type: "example.message", data: null })],
+    ["save", (client) => client.save()],
+  ] satisfies [
+    string,
+    (client: ReturnType<NotebookBackend["notebook"]>) => Promise<unknown>,
+  ][])("rejects direct %s commands", async (_operation, send) => {
+    const backend = createStaticNotebookBackend(snapshot());
+    const client = backend.notebook(snapshot().notebook.id);
+    const result = await send(client);
+    expect(result).toEqual({
+      ok: false,
+      status: 501,
+      problem: {
+        type: "urn:marimo:problem:unsupported-operation",
+        title: "Unsupported operation",
         status: 501,
-        problem: {
-          type: "urn:marimo:problem:unsupported-operation",
-          title: "Unsupported operation",
-          status: 501,
-          detail: "Static notebooks do not support mutations",
-        },
-      });
-    },
-  );
+        detail: "Static notebooks do not support mutations",
+      },
+    });
+  });
 
   it("respects cancellation before opening, during delivery, and for commands", async () => {
     const backend = createStaticNotebookBackend(snapshot());

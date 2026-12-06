@@ -33,7 +33,10 @@ import { getLanguageAdapters, LanguageAdapters } from "./LanguageAdapters";
 import { sqlDialectEffect } from "./languages/sql/sql";
 import type { LanguageMetadata } from "./metadata";
 import { languageMetadataField, setLanguageMetadata } from "./metadata";
-import { LanguagePanelComponent } from "./panel/panel";
+import {
+  LanguagePanelComponent,
+  languagePanelInputsChanged,
+} from "./panel/panel";
 import type { LanguageAdapter } from "./types";
 import { getEditorCodeAsPython } from "./utils";
 
@@ -89,13 +92,13 @@ export const languageAdapterState = StateField.define<LanguageAdapter>({
     }
     return value;
   },
-  // Only show the panel if the language is not python
   provide: (field) =>
     showPanel.from(field, (value) => {
       if (value.type === "python") {
         return null;
       }
-      return (view) => createPanel(view, LanguagePanelComponent);
+      return (view) =>
+        createPanel(view, LanguagePanelComponent, languagePanelInputsChanged);
     }),
 });
 

@@ -14,6 +14,7 @@ from contract import (
     Frame,
     Host,
     Watch,
+    check_execution_item_owners,
     document_state,
     frames,
     validate,
@@ -107,8 +108,10 @@ async def test_sse_preserves_multiline_data_comments_and_explicit_ids():
 @pytest.mark.parametrize(
     ("event", "known"),
     [
-        ("output.removed", True),
+        ("output.removed", False),
         ("execution.removed", True),
+        ("console.removed", True),
+        ("variable.removed", True),
         ("input.removed", False),
         ("document.removed", False),
         ("host.removed", False),
@@ -173,7 +176,7 @@ async def test_document_checker_accepts_withheld_source():
     )
 
 
-async def test_document_checker_rejects_cells_after_the_document():
+async def test_document_checker_accepts_cells_before_or_after_the_document():
     snapshot = []
     async for frame in frames(
         lines((FIXTURES / "notebook-events.sse").read_text())
@@ -181,11 +184,26 @@ async def test_document_checker_rejects_cells_after_the_document():
         if frame.event == "ready":
             break
         snapshot.append(frame)
-    document_state(snapshot)
-    with pytest.raises(AssertionError, match="cell arrived after"):
-        document_state(
-            sorted(snapshot, key=lambda frame: frame.event != "document")
-        )
+    document_first = sorted(
+        snapshot, key=lambda frame: frame.event != "document"
+    )
+    assert document_state(document_first) == document_state(snapshot)
+
+
+async def test_snapshot_items_can_precede_their_execution():
+    stream = (FIXTURES / "items-before-execution.sse").read_text()
+    snapshot = await Watch(frames(lines(stream)), timeout=1).ready()
+    check_execution_item_owners(snapshot)
+    parent_first = sorted(
+        snapshot, key=lambda frame: frame.event != "execution"
+    )
+    check_execution_item_owners(parent_first)
+    for kind in ("output", "console", "input", "variable"):
+        missing_owner = [f for f in snapshot if f.event in (kind, "ready")]
+        with pytest.raises(
+            AssertionError, match=rf"{kind} .*missing execution e12"
+        ):
+            check_execution_item_owners(missing_owner)
 
 
 async def test_stalled_response_headers_have_a_deadline():

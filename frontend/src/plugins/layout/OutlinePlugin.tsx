@@ -1,14 +1,10 @@
 /* Copyright 2026 Marimo. All rights reserved. */
-import { Provider, useAtomValue } from "jotai";
+import { Provider } from "jotai";
 import type { JSX } from "react";
 import { z } from "zod";
-import { notebookOutline } from "@/core/cells/cells";
 import { store } from "@/core/state/jotai";
 import { OutlineList } from "../../components/editor/chrome/panels/outline/floating-outline";
-import {
-  findOutlineElements,
-  useActiveOutline,
-} from "../../components/editor/chrome/panels/outline/useActiveOutline";
+import { useActiveOutline } from "../../components/editor/chrome/panels/outline/useActiveOutline";
 import type {
   IStatelessPlugin,
   IStatelessPluginProps,
@@ -19,12 +15,9 @@ interface Data {
 }
 
 const OutlineContent: React.FC<{ label?: string }> = ({ label }) => {
-  const { items } = useAtomValue(notebookOutline);
-  const headerElements = findOutlineElements(items);
-  const { activeHeaderId, activeOccurrences } =
-    useActiveOutline(headerElements);
+  const outline = useActiveOutline();
 
-  if (items.length === 0) {
+  if (outline.entries.length === 0) {
     return (
       <div className="text-muted-foreground text-sm p-4 border border-dashed border-border rounded-lg">
         No outline found. Add markdown headings to your notebook to create an
@@ -40,12 +33,7 @@ const OutlineContent: React.FC<{ label?: string }> = ({ label }) => {
           {label}
         </div>
       )}
-      <OutlineList
-        className="max-h-[400px]"
-        items={items}
-        activeHeaderId={activeHeaderId}
-        activeOccurrences={activeOccurrences}
-      />
+      <OutlineList className="max-h-[400px]" {...outline} />
     </div>
   );
 };

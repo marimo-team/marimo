@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
 
+from marimo._ast.parse import parse_notebook
 from marimo._config.manager import get_default_config_manager
 from marimo._server.lsp import LspServer
 from marimo._server.session.listeners import RecentsTrackerListener
@@ -25,9 +26,11 @@ from marimo._session.model import ConnectionState, SessionMode
 from marimo._session.notebook import AppFileManager
 from marimo._session.room import Room
 from marimo._types.ids import SessionId
+from tests.performance import assert_call_budget, assert_no_cell_compilation
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
+    from contextvars import Context
     from pathlib import Path
 
 
@@ -357,9 +360,7 @@ def test_session_manager_auth_token_run_mode_with_provided_token():
 
 def test_session_manager_auth_token_run_mode_without_provided_token(
     tmp_path: Path,
-):
-    """Test that code-based auth token is generated in RUN mode when none provided"""
-    # Create a simple marimo file
+) -> None:
     notebook_content = dedent(
         """\
         import marimo
@@ -372,49 +373,43 @@ def test_session_manager_auth_token_run_mode_without_provided_token(
             return
         """
     )
-
     file_path = tmp_path / "test_notebook.py"
     file_path.write_text(notebook_content)
+    config = get_default_config_manager(current_path=None).with_overrides(
+        {"server": {"session_secret": "shared"}}
+    )
+    workspace = infer_workspace(str(file_path))
+    key = workspace.get_unique_file_key()
+    assert key is not None
+    code = "".join(workspace.load(key).app.cell_manager.codes())
+    with (
+        assert_no_cell_compilation(),
+        assert_call_budget({parse_notebook: 1, AppFileManager.__init__: 0}),
+    ):
+        manager = SessionManager(
+            workspace=workspace,
+            mode=SessionMode.RUN,
+            quiet=False,
+            include_code=True,
+            lsp_server=MagicMock(spec=LspServer),
+            config_manager=config,
+            cli_args={},
+            argv=None,
+            auth_token=None,
+            redirect_console_to_browser=False,
+            ttl_seconds=None,
+        )
 
-    session_manager = SessionManager(
-        workspace=infer_workspace(str(file_path)),
-        mode=SessionMode.RUN,
-        quiet=False,
-        include_code=True,
-        lsp_server=MagicMock(spec=LspServer),
-        config_manager=get_default_config_manager(current_path=None),
-        cli_args={},
-        argv=None,
-        auth_token=None,
-        redirect_console_to_browser=False,
-        ttl_seconds=None,
+    assert str(manager.auth_token) == str(AuthToken.from_code(code, "shared"))
+    assert str(manager.skew_protection_token) == str(
+        SkewProtectionToken.from_code(code)
     )
 
-    # Should generate a deterministic token based on code
-    assert session_manager.auth_token is not None
-    assert str(session_manager.auth_token) != ""
-    assert str(session_manager.skew_protection_token) != ""
-
-    # Create another session manager with the same code - should have same token
-    session_manager2 = SessionManager(
-        workspace=infer_workspace(str(file_path)),
-        mode=SessionMode.RUN,
-        quiet=False,
-        include_code=True,
-        lsp_server=MagicMock(spec=LspServer),
-        config_manager=get_default_config_manager(current_path=None),
-        cli_args={},
-        argv=None,
-        auth_token=None,
-        redirect_console_to_browser=False,
-        ttl_seconds=None,
-    )
-
-    # Should have the same deterministic token
-    assert str(session_manager.auth_token) == str(session_manager2.auth_token)
-    assert str(session_manager.skew_protection_token) == str(
-        session_manager2.skew_protection_token
-    )
+    first = manager.app_manager(key)
+    file_path.write_text(notebook_content.replace("hello", "updated"))
+    second = manager.app_manager(key)
+    assert list(first.app.cell_manager.codes()) == ['"hello"']
+    assert list(second.app.cell_manager.codes()) == ['"updated"']
 
 
 def test_session_manager_run_mode_token_keyed_by_session_secret(
@@ -687,7 +682,9 @@ async def test_connections_share_starting_notebook(
     def connector(sid: str) -> SessionConnector:
         return SessionConnector(
             manager=session_manager,
-            handler=MagicMock(_prepare_session=AsyncMock()),
+            handler=MagicMock(
+                _before_session=AsyncMock(), _prepare_session=AsyncMock()
+            ),
             params=ConnectionParams(
                 session_id=SessionId(sid),
                 file_key=NEW_FILE,
@@ -786,7 +783,11 @@ async def test_refresh_reuses_pending_startup(
     monkeypatch.setattr(SessionImpl, "create", create)
 
     def connector(sid: str) -> SessionConnector:
-        handler = MagicMock(consumer_id=sid, _prepare_session=AsyncMock())
+        handler = MagicMock(
+            consumer_id=sid,
+            _before_session=AsyncMock(),
+            _prepare_session=AsyncMock(),
+        )
         return SessionConnector(
             manager=session_manager,
             handler=handler,
@@ -929,6 +930,19 @@ async def test_startup_retention_ignores_long_session_ttl(
     entered = asyncio.Event()
     session_manager.ttl_seconds = 3600
     mock_session.app_file_manager = AppFileManager(filename=None)
+    loop = asyncio.get_running_loop()
+    call_later = loop.call_later
+    scheduled_delays: dict[asyncio.TimerHandle, float] = {}
+
+    def record_timer(
+        delay: float,
+        callback: Callable[..., object],
+        *args: object,
+        context: Context | None = None,
+    ) -> asyncio.TimerHandle:
+        handle = call_later(delay, callback, *args, context=context)
+        scheduled_delays[handle] = delay
+        return handle
 
     async def create(**_kwargs: object) -> Session:
         entered.set()
@@ -948,14 +962,15 @@ async def test_startup_retention_ignores_long_session_ttl(
     )
     try:
         await asyncio.wait_for(entered.wait(), 5)
-        connection.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await connection
+        with monkeypatch.context() as patch:
+            patch.setattr(loop, "call_later", record_timer)
+            connection.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await connection
         key = session_manager._connection_key(session_id, NEW_FILE)
         handle = session_manager._pending[key].close_handle
         assert handle is not None
-        remaining = handle.when() - asyncio.get_running_loop().time()
-        assert 0 < remaining <= _STARTUP_RECONNECT_SECONDS
+        assert 0 < scheduled_delays[handle] <= _STARTUP_RECONNECT_SECONDS
     finally:
         await session_manager.shutdown()
 

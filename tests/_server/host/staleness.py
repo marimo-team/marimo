@@ -59,7 +59,13 @@ class Snapshot:
             elif event == "cell.removed":
                 cells.pop(record["data"]["id"], None)
             elif event == "execution.removed":
-                executions.pop(record["data"]["id"], None)
+                execution_id = record["data"]["id"]
+                executions.pop(execution_id, None)
+                variables = {
+                    key: variable
+                    for key, variable in variables.items()
+                    if variable.execution_id != execution_id
+                }
             elif event == "variable.removed":
                 variables.pop(record["data"]["id"], None)
         return cls(cells, executions, variables)

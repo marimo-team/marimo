@@ -34,7 +34,7 @@ from marimo._server.sse import (
     wait_for_http_disconnect,
 )
 from marimo._session.managers.ipc import KernelStartupError
-from marimo._utils.asyncio_utils import cancel_and_wait
+from marimo._utils.asyncio_utils import AsyncQueueReader, running_task
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable
@@ -91,12 +91,20 @@ class SessionEventStream(SessionHandler):
         self._attachment: protocol.Attachment | None = None
         self._unsubscribe: Callable[[], None] | None = None
         self._ready_id = 0
+        self._ready_sent = asyncio.Event()
         self._events: asyncio.Queue[RoutedEvent | _Close | None] = (
             asyncio.Queue()
         )
 
     def notify(self, notification: KernelMessage) -> None:
-        message = deserialize_kernel_message(notification)
+        self.notify_decoded(
+            notification, deserialize_kernel_message(notification)
+        )
+
+    def notify_decoded(
+        self, raw: KernelMessage, message: NotificationMessage
+    ) -> None:
+        del raw
         if self._session is not None and should_filter_operation(
             message.name, is_kiosk=self._is_viewer(self._session)
         ):
@@ -128,6 +136,22 @@ class SessionEventStream(SessionHandler):
         ):
             self._events.put_nowait(event)
 
+    async def _before_session(self) -> None:
+        """Send the notebook as its file has it while the kernel starts."""
+        if self.notebook is not None:
+            return
+        notebook = await self.bridge.notebook_at(self.params.file_key)
+        if notebook is None:
+            return
+        if self.cursor is not None:
+            # The client's cursor predates the session it is about to get.
+            self._events.put_nowait(RoutedEvent(protocol.ResetEvent(data={})))
+            self.cursor = None
+        self._subscribe(notebook)
+        # A starting session loads the file on the event loop, which would
+        # hold back the rest of the snapshot.
+        await self._ready_sent.wait()
+
     async def _prepare_session(self, session: Session) -> None:
         if self.notebook is None:
             if (
@@ -153,7 +177,7 @@ class SessionEventStream(SessionHandler):
         self._unsubscribe = self.bridge.host.subscribe(
             self._on_host_event, notebook_id=notebook.id, kinds=self.kinds
         )
-        initial = self.bridge.host.events(
+        initial = self.bridge.initial_events(
             self.cursor, notebook_id=notebook.id, kinds=self.kinds
         )
         self._ready_id = initial[-1].position or 0
@@ -162,6 +186,26 @@ class SessionEventStream(SessionHandler):
             if not isinstance(event.event, MarimoEvent):
                 self._events.put_nowait(event)
 
+    async def _listen(self, startup: asyncio.Task[None]) -> None:
+        try:
+            await startup
+            self._check_status_update()
+            await self._wait_for_disconnect()
+        except asyncio.CancelledError:
+            return
+        except KernelStartupError as exc:
+            self._serialize_and_notify(
+                KernelStartupErrorNotification(error=str(exc))
+            )
+            self._request_close(
+                WebSocketCodes.UNEXPECTED_ERROR,
+                WebSocketCloseReason.KERNEL_STARTUP_ERROR,
+            )
+        except WebSocketDisconnect as exc:
+            self._request_close(exc.code, exc.reason or "")
+        finally:
+            self._events.put_nowait(None)
+
     async def stream(
         self,
     ) -> AsyncGenerator[RoutedEvent | _Close | None, None]:
@@ -169,55 +213,36 @@ class SessionEventStream(SessionHandler):
         try:
             if self.notebook is not None:
                 self._subscribe(self.notebook)
-            async with self._connection_lifetime(self.connection) as startup:
-
-                async def connect_and_listen() -> None:
+            async with (
+                self._connection_lifetime(self.connection) as startup,
+                running_task(self._listen(startup)) as listening,
+            ):
+                reader = AsyncQueueReader(self._events)
+                while True:
                     try:
-                        await startup
-                        self._check_status_update()
-                        await self._wait_for_disconnect()
-                    except asyncio.CancelledError:
+                        event = await reader.get(
+                            timeout=self.heartbeat_seconds
+                        )
+                    except TimeoutError:
+                        yield None
+                        continue
+                    if event is None:
+                        await listening
                         return
-                    except KernelStartupError as exc:
-                        self._serialize_and_notify(
-                            KernelStartupErrorNotification(error=str(exc))
-                        )
-                        self._request_close(
-                            WebSocketCodes.UNEXPECTED_ERROR,
-                            WebSocketCloseReason.KERNEL_STARTUP_ERROR,
-                        )
-                    except WebSocketDisconnect as exc:
-                        self._request_close(exc.code, exc.reason or "")
-                    finally:
-                        self._events.put_nowait(None)
-
-                listening = asyncio.create_task(connect_and_listen())
-                try:
-                    while True:
-                        try:
-                            event = await asyncio.wait_for(
-                                self._events.get(), self.heartbeat_seconds
-                            )
-                        except TimeoutError:
-                            yield None
-                            continue
-                        if event is None:
-                            await listening
-                            return
-                        if isinstance(event, _Close):
-                            yield event
-                            return
-                        if isinstance(event.event, MarimoEvent):
-                            viewer = self.params.kiosk
-                            if self._session is not None:
-                                viewer = self._is_viewer(self._session)
-                            if should_filter_operation(
-                                event.event.data.marimo.name, is_kiosk=viewer
-                            ):
-                                continue
+                    if isinstance(event, _Close):
                         yield event
-                finally:
-                    await cancel_and_wait(listening)
+                        return
+                    if isinstance(event.event, MarimoEvent):
+                        viewer = self.params.kiosk
+                        if self._session is not None:
+                            viewer = self._is_viewer(self._session)
+                        if should_filter_operation(
+                            event.event.data.marimo.name, is_kiosk=viewer
+                        ):
+                            continue
+                    yield event
+                    if isinstance(event.event, protocol.ReadyEvent):
+                        self._ready_sent.set()
         finally:
             self._stream_finished = True
             if self._unsubscribe is not None:

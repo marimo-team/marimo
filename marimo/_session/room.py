@@ -24,6 +24,7 @@ from marimo._types.ids import ConsumerId
 LOGGER = _loggers.marimo_logger()
 
 if TYPE_CHECKING:
+    from marimo._messaging.notification import NotificationMessage
     from marimo._session.consumer import SessionConsumer
 
 
@@ -161,6 +162,7 @@ class Room:
         notification: KernelMessage,
         *,
         except_consumer: ConsumerId | None,
+        decoded: NotificationMessage | None = None,
     ) -> None:
         """Broadcast a notification to all consumers except the one specified."""
         for state in self.consumers.values():
@@ -168,7 +170,10 @@ class Room:
             if consumer.consumer_id == except_consumer:
                 continue
             if consumer.connection_state() == ConnectionState.OPEN:
-                consumer.notify(notification)
+                if decoded is None:
+                    consumer.notify(notification)
+                else:
+                    consumer.notify_decoded(notification, decoded)
 
     def close(self) -> None:
         # We don't need to detach consumers here because

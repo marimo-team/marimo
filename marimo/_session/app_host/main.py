@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import dataclasses
 import os
-import pickle
 import queue
 import signal
 import sys
 import threading
 import typing
+
+import msgspec
 
 from marimo import _loggers
 from marimo._config.config import parse_config
@@ -32,8 +33,10 @@ from marimo._session.app_host.commands import (
     KernelExited,
     ShutdownAppHostCmd,
     StopKernelCmd,
+    decode_kernel_command,
     decode_mgmt_command,
     encode_mgmt_response,
+    encode_stream_message,
 )
 
 LOGGER = _loggers.marimo_logger()
@@ -99,10 +102,21 @@ def _handle_command(
     kernels: dict[str, _KernelInfo],
 ) -> None:
     """Read one multiplexed command from ZMQ and route to the kernel queue."""
-    frames = cmd_socket.recv_multipart()
-    session_id = frames[0].decode()
-    channel = Channel(frames[1])
-    payload = pickle.loads(frames[2])
+    try:
+        frames = cmd_socket.recv_multipart()
+        if len(frames) != 3:
+            raise ValueError(f"Expected 3 command frames, got {len(frames)}")
+        session_id = frames[0].decode()
+        channel = Channel(frames[1])
+        payload = decode_kernel_command(frames[2], channel)
+    except (
+        UnicodeDecodeError,
+        ValueError,
+        msgspec.DecodeError,
+        RecursionError,
+    ):
+        LOGGER.warning("Dropping invalid app host command", exc_info=True)
+        return
 
     info = kernels.get(session_id)
     if info is None:
@@ -131,7 +145,7 @@ def _stream_collector_loop(
         session_id, msg = item
         try:
             stream_socket.send_multipart(
-                [session_id.encode(), pickle.dumps(msg)]
+                [session_id.encode(), encode_stream_message(msg)]
             )
         except Exception:
             LOGGER.exception(
@@ -185,7 +199,7 @@ def _handle_create_kernel(
                     completion_queue=command_queues.completion,
                     input_queue=command_queues.input,
                     stream_queue=stream_queue,
-                    socket_addr=None,
+                    stream_target=None,
                     is_edit_mode=False,
                     configs=cmd.configs,
                     app_metadata=cmd.app_metadata,
@@ -270,16 +284,27 @@ def app_host_main(args: AppHostArgs) -> None:
 
     context = zmq.Context()
 
+    def configure_curve(socket: typing.Any) -> None:
+        if args.curve_keys is None:
+            return
+        socket.curve_serverkey = args.curve_keys.server_public
+        socket.curve_publickey = args.curve_keys.client_public
+        socket.curve_secretkey = args.curve_keys.client_secret
+
     # Management channel
     mgmt_socket = context.socket(zmq.PULL)
+    configure_curve(mgmt_socket)
     mgmt_socket.connect(args.mgmt_addr)
     response_socket = context.socket(zmq.PUSH)
+    configure_curve(response_socket)
     response_socket.connect(args.response_addr)
 
     # Multiplexed command and output channels
     cmd_socket = context.socket(zmq.PULL)
+    configure_curve(cmd_socket)
     cmd_socket.connect(args.cmd_addr)
     stream_socket = context.socket(zmq.PUSH)
+    configure_curve(stream_socket)
     stream_socket.connect(args.stream_addr)
 
     # A separate thread collects outputs from kernels and forwards them to the
@@ -305,7 +330,18 @@ def app_host_main(args: AppHostArgs) -> None:
 
         if mgmt_socket in events:
             data = mgmt_socket.recv()
-            cmd = decode_mgmt_command(data)
+            try:
+                cmd = decode_mgmt_command(data)
+            except (
+                UnicodeDecodeError,
+                msgspec.DecodeError,
+                RecursionError,
+            ):
+                LOGGER.warning(
+                    "Dropping invalid app host management command",
+                    exc_info=True,
+                )
+                continue
 
             if isinstance(cmd, CreateKernelCmd):
                 _handle_create_kernel(

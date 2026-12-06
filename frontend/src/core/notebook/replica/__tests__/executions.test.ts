@@ -5,6 +5,9 @@ import * as Protocol from "@marimo-team/client/protocol";
 import { executions, itemsInOrder } from "../resources/executions";
 import { createNotebookReducer } from "@marimo-team/client";
 import { fixtureEvents } from "./fixtures";
+import { cellId, runId } from "@/__tests__/branded";
+
+const C3 = cellId("c3");
 
 const reducer = createNotebookReducer({ executions });
 const snapshot = fixtureEvents("notebook-events.sse");
@@ -28,12 +31,6 @@ const event = (message: unknown) => Protocol.NotebookStreamEvent.parse(message);
 const removed = (kind: string, id: string, cursor: string) =>
   event({ event: `${kind}.removed`, id: cursor, data: { id, time } });
 
-/** How the host retires a cell execution: its items first, then itself. */
-const retire = (executionId: string, variableId: string) => [
-  removed("variable", variableId, "111"),
-  removed("execution", executionId, "112"),
-];
-
 const ids = (holder: Parameters<typeof itemsInOrder>[0]) =>
   itemsInOrder(holder).map((item) => item.id);
 
@@ -46,46 +43,54 @@ describe("executions resource", () => {
     expect(itemsInOrder(scratch!).map((item) => item.kind)).toEqual([
       "console",
     ]);
-    expect(opening.runs.get("run-scratch")?.state.status).toBe("running");
+    expect(opening.runs.get(runId("run-scratch"))?.state.status).toBe(
+      "running",
+    );
     expect(opening.latest.size).toBe(0);
 
     const done = resource(replay(snapshot));
     expect(done.executions.get("e7")?.record.state.status).toBe("completed");
-    expect(done.runs.get("run-scratch")?.state).toMatchObject({
+    expect(done.runs.get(runId("run-scratch"))?.state).toMatchObject({
       outcome: { kind: "succeeded" },
     });
     const released = reducer.reduce(
       replay(snapshot),
       removed("run", "run-scratch", "98"),
     );
-    expect(resource(released).runs.has("run-scratch")).toBe(false);
+    expect(resource(released).runs.has(runId("run-scratch"))).toBe(false);
   });
 
   it("indexes a cell's execution while it is on the stream", () => {
     const start = replay(snapshot);
     const running = resource(replay(runCells.slice(0, 5), start));
-    expect(running.latest.get("c3")).toBe("e12");
+    expect(running.latest.get(C3)).toBe("e12");
     expect(running.executions.get("e12")?.record.state.status).toBe("running");
-    expect(running.latest.get("k7f2")).toBe("e13");
-    expect(running.runs.get("run-cells")?.state.status).toBe("running");
+    expect(running.latest.get(cellId("k7f2"))).toBe("e13");
+    expect(running.runs.get(runId("run-cells"))?.state.status).toBe("running");
 
     const done = replay(runCells, start);
     const e12 = resource(done).executions.get("e12");
     expect(e12?.record.state.status).toBe("completed");
-    expect([...e12!.variables.values()].map((v) => v.name)).toEqual(["x"]);
+    expect(
+      [...resource(done).variables.get(C3)!.values()].map((v) => v.name),
+    ).toEqual(["x"]);
     expect(resource(done).executions.get("e13")?.record.state).toHaveProperty(
       "depends_on",
       {
         x: { execution_id: "e12", update: 0 },
       },
     );
-    expect(resource(done).runs.get("run-cells")?.state).toMatchObject({
+    expect(resource(done).runs.get(runId("run-cells"))?.state).toMatchObject({
       outcome: { kind: "succeeded" },
     });
 
-    const retired = replay(retire("e12", "e12-x"), done);
+    const retired = reducer.reduce(done, removed("execution", "e12", "112"));
     expect(resource(retired).executions.has("e12")).toBe(false);
-    expect(resource(retired).latest.has("c3")).toBe(false);
+    expect(resource(retired).latest.has(C3)).toBe(false);
+    expect(resource(retired).variables.has(C3)).toBe(false);
+    expect(resource(retired).variables.get(cellId("k7f2"))).toBe(
+      resource(done).variables.get(cellId("k7f2")),
+    );
     const queued = reducer.reduce(
       retired,
       event({
@@ -104,12 +109,33 @@ describe("executions resource", () => {
         },
       }),
     );
-    expect(resource(queued).latest.get("c3")).toBe("e14");
+    expect(resource(queued).latest.get(C3)).toBe("e14");
     expect([...resource(queued).executions.keys()]).toEqual([
       "e7",
       "e13",
       "e14",
     ]);
+  });
+
+  it("selects a successor first seen at completion during replay", () => {
+    const running = replay(runCells.slice(0, 5), replay(snapshot));
+    const predecessor = resource(running).latest.get(C3)!;
+    const completed = resource(replay(runCells, replay(snapshot))).results.get(
+      C3,
+    )!;
+    const successor = { ...completed.record, id: "successor" };
+    const resumed = replay(
+      [
+        event({
+          event: "execution",
+          id: "112",
+          data: { execution: successor },
+        }),
+        removed("execution", predecessor, "113"),
+      ],
+      reducer.resume(running),
+    );
+    expect(resource(resumed).latest.get(C3)).toBe(successor.id);
   });
 
   it("applies item and variable removals to the stream's copy", () => {
@@ -148,8 +174,49 @@ describe("executions resource", () => {
     );
     const e12 = resource(cleared).executions.get("e12")!;
     expect(ids(e12)).toEqual([]);
-    expect(e12.variables.size).toBe(0);
-    expect(resource(cleared).latest.get("c3")).toBe("e12");
+    expect(resource(cleared).variables.has(C3)).toBe(false);
+    expect(resource(cleared).latest.get(C3)).toBe("e12");
+  });
+
+  it("resolves execution items across an interrupted replay, even before the cell arrives", () => {
+    const events = fixtureEvents("items-before-execution.sse");
+    const parent = events.findIndex((e) => e.event === "execution");
+    const ready = events.at(-1)!;
+    const expected = resource(replay(events));
+    const partial = replay(
+      events.slice(0, parent),
+      reducer.resume(replay([ready])),
+    );
+    const resumed = resource(
+      replay(events.slice(parent), reducer.resume(partial)),
+    );
+    expect(expected.results.get(C3)?.output?.media?.data).toBe("42");
+    expect(expected.variables.get(C3)?.size).toBe(1);
+    expect(ids(expected.executions.get("e12")!)).toEqual(["log", "prompt"]);
+    expect(expected.executions.get("e12")?.append).toBeUndefined();
+    expect(resumed.results.get(C3)).toEqual(expected.results.get(C3));
+    expect(resumed.variables.get(C3)).toEqual(expected.variables.get(C3));
+    expect(itemsInOrder(resumed.executions.get("e12")!)).toEqual(
+      itemsInOrder(expected.executions.get("e12")!),
+    );
+  });
+
+  it("discards pending items on removal, reset, or ready", () => {
+    const variable = runCells.find((e) => e.event === "variable")!;
+    const consoleEntry = snapshot.find((e) => e.event === "console")!;
+    const ready = event({ event: "ready", id: "200", data: {} });
+    const pending = replay([variable, consoleEntry]);
+    expect(resource(replay([ready], pending)).pendingItems).toBeUndefined();
+    const reset = reducer.reduce(pending, { event: "reset", data: {} });
+    expect(resource(replay([ready], reset))).toBe(executions.initial);
+    const cleared = replay(
+      [
+        removed("variable", variable.data.variable.id, "101"),
+        removed("execution", consoleEntry.data.console.execution_id, "102"),
+      ],
+      pending,
+    );
+    expect(resource(cleared).pendingItems?.size).toBe(0);
   });
 
   it("orders items by seq, replaces them by id, and drops orphans", () => {
@@ -172,7 +239,7 @@ describe("executions resource", () => {
     expect(prompted.latest.size).toBe(0);
     const gone = resource(replay(inputs, start));
     expect(gone.executions.has("e-input")).toBe(false);
-    expect(gone.runs.get("run-input")?.state).toMatchObject({
+    expect(gone.runs.get(runId("run-input"))?.state).toMatchObject({
       outcome: { kind: "cancelled" },
     });
 
@@ -195,11 +262,9 @@ describe("executions resource", () => {
   });
 
   it("ignores removals delivered again", () => {
-    const retired = replay(
-      retire("e12", "e12-x"),
-      replay(runCells, replay(snapshot)),
-    );
-    const again = replay(retire("e12", "e12-x"), retired);
+    const removal = removed("execution", "e12", "112");
+    const retired = reducer.reduce(replay(runCells, replay(snapshot)), removal);
+    const again = reducer.reduce(retired, removal);
     expect(again.resources).toBe(retired.resources);
   });
 

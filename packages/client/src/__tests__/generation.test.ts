@@ -14,7 +14,11 @@ it.each(["stable", "catalog feature"] as const)(
     const project = NodeFs.mkdtempSync(NodePath.join(root, ".protocol-test-"));
     const output = NodePath.join(project, "src");
     try {
-      NodeFs.cpSync(NodePath.join(root, "src"), output, { recursive: true });
+      NodeFs.cpSync(NodePath.join(root, "src"), output, {
+        recursive: true,
+        // Package tests target the checked-in feature selection.
+        filter: (path) => NodePath.basename(path) !== "__tests__",
+      });
       const command = [
         "--experimental-strip-types",
         NodePath.join(root, "scripts/generate-protocol.ts"),
@@ -37,11 +41,11 @@ it.each(["stable", "catalog feature"] as const)(
         import { OpenApi } from "effect/http-api";
         import { makeHostContract } from "./src/contract.ts";
         import { defineFeature } from "./src/experimental/defineFeature.ts";
-        import analysis from "./src/experimental/features/analysis.ts";
+        import { features } from "./src/experimental/index.ts";
         import { referencePolicy } from "./src/Host.ts";
         const badge = Schema.Struct({ label: Schema.String }).annotate({ identifier: "Badge" });
         const feature = defineFeature({ objects: [{ kind: "badge", schema: badge, streams: ["catalog"], removable: false }] });
-        console.log(JSON.stringify(OpenApi.fromApi(makeHostContract([analysis, feature]).Api, { referencePolicy })));
+        console.log(JSON.stringify(OpenApi.fromApi(makeHostContract([...features, feature]).Api, { referencePolicy })));
       `,
               ],
               { cwd: host },
@@ -58,7 +62,11 @@ it.each(["stable", "catalog feature"] as const)(
         );
         NodeChildProcess.execFileSync(
           "node",
-          [NodePath.join(root, "node_modules/typescript/bin/tsc"), "-p", project],
+          [
+            NodePath.join(root, "node_modules/typescript/bin/tsc"),
+            "-p",
+            project,
+          ],
           { stdio: "pipe" },
         );
       }

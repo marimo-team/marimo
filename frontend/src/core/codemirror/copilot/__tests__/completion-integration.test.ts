@@ -1,7 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { defaultUserConfig } from "@/core/config/config-schema";
-
 import { EditorView } from "@codemirror/view";
 import {
   languageServerWithClient,
@@ -10,10 +8,14 @@ import {
   type Transport,
 } from "@marimo-team/codemirror-languageserver";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cellId } from "@/__tests__/branded";
+import { initialNotebookState, notebookAtom } from "@/core/cells/cells";
+import { createCell } from "@/core/cells/types";
+import { defaultUserConfig } from "@/core/config/config-schema";
 import { API } from "@/core/network/api";
+import { store } from "@/core/state/jotai";
 import { languageAdapterState } from "../../language/extension";
 import { copilotBundle } from "../extension";
-import { getCodes } from "../getCodes";
 import { CopilotLanguageServerClient } from "../language-server";
 
 const fixture: { client?: CopilotLanguageServerClient } = vi.hoisted(
@@ -39,12 +41,9 @@ vi.mock("../state", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../state")>()),
   isCopilotEnabled: () => true,
 }));
-vi.mock("../getCodes", () => ({
-  getCodes: vi.fn((code: string) => `import math\n\n${code}`),
-}));
-
 describe("Copilot editor integration", () => {
   let view: EditorView;
+  let upstreamView: EditorView;
   let client: CopilotLanguageServerClient;
   let emit: (message: JSONRPCMessage) => void;
   let sent: JSONRPCMessage[];
@@ -140,13 +139,29 @@ describe("Copilot editor integration", () => {
       }),
     });
     vi.spyOn(view, "hasFocus", "get").mockReturnValue(true);
+    const activeId = cellId("active");
+    const upstreamId = cellId("upstream");
+    upstreamView = new EditorView({ doc: "import math\n" });
+    store.set(notebookAtom, {
+      ...initialNotebookState(),
+      cellIds: [activeId, upstreamId],
+      cellData: {
+        [activeId]: createCell({ id: activeId, code: "pri" }),
+        [upstreamId]: createCell({ id: upstreamId, code: "import math\n" }),
+      },
+      cellHandles: {
+        [activeId]: { current: { editorView: view } },
+        [upstreamId]: { current: { editorView: upstreamView } },
+      },
+    });
     await vi.advanceTimersByTimeAsync(0);
     sent.length = 0;
-    vi.mocked(getCodes).mockClear();
   });
 
   afterEach(() => {
     view.destroy();
+    upstreamView.destroy();
+    store.set(notebookAtom, initialNotebookState());
     client.close();
     fixture.client = undefined;
     vi.useRealTimers();
@@ -159,9 +174,7 @@ describe("Copilot editor integration", () => {
     type("t");
     await vi.advanceTimersByTimeAsync(149);
     expect(sent).toEqual([]);
-    expect(getCodes).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
-    expect(getCodes).toHaveBeenCalledExactlyOnceWith("print");
     expect(sent).toEqual([
       {
         jsonrpc: "2.0",
@@ -194,10 +207,9 @@ describe("Copilot editor integration", () => {
     );
     await vi.advanceTimersByTimeAsync(500);
     expect(requests()).toHaveLength(1);
-    expect(getCodes).toHaveBeenCalledTimes(1);
+    expect(sent).toHaveLength(2);
     type("x");
     await vi.advanceTimersByTimeAsync(150);
-    expect(getCodes).toHaveBeenLastCalledWith("print(x");
     expect(requests()).toHaveLength(2);
     respond(")");
     await vi.advanceTimersByTimeAsync(0);
@@ -213,13 +225,11 @@ describe("Copilot editor integration", () => {
     type("t");
     await vi.advanceTimersByTimeAsync(149);
     expect(flush).not.toHaveBeenCalled();
-    expect(getCodes).not.toHaveBeenCalled();
     expect(sent).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
     expect(flush.mock.calls.filter(([code]) => code !== undefined)).toEqual([
       ["print"],
     ]);
-    expect(getCodes).toHaveBeenCalledExactlyOnceWith("print");
     expect(
       sent.filter(
         (message) =>
@@ -251,7 +261,6 @@ describe("Copilot editor integration", () => {
     view.dispatch({ selection: { anchor: 4 } });
     await vi.advanceTimersByTimeAsync(1000);
     expect(flush).not.toHaveBeenCalled();
-    expect(getCodes).not.toHaveBeenCalled();
     expect(sent).toEqual([]);
     expect(view.dom.querySelector(".cm-inline-suggestion")).toBeNull();
   });
@@ -432,15 +441,28 @@ describe("Copilot editor integration", () => {
 
   it("keeps the focused cell last when another cell changes during the debounce", async () => {
     type("n");
+    upstreamView.dispatch({
+      changes: {
+        from: 0,
+        to: upstreamView.state.doc.length,
+        insert: "other_cell = 42",
+      },
+    });
     await client.textDocumentDidChange({
       textDocument: { uri: "file:///__marimo_copilot__.py", version: 1 },
       contentChanges: [{ text: "other_cell = 42" }],
     });
     await vi.advanceTimersByTimeAsync(150);
-    expect(getCodes).toHaveBeenCalledExactlyOnceWith("prin");
+    expect(sent[0]).toMatchObject({
+      method: "textDocument/didChange",
+      params: {
+        textDocument: { version: 3 },
+        contentChanges: [{ text: "other_cell = 42\nprin" }],
+      },
+    });
     expect(requests()[0].params).toMatchObject({
       textDocument: { version: 3 },
-      position: { line: 2, character: 4 },
+      position: { line: 1, character: 4 },
     });
     respond("t()");
     await vi.advanceTimersByTimeAsync(0);

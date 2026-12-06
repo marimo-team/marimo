@@ -8,7 +8,7 @@ import { cellId } from "@/__tests__/branded";
 import { invariant } from "@/utils/invariant";
 import { Logger } from "@/utils/Logger";
 import { SETUP_CELL_ID } from "../ids";
-import { readExport } from "../session";
+import { EMBEDDED, readExport } from "../session";
 
 // Mock dependencies
 vi.mock("@/utils/Logger", () => ({ Logger: Mocks.quietLogger() }));
@@ -429,6 +429,14 @@ describe("readExport", () => {
       });
 
       invariant(result.snapshot, "no snapshot");
+      // The console came from the snapshot, so the cell reads as restored.
+      expect(
+        result.snapshot.results.map((r) => [
+          r.execution.cell_id,
+          r.execution.runtime_id,
+          r.output,
+        ]),
+      ).toEqual([[CELL_1, EMBEDDED, null]]);
       expect(result.cellRuntime[CELL_1].embeddedConsole).toEqual([
         {
           channel: "stdout",

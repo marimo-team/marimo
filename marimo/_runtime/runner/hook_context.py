@@ -84,6 +84,7 @@ class PreparationHookContext:
     graph: DirectedGraph
     execution_mode: OnCellChangeType
     cells_to_run: Sequence[CellId_t]
+    disabled_cells: frozenset[CellId_t]
 
 
 @dataclass(frozen=True)
@@ -107,6 +108,10 @@ class PostExecutionHookContext:
     should_broadcast_data: bool = False
     # User configuration, for hooks that need access to runtime settings
     user_config: MarimoConfig | None = None
+
+    def is_active_variable(self, name: str) -> bool:
+        """Check membership without materializing the notebook namespace."""
+        return name in self.graph.definitions or name in self.all_temporaries
 
 
 @dataclass(frozen=True)

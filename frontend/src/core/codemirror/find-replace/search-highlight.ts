@@ -8,69 +8,43 @@ import {
   ViewPlugin,
   type ViewUpdate,
 } from "@codemirror/view";
-import { getAllEditorViews } from "@/core/cells/cells";
+import { atomWithSelectedInputs } from "@/core/state/atom-with-selected-inputs";
 import { store } from "@/core/state/jotai";
+import { createSharedIntersectionObserver } from "@/utils/shared-intersection-observer";
+import { createSharedSubscription } from "@/utils/shared-resource";
 import { asQueryCreator, type QueryType } from "./query";
 import { findReplaceAtom } from "./state";
 
-const setSearchQuery = StateEffect.define<SearchQuery>();
+const emptyQuery = asQueryCreator(new SearchQuery({ search: "" })).create();
 
-/**
- * Set the global search query to the current find/replace state.
- */
-export function setGlobalSearchQuery() {
-  const state = store.get(findReplaceAtom);
-  const views = getAllEditorViews();
-  for (const view of views) {
-    if (view.state.readOnly) {
-      continue;
-    }
-    view.dispatch({
-      effects: setSearchQuery.of(
-        new SearchQuery({
-          search: state.findText,
-          caseSensitive: state.caseSensitive,
-          regexp: state.regexp,
-          replace: state.replaceText,
-          wholeWord: state.wholeWord,
-        }),
-      ),
-    });
-  }
-}
+const highlightQueryAtom = atomWithSelectedInputs(
+  findReplaceAtom,
+  ({ isOpen, findText, caseSensitive, regexp, wholeWord }) =>
+    [isOpen ? findText : "", caseSensitive, regexp, wholeWord] as const,
+  ([search, caseSensitive, regexp, wholeWord]) =>
+    search
+      ? asQueryCreator(
+          new SearchQuery({ search, caseSensitive, regexp, wholeWord }),
+        ).create()
+      : emptyQuery,
+);
 
-/**
- * Clear the global search query.
- */
-export function clearGlobalSearchQuery() {
-  const views = getAllEditorViews();
-  for (const view of views) {
-    if (view.state.readOnly) {
-      continue;
-    }
-    view.dispatch({
-      effects: setSearchQuery.of(new SearchQuery({ search: "" })),
-    });
-  }
-}
+// A zero-area intersection can still touch the viewport edge.
+const observeViewport = createSharedIntersectionObserver(
+  { threshold: Number.EPSILON },
+  (entry) => entry.intersectionRatio > 0,
+);
+const subscribeToQuery = createSharedSubscription((notify) =>
+  store.sub(highlightQueryAtom, notify),
+);
+const setSearchQuery = StateEffect.define<QueryType>();
 
-export const searchState: StateField<QueryType> = StateField.define<QueryType>({
-  create() {
-    const state = store.get(findReplaceAtom);
-    const search = new SearchQuery({
-      search: state.findText,
-      caseSensitive: state.caseSensitive,
-      regexp: state.regexp,
-      replace: state.replaceText,
-      wholeWord: state.wholeWord,
-    });
-
-    return asQueryCreator(search).create();
-  },
+export const searchState = StateField.define<QueryType>({
+  create: () => store.get(highlightQueryAtom),
   update(value, tr) {
     for (const effect of tr.effects) {
       if (effect.is(setSearchQuery)) {
-        value = asQueryCreator(effect.value).create();
+        value = effect.value;
       }
     }
     return value;
@@ -92,10 +66,34 @@ export const searchHighlighter = ViewPlugin.fromClass(
   class {
     public decorations: DecorationSet;
     public readonly view: EditorView;
+    private readonly unobserve: () => void;
+    private unsubscribe?: () => void;
 
     public constructor(view: EditorView) {
       this.view = view;
       this.decorations = this.highlight(view.state.field(searchState));
+
+      const syncQuery = () => {
+        const query = store.get(highlightQueryAtom);
+        if (!view.state.readOnly && query !== view.state.field(searchState)) {
+          view.dispatch({ effects: setSearchQuery.of(query) });
+        }
+      };
+
+      this.unobserve = observeViewport(view.dom, (isVisible) => {
+        if (isVisible) {
+          this.unsubscribe ??= subscribeToQuery(syncQuery);
+          syncQuery();
+        } else {
+          this.unsubscribe?.();
+          this.unsubscribe = undefined;
+        }
+      });
+    }
+
+    public destroy() {
+      this.unobserve();
+      this.unsubscribe?.();
     }
 
     public update(update: ViewUpdate) {

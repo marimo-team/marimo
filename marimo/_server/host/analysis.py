@@ -63,16 +63,15 @@ class _CachedCell:
 
 
 class CellAnalyzer:
-    """Reuse compilation by cell identity and exact source across revisions."""
+    """Reuse compiled cells and update only changed graph nodes."""
 
     def __init__(self) -> None:
         self._cache: dict[protocol.CellId, _CachedCell] = {}
+        self._graph = DirectedGraph()
 
-    def __call__(
-        self, document: Document
-    ) -> dict[protocol.CellId, protocol.CellAnalysis]:
+    def _update_graph(self, document: Document) -> None:
         cache: dict[protocol.CellId, _CachedCell] = {}
-        graph = DirectedGraph()
+        graph = self._graph
         for cell in document:
             cached = self._cache.get(cell.id)
             if cached is None or cached.code != cell.code:
@@ -84,9 +83,30 @@ class CellAnalyzer:
                     result = _syntax_error(cell.code, error)
                 cached = _CachedCell(cell.code, result)
             cache[cell.id] = cached
-            if isinstance(cached.result, CellImpl):
-                graph.register_cell(CellId_t(cell.id), cached.result)
+        try:
+            # Compiler failures leave the cached graph intact.
+            for cell_id, previous in self._cache.items():
+                if cache.get(cell_id) is not previous and isinstance(
+                    previous.result, CellImpl
+                ):
+                    graph.delete_cell(CellId_t(cell_id))
+            for cell_id, cached in cache.items():
+                if self._cache.get(cell_id) is not cached and isinstance(
+                    cached.result, CellImpl
+                ):
+                    graph.register_cell(CellId_t(cell_id), cached.result)
+        except Exception:
+            # Discard partial updates so the next call rebuilds the graph.
+            self._cache = {}
+            self._graph = DirectedGraph()
+            raise
         self._cache = cache
+
+    def __call__(
+        self, document: Document
+    ) -> dict[protocol.CellId, protocol.CellAnalysis]:
+        self._update_graph(document)
+        cache, graph = self._cache, self._graph
 
         conflicts = check_for_multiple_definitions(graph)
         cycles = check_for_cycles(graph)
@@ -113,10 +133,15 @@ class CellAnalyzer:
                     )
                 )
             findings.extend(
-                diagnostics.cycle(error)
-                for error in sorted(
-                    cycles.get(compiled.cell_id, ()),
-                    key=lambda error: error.edges_with_vars,
+                sorted(
+                    (
+                        diagnostics.cycle(error)
+                        for error in cycles.get(compiled.cell_id, ())
+                    ),
+                    key=lambda finding: tuple(
+                        (related.cell_id or "", related.message)
+                        for related in finding.related
+                    ),
                 )
             )
             if cell.id in hints:
@@ -126,7 +151,12 @@ class CellAnalyzer:
                 compiled.cell_id, compiled, graph, graph.definition_registry
             )
             analyses[cell.id] = protocol.CellAnalysis(
-                defs=tuple(sorted(compiled.defs)),
+                defs=tuple(
+                    sorted(
+                        compiled.variable_data[name][-1].binding_name(name)
+                        for name in compiled.defs
+                    )
+                ),
                 refs=tuple(sorted(refs)),
                 parents=tuple(
                     protocol.CellId(parent)

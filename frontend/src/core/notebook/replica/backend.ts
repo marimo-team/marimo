@@ -15,7 +15,11 @@ export interface NotebookBackend {
    */
   notebook(
     id: NotebookId,
-  ): Pick<NotebookClient, "edit" | "save" | "run" | "input" | "interrupt">;
+  ): Pick<
+    NotebookClient,
+    "edit" | "emit" | "save" | "run" | "input" | "interrupt"
+  > &
+    Partial<Pick<NotebookClient, "extensions">>;
   /** Whether the host is reachable before an explicit reconnect. Absent means always. */
   checkHealth?(): Promise<boolean>;
 }

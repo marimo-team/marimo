@@ -8,8 +8,7 @@ from typing import TYPE_CHECKING, Any
 from marimo import _loggers
 from marimo._ast import load
 from marimo._ast.app import App, InternalApp
-from marimo._ast.app_config import overloads_from_env
-from marimo._ast.cell import CellConfig
+from marimo._ast.app_config import _AppConfig, overloads_from_env
 from marimo._messaging.notebook.changes import (
     Transaction,
 )
@@ -35,11 +34,40 @@ LOGGER = _loggers.marimo_logger()
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
+    from marimo._ast.cell_manager import CellManager
     from marimo._ast.type_inference import TypeInferenceMode
     from marimo._config.manager import MarimoConfigManager
     from marimo._server.models.models import (
         CopyNotebookRequest,
     )
+
+
+def new_app_options(defaults: AppDefaults) -> dict[str, Any]:
+    """The app options of a notebook whose file holds no notebook yet."""
+    options: dict[str, Any] = overloads_from_env().asdict()
+    if defaults.width is not None:
+        options["width"] = defaults.width
+    if defaults.auto_download is not None:
+        options["auto_download"] = defaults.auto_download
+    if defaults.sql_output is not None:
+        options["sql_output"] = defaults.sql_output
+    return options
+
+
+def app_config(
+    notebook: NotebookSerializationV1 | None, defaults: AppDefaults
+) -> _AppConfig:
+    """The config of the app a file manager loads from `notebook`.
+
+    `None` is a file that holds no notebook yet.
+    """
+    if notebook is None:
+        return _AppConfig.from_untrusted_dict(new_app_options(defaults))
+    # The loaded app reports the options this config does not know.
+    config = _AppConfig.from_untrusted_dict(
+        load.app_options(notebook), silent=True
+    )
+    return config.update(overloads_from_env().asdict_difference())
 
 
 def canonicalize_filename(filename: str) -> str:
@@ -168,8 +196,7 @@ class AppFileManager:
             and deleted ids (reorder-only is excluded).
         """
         current_cell_manager = self.app.cell_manager
-        new_app = self._load_app(self.path)
-        new_app.cell_manager.sort_cell_ids_by_similarity(current_cell_manager)
+        new_app = self._load_app(self.path, previous=current_cell_manager)
 
         transaction, changed_cell_ids = current_cell_manager.apply_diff_from(
             new_app.cell_manager, source="file-watch"
@@ -255,37 +282,25 @@ class AppFileManager:
                 self._filename = path
             return contents
 
-    def _load_app(self, path: str | None) -> InternalApp:
+    def _load_app(
+        self, path: str | None, previous: CellManager | None = None
+    ) -> InternalApp:
         """Load app from storage.
 
         Args:
             path: Path to load from (None for new notebooks)
+            previous: Cell manager whose ids and compiled cells to carry over
 
         Returns:
             Loaded InternalApp instance
         """
         # Load app using existing loader
-        app = load.load_app(path)
+        app = load.load_app(path, previous=previous)
         default = overloads_from_env()
 
         if app is None:
-            # Create new empty app with defaults
-            kwargs: dict[str, Any] = default.asdict()
-
-            # Add custom defaults if provided
-            if self._defaults.width is not None:
-                kwargs["width"] = self._defaults.width
-            if self._defaults.auto_download is not None:
-                kwargs["auto_download"] = self._defaults.auto_download
-            if self._defaults.sql_output is not None:
-                kwargs["sql_output"] = self._defaults.sql_output
-
-            empty_app = InternalApp(App(**kwargs))
-            empty_app.cell_manager.register_cell(
-                cell_id=None,
-                code="",
-                config=CellConfig(),
-            )
+            empty_app = InternalApp(App(**new_app_options(self._defaults)))
+            empty_app.cell_manager.ensure_one_cell(previous)
             return empty_app
 
         # Manually extend config defaults

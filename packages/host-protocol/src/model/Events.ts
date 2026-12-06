@@ -5,10 +5,18 @@
 import { Schema } from "effect";
 import { Cursor, event, message } from "../internal/events.ts";
 import { Timestamp } from "./Ids.ts";
-import type { ObjectDefinition, StreamName } from "../Objects.ts";
+import type {
+  ObjectDefinition,
+  RemovableObjectDefinition,
+  StreamName,
+} from "../Objects.ts";
 
 const list = new Intl.ListFormat("en", { type: "conjunction" });
-const title = (kind: string) => kind[0].toUpperCase() + kind.slice(1);
+const title = (kind: string) =>
+  kind
+    .split(".")
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join("");
 const carriers = (streams: ReadonlyArray<StreamName>) =>
   `carried by the ${list.format(streams)} ${streams.length > 1 ? "streams" : "stream"}`;
 
@@ -33,22 +41,28 @@ function changed<
   });
 }
 
-const RemovedMessage = message({
-  id: Schema.String.annotateKey({
-    description: "The id of the object that was removed.",
-  }),
-}).annotate({
-  description:
-    "The data of an event ending in `.removed`. The event name identifies the kind of object to delete from the client's view. Removing a notebook also removes its document and cells, and removing an execution removes its inputs. Clients discard these child records when they receive the parent's removal event.",
-  identifier: "RemovedMessage",
-});
-
-function removed<const Kind extends string>(object: {
+function removed<
+  const Kind extends string,
+  Id extends Schema.Constraint,
+>(object: {
   readonly kind: Kind;
+  readonly schema: { readonly fields: { readonly id: Id } };
   readonly streams: ReadonlyArray<StreamName>;
 }) {
   const name = `${object.kind}.removed` as const;
-  return event(name, RemovedMessage, {
+  let description = `The data of the \`${name}\` event. The id of the ${object.kind} to delete from the client's view.`;
+  if (object.kind === "notebook") {
+    description += " Clients also discard the notebook's document and cells.";
+  } else if (object.kind === "execution") {
+    description += " Clients also discard every item with that `execution_id`.";
+  }
+  const data = message({
+    id: object.schema.fields.id,
+  }).annotate({
+    description,
+    identifier: `${title(object.kind)}RemovedMessage`,
+  });
+  return event(name, data, {
     id: Schema.optionalKey(Cursor),
   }).annotate({
     description: `The \`${name}\` event, ${carriers(object.streams)}.`,
@@ -61,7 +75,7 @@ export const Custom = Schema.Struct({
     description:
       "A namespaced event type under a namespace the producer controls, such as `marimo.pair.agent-message`. Clients ignore types they do not recognize while retaining the stream cursor.",
   }),
-  data: Schema.Json.annotateKey({
+  data: Schema.Json.annotate({ identifier: "JsonValue" }).annotateKey({
     description:
       "Any JSON value, including null. The producer defines its schema and consumers of the type validate it.",
   }),
@@ -112,8 +126,8 @@ const ReadyEvent = event("ready", Schema.Record(Schema.String, Schema.Never), {
 type Changed<O> = O extends ObjectDefinition
   ? ReturnType<typeof changed<O["kind"], O["schema"]>>
   : never;
-type Removed<O> = O extends ObjectDefinition & { readonly removable: true }
-  ? ReturnType<typeof removed<O["kind"]>>
+type Removed<O> = O extends RemovableObjectDefinition
+  ? ReturnType<typeof removed<O["kind"], O["schema"]["fields"]["id"]>>
   : never;
 type CarriedBy<O, Stream extends StreamName> = O extends ObjectDefinition
   ? Stream extends O["streams"][number]

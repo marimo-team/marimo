@@ -3,6 +3,7 @@
 import { act, render, screen } from "@testing-library/react";
 import { Profiler } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createRenderTracker } from "@/__tests__/render-tracker";
 import { LargeSpinner } from "../large-spinner";
 
 describe("LargeSpinner", () => {
@@ -10,17 +11,17 @@ describe("LargeSpinner", () => {
   afterEach(() => vi.useRealTimers());
 
   it("fades the old title without a second commit before the timer fires", () => {
-    const onRender = vi.fn();
+    const renders = createRenderTracker();
     const spinner = (title: string) => (
-      <Profiler id="spinner" onRender={onRender}>
+      <Profiler id="spinner" onRender={renders.onRender}>
         <LargeSpinner title={title} />
       </Profiler>
     );
     const { rerender } = render(spinner("Starting"));
-    onRender.mockClear();
+    renders.reset();
 
     rerender(spinner("Loading"));
-    expect(onRender).toHaveBeenCalledOnce();
+    expect(renders.counts()).toEqual({ spinner: 1 });
     expect(screen.getByText("Starting")).toHaveClass("opacity-0");
 
     act(() => vi.advanceTimersByTime(300));

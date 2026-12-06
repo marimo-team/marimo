@@ -12,7 +12,13 @@ import msgspec.json
 from marimo._ast.cell import CellConfig
 from marimo._config.config import PartialMarimoConfig
 from marimo._config.provenance import ConfigPath
-from marimo._runtime.commands import AppMetadata
+from marimo._messaging.types import KernelMessage
+from marimo._runtime.commands import (
+    AppMetadata,
+    BatchableCommand,
+    CommandMessage,
+    OutOfBandCommand,
+)
 from marimo._runtime.virtual_file import VirtualFileStorageType
 from marimo._types.ids import CellId_t
 
@@ -81,6 +87,12 @@ def decode_mgmt_response(data: bytes) -> MgmtResponse:
 
 
 # ---------------- AppHost initialization ----------------
+class CurveKeys(msgspec.Struct):
+    server_public: bytes
+    client_public: bytes
+    client_secret: bytes
+
+
 class AppHostArgs(msgspec.Struct):
     """Args sent to the AppHost process."""
 
@@ -96,6 +108,7 @@ class AppHostArgs(msgspec.Struct):
     file_path: str
     log_level: int
     parent_pid: int | None
+    curve_keys: CurveKeys | None = None
 
     def encode_json(self) -> bytes:
         return msgspec.json.encode(self)
@@ -116,5 +129,46 @@ class Channel(enum.Enum):
 
 
 # Sentinel sent on the stream channel when a kernel thread exits.
-class KernelExited:
+class KernelExited(msgspec.Struct, tag=True):
     """Signals that a kernel thread has exited."""
+
+
+KernelCommand = CommandMessage | str
+StreamMessage = bytes | KernelExited
+
+_control_decoder = msgspec.msgpack.Decoder(CommandMessage)
+_ui_element_decoder = msgspec.msgpack.Decoder(BatchableCommand)
+_completion_decoder = msgspec.msgpack.Decoder(OutOfBandCommand)
+_input_decoder = msgspec.msgpack.Decoder(str)
+_stream_decoder = msgspec.msgpack.Decoder(StreamMessage)
+
+
+def encode_kernel_command(command: KernelCommand) -> bytes:
+    return msgspec.msgpack.encode(command)
+
+
+def decode_kernel_command(data: bytes, channel: Channel) -> KernelCommand:
+    if channel is Channel.CONTROL:
+        result: CommandMessage = _control_decoder.decode(data)
+        return result
+    if channel is Channel.UI_ELEMENT:
+        ui_result: BatchableCommand = _ui_element_decoder.decode(data)
+        return ui_result
+    if channel is Channel.COMPLETION:
+        completion_result: OutOfBandCommand = _completion_decoder.decode(data)
+        return completion_result
+    if channel is Channel.INPUT:
+        input_result: str = _input_decoder.decode(data)
+        return input_result
+    raise ValueError(f"Unknown app host channel: {channel}")
+
+
+def encode_stream_message(message: KernelMessage | KernelExited) -> bytes:
+    return msgspec.msgpack.encode(message)
+
+
+def decode_stream_message(data: bytes) -> KernelMessage | KernelExited:
+    message: StreamMessage = _stream_decoder.decode(data)
+    if isinstance(message, bytes):
+        return KernelMessage(message)
+    return message

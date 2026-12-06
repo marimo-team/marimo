@@ -22,12 +22,12 @@ import contextlib
 import functools
 import sys
 import threading
-from typing import TYPE_CHECKING, Any, ParamSpec, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, ParamSpec, TypeVar
 
 from marimo import _loggers
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Coroutine
+    from collections.abc import AsyncIterator, Callable, Coroutine
     from contextlib import AbstractAsyncContextManager
     from types import TracebackType
     from typing import Self
@@ -140,6 +140,37 @@ def fire_and_forget(
     return supervised_task(coro, name=name, registry=_BACKGROUND_TASKS)
 
 
+class AsyncQueueReader(Generic[T]):
+    """Read queued items without per-item tasks or timers.
+
+    Each reader serves one consumer. After `burst_limit` ready reads, it
+    yields to the event loop for fairness and cancellation. The `timeout`
+    limits waits on an empty queue.
+    """
+
+    def __init__(
+        self, queue: asyncio.Queue[T], *, burst_limit: int = 64
+    ) -> None:
+        if burst_limit < 1:
+            raise ValueError("burst_limit must be positive")
+        self._queue = queue
+        self._burst_limit = burst_limit
+        self._ready_reads = 0
+
+    async def get(self, *, timeout: float | None = None) -> T:
+        if self._ready_reads == self._burst_limit:
+            self._ready_reads = 0
+            await asyncio.sleep(0)
+        try:
+            item = self._queue.get_nowait()
+        except asyncio.QueueEmpty:
+            self._ready_reads = 0
+            async with asyncio.timeout(timeout):
+                return await self._queue.get()
+        self._ready_reads += 1
+        return item
+
+
 async def cancel_and_wait(task: asyncio.Task[Any]) -> None:
     """Cancel `task` and await its completion, suppressing `CancelledError`.
 
@@ -157,6 +188,18 @@ async def cancel_and_wait(task: asyncio.Task[Any]) -> None:
     task.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await task
+
+
+@contextlib.asynccontextmanager
+async def running_task(
+    coro: Coroutine[Any, Any, T],
+) -> AsyncIterator[asyncio.Task[T]]:
+    """Run a child task for the scope, cancelling and joining it on exit."""
+    task = asyncio.create_task(coro)
+    try:
+        yield task
+    finally:
+        await cancel_and_wait(task)
 
 
 def run_coroutine_blocking(
@@ -355,11 +398,13 @@ def run_on_proactor_loop(
 
 
 __all__ = [
+    "AsyncQueueReader",
     "ProactorLoop",
     "cancel_and_wait",
     "fire_and_forget",
     "initialize_asyncio",
     "run_coroutine_blocking",
     "run_on_proactor_loop",
+    "running_task",
     "supervised_task",
 ]

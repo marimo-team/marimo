@@ -5,8 +5,10 @@ import ast
 import contextlib
 import functools
 import sys
-import textwrap
 import types
+from importlib.abc import MetaPathFinder
+from importlib.util import spec_from_file_location
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from marimo._ast.parse import ast_parse
@@ -14,7 +16,8 @@ from marimo._dependencies.dependencies import DependencyManager
 from marimo._runtime import marimo_browser, marimo_pdb
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterator, Sequence
+    from importlib.machinery import ModuleSpec
 
     from jedi.inference.base_value import (  # type: ignore[import-untyped]
         ValueSet,
@@ -81,101 +84,27 @@ def patch_recursion_limit(limit: int) -> None:
     sys.setrecursionlimit(limit)
 
 
-def patch_micropip(glbls: dict[Any, Any]) -> None:
-    """Mock micropip with no-ops"""
-
-    # If micropip is already in sys.meta_path, we don't need to add it
-    # again.
-    had_sys = "sys" in glbls
-    if not had_sys:
-        exec("import sys", glbls)
-
-    if eval(
-        "bool(sys.meta_path and sys.meta_path[-1].__class__.__name__ == '_MicropipFinder')",
-        glbls,
-    ):
-        if not had_sys:
-            del glbls["sys"]
-        return
-
-    definitions = textwrap.dedent(
-        """\
-from importlib.abc import Loader, MetaPathFinder
-from importlib.util import spec_from_loader
-
 class _MicropipFinder(MetaPathFinder):
-
-    def find_spec(self, fullname, path, target=None):
-        if fullname == 'micropip':
-            return spec_from_loader(fullname, _MicropipLoader())
+    def find_spec(
+        self,
+        fullname: str,
+        path: Sequence[str] | None = None,
+        target: types.ModuleType | None = None,
+    ) -> ModuleSpec | None:
+        del path, target
+        if fullname == "micropip":
+            return spec_from_file_location(
+                fullname, Path(__file__).with_name("_micropip_stub.py")
+            )
         return None
 
 
-class _MicropipLoader(Loader):
-    def create_module(self, spec):
-        del spec
-        # use default spec creation
-        return None
-
-    def exec_module(self, module):
-        import textwrap
-
-        code = textwrap.dedent(
-'''\
-def _warn_uninstalled(prefix=""):
-    import sys
-    sys.stderr.write(prefix + 'micropip is only available in WASM notebooks.')
-
-async def install(
-    requirements, keep_going=False, deps=True,
-    credentials=None, pre=False, index_urls=None, *,
-    constraints=None, reinstall=False, verbose=False
-):
-    _warn_uninstalled(prefix=f'{requirements} was not installed: ')
-
-def list():
-    _warn_uninstalled()
-
-def freeze():
-    _warn_uninstalled()
-
-def add_mock_package(name, version, *, modules=None, persistent=False):
-    _warn_uninstalled()
-
-def list_mock_packages():
-    _warn_uninstalled()
-
-def remove_mock_package(name):
-    _warn_uninstalled()
-
-def uninstall(packages, *, verbose=False):
-    _warn_uninstalled()
-
-def set_index_urls(urls):
-    _warn_uninstalled()
-'''
-    )
-        exec(code, vars(module))
-
-del Loader; del MetaPathFinder
-"""
-    )
-
-    exec(definitions, glbls)
-
-    # append the finder to the end of meta_path, in case the user
-    # already has a package called micropip
-    exec(
-        "sys.meta_path.append(_MicropipFinder());",
-        glbls,
-    )
-
-    from marimo._output.formatters.formatters import patch_finder
-
-    patch_finder(glbls)
-
-    if not had_sys:
-        del glbls["sys"]
+def patch_micropip() -> None:
+    """Install a fallback for micropip after the normal import finders."""
+    if not any(
+        isinstance(finder, _MicropipFinder) for finder in sys.meta_path
+    ):
+        sys.meta_path.append(_MicropipFinder())
 
 
 def extract_docstring_from_header(header: str | None) -> str | None:

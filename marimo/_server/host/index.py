@@ -190,8 +190,8 @@ class WorkspaceIndex:
             operations=tuple(
                 op
                 for op in OPERATIONS
-                if op in {"notebook.edit", "input.reply"}
-                or op.startswith("runtime.")
+                if op in {"notebook.edit", "notebook.emit", "input.reply"}
+                or op.startswith(("runtime.", "notebook.extensions."))
             ),
             modified_at=None,
         )

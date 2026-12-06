@@ -1,0 +1,216 @@
+/* Subset of maplibre-gl's stylesheet (dist/maplibre-gl.css, v6.11.2): the map,
+canvas, control placement and attribution rules that plotly.js maps use.
+
+Regenerate by copying those rules from the version of maplibre-gl bundled
+with plotly.js. We include them manually because plotly.js
+1) injects maplibre-gl's stylesheet at runtime via JS (not available to pull in via CSS)
+2) adds it to the document head, instead of the shadow DOM
+
+See https://github.com/plotly/plotly.js/issues/1433
+*/
+
+.maplibregl-map {
+  font:
+    12px/20px Helvetica Neue,
+    Arial,
+    Helvetica,
+    sans-serif;
+  overflow: hidden;
+  position: relative;
+  -webkit-tap-highlight-color: rgb(0 0 0/0);
+  -webkit-touch-callout: none;
+}
+.maplibregl-canvas {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+.maplibregl-canvas-container.maplibregl-interactive,
+.maplibregl-ctrl-group button.maplibregl-ctrl-compass {
+  cursor: grab;
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  user-select: none;
+}
+.maplibregl-canvas-container.maplibregl-interactive.maplibregl-track-pointer {
+  cursor: pointer;
+}
+.maplibregl-canvas-container.maplibregl-interactive:active,
+.maplibregl-ctrl-group button.maplibregl-ctrl-compass:active {
+  cursor: grabbing;
+}
+.maplibregl-canvas-container.maplibregl-touch-zoom-rotate,
+.maplibregl-canvas-container.maplibregl-touch-zoom-rotate .maplibregl-canvas {
+  touch-action: pan-x pan-y;
+}
+.maplibregl-canvas-container.maplibregl-touch-drag-pan,
+.maplibregl-canvas-container.maplibregl-touch-drag-pan .maplibregl-canvas {
+  touch-action: pinch-zoom;
+}
+.maplibregl-canvas-container.maplibregl-touch-zoom-rotate.maplibregl-touch-drag-pan,
+.maplibregl-canvas-container.maplibregl-touch-zoom-rotate.maplibregl-touch-drag-pan
+  .maplibregl-canvas {
+  touch-action: none;
+}
+.maplibregl-canvas-container.maplibregl-touch-drag-pan.maplibregl-cooperative-gestures,
+.maplibregl-canvas-container.maplibregl-touch-drag-pan.maplibregl-cooperative-gestures
+  .maplibregl-canvas {
+  touch-action: pan-x pan-y;
+}
+.maplibregl-ctrl-bottom-left,
+.maplibregl-ctrl-bottom-right,
+.maplibregl-ctrl-top-left,
+.maplibregl-ctrl-top-right {
+  position: absolute;
+  pointer-events: none;
+  z-index: 2;
+}
+.maplibregl-ctrl-top-left {
+  top: 0;
+  left: 0;
+}
+.maplibregl-ctrl-top-right {
+  top: 0;
+  right: 0;
+}
+.maplibregl-ctrl-bottom-left {
+  bottom: 0;
+  left: 0;
+}
+.maplibregl-ctrl-bottom-right {
+  right: 0;
+  bottom: 0;
+}
+.maplibregl-ctrl {
+  clear: both;
+  pointer-events: auto;
+  transform: translate(0);
+}
+.maplibregl-ctrl-top-left .maplibregl-ctrl {
+  margin: 10px 0 0 10px;
+  float: left;
+}
+.maplibregl-ctrl-top-right .maplibregl-ctrl {
+  margin: 10px 10px 0 0;
+  float: right;
+}
+.maplibregl-ctrl-bottom-left .maplibregl-ctrl {
+  margin: 0 0 10px 10px;
+  float: left;
+}
+.maplibregl-ctrl-bottom-right .maplibregl-ctrl {
+  margin: 0 10px 10px 0;
+  float: right;
+}
+.maplibregl-ctrl.maplibregl-ctrl-attrib {
+  padding: 0 5px;
+  background-color: hsla(0, 0%, 100%, 0.5);
+  margin: 0;
+}
+@media screen {
+  .maplibregl-ctrl-attrib.maplibregl-compact {
+    min-height: 20px;
+    padding: 2px 24px 2px 0;
+    margin: 10px;
+    position: relative;
+    background-color: #fff;
+    color: #000;
+    border-radius: 12px;
+    box-sizing: content-box;
+  }
+  .maplibregl-ctrl-attrib.maplibregl-compact-show {
+    padding: 2px 28px 2px 8px;
+    visibility: visible;
+  }
+  .maplibregl-ctrl-bottom-left
+    > .maplibregl-ctrl-attrib.maplibregl-compact-show,
+  .maplibregl-ctrl-top-left > .maplibregl-ctrl-attrib.maplibregl-compact-show {
+    padding: 2px 8px 2px 28px;
+    border-radius: 12px;
+  }
+  .maplibregl-ctrl-attrib.maplibregl-compact .maplibregl-ctrl-attrib-inner {
+    display: none;
+  }
+  .maplibregl-ctrl-attrib-button {
+    display: none;
+    cursor: pointer;
+    position: absolute;
+    background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20fill-rule%3D%22evenodd%22%20viewBox%3D%220%200%2020%2020%22%3E%3Cpath%20d%3D%22M4%2010a6%206%200%201%200%2012%200%206%206%200%201%200-12%200m5-3a1%201%200%201%200%202%200%201%201%200%201%200-2%200m0%203a1%201%200%201%201%202%200v3a1%201%200%201%201-2%200%22%2F%3E%3C%2Fsvg%3E");
+    background-color: hsla(0, 0%, 100%, 0.5);
+    width: 24px;
+    height: 24px;
+    box-sizing: border-box;
+    border-radius: 12px;
+    outline: none;
+    top: 0;
+    right: 0;
+    border: 0;
+  }
+  .maplibregl-ctrl-attrib summary.maplibregl-ctrl-attrib-button {
+    -webkit-appearance: none;
+    -moz-appearance: none;
+    appearance: none;
+    list-style: none;
+  }
+  .maplibregl-ctrl-attrib
+    summary.maplibregl-ctrl-attrib-button::-webkit-details-marker {
+    display: none;
+  }
+  .maplibregl-ctrl-bottom-left .maplibregl-ctrl-attrib-button,
+  .maplibregl-ctrl-top-left .maplibregl-ctrl-attrib-button {
+    left: 0;
+  }
+  .maplibregl-ctrl-attrib.maplibregl-compact .maplibregl-ctrl-attrib-button,
+  .maplibregl-ctrl-attrib.maplibregl-compact-show
+    .maplibregl-ctrl-attrib-inner {
+    display: block;
+  }
+  .maplibregl-ctrl-attrib.maplibregl-compact-show
+    .maplibregl-ctrl-attrib-button {
+    background-color: rgba(0, 0, 0, 0.05);
+  }
+  .maplibregl-ctrl-bottom-right
+    > .maplibregl-ctrl-attrib.maplibregl-compact:after {
+    bottom: 0;
+    right: 0;
+  }
+  .maplibregl-ctrl-top-right
+    > .maplibregl-ctrl-attrib.maplibregl-compact:after {
+    top: 0;
+    right: 0;
+  }
+  .maplibregl-ctrl-top-left > .maplibregl-ctrl-attrib.maplibregl-compact:after {
+    top: 0;
+    left: 0;
+  }
+  .maplibregl-ctrl-bottom-left
+    > .maplibregl-ctrl-attrib.maplibregl-compact:after {
+    bottom: 0;
+    left: 0;
+  }
+}
+@media screen and (forced-colors: active) {
+  .maplibregl-ctrl-attrib.maplibregl-compact:after {
+    background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20fill%3D%22%23fff%22%20fill-rule%3D%22evenodd%22%20viewBox%3D%220%200%2020%2020%22%3E%3Cpath%20d%3D%22M4%2010a6%206%200%201%200%2012%200%206%206%200%201%200-12%200m5-3a1%201%200%201%200%202%200%201%201%200%201%200-2%200m0%203a1%201%200%201%201%202%200v3a1%201%200%201%201-2%200%22%2F%3E%3C%2Fsvg%3E");
+  }
+}
+@media screen and (forced-colors: active) and (prefers-color-scheme: light) {
+  .maplibregl-ctrl-attrib.maplibregl-compact:after {
+    background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20fill-rule%3D%22evenodd%22%20viewBox%3D%220%200%2020%2020%22%3E%3Cpath%20d%3D%22M4%2010a6%206%200%201%200%2012%200%206%206%200%201%200-12%200m5-3a1%201%200%201%200%202%200%201%201%200%201%200-2%200m0%203a1%201%200%201%201%202%200v3a1%201%200%201%201-2%200%22%2F%3E%3C%2Fsvg%3E");
+  }
+}
+.maplibregl-ctrl-attrib a {
+  color: rgba(0, 0, 0, 0.75);
+  text-decoration: none;
+}
+.maplibregl-ctrl-attrib a:hover {
+  color: inherit;
+  text-decoration: underline;
+}
+.maplibregl-attrib-empty {
+  display: none;
+}
+
+.maplibregl-ctrl-attrib-button:focus {
+  box-shadow: 0 0 2px 2px #0096ff;
+}

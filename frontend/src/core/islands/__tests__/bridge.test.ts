@@ -183,7 +183,7 @@ describe("IslandsPyodideBridge", () => {
 
   /** Send a notification and return the call the consumer should receive. */
   function sendKernelMessage(sessionGeneration: number) {
-    const notification = { op: "interrupted" };
+    const notification = { op: "reload" };
     sendNotebookEvent(sessionGeneration, {
       event: "marimo",
       data: { marimo: notification },
@@ -444,11 +444,8 @@ describe("IslandsPyodideBridge", () => {
       expect(
         store
           .get(notebookAtom)
-          .cellLogs.map(({ level, message, source }) => [
-            level,
-            message,
-            source,
-          ]),
+          .cellLogs.flat()
+          .map(({ level, message, source }) => [level, message, source]),
       ).toEqual([
         ["stdout", "hello", { type: "cell", cellId: "c2" }],
         ["stderr", "warning", { type: "cell", cellId: "c2" }],

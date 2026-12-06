@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
+import msgspec
 from starlette.authentication import requires
 from starlette.responses import JSONResponse, StreamingResponse
 
@@ -13,6 +15,7 @@ from marimo._messaging.input import InputReply
 from marimo._runtime.commands import (
     DebugCellCommand,
     HTTPRequest,
+    SetBreakpointsCommand,
     UpdateUIElementCommand,
 )
 from marimo._server.api.deps import AppState
@@ -22,6 +25,8 @@ from marimo._server.api.utils import (
     get_code_mode_credentials,
     parse_request,
 )
+from marimo._server.extensions.breakpoints import _generated as breakpoint_api
+from marimo._server.host import notebook_api
 from marimo._server.models.models import (
     BaseResponse,
     DebugCellRequest,
@@ -34,7 +39,7 @@ from marimo._server.models.models import (
     SuccessResponse,
 )
 from marimo._server.router import APIRouter
-from marimo._server.sse import wait_for_http_disconnect
+from marimo._server.sse import format_sse_event, wait_for_http_disconnect
 from marimo._server.uvicorn_utils import close_uvicorn
 from marimo._session.consumer_policy import (
     TakeoverDecision,
@@ -53,11 +58,40 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
     from starlette.requests import Request
+    from starlette.responses import Response
 
 LOGGER = _loggers.marimo_logger()
 
 # Router for execution endpoints
 router = APIRouter()
+
+_LEGACY_PAIR_WARNING = """\
+================================================================
+MARIMO PAIR WARNING — execute-code.sh IS DEPRECATED
+
+The marimo-pair tools now ship with the marimo CLI. Continue
+working in this notebook with `marimo pair execute`.
+Run `marimo pair execute --help` for usage.
+
+Let this execution finish. The warning does not require a retry.
+
+If your marimo-pair skill told you to use `execute-code.sh`,
+tell the user their skill is out of date. Give them the command
+that matches how they installed it.
+
+  Installed with npx skills
+    npx skills upgrade marimo-team/marimo-pair
+
+  Installed as a Claude Code plugin
+    claude plugin update marimo-pair@marimo-pair
+
+  Installed from the Codex plugin marketplace
+    codex plugin marketplace upgrade marimo-pair
+
+If you're unsure which command applies, ask the user to open
+https://marimo.io/pair, pick their agent, and follow "Update".
+================================================================
+"""
 
 
 @router.post("/set_ui_element_value")
@@ -296,6 +330,17 @@ async def execute_code(
                         ),
                         from_consumer_id=None,
                     )
+                    if (
+                        "Marimo-Client" not in request.headers
+                        and app_state.get_current_session_id() is not None
+                        and request.headers.get("user-agent", "").startswith(
+                            "curl/"
+                        )
+                    ):
+                        yield format_sse_event(
+                            json.dumps({"data": _LEGACY_PAIR_WARNING}),
+                            event="stderr",
+                        )
                     async for event in listener.stream():
                         yield event
 
@@ -418,8 +463,10 @@ async def reply_pdb(*, request: Request) -> BaseResponse:
 async def set_breakpoints(
     *,
     request: Request,
-) -> BaseResponse:
+) -> BaseResponse | Response:
     """
+    deprecated: true
+    description: Use the notebook.extensions.breakpoints.replace operation.
     parameters:
         - in: header
           name: Marimo-Session-Id
@@ -439,7 +486,30 @@ async def set_breakpoints(
                     schema:
                         $ref: "#/components/schemas/SuccessResponse"
     """
-    return await dispatch_control_request(request, SetBreakpointsRequest)
+    state = AppState(request)
+    body = await parse_request(request, cls=SetBreakpointsRequest)
+    enforce_consumer_capability(state, SetBreakpointsCommand)
+    try:
+        replacement = msgspec.convert(
+            {"cells": body.breakpoints},
+            type=breakpoint_api.ReplaceBreakpointsRequest,
+        )
+    except msgspec.ValidationError as exc:
+        return notebook_api.problem("invalid-request", str(exc))
+
+    host = state.host_context
+    notebook = state.notebook_for_session(state.require_current_session())
+    if notebook is None or host is None:
+        return await dispatch_control_request(
+            request, SetBreakpointsCommand(breakpoints=body.breakpoints)
+        )
+    call = breakpoint_api.Replace.Call(
+        params=breakpoint_api.Replace.Params(notebook_id=notebook.id),
+        headers=breakpoint_api.Replace.Headers(idempotency_key=str(uuid4())),
+        body=replacement,
+    )
+    response = await notebook_api.serve_extension(call, host)
+    return response if response.status_code >= 400 else SuccessResponse()
 
 
 @router.post("/restart_session")

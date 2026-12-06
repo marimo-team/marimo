@@ -4,6 +4,11 @@
 
 export type { NotebookBackend } from "./backend";
 export {
+  createReplicaFrame,
+  type FrameSource,
+  type ReplicaFrame,
+} from "./frame";
+export {
   type CloseDecision,
   ConnectionClosedReason,
   ConnectionState,

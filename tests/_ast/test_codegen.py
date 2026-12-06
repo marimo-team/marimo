@@ -24,6 +24,7 @@ from marimo._ast.app_config import _AppConfig
 from marimo._ast.cell import CellConfig
 from marimo._ast.names import SETUP_CELL_NAME, is_internal_cell_name
 from marimo._schemas.notebook import NotebookV1
+from tests.performance import isolated_caches
 
 compile_cell = partial(compiler.compile_cell, cell_id="0")
 
@@ -743,43 +744,24 @@ app._unparsable_cell(
         assert fndef == expected
 
     def test_safe_serialize_cell_handles_syntax_error(self) -> None:
-        """Test that safe_serialize_cell falls back when ast_parse fails.
-
-        This test mocks ast_parse to fail, exercising the except block in
-        safe_serialize_cell that falls back to generate_unparsable_cell.
-        Goes through the full codegen path via generate_filecontents.
-        """
-        # Create a simple cell that would normally serialize fine
-        code = "x = 1"
-        name = "test_cell"
-
-        # Mock ast_parse to raise SyntaxError and mock the logger
+        """Invalid serialized output stays recoverable on cache hits."""
         with (
-            patch("marimo._ast.codegen.ast_parse") as mock_ast_parse,
+            isolated_caches(codegen._validate_serialized_cell),
+            patch(
+                "marimo._ast.codegen.ast_parse",
+                side_effect=SyntaxError("Mock syntax error"),
+            ) as mock_ast_parse,
             patch("marimo._ast.codegen.LOGGER.warning") as mock_warning,
         ):
-            mock_ast_parse.side_effect = SyntaxError("Mock syntax error")
-
-            # Go through the full codegen path
-            result = wrap_generate_filecontents([code], [name])
-
-            # Verify ast_parse was called
-            assert mock_ast_parse.called
-
-            # Verify the result contains an unparsable cell format
-            # (it should contain the original code)
-            assert "x = 1" in result
-            # Unparsable cells use app._unparsable_cell wrapper
-            assert "app._unparsable_cell" in result
-            # Verify it has the cell name
-            assert name in result
-
-            # Verify warning was logged with the correct message
-            assert mock_warning.called
+            for _ in range(2):
+                result = wrap_generate_filecontents(["x = 1"], ["test_cell"])
+                assert "x = 1" in result
+                assert "app._unparsable_cell" in result
+                assert "test_cell" in result
+            mock_ast_parse.assert_called_once()
             warning_message = mock_warning.call_args[0][0]
             assert "falling back to unparsable cell" in warning_message
-            assert name in warning_message
-            assert "Mock syntax error" in warning_message
+            assert "test_cell" in warning_message
 
     @staticmethod
     def test_generate_app_constructor_with_auto_download() -> None:
@@ -1605,16 +1587,29 @@ def test_get_header_comments_invalid() -> None:
     assert comments is None, "Comments found when there should be none"
 
 
-def test_sqls() -> None:
-    code = dedent(
-        """
-    db.sql("SELECT * FROM foo")
-    db.sql("ATTACH TABLE bar")
-    """
+@pytest.mark.parametrize("method", ["sql", "execute"])
+def test_sqls(method: str) -> None:
+    cell = compile_cell(
+        f'_db.{method}("SELECT * FROM foo")\n'
+        f'_db.{method}(f"SELECT * FROM bar WHERE id = {{_value}}")'
     )
-    cell = compile_cell(code)
-    sqls = cell.sqls
-    assert sqls == ["SELECT * FROM foo", "ATTACH TABLE bar"]
+    with patch("ast.parse", side_effect=AssertionError("Unexpected parse")):
+        assert cell.sqls == [
+            "SELECT * FROM foo",
+            "SELECT * FROM bar WHERE id = 1",
+        ]
+        assert cell.raw_sqls == [
+            "SELECT * FROM foo",
+            "SELECT * FROM bar WHERE id = {_value}",
+        ]
+
+
+def test_no_sql_skips_visitor() -> None:
+    cell = compile_cell("x = 1")
+    with patch("marimo._ast.cell.SQLVisitor") as visitor:
+        assert cell.sqls == []
+        assert cell.raw_sqls == []
+        visitor.assert_not_called()
 
 
 def test_is_internal_cell_name() -> None:
@@ -1730,8 +1725,8 @@ def test_needs_trailing_blank_line(code: str, expected: bool) -> None:
     but NOT when there's trailing content like comments on a new line.
     Inline comments (same line) are ignored by ruff.
     """
-    from marimo._ast.codegen import _needs_trailing_blank_line
     from marimo._ast.parse import ast_parse
+    from marimo._ast.serialization import _needs_trailing_blank_line
 
     assert _needs_trailing_blank_line(ast_parse(code), code) is expected
 
@@ -2479,6 +2474,55 @@ def test_format_markdown_preserves_string_value(
         _markdown_value(formatted)
         == "\n" + dedent(_markdown_value(code)).strip() + "\n"
     )
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        # Two or more trailing spaces are a Markdown hard line break
+        ('mo.md("""\n    a  \n    b\n""")', 'mo.md("""\na  \nb\n""")'),
+        ('mo.md("""\n    a   \n    b\n""")', 'mo.md("""\na   \nb\n""")'),
+        # A hard break at the end of the cell renders nothing, so it is dropped
+        ('mo.md("""\n    a  \n    b  \n""")', 'mo.md("""\na  \nb\n""")'),
+        # A single trailing space, a tab and whitespace-only lines are noise
+        ('mo.md("""\n    a \n    b\n""")', 'mo.md("""\na\nb\n""")'),
+        ('mo.md("""\n    a\t\n    b\n""")', 'mo.md("""\na\nb\n""")'),
+        ('mo.md("""\n    a\n      \n    b\n""")', 'mo.md("""\na\n\nb\n""")'),
+    ],
+)
+def test_format_markdown_trailing_whitespace(code: str, expected: str) -> None:
+    assert codegen.format_markdown(compile_cell(code)) == expected
+
+
+def test_markdown_hard_line_break_survives_save(tmp_path: Path) -> None:
+    import marimo as mo
+
+    path = tmp_path / "notebook.py"
+    path.write_text(
+        wrap_generate_filecontents(
+            [
+                "import marimo as mo",
+                'mo.md(r"""\nfirst line  \nsecond line\n""")',
+            ]
+        )
+    )
+    app = load.load_app(path)
+    assert app is not None
+    saved = codegen.generate_filecontents(
+        codes=list(app._cell_manager.codes()),
+        names=list(app._cell_manager.names()),
+        cell_configs=list(app._cell_manager.configs()),
+    )
+    assert "    first line  \n    second line\n" in saved
+
+    path.write_text(saved)
+    reloaded = load.load_app(path)
+    assert reloaded is not None
+    markdown = compiler.extract_markdown(
+        list(reloaded._cell_manager.codes())[1]
+    )
+    assert markdown == "first line  \nsecond line"
+    assert "<br" in mo.md(markdown).text
 
 
 def test_format_markdown_keeps_cell_with_escaped_newline() -> None:

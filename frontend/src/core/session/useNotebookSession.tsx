@@ -7,7 +7,7 @@ import { toast } from "@/components/ui/use-toast";
 import { notebookAtom, useReducerActions } from "@/core/cells/cells";
 import { useStagedAICellsActions } from "@/core/ai/staged-cells";
 import { followDocument } from "@/core/cells/document";
-import { SCRATCH_CELL_ID, type CellId } from "@/core/cells/ids";
+import { SCRATCH_CELL_ID } from "@/core/cells/ids";
 import { AUTOCOMPLETER } from "@/core/codemirror/completion/Autocompleter";
 import { createDocumentModel } from "@/core/notebook/document";
 import type { NotificationPayload } from "@/core/kernel/messages";
@@ -21,14 +21,12 @@ import { logNever } from "@/utils/assertNever";
 import { prettyError } from "@/utils/errors";
 import { safeExtractSetUIElementMessageBuffers } from "@/utils/json/base64";
 import { Logger } from "@/utils/Logger";
-import { Objects } from "@/utils/objects";
 import { reloadSafe } from "@/utils/reload-safe";
 import { useAlertActions } from "../alerts/state";
 import { cacheInfoAtom } from "../cache/requests";
 import { useRunsActions } from "../cells/runs";
 import { focusAndScrollCellOutputIntoView } from "../cells/scrollCellIntoView";
 import {
-  breakpointsAtom,
   pendingPdbInputAtom,
   setActiveLine,
 } from "../codemirror/cells/debugger-state";
@@ -36,7 +34,6 @@ import { notebookCells } from "../cells/utils";
 import { capabilitiesAtom } from "../config/capabilities";
 import { connectionTransportTypeAtom } from "../config/config";
 import { useDataSourceActions } from "../datasets/data-source-connections";
-import { invalidateDataSourceDiscovery } from "../datasets/data-source-discovery";
 import type { ConnectionName } from "../datasets/engines";
 import {
   DiscoverDataSources,
@@ -73,8 +70,7 @@ import {
   ListStorageEntries,
 } from "../storage/request-registry";
 import { useStorageActions } from "../storage/state";
-import { useVariablesActions } from "../variables/state";
-import type { VariableName } from "../variables/types";
+import { variableBindingsAtom } from "../variables/state";
 import {
   activeDocumentModelAtom,
   confirmedDocumentAtom,
@@ -99,10 +95,9 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
   const { reconcileStagedCells } = useStagedAICellsActions();
   const { addExecution } = useRunsActions();
   const setInitialRunCompleted = useSetAtom(initialRunCompletedAtom);
-  const { setVariables, setMetadata } = useVariablesActions();
-  const { addColumnPreview } = useDatasetsActions();
-  const { addDatasets, filterDatasetsFromVariables } = useDatasetsActions();
-  const { addDataSourceConnection, filterDataSourcesFromVariables } =
+  const { addColumnPreview, addDatasets, removeDatasetsForVariables } =
+    useDatasetsActions();
+  const { addDataSourceConnection, removeConnectionsForVariables } =
     useDataSourceActions();
   const { setLayoutData } = useLayoutActions();
   const [connection, setConnection] = useAtom(connectionAtom);
@@ -121,10 +116,8 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
   const transportType = useAtomValue(connectionTransportTypeAtom);
   const setCacheInfo = useSetAtom(cacheInfoAtom);
   const setKernelStartupError = useSetAtom(kernelStartupErrorAtom);
-  const {
-    setNamespaces: setStorageNamespaces,
-    filterFromVariables: filterStorageFromVariables,
-  } = useStorageActions();
+  const { setNamespaces: setStorageNamespaces, removeNamespacesForVariables } =
+    useStorageActions();
 
   const handleNotification = (msg: NotificationPayload) => {
     switch (msg.data.op) {
@@ -152,12 +145,6 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
           setCapabilities,
         });
         store.set(savedLayoutAtom, layout);
-        if (!msg.data.resumed) {
-          // A freshly started kernel may expose a different environment
-          // (e.g. new env vars); re-run discovery instead of reusing stale
-          // suggestions from the previous kernel instance.
-          invalidateDataSourceDiscovery();
-        }
         setKioskMode(msg.data.kiosk);
         setStableSessionId(
           (msg.data.stable_session_id as StableSessionId | null | undefined) ??
@@ -179,8 +166,6 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
 
       case "completed-run":
         setInitialRunCompleted(true);
-        return;
-      case "interrupted":
         return;
 
       case "kernel-startup-error":
@@ -228,33 +213,6 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
         return;
       case "pdb-output":
         showCommandOutput(msg.data);
-        return;
-      case "variables":
-        const variableNames = msg.data.variables.map((v) => v.name);
-        setVariables(
-          msg.data.variables.map((v) => ({
-            name: v.name,
-            declaredBy: v.declared_by,
-            usedBy: v.used_by,
-          })),
-        );
-        filterDatasetsFromVariables(variableNames);
-        filterDataSourcesFromVariables(variableNames);
-        filterStorageFromVariables(variableNames);
-        return;
-      case "variable-values":
-        setMetadata([
-          ...(msg.data.removed ?? []).map((v) => ({
-            name: v.name as VariableName,
-            dataType: undefined,
-            value: undefined,
-          })),
-          ...msg.data.variables.map((v) => ({
-            name: v.name as VariableName,
-            dataType: v.datatype,
-            value: v.value,
-          })),
-        ]);
         return;
       case "alert":
         toast({
@@ -338,9 +296,6 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
       case "cache-info":
         setCacheInfo(msg.data);
         return;
-      case "cache-cleared":
-        // Cache cleared, could refresh cache info if needed
-        return;
       case "data-source-connections":
         addDataSourceConnection({
           connections: msg.data.connections.map((conn) => ({
@@ -362,25 +317,12 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
       case "focus-cell":
         focusAndScrollCellOutputIntoView(msg.data.cell_id);
         return;
-      case "breakpoints":
-        store.set(
-          breakpointsAtom,
-          new Map(
-            Objects.entries<CellId, number[]>(msg.data.breakpoints).map(
-              ([cellId, lines]) => [cellId, new Set(lines)],
-            ),
-          ),
-        );
-        return;
       case "active-line":
         setActiveLine(
           msg.data.line == null
             ? null
             : { cellId: msg.data.cell_id, line: msg.data.line },
         );
-        return;
-      case "notebook-document-transaction":
-        // Edits reach the notebook through the host document.
         return;
       case "consumer-capabilities":
         setKioskMode(!msg.data.consumer_capabilities.edit);
@@ -420,7 +362,7 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
     },
     checkHealth: () => runtimeManager.reconcileFromHealth(),
     onExecution: (record) => {
-      const cellId = (record.cell_id ?? SCRATCH_CELL_ID) as CellId;
+      const cellId = record.cell_id ?? SCRATCH_CELL_ID;
       const time = completedAt(record) ?? startedAt(record);
       const timestamp =
         time === null ? Date.now() / 1000 : Date.parse(time) / 1000;
@@ -454,6 +396,37 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
       }
     },
   });
+
+  // Discovery can precede a binding. Remove only resources whose binding disappeared.
+  useLayoutEffect(() => {
+    let previous = store.get(variableBindingsAtom);
+    return store.sub(variableBindingsAtom, () => {
+      const current = store.get(variableBindingsAtom);
+      const removed = new Set<string>();
+      for (const [cellId, bindings] of previous ?? []) {
+        const next = current?.get(cellId);
+        if (bindings === next) {
+          continue;
+        }
+        for (const [id, binding] of bindings) {
+          if (!next?.has(id)) {
+            removed.add(binding.name);
+          }
+        }
+      }
+      previous = current;
+      if (removed.size > 0) {
+        removeDatasetsForVariables(removed);
+        removeConnectionsForVariables(removed);
+        removeNamespacesForVariables(removed);
+      }
+    });
+  }, [
+    store,
+    removeDatasetsForVariables,
+    removeConnectionsForVariables,
+    removeNamespacesForVariables,
+  ]);
 
   const documentModel = useMemo(
     () =>

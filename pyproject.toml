@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "marimo"
-version = "0.25.2"
+version = "0.26.1"
 description = "A library for making reactive notebooks and apps"
 # We try to keep dependencies to a minimum, to avoid conflicts with
 # user environments; we need a very compelling reason for each dependency added.
@@ -28,8 +28,8 @@ dependencies = [
     # for managing frontmatter headers in markdown
     "pyyaml>=6.0.1",
     # web server
-    # - 0.23.0 fixed WebSocket schemes behind trusted proxies
-    "uvicorn>=0.23.0; sys_platform != 'emscripten'",
+    # - 0.50.0 defaults to websockets-sansio, avoiding legacy keepalive drain failures
+    "uvicorn>=0.50.0; sys_platform != 'emscripten'",
     # web framework
     # - 0.29.0 introduced Middleware kwargs, which we use
     # - starlette 0.36.0 introduced a bug
@@ -320,12 +320,16 @@ docs = [
 
 
 [tool.uv]
+# SQLGlot 30.34.0 makes Ibis emit invalid `IS (NOT NULL)` SQL.
+# 30.35.0 fixes this: https://github.com/tobymao/sqlglot/pull/9340
+constraint-dependencies = ["sqlglot!=30.34.0"]
 # Keep targets aligned with .github/workflows/test_be.yaml.
 # For packages without eligible source distributions, require wheels
 # for these targets so resolution can backtrack past incomplete uploads.
 required-environments = [
     "sys_platform == 'linux' and platform_machine == 'x86_64' and python_version >= '3.11' and python_version < '3.16'",
     "sys_platform == 'darwin' and platform_machine == 'arm64' and python_version == '3.11'",
+    "sys_platform == 'darwin' and platform_machine == 'x86_64' and python_version == '3.11'",
     "sys_platform == 'win32' and platform_machine == 'AMD64' and python_version == '3.11'",
 ]
 # Mirror CI's dependency window (UV_EXCLUDE_NEWER in .github/workflows) so local
@@ -483,7 +487,6 @@ convention = "google"
 [tool.ruff.lint.per-file-ignores]
 "**/{tests}/*" = ["ANN201", "ANN202", "T201", "D", "F841", "PLW1514"]
 "dagger/*" = ["TID252"]
-"protocols/host/generate.py" = ["T201"]
 "protocols/host/conformance/test_*.py" = ["ANN201", "ANN202", "T201", "D", "F841", "PLW1514"]
 "marimo/_runtime/patches.py" = ["T100"]
 # Prefer multi-line "\n".join([...]) expected strings in codegen tests.

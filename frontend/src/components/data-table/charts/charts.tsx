@@ -26,6 +26,7 @@ import { useAsyncData } from "@/hooks/useAsyncData";
 import { useDeepCompareMemoize } from "@/hooks/useDeepCompareMemoize";
 import { useDebouncedCallback } from "@/hooks/useDebounce";
 import type { GetDataUrl } from "@/plugins/impl/DataTablePlugin";
+import { useOutputCell } from "@/plugins/core/output-cell";
 import { vegaLoadData } from "@/plugins/impl/vega/loader";
 import { getVegaFieldTypes } from "@/plugins/impl/vega/utils";
 import { useTheme } from "@/theme/useTheme";
@@ -337,6 +338,7 @@ export const ChartPanel: React.FC<{
 }) => {
   const hasSchema = providedHasSchema ?? Boolean(fieldTypes?.length);
   const { theme } = useTheme();
+  const outputCell = useOutputCell();
   const form = useForm<ChartSchemaType>({
     defaultValues: chartConfig ?? getChartDefaults(),
     resolver: zodResolver(ChartSchema),
@@ -379,9 +381,9 @@ export const ChartPanel: React.FC<{
         ),
       };
     }
-    return vegaLoadData(response.data_url, format);
+    return vegaLoadData(response.data_url, format, { cellId: outputCell });
     // Re-run when the data table changes
-  }, [tableData, renderLargeCharts, csvFieldTypes]);
+  }, [tableData, renderLargeCharts, csvFieldTypes, outputCell]);
 
   // useWatch returns a new object only when a value changes. It is typed as
   // deeply partial, but the form always starts from complete defaults.

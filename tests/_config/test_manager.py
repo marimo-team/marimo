@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 import textwrap
-from collections.abc import Callable
-from functools import wraps
-from typing import TYPE_CHECKING, Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import patch
 
 import pytest
@@ -26,32 +24,25 @@ from marimo._config.settings import GLOBAL_SETTINGS
 if TYPE_CHECKING:
     from pathlib import Path
 
-F = TypeVar("F", bound=Callable[..., Any])
+
+@pytest.fixture
+def user_config_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> UserConfigStore:
+    store = UserConfigStore()
+    path = tmp_path / "marimo.toml"
+    monkeypatch.setattr(store, "get_config_path", lambda: str(path))
+    return store
 
 
-def restore_config(f: F) -> F:
-    config = (
-        MarimoConfigManager(UserConfigStore()).get_user_config()
-    ).to_dict()
-
-    @wraps(f)
-    def wrapper(*args: Any, **kwargs: Any) -> Any:
-        try:
-            return f(*args, **kwargs)
-        finally:
-            (UserConfigStore().save_config(config)).to_dict()
-
-    return wrapper  # type: ignore
-
-
-@restore_config
 @patch("tomlkit.dumps", return_value="")
-def test_save_config(mock_dump: Any) -> None:
+def test_save_config(
+    mock_dump: Any, user_config_store: UserConfigStore
+) -> None:
     mock_config = (merge_default_config(PartialMarimoConfig())).to_dict()
-    manager = UserConfigStore()
-    manager._load_config = lambda _path: mock_config
+    user_config_store._load_config = lambda _path: mock_config
 
-    result = (manager.save_config(mock_config)).to_dict()
+    result = (user_config_store.save_config(mock_config)).to_dict()
 
     assert result == mock_config
 
@@ -255,7 +246,6 @@ def test_save_config_preserves_unreadable_file(tmp_path: Path) -> None:
     assert config_path.read_text() == original
 
 
-@restore_config
 def test_save_config_is_deterministic(tmp_path: Path) -> None:
     """Two configs with identical content but different dict insertion
     order must serialize to the same bytes.
@@ -365,20 +355,20 @@ def test_save_config_is_deterministic(tmp_path: Path) -> None:
     assert bytes_a == bytes_b
 
 
-@restore_config
 @patch("tomlkit.dumps", return_value="")
-def test_save_config_none_deletes_key(mock_dump: Any) -> None:
+def test_save_config_none_deletes_key(
+    mock_dump: Any, user_config_store: UserConfigStore
+) -> None:
     """None-as-delete: sending {ai: {max_tokens: None}} removes the key."""
     mock_config = (
         merge_default_config(
             PartialMarimoConfig(ai={"max_tokens": 8192, "rules": "be terse"})
         )
     ).to_dict()
-    manager = UserConfigStore()
-    manager._load_config = lambda _path: mock_config
+    user_config_store._load_config = lambda _path: mock_config
 
     (
-        manager.save_config(
+        user_config_store.save_config(
             cast(
                 PartialMarimoConfig,
                 {"ai": {"max_tokens": None}},
@@ -392,7 +382,6 @@ def test_save_config_none_deletes_key(mock_dump: Any) -> None:
     assert written["ai"]["rules"] == "be terse"
 
 
-@restore_config
 def test_save_config_with_none_does_not_raise(tmp_path: Path) -> None:
     """Regression guard: TOML has no null type, so a None value reaching
     tomlkit.dump raises ConvertError. drop_none_values must strip it first,
@@ -490,14 +479,14 @@ def test_drop_none_values_strips_nested_none() -> None:
     }
 
 
-@restore_config
 @patch("tomlkit.dumps", return_value="")
-def test_can_save_secrets(mock_dump: Any) -> None:
+def test_can_save_secrets(
+    mock_dump: Any, user_config_store: UserConfigStore
+) -> None:
     mock_config = (merge_default_config(PartialMarimoConfig())).to_dict()
-    manager = UserConfigStore()
-    manager._load_config = lambda _path: mock_config
+    user_config_store._load_config = lambda _path: mock_config
 
-    new_config = manager.save_config(
+    new_config = user_config_store.save_config(
         (
             merge_default_config(
                 PartialMarimoConfig(
@@ -506,7 +495,7 @@ def test_can_save_secrets(mock_dump: Any) -> None:
             )
         ).to_dict()
     )
-    manager._load_config = lambda _path: new_config.to_dict()
+    user_config_store._load_config = lambda _path: new_config.to_dict()
 
     assert (
         mock_dump.mock_calls[0][1][0]["ai"]["open_ai"]["api_key"]
@@ -515,7 +504,7 @@ def test_can_save_secrets(mock_dump: Any) -> None:
 
     # Do not overwrite secrets
     (
-        manager.save_config(
+        user_config_store.save_config(
             (
                 merge_default_config(
                     PartialMarimoConfig(
@@ -531,7 +520,6 @@ def test_can_save_secrets(mock_dump: Any) -> None:
     )
 
 
-@restore_config
 def test_can_read_secrets() -> None:
     manager = UserConfigStore()
     mock_config = merge_default_config(
@@ -547,7 +535,6 @@ def test_can_read_secrets() -> None:
     ).to_dict()["ai"]["open_ai"]["api_key"] == "super_secret"
 
 
-@restore_config
 def test_get_config() -> None:
     mock_config = (merge_default_config(PartialMarimoConfig())).to_dict()
     manager = UserConfigStore()
@@ -596,11 +583,10 @@ def test_get_config_normalizes_legacy_copilot(
         )
         for _ in range(3):
             assert manager.get_config().completion.copilot == expected
-        assert log_error.call_count == (3 if invalid else 0)
+        assert log_error.call_count == (1 if invalid else 0)
     assert values == {"completion": {"copilot": copilot}}
 
 
-@restore_config
 def test_get_config_with_override() -> None:
     mock_config = (merge_default_config(PartialMarimoConfig())).to_dict()
     user = UserConfigStore()
@@ -634,7 +620,6 @@ def test_get_config_with_override() -> None:
     assert (manager.get_config()).to_dict()["runtime"]["auto_reload"] == "lazy"
 
 
-@restore_config
 def test_with_multiple_overrides() -> None:
     manager = get_default_config_manager(current_path=None).with_overrides(
         {
@@ -673,6 +658,7 @@ def test_project_config_default_dotenv(tmp_path: Path) -> None:
     notebook_path = tmp_path / "notebook.py"
     notebook_content = "import marimo as mo"
     notebook_path.write_text(textwrap.dedent(notebook_content))
+    (tmp_path / ".env").touch()
     manager = get_default_config_manager(current_path=str(notebook_path))
     config = (manager.get_config(hide_secrets=False)).to_dict()
     assert config["runtime"]["dotenv"] == [str(tmp_path / ".env")]
@@ -684,6 +670,7 @@ def test_project_config_dotenv_without_pyproject(tmp_path: Path) -> None:
     notebook_path = tmp_path / "notebook.py"
     notebook_path.write_text("import marimo as mo")
 
+    (tmp_path / ".env").touch()
     manager = get_default_config_manager(current_path=str(notebook_path))
     config = (manager.get_config(hide_secrets=False)).to_dict()
     assert config["runtime"]["dotenv"] == [str(tmp_path / ".env")]
@@ -692,6 +679,7 @@ def test_project_config_dotenv_without_pyproject(tmp_path: Path) -> None:
 def test_project_config_dotenv_without_pyproject_directory(
     tmp_path: Path,
 ) -> None:
+    (tmp_path / ".env").touch()
     manager = get_default_config_manager(current_path=str(tmp_path))
     config = (manager.get_config(hide_secrets=False)).to_dict()
     assert config["runtime"]["dotenv"] == [str(tmp_path / ".env")]
@@ -705,6 +693,7 @@ def test_default_dotenv_is_masked_with_the_other_secrets(
     notebook_path = tmp_path / "notebook.py"
     notebook_path.write_text("import marimo as mo")
 
+    (tmp_path / ".env").touch()
     manager = get_default_config_manager(current_path=str(notebook_path))
     assert "dotenv" not in (manager.get_config()).to_dict()["runtime"]
     assert (manager.get_config(hide_secrets=False)).to_dict()["runtime"][
@@ -754,6 +743,7 @@ def test_default_dotenv_applies_to_a_pyproject_in_the_home_directory(
     notebook_path = home / "nb.py"
     notebook_path.write_text("import marimo as mo")
 
+    (home / ".env").touch()
     manager = get_default_config_manager(current_path=str(notebook_path))
     config = (manager.get_config(hide_secrets=False)).to_dict()
     assert config["runtime"]["dotenv"] == [str(home / ".env")]
@@ -816,6 +806,7 @@ def test_directory_workspace_dotenv_keeps_the_pyproject_root(
     notebook_path = sub / "app.py"
     notebook_path.write_text("import marimo as mo")
 
+    (repo / ".env").touch()
     workspace = get_default_config_manager(current_path=str(repo))
     session = workspace.with_partial(ScriptConfigReader(str(notebook_path)))
     config = (session.get_config(hide_secrets=False)).to_dict()
@@ -830,6 +821,7 @@ def test_directory_workspace_dotenv_falls_back_to_the_workspace_root(
     repo = tmp_path / "repo"
     repo.mkdir()
 
+    (repo / ".env").touch()
     workspace = get_default_config_manager(current_path=str(repo))
     session = workspace.with_partial(ScriptConfigReader(None))
     config = (session.get_config(hide_secrets=False)).to_dict()
@@ -845,6 +837,7 @@ def test_project_config_dotenv_prefers_pyproject_root(tmp_path: Path) -> None:
     notebook_path = notebooks / "notebook.py"
     notebook_path.write_text("import marimo as mo")
 
+    (tmp_path / ".env").touch()
     manager = get_default_config_manager(current_path=str(notebook_path))
     config = (manager.get_config(hide_secrets=False)).to_dict()
     assert config["runtime"]["dotenv"] == [str(tmp_path / ".env")]
@@ -947,6 +940,7 @@ def test_default_dotenv_applies_with_an_empty_user_config(
     _isolate_user_config(monkeypatch, tmp_path, "")
     notebook_path = _write_notebook(tmp_path, with_pyproject=with_pyproject)
 
+    (notebook_path.parent / ".env").touch()
     manager = get_default_config_manager(current_path=str(notebook_path))
     config = (manager.get_config(hide_secrets=False)).to_dict()
     assert config["runtime"]["dotenv"] == [str(notebook_path.parent / ".env")]
@@ -1403,7 +1397,7 @@ def test_project_config_manager_resolve_missing_paths(tmp_path: Path) -> None:
 
     # Verify missing paths don't cause issues
     assert config["runtime"].get("pythonpath", []) == []
-    assert config["runtime"]["dotenv"] == [str(tmp_path / ".env")]
+    assert config["runtime"]["dotenv"] == []
     assert config["runtime"]["other_setting"] == "value"
 
 
@@ -1852,3 +1846,32 @@ def test_trusted_user_config_location_anchors_trust(
     assert config["signing"]["trusted_signers"] == {_FAKE_FP: "me"}
     assert config["cache"]["verification"] == "strict"
     assert config["cache"]["loader"] == "pickle"
+
+
+def test_invalid_config_warning_is_deduplicated_by_source_and_error(
+    tmp_path: Path,
+) -> None:
+    import logging
+
+    from marimo import _loggers
+    from marimo._config.manager import _warn_invalid_config
+
+    _warn_invalid_config.cache_clear()
+    config_path = tmp_path / "marimo.toml"
+    config_path.write_text('[display]\ntheme="invalid"\n')
+    store = UserConfigStore()
+    with patch.object(store, "get_config_path", return_value=str(config_path)):
+        with _loggers.capture_output(log_level=logging.ERROR) as (
+            _,
+            _,
+            records,
+        ):
+            for _ in range(3):
+                MarimoConfigManager(store).get_config()
+            config_path.write_text(
+                '[display]\ncode_editor_font_size="invalid"\n'
+            )
+            MarimoConfigManager(store).get_config()
+        assert len(records) == 2
+        assert "theme" in records[0].getMessage()
+        assert "code_editor_font_size" in records[1].getMessage()

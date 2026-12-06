@@ -1,6 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 import { act, render, renderHook } from "@testing-library/react";
-import { useRef } from "react";
+import { StrictMode, useRef } from "react";
 import { createPortal } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -8,6 +8,7 @@ import {
   useFullScreenElement,
   useIsFullScreen,
   withFullScreenAsRoot,
+  withSmartCollisionBoundary,
 } from "../fullscreen";
 
 describe("full screen element inside a shadow root", () => {
@@ -104,6 +105,7 @@ describe("useFullScreenClass", () => {
 const FullScreenFlag = ({ label }: { label: string }) => {
   const ref = useRef<HTMLDivElement>(null);
   const isFullScreen = useIsFullScreen(ref);
+  useFullScreenElement();
 
   return (
     <div ref={ref} data-testid={label}>
@@ -129,6 +131,27 @@ describe("useIsFullScreen", () => {
 
   const countFullScreenListeners = (calls: unknown[][]) =>
     calls.filter((call) => call[0] === "fullscreenchange").length;
+
+  it("balances shared listeners across StrictMode remounts", () => {
+    const add = vi.spyOn(document, "addEventListener");
+    const remove = vi.spyOn(document, "removeEventListener");
+    const mounted = render(
+      <StrictMode>
+        <FullScreenFlag label="strict" />
+      </StrictMode>,
+    );
+    expect(
+      countFullScreenListeners(add.mock.calls) -
+        countFullScreenListeners(remove.mock.calls),
+    ).toBe(1);
+    mounted.unmount();
+    expect(
+      countFullScreenListeners(add.mock.calls) -
+        countFullScreenListeners(remove.mock.calls),
+    ).toBe(0);
+    add.mockRestore();
+    remove.mockRestore();
+  });
 
   it("adds one document listener for many subscribers", () => {
     const addEventListener = vi.spyOn(document, "addEventListener");
@@ -181,5 +204,64 @@ describe("useIsFullScreen", () => {
 
     expect(getByTestId("first")).toHaveTextContent("false");
     expect(getByTestId("second")).toHaveTextContent("true");
+  });
+});
+
+describe("VS Code output container lookup", () => {
+  afterEach(() => {
+    document.body.removeAttribute("data-vscode-theme-kind");
+    vi.restoreAllMocks();
+  });
+
+  it("shares nearest-container behavior across HOCs and resolves again after remount", () => {
+    document.body.setAttribute("data-vscode-theme-kind", "vscode-dark");
+    const portalContainer = vi.fn();
+    const collisionBoundary = vi.fn();
+    const Portal = withFullScreenAsRoot(
+      ({ container }: { container?: Element | DocumentFragment | null }) => {
+        portalContainer(container);
+        return null;
+      },
+    );
+    const Boundary = withSmartCollisionBoundary(
+      ({
+        collisionBoundary: boundary,
+      }: {
+        collisionBoundary?: Element | null;
+      }) => {
+        collisionBoundary(boundary);
+        return null;
+      },
+    );
+    const outer = document.createElement("div");
+    outer.setAttribute("data-vscode-output-container", "");
+    document.body.append(outer);
+    try {
+      for (let i = 0; i < 2; i++) {
+        const inner = document.createElement("div");
+        inner.setAttribute("data-vscode-output-container", "");
+        const root = document.createElement("div");
+        inner.attachShadow({ mode: "open" }).append(root);
+        outer.append(inner);
+        const closest = vi.spyOn(Element.prototype, "closest");
+        const tree = () => (
+          <>
+            <Portal />
+            <Boundary />
+          </>
+        );
+        const { rerender, unmount } = render(tree(), { container: root });
+        expect(portalContainer).toHaveBeenLastCalledWith(inner);
+        expect(collisionBoundary).toHaveBeenLastCalledWith(inner);
+        closest.mockClear();
+        rerender(tree());
+        expect(closest).not.toHaveBeenCalled();
+        unmount();
+        closest.mockRestore();
+        inner.remove();
+      }
+    } finally {
+      outer.remove();
+    }
   });
 });

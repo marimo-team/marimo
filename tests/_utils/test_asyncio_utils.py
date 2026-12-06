@@ -10,13 +10,16 @@ from typing import TYPE_CHECKING, Any, TypeVar
 import pytest
 
 from marimo._utils.asyncio_utils import (
+    AsyncQueueReader,
     ProactorLoop,
     cancel_and_wait,
     fire_and_forget,
     run_coroutine_blocking,
     run_on_proactor_loop,
+    running_task,
     supervised_task,
 )
+from tests.performance import assert_call_budget
 
 if TYPE_CHECKING:
     from collections.abc import Coroutine
@@ -110,6 +113,22 @@ def test_fire_and_forget_without_running_loop_runs_synchronously() -> None:
     result = fire_and_forget(work(), name="ff")
     assert result is None
     assert ran
+
+
+async def test_running_task_joins_the_child_when_its_owner_exits() -> None:
+    started, released = asyncio.Event(), asyncio.Event()
+
+    async def listen() -> None:
+        try:
+            started.set()
+            await asyncio.Future[None]()
+        finally:
+            released.set()
+
+    async with running_task(listen()) as task:
+        await started.wait()
+    assert released.is_set()
+    assert task.cancelled()
 
 
 async def test_cancel_and_wait_swallows_cancelled_error() -> None:
@@ -303,3 +322,86 @@ def test_proactor_loop_raises_when_its_worker_loop_cannot_start(
 
     with pytest.raises(OSError, match="no self-pipe"):
         _run_on_selector_loop(main())
+
+
+async def test_queue_reader_drains_without_waiters_or_timers() -> None:
+    queue: asyncio.Queue[int | None] = asyncio.Queue()
+    expected = [*range(200), None]
+    for item in expected:
+        queue.put_nowait(item)
+    reader = AsyncQueueReader(queue)
+    received = []
+    with assert_call_budget(
+        {
+            queue.get: 0,
+            asyncio.timeout: 0,
+            asyncio.get_running_loop().create_task: 0,
+            queue.get_nowait: len(expected),
+        }
+    ):
+        while not queue.empty():
+            received.append(await reader.get(timeout=20))
+    assert received == expected
+
+
+async def test_queue_reader_yields_between_bursts() -> None:
+    queue: asyncio.Queue[int] = asyncio.Queue()
+    for i in range(10):
+        queue.put_nowait(i)
+    reader = AsyncQueueReader(queue, burst_limit=3)
+    processed: list[int] = []
+    observed: list[int] = []
+    asyncio.get_running_loop().call_soon(
+        lambda: observed.append(len(processed))
+    )
+    for _ in range(10):
+        processed.append(await reader.get())
+    assert observed == [3]
+    assert processed == list(range(10))
+
+
+async def test_queue_reader_timeout_and_cancellation_leave_no_waiter() -> None:
+    queue: asyncio.Queue[int] = asyncio.Queue()
+    reader = AsyncQueueReader(queue)
+    with pytest.raises(TimeoutError):
+        await reader.get(timeout=0)
+    waiting = asyncio.create_task(reader.get())
+    await asyncio.sleep(0)
+    waiting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiting
+    queue.put_nowait(42)
+    assert await reader.get(timeout=0) == 42
+    assert queue.empty()
+
+
+async def test_queue_reader_wakes_when_an_item_arrives() -> None:
+    queue: asyncio.Queue[int] = asyncio.Queue()
+    reader = AsyncQueueReader(queue)
+    asyncio.get_running_loop().call_soon(queue.put_nowait, 42)
+    assert await reader.get(timeout=1) == 42
+
+
+async def test_queue_reader_can_be_cancelled_with_a_backlog() -> None:
+    queue: asyncio.Queue[int] = asyncio.Queue()
+    for i in range(10):
+        queue.put_nowait(i)
+    reader = AsyncQueueReader(queue, burst_limit=3)
+    processed: list[int] = []
+
+    async def consume() -> None:
+        while True:
+            processed.append(await reader.get())
+
+    consuming = asyncio.create_task(consume())
+    asyncio.get_running_loop().call_soon(consuming.cancel)
+    with pytest.raises(asyncio.CancelledError):
+        await consuming
+    assert processed == [0, 1, 2]
+    assert await reader.get() == 3
+
+
+@pytest.mark.parametrize("burst_limit", [0, -1])
+def test_queue_reader_rejects_invalid_burst_limit(burst_limit: int) -> None:
+    with pytest.raises(ValueError, match="burst_limit must be positive"):
+        AsyncQueueReader(asyncio.Queue(), burst_limit=burst_limit)

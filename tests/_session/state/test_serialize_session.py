@@ -23,6 +23,7 @@ from marimo._messaging.notification import (
     PdbOutputNotification,
     StartupProgressNotification,
 )
+from marimo._output.hypertext import Html
 from marimo._runtime import execution as kernel_execution
 from marimo._runtime.commands import (
     ExecuteCellCommand,
@@ -868,6 +869,72 @@ def test_session_round_trip_drops_nested_virtual_file_urls(
     restored = deserialize_session(serialized, code_hash_to_cell_id)
 
     assert restored.cell_notifications[CELL1].output is None
+
+
+_WIDGET_HTML = (
+    "<marimo-ui-element object-id='Hbol-0' random-id='r'>"
+    "<marimo-anywidget "
+    "data-initial-value='{&quot;model_id&quot;:&quot;abc123&quot;}' "
+    "data-label='null' data-model-id='&quot;abc123&quot;'>"
+    "</marimo-anywidget></marimo-ui-element>"
+)
+_VSTACK_WIDGET_HTML = (
+    "<div style='display: flex;flex-direction: column'>"
+    f'<span class="markdown">hello</span>{_WIDGET_HTML}</div>'
+)
+
+
+def _widget_output_view(view: SessionView, html: str) -> SessionView:
+    view.cell_notifications[CELL1] = _make_cell_notification(
+        CELL1,
+        output=CellOutput(
+            channel=CellChannel.OUTPUT,
+            mimetype="text/html",
+            data=html,
+        ),
+    )
+    view.last_executed_code[CELL1] = "widget"
+    return view
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        _VSTACK_WIDGET_HTML,
+        # `callout` escapes its child into an attribute value.
+        Html(_WIDGET_HTML).callout().text,
+        Html(_WIDGET_HTML).callout().callout().text,
+    ],
+    ids=["vstack", "callout", "nested-callout"],
+)
+def test_session_round_trip_drops_widget_model_outputs(
+    session_view: SessionView, html: str
+):
+    # The output only names the widget's model id. A new kernel never
+    # opens that model, so the replayed widget would show
+    # "Model not found" instead of rendering.
+    view = _widget_output_view(session_view, html)
+
+    serialized = serialize_session_view(
+        view, cell_ids=[CELL1], drop_virtual_file_outputs=True
+    )
+    code_hash_to_cell_id = _build_code_hash_to_cell_id_mapping(serialized)
+    restored = deserialize_session(serialized, code_hash_to_cell_id)
+
+    assert restored.cell_notifications[CELL1].output is None
+
+
+def test_export_keeps_widget_model_outputs(session_view: SessionView):
+    # Same-process exports embed the live model state next to the output.
+    view = _widget_output_view(session_view, _VSTACK_WIDGET_HTML)
+
+    serialized = serialize_session_view(
+        view, cell_ids=[CELL1], drop_virtual_file_outputs=False
+    )
+
+    assert serialized["cells"][0]["outputs"] == [
+        {"type": "data", "data": {"text/html": _VSTACK_WIDGET_HTML}}
+    ]
 
 
 def test_drop_virtual_file_outputs_ignores_literal_prefix_in_text(

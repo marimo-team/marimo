@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable
+from contextlib import contextmanager
 from typing import (
     TYPE_CHECKING,
     ParamSpec,
@@ -10,9 +11,11 @@ from typing import (
     TypeVar,
 )
 
+from msgspec.structs import replace as structs_replace
+
 from marimo import _loggers
 from marimo._ast.cell import Cell, CellConfig
-from marimo._ast.cell_id import CellIdGenerator
+from marimo._ast.cell_id import notebook_cell_ids
 from marimo._ast.compiler import (
     cell_factory,
     context_cell_factory,
@@ -35,15 +38,12 @@ from marimo._messaging.notebook.changes import (
     TransactionSource,
 )
 from marimo._messaging.notebook.document import NotebookCell, NotebookDocument
-from marimo._schemas.serialization import (
-    CellDef,
-    SetupCell,
-)
+from marimo._schemas.serialization import CellDef
 from marimo._types.ids import CellId_t
 from marimo._utils.cell_matching import match_cell_ids_by_similarity
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Iterator
     from types import FrameType
 
     from marimo._ast.app import InternalApp
@@ -80,9 +80,12 @@ class CellManager:
         """
         self._document = NotebookDocument()
         self._compiled_cells: dict[CellId_t, Cell | None] = {}
+        self._pending_registrations: (
+            list[tuple[CreateCell, Cell | None]] | None
+        ) = None
         self.prefix = prefix
         self.unparsable = False
-        self._cell_id_generator = CellIdGenerator(prefix, seed=42)
+        self._cell_id_generator = notebook_cell_ids(prefix)
 
     @property
     def document(self) -> NotebookDocument:
@@ -232,50 +235,106 @@ class CellManager:
         else:
             self._cell_id_generator.seen_ids.add(cell_id)
 
-        resolved_config = config or CellConfig()
+        pending = self._pending_registrations
+        if config is None:
+            config = CellConfig()
+        elif pending is not None:
+            # Preserve the registration-time config if the caller reuses it.
+            config = structs_replace(config)
+
+        change = CreateCell(
+            cell_id=cell_id,
+            code=code,
+            name=name,
+            config=config,
+        )
+        if pending is not None:
+            pending.append((change, cell))
+            return
+
         self._document.apply(
-            Transaction(
-                changes=(
-                    CreateCell(
-                        cell_id=cell_id,
-                        code=code,
-                        name=name,
-                        config=resolved_config,
-                    ),
-                ),
-                source="cell-manager",
-            )
+            Transaction(changes=(change,), source="cell-manager")
         )
         self._compiled_cells[cell_id] = cell
 
-    def register_ir_cell(
-        self, cell_def: CellDef, app: InternalApp | None = None
-    ) -> None:
-        if isinstance(cell_def, SetupCell):
-            cell_id = self.setup_cell_id
-        else:
-            cell_id = self.create_cell_id()
-        filename = app.filename if app is not None else None
-        cell_config = CellConfig.from_dict(
-            cell_def.options,
+    @contextmanager
+    def batch_registration(self) -> Iterator[None]:
+        """Register the block's cells in one transaction on successful exit.
+
+        Inside the block, queries see previously committed cells.
+        Batches cannot be nested.
+        """
+        if self._pending_registrations is not None:
+            raise RuntimeError("A registration batch is already active")
+
+        pending: list[tuple[CreateCell, Cell | None]] = []
+        self._pending_registrations = pending
+        try:
+            yield
+        finally:
+            self._pending_registrations = None
+        self._document.apply(
+            Transaction(
+                changes=tuple(change for change, _ in pending),
+                source="cell-manager",
+            )
+        )
+        self._compiled_cells.update(
+            (change.cell_id, cell) for change, cell in pending
         )
 
+    def register_ir_cell(
+        self,
+        cell_def: CellDef,
+        source: NotebookCell,
+        app: InternalApp | None = None,
+        previous: CellManager | None = None,
+    ) -> None:
+        """Compile and register `cell_def` under the id and name of `source`.
+
+        A cell that `previous` compiled under the same id from the same code
+        is reused rather than compiled again.
+        """
+        filename = app.filename if app is not None else None
+        reused = (
+            previous.reuse_compiled(source, cell_def.code)
+            if previous is not None
+            else None
+        )
         try:
-            cell = ir_cell_factory(
-                cell_def, cell_id=cell_id, filename=filename
+            cell = reused or ir_cell_factory(
+                cell_def, cell_id=source.id, filename=filename
             )
         except SyntaxError:
             self.unparsable = True
             self.register_cell(
-                cell_id=cell_id,
-                code=cell_def.code,
-                config=cell_config,
-                name=cell_def.name,
+                cell_id=source.id,
+                code=source.code,
+                config=source.config,
+                name=source.name,
                 cell=None,
             )
             return
-        cell._cell.configure(cell_config)
+        cell._cell.configure(source.config)
         self._register_cell(cell, app=app)
+
+    def reuse_compiled(self, source: NotebookCell, code: str) -> Cell | None:
+        """A copy of the cell compiled under `source.id` from `code`, if any.
+
+        The copy takes the name of `source` and shares no mutable state with
+        the original.
+        """
+        cell = self._compiled_cells.get(source.id)
+        if (
+            cell is None
+            or cell._cell.cell_id != source.id
+            # Compiling replaces non-breaking spaces.
+            or cell._cell.code != code.replace("\u00a0", " ")
+            # Under the debugger, cells are compiled with source positions.
+            or os.environ.get("DEBUGPY_RUNNING")
+        ):
+            return None
+        return Cell(_name=source.name, _cell=cell._cell.as_compiled())
 
     def register_unparsable_cell(
         self,
@@ -308,13 +367,16 @@ class CellManager:
             cell=None,
         )
 
-    def ensure_one_cell(self) -> None:
+    def ensure_one_cell(self, previous: CellManager | None = None) -> None:
         """Ensure at least one cell exists in the manager.
 
-        If no cells exist, creates an empty cell with default configuration.
+        If no cells exist, creates an empty cell with default configuration,
+        under the id of the `previous` cell it matches.
         """
         if len(self._document) == 0:
             cell_id = self.create_cell_id()
+            if previous is not None:
+                [cell_id] = self.match_ids(previous, {cell_id: ""})
             self.register_cell(
                 cell_id=cell_id,
                 code="",
@@ -564,6 +626,17 @@ class CellManager:
 
         for new_id in id_mapping:
             self._cell_id_generator.seen_ids.add(new_id)
+
+    def match_ids(
+        self, previous: CellManager, codes: dict[CellId_t, str]
+    ) -> list[CellId_t]:
+        """The ids for cells with `codes`, keyed by their fresh ids, in order.
+
+        A cell matching a `previous` cell by code similarity takes its id.
+        """
+        ids = list(match_cell_ids_by_similarity(previous.code_lookup(), codes))
+        self._cell_id_generator.seen_ids.update(ids)
+        return ids
 
     def _build_transaction(
         self, *, new: CellManager, source: TransactionSource

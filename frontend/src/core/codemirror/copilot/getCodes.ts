@@ -7,24 +7,13 @@ import { store } from "@/core/state/jotai";
 import { variablesAtom } from "@/core/variables/state";
 import type { Variables } from "@/core/variables/types";
 import { Objects } from "@/utils/objects";
-import { getEditorCodeAsPython } from "../language/utils";
+import { getCellPythonCode } from "../cell-documents";
 
 export const notebookCellCodes = atom((get) => {
   const notebook = get(notebookAtom);
-  const codes = Objects.fromEntries(
-    notebook.cellIds.map((id) => {
-      // A cell editor mounts progressively, so the notebook store is the only
-      // complete source of code until every editor is built.
-      const editorView = notebook.cellHandles[id]?.current?.editorViewOrNull;
-      return [
-        id,
-        editorView
-          ? getEditorCodeAsPython(editorView)
-          : (notebook.cellData[id]?.code ?? ""),
-      ];
-    }),
+  return Objects.fromEntries(
+    notebook.cellIds.map((id) => [id, getCellPythonCode(id, notebook)]),
   );
-  return codes;
 });
 
 export function getCodes(otherCode: string) {
@@ -34,22 +23,17 @@ export function getCodes(otherCode: string) {
 }
 
 export function getOtherCellsCode(otherCode: string) {
-  // Get all other cells' code
-  // Put `import` statements at the top, as it can help copilot give better suggestions
-  // TODO: we should sort this topologically
-  const codes = Object.values(store.get(notebookCellCodes))
-    .filter((code) => code !== "" && code !== otherCode)
-    .toSorted((a, b) => {
-      if (a.startsWith("import") && !b.startsWith("import")) {
-        return -1;
-      }
-      if (!a.startsWith("import") && b.startsWith("import")) {
-        return 1;
-      }
-      return 0;
-    });
+  return sortImportsFirst(
+    Object.values(store.get(notebookCellCodes)).filter(
+      (code) => code !== "" && code !== otherCode,
+    ),
+  );
+}
 
-  return codes;
+export function sortImportsFirst(codes: string[]) {
+  return codes.toSorted(
+    (a, b) => Number(b.startsWith("import")) - Number(a.startsWith("import")),
+  );
 }
 
 const inOrderCellIdsAtom = atom((get) => {

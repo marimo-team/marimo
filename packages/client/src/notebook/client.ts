@@ -1,9 +1,11 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import { notebookExtensions } from "../operations.ts";
 import type * as Protocol from "../protocol.ts";
 import type { NotebookKind } from "../kinds.ts";
 import {
   below,
+  bindNotebookExtension,
   type CallTarget,
   type ClientOptions,
   type MutationOptions,
@@ -83,6 +85,14 @@ class NotebookOperations {
       body: { changes: [...changes] },
       options,
     });
+  }
+
+  /** Publish a custom event on the notebook stream. */
+  public emit(
+    event: Protocol.EmitRequest,
+    options?: MutationOptions,
+  ): Promise<ResultOf<"notebook.emit">> {
+    return this.#send("notebook.emit", { body: event, options });
   }
 
   /** Write the document to the notebook's store. */
@@ -170,7 +180,7 @@ class NotebookOperations {
   public cancel({
     runId,
     ...options
-  }: { readonly runId: Protocol.RunId } & MutationOptions): Promise<
+  }: { readonly runId: Protocol.Run["id"] } & MutationOptions): Promise<
     ResultOf<"runtime.cancel">
   > {
     return this.#send("runtime.cancel", {
@@ -215,7 +225,7 @@ export class NotebookClient extends NotebookOperations {
   public static unstable_over(
     send: (call: unstable_NotebookCall) => Promise<unknown>,
     { notebookId }: { readonly notebookId: string },
-  ): Omit<NotebookClient, "url" | "events"> {
+  ): Omit<NotebookClient, "url" | "events" | "extensions"> {
     return new NotebookOperations({
       // SAFETY: `request` builds each message from its operation's table
       // entry. Its params fill the path's placeholders, its headers are the
@@ -235,6 +245,11 @@ export class NotebookClient extends NotebookOperations {
    */
   public get url(): URL {
     return new URL(this.#url);
+  }
+
+  /** marimo extensions scoped to this notebook. */
+  public get extensions() {
+    return notebookExtensions(bindNotebookExtension(this.#url, this.#options));
   }
 
   /**

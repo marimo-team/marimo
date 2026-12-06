@@ -22,6 +22,7 @@ from marimo._ast.visitor import Block, NamedNode, ScopedVisitor
 from marimo._convert.common.format import (
     DEFAULT_MARKDOWN_PREFIX,
     markdown_to_marimo,
+    needs_marimo_import,
 )
 from marimo._convert.ipynb.from_ir import NBCONVERT_REMOVE_INPUT_TAG
 from marimo._runtime.dataflow import DirectedGraph
@@ -183,35 +184,8 @@ def transform_add_marimo_import(sources: list[CodeCell]) -> list[CodeCell]:
     Add an import statement for marimo if any cell uses
     the `mo.md` or `mo.sql` functions.
     """
-
-    def contains_mo(cell: str) -> bool:
-        return cell.startswith("mo.md(") or "mo.sql(" in cell
-
-    def has_marimo_import(cell: str) -> bool:
-        # Quick check
-        if "import marimo as mo" not in cell:
-            return False
-
-        def is_in_import_line(line: str) -> bool:
-            if line.startswith("import marimo as mo"):
-                return True
-            if line.startswith(("import ", "from ")):
-                return "import marimo as mo" in line
-            return False
-
-        # Slow check
-        lines = cell.strip().split("\n")
-        return any(is_in_import_line(line) for line in lines)
-
-    already_has_marimo_import = any(
-        has_marimo_import(cell.source) for cell in sources
-    )
-    if already_has_marimo_import:
-        return sources
-
-    if any(contains_mo(cell.source) for cell in sources):
+    if needs_marimo_import([cell.source for cell in sources]):
         return [CodeCell("import marimo as mo")] + sources
-
     return sources
 
 

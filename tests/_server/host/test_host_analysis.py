@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import random
 import threading
 from unittest.mock import Mock
 
@@ -16,6 +17,7 @@ from marimo._ast.definition_range import find_definition_range
 from marimo._core import protocol
 from marimo._core.document import Document, DocumentCell
 from marimo._dependencies.dependencies import DependencyManager
+from marimo._runtime.dataflow import DirectedGraph
 from marimo._server.host.analysis import CellAnalyzer, HostAnalyzer
 from marimo._types.ids import CellId_t
 
@@ -51,6 +53,9 @@ def test_qualified_sql_parent_is_the_table_in_the_referenced_schema() -> None:
             "c": 'mo.sql("SELECT * FROM one.t")',
         }
     )
+    assert cells["a"].defs == ("one.t",)
+    assert cells["b"].defs == ("two.t",)
+    assert cells["c"].refs == ("one.t",)
     assert cells["c"].parents == ("a",)
 
 
@@ -543,6 +548,11 @@ def test_definition_ranges_are_located_once_per_source(
         ),
         (
             'mo.sql("CREATE TABLE s.t (id INT)")',
+            'mo.sql("SELECT * FROM t")',
+            ("s.t",),
+        ),
+        (
+            'mo.sql("CREATE TABLE s.t (id INT)")',
             'mo.sql("SELECT * FROM other.t")',
             (),
         ),
@@ -570,3 +580,105 @@ def test_formatting_refreshes_diagnostic_locations() -> None:
     assert second.range is not None
     assert first.range.start.line == 0
     assert second.range.start.line == 2
+
+
+def test_incremental_cycles_have_stable_diagnostic_order() -> None:
+    analyzer = CellAnalyzer()
+    analyzer(document_snapshot({"a": "x = y", "c": "del x", "d": "del x"}))
+    codes = {"a": "x = y", "d": "del x", "e": "del x", "c": "del x"}
+    assert analyzer(document_snapshot(codes)) == analyze(codes)
+
+
+@pytest.mark.parametrize("size", [10, 500])
+def test_edit_work_is_independent_of_unchanged_cell_count(
+    monkeypatch: pytest.MonkeyPatch, size: int
+) -> None:
+    analyzer = CellAnalyzer()
+    codes = {str(i): f"x_{i} = {i}" for i in range(size)}
+    analyzer(document_snapshot(codes))
+    compiler = Mock(wraps=compile_cell)
+    graph_type = type(analyzer._graph)
+    register = graph_type.register_cell
+    delete = graph_type.delete_cell
+    registered: list[CellId_t] = []
+    deleted: list[CellId_t] = []
+
+    def track_register(
+        graph: DirectedGraph, cell_id: CellId_t, cell: CellImpl
+    ) -> None:
+        registered.append(cell_id)
+        return register(graph, cell_id, cell)
+
+    def track_delete(graph: DirectedGraph, cell_id: CellId_t) -> set[CellId_t]:
+        deleted.append(cell_id)
+        return delete(graph, cell_id)
+
+    monkeypatch.setattr("marimo._server.host.analysis.compile_cell", compiler)
+    monkeypatch.setattr(graph_type, "register_cell", track_register)
+    monkeypatch.setattr(graph_type, "delete_cell", track_delete)
+    codes["0"] = "x_0 = -1"
+    analyzer(document_snapshot(codes))
+    assert (compiler.call_count, registered, deleted) == (1, ["0"], ["0"])
+    compiler.reset_mock()
+    registered.clear()
+    deleted.clear()
+    analyzer(document_snapshot(dict(reversed(list(codes.items())))))
+    assert (compiler.call_count, registered, deleted) == (0, [], [])
+
+    del codes["0"]
+    analyzer(document_snapshot(codes))
+    assert (compiler.call_count, registered, deleted) == (0, [], ["0"])
+    codes["0"] = "x_0 = -1"
+    deleted.clear()
+    analyzer(document_snapshot(codes))
+    assert (compiler.call_count, registered, deleted) == (1, ["0"], [])
+
+
+def test_graph_update_failure_can_be_retried(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    analyzer = CellAnalyzer()
+    analyzer(document_snapshot({"a": "x = 1", "b": "y = x"}))
+    codes = {"a": "z = 1", "b": "y = z"}
+    graph_type = type(analyzer._graph)
+    original = graph_type.register_cell
+
+    def fail_on_second_cell(
+        graph: DirectedGraph, cell_id: CellId_t, cell: CellImpl
+    ) -> None:
+        if cell_id == "b":
+            raise RuntimeError("graph update failed")
+        return original(graph, cell_id, cell)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(graph_type, "register_cell", fail_on_second_cell)
+        with pytest.raises(RuntimeError, match="graph update failed"):
+            analyzer(document_snapshot(codes))
+    assert analyzer(document_snapshot(codes)) == analyze(codes)
+
+
+def test_incremental_analysis_matches_rebuild_across_edits_and_deletions() -> (
+    None
+):
+    rng = random.Random(8792)
+    analyzer = CellAnalyzer()
+    codes: dict[str, str] = {}
+    choices = [
+        "x = 1",
+        "y = x",
+        "x = y",
+        "del x",
+        "z = x + y",
+        "def (:",
+        "",
+        "print(x)",
+        "x, y = 1, 2",
+    ]
+    for step in range(500):
+        cell_id = rng.choice("abcde")
+        if rng.random() < 0.2:
+            codes.pop(cell_id, None)
+        else:
+            codes[cell_id] = rng.choice(choices)
+        document = document_snapshot(codes)
+        assert analyzer(document) == CellAnalyzer()(document), (step, codes)

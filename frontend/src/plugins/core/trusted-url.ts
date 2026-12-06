@@ -1,7 +1,16 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import { hasRunAnyCellAtom } from "@/components/editor/cell/useRunCells";
-import { hasTrustedExportContext } from "@/core/static/export-context";
+import type { CellId } from "@/core/cells/ids";
+import {
+  anyCellShowsRestoredOutputAtom,
+  cellShowsRestoredOutputAtom,
+} from "@/core/executions";
+import { getRuntimeManager } from "@/core/runtime/config";
+import {
+  hasTrustedExportContext,
+  hasTrustedNotebookContext,
+} from "@/core/static/export-context";
 import { store } from "@/core/state/jotai";
 
 /**
@@ -24,17 +33,80 @@ import { store } from "@/core/state/jotai";
  * notebook export context. Both cases already imply trust in notebook-authored
  * code, so loading the matching data URL is not a new attack surface.
  */
-export function isTrustedVirtualFileUrl(url: unknown): url is string {
+export function isTrustedVirtualFileUrl(
+  url: unknown,
+  cellId: CellId | null = null,
+): url is string {
   if (typeof url !== "string" || url.length === 0) {
     return false;
   }
   if (/^(\.?\/)?@file\/[^?#]+$/.test(url)) {
     return true;
   }
-  if (isSafeDataUrl(url)) {
+  if (isSafeDataUrl(url, cellId)) {
     return true;
   }
   return false;
+}
+
+/**
+ * The URL a plugin may fetch data (e.g. a Vega `data.url`) from, or `null` if
+ * it may not. Callers must fetch the returned URL, not the original string.
+ *
+ * Before the notebook is trusted, outputs on screen may come from a session
+ * cache, and the HTML sanitizer lets `<marimo-*>` elements through, so their
+ * URLs are untrusted. A same-origin URL could read marimo's authenticated API
+ * (e.g. `/api/files/download`), so until then the only marimo server URLs
+ * allowed are virtual files. Other origins and inline `data:`/`blob:` URLs
+ * cannot reach the server. The check compares origins, so loopback aliases of
+ * the server (`127.0.0.1` vs `localhost`, `[::1]`) count as other origins;
+ * the browser sends no cookies with those requests, so they are
+ * unauthenticated.
+ *
+ * Before trust, the result is the absolute `href` of `url` resolved against
+ * the runtime URL, so the URL that is checked is the URL that is fetched
+ * (e.g. `http:/api/...` resolves against the server, not to host `api`).
+ * `cellId` is the cell whose output asks, null when unknown (see
+ * `hasTrustedNotebookContext`).
+ */
+export function resolveTrustedDataFetchUrl(
+  url: string,
+  cellId: CellId | null = null,
+  trusted = hasTrustedNotebookContext(cellId),
+): string | null {
+  if (trusted) {
+    return url;
+  }
+  let resolved: URL;
+  try {
+    resolved = resolveAgainstRuntime(url);
+  } catch {
+    return null;
+  }
+  if (resolved.protocol === "data:" || resolved.protocol === "blob:") {
+    return resolved.href;
+  }
+  if (resolved.protocol !== "http:" && resolved.protocol !== "https:") {
+    return null;
+  }
+  const virtualFileRoot = resolveAgainstRuntime("./@file/");
+  if (resolved.origin === virtualFileRoot.origin) {
+    return resolved.pathname.startsWith(virtualFileRoot.pathname)
+      ? resolved.href
+      : null;
+  }
+  return resolved.origin === window.location.origin ? null : resolved.href;
+}
+
+/**
+ * Unlike `asRemoteURL`, always resolves with the runtime URL as the base, the
+ * way `fetch` resolves with the page URL as the base.
+ */
+function resolveAgainstRuntime(url: string): URL {
+  const base = getRuntimeManager()
+    .httpURL.toString()
+    .replace(/^blob:/, "");
+  return new URL(url, base);
 }
 
 /**
@@ -45,9 +117,19 @@ export function isTrustedVirtualFileUrl(url: unknown): url is string {
  * strength would let a hostile notebook page smuggle attacker-controlled
  * script into the same origin. Keep this gate tied only to "user actively
  * ran a cell" or "first-party exporter installed a trusted runtime marker".
+ * A run does not vouch for outputs restored from the session file, and the
+ * callers do not know their cell, so none may be on the page.
  */
-function hasNotebookTrustedDataUrlContext(): boolean {
-  return store.get(hasRunAnyCellAtom) || hasTrustedExportContext();
+function hasNotebookTrustedDataUrlContext(cellId: CellId | null): boolean {
+  return (
+    (store.get(hasRunAnyCellAtom) &&
+      !store.get(
+        cellId === null
+          ? anyCellShowsRestoredOutputAtom
+          : cellShowsRestoredOutputAtom(cellId),
+      )) ||
+    hasTrustedExportContext()
+  );
 }
 
 /**
@@ -55,7 +137,7 @@ function hasNotebookTrustedDataUrlContext(): boolean {
  * other MIME types (HTML, SVG, octet-stream, etc.) are refused because they
  * broaden the surface for attacker-controlled inline content.
  */
-function isSafeDataUrl(url: string): boolean {
+function isSafeDataUrl(url: string, cellId: CellId | null): boolean {
   const isSafeKind =
     url.startsWith("data:text/javascript;base64,") ||
     url.startsWith("data:application/javascript;base64,") ||
@@ -63,5 +145,5 @@ function isSafeDataUrl(url: string): boolean {
   if (!isSafeKind) {
     return false;
   }
-  return hasNotebookTrustedDataUrlContext();
+  return hasNotebookTrustedDataUrlContext(cellId);
 }

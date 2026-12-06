@@ -16,6 +16,11 @@ def _isolate_pair_harness_environment(monkeypatch: pytest.MonkeyPatch) -> None:
         "OPENCODE",
         "OPENCODE_TERMINAL",
         "OPENCODE_SESSION_ID",
+        "ANTIGRAVITY_AGENT",
+        "ANTIGRAVITY_CONVERSATION_ID",
+        "ANTIGRAVITY_LS_ADDRESS",
+        "ANTIGRAVITY_CSRF_TOKEN",
+        "ANTIGRAVITY_AGENTAPI_EXE",
     ):
         monkeypatch.delenv(key, raising=False)
 

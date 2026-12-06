@@ -5,7 +5,7 @@ import { completedAt, shown, startedAt } from "../execution-state";
 
 /** An execution record and its output, with the local revision of what it shows. */
 export interface Result {
-  readonly record: Protocol.Execution;
+  readonly record: Protocol.ExecutionOutput;
   /** The execution's output item, null until it sets one. */
   readonly output: Protocol.Output | null;
   /** Unchanged by lifecycle-only events. */
@@ -13,21 +13,15 @@ export interface Result {
 }
 
 /**
- * Each document cell's last completed execution record.
+ * Each document cell's last completed execution that was not superseded.
  *
- * The host removes a cell's previous execution before it publishes the
- * next one. A result stays until a newer execution for the cell completes
- * or the cell leaves the document, so a cell can show its last outcome
- * while it runs again. The record, its output, and the output revision are
- * kept; the items and variables stay with the stream's copy of the execution.
+ * A superseded attempt leaves the previous result visible while its replacement
+ * is queued or running. The result holds the record, its output, and the
+ * output revision. Other items stay with the stream's copy of the execution.
  *
  * A cell has an entry from its `cell` event until its removal, null until
- * it completes once. Cells precede their executions on the stream, so a
- * completion for a cell without an entry belongs to a cell the document
- * no longer has.
- *
- * An execution the host skipped as superseded never ran, and a newer one
- * for the same cell is on its way, so it does not replace the result.
+ * it has a result. If the cell arrives after its execution during catch-up,
+ * the replica fills its entry from the execution it has already received.
  */
 export type Results = ReadonlyMap<Protocol.CellId, Result | null>;
 
@@ -55,7 +49,7 @@ export function retainScratchResult(
   if (record.cell_id !== null || shown(result) === null) {
     return previous;
   }
-  const time = (execution: Protocol.Execution) =>
+  const time = (execution: Protocol.ExecutionOutput) =>
     Date.parse(
       completedAt(execution) ?? startedAt(execution) ?? "1970-01-01T00:00:00Z",
     );

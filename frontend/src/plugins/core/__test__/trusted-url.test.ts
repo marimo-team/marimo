@@ -1,11 +1,20 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { MockExecutions } from "@/__mocks__/executions";
+import { cellId } from "@/__tests__/branded";
 import { hasRunAnyCellAtom } from "@/components/editor/cell/useRunCells";
 import { userConfigAtom } from "@/core/config/config";
 import { parseUserConfig } from "@/core/config/config-schema";
 import { initialModeAtom } from "@/core/mode";
+import {
+  activeNotebookFrameAtom,
+  activeNotebookReplicaAtom,
+} from "@/core/session/active-notebook";
 import { store } from "@/core/state/jotai";
-import { isTrustedVirtualFileUrl } from "../trusted-url";
+import {
+  isTrustedVirtualFileUrl,
+  resolveTrustedDataFetchUrl,
+} from "../trusted-url";
 
 type ExportContextWindow = Window & {
   __MARIMO_EXPORT_CONTEXT__?: {
@@ -37,6 +46,22 @@ function setAutoInstantiate(value: boolean) {
   });
 }
 
+const HTML = { mimetype: "text/html", data: "<p>out</p>" };
+
+/** Cell a shows a restored output; cell b ran in this session. */
+function seedRestoredOutput() {
+  MockExecutions.seed(store, [
+    MockExecutions.shown("a", HTML, { run_id: null, runtime_id: null }),
+    MockExecutions.shown("b", HTML),
+  ]);
+  store.set(hasRunAnyCellAtom, true);
+}
+
+function clearRestoredOutput() {
+  store.set(activeNotebookReplicaAtom, null);
+  store.set(activeNotebookFrameAtom, null);
+}
+
 function clearTrustSignals() {
   store.set(hasRunAnyCellAtom, false);
   setAutoInstantiate(false);
@@ -44,6 +69,26 @@ function clearTrustSignals() {
 }
 
 describe("isTrustedVirtualFileUrl", () => {
+  it("allows a live cell's inline assets while another cell remains restored", () => {
+    seedRestoredOutput();
+    try {
+      for (const url of [
+        "data:text/javascript;base64,ZXhwb3J0IHt9",
+        "data:text/css;base64,Ym9keXt9",
+      ]) {
+        expect(isTrustedVirtualFileUrl(url, cellId("b"))).toBe(true);
+        expect(isTrustedVirtualFileUrl(url, cellId("a"))).toBe(false);
+        expect(isTrustedVirtualFileUrl(url)).toBe(false);
+        store.set(hasRunAnyCellAtom, false);
+        setAutoInstantiate(true);
+        store.set(initialModeAtom, "read");
+        expect(isTrustedVirtualFileUrl(url, cellId("b"))).toBe(false);
+        store.set(hasRunAnyCellAtom, true);
+      }
+    } finally {
+      clearRestoredOutput();
+    }
+  });
   let windowWithExportContext: ExportContextWindow;
   let trustStateSnapshot: ReturnType<typeof snapshotTrustState>;
 
@@ -193,6 +238,19 @@ describe("isTrustedVirtualFileUrl", () => {
       expect(isTrustedVirtualFileUrl(url)).toBe(false);
     });
 
+    it("rejects data URLs while a restored output is on the page", () => {
+      seedRestoredOutput();
+      try {
+        expect(
+          isTrustedVirtualFileUrl(
+            "data:text/javascript;base64,ZXhwb3J0IGRlZmF1bHQge30=",
+          ),
+        ).toBe(false);
+      } finally {
+        clearRestoredOutput();
+      }
+    });
+
     it("rejects data URLs when no trust signal is set", () => {
       expect(
         isTrustedVirtualFileUrl(
@@ -200,5 +258,69 @@ describe("isTrustedVirtualFileUrl", () => {
         ),
       ).toBe(false);
     });
+  });
+});
+
+describe("resolveTrustedDataFetchUrl", () => {
+  let trustStateSnapshot: ReturnType<typeof snapshotTrustState>;
+
+  beforeEach(() => {
+    trustStateSnapshot = snapshotTrustState();
+    clearTrustSignals();
+  });
+
+  afterEach(() => {
+    restoreTrustState(trustStateSnapshot);
+  });
+
+  it.each([
+    "./@file/123-data.csv",
+    "@file/123-data.arrow",
+    `${window.location.origin}/@file/123-data.json`,
+    "https://cdn.jsdelivr.net/npm/vega-datasets@2/data/cars.json",
+    "data:text/csv;base64,YQox",
+  ])("accepts %s before the notebook is trusted", (url) => {
+    expect(resolveTrustedDataFetchUrl(url)).toBe(
+      new URL(url, document.baseURI).href,
+    );
+  });
+
+  it.each([
+    "/api/files/download?path=/etc/passwd",
+    "api/files/download?path=/etc/passwd",
+    `${window.location.origin}/api/files/download?path=/etc/passwd`,
+    "./@file/../api/files/download?path=/etc/passwd",
+    "./@file/%2e%2e/api/files/download?path=/etc/passwd",
+    "data.csv",
+    "file:///etc/passwd",
+    // `fetch` resolves these against the page, so they reach the server
+    "http:/api/files/download?path=/etc/passwd",
+    "http:api/files/download?path=/etc/passwd",
+    "HTTP:/api/files/download?path=/etc/passwd",
+    `//${window.location.host}/api/files/download?path=/etc/passwd`,
+  ])("rejects %s before the notebook is trusted", (url) => {
+    expect(resolveTrustedDataFetchUrl(url)).toBeNull();
+  });
+
+  it("returns same-origin URLs unchanged once the user has run a cell", () => {
+    store.set(hasRunAnyCellAtom, true);
+    expect(resolveTrustedDataFetchUrl("public/data.csv")).toBe(
+      "public/data.csv",
+    );
+  });
+
+  it("rejects same-origin URLs for a restored output until its cell runs", () => {
+    seedRestoredOutput();
+    try {
+      expect(
+        resolveTrustedDataFetchUrl("public/data.csv", cellId("a")),
+      ).toBeNull();
+      expect(resolveTrustedDataFetchUrl("public/data.csv", cellId("b"))).toBe(
+        "public/data.csv",
+      );
+      expect(resolveTrustedDataFetchUrl("public/data.csv")).toBeNull();
+    } finally {
+      clearRestoredOutput();
+    }
   });
 });

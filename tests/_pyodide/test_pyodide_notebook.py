@@ -15,14 +15,19 @@ if TYPE_CHECKING:
 from marimo._ast.app_config import _AppConfig
 from marimo._ast.cell import CellConfig
 from marimo._config.config import DEFAULT_CONFIG
-from marimo._core.calls import EditCall, dispatch
+from marimo._core import protocol
+from marimo._core.handlers import (
+    Context,
+    HostHandlers,
+    NotebookHandlers,
+    dispatch,
+)
 from marimo._messaging.notebook import CreateCell, Transaction
 from marimo._messaging.notification import (
     ModelLifecycleNotification,
     ModelOpen,
     NotebookDocumentTransactionNotification,
-    VariableDeclarationNotification,
-    VariablesNotification,
+    StartupProgressNotification,
 )
 from marimo._messaging.serde import serialize_kernel_message
 from marimo._pyodide.bootstrap import instantiate
@@ -151,11 +156,16 @@ async def test_snapshot_edit_and_retry(bridge):
     assert await send(bridge, request) == response
     assert len(events) == count
     # A call dispatched directly shares the worker's retry receipts.
+    served: protocol.api.Api[Context] = protocol.api.Api(
+        host=HostHandlers(), notebook=NotebookHandlers(bridge.notebook)
+    )
     direct = await dispatch(
         bridge.notebook.mutations,
-        bridge.notebook,
-        msgspec.json.decode(json.dumps(request), type=EditCall),
-        request=None,
+        served,
+        msgspec.json.decode(
+            json.dumps(request), type=protocol.api.Notebook.Edit.Call
+        ),
+        Context(),
     )
     assert msgspec.json.decode(msgspec.json.encode(direct)) == [
         response["status"],
@@ -285,19 +295,20 @@ async def test_a_later_subscription_resumes_with_retained_notifications(
 ):
     session = bridge.session
     session.instantiated = True
-    variables = VariablesNotification(
-        variables=[
-            VariableDeclarationNotification(
-                name="x", declared_by=[], used_by=[]
-            )
-        ]
+    progress = StartupProgressNotification(
+        phase="starting-kernel", logs="boot", log_mode="replace"
     )
-    session._on_message(serialize_kernel_message(variables))
+    session._on_message(serialize_kernel_message(progress))
     notifications = []
     await snapshot(bridge, notifications=notifications)
     assert ops(notifications)[0] == "kernel-ready"
     assert notifications[0]["resumed"] is True
-    assert "variables" in ops(notifications)
+    assert {
+        "op": "startup-progress",
+        "phase": "starting-kernel",
+        "logs": "boot",
+        "log_mode": "replace",
+    } in notifications
 
 
 async def test_resubscription_preserves_frontend_widget_updates(bridge):
@@ -349,14 +360,16 @@ async def test_live_notifications_reach_each_subscription_until_it_closes(
     first, second = [], []
     await snapshot(bridge, "first", notifications=first)
     await snapshot(bridge, "second", notifications=second)
-    variables = VariablesNotification(variables=[])
-    bridge.session._on_message(serialize_kernel_message(variables))
-    assert ops(first)[-1] == ops(second)[-1] == "variables"
+    progress = StartupProgressNotification(
+        phase="starting-kernel", logs="boot", log_mode="replace"
+    )
+    bridge.session._on_message(serialize_kernel_message(progress))
+    assert ops(first)[-1] == ops(second)[-1] == "startup-progress"
     bridge.notebook.unsubscribe("first")
     count = len(first)
-    bridge.session._on_message(serialize_kernel_message(variables))
+    bridge.session._on_message(serialize_kernel_message(progress))
     assert len(first) == count
-    assert ops(second)[-2:] == ["variables", "variables"]
+    assert ops(second)[-2:] == ["startup-progress", "startup-progress"]
     bridge.notebook.unsubscribe("second")
     # The runtime backend stays attached; only the subscriptions leave.
     assert bridge.session.consumers[:2] == [

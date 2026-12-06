@@ -1,9 +1,11 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 // @vitest-environment jsdom
 
+import { runId } from "@/__tests__/branded";
 import { type NotebookTransport, StreamStopped } from "@marimo-team/client";
 import { createStore } from "jotai";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { Logger } from "@/utils/Logger";
 import { Deferred } from "@/utils/Deferred";
 import { ConnectionState } from "../../../session/types";
 import type { ConnectionStatus } from "../connection";
@@ -132,6 +134,44 @@ describe("NotebookReplica lifetime", () => {
     expect(store.get(client.backendAtom)).toBe(other);
     disconnect();
     expect(store.get(client.backendAtom)).toBe(other);
+  });
+
+  it("warns once at ready about missing executions and keeps following the notebook", async () => {
+    const { connect, opened, client, store } = setup();
+    connect(lifetime().signal);
+    const { receive } = await opened();
+    const warn = vi.spyOn(Logger, "warn").mockImplementation(() => undefined);
+    onTestFinished(() => warn.mockRestore());
+    const events = fixtureEvents("notebook-events.sse");
+    const ready = events.findIndex((e) => e.event === "ready");
+    events.slice(0, ready).forEach(receive);
+    const output = events.find((e) => e.event === "output")!.data.output;
+    for (const id of ["missing-1", "missing-2"]) {
+      receive({
+        event: "output",
+        data: { output: { ...output, id, execution_id: id } },
+      });
+    }
+    expect(warn).not.toHaveBeenCalled();
+    receive(events[ready]);
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining("missing"),
+      { missingExecutionCount: 2 },
+    );
+    expect(
+      store.get(client.executionsAtom).executions.get(output.execution_id)
+        ?.output,
+    ).toEqual(output);
+
+    const next = {
+      ...output,
+      media: { mimetype: "text/plain", data: "still connected" },
+    };
+    receive({ event: "output", id: "99", data: { output: next } });
+    expect(
+      store.get(client.executionsAtom).executions.get(output.execution_id)
+        ?.output,
+    ).toEqual(next);
   });
 
   it("exposes identity and capabilities only after the notebook is ready", async () => {
@@ -283,7 +323,7 @@ describe("NotebookReplica lifetime", () => {
     }
     attempt.receive({
       event: "marimo",
-      data: { marimo: { op: "interrupted" } },
+      data: { marimo: { op: "reload" } },
     });
     await vi.waitFor(() =>
       expect(store.get(client.connectionAtom).state).toBe(
@@ -318,7 +358,9 @@ describe("NotebookReplica lifetime", () => {
       "k7f2",
     ]);
     expect(store.get(client.runtimeAtom)?.id).toBe("r1");
-    expect(store.get(client.executionsAtom).runs.has("run-scratch")).toBe(true);
+    expect(
+      store.get(client.executionsAtom).runs.has(runId("run-scratch")),
+    ).toBe(true);
     expect(store.get(client.resultsAtom).size).toBe(3);
     attempt.drop();
     await backoff();
@@ -328,7 +370,9 @@ describe("NotebookReplica lifetime", () => {
       "k7f2",
     ]);
     expect(store.get(client.runtimeAtom)).toBeNull();
-    expect(store.get(client.executionsAtom).runs.has("run-scratch")).toBe(true);
+    expect(
+      store.get(client.executionsAtom).runs.has(runId("run-scratch")),
+    ).toBe(true);
     expect(store.get(client.resultsAtom).size).toBe(3);
     current.abort();
     expect(store.get(client.documentAtom)).toBeNull();
@@ -506,10 +550,10 @@ describe("NotebookReplica lifetime", () => {
     earlier.receive(kernelReady);
     current.receive({
       event: "marimo",
-      data: { marimo: { op: "interrupted" } },
+      data: { marimo: { op: "reload" } },
     });
     expect(onNotification).toHaveBeenCalledExactlyOnceWith({
-      data: { op: "interrupted" },
+      data: { op: "reload" },
     });
   });
 
@@ -563,7 +607,7 @@ describe("NotebookReplica lifetime", () => {
     const { receive } = await opened();
     receive({ event: "notebook", data: { notebook } });
     receive(kernelReady);
-    receive({ event: "marimo", data: { marimo: { op: "interrupted" } } });
+    receive({ event: "marimo", data: { marimo: { op: "reload" } } });
     onNotification.mockImplementationOnce(() => current.abort());
 
     receive({ event: "ready", id: "1", data: {} });
@@ -578,8 +622,8 @@ describe("NotebookReplica lifetime", () => {
     const { receive } = await opened();
     receive({ event: "notebook", data: { notebook } });
     receive(kernelReady);
-    const interrupted = { op: "interrupted" };
-    receive({ event: "marimo", data: { marimo: interrupted } });
+    const reload = { op: "reload" };
+    receive({ event: "marimo", data: { marimo: reload } });
     const error = new Error("notification failed");
     onNotification.mockImplementationOnce(() => {
       throw error;
@@ -592,7 +636,7 @@ describe("NotebookReplica lifetime", () => {
     receive({ event: "ready", id: "1", data: {} });
     expect(onNotification.mock.calls).toEqual([
       [{ data: kernelReady.data.marimo }],
-      [{ data: interrupted }],
+      [{ data: reload }],
     ]);
     expect(report).toHaveBeenCalledOnce();
     expect(report.mock.calls[0][0]).toThrow(error);

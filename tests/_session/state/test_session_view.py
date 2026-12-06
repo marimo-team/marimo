@@ -24,7 +24,6 @@ from marimo._messaging.command_output import (
 from marimo._messaging.errors import UnknownError
 from marimo._messaging.msgspec_encoder import asdict as serialize
 from marimo._messaging.notification import (
-    BreakpointsNotification,
     CallbackOutputNotification,
     CellNotification,
     DatasetsNotification,
@@ -49,6 +48,7 @@ from marimo._messaging.notification import (
     PackageStatusType,
     PdbInputNotification,
     PdbOutputNotification,
+    RemoveUIElementsNotification,
     SQLDatabaseMetadata,
     SQLMetadata,
     SQLSchemaListPreviewNotification,
@@ -56,6 +56,7 @@ from marimo._messaging.notification import (
     SQLTablePreviewNotification,
     StartupLogsNotification,
     StartupProgressNotification,
+    UIElementMessageNotification,
     VariableDeclarationNotification,
     VariableRemoval,
     VariablesNotification,
@@ -71,12 +72,23 @@ from marimo._runtime.commands import (
     ModelCommand,
     ModelCustomMessage,
     ModelUpdateMessage,
+    UpdateAgentAttachmentsCommand,
     UpdateUIElementCommand,
 )
 from marimo._runtime.layout.layout import LayoutConfig
-from marimo._session.state.session_view import ModelReplayState, SessionView
+from marimo._session.state.session_view import (
+    ModelReplayState,
+    SessionView,
+    SnapshotScope,
+)
 from marimo._sql.engines.duckdb import INTERNAL_DUCKDB_ENGINE
-from marimo._types.ids import CellId_t, RequestId, VariableName, WidgetModelId
+from marimo._types.ids import (
+    CellId_t,
+    RequestId,
+    UIElementId,
+    VariableName,
+    WidgetModelId,
+)
 from marimo._utils.parse_dataclass import parse_raw
 
 cell_id = CellId_t("cell_1")
@@ -441,6 +453,53 @@ def test_model_update_without_open_ignored(
         )
     )
     assert model_id not in session_view.model_states
+
+
+def test_remove_ui_elements_drops_their_messages(
+    session_view: SessionView,
+) -> None:
+    def message(
+        ui_element: str, chunk: int = 0
+    ) -> UIElementMessageNotification:
+        return UIElementMessageNotification(
+            ui_element=UIElementId(ui_element),
+            message={"type": "stream_chunk", "chunk": chunk},
+        )
+
+    def replayed_messages() -> list[UIElementMessageNotification]:
+        return [
+            notification
+            for notification in session_view.snapshot_notifications()
+            if isinstance(notification, UIElementMessageNotification)
+        ]
+
+    removal = RemoveUIElementsNotification(cell_id=CellId_t("Hbol"))
+    sibling_messages = [message("Hbolx-0"), message("Hbol-details-0")]
+    for notification in sibling_messages:
+        session_view.add_notification(notification)
+    # Elements are numbered per run, so a rerun reuses `Hbol-0`.
+    for run in range(3):
+        session_view.add_notification(removal)
+        session_view.add_notification(message("Hbol-0", run))
+    session_view.add_notification(message("Hbol-0", 3))
+    session_view.add_notification(message("Hbol-1"))
+
+    assert replayed_messages() == [
+        *sibling_messages,
+        message("Hbol-0", 2),
+        message("Hbol-0", 3),
+        message("Hbol-1"),
+    ]
+
+    session_view.add_notification(removal)
+
+    assert replayed_messages() == sibling_messages
+
+    session_view.add_notification(
+        RemoveUIElementsNotification(cell_id=CellId_t("Hbol-details"))
+    )
+
+    assert replayed_messages() == [message("Hbolx-0")]
 
 
 def test_model_multiple_models(session_view: SessionView) -> None:
@@ -1748,6 +1807,16 @@ def test_mark_auto_export(session_view: SessionView):
     assert session_view.needs_export("session")
 
 
+def test_attachment_snapshot_preserves_exports(
+    session_view: SessionView,
+) -> None:
+    session_view.mark_auto_export_html()
+    session_view.add_control_request(
+        UpdateAgentAttachmentsCommand(attachments=())
+    )
+    assert not session_view.needs_export("html")
+
+
 def test_auto_export_html_tracks_layout(session_view: SessionView):
     slides = LayoutConfig(type="slides", data={"deck": {}})
     changed_slides = LayoutConfig(
@@ -2562,6 +2631,33 @@ def test_preparation_remains_available_after_package_changes(
     ]
 
 
+@pytest.mark.parametrize("scope", ["full", "editor", "host"])
+def test_only_full_snapshots_replay_variable_notifications(
+    session_view: SessionView, scope: SnapshotScope
+) -> None:
+    declarations = VariablesNotification(
+        variables=[
+            VariableDeclarationNotification(
+                name="x", declared_by=[cell_id], used_by=[]
+            )
+        ]
+    )
+    values = VariableValuesNotification(
+        variables=[create_variable_value(name="x", value=1)]
+    )
+    session_view.add_notification(declarations)
+    session_view.add_notification(values)
+
+    replayed = [
+        notification
+        for notification in session_view.snapshot_notifications(scope=scope)
+        if isinstance(
+            notification, (VariablesNotification, VariableValuesNotification)
+        )
+    ]
+    assert replayed == ([declarations, values] if scope == "full" else [])
+
+
 def test_host_snapshot_omits_private_cell_state(
     session_view: SessionView,
 ) -> None:
@@ -2611,7 +2707,6 @@ def test_snapshot_notifications_preserve_replay_order(
             state=EnvironmentState(restart_required=False, operations=[]),
         ),
         progress,
-        BreakpointsNotification(breakpoints={}),
         model,
         cell,
     ]

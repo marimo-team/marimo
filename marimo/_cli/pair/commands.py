@@ -34,13 +34,19 @@ from marimo._cli.pair.client import (
 from marimo._cli.pair.connection import ConnectionStore
 from marimo._cli.pair.discovery import list_running_notebooks
 from marimo._cli.pair.forwarder import ensure_connection
-from marimo._cli.pair.harnesses import environment_identity
+from marimo._cli.pair.harnesses import (
+    environment_identity,
+    registered_harnesses,
+)
 from marimo._cli.pair.prompts import render_prompt
 from marimo._cli.pair.target import ExecutionTarget, resolve_target
 from marimo._server.ai.skills import utils as skills_utils
 
 _REFERENCES_DIR = (
     Path(skills_utils.__file__).parent / "marimo-pair" / "references"
+)
+_HARNESS_CHOICE = click.Choice(
+    [harness.kind for harness in registered_harnesses()]
 )
 
 
@@ -797,7 +803,7 @@ def list_notebooks(urls: tuple[str, ...], token_file: Path | None) -> None:
     cls=ColoredCommand,
     help=(
         "Connect this harness inbox to a live notebook.\n\n"
-        "Supported harnesses: Codex, Claude Code, and OpenCode (macOS/Linux).\n\n"
+        "Supported harnesses: Codex, Claude Code, OpenCode (macOS/Linux), and Antigravity.\n\n"
         "OpenCode 2.0 requires its registered local service.\n\n"
         "For other harnesses, use pair execute to work with the notebook."
     ),
@@ -809,7 +815,7 @@ def list_notebooks(urls: tuple[str, ...], token_file: Path | None) -> None:
 @token_file_option
 @click.option(
     "--harness",
-    type=click.Choice(["codex", "claude", "opencode"]),
+    type=_HARNESS_CHOICE,
     help="Select the inbox harness.",
 )
 @click.option(
@@ -858,7 +864,7 @@ def connect(
 @notebook_option(required=True, help_text="Notebook ID to disconnect.")
 @click.option(
     "--harness",
-    type=click.Choice(["codex", "claude", "opencode"]),
+    type=_HARNESS_CHOICE,
     help="Select the harness to disconnect.",
 )
 def detach(notebook_id: str, harness: str | None) -> None:

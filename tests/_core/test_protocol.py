@@ -12,7 +12,7 @@ from typing import Any
 import msgspec
 import pytest
 
-from marimo._core import protocol, protocol_events
+from marimo._core import protocol
 
 FIXTURES = (
     Path(__file__).resolve().parents[2] / "protocols" / "host" / "fixtures"
@@ -233,22 +233,22 @@ def test_produced_events_match_wire_fixtures(path: Path) -> None:
         wire = msgspec.json.decode(json.dumps(expected), type=protocol.Event)
         if isinstance(wire, (protocol.ReadyEvent, protocol.ResetEvent)):
             continue
-        if isinstance(wire, protocol_events.RemovalEvent):
+        if isinstance(wire, protocol.events.RemovalEvent):
             record_type = getattr(
                 protocol, frame["event"].removesuffix(".removed").title()
             )
-            produced = protocol_events.removed(
+            produced = protocol.events.removed(
                 record_type,
                 wire.data.id,
                 request_id=wire.data.request_id,
                 time=wire.data.time,
             )
         else:
-            value = protocol_events.body(wire)
-            produced = protocol_events.record(
+            value = wire.record
+            produced = protocol.events.record(
                 value, request_id=wire.data.request_id, time=wire.data.time
             )
-            assert protocol_events.body(produced) is value
+            assert produced.record is value
         # The stream assigns cursors independently of constructing envelopes.
         encoded = msgspec.json.encode(
             msgspec.structs.replace(produced, id=wire.id)
@@ -667,6 +667,16 @@ def test_identifier_constraints(name: str) -> None:
     assert msgspec.json.decode(b'"id"', type=identifier) == identifier("id")
     with pytest.raises(msgspec.ValidationError, match="length"):
         msgspec.json.decode(b'""', type=identifier)
+
+
+def test_removal_message_id_constraints() -> None:
+    with pytest.raises(msgspec.ValidationError, match="Expected `str`"):
+        msgspec.json.decode(b'{"id":4}', type=protocol.RemovedMessage)
+    with pytest.raises(msgspec.ValidationError, match="length"):
+        msgspec.json.decode(
+            b'{"event":"cell.removed","data":{"id":""}}',
+            type=protocol.CellRemovedEvent,
+        )
 
 
 @pytest.mark.parametrize("field", ["run_id", "runtime_id", "caused_by_id"])

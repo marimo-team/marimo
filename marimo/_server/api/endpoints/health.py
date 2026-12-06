@@ -20,6 +20,7 @@ from marimo._utils.health import (
     get_python_version,
     get_required_modules_list,
 )
+from marimo._utils.platform import is_windows
 from marimo._version import __version__
 
 if TYPE_CHECKING:
@@ -468,7 +469,8 @@ def _is_gpu_available() -> Literal["nvidia", "rocm", "amd", False]:
         except (subprocess.SubprocessError, FileNotFoundError):
             pass
 
-    if DependencyManager.which("amd-smi"):
+    # Windows amd-smi invokes diskpart, triggering UAC prompts.
+    if not is_windows() and DependencyManager.which("amd-smi"):
         try:
             subprocess.run(
                 _AMD_SMI_STATS_CMD,

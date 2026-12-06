@@ -1,5 +1,5 @@
 # Copyright 2026 Marimo. All rights reserved.
-"""Host edits delivered to the editor and kernel."""
+"""Notebook files read as documents, and host edits delivered to the editor and kernel."""
 
 from __future__ import annotations
 
@@ -12,15 +12,107 @@ from marimo._messaging.notebook import (
     NotebookCell,
     NotebookDocument,
     ReorderCells,
+    SetCode,
 )
 from marimo._messaging.notification import (
     NotebookDocumentTransactionNotification,
 )
 from marimo._runtime.commands import ExecuteCellCommand
-from marimo._server.host.document import apply_to_session
+from marimo._server.app_defaults import AppDefaults
+from marimo._server.host.document import (
+    apply_to_document,
+    apply_to_session,
+    from_file,
+    from_file_manager,
+)
+from marimo._session.notebook import AppFileManager
 from marimo._types.ids import CellId_t
 from tests._runtime._helpers.session import mocked_kernel_session
 from tests._server.host.conftest import FakeSession
+from tests.performance import assert_call_budget, assert_no_cell_compilation
+
+_PYTHON = '''
+import marimo
+
+app = marimo.App(width="medium")
+
+with app.setup:
+    import math
+
+
+@app.function
+def double(x):
+    return 2 * x
+
+
+@app.cell(hide_code=True)
+def _():
+    double(math.pi)
+    return
+
+
+app._unparsable_cell(
+    r"""
+    z = (
+    """,
+    name="broken"
+)
+'''
+
+_MARKDOWN = """---
+title: Notebook
+author: someone
+---
+
+# Heading
+
+```python {.marimo}
+x = 1
+```
+"""
+
+
+@pytest.mark.parametrize(
+    ("name", "text"), [("notebook.py", _PYTHON), ("notebook.md", _MARKDOWN)]
+)
+def test_a_file_reads_as_the_document_a_session_loads(
+    tmp_path, name: str, text: str
+) -> None:
+    path = tmp_path / name
+    path.write_text(text, encoding="utf-8")
+
+    cells, app_config = from_file(str(path))
+
+    # TODO(MO-7927): A session loads the file itself and mints the ids
+    # again, so the two must agree until it starts from this document.
+    session_cells, session_config = from_file_manager(
+        AppFileManager(str(path))
+    )
+    assert Document(cells, app_config) == Document(
+        session_cells, session_config
+    )
+
+
+def test_reading_a_file_compiles_no_cell(tmp_path) -> None:
+    path = tmp_path / "notebook.py"
+    path.write_text(_PYTHON, encoding="utf-8")
+
+    with assert_no_cell_compilation():
+        cells, _ = from_file(str(path))
+
+    assert [cell.name for cell in cells] == ["setup", "*double", "_", "broken"]
+
+
+def test_an_empty_file_reads_as_one_empty_cell_with_the_defaults(
+    tmp_path,
+) -> None:
+    path = tmp_path / "notebook.py"
+    path.write_text("", encoding="utf-8")
+
+    cells, app_config = from_file(str(path), AppDefaults(width="full"))
+
+    assert [(cell.id, cell.code) for cell in cells] == [("Hbol", "")]
+    assert app_config == {"width": "full"}
 
 
 def test_deleting_all_cells_broadcasts_the_final_order() -> None:
@@ -121,3 +213,27 @@ async def test_deleted_or_disabled_cells_do_not_run_during_an_edit(
             await runtime.kernel.handle_message(command)
 
         assert runtime.stdout.messages == []
+
+
+@pytest.mark.parametrize("cell_count", [10, 500])
+def test_an_edit_looks_up_no_cell_by_scanning_the_document(
+    cell_count: int,
+) -> None:
+    ids = [CellId_t(f"c{i}") for i in range(cell_count)]
+    current = NotebookDocument(
+        [NotebookCell(cell_id, "x = 1", "_", CellConfig()) for cell_id in ids]
+    )
+    document = Document(
+        [
+            DocumentCell(protocol.CellId(cell_id), "x = 1")
+            for cell_id in ids[:-1]
+        ]
+        + [DocumentCell(protocol.CellId(ids[-1]), "x = 2")],
+        {},
+    )
+
+    with assert_call_budget({NotebookDocument.get: 0}):
+        transaction, _ = apply_to_document(current, document)
+
+    assert transaction is not None
+    assert transaction.changes == (SetCode(cell_id=ids[-1], code="x = 2"),)

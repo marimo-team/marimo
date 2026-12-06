@@ -25,6 +25,7 @@ import type {
   EditorState,
   Edits,
 } from "./data-editor/types";
+import { useOutputCell } from "@/plugins/core/output-cell";
 import { vegaLoadData } from "./vega/loader";
 import { getVegaFieldTypes } from "./vega/utils";
 
@@ -90,6 +91,7 @@ interface Props {
 }
 
 const LoadingDataEditor = (props: Props) => {
+  const outputCell = useOutputCell();
   const source = useMemo(
     () => ({
       data: props.data,
@@ -111,7 +113,7 @@ const LoadingDataEditor = (props: Props) => {
             type: "csv",
             parse: getVegaFieldTypes(Object.fromEntries(withoutExternalTypes)),
           },
-          { handleBigIntAndNumberLike: true },
+          { handleBigIntAndNumberLike: true, cellId: outputCell },
         );
 
     const columnTypes = new Map(Object.entries(source.columnTypes));
@@ -133,7 +135,7 @@ const LoadingDataEditor = (props: Props) => {
         columnTypes,
       } satisfies EditorState,
     };
-  }, [source]);
+  }, [source, outputCell]);
 
   // useAsyncData retains previous data while a replacement source loads.
   const editorState = useMemo(

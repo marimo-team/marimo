@@ -21,9 +21,11 @@ import { cn } from "@/utils/cn";
 import { Events } from "@/utils/events";
 import { Logger } from "@/utils/Logger";
 import { Objects } from "@/utils/objects";
+import { useOutputCell } from "@/plugins/core/output-cell";
 import { ErrorBanner } from "../common/error-banner";
 import { fixRelativeUrl } from "./fix-relative-url";
 import { arrow } from "./formats";
+import { createEmbedLoader } from "./loader";
 import { makeSelectable } from "./make-selectable";
 import { getSelectionParamNames, ParamNames } from "./params";
 import { resolveVegaSpecData } from "./resolve-data";
@@ -33,6 +35,7 @@ import { getContainerWidth } from "./utils";
 
 // register arrow reader under type 'arrow'
 formats("arrow", arrow);
+
 export interface Data {
   spec: VegaLiteSpec;
   chartSelection: boolean | "point" | "interval";
@@ -67,13 +70,14 @@ const VegaComponent = ({
   spec,
   embedOptions,
 }: VegaComponentProps<VegaComponentState>) => {
+  const cellId = useOutputCell();
   const { data: resolvedSpec, error } = useAsyncData(async () => {
     // We try to resolve the data before passing it to Vega
     // otherwise it will try to load it internally and flicker
     // Instead we can handle the loading state ourselves,
     // and show the previous chart until the new one is ready
-    return resolveVegaSpecData(spec);
-  }, [spec]);
+    return resolveVegaSpecData(spec, cellId);
+  }, [spec, cellId]);
 
   if (error) {
     return <ErrorBanner error={error} />;
@@ -104,6 +108,7 @@ const LoadedVegaComponent = ({
   embedOptions,
 }: VegaComponentProps<VegaComponentState>): JSX.Element => {
   const { theme } = useTheme();
+  const cellId = useOutputCell();
   const vegaRef = useRef<HTMLDivElement>(null);
   const vegaView = useRef<View>(undefined);
   const [error, setError] = useState<Error>();
@@ -138,6 +143,10 @@ const LoadedVegaComponent = ({
       fieldSelection,
     });
   }, [specMemo, chartSelection, fieldSelection]);
+  const embedLoader = useMemo(
+    () => createEmbedLoader(specMemo, cellId),
+    [specMemo, cellId],
+  );
   const names = useMemo(
     () => getSelectionParamNames(selectableSpec),
     [selectableSpec],
@@ -277,6 +286,7 @@ const LoadedVegaComponent = ({
       mode: "vega-lite",
       tooltip: tooltipHandler.call,
       renderer: "canvas",
+      loader: embedLoader,
     },
     onError: handleError,
     onEmbed: handleNewView,

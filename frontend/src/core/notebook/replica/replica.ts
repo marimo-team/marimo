@@ -10,9 +10,10 @@ import {
   StreamStopped,
 } from "@marimo-team/client";
 import type {
-  Analysis,
+  AnalysisOutput as Analysis,
   Attachment,
-  Execution as HostExecution,
+  BreakpointsOutput,
+  ExecutionOutput as HostExecution,
   Output as HostOutput,
   NotebookOutput,
   Runtime,
@@ -26,6 +27,7 @@ import {
   type ConnectionStatus,
 } from "./connection";
 import { analysis } from "./resources/analysis";
+import { breakpoints } from "./resources/breakpoints";
 import { attachments } from "./resources/attachments";
 import { type Document, document } from "./resources/document";
 import {
@@ -55,6 +57,7 @@ export const EDITOR_EVENT_KINDS = [
   "output",
   "variable",
   "analysis",
+  "marimo.breakpoints",
   "marimo",
 ] as const;
 
@@ -120,6 +123,8 @@ export interface NotebookReplica {
    * disconnection keeps it. Connecting again or disconnecting replaces it.
    */
   readonly backendAtom: Atom<NotebookBackend | null>;
+  /** Breakpoints requested for the notebook. */
+  readonly breakpointsAtom: Atom<BreakpointsOutput | null>;
   /** Live attachments, empty until the stream is ready or while disconnected. */
   readonly attachmentsAtom: Atom<readonly Attachment[]>;
   /** The notebook's runtime, null while it has none or the stream is not ready. */
@@ -134,8 +139,8 @@ export interface NotebookReplica {
    */
   readonly executionsAtom: Atom<Executions>;
   /**
-   * Each document cell's last completed execution record, kept while it
-   * runs again and shown through a reset.
+   * Each document cell's last result, kept through reruns, superseded
+   * attempts, and resets.
    */
   readonly resultsAtom: Atom<Results>;
   /**
@@ -207,6 +212,7 @@ export function createNotebookReplica(
     document,
     analysis,
     attachments,
+    breakpoints,
     runtime,
     executions,
   });
@@ -287,12 +293,21 @@ export function createNotebookReplica(
         return {
           stream: next,
           retained: null,
-          analyzed: analysisView(followed.analyzed, document.current, analysis),
+          analyzed: analysisView(
+            retained && retained.notebook?.id !== next.notebook?.id
+              ? null
+              : followed.analyzed,
+            document.current,
+            analysis,
+          ),
         };
       }
       return {
         stream: next,
-        analyzed: null,
+        analyzed:
+          followed.analyzed?.freshness === "current"
+            ? { ...followed.analyzed, freshness: "stale" }
+            : followed.analyzed,
         retained: stream.phase === "snapshot" ? retained : stream,
       };
     });
@@ -324,6 +339,7 @@ export function createNotebookReplica(
     shownDocumentAtom,
     backendAtom,
     attachmentsAtom,
+    breakpointsAtom: atom((get) => get(shownAtom).resources.breakpoints),
     runtimeAtom,
     executionsAtom,
     resultsAtom,
@@ -450,6 +466,18 @@ export function createNotebookReplica(
         return;
       }
       const after = store.get(streamAtom);
+      if (
+        event.event === "ready" &&
+        before.resources.executions.pendingItems?.size
+      ) {
+        Logger.warn(
+          "Dropped notebook items at ready because their executions were missing",
+          {
+            missingExecutionCount:
+              before.resources.executions.pendingItems.size,
+          },
+        );
+      }
       if (event.event === "ready" && before.phase === "snapshot") {
         for (const execution of after.resources.executions.executions.values()) {
           observeExecution(execution.record, true);

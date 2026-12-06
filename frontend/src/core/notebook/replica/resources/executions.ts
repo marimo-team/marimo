@@ -1,7 +1,7 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import type * as Protocol from "@marimo-team/client/protocol";
-import type { NotebookResource } from "@marimo-team/client";
+import type { HandlerContext, NotebookResource } from "@marimo-team/client";
 import {
   type Result,
   type Results,
@@ -18,15 +18,15 @@ type ProducedItem =
 /** Time the host published the item, when included in a live event. */
 export type Item = ProducedItem & { readonly time?: string };
 
-/** An execution on the stream, with the items and variables it has produced. */
+type ExecutionItem = Protocol.Output | Protocol.Variable | Item;
+
+/** An execution on the stream, with the items it has produced. */
 export interface Execution extends Result {
   /** Items by id. `itemsInOrder` sorts them by `seq`. */
   readonly lastSeq?: number;
   /** Fast path for a reader displaying exactly the version before an append. */
   readonly append?: { before: WeakRef<Execution["items"]>; item: Item };
   readonly items: ReadonlyMap<Protocol.ItemId, Item>;
-  /** The variables the execution bound, by item id. */
-  readonly variables: ReadonlyMap<Protocol.ItemId, Protocol.Variable>;
 }
 
 /**
@@ -36,11 +36,21 @@ export interface Execution extends Result {
  * stays for display while a new execution runs.
  */
 export interface Executions {
-  readonly runs: ReadonlyMap<Protocol.RunId, Protocol.Run>;
+  readonly runs: ReadonlyMap<Protocol.RunId, Protocol.RunOutput>;
   /** Every execution on the stream, scratch included. */
   readonly executions: ReadonlyMap<Protocol.ExecutionId, Execution>;
-  /** The execution on the stream for each cell that has one. */
+  /** The unfinished execution for each cell, or its latest completed one. */
   readonly latest: ReadonlyMap<Protocol.CellId, Protocol.ExecutionId>;
+  /** Bindings by defining cell and item id, shared across unrelated stream updates. */
+  readonly variables: ReadonlyMap<
+    Protocol.CellId,
+    ReadonlyMap<Protocol.ItemId, Protocol.Variable>
+  >;
+  /** Items received during snapshot or replay before their owning execution. */
+  readonly pendingItems?: ReadonlyMap<
+    Protocol.ExecutionId,
+    readonly ExecutionItem[]
+  >;
   readonly results: Results;
   readonly scratch: Result | null;
   /** The latest scratch execution to start, including one that printed nothing. */
@@ -56,7 +66,7 @@ export interface RunFailure {
   readonly completedAt: string;
 }
 
-function hostFailure(run: Protocol.Run): RunFailure | undefined {
+function hostFailure(run: Protocol.RunOutput): RunFailure | undefined {
   const { state } = run;
   return state.status === "completed" &&
     state.outcome.kind === "failed" &&
@@ -115,57 +125,60 @@ function retainScratchConsole(
     : current;
 }
 
-/** Replace an execution on the stream, indexed under its cell. */
+/** Replace an execution without changing which execution its cell is running. */
 function set(state: Executions, execution: Execution): Executions {
-  const { id, cell_id: cellId } = execution.record;
+  const { id } = execution.record;
   return {
     ...state,
     executions: new Map(state.executions).set(id, execution),
     scratchConsole: retainScratchConsole(state, execution),
-    latest:
-      cellId === null || state.latest.get(cellId) === id
-        ? state.latest
-        : new Map(state.latest).set(cellId, id),
   };
 }
 
 function remove(state: Executions, id: Protocol.ExecutionId): Executions {
   const execution = state.executions.get(id);
   if (execution === undefined) {
-    return state;
+    return state.pendingItems?.has(id)
+      ? { ...state, pendingItems: without(state.pendingItems, id) }
+      : state;
   }
   const cellId = execution.record.cell_id;
+  const isLatest = cellId !== null && state.latest.get(cellId) === id;
+  const executions = without(state.executions, id);
+  let latest = state.latest;
+  if (isLatest) {
+    const retained = state.results.get(cellId);
+    latest =
+      retained && executions.has(retained.record.id)
+        ? new Map(latest).set(cellId, retained.record.id)
+        : without(latest, cellId);
+  }
   return {
     ...state,
-    executions: without(state.executions, id),
+    executions,
+    latest,
+    variables: isLatest ? without(state.variables, cellId) : state.variables,
     scratchConsole:
       state.scratchConsole?.record.id === id ? undefined : state.scratchConsole,
-    latest:
-      cellId !== null && state.latest.get(cellId) === id
-        ? without(state.latest, cellId)
-        : state.latest,
   };
 }
 
-function attach(state: Executions, item: Item): Executions {
-  const execution = state.executions.get(item.execution_id);
-  if (execution === undefined) {
-    return state;
+function withRows(execution: Execution, entries: readonly Item[]): Execution {
+  const items = new Map(execution.items);
+  let lastSeq = execution.lastSeq ?? -1;
+  let append: Execution["append"];
+  for (let item of entries) {
+    const original = items.get(item.id);
+    if (original) {
+      // An input keeps the position and time of its first prompt.
+      item = { ...item, time: original.time };
+    } else if (entries.length === 1 && item.seq > lastSeq) {
+      append = { before: new WeakRef(execution.items), item };
+    }
+    items.set(item.id, item);
+    lastSeq = Math.max(lastSeq, item.seq);
   }
-  // Updating an input's status keeps the prompt at its original position.
-  const original = execution.items.get(item.id);
-  if (original) {
-    item = { ...item, time: original.time };
-  }
-  return set(state, {
-    ...execution,
-    append:
-      !original && item.seq > (execution.lastSeq ?? -1)
-        ? { before: new WeakRef(execution.items), item }
-        : undefined,
-    lastSeq: Math.max(execution.lastSeq ?? -1, item.seq),
-    items: new Map(execution.items).set(item.id, item),
-  });
+  return { ...execution, append, lastSeq, items };
 }
 
 function detach(state: Executions, itemId: Protocol.ItemId): Executions {
@@ -178,27 +191,57 @@ function detach(state: Executions, itemId: Protocol.ItemId): Executions {
       });
     }
   }
-  return state;
+  return removePendingItem(state, itemId);
 }
 
-function bind(state: Executions, variable: Protocol.Variable): Executions {
-  const execution = state.executions.get(variable.execution_id);
-  if (execution === undefined) {
+function bind(
+  state: Executions,
+  execution: Execution,
+  variable: Protocol.Variable,
+): Executions {
+  const cellId = execution.record.cell_id;
+  if (cellId === null) {
     return state;
   }
-  return set(state, {
-    ...execution,
-    variables: new Map(execution.variables).set(variable.id, variable),
-  });
+  const bindings = new Map(state.variables.get(cellId)).set(
+    variable.id,
+    variable,
+  );
+  return {
+    ...state,
+    variables: new Map(state.variables).set(cellId, bindings),
+  };
 }
 
 function unbind(state: Executions, itemId: Protocol.ItemId): Executions {
-  for (const execution of state.executions.values()) {
-    if (execution.variables.has(itemId)) {
-      return set(state, {
-        ...execution,
-        variables: without(execution.variables, itemId),
-      });
+  for (const [cellId, bindings] of state.variables) {
+    if (bindings.has(itemId)) {
+      const variables = new Map(state.variables);
+      if (bindings.size === 1) {
+        variables.delete(cellId);
+      } else {
+        variables.set(cellId, without(bindings, itemId));
+      }
+      return { ...state, variables };
+    }
+  }
+  return removePendingItem(state, itemId);
+}
+
+function removePendingItem(
+  state: Executions,
+  itemId: Protocol.ItemId,
+): Executions {
+  for (const [id, items] of state.pendingItems ?? []) {
+    if (items.some((item) => item.id === itemId)) {
+      const remaining = items.filter((item) => item.id !== itemId);
+      const pendingItems = new Map(state.pendingItems);
+      if (remaining.length === 0) {
+        pendingItems.delete(id);
+      } else {
+        pendingItems.set(id, remaining);
+      }
+      return { ...state, pendingItems };
     }
   }
   return state;
@@ -208,7 +251,22 @@ function sameShown(
   a: Pick<Result, "record" | "output">,
   b: Pick<Result, "record" | "output">,
 ): boolean {
-  return JSON.stringify(shown(a)) === JSON.stringify(shown(b));
+  const left = shown(a);
+  const right = shown(b);
+  if (left === right) {
+    return true;
+  }
+  if (left === null || right === null || left.kind !== right.kind) {
+    return false;
+  }
+  if (left.kind === "output" && right.kind === "output") {
+    return (
+      left.media === right.media ||
+      (left.media?.mimetype === right.media?.mimetype &&
+        left.media?.data === right.media?.data)
+    );
+  }
+  return JSON.stringify(left) === JSON.stringify(right);
 }
 
 /** Replace an execution and keep its retained copies in step. */
@@ -218,6 +276,37 @@ function update(state: Executions, execution: Execution): Executions {
     results: retainResult(state.results, execution),
     scratch: retainScratchResult(state.scratch, execution),
   };
+}
+
+function receiveItem(
+  state: Executions,
+  item: ExecutionItem,
+  phase: HandlerContext["phase"],
+): Executions {
+  const id = item.execution_id;
+  const execution = state.executions.get(id);
+  if (execution === undefined) {
+    if (phase === "live") {
+      return state;
+    }
+    const items = state.pendingItems?.get(id) ?? [];
+    return {
+      ...state,
+      pendingItems: new Map(state.pendingItems).set(id, [...items, item]),
+    };
+  }
+  if ("kind" in item) {
+    return set(state, withRows(execution, [item]));
+  }
+  if ("revision" in item) {
+    return bind(state, execution, item);
+  }
+  const next = { ...execution, output: item };
+  return update(state, {
+    ...next,
+    outputVersion:
+      execution.outputVersion + (sameShown(execution, next) ? 0 : 1),
+  });
 }
 
 /** Carry displayed results and their revisions through a replacement snapshot. */
@@ -282,14 +371,25 @@ export const executions: NotebookResource<Executions, Kind> = {
     runs: new Map(),
     executions: new Map(),
     latest: new Map(),
+    variables: new Map(),
     results: new Map(),
     scratch: null,
   },
   on: {
-    cell: (state, { data }) =>
-      state.results.has(data.cell.id)
-        ? state
-        : { ...state, results: new Map(state.results).set(data.cell.id, null) },
+    cell: (state, { data: { cell } }, { phase }) => {
+      if (state.results.has(cell.id)) {
+        return state;
+      }
+      let results: Results = new Map(state.results).set(cell.id, null);
+      if (phase !== "live" && state.latest.has(cell.id)) {
+        for (const execution of state.executions.values()) {
+          if (execution.record.cell_id === cell.id) {
+            results = retainResult(results, execution);
+          }
+        }
+      }
+      return { ...state, results };
+    },
     "cell.removed": (state, { data }) => ({
       ...state,
       results: without(state.results, data.id),
@@ -307,10 +407,10 @@ export const executions: NotebookResource<Executions, Kind> = {
       state.runs.has(data.id)
         ? { ...state, runs: without(state.runs, data.id) }
         : state,
-    execution: (state, { data: { execution: record } }) => {
+    execution: (state, { data: { execution: record } }, { phase }) => {
       const previous = state.executions.get(record.id);
       const next = { record, output: previous?.output ?? null };
-      return update(state, {
+      const execution: Execution = {
         ...next,
         outputVersion:
           previous === undefined
@@ -319,30 +419,64 @@ export const executions: NotebookResource<Executions, Kind> = {
         append: previous?.append,
         lastSeq: previous?.lastSeq,
         items: previous?.items ?? new Map(),
-        variables: previous?.variables ?? new Map(),
-      });
+      };
+      const items = state.pendingItems?.get(record.id);
+      // All buffered console rows and prompts appear in this single update.
+      const rows = items?.filter((item) => "kind" in item);
+      let updated = update(
+        state,
+        rows?.length ? withRows(execution, rows) : execution,
+      );
+      if (items && state.pendingItems) {
+        updated = {
+          ...updated,
+          pendingItems: without(state.pendingItems, record.id),
+        };
+        for (const item of items) {
+          if (!("kind" in item)) {
+            updated = receiveItem(updated, item, phase);
+          }
+        }
+      }
+      const cellId = record.cell_id;
+      if (cellId === null || previous !== undefined) {
+        return updated;
+      }
+      const latest = state.latest.get(cellId);
+      // A snapshot can deliver the completed predecessor after its successor.
+      if (
+        phase === "snapshot" &&
+        latest !== undefined &&
+        record.state.status === "completed" &&
+        state.executions.get(latest)?.record.state.status !== "completed"
+      ) {
+        return updated;
+      }
+      return {
+        ...updated,
+        latest: new Map(state.latest).set(cellId, record.id),
+      };
     },
     "execution.removed": (state, { data }) => remove(state, data.id),
-    output: (state, { data: { output } }) => {
-      const execution = state.executions.get(output.execution_id);
-      if (execution === undefined) {
-        return state;
-      }
-      const next = { ...execution, output };
-      return update(state, {
-        ...next,
-        outputVersion:
-          execution.outputVersion + (sameShown(execution, next) ? 0 : 1),
-      });
-    },
-    // The output leaves with its execution, and a retained result keeps its copy.
-    "output.removed": (state) => state,
-    console: (state, { data }) =>
-      attach(state, { ...data.console, kind: "console", time: data.time }),
+    output: (state, { data }, { phase }) =>
+      receiveItem(state, data.output, phase),
+    console: (state, { data }, { phase }) =>
+      receiveItem(
+        state,
+        { ...data.console, kind: "console", time: data.time },
+        phase,
+      ),
     "console.removed": (state, { data }) => detach(state, data.id),
-    input: (state, { data }) =>
-      attach(state, { ...data.input, kind: "input", time: data.time }),
-    variable: (state, { data }) => bind(state, data.variable),
+    input: (state, { data }, { phase }) =>
+      receiveItem(
+        state,
+        { ...data.input, kind: "input", time: data.time },
+        phase,
+      ),
+    variable: (state, { data }, { phase }) =>
+      receiveItem(state, data.variable, phase),
     "variable.removed": (state, { data }) => unbind(state, data.id),
+    ready: (state) =>
+      state.pendingItems ? { ...state, pendingItems: undefined } : state,
   },
 };

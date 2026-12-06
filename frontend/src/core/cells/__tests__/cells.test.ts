@@ -21,6 +21,8 @@ import { MockExecutions } from "@/__mocks__/executions";
 import { MockNotebook } from "@/__mocks__/notebook";
 import { cellId } from "@/__tests__/branded";
 import type { CellHandle } from "@/components/editor/notebook-cell";
+import { LOG_CHUNK_SIZE } from "../cell-log-chunks";
+import type { CellLog } from "../logs";
 import { CellId, SCRATCH_CELL_ID } from "@/core/cells/ids";
 import { foldAllBulk, unfoldAllBulk } from "@/core/codemirror/editing/commands";
 import { adaptiveLanguageConfiguration } from "@/core/codemirror/language/extension";
@@ -115,7 +117,6 @@ describe("cell reducer", () => {
         const view = createEditor(state.cellData[cid].code);
         const handle: CellHandle = {
           editorView: view,
-          editorViewOrNull: view,
         };
         state.cellHandles[cid] = { current: handle };
       }
@@ -236,23 +237,33 @@ describe("cell reducer", () => {
     expect(unfoldAllBulk).toHaveBeenCalled();
   });
 
-  it("can clear logs", () => {
-    state.cellLogs = [
-      {
-        level: "stderr",
-        message: "log1",
-        timestamp: 0,
+  it("retains ordered log batches across appends and runtime resets until cleared", () => {
+    const logs = Array.from(
+      { length: 3 * LOG_CHUNK_SIZE + 2 },
+      (_, i): CellLog => ({
+        level: i % 2 === 0 ? "stdout" : "stderr",
+        message: String(i),
+        timestamp: i,
         source: { type: "cell", cellId: firstCellId },
-      },
-      {
-        level: "stderr",
-        message: "log1",
-        timestamp: 0,
-        source: { type: "cell", cellId: firstCellId },
-      },
-    ];
+      }),
+    );
+    actions.addLogs({ logs: logs.slice(0, LOG_CHUNK_SIZE + 1) });
+    const previous = state;
+    actions.addLogs({ logs: [] });
+    expect(state).toBe(previous);
+    actions.addLogs({ logs: logs.slice(LOG_CHUNK_SIZE + 1, -1) });
+    actions.addLogs({ logs: logs.slice(-1) });
+    const appended = state.cellLogs;
+    expect(appended[0]).toBe(previous.cellLogs[0]);
+    expect(previous.cellLogs.flat()).toEqual(logs.slice(0, LOG_CHUNK_SIZE + 1));
+    expect(appended.flat()).toEqual(logs);
+    actions.resetCellRuntimes(false);
+    expect(state.cellLogs).toBe(appended);
     actions.clearLogs();
     expect(state.cellLogs).toEqual([]);
+    actions.addLogs({ logs: logs.slice(-1) });
+    expect(state.cellLogs.flat()).toEqual(logs.slice(-1));
+    expect(appended.flat()).toEqual(logs);
   });
 
   describe("releaseCellAtoms", () => {
@@ -290,12 +301,14 @@ it("keeps layout cells stable when only a notebook log changes", () => {
   store.set(notebookAtom, {
     ...notebook,
     cellLogs: [
-      {
-        level: "stderr",
-        message: "log",
-        timestamp: 0,
-        source: { type: "cell", cellId: id },
-      },
+      [
+        {
+          level: "stderr",
+          message: "log",
+          timestamp: 0,
+          source: { type: "cell", cellId: id },
+        },
+      ],
     ],
   });
   expect(store.get(renderedNotebookCellsAtom)).toBe(cells);

@@ -8,6 +8,7 @@ import re
 import sys
 import textwrap
 import tokenize
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Literal
 
 from marimo import _loggers
@@ -24,6 +25,7 @@ from marimo._ast.names import (
     TOPLEVEL_CELL_PREFIX,
 )
 from marimo._ast.parse import ast_parse
+from marimo._ast.serialization import CellAnalysis
 from marimo._ast.toplevel import TopLevelExtraction, TopLevelStatus
 from marimo._ast.type_inference import infer_annotations
 from marimo._ast.variables import BUILTINS
@@ -140,44 +142,6 @@ def format_tuple_elements(
     return maybe_indent(code.replace("(...)", multiline_tuple))
 
 
-def _needs_trailing_blank_line(mod: ast.Module, code: str) -> bool:
-    """Match Ruff's separator after imports and trailing definitions."""
-    if not mod.body:
-        return False
-    last_stmt = mod.body[-1]
-    code_lines = code.rstrip().count("\n") + 1
-    if isinstance(last_stmt, (ast.Import, ast.ImportFrom)):
-        return last_stmt.end_lineno == code_lines
-    return any(
-        isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
-        and node.end_lineno == last_stmt.end_lineno
-        and all(
-            not line.strip()
-            or len(line) - len(line.lstrip()) > node.col_offset
-            for line in code.splitlines()[node.end_lineno :]
-        )
-        for node in ast.walk(last_stmt)
-    )
-
-
-def _can_strip_bare_return(cell: CellImpl) -> bool:
-    """Returns True if a bare return can be safely omitted (ruff-compatible)."""
-    # Comment only case
-    if not cell.mod.body:
-        return False
-    # If the user has explicit \n, then we leave it
-    if cell.code.rstrip(" \t") != cell.code.rstrip(" \t\r\n"):
-        return False
-    # A single function/class def would trigger toplevel reclassification
-    return not (
-        len(cell.mod.body) == 1
-        and isinstance(
-            cell.mod.body[0],
-            (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef),
-        )
-    )
-
-
 def to_decorator(
     config: CellConfig | None,
     fn: Decorators = "cell",
@@ -205,18 +169,23 @@ if sys.version_info >= (3, 14):
     _STRING_END_TYPES.add(tokenize.TSTRING_END)
 
 
-def format_markdown(cell: CellImpl) -> str:
+def format_markdown(cell: CellImpl | CellAnalysis) -> str:
+    return _format_markdown(cell.code, cell.markdown)
+
+
+@lru_cache(maxsize=4096)
+def _format_markdown(code: str, original_markdown: str | None) -> str:
     # The markdown is reflowed from the literal's source text rather than
     # its evaluated value, so escape sequences come out exactly as written.
     # AST does not preserve string quote types or prefixes, so directly use
     # tokenize.
-    tokens = tokenize.tokenize(io.BytesIO(cell.code.encode("utf-8")).readline)
+    tokens = tokenize.tokenize(io.BytesIO(code.encode("utf-8")).readline)
     # Anything outside the `mo.md(...)` call (comments, and the whitespace
     # around them) is kept verbatim, so track where the call starts and ends
     # in the source rather than rebuilding it from tokens, which drop
     # whitespace.
     line_starts = [0]
-    for match in re.finditer(r"\r\n|\r|\n", cell.code):
+    for match in re.finditer(r"\r\n|\r|\n", code):
         line_starts.append(match.end())
 
     def offset(position: tuple[int, int]) -> int:
@@ -224,7 +193,7 @@ def format_markdown(cell: CellImpl) -> str:
         return line_starts[row - 1] + col
 
     call_start = 0
-    call_end = len(cell.code)
+    call_end = len(code)
     depth = 0
     literals = 0
     prefix = ""
@@ -256,9 +225,9 @@ def format_markdown(cell: CellImpl) -> str:
 
     # Implicitly concatenated literals have no single body to reflow.
     if literals != 1:
-        return cell.code
+        return code
 
-    markdown = dedent_markdown(cell.code[body_start:body_end])
+    markdown = dedent_markdown(code[body_start:body_end])
     # We always use """ as per front end, unless the body holds a bare
     # triple quote, which only the other triple quote can hold.
     if '"""' in markdown and quote != '"""':
@@ -268,9 +237,9 @@ def format_markdown(cell: CellImpl) -> str:
     body = construct_markdown_call(markdown, quote, prefix)
     # Dedenting source lines can disagree with dedenting the value when an
     # escaped newline hides a line break; leave such a cell as written.
-    if extract_markdown(body) != cell.markdown:
-        return cell.code
-    return "".join([cell.code[:call_start], body, cell.code[call_end:]])
+    if extract_markdown(body) != original_markdown:
+        return code
+    return "".join([code[:call_start], body, code[call_end:]])
 
 
 def construct_markdown_call(markdown: str, quote: str, tag: str) -> str:
@@ -338,13 +307,18 @@ def to_annotated_string(
 
 
 def to_functiondef(
-    cell: CellImpl,
+    cell: CellImpl | CellAnalysis,
     name: str,
     allowed_refs: set[Name] | None = None,
     used_refs: set[Name] | None = None,
     fn: Literal["cell"] = "cell",
     variable_data: dict[str, VariableData] | None = None,
+    *,
+    config: CellConfig | None = None,
 ) -> str:
+    if isinstance(cell, CellImpl):
+        config = cell.config if config is None else config
+        cell = CellAnalysis.from_cell(cell)
     # allowed refs are a combination of top level imports and unshadowed
     # builtins.
     # unshadowed builtins is the set of builtins that haven't been
@@ -387,8 +361,9 @@ def to_functiondef(
         sql_defs = (
             {
                 name
-                for name, value in variable_data.items()
-                if value.language == "sql"
+                for name in cell.defs
+                if (value := variable_data.get(name)) is not None
+                and value.language == "sql"
             }
             if variable_data
             else set()
@@ -402,8 +377,8 @@ def to_functiondef(
         if used_refs is not None:
             defs = tuple(name for name in defs if name in used_refs)
 
-    decorator = to_decorator(cell.config, fn=fn)
-    prefix = "" if not cell.is_coroutine() else "async "
+    decorator = to_decorator(config, fn=fn)
+    prefix = "" if not cell.is_async else "async "
     signature = format_tuple_elements(f"{prefix}def {name}(...):", refs)
 
     definition_body = [decorator, signature]
@@ -413,7 +388,7 @@ def to_functiondef(
     elif body := indent_text(cell.code):
         definition_body.append(body)
 
-    if defs or not _can_strip_bare_return(cell):
+    if defs or not cell.strip_bare_return:
         returns = format_tuple_elements(
             "return (...)",
             defs,
@@ -424,15 +399,21 @@ def to_functiondef(
         )
         # Add blank line before return for ruff compatibility when last statement
         # is an import, function def, or class def
-        if _needs_trailing_blank_line(cell.mod, cell.code):
+        if cell.trailing_blank_line:
             definition_body.append("")
         definition_body.append(returns)
     return "\n".join(definition_body)
 
 
 def to_top_functiondef(
-    cell: CellImpl, allowed_refs: set[str] | None = None
+    cell: CellImpl | CellAnalysis,
+    allowed_refs: set[str] | None = None,
+    *,
+    config: CellConfig | None = None,
 ) -> str:
+    if isinstance(cell, CellImpl):
+        config = cell.config if config is None else config
+        cell = CellAnalysis.from_cell(cell)
     # For the top-level function criteria to be satisfied,
     # the cell, it must pass basic checks in the cell impl.
     if allowed_refs is None:
@@ -445,9 +426,9 @@ def to_top_functiondef(
             "Unexpected cell kind, please report an issue to github.com/marimo-team/marimo"
         )
         if toplevel_var.kind == "class":
-            decorator = to_decorator(cell.config, fn="class_definition")
+            decorator = to_decorator(config, fn="class_definition")
         else:
-            decorator = to_decorator(cell.config, fn="function")
+            decorator = to_decorator(config, fn="function")
         return f"{decorator}\n{cell.code.strip()}"
     return ""
 
@@ -495,7 +476,7 @@ def serialize_cell(
         return generate_unparsable_cell(
             code=status.code, config=status.cell_config, name=status.name
         )
-    cell = status._cell
+    cell = status.analysis
     assert cell is not None
     if status.is_cell:
         return to_functiondef(
@@ -508,11 +489,24 @@ def serialize_cell(
             extraction.used_refs,
             fn="cell",
             variable_data=extraction.variables,
+            config=status.cell_config,
         )
     elif status.is_toplevel:
-        return to_top_functiondef(cell, extraction.allowed_refs)
+        return to_top_functiondef(
+            cell, extraction.allowed_refs, config=status.cell_config
+        )
     else:
         raise ValueError("Unknown cell status, please report this issue.")
+
+
+@lru_cache(maxsize=4096)
+def _validate_serialized_cell(code: str) -> bool:
+    try:
+        ast_parse(code)
+    except SyntaxError as e:
+        LOGGER.debug("Invalid serialized cell: %s", e)
+        return False
+    return True
 
 
 def safe_serialize_cell(
@@ -520,13 +514,10 @@ def safe_serialize_cell(
 ) -> str:
     """Additional defensive layer- we should _never_ generate invalid code."""
     code = serialize_cell(extraction, status)
-    try:
-        ast_parse(code)
-    except SyntaxError as e:
+    if not _validate_serialized_cell(code):
         LOGGER.warning(
             f"Generated code for cell {status.name} is invalid, "
-            "falling back to unparsable cell. Please report this error. "
-            f"Error: {e}"
+            "falling back to unparsable cell. Please report this error."
         )
         return generate_unparsable_cell(
             code=status.code, config=status.cell_config, name=status.name
@@ -603,12 +594,19 @@ def _extract_header_comments(ir: NotebookSerializationV1) -> str | None:
             # YAML dict means frontmatter metadata; extract script preamble
             header = parsed.get("header", None)
             pyproject = parsed.get("pyproject", None)
-            if header:
-                return str(header)
             if pyproject:
                 from marimo._environments.script_metadata import wrap_block
 
-                return wrap_block(pyproject)
+                block = wrap_block(pyproject)
+                rest = str(header or "")
+                # A shebang only takes effect on the first line.
+                if rest.startswith("#!"):
+                    shebang, _, rest = rest.partition("\n")
+                    block = f"{shebang}\n{block}"
+                rest = rest.strip()
+                return f"{block}\n\n{rest}" if rest else block
+            if header:
+                return str(header)
             return None
     except (yaml.YAMLError, AssertionError):
         pass
