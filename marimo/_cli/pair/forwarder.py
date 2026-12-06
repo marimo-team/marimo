@@ -174,17 +174,30 @@ def detached_options() -> _DetachedOptions:
     return {"start_new_session": True}
 
 
+def _interpreter() -> tuple[str, dict[str, str] | None]:
+    # A Windows venv python.exe is a launcher that runs the base interpreter
+    # as a child, so its PID is not the forwarder's. Like multiprocessing,
+    # start the base interpreter directly and point it at the venv.
+    base: str = getattr(sys, "_base_executable", sys.executable)
+    launcher = os.path.normcase(base) != os.path.normcase(sys.executable)
+    if sys.platform == "win32" and launcher:
+        return base, {**os.environ, "__PYVENV_LAUNCHER__": sys.executable}
+    return sys.executable, None
+
+
 def start_forwarder(
     config: ForwarderConfig, store: ConnectionStore
 ) -> Connection:
     import psutil
 
     assert config.target.process is not None
+    executable, env = _interpreter()
     process = subprocess.Popen(
-        [sys.executable, "-P", "-m", "marimo._cli.pair.forwarder"],
+        [executable, "-P", "-m", "marimo._cli.pair.forwarder"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
+        env=env,
         **detached_options(),
     )
     record = None
