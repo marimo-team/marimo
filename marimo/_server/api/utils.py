@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from starlette.datastructures import UploadFile
     from starlette.requests import Request
 
+    from marimo._runtime.packages.package_manager import PackageManager
     from marimo._server.api.deps import AppState, AppStateBase
     from marimo._session.session import Session
 
@@ -256,16 +257,22 @@ T = TypeVar("T")
 
 async def install_packages_on_server(
     versions: dict[str, str],
-) -> None:
+) -> list[str]:
     """Install packages into the server's own Python environment.
 
     Used when the server itself needs a package (e.g. nbformat for
     IPYNB auto-export when running with --sandbox).
+
+    Returns the installed packages that only take effect after marimo
+    restarts, because the server already imported an older version.
     """
     import asyncio
     import sys
 
-    from marimo._runtime.packages.package_manager import PackageManager
+    from marimo._runtime.packages.package_manager import (
+        imported_module_versions,
+        requires_restart,
+    )
     from marimo._runtime.packages.pypi_package_manager import (
         PipPackageManager,
         UvPackageManager,
@@ -283,6 +290,7 @@ async def install_packages_on_server(
             "No package installer is available for the server Python."
         )
 
+    imported_versions = imported_module_versions(pkg_manager, list(versions))
     for pkg, version in versions.items():
         installed = await pkg_manager.install(pkg, version=version or None)
         if not installed:
@@ -290,6 +298,43 @@ async def install_packages_on_server(
                 f"Failed to install {pkg} into the server Python. "
                 "Check the server logs."
             )
+
+    return [
+        pkg
+        for pkg in versions
+        if requires_restart(pkg_manager, pkg, imported_versions)
+    ]
+
+
+def server_restart_message(packages: list[str]) -> str:
+    return (
+        f"Installed {', '.join(packages)}, but the marimo server is still "
+        "using the previous version. Restart marimo to use it."
+    )
+
+
+def notify_server_restart_required(
+    session: Session | None,
+    session_id: str | None,
+    packages: list[str],
+) -> None:
+    """Tell the user that server-side upgrades need a marimo restart."""
+    if session_id is None or session is None:
+        return
+    import html
+
+    from marimo._messaging.notification import AlertNotification
+    from marimo._session.utils import send_message_to_consumer
+
+    send_message_to_consumer(
+        session=session,
+        operation=AlertNotification(
+            title="Restart marimo",
+            # The frontend renders alert descriptions as HTML.
+            description=html.escape(server_restart_message(packages)),
+        ),
+        consumer_id=ConsumerId(session_id),
+    )
 
 
 def notify_server_missing_packages(

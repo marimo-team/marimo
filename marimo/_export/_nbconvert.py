@@ -129,9 +129,7 @@ async def print_pdf(page: Any, **options: Any) -> bytes:
     Playwright is 1.42 or newer, the first release with `tagged` and `outline`.
     """
     defaults: dict[str, Any] = {"print_background": True}
-    if DependencyManager.playwright.has_at_version(
-        min_version="1.42.0", quiet=True
-    ):
+    if DependencyManager.playwright.has_at_version(min_version="1.42.0"):
         # Chromium builds the outline from the tagged structure tree, so
         # `outline` has no effect without `tagged`.
         defaults |= {"tagged": True, "outline": True}

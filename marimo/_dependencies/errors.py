@@ -4,6 +4,13 @@ from __future__ import annotations
 from typing import Literal
 
 
+class DependencyNotFoundError(ModuleNotFoundError):
+    """
+    Raised by `Dependency.require`; `name` is the package to install,
+    not the module that failed to import.
+    """
+
+
 class ManyModulesNotFoundError(ModuleNotFoundError):
     """
     Raised when multiple modules are not found.

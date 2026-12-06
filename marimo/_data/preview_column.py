@@ -35,6 +35,17 @@ ALTAIR_ERROR = "Altair is required to render charts"
 ALTAIR_MISSING_PACKAGES = ["altair"]
 
 
+def _altair_unavailable() -> tuple[str, list[str]] | None:
+    """Return the chart error and packages to install if altair is unusable."""
+    altair = DependencyManager.altair
+    requirement = altair.unmet_requirement()
+    if requirement is None:
+        return None
+    if requirement == altair.pkg_name_to_install:
+        return ALTAIR_ERROR, ALTAIR_MISSING_PACKAGES
+    return f"{requirement} is required to render charts", [requirement]
+
+
 def get_table_manager(item: object) -> TableManager[Any] | None:
     try:
         table = get_table_manager_or_none(item)
@@ -81,8 +92,8 @@ def get_column_preview_dataset(
         # We require altair to render the chart
         error = None
         missing_packages = None
-        if not DependencyManager.altair.has():
-            error, missing_packages = ALTAIR_ERROR, ALTAIR_MISSING_PACKAGES
+        if (altair_unavailable := _altair_unavailable()) is not None:
+            error, missing_packages = altair_unavailable
         else:
             # Check for special characters that can't be escaped easily
             # (e.g. backslash, quotes)
@@ -180,7 +191,7 @@ def get_column_preview_for_duckdb(
     should_limit_to_10_items = True
 
     total_rows = stats.total
-    if total_rows is not None and DependencyManager.altair.has():
+    if total_rows is not None and _altair_unavailable() is None:
         try:
             if total_rows <= CHART_MAX_ROWS:
                 relation = wrapped_sql(
@@ -230,7 +241,9 @@ def _get_altair_chart(
         chart_spec, chart_code, error, missing_packages
     """
     # We require altair to render the chart
-    if not DependencyManager.altair.has() or not table.supports_altair():
+    if (altair_unavailable := _altair_unavailable()) is not None:
+        return None, None, *altair_unavailable
+    if not table.supports_altair():
         return None, None, ALTAIR_ERROR, ALTAIR_MISSING_PACKAGES
 
     from altair import MaxRowsError

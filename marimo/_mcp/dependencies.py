@@ -7,10 +7,10 @@ from marimo._dependencies.dependencies import DependencyManager
 
 def require_mcp_dependencies() -> None:
     dependency = DependencyManager.mcp
-    if dependency.has_required_version(quiet=True):
+    if dependency.has_required_version():
         return
 
-    if dependency.has(quiet=True):
+    if dependency.has():
         installed_version = dependency.get_version() or "unknown"
         message = (
             f"MCP SDK {installed_version} is not supported. "

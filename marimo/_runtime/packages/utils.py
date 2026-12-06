@@ -304,23 +304,31 @@ def split_packages(package: str) -> list[str]:
 
 @dataclasses.dataclass
 class PackageRequirement:
-    """A package requirement with name and optional extras."""
+    """A package requirement with name, optional extras and version specifier."""
 
     name: str
     extras: set[str] = dataclasses.field(default_factory=set)
+    specifier: str = ""
 
     @classmethod
     def parse(cls, requirement: str) -> PackageRequirement:
-        """Parse a package requirement string into name and extras."""
-        match = re.match(r"^([^\[\]]+)(?:\[([^\[\]]+)\])?$", requirement)
+        """Parse a requirement such as `polars[pyarrow]>=1.9.0`."""
+        match = re.match(
+            r"^\s*([^\[\]()\s<>=!~;@]+)\s*(?:\[([^\[\]]*)\])?\s*(.*)$",
+            requirement,
+        )
         if not match:
             return cls(name=requirement)
-        name = match.group(1)
-        extras = set(match.group(2).split(",")) if match.group(2) else set()
-        return cls(name=name, extras=extras)
+        name, extras, specifier = match.groups()
+        return cls(
+            name=name,
+            extras={e.strip() for e in extras.split(",") if e.strip()}
+            if extras
+            else set(),
+            specifier=specifier.strip(),
+        )
 
     def __str__(self) -> str:
         """Convert back to a package requirement string."""
-        if not self.extras:
-            return self.name
-        return f"{self.name}[{','.join(sorted(self.extras))}]"
+        extras = f"[{','.join(sorted(self.extras))}]" if self.extras else ""
+        return f"{self.name}{extras}{self.specifier}"

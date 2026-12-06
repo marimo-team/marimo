@@ -12,6 +12,7 @@ from marimo._server.api.utils import (
     enforce_consumer_capability,
     install_packages_on_server,
     notify_server_missing_packages,
+    notify_server_restart_required,
     parse_request,
 )
 from marimo._server.models.models import (
@@ -168,8 +169,14 @@ async def install_missing_packages(request: Request) -> BaseResponse:
         # IPYNB auto-export when running with --sandbox).
         app_state = AppState(request)
         enforce_consumer_capability(app_state, cmd)
-        if cmd.versions:
-            await install_packages_on_server(cmd.versions)
+        if cmd.versions and (
+            restart_required := await install_packages_on_server(cmd.versions)
+        ):
+            notify_server_restart_required(
+                app_state.get_current_session(),
+                app_state.get_current_session_id(),
+                restart_required,
+            )
         return SuccessResponse()
 
     # Default ("kernel"): dispatch to kernel via ZeroMQ control queue.

@@ -198,7 +198,7 @@ def _geographic_prerequisite_error(
         )
     if format_name == "parquet":
         if not DependencyManager.geopandas.has_at_version(
-            min_version=_MIN_GEOPANDAS_GEOPARQUET_VERSION, quiet=True
+            min_version=_MIN_GEOPANDAS_GEOPARQUET_VERSION
         ):
             return GeometryExportError(
                 "unsupported_version", _GEOPANDAS_UPGRADE_MESSAGE
@@ -210,7 +210,7 @@ def _geographic_prerequisite_error(
                 missing_packages=["pyarrow"],
             )
     elif not DependencyManager.shapely.has_at_version(
-        min_version=_MIN_SHAPELY_GEOJSON_VERSION, quiet=True
+        min_version=_MIN_SHAPELY_GEOJSON_VERSION
     ):
         return GeometryExportError(
             "unsupported_version", _SHAPELY_UPGRADE_MESSAGE

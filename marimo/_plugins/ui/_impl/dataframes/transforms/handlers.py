@@ -528,7 +528,7 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
             # Narwhals >=2.23 sets these options, available since Polars 1.36.
             # Set them here too so older Narwhals preserves the same rows.
             if DependencyManager.polars.has_at_version(
-                min_version=POLARS_EXPLICIT_EXPLODE_MIN_VERSION, quiet=True
+                min_version=POLARS_EXPLICIT_EXPLODE_MIN_VERSION
             ):
                 return nw.from_native(
                     native_df.explode(

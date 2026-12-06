@@ -26,6 +26,9 @@ from marimo._runtime.packages.operations import environment_operation
 from marimo._runtime.packages.package_manager import (
     LogCallback,
     PackageManager,
+    imported_module_versions,
+    requirement_to_module,
+    requires_restart,
 )
 from marimo._runtime.packages.package_managers import create_package_manager
 from marimo._runtime.packages.utils import (
@@ -313,13 +316,25 @@ class PackagesCallbacks:
             versions: dict[str, str | None] = {
                 pkg: request.versions.get(pkg) for pkg in missing_packages
             }
+            imported_versions = imported_module_versions(
+                self.package_manager, missing_packages
+            )
             async for pkg, success in self.package_manager.stream_install(
                 missing_packages,
                 versions=versions,
                 index_urls=request.index_urls or None,
                 log_callback_factory=create_log_callback,
             ):
-                if success:
+                if success and requires_restart(
+                    self.package_manager, pkg, imported_versions
+                ):
+                    package_statuses[pkg] = "restart-required"
+                    operation.update(
+                        {
+                            pkg: f"Upgraded {pkg}; restart the kernel to use the new version.\n"
+                        }
+                    )
+                elif success:
                     package_statuses[pkg] = "succeeded"
                     operation.update({pkg: f"Successfully installed {pkg}\n"})
                 else:
@@ -327,7 +342,7 @@ class PackagesCallbacks:
                     package_statuses[pkg] = (
                         "restart-required" if restart_required else "failed"
                     )
-                    mod = self.package_manager.package_to_module(pkg)
+                    mod = requirement_to_module(self.package_manager, pkg)
                     self._kernel.module_registry.excluded_modules.add(mod)
                     operation.update(
                         {
@@ -340,7 +355,7 @@ class PackagesCallbacks:
                     )
 
             installed_modules = [
-                self.package_manager.package_to_module(pkg)
+                requirement_to_module(self.package_manager, pkg)
                 for pkg in package_statuses
                 if package_statuses[pkg] == "succeeded"
             ]

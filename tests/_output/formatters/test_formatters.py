@@ -619,9 +619,7 @@ def test_lazyframe_renders_mermaid_html(
 
     import polars as pl
 
-    is_polars_2 = DependencyManager.polars.has_at_version(
-        min_version="2.0.0", quiet=True
-    )
+    is_polars_2 = DependencyManager.polars.has_at_version(min_version="2.0.0")
     if engine is not None and not is_polars_2:
         pytest.skip("Engine affinity requires newer Polars")
 

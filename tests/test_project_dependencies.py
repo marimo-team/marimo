@@ -39,3 +39,42 @@ def test_optional_dependencies(extra: str, pyproject_text: str) -> None:
         "\n".join(deps),
         keep_version=True,
     )
+
+
+@pytest.mark.parametrize(
+    ("dependency", "extra"),
+    [
+        ("pydantic_ai", "recommended"),
+        ("nbformat", "recommended"),
+        ("polars", "sql"),
+        ("duckdb", "sql"),
+    ],
+)
+def test_dependency_bounds_match_extra(
+    dependency: str, extra: str, pyproject_text: str
+) -> None:
+    """Missing-package prompts enforce these bounds, so keep them in sync."""
+    import tomlkit
+    from packaging.requirements import Requirement
+    from packaging.specifiers import SpecifierSet
+    from packaging.utils import canonicalize_name
+
+    from marimo._dependencies.dependencies import DependencyManager
+
+    dep = getattr(DependencyManager, dependency)
+    assert dep.pkg_name_to_install is not None
+    distribution = canonicalize_name(Requirement(dep.pkg_name_to_install).name)
+
+    pyproject = tomlkit.loads(pyproject_text)
+    requirements = [
+        Requirement(str(raw))
+        for raw in pyproject["project"]["optional-dependencies"][extra]
+    ]
+    (requirement,) = [
+        req
+        for req in requirements
+        if canonicalize_name(req.name) == distribution
+        and (req.marker is None or req.marker.evaluate())
+    ]
+
+    assert SpecifierSet(dep.bounds()) == requirement.specifier
