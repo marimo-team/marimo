@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
 
@@ -114,7 +114,7 @@ def test_install_missing_packages(client: TestClient) -> None:
 
 @with_session(SESSION_ID)
 def test_install_missing_packages_server_source(client: TestClient) -> None:
-    install_packages = AsyncMock()
+    install_packages = AsyncMock(return_value=[])
     with patch(
         "marimo._server.api.endpoints.editing.install_packages_on_server",
         new=install_packages,
@@ -132,6 +132,36 @@ def test_install_missing_packages_server_source(client: TestClient) -> None:
         assert "success" in response.json()
 
     install_packages.assert_awaited_once_with({"nbformat": ""})
+
+
+@with_session(SESSION_ID)
+def test_install_missing_packages_server_source_alerts_restart(
+    client: TestClient,
+) -> None:
+    notify = Mock()
+    with (
+        patch(
+            "marimo._server.api.endpoints.editing.install_packages_on_server",
+            new=AsyncMock(return_value=["nbformat>=5.7.0"]),
+        ),
+        patch(
+            "marimo._server.api.endpoints.editing.notify_server_restart_required",
+            new=notify,
+        ),
+    ):
+        response = client.post(
+            "/api/kernel/install_missing_packages",
+            headers=HEADERS,
+            json={
+                "manager": "pip",
+                "versions": {"nbformat>=5.7.0": ""},
+                "source": "server",
+            },
+        )
+
+    assert response.status_code == 200, response.text
+    notify.assert_called_once()
+    assert notify.call_args.args[2] == ["nbformat>=5.7.0"]
 
 
 @with_session(SESSION_ID)

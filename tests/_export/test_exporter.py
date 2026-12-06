@@ -2907,7 +2907,7 @@ class TestPDFOutline:
         )
 
         if not DependencyManager.playwright.has_at_version(
-            min_version="1.42.0", quiet=True
+            min_version="1.42.0"
         ):
             pytest.skip("PDF outlines require Playwright 1.42 or newer")
         # The WebPDF printer would download Chromium otherwise.

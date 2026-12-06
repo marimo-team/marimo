@@ -308,7 +308,7 @@ def test_install_export_requirements_resolves_server_requirements(
         name="playwright-chromium",
         command="uv run playwright install chromium",
     )
-    install_packages = AsyncMock()
+    install_packages = AsyncMock(return_value=[])
 
     async def assert_packages_installed_first(requirement: str) -> None:
         assert requirement == "playwright-chromium"
@@ -362,7 +362,7 @@ def test_install_export_requirements_resolves_server_requirements(
 def test_install_export_requirements_is_idempotent(
     client: TestClient,
 ) -> None:
-    install_packages = AsyncMock()
+    install_packages = AsyncMock(return_value=[])
     install_setup = AsyncMock()
     with (
         patch(
@@ -395,7 +395,7 @@ def test_install_export_requirements_is_idempotent(
 def test_install_export_requirements_fails_when_unresolved(
     client: TestClient,
 ) -> None:
-    install_packages = AsyncMock()
+    install_packages = AsyncMock(return_value=[])
     missing = _format_availability("ipynb", missing_packages=("nbformat",))
     with (
         patch(
@@ -427,7 +427,7 @@ def test_install_export_requirements_fails_when_unresolved(
 def test_install_export_requirements_enforces_consumer_capability(
     client: TestClient,
 ) -> None:
-    install_packages = AsyncMock()
+    install_packages = AsyncMock(return_value=[])
     install_setup = AsyncMock()
     with (
         patch(

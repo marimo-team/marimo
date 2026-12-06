@@ -314,3 +314,36 @@ def test_get_code_mode_credentials_normalizes_host(
         _fake_request(),
     )
     assert url == expected_url
+
+
+async def test_install_packages_on_server_reports_upgrade_needing_restart(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import importlib.metadata
+    import sys
+    import types
+
+    installed = {"marimo_stale_pkg": "1.0.0"}
+
+    async def install(*args: object, **kwargs: object) -> bool:
+        del args, kwargs
+        installed["marimo_stale_pkg"] = "2.0.0"
+        return True
+
+    loaded = types.ModuleType("marimo_stale_pkg")
+    loaded.__version__ = "1.0.0"  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "marimo_stale_pkg", loaded)
+    with (
+        patch(
+            "marimo._runtime.packages.pypi_package_manager.UvPackageManager.is_manager_installed",
+            return_value=True,
+        ),
+        patch(
+            "marimo._runtime.packages.pypi_package_manager.UvPackageManager.install",
+            new=install,
+        ),
+        patch.object(importlib.metadata, "version", side_effect=installed.get),
+    ):
+        assert await install_packages_on_server(
+            {"marimo_stale_pkg>=2.0.0": ""}
+        ) == ["marimo_stale_pkg>=2.0.0"]

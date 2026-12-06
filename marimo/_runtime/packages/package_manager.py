@@ -10,10 +10,11 @@ from typing import TYPE_CHECKING
 import msgspec
 
 from marimo import _loggers
-from marimo._dependencies.dependencies import DependencyManager
+from marimo._dependencies.dependencies import Dependency, DependencyManager
 from marimo._messaging.notification import AlertNotification
 from marimo._messaging.notification_utils import broadcast_notification
 from marimo._runtime.packages.utils import (
+    PackageRequirement,
     append_version,
     popen_package_command,
     run_package_command,
@@ -39,6 +40,77 @@ def _normalize_package_name(name: str) -> str:
     all normalize to a canonical form.
     """
     return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def requirement_to_module(
+    package_manager: PackageManager, requirement: str
+) -> str:
+    """Return the module for a requirement like `polars[pyarrow]>=1.9.0`."""
+    return package_manager.package_to_module(
+        PackageRequirement.parse(requirement).name
+    )
+
+
+def _requirement_dependency(
+    package_manager: PackageManager, requirement: str
+) -> Dependency:
+    return Dependency(
+        requirement_to_module(package_manager, requirement),
+        pkg_name_to_install=PackageRequirement.parse(requirement).name,
+    )
+
+
+def imported_module_versions(
+    package_manager: PackageManager, requirements: list[str]
+) -> dict[str, str | None]:
+    """Snapshot the installed versions of requirements whose module is imported.
+
+    Take this before installing, then pass it to `requires_restart`.
+    """
+    snapshot: dict[str, str | None] = {}
+    for requirement in requirements:
+        dependency = _requirement_dependency(package_manager, requirement)
+        if dependency.imported():
+            snapshot[requirement] = dependency.installed_version()
+    return snapshot
+
+
+def requires_restart(
+    package_manager: PackageManager,
+    requirement: str,
+    before: dict[str, str | None],
+) -> bool:
+    """Return True if an installed requirement can't take effect until a restart.
+
+    Python keeps using an imported module after it changes on disk. Comparing
+    against the pre-install snapshot, rather than the module's `__version__`,
+    avoids false positives for modules (like `cv2`) whose `__version__` never
+    matches their distribution's.
+    """
+    if requirement not in before:
+        return False
+    dependency = _requirement_dependency(package_manager, requirement)
+    if dependency.installed_version() != before[requirement]:
+        return True
+    # Nothing changed on disk, but the module in memory may predate an
+    # upgrade made outside marimo.
+    return not _loaded_version_satisfies(dependency, requirement)
+
+
+def _loaded_version_satisfies(
+    dependency: Dependency, requirement: str
+) -> bool:
+    from packaging.requirements import InvalidRequirement, Requirement
+    from packaging.version import InvalidVersion, Version
+
+    loaded = dependency.get_version()
+    try:
+        specifier = Requirement(requirement).specifier
+        return loaded is None or specifier.contains(
+            Version(loaded), prereleases=True
+        )
+    except (InvalidRequirement, InvalidVersion):
+        return True
 
 
 class PackageDescription(msgspec.Struct, rename="camel"):

@@ -66,8 +66,8 @@ def test_mcp_server_requires_supported_mcp_version(monkeypatch):
     ):
         setup_mcp_server(Starlette())
 
-    has_required_version.assert_called_once_with(quiet=True)
-    has_mcp.assert_called_once_with(quiet=True)
+    has_required_version.assert_called_once_with()
+    has_mcp.assert_called_once_with()
     get_version.assert_called_once_with()
 
 
@@ -87,8 +87,8 @@ def test_mcp_server_requires_mcp_dependency(monkeypatch):
     ):
         setup_mcp_server(Starlette())
 
-    has_required_version.assert_called_once_with(quiet=True)
-    has_mcp.assert_called_once_with(quiet=True)
+    has_required_version.assert_called_once_with()
+    has_mcp.assert_called_once_with()
 
 
 async def test_mcp_server_supports_modern_protocol():
