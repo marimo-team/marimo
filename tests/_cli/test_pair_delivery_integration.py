@@ -464,13 +464,17 @@ def test_failed_start_removes_record(tmp_path: Path) -> None:
             process=ProcessHandle.capture(os.getpid()),
         ),
     )
-    store = ConnectionStore(tmp_path)
+    store = ConnectionStore(tmp_path / "connections-v1")
     with store.locked(identity):
-        with pytest.raises(PairError, match="could not attach"):
+        with pytest.raises(PairError) as error:
             start_forwarder(config, store)
+    reason = "The agent message stream could not continue."
+    log = tmp_path / f"forwarder-{identity}.log"
+    assert str(error.value) == f"{reason} Details: {log}"
+    assert log.read_text(encoding="utf-8") == f"{reason}\n"
     assert store.load(identity) is None
     assert "private-token" not in "".join(
-        path.read_text() for path in tmp_path.glob("*.json")
+        path.read_text() for path in store.root.glob("*.json")
     )
 
 
