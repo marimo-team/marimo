@@ -15,7 +15,20 @@ from marimo._server.workspace import DirectoryWorkspace
 from marimo._session.model import SessionMode
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
+    from unittest.mock import MagicMock
+
+
+@pytest.fixture
+def mock_uvicorn_server() -> Iterator[MagicMock]:
+    """Mock `uvicorn.Server` and keep `start()` from changing process-wide state."""
+    with (
+        patch("marimo._server.start.initialize_fd_limit"),
+        patch("marimo._server.start.initialize_signals"),
+        patch("marimo._server.start.uvicorn.Server", autospec=True) as server,
+    ):
+        yield server
 
 
 @pytest.mark.parametrize(
@@ -39,6 +52,7 @@ def test_package_manager_follows_sandbox_backend(
     sandbox: Backend | None,
     inherited_backend: Backend | None,
     expected_manager: str,
+    mock_uvicorn_server: MagicMock,
     mode: SessionMode,
 ) -> None:
     monkeypatch.chdir(tmp_path)
@@ -58,9 +72,6 @@ def test_package_manager_follows_sandbox_backend(
     with (
         patch.dict("os.environ"),
         patch("marimo._server.start.CompositeLspServer"),
-        patch("marimo._server.start.initialize_fd_limit"),
-        patch("marimo._server.start.initialize_signals"),
-        patch("marimo._server.start.uvicorn.Server", autospec=True) as server,
     ):
         start(
             workspace=DirectoryWorkspace(
@@ -77,7 +88,7 @@ def test_package_manager_follows_sandbox_backend(
             sandbox=sandbox,
         )
 
-    app = server.call_args.args[0].app
+    app = mock_uvicorn_server.call_args.args[0].app
     assert (
         app.state.config_manager.get_config().package_management
         == PackageManagementConfig(manager=expected_manager)
@@ -100,7 +111,10 @@ def test_package_manager_follows_sandbox_backend(
 @pytest.mark.usefixtures("clean_config_environment")
 @pytest.mark.parametrize("mode", [SessionMode.EDIT, SessionMode.RUN])
 def test_start_uses_resolved_server_config(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: SessionMode
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: SessionMode,
+    mock_uvicorn_server: MagicMock,
 ) -> None:
     monkeypatch.chdir(tmp_path)
     (tmp_path / ".marimo.toml").write_text("")
@@ -120,12 +134,7 @@ def test_start_uses_resolved_server_config(
             }
         }
     )
-    with (
-        patch("marimo._server.start.CompositeLspServer"),
-        patch("marimo._server.start.initialize_fd_limit"),
-        patch("marimo._server.start.initialize_signals"),
-        patch("marimo._server.start.uvicorn.Server", autospec=True) as server,
-    ):
+    with patch("marimo._server.start.CompositeLspServer"):
         start(
             config_manager=config_manager,
             workspace=DirectoryWorkspace(
@@ -142,7 +151,7 @@ def test_start_uses_resolved_server_config(
         WebSocketsSansIOProtocol,
     )
 
-    uvicorn_config = server.call_args.args[0]
+    uvicorn_config = mock_uvicorn_server.call_args.args[0]
     uvicorn_config.load()
     assert uvicorn_config.ws_protocol_class is WebSocketsSansIOProtocol
     assert uvicorn_config.ws_ping_interval == 1
