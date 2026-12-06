@@ -366,6 +366,8 @@ def run_forwarder(
                     flush()
                     if isinstance(event, StaleNotebookError) and attached:
                         return
+                    if isinstance(event, PairError) and not attached:
+                        raise event
                     if not attached or not isinstance(
                         event,
                         (

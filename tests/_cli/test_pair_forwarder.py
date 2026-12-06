@@ -236,22 +236,34 @@ def test_reconnect_wait_stops_when_harness_exits(
 
 
 @pytest.mark.parametrize(
-    "first",
+    ("first", "reason"),
     [
-        agent_message("too early"),
-        attached("wrong"),
-        PairError("Authentication failed."),
+        (
+            agent_message("too early"),
+            "The notebook stream did not confirm its attachment.",
+        ),
+        (
+            attached("wrong"),
+            "The notebook stream did not confirm its attachment.",
+        ),
+        (PairError("Authentication failed."), "Authentication failed."),
+        (
+            OSError("http://server/?access_token=private-token"),
+            "The agent message stream could not continue.",
+        ),
     ],
 )
 def test_startup_failure(
     config: ForwarderConfig,
     monkeypatch: pytest.MonkeyPatch,
     first: SSEEvent | Exception,
+    reason: str,
 ) -> None:
     install_stream(monkeypatch, [[first]])
     ready = Mock()
-    with pytest.raises(PairError):
+    with pytest.raises(PairError) as error:
         run_forwarder(config, RecordingInbox(), ready=ready)
+    assert str(error.value) == reason
     ready.assert_not_called()
 
 

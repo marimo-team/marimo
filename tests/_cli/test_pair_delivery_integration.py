@@ -468,7 +468,7 @@ def test_failed_start_removes_record(tmp_path: Path) -> None:
     with store.locked(identity):
         with pytest.raises(PairError) as error:
             start_forwarder(config, store)
-    reason = "The agent message stream could not continue."
+    reason = "The server URL is invalid."
     log = tmp_path / f"forwarder-{identity}.log"
     assert str(error.value) == f"{reason} Details: {log}"
     assert log.read_text(encoding="utf-8") == f"{reason}\n"
