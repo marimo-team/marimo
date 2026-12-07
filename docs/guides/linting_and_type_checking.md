@@ -1,16 +1,17 @@
 # Linting and type checking
 
-marimo's Python format is compliant with Ruff and other Python linters and type
-checkers to a degree. This guide explains how to run these tools on saved
-notebooks, add type annotations, and configure your project for consistent
-formatting.
+marimo's Python format works with Ruff and other Python linters and type
+checkers. This guide explains how to run these tools on saved notebooks, add
+type annotations, and configure your project for consistent formatting.
 
 ## Configure your project
 
-Using a `pyproject.toml` can ensure marimo uses the same Python environment for
-your notebook as your type checker and project. This will ensure your checker
-can resolve installed packages, and read configuration options specific to your
-project. The commands below outline some configuration options you may consider
+Using `uv run` in a project with a `pyproject.toml` can keep marimo and your
+type checker in the same Python environment. Open your notebook with
+`uv run marimo edit notebook.py`, and run the checker commands below from the
+same project.
+
+The commands below outline some configuration options you may consider
 when using marimo in your project, and assume an existing [uv project with
 marimo installed](package_management/projects.md).
 
@@ -34,7 +35,6 @@ marimo installed](package_management/projects.md).
     cell's final expression, such as `values`, as useless. You can exclude your
     notebook from that rule with a [per-file
     ignore](https://docs.astral.sh/ruff/configuration/):
-    Note, `B018` is not enabled by default.
 
     ```toml title="pyproject.toml"
     [tool.ruff.lint.per-file-ignores]
@@ -50,8 +50,8 @@ marimo installed](package_management/projects.md).
 
 === "ty"
 
-    ty uses the annotations in generated cell signatures. For values shared
-    between cells, [add variable annotations or enable inference](#adding-annotations)
+    ty uses annotations on the parameters of generated cell functions. For values
+    shared between cells, [add variable annotations or enable inference](#adding-annotations)
     so their types are available in the saved file.
 
     ```bash
@@ -65,9 +65,12 @@ marimo installed](package_management/projects.md).
     cells. Follow the [annotation guidance below](#adding-annotations) to
     supply these types.
 
+    Use the `default` preset to check argument types. Without a checker
+    configuration, Pyrefly uses a `basic` preset that does not report these errors.
+
     ```bash
     uv add --dev pyrefly
-    uv run pyrefly check notebook.py
+    uv run pyrefly check --preset default notebook.py
     ```
 
 === "mypy"
@@ -87,38 +90,43 @@ marimo installed](package_management/projects.md).
 
     [`--check-untyped-defs`](https://mypy.readthedocs.io/en/stable/command_line.html#cmdoption-mypy-check-untyped-defs)
     includes those cell bodies, but unannotated parameters still have type
-    `Any`. `mypy --strict` can still report missing parameter or return
-    annotations on generated cell functions.
+    `Any`, which allows operations without checking the parameter's type.
+    `mypy --strict` can still report missing parameter or return annotations on
+    generated cell functions.
 
-These commands also work as checks in CI. A type checker can still miss
-errors when a cell parameter has an unknown type or `Any`, so annotate values
-that other cells use.
+These commands also work as checks in continuous integration (CI). A type
+checker can still miss errors when a cell parameter has an unknown type or
+`Any`, so annotate values that other cells use.
 
-## Code cleanliness and formatting
+## Code cleanliness
 
 marimo saves each regular cell as a function. However, marimo has "[setup cell](reusing_functions.md#1-create-a-setup-cell)", [function cell](reusing_functions.md#2-define-your-function), and [class cell](reusing_functions.md#example) types that can be used to keep your code clean, organized, and more acceptable to linters and type checkers.
 
-For instance, this saved-file excerpt uses a setup cell for the `Literal` import,
-a reusable function, and an annotation for a variable used in another cell:
+For instance:
 
 ```python title="Excerpt from notebook.py"
 with app.setup:
+    # Import Literal in setup so function and cell annotations can use it.
     from typing import Literal
 
 
 @app.function
 def format_temperature(value: float, unit: Literal["C", "F"]) -> str:
+    # Literal can be safely used in a function here, and the function is now
+    # "module level" meaning it can be imported into other scripts.
     return f"{value:.1f}°{unit}"
 
 
 @app.cell
 def _():
+    # This annotation is copied to cells that use unit.
     unit: Literal["C", "F"] = "C"
     return (unit,)
 
 
 @app.cell
 def _(unit: Literal["C", "F"]):
+    # Passing "K" here would be a type error.
     format_temperature(21.5, unit)
 ```
 
@@ -126,7 +134,7 @@ def _(unit: Literal["C", "F"]):
     marimo uses `@app.function` for reusable functions and `@app.class_definition`
     for reusable classes.
 
-If you edit the saved file directly, regenerate its cell signatures:
+If you edit the saved file directly, regenerate the cell function parameters:
 
 ```bash
 uv run marimo check --fix notebook.py
@@ -134,16 +142,16 @@ uv run marimo check --fix notebook.py
 
 ## Adding annotations
 
-marimo can use Jedi to infer type annotations for cell parameters.
-Enable this in your project's `pyproject.toml`:
+marimo uses Jedi (a Python analysis library) to add type annotations to cell
+parameters automatically. Enable this in your project's `pyproject.toml`:
 
 ```toml
 [tool.marimo.formatting]
 infer_types = "jedi"
 ```
 
-The default is `"off"` since inference runs whenever marimo saves a notebook, and may noticeably
-increase save time.
+The default is `"off"`. When enabled, inference runs when marimo saves the
+notebook or when you run `marimo check --fix`, and may increase save time.
 
 Review inferred annotations in the saved file and run your checker. Inference
 can omit types or infer a type that is too narrow for your code.
@@ -172,7 +180,7 @@ def _(values: list[float]):
 
 For types from packages such as NumPy or pandas, import the module in the
 [setup cell](reusing_functions.md#1-create-a-setup-cell). This makes the type available
-at module scope, where Python evaluates the generated signature. See the
+outside the cell functions, where Python evaluates their annotations. See the
 [NumPy example](editor_features/watching.md#types-and-autocompletion).
 
 ## Running marimo checks
@@ -204,25 +212,29 @@ For a single command, `--select` replaces the configured selection and
 
 ## Editor diagnostics and sandboxed notebooks
 
-In the browser editor, enable a checker through marimo's
-[language server settings](editor_features/language_server.md). Ruff lint
-diagnostics are available through pylsp with `python-lsp-ruff`. Formatting
-and lint diagnostics have separate settings.
+To see errors while editing in the browser, enable a language server through
+marimo's [language server settings](editor_features/language_server.md).
+The Python language server (`pylsp`) provides Ruff lint warnings through
+`python-lsp-ruff`. Formatting and lint warnings have separate settings.
 
-In VS Code, the [marimo extension](editor_features/watching.md) provides the
-notebook editor. Check diagnostics in the editor you use, and run the commands
-above on the saved file before committing. Editor integrations can analyze
-a different representation of the notebook, so their diagnostics can differ
-from command-line results.
+marimo's browser language servers check the cells combined into one document.
+Command-line tools check the saved file, where regular cells are functions.
+This can produce different errors.
 
-For [sandboxed notebooks](package_management/sandboxes.md), the notebook's
-packages can differ from the packages in your project environment. Configure
-your checker to use the notebook's dependencies if it reports missing imports.
-Installing a package only in marimo's sandbox does not install it in your
-project environment.
+In VS Code, the [marimo extension](editor_features/watching.md)
+provides the notebook editor. Run the commands above on the saved file before
+committing.
+
+A [sandboxed notebook](package_management/sandboxes.md) runs in an isolated
+Python environment with its own packages. Your checker needs access to those
+packages too. Installing a package only in marimo's sandbox does not install it
+in your project environment.
 
 !!! tip
-    ty has a preview [uv integration for scripts](https://docs.astral.sh/ty/reference/configuration/#project-manager) that resolves dependencies from PEP 723 metadata.
+    To check a notebook that declares its dependencies in the file, enable ty's
+    [uv integration for scripts](https://docs.astral.sh/ty/reference/configuration/#script).
+    Set `script = "uv"` under `[tool.ty.project-manager]`; this requires uv
+    0.12.3 or newer.
 
 For language servers in the browser, follow the separate
 [sandbox setup instructions](editor_features/language_server.md#sandbox-mode-sandbox).
