@@ -101,18 +101,48 @@ class TestAppHostConnectionSecurity:
             authenticated.curve_publickey = args.curve_keys.client_public
             authenticated.curve_secretkey = args.curve_keys.client_secret
             authenticated.sndtimeo = 3000
-            with conn.stream.get_monitor_socket(
-                events=zmq.EVENT_HANDSHAKE_FAILED_PROTOCOL
+            # One handshake per client keeps the events in order.
+            for client in (unauthenticated, wrong_key, authenticated):
+                client.reconnect_ivl = -1
+
+            handshake_events = (
+                zmq.EVENT_HANDSHAKE_FAILED_NO_DETAIL
+                | zmq.EVENT_HANDSHAKE_FAILED_PROTOCOL
                 | zmq.EVENT_HANDSHAKE_FAILED_AUTH
                 | zmq.EVENT_HANDSHAKE_SUCCEEDED
-            ) as monitor:
+            )
+            with (
+                conn.stream.get_monitor_socket(
+                    events=handshake_events
+                ) as monitor,
+                unauthenticated.get_monitor_socket(
+                    events=handshake_events
+                ) as plaintext_monitor,
+            ):
+                unauthenticated.connect(args.stream_addr)
+                assert monitor.poll(timeout=3000)
+                assert plaintext_monitor.poll(timeout=3000)
+                plaintext_events = (
+                    recv_monitor_message(monitor),
+                    recv_monitor_message(plaintext_monitor),
+                )
+                # Either peer can detect the mismatch and close the connection
+                # before the other finishes reading its greeting.
+                assert {event["event"] for event in plaintext_events} <= {
+                    zmq.EVENT_HANDSHAKE_FAILED_NO_DETAIL,
+                    zmq.EVENT_HANDSHAKE_FAILED_PROTOCOL,
+                }
+                assert any(
+                    event["event"] == zmq.EVENT_HANDSHAKE_FAILED_PROTOCOL
+                    and event["value"]
+                    == zmq.PROTOCOL_ERROR_ZMTP_MECHANISM_MISMATCH
+                    for event in plaintext_events
+                )
+
                 for client, expected in (
-                    (unauthenticated, zmq.EVENT_HANDSHAKE_FAILED_PROTOCOL),
                     (wrong_key, zmq.EVENT_HANDSHAKE_FAILED_AUTH),
                     (authenticated, zmq.EVENT_HANDSHAKE_SUCCEEDED),
                 ):
-                    # One handshake per client keeps the events in order.
-                    client.reconnect_ivl = -1
                     client.connect(args.stream_addr)
                     assert monitor.poll(timeout=3000)
                     assert recv_monitor_message(monitor)["event"] == expected
