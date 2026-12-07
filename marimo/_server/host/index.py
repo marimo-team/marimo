@@ -196,6 +196,7 @@ class WorkspaceIndex:
                     "notebook.emit",
                     "input.reply",
                     "model.update",
+                    "model.send",
                 }
                 or op.startswith(("runtime.", "notebook.extensions."))
             ),

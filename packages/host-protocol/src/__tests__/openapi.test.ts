@@ -137,19 +137,26 @@ it("adds a feature's notebook events that are not object state", () => {
   const extended = experimental.components.schemas;
   const members = (name: string) =>
     (extended[name].anyOf as { $ref: string }[]).map((member) => member.$ref);
-  const reference = "#/components/schemas/ModelUpdateEvent";
-  expect(members("NotebookStreamEvent")).toContain(reference);
-  expect(members("Event")).toContain(reference);
-  expect(members("CatalogStreamEvent")).not.toContain(reference);
-  expect(schemas).not.toHaveProperty("ModelUpdateEvent");
+  for (const name of ["ModelUpdateEvent", "ModelPayloadEvent"]) {
+    const reference = `#/components/schemas/${name}`;
+    expect(members("NotebookStreamEvent")).toContain(reference);
+    expect(members("Event")).toContain(reference);
+    expect(members("CatalogStreamEvent")).not.toContain(reference);
+    expect(schemas).not.toHaveProperty(name);
+  }
   // An occurrence is selected with the kind it is named below.
   expect(extended.ObjectKind.enum).toContain("model");
   expect(extended.ObjectKind.enum).not.toContain("model.update");
   expect(extended.UpdateModelRequest.additionalProperties).toBe(false);
+  expect(extended.SendModelRequest.additionalProperties).toBe(false);
   expect(
     experimental.paths["/notebooks/{notebook_id}/models/{model_id}/update"]
       ?.post?.operationId,
   ).toBe("model.update");
+  expect(
+    experimental.paths["/notebooks/{notebook_id}/models/{model_id}/send"]?.post
+      ?.operationId,
+  ).toBe("model.send");
 
   const [event] = model.notebookEvents;
   expect(() =>

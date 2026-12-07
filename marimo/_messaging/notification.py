@@ -214,6 +214,12 @@ class ModelOutcomeNotification(Notification, tag="model-outcome"):
     request_id: str | None
 
 
+class ModelReplyNotification(Notification, tag="model-reply"):
+    name: ClassVar[str] = "model-reply"
+    message: protocol.ModelPayload
+    request_id: str
+
+
 class UIElementMessageNotification(
     Notification, tag="send-ui-element-message"
 ):
@@ -1209,6 +1215,7 @@ NotificationMessage = (
     EditorNotification
     | ModelReportedNotification
     | ModelOutcomeNotification
+    | ModelReplyNotification
     | CellNotification
     | ExecutionNotification
     | InterruptedNotification

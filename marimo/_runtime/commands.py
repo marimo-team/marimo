@@ -538,6 +538,10 @@ class UpdateAgentAttachmentsCommand(Command):
     attachments: tuple[Attachment, ...]
 
 
+class InvokeModelFunctionCommand(InvokeFunctionCommand):
+    """Invoke a function offered by a host model."""
+
+
 class AppMetadata(msgspec.Struct, rename="camel"):
     """Application runtime metadata.
 
@@ -1022,6 +1026,7 @@ NotebookCommand = (
     | StopKernelCommand
     | CancelRunCommand
     | UpdateModelCommand
+    | InvokeModelFunctionCommand
 )
 """Commands whose subject is the whole notebook, issued by its owner.
 

@@ -35,6 +35,7 @@ _INTERACT_COMMANDS: frozenset[type] = frozenset(
         commands.UpdateModelCommand,
         commands.ModelCommand,
         commands.InvokeFunctionCommand,
+        commands.InvokeModelFunctionCommand,
     }
 )
 

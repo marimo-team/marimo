@@ -63,7 +63,7 @@ export interface IPlugin<
   F extends PluginFunctions = {},
 > {
   cssStyles?: string[];
-  /** Opt into a host model whose state.value is the plugin value. */
+  /** Bind the plugin value and registered functions to a host model. */
   model?: {
     contract: string;
     isValue: (value: unknown) => value is S & JsonValue;

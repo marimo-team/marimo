@@ -14,6 +14,7 @@ from marimo._core.errors import Conflict
 from marimo._messaging.input import InputReply
 from marimo._messaging.notification import (
     ModelOutcomeNotification,
+    ModelReplyNotification,
     ModelReportedNotification,
     NotebookDocumentTransactionNotification,
     StartupProgressNotification,
@@ -30,6 +31,7 @@ from marimo._runtime.commands import (
 )
 from marimo._server.host.events import notification_event
 from marimo._server.host.handover import Handover, Turn
+from marimo._server.host.model_calls import ModelCalls
 from marimo._server.host.translate import (
     RunTranslator,
     RunTranslators,
@@ -130,6 +132,7 @@ class SessionBackend(SessionConsumer):
         self._runs: dict[protocol.RunId, _Run] = {}
         """Runs this backend submitted that have not finished, by run id."""
         self._handover = Handover()
+        self._model_calls = ModelCalls(self.apply)
         self._translators = RunTranslators(cell_order)
 
     @property
@@ -415,6 +418,17 @@ class SessionBackend(SessionConsumer):
             )
         )
 
+    def send_model(
+        self,
+        model_id: protocol.ModelId,
+        body: protocol.SendModelRequest,
+        reply: Callable[[protocol.ModelPayload], None],
+    ) -> None:
+        self._model_calls.send(model_id, body, reply)
+
+    def forget_model(self, model_id: protocol.ModelId) -> None:
+        self._model_calls.forget(model_id)
+
     def reply_input(self, input_id: protocol.ItemId, value: str) -> None:
         session = self.session
         if session is None:
@@ -553,6 +567,9 @@ class SessionBackend(SessionConsumer):
             self._handle_notification(message)
 
     def _handle_notification(self, message: NotificationMessage) -> None:
+        if isinstance(message, ModelReplyNotification):
+            self._model_calls.finish(message.request_id, message.message)
+            return
         if isinstance(message, ModelReportedNotification):
             if self._kernel is not None:
                 self._observe(

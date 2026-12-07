@@ -10,7 +10,9 @@ export {
   ModelAccepted,
   ModelId,
   ModelOutcome,
+  ModelPayload,
   ModelUpdate,
+  SendModelRequest,
   UpdateModelRequest,
 } from "./features/model.ts";
 export const { ObjectKind } = events;

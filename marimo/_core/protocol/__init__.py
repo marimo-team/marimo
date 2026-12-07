@@ -1171,6 +1171,55 @@ ModelOutcome: TypeAlias = Annotated[
 ]
 
 
+class ModelPayload(Struct, frozen=True):
+    id: ModelId
+    payload: Annotated[
+        JsonValue,
+        Meta(
+            description="What the runtime sent, defined by the message contract it names. Hosts deliver it without reading it."
+        ),
+    ]
+    buffers: (
+        Annotated[
+            tuple[str, ...],
+            Meta(
+                description="Binary data that accompanies the message, each base64-encoded."
+            ),
+        ]
+        | UnsetType
+    ) = UNSET
+
+
+class ModelPayloadMessage(Struct, frozen=True):
+    message: ModelPayload
+    time: Annotated[
+        Timestamp,
+        Meta(
+            description="When the host published this event. Preserved on replay."
+        ),
+    ]
+    request_id: (
+        Annotated[
+            str,
+            Meta(
+                description="The `Idempotency-Key` of the request that caused this event. Omitted when no request did."
+            ),
+        ]
+        | UnsetType
+    ) = UNSET
+
+
+class ModelPayloadEvent(
+    Envelope[ModelPayloadMessage],
+    frozen=True,
+    tag_field="event",
+    tag="model.message",
+):
+    @property
+    def record(self) -> ModelPayload:
+        return self.data.message
+
+
 class ModelRemovedEvent(
     Envelope[RemovedMessage[ModelId]],
     frozen=True,
@@ -1889,6 +1938,24 @@ class SaveRequest(Struct, frozen=True, forbid_unknown_fields=True):
     ) = UNSET
 
 
+class SendModelRequest(Struct, frozen=True, forbid_unknown_fields=True):
+    message: Annotated[
+        JsonValue,
+        Meta(
+            description="The message, defined by the message contract it names. Hosts deliver it without reading it."
+        ),
+    ]
+    buffers: (
+        Annotated[
+            tuple[str, ...],
+            Meta(
+                description="Binary data that accompanies the message, each base64-encoded."
+            ),
+        ]
+        | UnsetType
+    ) = UNSET
+
+
 class SetOrder(
     Struct,
     frozen=True,
@@ -2128,6 +2195,7 @@ Event: TypeAlias = Annotated[
     | ModelEvent
     | CustomEvent
     | ModelUpdateEvent
+    | ModelPayloadEvent
     | ProjectRemovedEvent
     | NotebookRemovedEvent
     | CellRemovedEvent
@@ -2162,6 +2230,7 @@ NotebookStreamEvent: TypeAlias = Annotated[
     | ModelEvent
     | CustomEvent
     | ModelUpdateEvent
+    | ModelPayloadEvent
     | NotebookRemovedEvent
     | CellRemovedEvent
     | RuntimeRemovedEvent

@@ -705,6 +705,26 @@ class Notebook:
             raise
         return Ok(protocol.ModelAccepted(id=model_id, request_id=request_id))
 
+    def send_model(
+        self,
+        model_id: protocol.ModelId,
+        body: protocol.SendModelRequest,
+        *,
+        request_id: str,
+    ) -> Result[protocol.ModelAccepted, NoRuntime]:
+        self._require_open()
+        runtime = self._require_runtime()
+        if not runtime.ok:
+            return Err(runtime.error)
+        if model_id not in self._models:
+            raise NotFound(f"model {model_id} does not exist")
+        if not isinstance(self.backend, be.ModelMessageBackend):
+            raise Unsupported("This runtime does not support model messages")
+        self.backend.send_model(
+            model_id, body, lambda message: self._publish(message, request_id)
+        )
+        return Ok(protocol.ModelAccepted(id=model_id, request_id=request_id))
+
     def _model_outcome(
         self, update: protocol.ModelUpdate, request_id: str | None
     ) -> None:
@@ -744,6 +764,8 @@ class Notebook:
                 protocol.ModelUpdate(id=model_id, outcome="failed", state={}),
                 key,
             )
+        if isinstance(self.backend, be.ModelMessageBackend):
+            self.backend.forget_model(model_id)
         del self._models[model_id]
         self._remove(protocol.Model, model_id, request_id)
 

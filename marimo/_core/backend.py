@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 from marimo._core import protocol
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
     from marimo._core.document import Document
 
@@ -147,6 +147,18 @@ class ModelBackend(Protocol):
         state: dict[str, Any],
         request_id: str,
     ) -> None: ...
+
+
+@runtime_checkable
+class ModelMessageBackend(Protocol):
+    def send_model(
+        self,
+        model_id: protocol.ModelId,
+        body: protocol.SendModelRequest,
+        reply: Callable[[protocol.ModelPayload], None],
+    ) -> None: ...
+
+    def forget_model(self, model_id: protocol.ModelId) -> None: ...
 
 
 @dataclass(frozen=True)

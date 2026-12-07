@@ -19,6 +19,7 @@ export {
   createNotebookReplica,
   type NotebookReplica,
 } from "./replica";
+export { ModelRpcError } from "./model-rpc";
 export type { Document } from "./resources/document";
 export {
   type Execution,

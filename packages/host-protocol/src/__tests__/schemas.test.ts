@@ -33,6 +33,8 @@ const records = {
   "../experimental/model/fixtures/model.json": ExperimentalSchemas.Model,
   "../experimental/model/fixtures/update-request.json":
     ExperimentalSchemas.UpdateModelRequest,
+  "../experimental/model/fixtures/send-request.json":
+    ExperimentalSchemas.SendModelRequest,
   "../experimental/model/fixtures/accepted.json":
     ExperimentalSchemas.ModelAccepted,
   "execution-restored.json": S.Execution,

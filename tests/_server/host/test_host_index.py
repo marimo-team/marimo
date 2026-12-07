@@ -268,6 +268,7 @@ def test_untitled_notebooks_offer_editing_and_the_runtime(
         "notebook.extensions.breakpoints.replace",
         "notebook.extensions.configuration.set",
         "model.update",
+        "model.send",
         "runtime.start",
         "runtime.stop",
         "runtime.restart",

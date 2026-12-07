@@ -89,6 +89,7 @@ const notebook = HttpApiBuilder.group(Host.Api, "Notebook", (handlers) =>
     save,
     update: unavailable,
     updateModel,
+    sendModel: unavailable,
   }),
 );
 const admit = Layer.succeed(

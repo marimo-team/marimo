@@ -29,9 +29,17 @@ event: model.update
 data: {"update":{"id":"Hbol-x7Qa","outcome":"applied","state":{"value":7}},"time":"2026-10-01T09:21:09Z"}
 
 id: 46
+event: model.message
+data: {"message":{"id":"Hbol-t4Kd","payload":{"contract":"marimo.rpc.v1","type":"result","value":{"size_bytes":128}}},"request_id":"c3f1d2a4-6b7e-4890-a1c2-9d8e7f6a5b40","time":"2026-10-01T09:21:12Z"}
+
+id: 47
+event: model.message
+data: {"message":{"id":"Hbol-t4Kd","payload":{"contract":"marimo.custom.v1","content":{"progress":0.5}},"buffers":["AAEC"]},"time":"2026-10-01T09:21:13Z"}
+
+id: 48
 event: model.removed
 data: {"id":"Hbol-x7Qa","request_id":"9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d","time":"2026-10-01T09:22:00Z"}
 
-id: 47
+id: 49
 event: model
 data: {"model":{"id":"Hbol-m2Lp","contract":"marimo.ui.slider.v1","config":{"start":0,"stop":10,"step":1,"label":"x"},"state":{"value":3}},"request_id":"9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d","time":"2026-10-01T09:22:00Z"}

@@ -1,5 +1,5 @@
 # Copyright 2026 Marimo. All rights reserved.
-"""Widget model lifetime and writes through the notebook API."""
+"""Widget model lifetime, writes, and messages through the notebook API."""
 
 from __future__ import annotations
 
@@ -344,8 +344,10 @@ def _():
             ]
 
 
-@pytest.mark.parametrize("mode", ["single", "multi"])
-async def test_table_row_selection(tmp_path: Path, mode: str) -> None:
+@asynccontextmanager
+async def table_host(
+    tmp_path: Path, mode: str
+) -> AsyncIterator[tuple[Starlette, str, Response, list[str]]]:
     pytest.importorskip("pandas")
     source = """import marimo
 app = marimo.App()
@@ -355,7 +357,12 @@ def _():
     import marimo as mo
     import pandas as pd
     positional = mo.ui.table(["banana", "apple"])
-    table = mo.ui.table(pd.DataFrame({"fruit": ["banana", "apple"]}), selection=MODE, initial_selection=[0])
+    table = mo.ui.table(
+        pd.DataFrame({"fruit": ["banana", "apple"]}),
+        selection=MODE,
+        initial_selection=[0],
+        style_cell=lambda _row, _column, _value: {"color": "green"},
+    )
     table
     return (table,)
 
@@ -376,6 +383,12 @@ def _(table):
             if r.get("event") == "cell"
         ]
         await run_cells(app, base, first, cells, "create-table")
+        yield app, base, first, cells
+
+
+@pytest.mark.parametrize("mode", ["single", "multi"])
+async def test_table_row_selection(tmp_path: Path, mode: str) -> None:
+    async with table_host(tmp_path, mode) as (app, base, first, _):
         async with model_stream(app, base) as observer:
             [model] = [
                 r["data"]["model"]
@@ -426,3 +439,154 @@ def _(table):
                     if r.get("event") == "console"
                 ),
             )
+
+
+async def test_table_model_rpc(tmp_path: Path) -> None:
+    async with table_host(tmp_path, "single") as (app, base, first, cells):
+        async with model_stream(app, base) as observer:
+            [model] = [
+                r["data"]["model"]
+                for r in observer.records
+                if r.get("event") == "model"
+            ]
+            assert model["contract"] == "marimo.ui.table.v1"
+            assert model["state"] == {"value": [0]}
+            first_live = len(first.records)
+            path = f"{base}/models/{model['id']}/send"
+            call = {
+                "contract": "marimo.rpc.v1",
+                "type": "call",
+                "function": "get_size_bytes",
+                "args": {},
+            }
+
+            malformed = await finished(
+                app,
+                "POST",
+                path,
+                headers=key("malformed"),
+                body=json.dumps({"message": {**call, "args": []}}).encode(),
+            )
+            assert malformed.status == 400, malformed.body
+            calls = [
+                ("size", call),
+                ("size", call),
+                ("metadata", {**call, "function": "get_export_metadata"}),
+                (
+                    "search",
+                    {
+                        **call,
+                        "function": "search",
+                        "args": {
+                            "page_size": 1,
+                            "page_number": 0,
+                            "query": "apple",
+                        },
+                    },
+                ),
+                ("missing", {**call, "function": "_get_export_metadata"}),
+                ("invalid-args", {**call, "args": {"unexpected": True}}),
+            ]
+            for request_id, message in calls:
+                accepted = await finished(
+                    app,
+                    "POST",
+                    path,
+                    headers=key(request_id),
+                    body=json.dumps({"message": message}).encode(),
+                )
+                assert accepted.status == 202, accepted.body
+                assert accepted.json() == {
+                    "id": model["id"],
+                    "request_id": request_id,
+                }
+
+            # The kernel queues this run after the calls.
+            await run_cells(app, base, first, [cells[1]], "barrier")
+            live = first.records[first_live:]
+            [run] = [
+                r["data"]
+                for r in live
+                if r.get("event") == "run"
+                and r["data"]["run"]["state"]["status"] == "completed"
+            ]
+            assert run["request_id"] == "barrier"
+            model_events = [
+                r for r in live if r.get("event", "").startswith("model")
+            ]
+            request_ids = {request_id for request_id, _ in calls}
+            expected_events = ["model.message"] * len(request_ids)
+            assert [r["event"] for r in model_events] == expected_events
+            await wait_for(
+                observer,
+                lambda s: s.names().count("model.message") >= len(request_ids),
+            )
+            assert observer.names() == ["model", "ready"] + expected_events
+            assert [
+                r
+                for r in observer.records
+                if r.get("event") == "model.message"
+            ] == model_events
+
+            payloads = {}
+            for event in model_events:
+                data = event["data"]
+                assert data["time"]
+                assert data["message"]["id"] == model["id"]
+                payloads[data["request_id"]] = data["message"]["payload"]
+            assert payloads.keys() == request_ids
+            result = payloads["size"]
+            size = result["value"]["size_bytes"]
+            assert type(size) is int
+            assert size > 0
+            assert result == {
+                "contract": "marimo.rpc.v1",
+                "type": "result",
+                "value": {"size_bytes": size},
+            }
+            assert payloads["metadata"] == {
+                "contract": "marimo.rpc.v1",
+                "type": "result",
+                "value": {
+                    "geometry_columns": [],
+                    "primary_geometry_column": None,
+                    "default_geometry_column": None,
+                    "formats": {},
+                },
+            }
+            search = payloads["search"]
+            assert search["contract"] == "marimo.rpc.v1"
+            assert search["type"] == "result"
+            assert search["value"]["total_rows"] == 1
+            [row] = json.loads(search["value"]["data"])
+            assert row["fruit"] == "apple"
+            assert search["value"]["cell_styles"] == {
+                "1": {"fruit": {"color": "green"}}
+            }
+            for request_id, code in [
+                ("missing", "not-found"),
+                ("invalid-args", "invalid-args"),
+            ]:
+                payload = payloads[request_id]
+                assert payload["contract"] == "marimo.rpc.v1"
+                assert payload["type"] == "error"
+                assert payload["code"] == code
+
+            assert [
+                r["data"]["console"]["content"].get("text", "").strip()
+                for r in first.records
+                if r.get("event") == "console"
+            ].count("selection ['banana']") == 2
+            async with model_stream(app, base) as late:
+                assert late.names() == ["model", "ready"]
+                assert late.records[0]["data"]["model"] == model
+
+            await run_cells(app, base, first, cells, "replace-table")
+            stale = await finished(
+                app,
+                "POST",
+                path,
+                headers=key("stale"),
+                body=json.dumps({"message": call}).encode(),
+            )
+            assert stale.status == 404, stale.body

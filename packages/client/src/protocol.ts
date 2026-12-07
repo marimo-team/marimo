@@ -1794,6 +1794,59 @@ export const ModelUpdateEvent = zod
 export type ModelUpdateEvent = zod.input<typeof ModelUpdateEvent>;
 export type ModelUpdateEventOutput = zod.output<typeof ModelUpdateEvent>;
 
+export const ModelPayload = zod
+  .object({
+    id: ModelId,
+    payload: JsonValue.describe(
+      "What the runtime sent, defined by the message contract it names. Hosts deliver it without reading it.",
+    ),
+    buffers: zod
+      .array(zod.string())
+      .optional()
+      .describe(
+        "Binary data that accompanies the message, each base64-encoded.",
+      ),
+  })
+  .describe(
+    "One message from the runtime to the views of a model. It is replayed\nwhile event history is retained and never appears in a snapshot.\n",
+  );
+
+export type ModelPayload = zod.input<typeof ModelPayload>;
+export type ModelPayloadOutput = zod.output<typeof ModelPayload>;
+
+export const ModelPayloadMessage = zod
+  .object({
+    message: ModelPayload,
+    request_id: zod
+      .string()
+      .optional()
+      .describe(
+        "The `Idempotency-Key` of the request that caused this event. Omitted when no request did.",
+      ),
+    time: Timestamp.describe(
+      "When the host published this event. Preserved on replay.",
+    ),
+  })
+  .describe("The data of a `model.message` event.");
+
+export type ModelPayloadMessage = zod.input<typeof ModelPayloadMessage>;
+export type ModelPayloadMessageOutput = zod.output<typeof ModelPayloadMessage>;
+
+export const ModelPayloadEvent = zod
+  .object({
+    event: zod.enum(["model.message"]),
+    id: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe("The resume cursor. Omitted on snapshot and reset events."),
+    data: ModelPayloadMessage,
+  })
+  .describe("The `model.message` event, carried by the notebook stream.");
+
+export type ModelPayloadEvent = zod.input<typeof ModelPayloadEvent>;
+export type ModelPayloadEventOutput = zod.output<typeof ModelPayloadEvent>;
+
 export const ProjectRemovedMessage = zod
   .object({
     request_id: zod
@@ -2224,6 +2277,7 @@ export const Event = zod
     MarimoConfigurationEvent,
     CustomEvent,
     ModelUpdateEvent,
+    ModelPayloadEvent,
     ProjectRemovedEvent,
     NotebookRemovedEvent,
     CellRemovedEvent,
@@ -2282,6 +2336,7 @@ export const NotebookStreamEvent = zod
     MarimoConfigurationEvent,
     CustomEvent,
     ModelUpdateEvent,
+    ModelPayloadEvent,
     NotebookRemovedEvent,
     CellRemovedEvent,
     RuntimeRemovedEvent,
@@ -2675,6 +2730,23 @@ export const ModelAccepted = zod
 
 export type ModelAccepted = zod.input<typeof ModelAccepted>;
 export type ModelAcceptedOutput = zod.output<typeof ModelAccepted>;
+
+export const SendModelRequest = zod
+  .strictObject({
+    message: JsonValue.describe(
+      "The message, defined by the message contract it names. Hosts deliver it without reading it.",
+    ),
+    buffers: zod
+      .array(zod.string())
+      .optional()
+      .describe(
+        "Binary data that accompanies the message, each base64-encoded.",
+      ),
+  })
+  .describe("A message for a model.");
+
+export type SendModelRequest = zod.input<typeof SendModelRequest>;
+export type SendModelRequestOutput = zod.output<typeof SendModelRequest>;
 
 export const UpdateModelRequest = zod
   .strictObject({

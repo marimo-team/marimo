@@ -9,6 +9,7 @@ import { Logger } from "@/utils/Logger";
 import { Deferred } from "@/utils/Deferred";
 import { ConnectionState } from "../../../session/types";
 import type { ConnectionStatus } from "../connection";
+import type { NotebookBackend } from "../backend";
 import { createNotebookReplica } from "../replica";
 import { fakeBackend, fixtureEvents, fixtureMessages } from "./fixtures";
 
@@ -24,7 +25,9 @@ interface Attempt {
   stop(status?: ConnectionStatus): void;
 }
 
-function setup() {
+function setup(
+  sendModel?: ReturnType<NotebookBackend["notebook"]>["sendModel"],
+) {
   const attempts: Attempt[] = [];
   const transport: NotebookTransport = ({ cursor, signal }, handlers) =>
     new Promise((resolve, reject) => {
@@ -42,7 +45,11 @@ function setup() {
   const onNotification = vi.fn();
   const checkHealth = vi.fn(async () => true);
   const store = createStore();
-  const backend = fakeBackend({ transport, checkHealth });
+  const fake = fakeBackend({ transport, checkHealth });
+  const backend: NotebookBackend = {
+    ...fake,
+    notebook: (id) => ({ ...fake.notebook(id), sendModel }),
+  };
   const client = createNotebookReplica(store);
   /** Follow the backend until `signal` aborts. */
   const connect = (signal: AbortSignal) => {
@@ -99,6 +106,153 @@ const notebook = {
   operations: ["notebook.edit"],
   modified_at: null,
 };
+
+describe("NotebookReplica model RPC", () => {
+  const table = {
+    id: "table-1",
+    contract: "marimo.ui.table.v1",
+    config: {},
+    state: { value: [] },
+  };
+  const time = "2026-10-01T09:21:00Z";
+
+  async function setupModel(operations = ["model.send"]) {
+    const sendModel =
+      vi.fn<
+        NonNullable<ReturnType<NotebookBackend["notebook"]>["sendModel"]>
+      >();
+    const receipt =
+      Promise.withResolvers<Awaited<ReturnType<typeof sendModel>>>();
+    sendModel.mockReturnValue(receipt.promise);
+    const { connect, opened, client } = setup(sendModel);
+    connect(lifetime().signal);
+    const { receive } = await opened();
+    receive({
+      event: "notebook",
+      data: { notebook: { ...notebook, operations } },
+    });
+    receive({ event: "model", data: { model: table } });
+    receive({ event: "ready", id: "1", data: {} });
+    return {
+      sendModel,
+      receipt,
+      receive,
+      call: (id = table.id) =>
+        client.callModel(id, table.contract, "get_size_bytes", {}),
+      reply: (requestId: string, id: string, payload: unknown) =>
+        receive({
+          event: "model.message",
+          id: "2",
+          data: { message: { id, payload }, request_id: requestId, time },
+        }),
+    };
+  }
+
+  it("waits for a matching model reply and handles it before the receipt", async () => {
+    const { sendModel, receipt, call, reply } = await setupModel();
+    sendModel.mockImplementationOnce((_, __, options) => {
+      const key = options?.idempotencyKey;
+      expect(key).toBeTruthy();
+      const content = { contract: "marimo.rpc.v1", type: "result" };
+      reply(key!, "wrong-model", { ...content, value: null });
+      reply("wrong-key", table.id, { ...content, value: null });
+      reply(key!, table.id, { ...content, value: { size_bytes: 512 } });
+      return receipt.promise;
+    });
+    const result = call();
+    const key = sendModel.mock.calls[0][2]?.idempotencyKey;
+    expect(sendModel).toHaveBeenCalledExactlyOnceWith(
+      table.id,
+      {
+        message: {
+          contract: "marimo.rpc.v1",
+          type: "call",
+          function: "get_size_bytes",
+          args: {},
+        },
+      },
+      { idempotencyKey: key },
+    );
+    await expect(result).resolves.toEqual({ size_bytes: 512 });
+    receipt.resolve({
+      ok: true,
+      status: 202,
+      data: { id: table.id, request_id: key! },
+    });
+  });
+
+  it("rejects a runtime error even after the receipt accepts the call", async () => {
+    const { sendModel, receipt, call, reply } = await setupModel();
+    const result = call();
+    const key = sendModel.mock.calls[0][2]?.idempotencyKey;
+    receipt.resolve({
+      ok: true,
+      status: 202,
+      data: { id: table.id, request_id: key! },
+    });
+    await receipt.promise;
+    reply(key!, table.id, {
+      contract: "marimo.rpc.v1",
+      type: "error",
+      code: "failed",
+      message: "Unable to get size",
+    });
+    await expect(result).rejects.toThrow("Unable to get size");
+    expect(sendModel).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects a failed submission without resending", async () => {
+    const { sendModel, receipt, call } = await setupModel();
+    const result = call();
+    receipt.reject(new Error("Request failed"));
+    await expect(result).rejects.toThrow("Request failed");
+    expect(sendModel).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves the error code and message from the model", async () => {
+    const { sendModel, call, reply } = await setupModel();
+    const result = call();
+    const key = sendModel.mock.calls[0][2]?.idempotencyKey;
+    reply(key!, table.id, {
+      contract: "marimo.rpc.v1",
+      type: "error",
+      code: "not-found",
+      message: "The model does not offer this function",
+    });
+    await expect(result).rejects.toMatchObject({
+      code: "not-found",
+      message: "The model does not offer this function",
+    });
+    expect(sendModel).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [{ event: "reset", data: {} }, "Model connection ended"],
+    [
+      { event: "model.removed", id: "2", data: { id: table.id, time } },
+      "Model was removed",
+    ],
+  ])("rejects a pending call on %o", async (event, message) => {
+    const { sendModel, call, receive } = await setupModel();
+    const result = call();
+    receive(event);
+    await expect(result).rejects.toThrow(message);
+    expect(sendModel).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks the model and advertised operation before sending", async () => {
+    const withoutCapability = await setupModel([]);
+    const withCapability = await setupModel();
+    await expect(withoutCapability.call()).rejects.toThrow(
+      "Model messaging is unavailable",
+    );
+    await expect(withCapability.call("unknown")).rejects.toThrow(
+      "Model messaging is unavailable",
+    );
+    expect(withoutCapability.sendModel).not.toHaveBeenCalled();
+    expect(withCapability.sendModel).not.toHaveBeenCalled();
+  });
+});
 
 describe("NotebookReplica lifetime", () => {
   it("ends the previous connection when it connects again", async () => {

@@ -26,6 +26,7 @@ Body: TypeAlias = (
     | protocol.Host
     | protocol.Input
     | protocol.Model
+    | protocol.ModelPayload
     | protocol.ModelUpdate
     | protocol.Notebook
     | protocol.Output
@@ -62,6 +63,7 @@ RecordEvent: TypeAlias = (
     | protocol.HostEvent
     | protocol.InputEvent
     | protocol.ModelEvent
+    | protocol.ModelPayloadEvent
     | protocol.ModelUpdateEvent
     | protocol.NotebookEvent
     | protocol.OutputEvent
@@ -164,6 +166,14 @@ def record(
             return protocol.ModelEvent(
                 protocol.ModelMessage(
                     model=value, request_id=request_id, time=time
+                )
+            )
+        case protocol.ModelPayload():
+            if isinstance(time, UnsetType):
+                raise ValueError("ModelPayloadEvent requires an emission time")
+            return protocol.ModelPayloadEvent(
+                protocol.ModelPayloadMessage(
+                    message=value, request_id=request_id, time=time
                 )
             )
         case protocol.ModelUpdate():

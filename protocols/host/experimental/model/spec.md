@@ -6,7 +6,8 @@ The output of an execution refers to a model by id, and a client places a view
 there.
 
 A model names a **contract**, such as `marimo.ui.slider.v1`, that defines its
-`config`, its `state`, and the functions it offers. Hosts deliver records without interpreting their contents. Clients MUST keep a model whose contract
+`config`, its `state`, and the functions it offers. Hosts deliver models and
+their messages without reading them. Clients MUST keep a model whose contract
 they do not recognize and MUST NOT write to it.
 
 The [slider contract](contracts/slider.v1.json) defines the fields for
@@ -57,5 +58,35 @@ record before the outcome. Both events carry the same request key when the
 change has one. A client can follow the current state through `model` and
 `model.removed` alone. A failed or unchanged write publishes only the outcome.
 
-The [Effect module](../../../../packages/host-protocol/src/experimental/features/model.ts) defines the record, update operation, and event formats.
-The [examples](fixtures/) show complete requests and events.
+## Messages
+
+`model.send` delivers a message to a model. The stream does not repeat it.
+Messages the runtime sends arrive as `model.message` events. They are replayed
+while event history is retained and never appear in a snapshot.
+
+A message names its own contract, which defines whether it has a reply and
+which reply ends an exchange. Replaying a message MUST NOT run anything again.
+
+A client can call any function registered on a live model through the
+[function call contract](contracts/rpc.v1.json), `marimo.rpc.v1`. The client
+supplies the function name and its arguments. The kernel looks up that name
+in the target model's function registry. Each function keeps its existing
+argument schema, result format, and effects. The editor uses the same route
+for the functions declared by a model's plugin.
+
+For example, a table's `search` takes `page_number`, `page_size`, and an
+optional `query`. It returns a page and updates the table's current search
+result. A later `get_size_bytes` call with `args: {}` estimates the size of
+that result. Both calls preserve the selected source row IDs.
+
+A client subscribes to model events before sending the call. The host returns
+`202`. Each observer gets one terminal `result` or `error` message with the
+model ID and the request's idempotency key. A call can finish before the HTTP
+response reaches the client. An unknown function gives `not-found`, invalid
+function arguments give `invalid-args`, and an execution failure gives
+`failed`. Model removal settles pending calls with `removed`. After 30 seconds
+a pending call gets `timeout` and the kernel can still finish its work. A
+stream reset leaves the caller's outcome unknown.
+
+The [Effect module](../../../../packages/host-protocol/src/experimental/features/model.ts) defines the message formats and operations.
+The [examples](fixtures/) show complete messages.

@@ -1,0 +1,8 @@
+{
+  "message": {
+    "contract": "marimo.rpc.v1",
+    "type": "call",
+    "function": "get_size_bytes",
+    "args": {}
+  }
+}

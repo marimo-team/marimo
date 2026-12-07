@@ -1,17 +1,25 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { act } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
+import { createStore, Provider } from "jotai";
+import { createElement } from "react";
 import ReactDOM from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { z } from "zod";
+import { MockExecutions } from "@/__mocks__/executions";
 import { MarimoValueInputEvent } from "@/core/dom/events";
 import { FUNCTIONS_REGISTRY } from "@/core/functions/FunctionRegistry";
 import type { FunctionCallResultMessage } from "@/core/kernel/messages";
-import { FunctionNotFoundError } from "@/utils/errors";
+import { viewStateAtom } from "@/core/mode";
+import { ModelRpcError, type NotebookReplica } from "@/core/notebook/replica";
+import { CellNotInitializedError, FunctionNotFoundError } from "@/utils/errors";
+import { FilterGroupSchema } from "../../impl/data-frames/schema";
 import {
   isCustomMarimoElement,
+  PluginSlot,
   registerReactComponent,
 } from "../registerReactComponent";
+import { rpc, type PluginFunctions } from "../rpc";
 
 vi.mock("@/core/functions/FunctionRegistry", () => ({
   FUNCTIONS_REGISTRY: { request: vi.fn() },
@@ -353,6 +361,204 @@ describe("plugin function: not-found recovery", () => {
     const promise = run({});
     await expect(promise).rejects.toThrow("boom");
     expect(requestMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("plugin function: model messaging", () => {
+  function mount(marked: boolean, inCell = false) {
+    const store = createStore();
+    const replica = MockExecutions.seed(store, []);
+    const callModel = vi.fn<NotebookReplica["callModel"]>();
+    replica.callModel = callModel;
+    store.set(viewStateAtom, { mode: "edit", cellAnchor: null });
+    const wrapper = document.createElement("marimo-ui-element");
+    wrapper.setAttribute("object-id", "table-1");
+    wrapper.toggleAttribute("data-host-model", marked);
+    const host = document.createElement("div");
+    wrapper.append(host);
+    if (inCell) {
+      const cell = document.createElement("div");
+      cell.id = "cell-table";
+      cell.append(wrapper);
+    }
+    let functions: PluginFunctions = {};
+    render(
+      createElement(
+        Provider,
+        { store },
+        createElement(PluginSlot, {
+          hostElement: host,
+          getInitialValue: () => 0,
+          plugin: {
+            tagName: "marimo-test-table",
+            validator: z.any(),
+            model: {
+              contract: "marimo.ui.table.v1",
+              isValue: (value): value is number => typeof value === "number",
+            },
+            functions: {
+              get_size_bytes: rpc
+                .input(z.object({}))
+                .output(z.object({ size_bytes: z.number() })),
+              search: rpc
+                .input(
+                  z.object({
+                    sort: z.array(z.unknown()).optional(),
+                    query: z.string().optional(),
+                    filters: FilterGroupSchema.optional(),
+                    page_number: z.number(),
+                    page_size: z.number(),
+                  }),
+                )
+                .output(z.object({ data: z.array(z.unknown()) })),
+            },
+            render: (props) => {
+              functions = props.functions;
+              return createElement("div");
+            },
+          },
+        }),
+      ),
+    );
+    return { functions, callModel, store, wrapper };
+  }
+
+  beforeEach(() => {
+    requestMock.mockReset();
+    requestMock.mockResolvedValue({
+      function_call_id:
+        "call-id" as FunctionCallResultMessage["function_call_id"],
+      status: { code: "ok" },
+      found: true,
+      return_value: { size_bytes: 64 },
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  test("validates input and output for model calls", async () => {
+    const { functions, callModel } = mount(true);
+    callModel
+      .mockResolvedValueOnce({ size_bytes: 32 })
+      .mockResolvedValueOnce({ size_bytes: "invalid" });
+    await expect(functions.get_size_bytes(null)).rejects.toThrow(
+      "expected object",
+    );
+    expect(callModel).not.toHaveBeenCalled();
+    await expect(functions.get_size_bytes({})).resolves.toEqual({
+      size_bytes: 32,
+    });
+    expect(callModel).toHaveBeenCalledExactlyOnceWith(
+      "table-1",
+      "marimo.ui.table.v1",
+      "get_size_bytes",
+      {},
+    );
+    await expect(functions.get_size_bytes({})).rejects.toThrow(
+      "expected number",
+    );
+    expect(requestMock).not.toHaveBeenCalled();
+  });
+
+  test("sends a search through the model and omits undefined arguments", async () => {
+    const { functions, callModel } = mount(true);
+    const result = { data: [{ city: "Lyon" }] };
+    callModel.mockResolvedValue(result);
+    const page = {
+      query: "",
+      page_number: 0,
+      page_size: 10,
+      filters: {
+        type: "group",
+        operator: "and",
+        children: [],
+        negate: false,
+      },
+    };
+    await expect(
+      functions.search({ ...page, sort: undefined }),
+    ).resolves.toEqual(result);
+    expect(callModel).toHaveBeenCalledExactlyOnceWith(
+      "table-1",
+      "marimo.ui.table.v1",
+      "search",
+      page,
+    );
+    expect(requestMock).not.toHaveBeenCalled();
+  });
+
+  test("uses the model call while presenting an edit session", async () => {
+    const { functions, callModel, store } = mount(true);
+    callModel.mockResolvedValue({ size_bytes: 32 });
+    store.set(viewStateAtom, { mode: "present", cellAnchor: null });
+    await expect(functions.get_size_bytes({})).resolves.toEqual({
+      size_bytes: 32,
+    });
+    expect(callModel).toHaveBeenCalledTimes(1);
+    expect(requestMock).not.toHaveBeenCalled();
+  });
+
+  test.each([false, true])(
+    "blocks RPC from an uninitialized cell (host model: %s)",
+    async (marked) => {
+      const { functions, callModel } = mount(marked, true);
+      await expect(functions.get_size_bytes({})).rejects.toBeInstanceOf(
+        CellNotInitializedError,
+      );
+      expect(callModel).not.toHaveBeenCalled();
+      expect(requestMock).not.toHaveBeenCalled();
+    },
+  );
+
+  test("a replacement model receives only new calls", async () => {
+    const { functions, callModel, wrapper } = mount(true);
+    const reply = Promise.withResolvers<never>();
+    callModel
+      .mockReturnValueOnce(reply.promise)
+      .mockResolvedValueOnce({ size_bytes: 64 });
+    const pending = functions.get_size_bytes({});
+    wrapper.setAttribute("object-id", "table-2");
+    reply.reject(
+      new ModelRpcError("not-found", "The model does not offer this function"),
+    );
+    await expect(pending).rejects.toBeInstanceOf(FunctionNotFoundError);
+    expect(callModel).toHaveBeenCalledExactlyOnceWith(
+      "table-1",
+      "marimo.ui.table.v1",
+      "get_size_bytes",
+      {},
+    );
+    expect(requestMock).not.toHaveBeenCalled();
+    await expect(functions.get_size_bytes({})).resolves.toEqual({
+      size_bytes: 64,
+    });
+    expect(callModel).toHaveBeenLastCalledWith(
+      "table-2",
+      "marimo.ui.table.v1",
+      "get_size_bytes",
+      {},
+    );
+  });
+
+  test.each([
+    { case: "an unmarked table", marked: false, isStatic: false },
+    { case: "a static export", marked: true, isStatic: true },
+  ])("uses the legacy call for $case", async ({ marked, isStatic }) => {
+    if (isStatic) {
+      vi.stubGlobal("__MARIMO_STATIC__", { files: {} });
+    }
+    const { functions, callModel } = mount(marked, isStatic);
+    await expect(functions.get_size_bytes({})).resolves.toEqual({
+      size_bytes: 64,
+    });
+    expect(callModel).not.toHaveBeenCalled();
+    expect(requestMock).toHaveBeenCalledExactlyOnceWith({
+      functionName: "get_size_bytes",
+      namespace: "table-1",
+      args: {},
+    });
   });
 });
 

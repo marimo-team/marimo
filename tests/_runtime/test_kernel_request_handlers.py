@@ -6,17 +6,25 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from marimo._core import protocol
+from marimo._messaging.notification import (
+    FunctionCallResultNotification,
+    HumanReadableStatus,
+    ModelReplyNotification,
+)
 from marimo._runtime.commands import (
     ExecuteCellCommand,
     ExecuteCellsCommand,
     ExecuteScratchpadCommand,
     InstallPackagesCommand,
+    InvokeFunctionCommand,
+    InvokeModelFunctionCommand,
     ModelCommand,
     ModelUpdateMessage,
     UpdateAgentAttachmentsCommand,
 )
 from marimo._runtime.kernel_request_handlers import KernelRequestHandlers
-from marimo._types.ids import CellId_t, WidgetModelId
+from marimo._types.ids import CellId_t, RequestId, WidgetModelId
 from tests._messaging.mocks import MockStream
 
 if TYPE_CHECKING:
@@ -96,11 +104,12 @@ async def test_package_install_rerun_completes_its_run(
     mocked_kernel: MockedKernel,
 ) -> None:
     kernel = mocked_kernel.k
-    kernel._maybe_register_cell("a", "import math", stale=False)
+    cell_id = CellId_t("a")
+    kernel._maybe_register_cell(cell_id, "import math", stale=False)
 
     async def install(request: InstallPackagesCommand) -> None:
         del request
-        await kernel.maybe_autorun_cells({CellId_t("a")})
+        await kernel.maybe_autorun_cells({cell_id})
 
     with patch.object(
         kernel.packages_callbacks,
@@ -244,6 +253,128 @@ class TestReceiveModelMessage:
             await handlers._handle_receive_model_message(model_command)
 
             mock_set_ui.assert_awaited_once()
+
+
+async def test_model_function_uses_legacy_argument_parsing(
+    mocked_kernel: MockedKernel,
+) -> None:
+    pytest.importorskip("pandas")
+    kernel = mocked_kernel.k
+    await kernel.router.dispatch(
+        ExecuteCellsCommand(
+            execution_requests=[
+                ExecuteCellCommand(
+                    cell_id=CellId_t("table"),
+                    code=(
+                        "import marimo as mo\n"
+                        "import pandas as pd\n"
+                        "table = mo.ui.table(pd.DataFrame({'value': [1]}), "
+                        "selection='single')"
+                    ),
+                )
+            ]
+        )
+    )
+    model_id = kernel.globals["table"]._id
+    for command in (InvokeFunctionCommand, InvokeModelFunctionCommand):
+        await kernel.router.dispatch(
+            command(
+                function_call_id=RequestId("call-id"),
+                namespace=model_id,
+                function_name="get_size_bytes",
+                args={"_metadata": True},
+            )
+        )
+
+    messages = MockStream(mocked_kernel.stream).parsed_operations
+    [legacy] = [
+        msg
+        for msg in messages
+        if isinstance(msg, FunctionCallResultNotification)
+    ]
+    [model] = [
+        msg for msg in messages if isinstance(msg, ModelReplyNotification)
+    ]
+    assert legacy.status.code == "ok"
+    assert model.message.payload == {
+        "contract": "marimo.rpc.v1",
+        "type": "result",
+        "value": legacy.return_value,
+    }
+
+
+async def test_model_function_reports_failure_details(
+    mocked_kernel: MockedKernel,
+) -> None:
+    kernel = mocked_kernel.k
+    request = InvokeModelFunctionCommand(
+        function_call_id=RequestId("call-id"),
+        namespace="model-id",
+        function_name="search",
+        args={},
+    )
+    status = HumanReadableStatus(code="error", message="Table is unavailable")
+    with patch.object(
+        kernel,
+        "function_call_request",
+        new=AsyncMock(return_value=(status, None, True)),
+    ):
+        await kernel.router.dispatch(request)
+
+    [reply] = [
+        message
+        for message in MockStream(mocked_kernel.stream).parsed_operations
+        if isinstance(message, ModelReplyNotification)
+    ]
+    assert reply.message.payload == {
+        "contract": "marimo.rpc.v1",
+        "type": "error",
+        "code": "failed",
+        "message": status.message,
+    }
+
+
+async def test_model_function_reports_encoding_failure(
+    mocked_kernel: MockedKernel,
+) -> None:
+    kernel = mocked_kernel.k
+    request = InvokeModelFunctionCommand(
+        function_call_id=RequestId("call-id"),
+        namespace="model-id",
+        function_name="get_result",
+        args={},
+    )
+    with patch.object(
+        kernel,
+        "function_call_request",
+        new=AsyncMock(
+            return_value=(
+                HumanReadableStatus(code="ok"),
+                {("a", "b"): 1},
+                True,
+            )
+        ),
+    ):
+        await kernel.router.dispatch(request)
+
+    assert [
+        message
+        for message in MockStream(mocked_kernel.stream).parsed_operations
+        if isinstance(message, ModelReplyNotification)
+    ] == [
+        ModelReplyNotification(
+            message=protocol.ModelPayload(
+                id=protocol.ModelId("model-id"),
+                payload={
+                    "contract": "marimo.rpc.v1",
+                    "type": "error",
+                    "code": "failed",
+                    "message": "Could not encode the model function result",
+                },
+            ),
+            request_id="call-id",
+        )
+    ]
 
 
 @pytest.mark.parametrize(

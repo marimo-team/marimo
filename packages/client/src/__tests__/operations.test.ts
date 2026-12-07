@@ -40,6 +40,7 @@ describe("operations", () => {
       | "runtime.interrupt"
       | "runtime.cancel"
       | "model.update"
+      | "model.send"
     >();
   });
 

@@ -39,6 +39,7 @@ import {
 } from "./resources/executions";
 import type { Results } from "./resources/results";
 import { createModelDrafts } from "./model-drafts";
+import { createModelRpc } from "./model-rpc";
 import { models, type Models } from "./resources/models";
 import { runtime } from "./resources/runtime";
 
@@ -133,6 +134,12 @@ export interface NotebookReplica {
   readonly attachmentsAtom: Atom<readonly Attachment[]>;
   readonly modelDraftsAtom: Atom<ReadonlyMap<string, { value: JsonValue }>>;
   writeModelValue(id: string, value: JsonValue): void;
+  callModel(
+    id: string,
+    contract: string,
+    name: string,
+    args: Record<string, JsonValue>,
+  ): Promise<JsonValue>;
   readonly modelsAtom: Atom<Models>;
   /** The notebook's runtime, null while it has none or the stream is not ready. */
   readonly runtimeAtom: Atom<Runtime | null>;
@@ -284,6 +291,16 @@ export function createNotebookReplica(
     }
     return store.get(backendAtom)?.notebook(notebook.id);
   });
+  const modelRpc = createModelRpc((id, contract) => {
+    const notebook = store.get(notebookAtom);
+    if (
+      !notebook?.operations.includes("model.send") ||
+      store.get(modelsAtom).get(id)?.contract !== contract
+    ) {
+      return;
+    }
+    return store.get(backendAtom)?.notebook(notebook.id);
+  });
   /** The connection this replica follows. Connecting again ends it. */
   let current: { end(): void; reconnect(): Promise<void> } | undefined;
 
@@ -336,12 +353,16 @@ export function createNotebookReplica(
     if (status.state === ConnectionState.CONNECTING) {
       setStream(reducer.resume(store.get(streamAtom)));
     }
+    if (status.state === ConnectionState.CLOSED) {
+      modelRpc.reset();
+    }
     store.set(connectionAtom, status);
   }
 
   /** Drop what the stream reported and show `status`. */
   function clear(status: ConnectionStatus) {
     modelDrafts.reset();
+    modelRpc.reset();
     store.set(followedAtom, {
       stream: reducer.initial,
       retained: null,
@@ -363,6 +384,7 @@ export function createNotebookReplica(
     modelsAtom,
     modelDraftsAtom: modelDrafts.drafts,
     writeModelValue: modelDrafts.write,
+    callModel: modelRpc.call,
     runtimeAtom,
     executionsAtom,
     resultsAtom,
@@ -392,6 +414,7 @@ export function createNotebookReplica(
     function follow(cursor?: string) {
       if (cursor === undefined) {
         modelDrafts.reset();
+        modelRpc.reset();
         pendingNotifications = [];
         setStream(reducer.initial);
       }
@@ -493,12 +516,17 @@ export function createNotebookReplica(
         case "model.update":
           modelDrafts.settle(event.data.update.id, event.data.request_id);
           break;
+        case "model.message":
+          modelRpc.receive(event.data);
+          break;
         case "model.removed":
           modelDrafts.forget(event.data.id);
+          modelRpc.forget(event.data.id);
           break;
         case "reset":
         case "notebook.removed":
           modelDrafts.reset();
+          modelRpc.reset();
           break;
       }
       const after = store.get(streamAtom);

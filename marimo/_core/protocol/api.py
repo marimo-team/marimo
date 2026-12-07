@@ -471,6 +471,34 @@ class Notebook:
             protocol.ModelAccepted, MutationProblem | protocol.NoRuntimeProblem
         ]
 
+    class SendModel:
+        """Send a message to a model."""
+
+        ID: Final = "model.send"
+        METHOD: Final = "POST"
+        PATH: Final = "/notebooks/{notebook_id}/models/{model_id}/send"
+
+        class Params(msgspec.Struct, frozen=True):
+            notebook_id: protocol.NotebookId
+            model_id: protocol.ModelId
+
+        class Headers(msgspec.Struct, frozen=True):
+            idempotency_key: str = msgspec.field(name="idempotency-key")
+
+        class Call(
+            msgspec.Struct,
+            frozen=True,
+            tag_field="operation",
+            tag="model.send",
+        ):
+            params: Notebook.SendModel.Params
+            headers: Notebook.SendModel.Headers
+            body: protocol.SendModelRequest
+
+        Result: TypeAlias = result.Result[
+            protocol.ModelAccepted, MutationProblem | protocol.NoRuntimeProblem
+        ]
+
     class Handlers(Protocol[_ContextT_contra]):
         async def delete(
             self, call: Notebook.Delete.Call, context: _ContextT_contra, /
@@ -562,6 +590,12 @@ class Notebook:
             """Change a model's state."""
             ...
 
+        async def sendModel(
+            self, call: Notebook.SendModel.Call, context: _ContextT_contra, /
+        ) -> Notebook.SendModel.Result:
+            """Send a message to a model."""
+            ...
+
 
 Operation: TypeAlias = (
     type[Host.Create]
@@ -580,6 +614,7 @@ Operation: TypeAlias = (
     | type[Notebook.Update]
     | type[Notebook.Emit]
     | type[Notebook.UpdateModel]
+    | type[Notebook.SendModel]
 )
 
 OPERATIONS: tuple[Operation, ...] = (
@@ -599,6 +634,7 @@ OPERATIONS: tuple[Operation, ...] = (
     Notebook.Update,
     Notebook.Emit,
     Notebook.UpdateModel,
+    Notebook.SendModel,
 )
 
 Call: TypeAlias = (
@@ -618,6 +654,7 @@ Call: TypeAlias = (
     | Notebook.Update.Call
     | Notebook.Emit.Call
     | Notebook.UpdateModel.Call
+    | Notebook.SendModel.Call
 )
 
 Result: TypeAlias = result.Result[
@@ -696,5 +733,9 @@ class Api(Generic[_ContextT_contra]):
             case Notebook.UpdateModel.Call():
                 return answered(
                     202, await self._notebook.updateModel(call, context)
+                )
+            case Notebook.SendModel.Call():
+                return answered(
+                    202, await self._notebook.sendModel(call, context)
                 )
         assert_never(call)

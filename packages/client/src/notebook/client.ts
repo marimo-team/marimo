@@ -217,6 +217,24 @@ class NotebookOperations {
     });
   }
 
+  /**
+   * Send a message to a model.
+   *
+   * What the runtime sends in return arrives on the notebook stream as
+   * `model.message` events that carry the request's key.
+   */
+  public sendModel(
+    modelId: Protocol.Model["id"],
+    message: Protocol.SendModelRequest,
+    options?: MutationOptions,
+  ): Promise<ResultOf<"model.send">> {
+    return this.#send("model.send", {
+      params: { model_id: modelId },
+      body: message,
+      options,
+    });
+  }
+
   #send<Id extends OperationsBelow<Scope>>(
     id: Id,
     call: Parameters<typeof request<Scope, Id>>[2],

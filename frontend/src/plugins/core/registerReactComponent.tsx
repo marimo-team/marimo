@@ -8,7 +8,8 @@
  * component. The factory handles the logic of communicating UI element values
  * to and from the rest of marimo.
  */
-import { Provider } from "jotai";
+import { JsonValue } from "@marimo-team/client/protocol";
+import { Provider, useStore } from "jotai";
 import React, {
   createRef,
   type JSX,
@@ -25,7 +26,7 @@ import ReactDOM, { type Root } from "react-dom/client";
 import useEvent from "react-use-event-hook";
 import { type ZodSchema, z } from "zod";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { HTMLCellId } from "@/core/cells/ids.ts";
+import { findCellId } from "@/core/cells/ids.ts";
 import { isUninstantiated } from "@/core/cells/utils";
 import { cellExecutionInputsAtom, cellExecutionView } from "@/core/executions";
 import { createInputEvent, MarimoValueUpdateEvent } from "@/core/dom/events";
@@ -33,6 +34,8 @@ import { getUIElementObjectId } from "@/core/dom/ui-element";
 import { UIElementRegistry } from "@/core/dom/uiregistry";
 import { FUNCTIONS_REGISTRY } from "@/core/functions/FunctionRegistry";
 import { LocaleProvider } from "@/core/i18n/locale-provider";
+import { ModelRpcError } from "@/core/notebook/replica";
+import { activeNotebookReplicaAtom } from "@/core/session/active-notebook";
 import { store } from "@/core/state/jotai";
 import { isStaticNotebook } from "@/core/static/static-state";
 import {
@@ -91,12 +94,20 @@ export interface IMarimoHTMLElement extends HTMLElement {
 // missing function, long enough to outlast a transient object-id desync.
 const FUNCTION_NOT_FOUND_MAX_RETRIES = 3;
 const FUNCTION_NOT_FOUND_BASE_DELAY_MS = 150;
+const ModelRpcArgs = z.record(z.string(), JsonValue);
 
 interface PluginSlotProps<T> {
   hostElement: HTMLElement;
   plugin: IPlugin<T, unknown>;
   children?: ReactNode | undefined;
   getInitialValue: () => T;
+}
+
+function getHostModelId(host: HTMLElement): string | null {
+  const wrapper = host.parentElement;
+  return wrapper?.hasAttribute("data-host-model") && !isStaticNotebook()
+    ? wrapper.getAttribute("object-id")
+    : null;
 }
 
 /* Handles synchronization of value on behalf of the component */
@@ -114,6 +125,7 @@ function PluginSlotInternal<T>(
   // of them, which requires knowing the previous value up front.
   const latestValue = useRef(value);
   const { theme } = useTheme();
+  const pluginStore = useStore();
 
   const commitValue = (nextValue: T) => {
     latestValue.current = nextValue;
@@ -197,6 +209,7 @@ function PluginSlotInternal<T>(
       return {};
     }
 
+    const modelContract = plugin.model?.contract;
     const methods: PluginFunctions = {};
     for (const [key, schemas] of Objects.entries(plugin.functions)) {
       const { input, output } = schemas as {
@@ -210,20 +223,44 @@ function PluginSlotInternal<T>(
         );
 
         const isStatic = isStaticNotebook();
+        const cellId = findCellId(hostElement);
+        if (
+          cellId &&
+          !isStatic &&
+          isUninstantiated(
+            cellExecutionView(pluginStore.get(cellExecutionInputsAtom), cellId),
+          )
+        ) {
+          throw new CellNotInitializedError();
+        }
 
-        const htmlId = HTMLCellId.findElementThroughShadowDOMs(hostElement)?.id;
-        const cellId = htmlId ? HTMLCellId.parse(htmlId) : null;
-        if (cellId && !isStatic) {
-          // If the cell is not initialized, throw an error
-          // Continue if the cell is static, so we can propagate a clearer error message.
-          const cellNotInitialized = isUninstantiated(
-            cellExecutionView(store.get(cellExecutionInputsAtom), cellId),
+        const modelId = modelContract ? getHostModelId(hostElement) : null;
+        if (modelId && modelContract) {
+          const replica = pluginStore.get(activeNotebookReplicaAtom);
+          invariant(replica, "Model messaging is unavailable");
+          const parsedArgs = prettyParse(input, args[0]);
+          // Plugin schemas can preserve undefined properties that JSON omits.
+          const jsonArgs = prettyParse(
+            ModelRpcArgs,
+            JSON.parse(JSON.stringify(parsedArgs)),
           );
-
-          if (cellNotInitialized) {
-            throw new CellNotInitializedError();
+          try {
+            const result = await replica.callModel(
+              modelId,
+              modelContract,
+              key,
+              jsonArgs,
+            );
+            return prettyParse(output, result);
+          } catch (error) {
+            if (error instanceof ModelRpcError && error.code === "not-found") {
+              throw new FunctionNotFoundError();
+            }
+            throw error;
           }
-        } else {
+        }
+
+        if (!cellId || isStatic) {
           Logger.warn(`Cell ID ${cellId} cannot be found`);
         }
 
@@ -267,7 +304,7 @@ function PluginSlotInternal<T>(
 
     return methods;
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [plugin.functions, hostElement, resetNonce]);
+  }, [plugin.functions, plugin.model, hostElement, pluginStore, resetNonce]);
 
   // If we failed to parse the initial value, render an error
   if (!parsedResult.success) {
@@ -279,13 +316,7 @@ function PluginSlotInternal<T>(
     );
   }
 
-  const wrapper = hostElement.parentElement;
-  const modelId =
-    plugin.model &&
-    wrapper?.hasAttribute("data-host-model") &&
-    !isStaticNotebook()
-      ? wrapper.getAttribute("object-id")
-      : null;
+  const modelId = plugin.model ? getHostModelId(hostElement) : null;
   const props = {
     setValue: setValueAndSendInput,
     value,

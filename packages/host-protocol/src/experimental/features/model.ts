@@ -6,6 +6,7 @@ import { Schema } from "effect";
 import { HttpApiEndpoint, HttpApiSchema, OpenApi } from "effect/http-api";
 import * as P from "../../api/Parameters.ts";
 import { Cursor, event } from "../../internal/events.ts";
+import { JsonValue } from "../../model/Events.ts";
 import { NotebookId, Timestamp } from "../../model/Ids.ts";
 import * as Problems from "../../Problems.ts";
 import { defineFeature } from "../defineFeature.ts";
@@ -59,6 +60,23 @@ export const ModelUpdate = Schema.Struct({
   identifier: "ModelUpdate",
 });
 
+const Buffers = Schema.Array(Schema.String).annotateKey({
+  description: "Binary data that accompanies the message, each base64-encoded.",
+});
+
+export const ModelPayload = Schema.Struct({
+  id: ModelId,
+  payload: JsonValue.annotateKey({
+    description:
+      "What the runtime sent, defined by the message contract it names. Hosts deliver it without reading it.",
+  }),
+  buffers: Schema.optionalKey(Buffers),
+}).annotate({
+  description:
+    "One message from the runtime to the views of a model. It is replayed\nwhile event history is retained and never appears in a snapshot.\n",
+  identifier: "ModelPayload",
+});
+
 // An occurrence has no snapshot form, so it always carries its emission time.
 function occurrence<
   const Name extends string,
@@ -96,6 +114,17 @@ export const UpdateModelRequest = Schema.Struct({
 }).annotate({
   description: "A change to some members of a model's state.",
   identifier: "UpdateModelRequest",
+});
+
+export const SendModelRequest = Schema.Struct({
+  message: JsonValue.annotateKey({
+    description:
+      "The message, defined by the message contract it names. Hosts deliver it without reading it.",
+  }),
+  buffers: Schema.optionalKey(Buffers),
+}).annotate({
+  description: "A message for a model.",
+  identifier: "SendModelRequest",
 });
 
 export const ModelAccepted = Schema.Struct({
@@ -137,6 +166,29 @@ export const Update = HttpApiEndpoint.post(
     "Asks the runtime to change some members of a model's state. The\nresponse acknowledges the request, not the change: the retained\nrecord keeps its state until the runtime reports the outcome. Every\naccepted request produces exactly one `model.update` event with this\nrequest's key, sent to every attachment including the sender, and\nhosts do not merge accepted requests. The outcome is `applied`, also\nwhen the value did not change, or `failed`, when the runtime could\nnot use the value or the model's object no longer exists. A failed\nchange alters nothing.\n\nHosts do not validate the state against the model's contract. An id\nthat names no retained model is `not-found`, including the id of a\nmodel that was removed. If the notebook has no runtime, the host\nanswers `no-runtime`.\n",
   );
 
+export const Send = HttpApiEndpoint.post(
+  "sendModel",
+  "/notebooks/:notebook_id/models/:model_id/send",
+  {
+    params: model,
+    headers: P.idempotent,
+    payload: SendModelRequest,
+    success: [
+      ModelAccepted.pipe(HttpApiSchema.status(202)).annotateKey({
+        description:
+          "The message was accepted. Any reply arrives as `model.message`.",
+      }),
+    ],
+    error: [...Problems.Mutation.members, Problems.NoRuntimeProblem],
+  },
+)
+  .annotate(OpenApi.Identifier, "model.send")
+  .annotate(OpenApi.Summary, "Send a message to a model")
+  .annotate(
+    OpenApi.Description,
+    "Delivers a message to a model in the runtime. The stream does not\nrepeat it. What the runtime sends in return arrives as\n`model.message` events with this request's key, sent to every\nattachment. Whether a message has a reply, and which reply ends an\nexchange, is defined by the message contract and not by the host.\n\nAn id that names no retained model is `not-found`. If the notebook\nhas no runtime, the host answers `no-runtime`.\n",
+  );
+
 export default defineFeature({
   objects: [
     {
@@ -147,9 +199,10 @@ export default defineFeature({
     },
   ],
   notebook: {
-    endpoints: [Update],
+    endpoints: [Update, Send],
     events: [
       occurrence("model.update", { update: ModelUpdate }, "ModelUpdate"),
+      occurrence("model.message", { message: ModelPayload }, "ModelPayload"),
     ],
   },
 });

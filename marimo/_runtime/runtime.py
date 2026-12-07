@@ -127,6 +127,7 @@ from marimo._runtime.commands import (
     ExecuteCellCommand,
     ExecuteStaleCellsCommand,
     InvokeFunctionCommand,
+    InvokeModelFunctionCommand,
     OutOfBandCommand,
     SetBreakpointsCommand,
     UpdateCellConfigCommand,
@@ -147,6 +148,7 @@ from marimo._runtime.context.utils import get_mode
 from marimo._runtime.control_flow import MarimoInterrupt
 from marimo._runtime.execution import ExecutionAttempt
 from marimo._runtime.executor import Executor, resolve_executor
+from marimo._runtime.functions import InvalidModelFunctionArguments
 from marimo._runtime.input_override import getpass_override
 from marimo._runtime.kernel_request_handlers import KernelRequestHandlers
 from marimo._runtime.packages.module_registry import ModuleRegistry
@@ -2891,6 +2893,22 @@ class Kernel:
         function = ctx.function_registry.get_function(
             request.namespace, request.function_name
         )
+        is_model_call = isinstance(request, InvokeModelFunctionCommand)
+        if is_model_call:
+            try:
+                model = ctx.ui_element_registry.get_object(
+                    UIElementId(request.namespace)
+                )
+            except KeyError:
+                model = None
+            if function is None or model is None or not model._model_enabled:
+                return (
+                    HumanReadableStatus(
+                        code="error", title="Function not found"
+                    ),
+                    None,
+                    False,
+                )
         error_title, error_message = "", ""
 
         def debug(title: str, message: str) -> None:
@@ -2958,7 +2976,8 @@ class Kernel:
                 # TODO(akshayka): Do UI elements created in function calls
                 # get cleared from the FE registry? This could be a leak.
                 try:
-                    response = cast(JSONType, function(request.args))
+                    call = function.call_model if is_model_call else function
+                    response = cast(JSONType, call(request.args))
                     if asyncio.iscoroutine(response):
                         response = await response
                         return HumanReadableStatus(code="ok"), response, found
@@ -2972,6 +2991,10 @@ class Kernel:
                     error_message = f"Function call ({request.function_name}) was interrupted by the user"
                     debug(error_title, error_message)
                 except Exception as e:
+                    if is_model_call and isinstance(
+                        e, InvalidModelFunctionArguments
+                    ):
+                        raise
                     error_title = "Exception"
                     error_message = f"Function call (name: {request.function_name}, args: {request.args}) failed with exception {e!s}"
                     LOGGER.info(error_message, exc_info=True)
