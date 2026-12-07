@@ -1,0 +1,11 @@
+{
+  "type": "urn:marimo:problem:validation",
+  "title": "Validation failed",
+  "status": 422,
+  "issues": [
+    {
+      "path": ["items", 0, "name"],
+      "message": "A name is required."
+    }
+  ]
+}

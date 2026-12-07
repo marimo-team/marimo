@@ -1,0 +1,542 @@
+# Copyright 2026 Marimo. All rights reserved.
+from __future__ import annotations
+
+import copy
+from typing import TYPE_CHECKING
+
+import msgspec
+import pytest
+
+from marimo._config.config import DEFAULT_CONFIG
+from marimo._config.manager import MarimoConfigManager, UserConfigStore
+from marimo._core import protocol
+from marimo._core.handlers import dispatch_mutation
+from marimo._core.operations import Mutations
+from marimo._server.extensions.configuration import _generated as api
+from marimo._server.host.bridge import SessionBridge
+from tests._server.host.conftest import FakeSession
+from tests._server.host.test_host_bridge import prepare
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from tests._server.host.conftest import FakeManager
+
+
+@pytest.fixture
+def configured(
+    manager: FakeManager, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    path = tmp_path / "user.toml"
+    path.write_text('# Keep this comment\n[display]\ntheme = "light"\n')
+    store = UserConfigStore()
+    monkeypatch.setattr(store, "get_config_path", lambda: str(path))
+    manager.config_manager = MarimoConfigManager(store)
+    prepare(manager, tmp_path, "a.py", "b.py")
+    (tmp_path / "b.py").write_text("""# /// script
+# [tool.marimo.display]
+# theme = "dark"
+# ///
+import marimo
+app = marimo.App()
+""")
+    bridge = SessionBridge(manager)  # type: ignore[arg-type]
+    bridge.index.refresh()
+    bridge.mutations = Mutations(bridge.host)
+    yield bridge, path
+    bridge.close()
+
+
+async def update(
+    bridge, changes, *, source="user", key="update", notebook_id=None
+):
+    notebook_id = notebook_id or next(
+        record.id
+        for record in bridge.host.notebooks.values()
+        if record.path == "a.py"
+    )
+    raw = {
+        "operation": api.Set.ID,
+        "params": {"notebook_id": notebook_id},
+        "headers": {"idempotency-key": key},
+        "body": {"source_id": source, "changes": changes},
+    }
+    call = msgspec.convert(raw, type=api.Call)
+
+    async def handle():
+        handlers = (await bridge.extensions(notebook_id))._configuration
+        assert handlers is not None
+        return await api.handle(handlers, call)
+
+    return await dispatch_mutation(
+        bridge.mutations,
+        call,
+        notebook_id=notebook_id,
+        key=key,
+        handle=handle,
+    )
+
+
+def records(events):
+    return [
+        event.event.data.marimo_configuration
+        for event in events
+        if isinstance(event.event, api.MarimoConfigurationEvent)
+    ]
+
+
+async def test_configuration_snapshots_propagation_replay_and_runtime_lifetime(
+    configured,
+):
+    bridge, _ = configured
+    bridge.mutations = Mutations(bridge.host)
+    await bridge.open()
+    ids = {record.path: record.id for record in bridge.host.notebooks.values()}
+    first = await bridge.extensions(ids["a.py"])
+    second = await bridge.extensions(ids["b.py"])
+    assert first._configuration is not None
+    assert second._configuration is not None
+    assert bridge.host.peek_notebook(ids["a.py"]).live_runtime is None
+    initial = bridge.initial_events(
+        None, {"marimo.configuration"}, notebook_id=ids["a.py"]
+    )
+    assert [event.event.__struct_config__.tag for event in initial] == [
+        "marimo.configuration",
+        "ready",
+    ]
+    assert records(initial)[0].effective_config["display"]["theme"] == "light"
+    assert (
+        second._configuration.snapshot().effective_config["display"]["theme"]
+        == "dark"
+    )
+    cursor = initial[-1].event.id
+    events = []
+    catalog = []
+    unsubscribes = [
+        bridge.host.subscribe(catalog.append, kinds={"marimo.configuration"}),
+        *(
+            bridge.host.subscribe(events.append, notebook_id=nid)
+            for nid in ids.values()
+        ),
+    ]
+    change = [{"path": ["display", "theme"], "value": "system"}]
+    status, record = await update(bridge, change)
+    assert status == 200
+    assert record.effective_config["display"]["theme"] == "system"
+    # Both complete views change, even when only the sparse user value changes.
+    assert (
+        first._configuration.snapshot().effective_config["display"]["theme"]
+        == "system"
+    )
+    assert (
+        second._configuration.snapshot().effective_config["display"]["theme"]
+        == "dark"
+    )
+    assert (
+        second._configuration.snapshot().source_values["user"]["display"][
+            "theme"
+        ]
+        == "system"
+    )
+    live = [
+        event
+        for event in events
+        if isinstance(event.event, api.MarimoConfigurationEvent)
+    ]
+    assert len(live) == 2
+    assert catalog == []
+    assert all(event.event.data.request_id == "update" for event in live)
+    assert (
+        len(
+            records(
+                bridge.initial_events(
+                    cursor, {"marimo.configuration"}, notebook_id=ids["a.py"]
+                )
+            )
+        )
+        == 1
+    )
+    assert (await update(bridge, change))[0] == 200
+    assert len(records(events)) == 2
+    reset = bridge.initial_events(
+        "expired", {"marimo.configuration"}, notebook_id=ids["a.py"]
+    )
+    assert [event.event.__struct_config__.tag for event in reset] == [
+        "reset",
+        "marimo.configuration",
+        "ready",
+    ]
+    assert reset[1].event.data.request_id is msgspec.UNSET
+    session = FakeSession(str(bridge.index.file_of(ids["a.py"])))
+    first.attach(protocol.RuntimeId("r1"), session)  # type: ignore[arg-type]
+    await update(
+        bridge, [{"path": ["display", "theme"], "unset": True}], key="unset"
+    )
+    assert (
+        session.commands[-1].config["display"]["theme"]
+        == DEFAULT_CONFIG.display.theme
+    )
+    first.detach()
+    assert first._configuration.snapshot() is not None
+    assert records(first.snapshot())
+    for unsubscribe in unsubscribes:
+        unsubscribe()
+
+
+async def test_configuration_validation_is_atomic_and_preserves_toml(
+    configured,
+):
+    bridge, path = configured
+    bridge.mutations = Mutations(bridge.host)
+    initial = path.read_text()
+    invalid = [
+        {"path": ["display", "theme"], "value": "dark"},
+        {"path": ["runtime", "output_max_bytes"], "value": "invalid"},
+    ]
+    status, error = await update(bridge, invalid)
+    assert status == 422
+    assert error == protocol.ValidationProblem(
+        issues=(
+            protocol.ValidationIssue(
+                path=("runtime", "output_max_bytes"),
+                message="Expected `int`",
+            ),
+        )
+    )
+    assert path.read_text() == initial
+    # A validation failure leaves the idempotency key available for correction.
+    status, record = await update(
+        bridge, [{"path": ["display", "theme"], "value": "dark"}]
+    )
+    assert status == 200
+    assert record.source_values["user"] == {"display": {"theme": "dark"}}
+    assert path.read_text().startswith("# Keep this comment\n")
+    assert (
+        await update(
+            bridge,
+            [{"path": ["display", "theme"], "unset": True}],
+            key="unset",
+        )
+    )[0] == 200
+    view = (
+        await bridge.extensions(next(iter(bridge.host.notebooks)))
+    )._configuration
+    assert view.snapshot().source_values["user"] == {"display": {}}
+    assert (await update(bridge, [], source="default", key="readonly"))[
+        0
+    ] == 403
+    assert (await update(bridge, [], source="missing", key="unknown"))[
+        0
+    ] == 404
+    path.write_text("broken = [")
+    assert (
+        await update(
+            bridge,
+            [{"path": ["display", "theme"], "value": "dark"}],
+            key="broken",
+        )
+    )[0] == 500
+    assert path.read_text() == "broken = ["
+
+
+async def test_secret_round_trip_and_failed_activation_keep_persisted_state(
+    configured,
+):
+    bridge, path = configured
+    bridge.mutations = Mutations(bridge.host)
+    path.write_text('[ai.open_ai]\napi_key = "private-key"\n')
+    view = (
+        await bridge.extensions(next(iter(bridge.host.notebooks)))
+    )._configuration
+    assert view is not None
+    view.refresh()
+    assert (
+        view.snapshot().source_values["user"]["ai"]["open_ai"]["api_key"]
+        == "********"
+    )
+    response = await update(
+        bridge, [{"path": ["ai", "open_ai", "api_key"], "value": "********"}]
+    )
+    assert response[0] == 200
+    assert "private-key" in path.read_text()
+    assert "private-key" not in msgspec.json.encode(response[1]).decode()
+
+    def fail(_command):
+        raise RuntimeError("Runtime stopped")
+
+    view.activate = fail
+    status, record = await update(
+        bridge,
+        [{"path": ["display", "theme"], "value": "dark"}],
+        key="activation-fails",
+    )
+    assert status == 200
+    assert record.effective_config["display"]["theme"] == "dark"
+    assert 'theme = "dark"' in path.read_text()
+
+
+def test_configuration_writes_require_an_editable_connection(
+    client, tmp_path, monkeypatch
+):
+    from tests._server.api.endpoints.ws_helpers import headers
+    from tests._server.conftest import get_user_config_manager
+    from tests._server.host.drive import socket_snapshot
+
+    path = tmp_path / "user.toml"
+    path.write_text("")
+    store = get_user_config_manager(client).user_config_mgr
+    monkeypatch.setattr(store, "get_config_path", lambda: str(path))
+    store.changed()
+    with client.websocket_connect(
+        "/ws?session_id=editor", headers=headers("editor")
+    ) as editor:
+        opening = socket_snapshot(editor)
+        notebook_id = next(
+            event["data"]["notebook"]["id"]
+            for event in opening
+            if event["event"] == "notebook"
+        )
+        with client.websocket_connect(
+            "/ws?session_id=viewer&kiosk=true", headers=headers("viewer")
+        ) as viewer:
+            socket_snapshot(viewer)
+            body = {
+                "source_id": "user",
+                "changes": [{"path": ["display", "theme"], "value": "dark"}],
+            }
+            prefix = "/api/marimo/v1/extensions/marimo.configuration"
+            response = client.patch(
+                f"{prefix}/notebooks/{notebook_id}",
+                headers={**headers("viewer"), "Idempotency-Key": "denied"},
+                json=body,
+            )
+            assert response.status_code == 403
+            assert path.read_text() == ""
+            response = client.patch(
+                f"{prefix}/notebooks/{notebook_id}",
+                headers={**headers("editor"), "Idempotency-Key": "permitted"},
+                json=body,
+            )
+            assert response.status_code == 200
+            assert response.json()["source_values"]["user"] == {
+                "display": {"theme": "dark"}
+            }
+
+
+async def test_configuration_routes_edits_to_registered_sources(configured):
+    from marimo._config.store import MemoryConfigStore
+
+    bridge, path = configured
+    workspace = MemoryConfigStore(
+        {"display": {"theme": "dark"}},
+        source_id="workspace",
+        label="Workspace",
+    )
+    bridge._configuration_manager = bridge._configuration_manager.with_partial(
+        workspace
+    )
+    original_user_file = path.read_text()
+    status, record = await update(
+        bridge,
+        [{"path": ["display", "theme"], "value": "system"}],
+        source="workspace",
+    )
+    assert status == 200
+    assert record.source_values == {
+        "user": {"display": {"theme": "light"}},
+        "workspace": {"display": {"theme": "system"}},
+    }
+    assert record.effective_config["display"]["theme"] == "system"
+    assert (
+        api.ConfigurationOrigin(
+            path=("display", "theme"), source_id="workspace"
+        )
+        in record.provenance
+    )
+    assert (
+        api.ConfigurationSource(
+            id="workspace", label="Workspace", writable=True
+        )
+        in record.sources
+    )
+    assert path.read_text() == original_user_file
+    status, record = await update(
+        bridge,
+        [{"path": ["display", "theme"], "unset": True}],
+        source="workspace",
+        key="unset-workspace",
+    )
+    assert status == 200
+    assert record.effective_config["display"]["theme"] == "light"
+    assert record.source_values["workspace"] == {"display": {}}
+    # Edits through another writer refresh the retained record too.
+    workspace.save_config({"display": {"theme": "dark"}})
+    handlers = (
+        await bridge.extensions(
+            next(
+                record.id
+                for record in bridge.host.notebooks.values()
+                if record.path == "a.py"
+            )
+        )
+    )._configuration
+    assert handlers.snapshot().effective_config["display"]["theme"] == "dark"
+
+
+async def test_configuration_reader_is_read_only(configured):
+    from marimo._config.reader import ConfigReader
+
+    class ReadOnlyReader(ConfigReader):
+        def read(self):
+            return {"display": {"theme": "dark"}}
+
+    bridge, _ = configured
+    bridge._configuration_manager = bridge._configuration_manager.with_partial(
+        ReadOnlyReader()
+    )
+    status, _ = await update(
+        bridge,
+        [{"path": ["display", "theme"], "value": "light"}],
+        source="override",
+    )
+    assert status == 403
+    handlers = (
+        await bridge.extensions(
+            next(
+                record.id
+                for record in bridge.host.notebooks.values()
+                if record.path == "a.py"
+            )
+        )
+    )._configuration
+    record = handlers.snapshot()
+    assert (
+        api.ConfigurationSource(
+            id="override", label="Overrides", writable=False
+        )
+        in record.sources
+    )
+    assert "override" not in record.source_values
+    assert record.effective_config["display"]["theme"] == "dark"
+
+
+@pytest.mark.parametrize("source", ["user", "workspace"])
+async def test_sensitive_collection_placeholders_preserve_and_replace_values(
+    configured, source
+):
+    import tomlkit
+
+    from marimo._config.store import MemoryConfigStore
+
+    bridge, path = configured
+    original = {
+        "runtime": {"dotenv": ["/private/config.env"]},
+        "mcp": {
+            "mcpServers": {
+                "example": {
+                    "url": "https://example.invalid/mcp",
+                    "headers": {"Authorization": "test-secret"},
+                    "env": {"PRIVATE_KEY": "private-value"},
+                }
+            }
+        },
+    }
+    if source == "user":
+        path.write_text(tomlkit.dumps(original))
+        store = bridge._configuration_manager.user_config_mgr
+    else:
+        store = MemoryConfigStore(
+            original, source_id=source, label="Workspace"
+        )
+        bridge._configuration_manager = (
+            bridge._configuration_manager.with_partial(store)
+        )
+    view = (
+        await bridge.extensions(next(iter(bridge.host.notebooks)))
+    )._configuration
+    snapshot = view.snapshot()
+    visible = snapshot.source_values[source]
+    assert visible["runtime"]["dotenv"] == "********"
+    servers = copy.deepcopy(visible["mcp"]["mcpServers"])
+    assert servers["example"]["headers"] == "********"
+    assert servers["example"]["env"] == "********"
+    assert (
+        snapshot.effective_config["mcp"]["mcpServers"]["example"]["headers"]
+        == "********"
+    )
+    assert "test-secret" not in msgspec.json.encode(snapshot).decode()
+    assert "PRIVATE_KEY" not in msgspec.json.encode(snapshot).decode()
+
+    servers["example"]["timeout"] = 30
+    changes = [
+        {"path": ["mcp", "mcpServers"], "value": servers},
+        {"path": ["runtime", "dotenv"], "value": "********"},
+    ]
+    status, _ = await update(bridge, changes, source=source)
+    assert status == 200
+    saved = store.read()
+    assert saved["runtime"]["dotenv"] == original["runtime"]["dotenv"]
+    assert saved["mcp"]["mcpServers"]["example"] == {
+        **original["mcp"]["mcpServers"]["example"],
+        "timeout": 30,
+    }
+
+    servers["example"]["timeout"] = "invalid"
+    status, error = await update(bridge, changes, source=source, key="invalid")
+    assert status == 422
+    assert isinstance(error, protocol.ValidationProblem)
+    assert store.read() == saved
+
+    servers["example"]["timeout"] = 10
+    servers["example"]["headers"] = {"Authorization": "replacement"}
+    del servers["example"]["env"]
+    status, _ = await update(
+        bridge, changes, source=source, key="replace-secrets"
+    )
+    assert status == 200
+    saved_server = store.read()["mcp"]["mcpServers"]["example"]
+    assert saved_server["headers"] == {"Authorization": "replacement"}
+    assert "env" not in saved_server
+
+    status, _ = await update(
+        bridge,
+        [
+            {"path": ["mcp", "mcpServers"], "value": {}},
+            {"path": ["runtime", "dotenv"], "unset": True},
+        ],
+        source=source,
+        key="remove-secrets",
+    )
+    assert status == 200
+    assert store.read()["mcp"]["mcpServers"] == {}
+    assert "dotenv" not in store.read()["runtime"]
+
+
+async def test_collection_placeholders_cannot_restore_secrets_from_other_sources(
+    configured,
+):
+    from marimo._config.store import MemoryConfigStore
+
+    bridge, path = configured
+    path.write_text("""[mcp.mcpServers.example]
+url = "https://example.invalid/mcp"
+[mcp.mcpServers.example.headers]
+Authorization = "test-secret"
+""")
+    workspace = MemoryConfigStore({}, source_id="workspace", label="Workspace")
+    bridge._configuration_manager = bridge._configuration_manager.with_partial(
+        workspace
+    )
+    view = (
+        await bridge.extensions(next(iter(bridge.host.notebooks)))
+    )._configuration
+    inherited = view.snapshot().effective_config["mcp"]["mcpServers"]
+    assert inherited["example"]["headers"] == "********"
+    status, _ = await update(
+        bridge,
+        [{"path": ["mcp", "mcpServers"], "value": inherited}],
+        source="workspace",
+    )
+    assert status == 422
+    assert workspace.read() == {}
+    assert "test-secret" in path.read_text()

@@ -5,6 +5,8 @@ import { HttpApiBuilder } from "effect/http-api";
 import * as Problems from "../Problems.ts";
 import * as Host from "../Host.ts";
 
+// @ts-expect-error A validation problem must identify its issues.
+new Problems.ValidationProblem({});
 // @ts-expect-error A decision error must carry the questions to answer.
 new Problems.DecisionRequiredProblem({});
 // @ts-expect-error A failed precondition must carry the current document and cell.
@@ -13,6 +15,9 @@ new Problems.PreconditionFailedProblem({});
 new Problems.NotFoundProblem({ decisions: [] });
 
 export function checkNarrowing(error: typeof Problems.Problem.Type) {
+  if (error._tag === "ValidationProblem") {
+    return error.issues;
+  }
   if (error._tag === "PreconditionFailedProblem") {
     return error.document;
   }

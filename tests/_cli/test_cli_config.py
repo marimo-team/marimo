@@ -15,6 +15,10 @@ from marimo._cli.config.utils import (
     format_config_docs,
     format_config_with_sources,
 )
+from marimo._config import (
+    manager as config_manager_module,
+    utils as config_utils,
+)
 from marimo._config.config import PartialMarimoConfig
 from marimo._config.config_schema import MCPServerStdioConfig, SaveConfig
 from marimo._config.manager import MarimoConfigManager, UserConfigStore
@@ -40,6 +44,25 @@ def test_config_show() -> None:
     assert output.startswith("[ai]")
     assert "sources shown in comments" not in output
     assert "[formatting]" in output
+
+
+@pytest.mark.parametrize("show_sources", [False, True])
+def test_config_show_does_not_create_a_missing_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, show_sources: bool
+) -> None:
+    config_home = tmp_path / "config"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config_home))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        config_manager_module, "get_user_config_path", lambda: None
+    )
+    monkeypatch.setattr(config_utils, "get_user_config_path", lambda: None)
+    result = CliRunner().invoke(
+        config, ["show", *(["--show-sources"] if show_sources else [])]
+    )
+    assert result.exit_code == 0, result.output
+    assert "[display]" in result.output
+    assert not config_home.exists()
 
 
 def test_config_describe_includes_optional_sections() -> None:

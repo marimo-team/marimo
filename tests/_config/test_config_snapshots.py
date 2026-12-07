@@ -24,7 +24,6 @@ from marimo._config.manager import (
 )
 from marimo._config.settings import GLOBAL_SETTINGS
 from marimo._config.utils import (
-    get_or_create_user_config_path,
     get_user_config_path,
 )
 
@@ -58,19 +57,19 @@ def config_tree(
         DEFAULT_CONFIG.runtime, "std_stream_max_bytes", 1_000_000
     )
     get_user_config_path.cache_clear()
-    original_path = get_or_create_user_config_path
+    original_path = get_user_config_path
 
-    def isolated_config_path() -> str:
+    def isolated_config_path() -> str | None:
         # Fail before discovery or persistence if a test loses its isolation.
         assert Path.cwd().is_relative_to(root)
         assert Path(os.environ["HOME"]).is_relative_to(root)
         assert Path(os.environ["XDG_CONFIG_HOME"]).is_relative_to(root)
         path = original_path()
-        assert Path(path).resolve().is_relative_to(root)
+        assert path is None or Path(path).resolve().is_relative_to(root)
         return path
 
     monkeypatch.setattr(
-        config_module, "get_or_create_user_config_path", isolated_config_path
+        config_module, "get_user_config_path", isolated_config_path
     )
     yield root
     get_user_config_path.cache_clear()

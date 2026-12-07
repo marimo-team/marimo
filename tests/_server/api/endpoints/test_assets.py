@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+from marimo._config.manager import OverrideConfigReader
 from marimo._convert.common.filename import parse_title
 from marimo._server.api.deps import AppState
 from marimo._server.api.endpoints.assets import (
@@ -98,6 +99,28 @@ def test_index_when_empty(client: TestClient) -> None:
     assert "<marimo-filename hidden></marimo-filename>" in content
     assert '"mode": "home"' in content
     assert "<title>marimo</title>" in content
+
+
+@with_workspace(FixedFilesWorkspace([]))
+def test_file_browser_bootstrap_contains_backend_resolved_configuration(
+    client: TestClient,
+) -> None:
+    manager = get_user_config_manager(client)
+    manager.save_config({"display": {"theme": "light"}})
+    with patch.object(
+        manager,
+        "partials",
+        (
+            *manager.partials,
+            OverrideConfigReader({"display": {"theme": "dark"}}),
+        ),
+    ):
+        response = client.get("/", headers=token_header())
+        assert response.status_code == 200
+        bootstrap = parse_mount_config(response.text)
+        assert bootstrap["config"] == manager.get_config().to_dict()
+        assert bootstrap["config"]["display"]["theme"] == "dark"
+        assert bootstrap["configOverrides"] == {}
 
 
 @with_workspace(EmptyWorkspace())

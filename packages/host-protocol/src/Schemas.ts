@@ -16,4 +16,5 @@ export {
   DecisionOption,
   Problem,
   UnknownProblem,
+  ValidationIssue,
 } from "./Problems.ts";

@@ -133,6 +133,7 @@ async def test_snapshot_edit_and_retry(bridge):
         "ready",
     ]
     assert events[0]["data"]["notebook"]["operations"] == [
+        "notebook.extensions.configuration.set",
         "notebook.edit",
         "notebook.save",
         "runtime.run",
@@ -607,3 +608,104 @@ async def test_save_includes_kernel_document_edits(bridge):
         "y = 8",
     ]
     assert bridge.session._queue_manager.control_queue.empty()
+
+
+async def test_configuration_streams_updates_and_unset_in_wasm(bridge):
+    notebook = bridge.notebook
+    store = bridge.session.config_manager.user_config_mgr
+    store.values = {"display": {"theme": "light"}}
+    store.changed()
+    events = []
+    kind = "marimo.configuration"
+    await notebook.subscribe(
+        "config", None, lambda raw: events.append(json.loads(raw)), kind
+    )
+    assert [event["event"] for event in events] == [kind, "ready"]
+    assert events[0]["data"][kind]["source_values"]["user"] == {
+        "display": {"theme": "light"}
+    }
+    request = {
+        "operation": "notebook.extensions.configuration.set",
+        "params": {"notebook_id": notebook.id},
+        "headers": {"idempotency-key": "config"},
+        "body": {
+            "source_id": "user",
+            "changes": [{"path": ["display", "theme"], "value": "dark"}],
+        },
+    }
+    result = await send(bridge, request)
+    assert result["status"] == 200
+    assert result["body"]["effective_config"]["display"]["theme"] == "dark"
+    assert (
+        events[-1]["data"][kind]["effective_config"]["display"]["theme"]
+        == "dark"
+    )
+    assert (
+        events[-1]["data"][kind]["source_values"]["user"]
+        == result["body"]["source_values"]["user"]
+    )
+    assert events[-1]["data"]["request_id"] == "config"
+    assert bridge.session._initial_user_config.display.theme == "dark"
+    count = len(events)
+    assert await send(bridge, request) == result
+    assert len(events) == count
+    request["operation"] = "notebook.extensions.configuration.set"
+    request["params"] = {"notebook_id": notebook.id}
+    request["headers"]["idempotency-key"] = "unset"
+    request["body"]["changes"] = [
+        {"path": ["display", "theme"], "unset": True}
+    ]
+    result = await send(bridge, request)
+    assert result["status"] == 200
+    assert (
+        result["body"]["effective_config"]["display"]["theme"]
+        == DEFAULT_CONFIG.display.theme
+    )
+    assert result["body"]["source_values"]["user"] == {"display": {}}
+    reconnected = []
+    await notebook.subscribe(
+        "resume-config",
+        "expired",
+        lambda raw: reconnected.append(json.loads(raw)),
+        kind,
+    )
+    assert [event["event"] for event in reconnected] == [
+        "reset",
+        kind,
+        "ready",
+    ]
+    assert "request_id" not in reconnected[1]["data"]
+    request["headers"]["idempotency-key"] = "invalid"
+    request["body"]["changes"] = [
+        {"path": ["display", "theme"], "value": "invalid"}
+    ]
+    assert (await send(bridge, request))["status"] == 422
+    assert (
+        bridge.session._initial_user_config.display.theme
+        == DEFAULT_CONFIG.display.theme
+    )
+    request["params"]["notebook_id"] = "missing"
+    assert (await send(bridge, request))["status"] == 404
+
+
+async def test_wasm_configuration_before_kernel_start_and_readonly(bridge):
+    notebook = bridge.notebook
+    request = {
+        "operation": "notebook.extensions.configuration.set",
+        "params": {"notebook_id": notebook.id},
+        "headers": {"idempotency-key": "before-load"},
+        "body": {
+            "source_id": "user",
+            "changes": [{"path": ["display", "theme"], "value": "dark"}],
+        },
+    }
+    assert (await send(bridge, request))["status"] == 200
+    assert bridge.session._initial_user_config.display.theme == "dark"
+    assert bridge.session.instantiated is False
+    notebook.close()
+    bridge.session.mode = SessionMode.RUN
+    bridge._notebook = None
+    request["params"]["notebook_id"] = bridge.notebook.id
+    request["headers"]["idempotency-key"] = "readonly"
+    request["body"]["changes"][0]["value"] = "light"
+    assert (await send(bridge, request))["status"] == 403

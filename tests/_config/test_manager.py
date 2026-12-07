@@ -879,7 +879,7 @@ def _isolate_user_config(
     config_path.parent.mkdir(parents=True, exist_ok=True)
     config_path.write_text(textwrap.dedent(contents))
     monkeypatch.setattr(
-        "marimo._config.manager.get_or_create_user_config_path",
+        "marimo._config.manager.get_user_config_path",
         lambda: str(config_path),
     )
 
@@ -1779,7 +1779,7 @@ def test_workspace_marimo_toml_strips_signing_and_verification(
         )
     )
     monkeypatch.setattr(
-        "marimo._config.manager.get_or_create_user_config_path",
+        "marimo._config.manager.get_user_config_path",
         lambda: str(cfg),
     )
     monkeypatch.setattr(
@@ -1829,7 +1829,7 @@ def test_trusted_user_config_location_anchors_trust(
         )
     )
     monkeypatch.setattr(
-        "marimo._config.manager.get_or_create_user_config_path",
+        "marimo._config.manager.get_user_config_path",
         lambda: str(cfg),
     )
     monkeypatch.setattr(

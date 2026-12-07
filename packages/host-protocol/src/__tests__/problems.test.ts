@@ -21,6 +21,7 @@ it.each([
   ["precondition-failed", Problems.PreconditionFailedProblem],
   ["decision-required", Problems.DecisionRequiredProblem],
   ["no-runtime", Problems.NoRuntimeProblem],
+  ["validation", Problems.ValidationProblem],
   ["unsupported-operation", Problems.UnsupportedOperationProblem],
 ] as const)(
   "decodes %s into its error class without changing the wire payload",
@@ -62,6 +63,23 @@ it("constructs errors with required actionable details", () => {
 });
 
 it.each([
+  { type: "validation", status: 422 },
+  { type: "validation", status: 422, issues: [] },
+  {
+    type: "validation",
+    status: 422,
+    issues: [{ path: ["items", -1], message: "Invalid item" }],
+  },
+  {
+    type: "validation",
+    status: 422,
+    issues: [{ path: ["items", 1.5], message: "Invalid item" }],
+  },
+  {
+    type: "validation",
+    status: 422,
+    issues: [{ path: null, message: "Invalid value" }],
+  },
   { type: "decision-required", status: 409 },
   { type: "decision-required", status: 409, decisions: null },
   { type: "decision-required", status: 409, decisions: [{}] },

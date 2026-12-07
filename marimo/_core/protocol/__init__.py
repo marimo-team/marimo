@@ -1896,24 +1896,6 @@ class UnsupportedOperationProblem(
     title: str = "Unsupported operation"
 
 
-Problem: TypeAlias = Annotated[
-    InvalidRequestProblem
-    | UnauthorizedProblem
-    | ForbiddenProblem
-    | NotFoundProblem
-    | MethodNotAllowedProblem
-    | ConflictProblem
-    | NoRuntimeProblem
-    | DecisionRequiredProblem
-    | PreconditionFailedProblem
-    | InternalProblem
-    | UnsupportedOperationProblem,
-    Meta(
-        description="An error. Every error response is a problem, following RFC 9457, and is served as `application/problem+json`. `type` says which. A client ignores members it does not recognize. Hosts redact tokens from errors."
-    ),
-]
-
-
 class UpdateNotebookRequest(Struct, frozen=True, forbid_unknown_fields=True):
     name: (
         Annotated[str, Meta(description="The new label to show people.")]
@@ -1928,6 +1910,50 @@ class UpdateNotebookRequest(Struct, frozen=True, forbid_unknown_fields=True):
         ]
         | UnsetType
     ) = UNSET
+
+
+class ValidationIssue(Struct, frozen=True):
+    message: Annotated[
+        str,
+        Meta(
+            description="A human-readable explanation of the validation failure."
+        ),
+    ]
+    path: Annotated[
+        tuple[str | Annotated[int, Meta(ge=0)], ...],
+        Meta(
+            description="Path identifying the invalid value. Strings name fields and integers index collections. An empty path identifies the whole value."
+        ),
+    ]
+
+
+class ValidationProblem(
+    Struct, frozen=True, tag_field="type", tag="urn:marimo:problem:validation"
+):
+    issues: Annotated[tuple[ValidationIssue, ...], Meta(min_length=1)]
+    detail: str | UnsetType = UNSET
+    instance: str | UnsetType = UNSET
+    status: Literal[422] = 422
+    title: str = "Validation failed"
+
+
+Problem: TypeAlias = Annotated[
+    InvalidRequestProblem
+    | ValidationProblem
+    | UnauthorizedProblem
+    | ForbiddenProblem
+    | NotFoundProblem
+    | MethodNotAllowedProblem
+    | ConflictProblem
+    | NoRuntimeProblem
+    | DecisionRequiredProblem
+    | PreconditionFailedProblem
+    | InternalProblem
+    | UnsupportedOperationProblem,
+    Meta(
+        description="An error. Every error response is a problem, following RFC 9457, and is served as `application/problem+json`. `type` says which. A client ignores members it does not recognize. Hosts redact tokens from errors."
+    ),
+]
 
 
 class Variable(Struct, frozen=True):

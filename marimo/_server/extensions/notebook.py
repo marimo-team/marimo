@@ -7,9 +7,14 @@ from contextlib import ExitStack
 from typing import TYPE_CHECKING, TypeVar
 
 from marimo import _loggers
+from marimo._core.errors import NotFound
 from marimo._server.extensions.breakpoints import (
     _generated as breakpoint_api,
     extension as breakpoints,
+)
+from marimo._server.extensions.configuration import (
+    _generated as configuration_api,
+    extension as configuration,
 )
 from marimo._server.extensions.scope import NotebookScope, RuntimeAccess
 
@@ -17,6 +22,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
     from contextlib import AbstractContextManager
 
+    from marimo._config.manager import MarimoConfigManager
     from marimo._core import protocol
     from marimo._core.notebook import Notebook
     from marimo._core.stream import RoutedEvent
@@ -37,7 +43,12 @@ class NotebookExtensions:
     kernel sessions attach and detach.
     """
 
-    def __init__(self, notebook: Notebook) -> None:
+    def __init__(
+        self,
+        notebook: Notebook,
+        config_manager: MarimoConfigManager | None = None,
+    ) -> None:
+        self.config_manager = config_manager
         self._notebook = notebook
         self._lifetime = ExitStack()
         self._bound = ExitStack()
@@ -47,8 +58,21 @@ class NotebookExtensions:
             breakpoints.open, breakpoint_api.event
         )
 
+        self._configuration: configuration.Configuration | None = (
+            self.install(
+                lambda scope: configuration.open(scope, config_manager),
+                configuration_api.event,
+            )
+            if config_manager is not None
+            else None
+        )
+
     async def handle(self, call: Call) -> protocol.api.Result:
         """Dispatch a decoded call to the handler installed on this notebook."""
+        if isinstance(call, configuration_api.Set.Call):
+            if self._configuration is None:
+                raise NotFound("Configuration is unavailable")
+            return await configuration_api.handle(self._configuration, call)
         return await breakpoint_api.handle(self._breakpoints, call)
 
     def install(

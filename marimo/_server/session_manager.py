@@ -208,6 +208,10 @@ class SessionManager:
             self.workspace.register_allowed_path(key)
         return self.workspace.resolve(key)
 
+    @property
+    def config_manager(self) -> MarimoConfigManager:
+        return self._config_manager
+
     def app_config(self, key: MarimoFileKey) -> _AppConfig:
         """The app config of the notebook that `key` names.
 

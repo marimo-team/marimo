@@ -9,8 +9,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from marimo import _loggers
-from marimo._config.config import PartialMarimoConfig, merge_config
+from marimo._config.config import PartialMarimoConfig
 from marimo._config.config_schema import MarimoConfig
+from marimo._config.manager import MarimoConfigManager, ScriptConfigReader
+from marimo._config.store import MemoryConfigStore
 from marimo._export.exporter import Exporter, export_markdown, export_script
 from marimo._export.requests import (
     HTMLExportRequest,
@@ -135,6 +137,8 @@ class PyodideSession:
         mode: SessionMode,
         app_metadata: AppMetadata,
         user_config: MarimoConfig,
+        *,
+        config_manager: MarimoConfigManager | None = None,
     ) -> None:
         """Initialize kernel and client connection to it."""
         from marimo._runtime.kernel_lifecycle import make_control_enqueuer
@@ -150,7 +154,17 @@ class PyodideSession:
         self.stopped = asyncio.Event()
         """Set once the kernel task has ended, with `exit_reason` if it failed."""
         self.exit_reason: str | None = None
-        self._initial_user_config = user_config
+        self.config_manager = config_manager or MarimoConfigManager(
+            MemoryConfigStore(
+                user_config.to_dict(),
+                source_id="user",
+                label="User configuration",
+            ),
+            ScriptConfigReader(app.filename),
+        )
+        self._initial_user_config = self.config_manager.get_config(
+            hide_secrets=False
+        )
         self._enqueue_control_request = make_control_enqueuer(
             self._queue_manager.control_queue,
             self._queue_manager.set_ui_element_queue,
@@ -363,10 +377,10 @@ class PyodideBridge:
 
     def save_user_config(self, request: str) -> None:
         parsed = self._parse(request, SaveUserConfigurationRequest)
-        config = merge_config(
-            self.session._initial_user_config,
-            cast(PartialMarimoConfig, parsed.config),
+        self.session.config_manager.save_config(
+            cast(PartialMarimoConfig, parsed.config)
         )
+        config = self.session.config_manager.get_config(hide_secrets=False)
         self.session._initial_user_config = config
         self.session.put_control_request(
             UpdateUserConfigCommand(config=config.to_dict())
