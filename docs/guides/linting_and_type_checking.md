@@ -1,9 +1,9 @@
 # Linting and type checking
 
-marimo's Python format works with Ruff and other Python linters and type
-checkers, though some rules flag cell functions or displayed expressions.
-This guide explains how to run these tools on saved notebooks, add type
-annotations, and configure your project for consistent formatting.
+marimo's Python format is compliant with Ruff and other Python linters and type
+checkers to a degree. This guide explains how to run these tools on saved
+notebooks, add type annotations, and configure your project for consistent
+formatting.
 
 ## Configure your project
 
@@ -16,45 +16,37 @@ marimo installed](package_management/projects.md).
 
 === "Ruff"
 
+    To add Ruff to your project:
+
     ```bash
     uv add --dev ruff
     ```
 
-    marimo's default line length is 79, while Ruff's is 88. Set both to your
-    project's preferred length to avoid changes caused by mismatched settings:
+    Suggested configuration options:
 
     ```toml title="pyproject.toml"
+    # marimo's default line length is 79, while Ruff's is 88
     [tool.marimo.formatting]
     line_length = 88
-
-    [tool.ruff]
-    line-length = 88
     ```
 
-    If you enable Ruff's [`B018` rule](https://docs.astral.sh/ruff/rules/useless-expression/),
-    it can flag a cell's final expression, such as `values`, even though marimo
-    displays that expression as the cell output. You can exclude your notebook
-    from that rule with a [per-file ignore](https://docs.astral.sh/ruff/configuration/):
+    Ruff's [`B018` rule](https://docs.astral.sh/ruff/rules/useless-expression/) may mark a
+    cell's final expression, such as `values`, as useless. You can exclude your
+    notebook from that rule with a [per-file
+    ignore](https://docs.astral.sh/ruff/configuration/):
+    Note, `B018` is not enabled by default.
 
     ```toml title="pyproject.toml"
     [tool.ruff.lint.per-file-ignores]
     "notebook.py" = ["B018"]
     ```
 
-    `B018` is not enabled by default. This exception applies to every expression
-    in the matching file, so keep the pattern limited to your notebooks.
-
-    Run Ruff's lint and formatting checks separately:
+    Run Ruff on the saved notebook file:
 
     ```bash
     uv run ruff check notebook.py
     uv run ruff format --check notebook.py
     ```
-
-    To apply formatting, run `uv run ruff format notebook.py`. Use the same
-    Ruff version in marimo, your text editor, and CI, then check the diff after
-    saving and formatting. Matching line lengths alone does not guarantee that
-    every notebook formats identically in both tools.
 
 === "ty"
 
@@ -69,9 +61,9 @@ marimo installed](package_management/projects.md).
 
 === "pyrefly"
 
-    Pyrefly also uses generated parameter annotations to check values shared
-    between cells. Follow the [annotation guidance below](#adding-annotations)
-    to supply these types.
+    Pyrefly uses generated parameter annotations to check values shared between
+    cells. Follow the [annotation guidance below](#adding-annotations) to
+    supply these types.
 
     ```bash
     uv add --dev pyrefly
@@ -102,42 +94,37 @@ These commands also work as checks in CI. A type checker can still miss
 errors when a cell parameter has an unknown type or `Any`, so annotate values
 that other cells use.
 
-
 ## Code cleanliness and formatting
 
-marimo saves each regular cell as a function. Use a
-[setup cell](reusing_functions.md#1-create-a-setup-cell) for shared imports.
-A cell that defines a single function or class can be
-[saved at module scope](reusing_functions.md#overview) when it depends only
-on setup-cell definitions or other definitions at module scope. This lets
-type checkers resolve imported types and check your helpers' signatures directly.
+marimo saves each regular cell as a function. However, marimo has "[setup cell](reusing_functions.md#1-create-a-setup-cell)", [function cell](reusing_functions.md#2-define-your-function), and [class cell](reusing_functions.md#example) types that can be used to keep your code clean, organized, and more acceptable to linters and type checkers.
 
-For instance, this saved-file excerpt uses a setup cell for the import,
+For instance, this saved-file excerpt uses a setup cell for the `Literal` import,
 a reusable function, and an annotation for a variable used in another cell:
 
 ```python title="Excerpt from notebook.py"
 with app.setup:
-    from statistics import mean
+    from typing import Literal
 
 
 @app.function
-def average(values: list[float]) -> float:
-    return mean(values)
+def format_temperature(value: float, unit: Literal["C", "F"]) -> str:
+    return f"{value:.1f}°{unit}"
 
 
 @app.cell
 def _():
-    values: list[float] = [1.0, 2.0, 3.0]
-    return (values,)
+    unit: Literal["C", "F"] = "C"
+    return (unit,)
 
 
 @app.cell
-def _(values: list[float]):
-    average(values)
+def _(unit: Literal["C", "F"]):
+    format_temperature(21.5, unit)
 ```
 
-marimo uses `@app.function` for reusable functions and `@app.class_definition`
-for reusable classes.
+!!! note
+    marimo uses `@app.function` for reusable functions and `@app.class_definition`
+    for reusable classes.
 
 If you edit the saved file directly, regenerate its cell signatures:
 
@@ -155,16 +142,15 @@ Enable this in your project's `pyproject.toml`:
 infer_types = "jedi"
 ```
 
-If you already have a `[tool.marimo.formatting]` section, add the setting there.
-The default is `"off"`. Inference runs when marimo saves a notebook, so it
-can increase save time. Explicit variable annotations propagate in either mode.
+The default is `"off"` since inference runs whenever marimo saves a notebook, and may noticeably
+increase save time.
 
 Review inferred annotations in the saved file and run your checker. Inference
 can omit types or infer a type that is too narrow for your code.
 
-Add an explicit annotation to the variable where you define it. This
-annotation takes precedence over inference and propagates with inference
-off. For instance:
+When the inference is not picked up, add an explicit annotation to the variable
+where you define it. This annotation takes precedence over inference and
+propagates with inference off. For instance:
 
 ```python title="Cell 1"
 values: list[float] = [1.0, 2.0, 3.0]
@@ -191,7 +177,7 @@ at module scope, where Python evaluates the generated signature. See the
 
 ## Running marimo checks
 
-marimo's linter checks notebook structure, including duplicate definitions
+[marimo's linter](lint_rules/index.md) checks notebook structure, including duplicate definitions
 and dependency cycles. Run it alongside your Python linter and type checker:
 
 ```bash
@@ -235,7 +221,8 @@ your checker to use the notebook's dependencies if it reports missing imports.
 Installing a package only in marimo's sandbox does not install it in your
 project environment.
 
-ty has a preview [uv integration for scripts](https://docs.astral.sh/ty/reference/configuration/#project-manager)
-that resolves dependencies from PEP 723 metadata. For language servers in
-the browser, follow the separate
+!!! tip
+    ty has a preview [uv integration for scripts](https://docs.astral.sh/ty/reference/configuration/#project-manager) that resolves dependencies from PEP 723 metadata.
+
+For language servers in the browser, follow the separate
 [sandbox setup instructions](editor_features/language_server.md#sandbox-mode-sandbox).
