@@ -45,31 +45,6 @@ export class InvalidRequestProblem extends HttpApiError.Problem<InvalidRequestPr
   { description: "The request is malformed or could not apply to any state." },
 ) {}
 
-export const ValidationIssue = Schema.Struct({
-  path: Schema.Array(
-    Schema.Union([
-      Schema.String,
-      Integer.check(Schema.isGreaterThanOrEqualTo(0)),
-    ]),
-  ).annotateKey({
-    description:
-      "Path identifying the invalid value. Strings name fields and integers index collections. An empty path identifies the whole value.",
-  }),
-  message: Schema.String.annotateKey({
-    description: "A human-readable explanation of the validation failure.",
-  }),
-}).annotate({ identifier: "ValidationIssue" });
-
-export class ValidationProblem extends HttpApiError.Problem<ValidationProblem>()(
-  "ValidationProblem",
-  { type: type("validation"), status: 422, title: "Validation failed" },
-  { issues: Schema.Array(ValidationIssue).check(Schema.isMinLength(1)) },
-  {
-    description:
-      "The request contains invalid field values. No changes were applied.",
-  },
-) {}
-
 export class UnauthorizedProblem extends HttpApiError.Problem<UnauthorizedProblem>()(
   "UnauthorizedProblem",
   { type: type("unauthorized"), status: 401, title: "Unauthorized" },
@@ -207,7 +182,6 @@ export const Mutation = Schema.Union([
 /** Every problem this version defines. `type` tells them apart. */
 export const Problem = Schema.Union([
   InvalidRequestProblem,
-  ValidationProblem,
   UnauthorizedProblem,
   ForbiddenProblem,
   NotFoundProblem,

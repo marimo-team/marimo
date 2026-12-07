@@ -55,20 +55,20 @@ describe("configuration", () => {
     }
   });
 
-  it("returns shared validation problems over the worker call transport", async () => {
+  it("returns invalid-request problems over the worker call transport", async () => {
     const problem = {
-      type: "urn:marimo:problem:validation",
-      status: 422,
-      title: "Validation failed",
-      issues: [{ path: ["display", "theme"], message: "Invalid theme" }],
+      type: "urn:marimo:problem:invalid-request",
+      status: 400,
+      title: "Invalid request",
+      detail: "display.theme: Invalid theme",
     };
-    const send = vi.fn(async () => ({ status: 422, body: problem }));
+    const send = vi.fn(async () => ({ status: 400, body: problem }));
     const notebook = NotebookClient.unstable_over(send, { notebookId: "n1" });
     const result = await notebook.extensions.configuration.set({
       body,
       options: { idempotencyKey: "config" },
     });
-    expect(result).toEqual({ ok: false, status: 422, problem });
+    expect(result).toEqual({ ok: false, status: 400, problem });
     expect(send.mock.calls).toEqual([
       [
         {

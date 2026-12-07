@@ -2216,39 +2216,6 @@ export type InvalidRequestProblemOutput = zod.output<
   typeof InvalidRequestProblem
 >;
 
-export const validationIssuePathItemTwoMin = 0;
-
-export const ValidationIssue = zod.object({
-  path: zod
-    .array(
-      zod.union([zod.string(), zod.int().min(validationIssuePathItemTwoMin)]),
-    )
-    .describe(
-      "Path identifying the invalid value. Strings name fields and integers index collections. An empty path identifies the whole value.",
-    ),
-  message: zod
-    .string()
-    .describe("A human-readable explanation of the validation failure."),
-});
-
-export type ValidationIssue = zod.input<typeof ValidationIssue>;
-export type ValidationIssueOutput = zod.output<typeof ValidationIssue>;
-
-export const validationProblemStatusDefault = 422;
-export const validationProblemTitleDefault = `Validation failed`;
-
-export const ValidationProblem = zod.object({
-  detail: zod.string().optional(),
-  instance: zod.string().optional(),
-  issues: zod.array(ValidationIssue).min(1),
-  type: zod.enum(["urn:marimo:problem:validation"]),
-  status: zod.literal(422).default(validationProblemStatusDefault),
-  title: zod.string().default(validationProblemTitleDefault),
-});
-
-export type ValidationProblem = zod.input<typeof ValidationProblem>;
-export type ValidationProblemOutput = zod.output<typeof ValidationProblem>;
-
 export const unauthorizedProblemStatusDefault = 401;
 export const unauthorizedProblemTitleDefault = `Unauthorized`;
 
@@ -2448,7 +2415,6 @@ export type UnsupportedOperationProblemOutput = zod.output<
 export const Problem = zod
   .union([
     InvalidRequestProblem,
-    ValidationProblem,
     UnauthorizedProblem,
     ForbiddenProblem,
     NotFoundProblem,

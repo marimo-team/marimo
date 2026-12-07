@@ -194,14 +194,9 @@ async def test_configuration_validation_is_atomic_and_preserves_toml(
         {"path": ["runtime", "output_max_bytes"], "value": "invalid"},
     ]
     status, error = await update(bridge, invalid)
-    assert status == 422
-    assert error == protocol.ValidationProblem(
-        issues=(
-            protocol.ValidationIssue(
-                path=("runtime", "output_max_bytes"),
-                message="Expected `int`",
-            ),
-        )
+    assert status == 400
+    assert error == protocol.InvalidRequestProblem(
+        detail="runtime.output_max_bytes: Expected `int`"
     )
     assert path.read_text() == initial
     # A validation failure leaves the idempotency key available for correction.
@@ -483,8 +478,8 @@ async def test_sensitive_collection_placeholders_preserve_and_replace_values(
 
     servers["example"]["timeout"] = "invalid"
     status, error = await update(bridge, changes, source=source, key="invalid")
-    assert status == 422
-    assert isinstance(error, protocol.ValidationProblem)
+    assert status == 400
+    assert isinstance(error, protocol.InvalidRequestProblem)
     assert store.read() == saved
 
     servers["example"]["timeout"] = 10
@@ -537,6 +532,6 @@ Authorization = "test-secret"
         [{"path": ["mcp", "mcpServers"], "value": inherited}],
         source="workspace",
     )
-    assert status == 422
+    assert status == 400
     assert workspace.read() == {}
     assert "test-secret" in path.read_text()

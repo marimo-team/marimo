@@ -72,9 +72,13 @@ def _secrets(value: Any, previous: Any, redacted: Any) -> Any:
     return value
 
 
+def _issue(path: ConfigPath, message: str) -> str:
+    return f"{'.'.join(path)}: {message}"
+
+
 class _Invalid(Exception):
-    def __init__(self, issues: tuple[protocol.ValidationIssue, ...]) -> None:
-        super().__init__(issues[0].message)
+    def __init__(self, issues: tuple[str, ...]) -> None:
+        super().__init__(issues[0])
         self.issues = issues
 
 
@@ -210,9 +214,7 @@ class Configuration(api.Handlers):
                 message = "Provide either a value or unset: true."
             seen.add(change.path)
             if message is not None:
-                issues.append(
-                    protocol.ValidationIssue(path=change.path, message=message)
-                )
+                issues.append(_issue(path=change.path, message=message))
         if not issues and body.changes:
 
             def edit(values: PartialMarimoConfig) -> None:
@@ -244,9 +246,7 @@ class Configuration(api.Handlers):
                         message = "This source cannot store null. Use unset to remove a value."
                     if message is not None:
                         validation_issues.append(
-                            protocol.ValidationIssue(
-                                path=change.path, message=message
-                            )
+                            _issue(path=change.path, message=message)
                         )
                 if validation_issues:
                     raise _Invalid(tuple(validation_issues))
@@ -260,7 +260,7 @@ class Configuration(api.Handlers):
                         if not isinstance(section[key], dict):
                             raise _Invalid(
                                 (
-                                    protocol.ValidationIssue(
+                                    _issue(
                                         path=change.path,
                                         message="Repair the containing configuration section before editing this field.",
                                     ),
@@ -290,7 +290,9 @@ class Configuration(api.Handlers):
                     )
                 )
         if issues:
-            return Err(protocol.ValidationProblem(issues=tuple(issues)))
+            return Err(
+                protocol.InvalidRequestProblem(detail="\n".join(issues))
+            )
         return Ok(self.snapshot())
 
 

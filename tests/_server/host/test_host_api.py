@@ -2872,10 +2872,10 @@ async def test_configuration_extension_http_errors_and_notebook_context(
         headers=key("invalid-config"),
         body=json.dumps(changes).encode(),
     )
-    assert invalid.status == 422
+    assert invalid.status == 400
     assert invalid.headers["content-type"] == "application/problem+json"
-    assert invalid.json()["type"] == "urn:marimo:problem:validation"
-    assert invalid.json()["issues"][0]["path"] == ["display", "theme"]
+    assert invalid.json()["type"] == "urn:marimo:problem:invalid-request"
+    assert invalid.json()["detail"].startswith("display.theme: ")
     assert path.read_text() == '[display]\ntheme = "dark"\n'
     changes["changes"] = [{"path": ["display", "theme"], "unset": True}]
     response = await finished(

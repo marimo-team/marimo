@@ -356,7 +356,6 @@ export const operations = {
       403: [Protocol.ForbiddenProblem],
       404: [Protocol.NotFoundProblem],
       409: [Protocol.ConflictProblem],
-      422: [Protocol.ValidationProblem],
       500: [Protocol.InternalProblem],
       501: [Protocol.UnsupportedOperationProblem],
     },

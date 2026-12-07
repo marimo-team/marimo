@@ -679,7 +679,7 @@ async def test_configuration_streams_updates_and_unset_in_wasm(bridge):
     request["body"]["changes"] = [
         {"path": ["display", "theme"], "value": "invalid"}
     ]
-    assert (await send(bridge, request))["status"] == 422
+    assert (await send(bridge, request))["status"] == 400
     assert (
         bridge.session._initial_user_config.display.theme
         == DEFAULT_CONFIG.display.theme

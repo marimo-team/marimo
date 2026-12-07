@@ -119,9 +119,7 @@ class Set:
         headers: Set.Headers
         body: SetConfigurationRequest
 
-    Result: TypeAlias = result.Result[
-        Configuration, MutationProblem | protocol.ValidationProblem
-    ]
+    Result: TypeAlias = result.Result[Configuration, MutationProblem]
 
 
 class Handlers(Protocol):
@@ -136,10 +134,7 @@ Call: TypeAlias = Set.Call
 
 async def handle(
     handlers: Handlers, call: Call
-) -> result.Result[
-    tuple[int, msgspec.Struct | None],
-    MutationProblem | protocol.ValidationProblem,
-]:
+) -> result.Result[tuple[int, msgspec.Struct | None], MutationProblem]:
     match call:
         case Set.Call():
             return protocol.api.answered(200, await handlers.set(call))

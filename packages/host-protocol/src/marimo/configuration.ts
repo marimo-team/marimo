@@ -39,7 +39,7 @@ const Set = HttpApiEndpoint.patch("setConfiguration", "/", {
   headers: P.idempotent,
   payload: Update,
   success: Configuration,
-  error: [...Problems.Mutation.members, Problems.ValidationProblem],
+  error: Problems.Mutation.members,
 })
   .annotate(OpenApi.Identifier, "notebook.extensions.configuration.set")
   .annotate(OpenApi.Summary, "Set configuration values");
