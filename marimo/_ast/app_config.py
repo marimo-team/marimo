@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import os
 from dataclasses import asdict, dataclass, field, fields
-from typing import Any
+from typing import Annotated, Any
+
+from msgspec import Meta
 
 from marimo import _loggers
 from marimo._config.types import ExportType, SqlOutputType, WidthType
@@ -36,8 +38,10 @@ class _AppConfig:
     # HTML head file, relative to the app file
     html_head_file: str | None = None
 
-    # Whether to automatically download the app as HTML and Markdown
-    auto_download: list[ExportType] = field(default_factory=list)
+    # msgspec 0.22 omits defaults from dataclass field factories.
+    auto_download: Annotated[
+        list[ExportType], Meta(extra_json_schema={"default": []})
+    ] = field(default_factory=list)
 
     # The type of SQL output to display
     sql_output: SqlOutputType = "auto"

@@ -116,6 +116,8 @@ def write_schema(name: str):
 
 @app.function
 def build_openapi_schema(messages):
+    import inspect
+
     from marimo._utils.dataclass_to_openapi import (
         PythonTypeToOpenAPI,
     )
@@ -123,15 +125,16 @@ def build_openapi_schema(messages):
     import msgspec.json
 
     try:
-        components = msgspec.json.schema_components(messages, ref_template="#/components/schemas/{name}")
+        _, generated_schemas = msgspec.json.schema_components(
+            messages, ref_template="#/components/schemas/{name}"
+        )
+        for schema in generated_schemas.values():
+            if "description" in schema:
+                schema["description"] = inspect.cleandoc(schema["description"])
         return {
             "openapi": "3.0.0",
             "info": {"title": "marimo"},
-            "components": {
-                "schemas": {
-                    **components[1],
-                }
-            },
+            "components": {"schemas": generated_schemas},
         }
     except Exception as e:
         import traceback

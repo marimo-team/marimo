@@ -4509,7 +4509,8 @@ components:
       title: PackageOperationResponse
       type: object
     PdbInputNotification:
-      description: 'Identify the debugger prompt waiting for a command in a failed cell.
+      description: 'Identify the debugger prompt waiting for a command in a failed
+        cell.
 
 
         A null input ID closes the prompt.'
@@ -6489,6 +6490,7 @@ components:
           - type: 'null'
           default: null
         auto_download:
+          default: []
           items:
             enum:
             - html

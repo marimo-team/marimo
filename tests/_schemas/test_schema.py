@@ -8,7 +8,7 @@ import yaml
 
 
 @pytest.mark.skipif(
-    sys.platform == "win32" or sys.version_info != (3, 12),
+    sys.platform == "win32" or sys.version_info[:2] != (3, 12),
     reason="This test is flaky on Windows. And only test on 3.12",
 )
 def test_session_schema_up_to_date() -> None:
