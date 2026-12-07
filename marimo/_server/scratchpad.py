@@ -353,9 +353,12 @@ def build_done_event(
 
     if success and output is not None and output.channel == CellChannel.OUTPUT:
         data = output.data
-        if isinstance(data, dict):
-            data = data.get("text/plain", data.get("text/html", str(data)))
-        output_data = OutputData(mimetype=str(output.mimetype), data=str(data))
+        text = (
+            str(data.get("text/plain", data.get("text/html", str(data))))
+            if isinstance(data, dict)
+            else str(data)
+        )
+        output_data = OutputData(mimetype=str(output.mimetype), data=text)
     else:
         output_data = _EMPTY_OUTPUT
 

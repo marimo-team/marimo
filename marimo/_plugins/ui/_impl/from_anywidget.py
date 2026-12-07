@@ -144,7 +144,7 @@ def get_anywidget_state(widget: AnyWidget) -> AnyWidgetState:
 
     # Trait serializers, such as anywidget's `WidgetTrait`, are responsible
     # for converting Python values to their wire representation.
-    return cast(AnyWidgetState, filtered)
+    return filtered
 
 
 def get_anywidget_model_id(widget: AnyWidget) -> WidgetModelId:

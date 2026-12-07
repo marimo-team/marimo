@@ -381,8 +381,8 @@ class slider(UIElement[Numeric, Numeric]):
 
     def _convert_value(self, value: Numeric) -> Numeric:
         if self._mapping is not None:
-            return cast(Numeric, self._dtype(self._mapping[int(value)]))
-        return cast(Numeric, self._dtype(value))
+            return self._dtype(self._mapping[int(value)])
+        return self._dtype(value)
 
 
 @mddoc

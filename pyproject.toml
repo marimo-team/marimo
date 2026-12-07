@@ -251,7 +251,7 @@ test-optional = [
 ]
 
 typecheck = [
-    "mypy~=1.15.0",
+    "mypy~=2.4.1",
     # Types for mypy
     "altair>=5.4.0",
     "leafmap~=0.39.2",

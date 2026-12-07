@@ -786,7 +786,7 @@ def _eval_kwargs(
     keywords: list[ast.keyword],
 ) -> tuple[dict[str, Any], list[Violation]]:
     """Convert a list of keyword arguments to a dictionary."""
-    kwargs = {}
+    kwargs: dict[str, Any] = {}
     violations = []
     for kw in keywords:
         # Only accept Constants, or lists of constants

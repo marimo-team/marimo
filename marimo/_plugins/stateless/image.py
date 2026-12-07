@@ -5,7 +5,7 @@ import html
 import io
 import os
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import marimo._output.data.data as mo_data
 from marimo._dependencies.dependencies import DependencyManager
@@ -14,6 +14,9 @@ from marimo._output.hypertext import Html
 from marimo._output.rich_help import mddoc
 from marimo._output.utils import create_style, normalize_dimension
 from marimo._plugins.core.media import io_to_data_url
+
+if TYPE_CHECKING:
+    from numpy.typing import NDArray
 
 Image = str | bytes | io.BytesIO | io.BufferedReader | Path
 # Union[list, torch.Tensor, jax.numpy.ndarray,
@@ -67,7 +70,9 @@ def _normalize_image(
         )
         from PIL import Image as _Image
 
-        if not hasattr(src, "__array_interface__"):
+        if hasattr(src, "__array_interface__"):
+            array = cast("NDArray[Any]", src)
+        else:
             DependencyManager.numpy.require(
                 "to render images from generic arrays in `mo.image`"
             )
@@ -76,22 +81,22 @@ def _normalize_image(
             # Capture those sparse cases
             if hasattr(src, "toarray"):
                 src = src.toarray()
-            src = numpy.array(src)
+            array = numpy.array(src)
 
         # uint8 (typestr '|u1') is already in [0, 255]; use directly
         # see https://numpy.org/doc/stable/reference/arrays.interface.html
-        is_uint8 = src.__array_interface__["typestr"] == "|u1"
+        is_uint8 = array.__array_interface__["typestr"] == "|u1"
         has_bounds = vmin is not None or vmax is not None
 
-        if 0 in src.__array_interface__.get("shape", (0,)):
+        if 0 in array.__array_interface__.get("shape", (0,)):
             raise ValueError(
                 f"Cannot render an image from an array with a zero-size "
-                f"dimension (shape {src.__array_interface__['shape']!r})."
+                f"dimension (shape {array.__array_interface__['shape']!r})."
             )
 
         if not is_uint8 or has_bounds:
-            lo = float(vmin) if vmin is not None else float(src.min())
-            hi = float(vmax) if vmax is not None else float(src.max())
+            lo = float(vmin) if vmin is not None else float(array.min())
+            hi = float(vmax) if vmax is not None else float(array.max())
             if has_bounds:
                 if lo > hi:
                     raise ValueError(
@@ -99,21 +104,21 @@ def _normalize_image(
                         f"vmax ({vmax})."
                     )
                 # torch/jax/tf tensors lack __array_interface__ and are
-                # converted to numpy above, so src is always an ndarray here.
-                if not hasattr(src, "clip"):
+                # converted to numpy above.
+                if not hasattr(array, "clip"):
                     raise ValueError(
-                        f"Array of type {type(src)} does not support "
+                        f"Array of type {type(array)} does not support "
                         "clipping. Convert to a numpy array before passing "
                         "to `mo.image`."
                     )
-                src = src.clip(lo, hi)
+                array = array.clip(lo, hi)
             denom = hi - lo
             if denom == 0:
-                src = src - src  # zeros, preserving shape
+                array = array - array  # zeros, preserving shape
             else:
-                src = (src - lo) / denom * 255.0
+                array = (array - lo) / denom * 255.0
 
-        img = _Image.fromarray(src.astype("uint8"))
+        img = _Image.fromarray(array.astype("uint8"))
         # io.BytesIO is one of the Image types.
         normalized_src: Image = io.BytesIO()
         img.save(normalized_src, format="PNG")

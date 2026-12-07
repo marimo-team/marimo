@@ -115,7 +115,9 @@ class SharedMemoryStorage(VirtualFileStorage):
             create=True,
             size=len(buffer),
         )
-        shm.buf[: len(buffer)] = buffer
+        shm_buffer = shm.buf
+        assert shm_buffer is not None
+        shm_buffer[: len(buffer)] = buffer
         # we can safely close this shm, since we don't need to access its
         # buffer; we do need to keep it around so we can unlink it later
         if sys.platform != "win32":
@@ -140,7 +142,9 @@ class SharedMemoryStorage(VirtualFileStorage):
             # Slice the memoryview first, then copy — avoids allocating
             # a bytes object for the entire buffer when only a prefix
             # is needed.
-            buffer_contents = bytes(shm.buf[:byte_length])
+            shm_buffer = shm.buf
+            assert shm_buffer is not None
+            buffer_contents = bytes(shm_buffer[:byte_length])
         except FileNotFoundError as err:
             raise KeyError(f"Virtual file not found: {key}") from err
         finally:
@@ -163,7 +167,9 @@ class SharedMemoryStorage(VirtualFileStorage):
         view = None
         try:
             shm = shared_memory.SharedMemory(name=key)
-            view = shm.buf[start : start + byte_length]
+            shm_buffer = shm.buf
+            assert shm_buffer is not None
+            view = shm_buffer[start : start + byte_length]
             # The slice is shorter than `byte_length` if it reaches the end
             # of the buffer.
             for i in range(0, len(view), chunk_size):

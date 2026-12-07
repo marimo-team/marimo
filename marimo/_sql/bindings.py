@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from marimo._ast.sql_visitor import SQLKind, SQLRef
 from marimo._dependencies.dependencies import DependencyManager
@@ -43,7 +43,7 @@ def get_sql_bindings(cell: CellImpl) -> list[SQLBinding]:
         candidates.append(
             SQLBinding(
                 variable.binding_name(name),
-                cast(SQLKind, variable.kind),
+                variable.kind,
                 variable.sql_ref,
             )
         )

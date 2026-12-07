@@ -4,7 +4,7 @@ from __future__ import annotations
 import inspect
 import sys
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, NoReturn
+from typing import TYPE_CHECKING, Literal, NoReturn
 
 if TYPE_CHECKING:
     from types import FrameType
@@ -40,7 +40,10 @@ class SkipContext(ABC):
         return self
 
     def _trace_wrapper(
-        self, frame: FrameType, event: str, arg: object
+        self,
+        frame: FrameType,
+        event: Literal["call", "line", "return", "exception", "opcode"],
+        arg: object,
     ) -> TraceFunction | None:
         """Wrapper function that ensures we do not break existing traces (e.g., code coverage)."""
         result = None

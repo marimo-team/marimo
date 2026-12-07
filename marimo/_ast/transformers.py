@@ -207,14 +207,14 @@ class ExtractWithBlock(ast.NodeTransformer):
         self.name = name
 
     def generic_visit(self, node: ast.AST) -> tuple[ast.Module, ast.Module]:  # type: ignore[override]
-        pre_block = []
+        pre_block: list[ast.AST] = []
 
         # There are a few strange edges cases like:
         # >>> with open("file.txt"): pass
         #
         # It's difficult to properly delineate the block, so if multiple
         # things map to the same line number, it's best to throw an error.
-        on_line = []
+        on_line: list[ast.AST] = []
         previous = None
 
         assert isinstance(node, list), "Unexpected block structure."

@@ -298,7 +298,7 @@ class DefaultTableManager(TableManager[JsonTableData]):
         if column not in column_names:
             raise ValueError(f"Column {column} not found in table.")
 
-        grouped: dict[str, int] = defaultdict(int)
+        grouped: dict[object, int] = defaultdict(int)
         if isinstance(self.data, dict):
             if self.is_column_oriented:
                 # Handle column-oriented data

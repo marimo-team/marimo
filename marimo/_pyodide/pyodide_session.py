@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from marimo import _loggers
-from marimo._config.config import PartialMarimoConfig, merge_config
+from marimo._config.config import merge_config
 from marimo._config.config_schema import MarimoConfig
 from marimo._export.exporter import Exporter, export_markdown, export_script
 from marimo._export.requests import (
@@ -365,7 +365,7 @@ class PyodideBridge:
         parsed = self._parse(request, SaveUserConfigurationRequest)
         config = merge_config(
             self.session._initial_user_config,
-            cast(PartialMarimoConfig, parsed.config),
+            parsed.config,
         )
         self.session._initial_user_config = config
         self.session.put_control_request(

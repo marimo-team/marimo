@@ -110,13 +110,16 @@ class _DataclassParser:
                 )
         elif origin_cls is dict and isinstance(value, dict):
             key_type, value_type = get_args(cls)
-            return origin_cls(  # type: ignore[no-any-return]
-                **{
-                    self._build_value(k, key_type): self._build_value(
-                        v, value_type
-                    )
-                    for k, v in value.items()
-                }
+            return cast(
+                "T",
+                origin_cls(
+                    **{
+                        self._build_value(k, key_type): self._build_value(
+                            v, value_type
+                        )
+                        for k, v in value.items()
+                    }
+                ),
             )
         elif origin_cls in _UNION_ORIGINS:
             arg_types = get_args(cls)

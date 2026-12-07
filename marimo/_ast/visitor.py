@@ -810,17 +810,15 @@ class ScopedVisitor(ast.NodeVisitor):
             self.language = "sql"
             first_arg = node.args[0]
             sql: str | None = None
-            if isinstance(first_arg, ast.Constant):
+            if isinstance(first_arg, ast.Constant) and isinstance(
+                first_arg.value, str
+            ):
                 sql = first_arg.value
             elif isinstance(first_arg, ast.JoinedStr):
                 sql = normalize_sql_f_string(first_arg)
 
-            if (
-                isinstance(sql, str)
-                and DependencyManager.duckdb.has_at_version(
-                    min_version="1.0.0"
-                )
-                and sql
+            if sql and DependencyManager.duckdb.has_at_version(
+                min_version="1.0.0"
             ):
                 import duckdb  # type: ignore[import-not-found,import-untyped,unused-ignore]
 

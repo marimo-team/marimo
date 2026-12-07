@@ -372,11 +372,10 @@ def deserialize_session(
                         and isinstance(data, str)
                         and data.startswith('<span class="codehilite">')
                     )
-                    mimetype = cast(
-                        KnownMimeType,
+                    mimetype = (
                         "application/vnd.marimo+traceback"
                         if is_traceback
-                        else "text/plain",
+                        else "text/plain"
                     )
 
                 console_outputs.append(

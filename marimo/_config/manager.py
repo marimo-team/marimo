@@ -533,7 +533,7 @@ class EnvVarReader(ConfigReader):
             for component in path[:-1]:
                 current = current.setdefault(component, {})
             current[path[-1]] = value
-        return cast(PartialMarimoConfig, config)
+        return config
 
 
 class SecurityConfigReader(ConfigReader):
@@ -716,9 +716,7 @@ class UserConfigStore(ConfigReader):
             return {}
 
         try:
-            return cast(
-                PartialMarimoConfig, copy.deepcopy(self._load_config(path))
-            )
+            return copy.deepcopy(self._load_config(path))
         except Exception as e:
             LOGGER.error(
                 'Could not load configuration from %s: "%s"\n'
