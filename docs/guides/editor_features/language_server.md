@@ -12,6 +12,7 @@ enabled, their results are merged — for example, you can
 get completions from pylsp and diagnostics from basedpyright at the same time.
 
 For language server installation with `--sandbox`, see [Sandbox mode](#sandbox-mode-sandbox).
+For checks on saved Python files, see [Linting and type checking](../linting_and_type_checking.md).
 
 ## Supported language servers
 

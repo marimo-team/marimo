@@ -187,6 +187,7 @@ nav:
       - Best practices: guides/best_practices.md
       - Debugging: guides/debugging.md
       - Linting:
+          - Ruff and type checkers: guides/linting_and_type_checking.md
           - Lint Rules: guides/lint_rules/index.md
           - Rules:
               - Unparsable cells: guides/lint_rules/rules/unparsable_cells.md
