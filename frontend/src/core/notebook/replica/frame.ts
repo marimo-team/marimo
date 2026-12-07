@@ -13,6 +13,8 @@ export type FrameSource = Pick<
   | "analysisAtom"
   | "executionsAtom"
   | "resultsAtom"
+  | "modelDraftsAtom"
+  | "modelsAtom"
   | "runtimeAtom"
 >;
 
@@ -35,6 +37,8 @@ export function createReplicaFrame(
     analysis: get(replica.analysisAtom),
     executions: get(replica.executionsAtom),
     results: get(replica.resultsAtom),
+    drafts: get(replica.modelDraftsAtom),
+    models: get(replica.modelsAtom),
     runtime: get(replica.runtimeAtom),
   }));
   const frameAtom = atom(store.get(currentAtom));
@@ -55,6 +59,8 @@ export function createReplicaFrame(
     analysisAtom: atom((get) => get(frameAtom).analysis),
     executionsAtom: atom((get) => get(frameAtom).executions),
     resultsAtom: atom((get) => get(frameAtom).results),
+    modelDraftsAtom: atom((get) => get(frameAtom).drafts),
+    modelsAtom: atom((get) => get(frameAtom).models),
     runtimeAtom: atom((get) => get(frameAtom).runtime),
   };
 }

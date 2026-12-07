@@ -1,5 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import type { JsonValue } from "@marimo-team/client/protocol";
 import type { JSX } from "react";
 import type { ZodType } from "zod";
 import type { FunctionSchemas, PluginFunctions } from "./core/rpc";
@@ -18,6 +19,8 @@ export interface IPluginProps<S, D, F = {}> {
    * Host element.
    */
   host: HTMLElement;
+  /** The host currently disallows edits to this model. */
+  readOnly?: boolean;
   /**
    * The state of the plugin.
    */
@@ -60,6 +63,11 @@ export interface IPlugin<
   F extends PluginFunctions = {},
 > {
   cssStyles?: string[];
+  /** Opt into a host model whose state.value is the plugin value. */
+  model?: {
+    contract: string;
+    isValue: (value: unknown) => value is S & JsonValue;
+  };
   /**
    * The html tag name to render the plugin.
    */

@@ -1,5 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
-import { type JSX, useId, useMemo } from "react";
+import { type JSX, useId, useMemo, useState } from "react";
 import { useLocale } from "react-aria";
 import { z } from "zod";
 import { NumberField } from "@/components/ui/number-field";
@@ -14,7 +14,7 @@ import {
   roundToFractionDigits,
 } from "@/utils/numbers";
 import { Slider } from "../../components/ui/slider";
-import type { IPlugin, IPluginProps, Setter } from "../types";
+import type { IPlugin, IPluginProps } from "../types";
 import { Labeled } from "./common/labeled";
 
 type T = number;
@@ -35,6 +35,11 @@ interface Data {
 
 export class SliderPlugin implements IPlugin<T, Data> {
   public tagName = "marimo-slider";
+
+  public model = {
+    contract: "marimo.ui.slider.v1",
+    isValue: (value: unknown): value is number => typeof value === "number",
+  };
 
   public validator = z.object({
     initialValue: z.number(),
@@ -64,6 +69,7 @@ export class SliderPlugin implements IPlugin<T, Data> {
     return (
       <SliderComponent
         {...props.data}
+        disabled={props.data.disabled || props.readOnly}
         value={props.value}
         setValue={props.setValue}
         valueMap={valueMap}
@@ -74,7 +80,7 @@ export class SliderPlugin implements IPlugin<T, Data> {
 
 interface SliderProps extends Data {
   value: T;
-  setValue: Setter<T>;
+  setValue: (value: T) => void;
   valueMap: (sliderValue: number) => number;
 }
 
@@ -159,11 +165,9 @@ const SliderComponent = ({
   const { locale } = useLocale();
   const isFullWidthHorizontal = fullWidth && orientation === "horizontal";
 
-  // Hold internal value
-  const [internalValue, setInternalValue] = useInternalStateWithSync(
-    value,
-    Object.is,
-  );
+  const [preview, setPreview] = useInternalStateWithSync(value);
+  const [dragging, setDragging] = useState(false);
+  const internalValue = debounce && dragging && !disabled ? preview : value;
 
   const stepsConfig = useMemo(() => computeStepsConfig(steps), [steps]);
   const stepDigits = countFractionDigits(step ?? 0);
@@ -184,7 +188,6 @@ const SliderComponent = ({
       const { steps: stepValues, fractionDigits } = stepsConfig;
       // Cleared input -> reset to the first step.
       if (nextValue == null || Number.isNaN(nextValue)) {
-        setInternalValue(0);
         setValue(0);
         return;
       }
@@ -205,7 +208,6 @@ const SliderComponent = ({
             ? Math.min(internalValue + 1, stepValues.length - 1)
             : Math.max(internalValue - 1, 0);
       }
-      setInternalValue(index);
       setValue(index);
       return;
     }
@@ -213,7 +215,6 @@ const SliderComponent = ({
     // No steps: the input value is the slider value directly.
     const resolved =
       nextValue == null || Number.isNaN(nextValue) ? Number(start) : nextValue;
-    setInternalValue(resolved);
     setValue(resolved);
   };
 
@@ -269,10 +270,17 @@ const SliderComponent = ({
           max={stop}
           step={step}
           orientation={orientation}
+          onPointerDownCapture={() => {
+            setPreview(value);
+            setDragging(true);
+          }}
+          onPointerCancel={() => setDragging(false)}
+          onLostPointerCapture={() => setDragging(false)}
           // Triggered on all value changes
           onValueChange={([nextValue]: number[]) => {
-            setInternalValue(nextValue);
-            if (!debounce) {
+            if (debounce) {
+              setPreview(nextValue);
+            } else {
               setValue(nextValue);
             }
           }}

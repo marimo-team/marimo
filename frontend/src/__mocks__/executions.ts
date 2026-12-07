@@ -305,6 +305,9 @@ export const MockExecutions = {
     const documentAtom = atom<Document | null>(document);
     const replica = {
       attachmentsAtom: atom([]),
+      modelDraftsAtom: atom(new Map()),
+      writeModelValue: () => undefined,
+      modelsAtom: atom(new Map<string, Protocol.ModelOutput>()),
       connect: () => () => undefined,
       reconnect: () => Promise.resolve(),
       ...current,

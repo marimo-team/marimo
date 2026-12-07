@@ -56,6 +56,7 @@ import {
 import { invariant } from "../../utils/invariant";
 import { Logger } from "../../utils/Logger";
 import { Objects } from "../../utils/objects";
+import { ModelPluginSlot } from "./ModelPluginSlot";
 import type { IPlugin } from "../types";
 import { renderError } from "./BadPlugin";
 import { HostOutputCell } from "./host-output-cell";
@@ -278,20 +279,40 @@ function PluginSlotInternal<T>(
     );
   }
 
+  const wrapper = hostElement.parentElement;
+  const modelId =
+    plugin.model &&
+    wrapper?.hasAttribute("data-host-model") &&
+    !isStaticNotebook()
+      ? wrapper.getAttribute("object-id")
+      : null;
+  const props = {
+    setValue: setValueAndSendInput,
+    value,
+    data: parsedResult.data,
+    children: childNodes,
+    host: hostElement,
+    functions: functionMethods,
+  };
+
   // Render the plugin
   return (
     <StyleNamespace>
       <div className={`contents ${theme}`}>
         <Suspense fallback={<div />}>
           <TooltipProvider>
-            {plugin.render({
-              setValue: setValueAndSendInput,
-              value,
-              data: parsedResult.data,
-              children: childNodes,
-              host: hostElement,
-              functions: functionMethods,
-            })}
+            {modelId && plugin.model ? (
+              <ModelPluginSlot
+                key={modelId}
+                id={modelId}
+                model={plugin.model}
+                initialValue={value}
+              >
+                {(binding) => plugin.render({ ...props, ...binding })}
+              </ModelPluginSlot>
+            ) : (
+              plugin.render(props)
+            )}
           </TooltipProvider>
         </Suspense>
       </div>

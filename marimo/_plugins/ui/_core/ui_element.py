@@ -296,9 +296,10 @@ class UIElement(Html, Generic[S, T]):
             args,
             slotted_html,
         )
+        model_attr = " data-host-model" if self._model_enabled else ""
         text = (
             f"<marimo-ui-element object-id='{self._id}' "
-            + f"random-id='{self._random_id}'>"
+            + f"random-id='{self._random_id}'{model_attr}>"
             + self._inner_text
             + "</marimo-ui-element>"
         )
