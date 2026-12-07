@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -10,7 +10,8 @@ from marimo._config.config_schema import PackageManagementConfig
 from marimo._config.manager import get_default_config_manager
 from marimo._config.settings import GLOBAL_SETTINGS
 from marimo._environments.sandbox import Backend
-from marimo._server.start import start
+from marimo._server.lsp import CompositeLspServer, PyLspServer
+from marimo._server.start import DEFAULT_PORT, start
 from marimo._server.workspace import DirectoryWorkspace
 from marimo._session.model import SessionMode
 
@@ -183,3 +184,42 @@ def test_start_uses_resolved_server_config(
         "redirect_console_to_browser": mode == SessionMode.EDIT,
         "token_enabled": False,
     }
+
+
+@pytest.mark.usefixtures("clean_config_environment")
+@pytest.mark.asyncio
+async def test_editor_port_is_reserved_for_uvicorn(
+    tmp_path: Path, mock_uvicorn_server: MagicMock
+) -> None:
+    editor_port = DEFAULT_PORT + 401
+    config_manager = get_default_config_manager(
+        current_path=str(tmp_path)
+    ).with_overrides(
+        {
+            "server": {"headless": True, "port": editor_port},
+            "language_servers": {"pylsp": {"enabled": True}},
+            "completion": {"copilot": False},
+        }
+    )
+
+    with (
+        patch("marimo._utils.net._bind_sockets", return_value=[Mock()]),
+        patch.object(PyLspServer, "start", return_value=None),
+    ):
+        start(
+            workspace=DirectoryWorkspace(
+                str(tmp_path), include_markdown=False
+            ),
+            config_manager=config_manager,
+            mode=SessionMode.EDIT,
+            development_mode=False,
+            quiet=True,
+            cli_args={},
+            argv=[],
+        )
+        uvicorn_config = mock_uvicorn_server.call_args.args[0]
+        lsp = uvicorn_config.app.state.session_manager.lsp_server
+        assert isinstance(lsp, CompositeLspServer)
+        await lsp.start()
+
+    assert lsp.servers["pylsp"].port != uvicorn_config.port
