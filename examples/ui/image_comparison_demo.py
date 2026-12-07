@@ -28,8 +28,19 @@ def _(mo):
 
 @app.cell
 def _():
-    before_image_path = "https://picsum.photos/200/301.jpg"
-    after_image_path = "https://picsum.photos/200/300.jpg"
+    from urllib.parse import quote
+
+    def _scene(sky, ground, sun):
+        return "data:image/svg+xml," + quote(
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300">'
+            f'<rect width="400" height="300" fill="{sky}"/>'
+            f'<path d="M0 230L130 125L255 230L340 155L400 215V300H0Z" fill="{ground}"/>'
+            f'<circle cx="300" cy="80" r="35" fill="{sun}"/>'
+            "</svg>"
+        )
+
+    before_image_path = _scene("#72b8e6", "#2e7661", "#ffb703")
+    after_image_path = _scene("#a9a9a9", "#646464", "#bdbdbd")
     return after_image_path, before_image_path
 
 
@@ -54,7 +65,7 @@ def _(after_image_path: str, before_image_path: str, mo):
         before_image=before_image_path,
         after_image=after_image_path,
         direction="horizontal",
-        value=20,  # Start at 25% position
+        value=20,  # Start at 20% position
     )
 
 
