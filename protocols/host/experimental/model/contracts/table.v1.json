@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "marimo.ui.table.v1",
+  "type": "object",
+  "required": ["id", "contract", "config", "state"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "contract": { "const": "marimo.ui.table.v1" },
+    "config": {
+      "type": "object",
+      "required": ["selection", "has-stable-row-id"],
+      "properties": {
+        "selection": { "enum": ["single", "multi"] },
+        "has-stable-row-id": { "const": true }
+      }
+    },
+    "state": {
+      "type": "object",
+      "required": ["value"],
+      "properties": {
+        "value": {
+          "description": "Selected source row IDs. IDs survive sorting, filtering and pagination. An empty list clears the selection. Single selection accepts at most one ID.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "oneOf": [{ "type": "integer" }, { "type": "string", "pattern": "^(0|-?[1-9][0-9]*)$" }] }
+        }
+      }
+    }
+  }
+}

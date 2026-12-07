@@ -1,5 +1,5 @@
 # Copyright 2026 Marimo. All rights reserved.
-"""Slider model lifetime and writes through the notebook API."""
+"""Widget model lifetime and writes through the notebook API."""
 
 from __future__ import annotations
 
@@ -7,6 +7,8 @@ import asyncio
 import json
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
+
+import pytest
 
 from tests._server.host.drive import finished, request, wait_for
 from tests._server.host.live import AUTH, key, open_host
@@ -340,3 +342,87 @@ def _():
                 ("first", "applied", {"value": 1}),
                 ("second", "applied", {"value": 2}),
             ]
+
+
+@pytest.mark.parametrize("mode", ["single", "multi"])
+async def test_table_row_selection(tmp_path: Path, mode: str) -> None:
+    pytest.importorskip("pandas")
+    source = """import marimo
+app = marimo.App()
+
+@app.cell
+def _():
+    import marimo as mo
+    import pandas as pd
+    positional = mo.ui.table(["banana", "apple"])
+    table = mo.ui.table(pd.DataFrame({"fruit": ["banana", "apple"]}), selection=MODE, initial_selection=[0])
+    table
+    return (table,)
+
+@app.cell
+def _(table):
+    print("selection", table.value["fruit"].tolist())
+    return
+"""
+    async with open_host(tmp_path, source.replace("MODE", repr(mode))) as (
+        app,
+        notebook_id,
+        first,
+    ):
+        base = f"/notebooks/{notebook_id}"
+        cells = [
+            r["data"]["cell"]["id"]
+            for r in first.records
+            if r.get("event") == "cell"
+        ]
+        await run_cells(app, base, first, cells, "create-table")
+        async with model_stream(app, base) as observer:
+            [model] = [
+                r["data"]["model"]
+                for r in observer.records
+                if r.get("event") == "model"
+            ]
+            assert model["contract"] == "marimo.ui.table.v1"
+            assert model["config"]["has-stable-row-id"]
+            assert model["state"] == {"value": [0]}
+            confirmed: list[int | str] = [0]
+            cases: list[tuple[str, list[int | str], str]] = [
+                ("select-apple", ["1"], "applied"),
+                (
+                    "two-rows",
+                    [0, 1],
+                    "applied" if mode == "multi" else "failed",
+                ),
+                ("duplicate", ["1", 1], "failed"),
+                ("missing", [99], "failed"),
+                ("malformed", [True], "failed"),
+            ]
+            for request_id, value, outcome in cases:
+                response = await finished(
+                    app,
+                    "POST",
+                    f"{base}/models/{model['id']}/update",
+                    headers=key(request_id),
+                    body=json.dumps({"state": {"value": value}}).encode(),
+                )
+                assert response.status == 202
+                if outcome == "applied":
+                    confirmed = value
+                assert await write_outcome(observer, request_id) == {
+                    "id": model["id"],
+                    "outcome": outcome,
+                    "state": {"value": confirmed},
+                }
+            async with model_stream(app, base) as late:
+                assert late.records[0]["data"]["model"]["state"] == {
+                    "value": confirmed
+                }
+            await wait_for(
+                first,
+                lambda stream: any(
+                    r["data"]["console"]["content"].get("text", "").strip()
+                    == "selection ['apple']"
+                    for r in stream.records
+                    if r.get("event") == "console"
+                ),
+            )

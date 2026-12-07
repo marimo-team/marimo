@@ -2,7 +2,7 @@ event: model
 data: {"model":{"id":"Hbol-x7Qa","contract":"marimo.ui.slider.v1","config":{"start":0,"stop":10,"step":1,"label":"x"},"state":{"value":3}}}
 
 event: model
-data: {"model":{"id":"Hbol-t4Kd","contract":"marimo.ui.table.v1","config":{"page_size":10},"state":{"value":[]}}}
+data: {"model":{"id":"Hbol-t4Kd","contract":"marimo.ui.table.v1","config":{"page-size":10,"selection":"multi","has-stable-row-id":true},"state":{"value":[]}}}
 
 id: 40
 event: ready

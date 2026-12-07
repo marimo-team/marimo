@@ -11,9 +11,7 @@ type Renderer<S, D, F> = (props: IPluginProps<S, D, F>) => JSX.Element;
 
 export function createPlugin<S>(
   tagName: string,
-  opts: {
-    cssStyles?: string[];
-  } = {},
+  opts: Pick<IPlugin<S>, "cssStyles" | "model"> = {},
 ) {
   return {
     /**

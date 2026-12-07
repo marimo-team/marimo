@@ -253,7 +253,18 @@ const cellHoverTextSchema = z
   .record(z.string(), z.record(z.string(), z.string().nullable()))
   .optional();
 
-export const DataTablePlugin = createPlugin<S>("marimo-table")
+export const DataTablePlugin = createPlugin<S>("marimo-table", {
+  model: {
+    contract: "marimo.ui.table.v1",
+    isValue: (value: unknown): value is (string | number)[] =>
+      Array.isArray(value) &&
+      value.every((id) =>
+        typeof id === "string"
+          ? /^(?:0|-?[1-9]\d*)$/.test(id)
+          : Number.isSafeInteger(id),
+      ),
+  },
+})
   .withData(
     z.object({
       initialValue: z.union([
@@ -398,6 +409,7 @@ export const DataTablePlugin = createPlugin<S>("marimo-table")
           <LoadingDataTableComponent
             {...props.data}
             {...props.functions}
+            selection={props.readOnly ? null : props.data.selection}
             host={props.host}
             data={props.data.data}
             value={props.value}
