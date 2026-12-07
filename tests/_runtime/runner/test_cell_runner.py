@@ -1,6 +1,7 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import signal
 import traceback
 from typing import Any
 
@@ -9,13 +10,15 @@ import pytest
 from marimo._ast.cell import CellImpl
 from marimo._config.config_schema import MarimoConfig
 from marimo._dependencies.dependencies import DependencyManager
-from marimo._messaging.errors import MarimoSQLError
+from marimo._messaging.errors import MarimoInterruptionError, MarimoSQLError
 from marimo._messaging.notification import (
     CellNotification,
     InterruptedNotification,
 )
 from marimo._messaging.notification_utils import CellNotificationUtils
 from marimo._runtime.capture import capture_stderr
+from marimo._runtime.context import get_context
+from marimo._runtime.handlers import construct_interrupt_handler
 from marimo._runtime.runner.cell_runner import Runner
 from marimo._runtime.runner.hook_context import PostExecutionHookContext
 from marimo._runtime.runner.hooks import (
@@ -548,6 +551,50 @@ async def test_run_all_sends_one_interrupted_notification_after_idle(
     assert len(interrupted) == 1
     assert idle
     assert idle[-1] < interrupted[0]
+
+
+async def test_interrupt_entering_execution_context_finalizes_cell(
+    mocked_kernel: MockedKernel,
+    exec_req: ExecReqProvider,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    k = mocked_kernel.k
+    await k.run([er := exec_req.get("123")])
+    mocked_kernel.stream.messages.clear()
+    cell = k.graph.cells[er.cell_id]
+    handler = construct_interrupt_handler()
+
+    def interrupt() -> None:
+        assert cell.runtime_state == "running"
+        handler(signal.SIGINT, None)
+
+    monkeypatch.setattr(k.autoreload_manager, "cell_scope", interrupt)
+    runner = Runner(
+        roots={er.cell_id},
+        graph=k.graph,
+        glbls=k.globals,
+        debugger=k.debugger,
+        hooks=create_default_hooks(),
+        execution_context=k._install_execution_context,
+    )
+
+    await runner.run_all()
+
+    assert (cell.runtime_state, cell.run_result_status) == (
+        "idle",
+        "interrupted",
+    )
+    assert get_context().execution_context is None
+    notifications = mocked_kernel.stream.cell_notifications
+    assert [op.status for op in notifications if op.status is not None] == [
+        "queued",
+        "running",
+        "idle",
+    ]
+    assert any(
+        op.output is not None and op.output.data == [MarimoInterruptionError()]
+        for op in notifications
+    )
 
 
 @pytest.mark.parametrize("with_execution_context", [True, False])

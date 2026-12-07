@@ -930,24 +930,23 @@ class Kernel:
         """
         ctx = get_context()
         assert isinstance(ctx, KernelRuntimeContext)
-        ctx.execution_context = (
-            exec_ctx := ExecutionContext(cell_id, setting_element_value)
-        )
-        with (
-            get_context().provide_ui_ids(str(cell_id)),
-            redirect_streams(
-                cell_id,
-                stream=self.stream,
-                stdout=self.stdout,
-                stderr=self.stderr,
-                stdin=self.stdin,
-            ),
-            self.autoreload_manager.cell_scope(),
-        ):
-            try:
+        try:
+            exec_ctx = ExecutionContext(cell_id, setting_element_value)
+            ctx.execution_context = exec_ctx
+            with (
+                ctx.provide_ui_ids(str(cell_id)),
+                redirect_streams(
+                    cell_id,
+                    stream=self.stream,
+                    stdout=self.stdout,
+                    stderr=self.stderr,
+                    stdin=self.stdin,
+                ),
+                self.autoreload_manager.cell_scope(),
+            ):
                 yield exec_ctx
-            finally:
-                ctx.execution_context = None
+        finally:
+            ctx.execution_context = None
 
     def _register_cell(
         self,
