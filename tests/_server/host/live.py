@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from typing import TYPE_CHECKING
+import json
+from typing import TYPE_CHECKING, Any
 
 from marimo._config.config import DEFAULT_CONFIG
 from marimo._server.host.bridge import SessionBridge
@@ -97,3 +98,65 @@ async def open_host(
             timeout=15,
         )
         yield app, notebook.id, events
+
+
+def cell_ids(snapshot: Response) -> list[str]:
+    return [
+        record["data"]["cell"]["id"]
+        for record in snapshot.records
+        if record.get("event") == "cell"
+    ]
+
+
+@contextlib.asynccontextmanager
+async def model_stream(app: Starlette, base: str) -> AsyncIterator[Response]:
+    events, task, disconnect = request(
+        app, "GET", f"{base}/events", headers=AUTH, query="kinds=model"
+    )
+    try:
+        await wait_for(events, lambda stream: "ready" in stream.names())
+        yield events
+    finally:
+        disconnect()
+        await asyncio.wait_for(task, 5)
+
+
+async def run_cells(
+    app: Starlette,
+    base: str,
+    stream: Response,
+    cells: list[str],
+    request_id: str,
+) -> None:
+    result = await finished(
+        app,
+        "POST",
+        f"{base}/runtime/runs",
+        headers=key(request_id),
+        body=json.dumps({"cells": [{"id": c} for c in cells]}).encode(),
+    )
+    assert result.status == 202, result.body
+    run_id = result.json()["id"]
+    await wait_for(
+        stream,
+        lambda s: any(
+            r.get("event") == "run"
+            and r["data"]["run"]["id"] == run_id
+            and r["data"]["run"]["state"]["status"] == "completed"
+            for r in s.records
+        ),
+    )
+
+
+async def write_outcome(stream: Response, request_id: str) -> dict[str, Any]:
+    def matches(response: Response) -> list[dict[str, Any]]:
+        return [
+            r["data"]["update"]
+            for r in response.records
+            if r.get("event") == "model.update"
+            and r["data"].get("request_id") == request_id
+        ]
+
+    await wait_for(stream, lambda s: bool(matches(s)))
+    [update] = matches(stream)
+    return update

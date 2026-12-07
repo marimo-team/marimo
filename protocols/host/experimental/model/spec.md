@@ -95,3 +95,17 @@ custom messages, and chat uses it for response chunks.
 
 The [Effect module](../../../../packages/host-protocol/src/experimental/features/model.ts) defines the message formats and operations.
 The [examples](fixtures/) show complete messages.
+
+## Comm models
+
+In edit mode, the [anywidget contract](contracts/anywidget.v1.json) names one
+model per widget comm. A plain ipywidget can have a record without a code
+reference. An anywidget with renderer code carries its URL and hash in
+`config.esm`. Hot reload replaces this reference. An output of
+`mo.ui.anywidget` refers to the comm model. Closing the comm ends the model.
+
+Synchronized traits are top-level state fields. The kernel owns `_css` and
+`_esm`. The state reserves `buffers` for base64 strings and `buffer_paths`
+for their locations within the traits, in the same order. A partial write
+supplies the paths and buffers for the traits it changes. The resulting record
+includes the buffers of the other traits.

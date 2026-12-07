@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from marimo._core import protocol
 from marimo._loggers import marimo_logger
+from marimo._messaging.context import EXECUTION_CTX
 from marimo._messaging.notification import (
     EsmSpec,
     ModelClose,
@@ -16,17 +19,25 @@ from marimo._messaging.notification import (
     ModelUpdate,
 )
 from marimo._messaging.notification_utils import broadcast_notification
+from marimo._plugins.ui._impl.anywidget.host_model import HostCommModel
+from marimo._plugins.ui._impl.anywidget.utils import (
+    PROTECTED_TRAITS,
+    is_writable_buffer_path,
+)
 from marimo._runtime.commands import (
     ModelCommand,
     ModelUpdateMessage,
 )
 from marimo._types.ids import WidgetModelId
+from marimo._utils.code import hash_code
+from marimo._utils.platform import is_pyodide
 
 if TYPE_CHECKING:
     from marimo._messaging.types import Stream
     from marimo._runtime.context.utils import RunMode
 
 LOGGER = marimo_logger()
+CLONING_WIDGET = ContextVar("cloning_widget", default=False)
 
 
 @dataclass
@@ -68,8 +79,13 @@ class MarimoCommManager:
         # legitimate widget state.
         message = command.message
         if isinstance(message, ModelUpdateMessage):
-            for key in ("_esm", "_css"):
+            for key in PROTECTED_TRAITS:
                 message.state.pop(key, None)
+            if any(
+                not is_writable_buffer_path(path)
+                for path in message.buffer_paths
+            ):
+                return None, None
 
         comm.handle_msg(command.into_comm_payload())
 
@@ -167,6 +183,8 @@ class MarimoComm:
         data: DataType = None,
         metadata: MetadataType = None,
         buffers: BufferType = None,
+        write_traits: Callable[[ModelUpdateMessage, list[bytes]], None]
+        | None = None,
         **keys: object,
     ) -> None:
         del keys  # unused
@@ -191,6 +209,24 @@ class MarimoComm:
         ctx = safe_get_context()
         self._stream: Stream | None = ctx.stream if ctx is not None else None
         self._mode: RunMode | None = get_mode()
+        self._write_traits = write_traits
+        execution = EXECUTION_CTX.get()
+        self._execution = execution
+        self.host_model = (
+            HostCommModel(
+                protocol.ModelId(comm_id),
+                protocol.ExecutionId(execution.id),
+                ctx.stream,
+            )
+            if ctx is not None
+            and ctx.parent is None
+            and not CLONING_WIDGET.get()
+            and execution is not None
+            and self._mode == "edit"
+            and not is_pyodide()
+            and target_name in ("jupyter.widgets", "jupyter.widget")
+            else None
+        )
         self._open(data=data, buffers=buffers)
 
     def _open(
@@ -211,14 +247,14 @@ class MarimoComm:
         self.esm_spec: EsmSpec | None = (
             EsmSpec.from_esm(esm) if isinstance(esm, str) and esm else None
         )
-        if self.esm_spec is not None:
+        if "_esm" in state:
             # Code travels only via the spec (see EsmSpec); copy the
             # state dict since callers may still own it.
             data["state"] = {k: v for k, v in state.items() if k != "_esm"}
         self.comm_manager.register_comm(self)
         try:
-            self._broadcast(data, buffers or [], esm_spec=self.esm_spec)
             self._closed = False
+            self._broadcast(data, buffers or [], esm_spec=self.esm_spec)
         except Exception:
             self.comm_manager.unregister_comm(self)
             raise
@@ -247,6 +283,8 @@ class MarimoComm:
         dropped everywhere else, so a viewer's widget code is immutable.
         """
         del metadata  # unused
+        if self._closed:
+            return
         LOGGER.debug("Sending comm message %s", self.comm_id)
         data = dict(data or {})
         state = data.get("state")
@@ -254,9 +292,20 @@ class MarimoComm:
         if isinstance(state, dict) and "_esm" in state:
             esm = state["_esm"]
             data["state"] = {k: v for k, v in state.items() if k != "_esm"}
-            if self._mode == "edit" and isinstance(esm, str) and esm:
-                self.esm_spec = EsmSpec.from_esm(esm)
-                changed_spec = self.esm_spec
+            if (
+                self._mode == "edit"
+                and isinstance(esm, str)
+                and esm
+                and (
+                    self.esm_spec is None
+                    or self.esm_spec.hash != hash_code(esm)
+                )
+            ):
+                token = EXECUTION_CTX.set(self._execution)
+                try:
+                    self.esm_spec = changed_spec = EsmSpec.from_esm(esm)
+                finally:
+                    EXECUTION_CTX.reset(token)
         self._broadcast(data, buffers or [], esm_spec=changed_spec)
 
     def close(
@@ -272,14 +321,9 @@ class MarimoComm:
         if self._closed:
             return
         self._closed = True
+        self._execution = None
 
-        broadcast_notification(
-            ModelLifecycleNotification(
-                model_id=self.comm_id,
-                message=ModelClose(),
-            ),
-            stream=self._stream,
-        )
+        self._notify(ModelClose())
 
         if not deleting:
             self.comm_manager.unregister_comm(self)
@@ -295,7 +339,13 @@ class MarimoComm:
     ) -> None:
         """Broadcast a model lifecycle notification."""
         message = _create_model_message(data, buffers, esm_spec=esm_spec)
-        if message is None:
+        if message is None or self._closed:
+            return
+        self._notify(message)
+
+    def _notify(self, message: ModelMessage) -> None:
+        if self.host_model is not None:
+            self.host_model.publish(message)
             return
         broadcast_notification(
             ModelLifecycleNotification(
@@ -304,6 +354,41 @@ class MarimoComm:
             ),
             stream=self._stream,
         )
+
+    def write_host_traits(
+        self, message: ModelUpdateMessage, buffers: list[bytes]
+    ) -> None:
+        if self._write_traits is not None:
+            self._write_traits(message, buffers)
+            return
+        if self._msg_callback is None or self.host_model is None:
+            raise ValueError("Widget has no state handler")
+        # Descriptor setters can assign several attributes before raising.
+        prior, prior_buffers = self.host_model.previous_traits(
+            set(message.state)
+        )
+        try:
+            self.handle_msg(
+                {
+                    "content": message.into_comm_payload_content(),
+                    "buffers": buffers,
+                }
+            )
+        except Exception:
+            self.handle_msg(
+                {
+                    "content": prior.into_comm_payload_content(),
+                    "buffers": prior_buffers,
+                }
+            )
+            raise
+        finally:
+            self.handle_msg(
+                {
+                    "content": {"data": {"method": "request_state"}},
+                    "buffers": [],
+                }
+            )
 
     # This is the method that ipywidgets.widgets.Widget uses to respond to
     # client-side changes

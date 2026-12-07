@@ -117,6 +117,12 @@ def mocked_kernel_session(
                 kernel.reactive_execution_mode = reactive_mode  # type: ignore[assignment]
             yield TestKernel(kernel=kernel, ctx=ctx, streams=streams)
     finally:
-        sys.meta_path[:] = saved_meta_path
+        # Imports such as six can install their own finder during the test.
+        sys.meta_path[:] = [
+            finder
+            for finder in sys.meta_path
+            if finder in saved_meta_path
+            or type(finder).__name__ != "_MicropipFinder"
+        ]
         if saved_main is not None:
             sys.modules["__main__"] = saved_main

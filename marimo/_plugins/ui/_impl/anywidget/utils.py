@@ -8,6 +8,12 @@ from marimo._plugins.ui._impl.anywidget.types import (
     WidgetModelStateWithoutBuffers,
 )
 
+PROTECTED_TRAITS = frozenset({"_css", "_esm"})
+
+
+def is_writable_buffer_path(path: list[str | int]) -> bool:
+    return bool(path) and path[0] not in PROTECTED_TRAITS
+
 
 def extract_buffer_paths(
     message: WidgetModelState,

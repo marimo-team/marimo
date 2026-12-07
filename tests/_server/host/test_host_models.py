@@ -3,15 +3,21 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import pytest
 
-from tests._server.host.drive import finished, request, wait_for
-from tests._server.host.live import AUTH, key, open_host
+from tests._server.host.drive import finished, wait_for
+from tests._server.host.live import (
+    cell_ids,
+    key,
+    model_stream,
+    open_host,
+    run_cells,
+    write_outcome,
+)
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -20,60 +26,6 @@ if TYPE_CHECKING:
     from starlette.applications import Starlette
 
     from tests._server.host.drive import Response
-
-
-@asynccontextmanager
-async def model_stream(app: Starlette, base: str) -> AsyncIterator[Response]:
-    events, task, disconnect = request(
-        app, "GET", f"{base}/events", headers=AUTH, query="kinds=model"
-    )
-    try:
-        await wait_for(events, lambda stream: "ready" in stream.names())
-        yield events
-    finally:
-        disconnect()
-        await asyncio.wait_for(task, 5)
-
-
-async def run_cells(
-    app: Starlette,
-    base: str,
-    stream: Response,
-    cells: list[str],
-    request_id: str,
-) -> None:
-    result = await finished(
-        app,
-        "POST",
-        f"{base}/runtime/runs",
-        headers=key(request_id),
-        body=json.dumps({"cells": [{"id": c} for c in cells]}).encode(),
-    )
-    assert result.status == 202, result.body
-    run_id = result.json()["id"]
-    await wait_for(
-        stream,
-        lambda s: any(
-            r.get("event") == "run"
-            and r["data"]["run"]["id"] == run_id
-            and r["data"]["run"]["state"]["status"] == "completed"
-            for r in s.records
-        ),
-    )
-
-
-async def write_outcome(stream: Response, request_id: str) -> dict[str, Any]:
-    def matches(response: Response) -> list[dict[str, Any]]:
-        return [
-            r["data"]["update"]
-            for r in response.records
-            if r.get("event") == "model.update"
-            and r["data"].get("request_id") == request_id
-        ]
-
-    await wait_for(stream, lambda s: bool(matches(s)))
-    [update] = matches(stream)
-    return update
 
 
 async def test_slider_model(tmp_path: Path) -> None:
@@ -94,11 +46,7 @@ def _(s):
 """
     async with open_host(tmp_path, source) as (app, notebook_id, first):
         base = f"/notebooks/{notebook_id}"
-        cells = [
-            r["data"]["cell"]["id"]
-            for r in first.records
-            if r.get("event") == "cell"
-        ]
+        cells = cell_ids(first)
 
         await run_cells(app, base, first, cells, "create")
         async with model_stream(app, base) as second:
@@ -244,11 +192,7 @@ def _(mo, s):
 """
     async with open_host(tmp_path, source) as (app, notebook_id, events):
         base = f"/notebooks/{notebook_id}"
-        cells = [
-            r["data"]["cell"]["id"]
-            for r in events.records
-            if r.get("event") == "cell"
-        ]
+        cells = cell_ids(events)
         await run_cells(app, base, events, cells, "create")
         await run_cells(app, base, events, [cells[1]], "redisplay")
         reports = [
@@ -302,11 +246,7 @@ def _():
 """
     async with open_host(tmp_path, source) as (app, notebook_id, events):
         base = f"/notebooks/{notebook_id}"
-        cells = [
-            r["data"]["cell"]["id"]
-            for r in events.records
-            if r.get("event") == "cell"
-        ]
+        cells = cell_ids(events)
         await run_cells(app, base, events, cells, "create")
         async with model_stream(app, base) as observer:
             models = {
@@ -377,11 +317,7 @@ def _(table):
         first,
     ):
         base = f"/notebooks/{notebook_id}"
-        cells = [
-            r["data"]["cell"]["id"]
-            for r in first.records
-            if r.get("event") == "cell"
-        ]
+        cells = cell_ids(first)
         await run_cells(app, base, first, cells, "create-table")
         yield app, base, first, cells
 
@@ -610,11 +546,7 @@ def _(chat):
 """
     async with open_host(tmp_path, source) as (app, notebook_id, stream):
         base = f"/notebooks/{notebook_id}"
-        cells = [
-            r["data"]["cell"]["id"]
-            for r in stream.records
-            if r.get("event") == "cell"
-        ]
+        cells = cell_ids(stream)
         await run_cells(app, base, stream, cells, "create")
         [model] = [
             r["data"]["model"]

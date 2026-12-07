@@ -298,13 +298,17 @@ class UIElement(Html, Generic[S, T]):
         )
         model_attr = " data-host-model" if self._model_enabled else ""
         text = (
-            f"<marimo-ui-element object-id='{self._id}' "
+            f"<marimo-ui-element object-id='{self._view_model_id}' "
             + f"random-id='{self._random_id}'{model_attr}>"
             + self._inner_text
             + "</marimo-ui-element>"
         )
         super().__init__(text=text)
         self._report_model()
+
+    @property
+    def _view_model_id(self) -> str:
+        return self._id
 
     def _report_model(self) -> None:
         if not self._model_enabled:

@@ -2594,8 +2594,86 @@ class Kernel:
             MarimoConfig.from_dict(request.config)
         )
 
+    def _ui_element_dependents(self, object_id: UIElementId) -> set[CellId_t]:
+        referring_cells: set[CellId_t] = set()
+        bound_names = {
+            name
+            for name in get_context().ui_element_registry.bound_names(
+                object_id
+            )
+            if not is_local(name)
+        }
+        self._update_variables(bound_names)
+        for name in bound_names:
+            try:
+                # subtracting self.graph.definitions[name]: never rerun the
+                # cell that created the name
+                referring_cells |= self.graph.get_referring_cells(
+                    name, language="python"
+                ) - self.graph.get_defining_cells(name)
+            except Exception:
+                # This is a serious bug that should never be triggered;
+                # it means that we couldn't find a UIElement object
+                # that should exist.
+                sys.stderr.write(
+                    "An exception was raised when finding cells that "
+                    f"refer to a UIElement value, for bound name {name}. "
+                    "This is a bug in marimo. "
+                    "Please copy the below traceback and paste it in an "
+                    "issue: https://github.com/marimo-team/marimo/issues\n"
+                )
+                tmpio = io.StringIO()
+                traceback.print_exc(file=tmpio)
+                tmpio.seek(0)
+                write_traceback(tmpio.read())
+                # Entering undefined behavior territory ...
+                continue
+
+        return referring_cells
+
+    async def _run_ui_element_dependents(
+        self, referring_cells: set[CellId_t]
+    ) -> None:
+        if self.reactive_execution_mode == "autorun":
+            await self._run_cells(referring_cells)
+        else:
+            # Any cells referring to a UI element cannot be import cells,
+            # so not necessary to specify `prune_imports`.
+            self.graph.set_stale(referring_cells)
+            # Process any state updates that may have been queued by the
+            # on_change handlers.
+            await self._run_cells(set())
+
     async def update_model(self, request: UpdateModelCommand) -> None:
+        from marimo._plugins.ui._impl.anywidget.init import WIDGET_COMM_MANAGER
+        from marimo._plugins.ui._impl.from_anywidget import anywidget
+        from marimo._types.ids import WidgetModelId
+
         registry = get_context().ui_element_registry
+        comm = WIDGET_COMM_MANAGER.comms.get(WidgetModelId(request.model_id))
+        if comm is not None and comm.host_model is not None:
+            applied = comm.host_model.apply(
+                request.state, request.request_id, comm.write_host_traits
+            )
+            if applied and request.state:
+                dependents: set[CellId_t] = set()
+                if comm.ui_element_id is not None:
+                    wrapper_id = UIElementId(comm.ui_element_id)
+                    with contextlib.suppress(KeyError):
+                        wrapper = registry.get_object(wrapper_id)
+                        # Another cell can wrap this comm and later reuse its
+                        # UI element id for an unrelated object.
+                        if (
+                            isinstance(wrapper, anywidget)
+                            and wrapper.widget.comm is comm
+                        ):
+                            dependents = self._ui_element_dependents(
+                                wrapper_id
+                            )
+                if dependents or self.state_updates:
+                    await self._run_ui_element_dependents(dependents)
+            return
+
         try:
             component = registry.get_object(request.model_id)
         except KeyError:
@@ -2794,46 +2872,9 @@ class Kernel:
                     self.stream,
                 )
 
-            bound_names = {
-                name
-                for name in ctx.ui_element_registry.bound_names(object_id)
-                if not is_local(name)
-            }
-            self._update_variables(bound_names)
-            for name in bound_names:
-                try:
-                    # subtracting self.graph.definitions[name]: never rerun the
-                    # cell that created the name
-                    referring_cells |= self.graph.get_referring_cells(
-                        name, language="python"
-                    ) - self.graph.get_defining_cells(name)
-                except Exception:
-                    # This is a serious bug that should never be triggered;
-                    # it means that we couldn't find a UIElement object
-                    # that should exist.
-                    sys.stderr.write(
-                        "An exception was raised when finding cells that "
-                        f"refer to a UIElement value, for bound name {name}. "
-                        "This is a bug in marimo. "
-                        "Please copy the below traceback and paste it in an "
-                        "issue: https://github.com/marimo-team/marimo/issues\n"
-                    )
-                    tmpio = io.StringIO()
-                    traceback.print_exc(file=tmpio)
-                    tmpio.seek(0)
-                    write_traceback(tmpio.read())
-                    # Entering undefined behavior territory ...
-                    continue
+            referring_cells.update(self._ui_element_dependents(object_id))
 
-        if self.reactive_execution_mode == "autorun":
-            await self._run_cells(referring_cells)
-        else:
-            # Any cells referring to a UI element cannot be import cells,
-            # so not necessary to specify `prune_imports`.
-            self.graph.set_stale(referring_cells)
-            # Process any state updates that may have been queued by the
-            # on_change handlers.
-            await self._run_cells(set())
+        await self._run_ui_element_dependents(referring_cells)
 
         for component in updated_components:
             try:
