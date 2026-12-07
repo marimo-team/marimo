@@ -3,7 +3,7 @@
 import { render, waitFor } from "@testing-library/react";
 import { Suspense } from "react";
 import type { View } from "vega";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, assert, expect, it, vi } from "vitest";
 import { LazyVegaEmbed } from "../lazy";
 
 afterEach(() => {
@@ -12,14 +12,10 @@ afterEach(() => {
 });
 
 it.each([2, 8])(
-  "resizes %i revealed charts with one run each",
+  "resizes %i chart containers independently on reveal",
   async (count) => {
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
-    const notify: Array<() => void> = [];
-    let width = 0;
-    vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(
-      () => width,
-    );
+    const observers = new WeakMap<Element, (width: number) => void>();
     vi.stubGlobal(
       "ResizeObserver",
       class implements ResizeObserver {
@@ -27,10 +23,18 @@ it.each([2, 8])(
         public constructor(callback: ResizeObserverCallback) {
           this.callback = callback;
         }
-        public observe(el: Element) {
-          notify.push(() =>
+        public observe(target: Element) {
+          observers.set(target, (width) =>
             this.callback(
-              [{ target: el, contentRect: { width } } as ResizeObserverEntry],
+              [
+                {
+                  target,
+                  contentRect: new DOMRectReadOnly(0, 0, width, 0),
+                  borderBoxSize: [],
+                  contentBoxSize: [],
+                  devicePixelContentBoxSize: [],
+                },
+              ],
               this,
             ),
           );
@@ -63,11 +67,20 @@ it.each([2, 8])(
     for (const view of views) {
       expect(view.width()).toBeLessThan(500);
     }
-    const runs = views.map((view) => vi.spyOn(view, "runAsync"));
-    async function setContainerWidth(nextWidth: number) {
-      width = nextWidth;
-      for (const resize of notify) {
-        resize();
+    const [firstView, ...siblingViews] = views;
+    assert(firstView);
+    const firstRun = vi.spyOn(firstView, "runAsync");
+    const siblingRuns = siblingViews.map((view) => vi.spyOn(view, "runAsync"));
+    const runs = [firstRun, ...siblingRuns];
+
+    async function setContainerWidths(charts: readonly View[], width: number) {
+      for (const view of charts) {
+        const target = view.container();
+        assert(target);
+        const notify = observers.get(target);
+        assert(notify);
+        vi.spyOn(target, "clientWidth", "get").mockReturnValue(width);
+        notify(width);
       }
       await new Promise(requestAnimationFrame);
     }
@@ -84,10 +97,17 @@ it.each([2, 8])(
       }
     }
 
-    await setContainerWidth(600);
+    await setContainerWidths([firstView], 600);
+    await waitFor(() => expect(firstView.width()).toBeGreaterThan(500));
+    expect(firstRun).toHaveBeenCalledTimes(1);
+    for (const run of siblingRuns) {
+      expect(run).not.toHaveBeenCalled();
+    }
+
+    await setContainerWidths(siblingViews, 600);
     await expectVisible();
 
-    await setContainerWidth(0);
+    await setContainerWidths(views, 0);
     for (const run of runs) {
       expect(run).not.toHaveBeenCalled();
     }
@@ -100,7 +120,7 @@ it.each([2, 8])(
     for (const run of runs) {
       run.mockClear();
     }
-    await setContainerWidth(600);
+    await setContainerWidths(views, 600);
     await expectVisible();
   },
 );
