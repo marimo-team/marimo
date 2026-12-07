@@ -97,6 +97,10 @@ class TestAppHostConnectionSecurity:
             wrong_key.curve_publickey, wrong_key.curve_secretkey = (
                 zmq.curve_keypair()
             )
+            authenticated.curve_serverkey = args.curve_keys.server_public
+            authenticated.curve_publickey = args.curve_keys.client_public
+            authenticated.curve_secretkey = args.curve_keys.client_secret
+            authenticated.sndtimeo = 3000
             with conn.stream.get_monitor_socket(
                 events=zmq.EVENT_HANDSHAKE_FAILED_PROTOCOL
                 | zmq.EVENT_HANDSHAKE_FAILED_AUTH
@@ -105,6 +109,7 @@ class TestAppHostConnectionSecurity:
                 for client, expected in (
                     (unauthenticated, zmq.EVENT_HANDSHAKE_FAILED_PROTOCOL),
                     (wrong_key, zmq.EVENT_HANDSHAKE_FAILED_AUTH),
+                    (authenticated, zmq.EVENT_HANDSHAKE_SUCCEEDED),
                 ):
                     # One handshake per client keeps the events in order.
                     client.reconnect_ivl = -1
@@ -112,11 +117,6 @@ class TestAppHostConnectionSecurity:
                     assert monitor.poll(timeout=3000)
                     assert recv_monitor_message(monitor)["event"] == expected
 
-            authenticated.curve_serverkey = args.curve_keys.server_public
-            authenticated.curve_publickey = args.curve_keys.client_public
-            authenticated.curve_secretkey = args.curve_keys.client_secret
-            authenticated.sndtimeo = 3000
-            authenticated.connect(args.stream_addr)
             authenticated.send(b"authenticated")
             assert conn.stream.poll(timeout=3000)
             assert conn.stream.recv() == b"authenticated"
