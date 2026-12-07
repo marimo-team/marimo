@@ -225,6 +225,7 @@ class slider(UIElement[Numeric, Numeric]):
 
     """
 
+    _model_contract = "marimo.ui.slider.v1"
     _name: Final[str] = "marimo-slider"
     _mapping: dict[int, Numeric] | None = None
 

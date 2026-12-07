@@ -18,6 +18,7 @@ import msgspec
 from marimo import _loggers as loggers
 from marimo._ast.app_config import _AppConfig
 from marimo._ast.cell import RuntimeStateType
+from marimo._core import protocol
 from marimo._core.protocol import Revision
 from marimo._data._external_storage.models import (
     StorageEntry,
@@ -199,6 +200,18 @@ class RemoveUIElementsNotification(Notification, tag="remove-ui-elements"):
 
     name: ClassVar[str] = "remove-ui-elements"
     cell_id: CellId_t
+
+
+class ModelReportedNotification(Notification, tag="model-reported"):
+    name: ClassVar[str] = "model-reported"
+    execution_id: protocol.ExecutionId
+    model: protocol.Model
+
+
+class ModelOutcomeNotification(Notification, tag="model-outcome"):
+    name: ClassVar[str] = "model-outcome"
+    update: protocol.ModelUpdate
+    request_id: str | None
 
 
 class UIElementMessageNotification(
@@ -1194,6 +1207,8 @@ EditorNotification = (
 
 NotificationMessage = (
     EditorNotification
+    | ModelReportedNotification
+    | ModelOutcomeNotification
     | CellNotification
     | ExecutionNotification
     | InterruptedNotification

@@ -19,7 +19,7 @@ unnecessary if marimo adopts the core model directly.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 from marimo._core import protocol
 
@@ -137,6 +137,30 @@ class Backend(Protocol):
 
         Later kernel messages for the run are dropped.
         """
+
+
+@runtime_checkable
+class ModelBackend(Protocol):
+    def update_model(
+        self,
+        model_id: protocol.ModelId,
+        state: dict[str, Any],
+        request_id: str,
+    ) -> None: ...
+
+
+@dataclass(frozen=True)
+class ModelReported:
+    runtime_id: protocol.RuntimeId
+    execution_id: protocol.ExecutionId
+    model: protocol.Model
+
+
+@dataclass(frozen=True)
+class ModelOutcome:
+    runtime_id: protocol.RuntimeId
+    update: protocol.ModelUpdate
+    request_id: str | None
 
 
 # Runtime reports
@@ -281,6 +305,8 @@ class Done:
 
 Message = (
     RuntimeReport
+    | ModelReported
+    | ModelOutcome
     | Scheduled
     | Planned
     | Started

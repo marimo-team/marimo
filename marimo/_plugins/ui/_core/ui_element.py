@@ -110,6 +110,8 @@ class UIElement(Html, Generic[S, T]):
     - form: create a submittable form this `UIElement`.
     """
 
+    _model_contract: str | None = None
+    _reported_execution: str | None = None
     _value_frontend: S
     _value: T
 
@@ -234,7 +236,22 @@ class UIElement(Html, Generic[S, T]):
             self._ctx = get_context()
         except ContextNotInitializedError:
             self._ctx = None
-        else:
+
+        initial_value_id = self._id
+        self._model_enabled = False
+        if self._ctx is not None:
+            if self._model_contract and self._ctx.parent is None:
+                from marimo._messaging.context import EXECUTION_CTX
+                from marimo._runtime.context.utils import get_mode
+                from marimo._utils.platform import is_pyodide
+
+                execution = EXECUTION_CTX.get()
+                if execution and get_mode() == "edit" and not is_pyodide():
+                    self._model_enabled = True
+                    self._id = UIElementId(
+                        f"{execution.cell_id}-{uuid.uuid4().hex}"
+                    )
+            self._ctx.ui_element_registry.register(self._id, self)
             # When the UI element is destructed, it should be removed
             # from the UIElementRegistry (which only holds a weakref to it).
             finalizer = weakref.finalize(
@@ -242,9 +259,6 @@ class UIElement(Html, Generic[S, T]):
             )
             # No need to clean up the registry at program teardown
             finalizer.atexit = False
-
-        if self._ctx is not None:
-            self._ctx.ui_element_registry.register(self._id, self)
             # an Instantiate request may want us to override the initial value
             try:
                 # NB: If a cell produces a non-deterministic set of
@@ -258,7 +272,7 @@ class UIElement(Html, Generic[S, T]):
                 # string ID, so users can provide their own IDs to make
                 # sure a mismatch never happens ...
                 initial_value = cast(
-                    S, self._ctx.get_ui_initial_value(self._id)
+                    S, self._ctx.get_ui_initial_value(initial_value_id)
                 )
             except KeyError:
                 # we weren't asked to override the UI element's value
@@ -289,6 +303,32 @@ class UIElement(Html, Generic[S, T]):
             + "</marimo-ui-element>"
         )
         super().__init__(text=text)
+        self._report_model()
+
+    def _report_model(self) -> None:
+        if not self._model_enabled:
+            return
+        from marimo._core import protocol
+        from marimo._messaging.context import EXECUTION_CTX
+        from marimo._messaging.notification import ModelReportedNotification
+        from marimo._messaging.notification_utils import broadcast_notification
+
+        execution = EXECUTION_CTX.get()
+        if execution is None or execution.id == self._reported_execution:
+            return
+        assert self._model_contract is not None
+        self._reported_execution = execution.id
+        broadcast_notification(
+            ModelReportedNotification(
+                execution_id=protocol.ExecutionId(execution.id),
+                model=protocol.Model(
+                    id=protocol.ModelId(self._id),
+                    contract=self._model_contract,
+                    config={**self._component_args, "label": self._args.label},
+                    state={"value": self._value_frontend},
+                ),
+            )
+        )
 
     @abc.abstractmethod
     def _convert_value(self, value: S) -> T:
@@ -463,18 +503,24 @@ class UIElement(Html, Generic[S, T]):
         Calls the on_change handler with the element's new value as a
         side-effect.
         """
+        try:
+            converted = self._convert_value(value)
+        except Exception as exc:
+            if self._model_enabled:
+                raise MarimoConvertValueException() from exc
+            raise
+        self._value = converted
         self._value_frontend = value
-        self._value = self._convert_value(value)
 
         if self._on_change is not None:
             self._on_change(self._value)
 
     def _update_value(self, value: S) -> None:
         """Update value, given a value from the frontend without calling on_change."""
-        self._value_frontend = value
         self._updating_value = True
         try:
             self._value = self._convert_value(value)
+            self._value_frontend = value
         finally:
             if hasattr(self, "_updating_value"):
                 del self._updating_value
@@ -550,6 +596,8 @@ class UIElement(Html, Generic[S, T]):
 
         # Use the newly constructed arguments, instead of the one in the naive deepcopy.
         result._args = args
+        # Composite widgets route writes through the parent.
+        result._model_contract = None
         result._initialize(args)
         return result
 

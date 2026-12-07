@@ -6,13 +6,15 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from marimo import _loggers
 from marimo._core import backend as be, protocol
 from marimo._core.errors import Conflict
 from marimo._messaging.input import InputReply
 from marimo._messaging.notification import (
+    ModelOutcomeNotification,
+    ModelReportedNotification,
     NotebookDocumentTransactionNotification,
     StartupProgressNotification,
     VariableValuesNotification,
@@ -24,6 +26,7 @@ from marimo._runtime.commands import (
     ExecuteCellsCommand,
     ExecuteScratchpadCommand,
     HTTPRequest,
+    UpdateModelCommand,
 )
 from marimo._server.host.events import notification_event
 from marimo._server.host.handover import Handover, Turn
@@ -37,7 +40,7 @@ from marimo._session.consumer import SessionConsumer
 from marimo._session.model import ConnectionState
 from marimo._session.requests import InstantiateNotebookRequest
 from marimo._session.types import KernelState
-from marimo._types.ids import CellId_t, ConsumerId, SessionId
+from marimo._types.ids import CellId_t, ConsumerId, SessionId, UIElementId
 from marimo._version import __version__
 
 if TYPE_CHECKING:
@@ -398,6 +401,20 @@ class SessionBackend(SessionConsumer):
             for message in run.translator.finish(error=error):
                 self._observe(message)
 
+    def update_model(
+        self,
+        model_id: protocol.ModelId,
+        state: dict[str, Any],
+        request_id: str,
+    ) -> None:
+        self.apply(
+            UpdateModelCommand(
+                model_id=UIElementId(model_id),
+                state=state,
+                request_id=request_id,
+            )
+        )
+
     def reply_input(self, input_id: protocol.ItemId, value: str) -> None:
         session = self.session
         if session is None:
@@ -536,6 +553,26 @@ class SessionBackend(SessionConsumer):
             self._handle_notification(message)
 
     def _handle_notification(self, message: NotificationMessage) -> None:
+        if isinstance(message, ModelReportedNotification):
+            if self._kernel is not None:
+                self._observe(
+                    be.ModelReported(
+                        self._kernel.runtime_id,
+                        message.execution_id,
+                        message.model,
+                    )
+                )
+            return
+        if isinstance(message, ModelOutcomeNotification):
+            if self._kernel is not None:
+                self._observe(
+                    be.ModelOutcome(
+                        self._kernel.runtime_id,
+                        message.update,
+                        message.request_id,
+                    )
+                )
+            return
         if isinstance(message, VariableValuesNotification):
             for out in variable_messages(message):
                 self._observe(out)

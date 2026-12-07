@@ -199,6 +199,24 @@ class NotebookOperations {
     });
   }
 
+  /**
+   * Ask the runtime to change some members of a model's state.
+   *
+   * The reply acknowledges the request. The outcome arrives on the notebook
+   * stream as a `model.update` event that carries the request's key.
+   */
+  public updateModel(
+    modelId: Protocol.Model["id"],
+    state: Protocol.UpdateModelRequest["state"],
+    options?: MutationOptions,
+  ): Promise<ResultOf<"model.update">> {
+    return this.#send("model.update", {
+      params: { model_id: modelId },
+      body: { state },
+      options,
+    });
+  }
+
   #send<Id extends OperationsBelow<Scope>>(
     id: Id,
     call: Parameters<typeof request<Scope, Id>>[2],

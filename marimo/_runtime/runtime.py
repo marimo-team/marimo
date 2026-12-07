@@ -43,7 +43,7 @@ from marimo._config.provenance import ConfigPath
 from marimo._config.resolver import config_paths
 from marimo._config.schema_utils import default_if_unset
 from marimo._config.types import ExecutionType, OnCellChangeType
-from marimo._core.protocol import ExecutionId, Revision
+from marimo._core.protocol import ExecutionId, ModelId, ModelUpdate, Revision
 from marimo._dependencies.dependencies import DependencyManager
 from marimo._entrypoints.registry import EntryPointRegistry
 from marimo._messaging.cell_output import CellChannel
@@ -66,6 +66,7 @@ from marimo._messaging.input import InputReply
 from marimo._messaging.notification import (
     CallbackOutputNotification,
     HumanReadableStatus,
+    ModelOutcomeNotification,
     PdbOutputNotification,
     RemoveUIElementsNotification,
     UIElementMessageNotification,
@@ -129,6 +130,7 @@ from marimo._runtime.commands import (
     OutOfBandCommand,
     SetBreakpointsCommand,
     UpdateCellConfigCommand,
+    UpdateModelCommand,
     UpdateUIElementCommand,
     UpdateUserConfigCommand,
 )
@@ -2590,12 +2592,45 @@ class Kernel:
             MarimoConfig.from_dict(request.config)
         )
 
+    async def update_model(self, request: UpdateModelCommand) -> None:
+        registry = get_context().ui_element_registry
+        try:
+            component = registry.get_object(request.model_id)
+        except KeyError:
+            component = None
+        if component is not None and component._model_enabled:
+            if request.state.keys() == {"value"}:
+                await self.set_ui_element_value(
+                    UpdateUIElementCommand.from_ids_and_values(
+                        [
+                            (request.model_id, request.state["value"]),
+                        ]
+                    ),
+                    notify_frontend=True,
+                    model_request_id=request.request_id,
+                )
+                return
+        broadcast_notification(
+            ModelOutcomeNotification(
+                ModelUpdate(
+                    id=ModelId(request.model_id),
+                    outcome="applied"
+                    if component is not None and not request.state
+                    else "failed",
+                    state={},
+                ),
+                request.request_id,
+            ),
+            self.stream,
+        )
+
     @kernel_tracer.start_as_current_span("set_ui_element_value")
     async def set_ui_element_value(
         self,
         request: UpdateUIElementCommand,
         *,
         notify_frontend: bool,
+        model_request_id: str | None = None,
     ) -> bool:
         """Set the value of a UI element bound to a global variable.
 
@@ -2603,6 +2638,7 @@ class Kernel:
 
         Args:
             request: The UI element update command.
+            model_request_id: The host request that must receive this write's outcome.
             notify_frontend: Whether to broadcast the new value back to
                 the frontend via a `marimo-ui-value-update` message.
                 Set `False` for user-initiated updates from the frontend
@@ -2692,6 +2728,19 @@ class Kernel:
                 try:
                     component._update(value)
                 except MarimoConvertValueException:
+                    if model_request_id is not None:
+                        broadcast_notification(
+                            ModelOutcomeNotification(
+                                ModelUpdate(
+                                    id=ModelId(object_id),
+                                    outcome="failed",
+                                    state={"value": component._value_frontend},
+                                ),
+                                model_request_id,
+                            ),
+                            self.stream,
+                        )
+                        return False
                     # Internal marimo error
                     sys.stderr.write(
                         "An exception was raised when updating a UIElement's "
@@ -2729,6 +2778,19 @@ class Kernel:
                             ),
                             self.stream,
                         )
+
+            if component._model_enabled:
+                broadcast_notification(
+                    ModelOutcomeNotification(
+                        ModelUpdate(
+                            id=ModelId(object_id),
+                            outcome="applied",
+                            state={"value": component._value_frontend},
+                        ),
+                        model_request_id,
+                    ),
+                    self.stream,
+                )
 
             bound_names = {
                 name

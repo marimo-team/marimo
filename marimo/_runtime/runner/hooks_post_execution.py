@@ -359,6 +359,23 @@ def _broadcast_outputs(
         if formatted_output.traceback is not None:
             write_traceback(formatted_output.traceback, code=cell.code)
 
+        if (
+            formatted_output.mimetype == "text/html"
+            and isinstance(formatted_output.data, str)
+            and "<marimo-ui-element " in formatted_output.data
+        ):
+            models = tuple(
+                get_context().ui_element_registry.models_in_html(
+                    formatted_output.data
+                )
+            )
+            if models:
+                for model in models:
+                    model._report_model()
+                # Layouts can contain widgets that have no Python binding.
+                if cell.output is None:
+                    cell.set_output(models)
+
         CellNotificationUtils.broadcast_output(
             channel=CellChannel.OUTPUT,
             mimetype=formatted_output.mimetype,

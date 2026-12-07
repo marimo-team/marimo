@@ -5953,9 +5953,18 @@ async def test_cell_cleanup_includes_virtual_files_without_widgets(
     )
 
 
+@pytest.mark.parametrize(
+    ("kernel_fixture", "uses_host_model"),
+    [("run_mode_kernel", False), ("mocked_kernel", True)],
+    ids=["legacy", "host"],
+)
 async def test_cached_widget_cleanup_before_replacement(
-    mocked_kernel: MockedKernel, exec_req: ExecReqProvider
+    kernel_fixture: str,
+    uses_host_model: bool,
+    request: pytest.FixtureRequest,
+    exec_req: ExecReqProvider,
 ) -> None:
+    mocked_kernel: MockedKernel = request.getfixturevalue(kernel_fixture)
     kernel = mocked_kernel.k
     await kernel.run(
         [
@@ -5978,8 +5987,10 @@ async def test_cached_widget_cleanup_before_replacement(
     )
 
     replacement = kernel.globals["s"]
-    assert (replacement._id, replacement.value) == (original._id, 20)
-    messages = mocked_kernel.stream.parsed_operations
+    assert replacement is not original
+    assert (replacement._id != original._id) == uses_host_model
+    assert replacement.value == 20
+    messages = mocked_kernel.stream.operations
     cleanup = messages.index(
         RemoveUIElementsNotification(cell_id=cell.cell_id)
     )
@@ -5989,5 +6000,6 @@ async def test_cached_widget_cleanup_before_replacement(
         if isinstance(message, CellNotification)
         and message.cell_id == cell.cell_id
         and message.output is not None
+        and message.output.data == replacement.text
     )
     assert cleanup < output

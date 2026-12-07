@@ -145,6 +145,11 @@ it("adds a feature's notebook events that are not object state", () => {
   // An occurrence is selected with the kind it is named below.
   expect(extended.ObjectKind.enum).toContain("model");
   expect(extended.ObjectKind.enum).not.toContain("model.update");
+  expect(extended.UpdateModelRequest.additionalProperties).toBe(false);
+  expect(
+    experimental.paths["/notebooks/{notebook_id}/models/{model_id}/update"]
+      ?.post?.operationId,
+  ).toBe("model.update");
 
   const [event] = model.notebookEvents;
   expect(() =>

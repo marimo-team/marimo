@@ -9,14 +9,22 @@ event: ready
 data: {}
 
 id: 41
-event: model.update
-data: {"update":{"id":"Hbol-x7Qa","outcome":"applied","state":{"value":4}},"request_id":"5d0c2f6e-8a41-4c57-b0f3-2e9a7c1d4b68","time":"2026-10-01T09:21:00Z"}
+event: model
+data: {"model":{"id":"Hbol-x7Qa","contract":"marimo.ui.slider.v1","config":{"start":0,"stop":10,"step":1,"label":"x"},"state":{"value":4}},"request_id":"5d0c2f6e-8a41-4c57-b0f3-2e9a7c1d4b68","time":"2026-10-01T09:21:00Z"}
 
 id: 42
 event: model.update
-data: {"update":{"id":"Hbol-x7Qa","outcome":"failed","state":{"value":4}},"request_id":"0b7e4a19-3c6d-4f82-9e15-7a2d8c5f1e30","time":"2026-10-01T09:21:05Z"}
+data: {"update":{"id":"Hbol-x7Qa","outcome":"applied","state":{"value":4}},"request_id":"5d0c2f6e-8a41-4c57-b0f3-2e9a7c1d4b68","time":"2026-10-01T09:21:00Z"}
 
 id: 43
+event: model.update
+data: {"update":{"id":"Hbol-x7Qa","outcome":"failed","state":{"value":4}},"request_id":"0b7e4a19-3c6d-4f82-9e15-7a2d8c5f1e30","time":"2026-10-01T09:21:05Z"}
+
+id: 44
+event: model
+data: {"model":{"id":"Hbol-x7Qa","contract":"marimo.ui.slider.v1","config":{"start":0,"stop":10,"step":1,"label":"x"},"state":{"value":7}},"time":"2026-10-01T09:21:09Z"}
+
+id: 45
 event: model.update
 data: {"update":{"id":"Hbol-x7Qa","outcome":"applied","state":{"value":7}},"time":"2026-10-01T09:21:09Z"}
 

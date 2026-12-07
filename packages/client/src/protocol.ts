@@ -1752,12 +1752,10 @@ export const ModelUpdate = zod
     outcome: ModelOutcome,
     state: zod
       .looseObject({})
-      .describe(
-        "The members the change named. Each replaces the member of the same name in the retained record; members it omits are unchanged.",
-      ),
+      .describe("The confirmed values of the members named by the write."),
   })
   .describe(
-    "The outcome of one state change, whether a client requested it or\nthe runtime's own code made it.\n",
+    "The outcome of one write. If state changed, the host first publishes\nthe full model record with the same request key, when present.\n",
   );
 
 export type ModelUpdate = zod.input<typeof ModelUpdate>;
@@ -2661,6 +2659,35 @@ export type ReplaceBreakpointsRequest = zod.input<
 export type ReplaceBreakpointsRequestOutput = zod.output<
   typeof ReplaceBreakpointsRequest
 >;
+
+export const ModelAccepted = zod
+  .object({
+    id: ModelId,
+    request_id: zod
+      .string()
+      .describe(
+        "The request's `Idempotency-Key`, which the events it causes carry.",
+      ),
+  })
+  .describe(
+    "Acknowledges that the host accepted a request for a model. The outcome arrives on the notebook stream.",
+  );
+
+export type ModelAccepted = zod.input<typeof ModelAccepted>;
+export type ModelAcceptedOutput = zod.output<typeof ModelAccepted>;
+
+export const UpdateModelRequest = zod
+  .strictObject({
+    state: zod
+      .looseObject({})
+      .describe(
+        "The members to change. Each replaces the member of the same name; members left out are unchanged, and null is a value.",
+      ),
+  })
+  .describe("A change to some members of a model's state.");
+
+export type UpdateModelRequest = zod.input<typeof UpdateModelRequest>;
+export type UpdateModelRequestOutput = zod.output<typeof UpdateModelRequest>;
 
 export const EmitRequest = zod
   .strictObject({

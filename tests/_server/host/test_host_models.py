@@ -1,0 +1,342 @@
+# Copyright 2026 Marimo. All rights reserved.
+"""Slider model lifetime and writes through the notebook API."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from contextlib import asynccontextmanager
+from typing import TYPE_CHECKING, Any
+
+from tests._server.host.drive import finished, request, wait_for
+from tests._server.host.live import AUTH, key, open_host
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+    from pathlib import Path
+
+    from starlette.applications import Starlette
+
+    from tests._server.host.drive import Response
+
+
+@asynccontextmanager
+async def model_stream(app: Starlette, base: str) -> AsyncIterator[Response]:
+    events, task, disconnect = request(
+        app, "GET", f"{base}/events", headers=AUTH, query="kinds=model"
+    )
+    try:
+        await wait_for(events, lambda stream: "ready" in stream.names())
+        yield events
+    finally:
+        disconnect()
+        await asyncio.wait_for(task, 5)
+
+
+async def run_cells(
+    app: Starlette,
+    base: str,
+    stream: Response,
+    cells: list[str],
+    request_id: str,
+) -> None:
+    result = await finished(
+        app,
+        "POST",
+        f"{base}/runtime/runs",
+        headers=key(request_id),
+        body=json.dumps({"cells": [{"id": c} for c in cells]}).encode(),
+    )
+    assert result.status == 202, result.body
+    run_id = result.json()["id"]
+    await wait_for(
+        stream,
+        lambda s: any(
+            r.get("event") == "run"
+            and r["data"]["run"]["id"] == run_id
+            and r["data"]["run"]["state"]["status"] == "completed"
+            for r in s.records
+        ),
+    )
+
+
+async def write_outcome(stream: Response, request_id: str) -> dict[str, Any]:
+    def matches(response: Response) -> list[dict[str, Any]]:
+        return [
+            r["data"]["update"]
+            for r in response.records
+            if r.get("event") == "model.update"
+            and r["data"].get("request_id") == request_id
+        ]
+
+    await wait_for(stream, lambda s: bool(matches(s)))
+    [update] = matches(stream)
+    return update
+
+
+async def test_slider_model(tmp_path: Path) -> None:
+    source = """import marimo
+app = marimo.App()
+
+@app.cell
+def _():
+    import marimo as mo
+    s = mo.ui.slider(0, 10, value=3)
+    s
+    return (s,)
+
+@app.cell
+def _(s):
+    print(f"slider value {s.value}")
+    return
+"""
+    async with open_host(tmp_path, source) as (app, notebook_id, first):
+        base = f"/notebooks/{notebook_id}"
+        cells = [
+            r["data"]["cell"]["id"]
+            for r in first.records
+            if r.get("event") == "cell"
+        ]
+
+        await run_cells(app, base, first, cells, "create")
+        async with model_stream(app, base) as second:
+            [model] = [
+                r["data"]["model"]
+                for r in second.records
+                if r.get("event") == "model"
+            ]
+            assert model["contract"] == "marimo.ui.slider.v1"
+            assert model["state"] == {"value": 3}
+            assert model["config"]["stop"] == 10
+            path = f"{base}/models/{model['id']}/update"
+            for request_id, value, outcome in [
+                ("good", 4, "applied"),
+                ("bad", "abc", "failed"),
+            ]:
+                response = await finished(
+                    app,
+                    "POST",
+                    path,
+                    headers=key(request_id),
+                    body=json.dumps({"state": {"value": value}}).encode(),
+                )
+                assert response.status == 202, response.body
+                assert response.json() == {
+                    "id": model["id"],
+                    "request_id": request_id,
+                }
+                for stream in (first, second):
+                    assert await write_outcome(stream, request_id) == {
+                        "id": model["id"],
+                        "outcome": outcome,
+                        "state": {"value": 4},
+                    }
+                    batch = [
+                        r
+                        for r in stream.records
+                        if r.get("data", {}).get("request_id") == request_id
+                        and r.get("event") in ("model", "model.update")
+                    ]
+                    if outcome == "applied":
+                        assert [r["event"] for r in batch] == [
+                            "model",
+                            "model.update",
+                        ]
+                        assert batch[0]["data"]["model"] == {
+                            **model,
+                            "state": {"value": 4},
+                        }
+                    else:
+                        assert [r["event"] for r in batch] == ["model.update"]
+
+            async with model_stream(app, base) as snapshot:
+                assert snapshot.records[0]["data"]["model"]["state"] == {
+                    "value": 4
+                }
+            await run_cells(app, base, first, cells, "rerun")
+            # The rerun is a barrier after both writes. Only the successful
+            # write scheduled a dependent execution between the two cell runs.
+            prints = [
+                r["data"]["console"]["content"]["text"].strip()
+                for r in first.records
+                if r.get("event") == "console"
+                and r["data"]["console"]["content"].get("kind") == "text"
+                and "slider value" in r["data"]["console"]["content"]["text"]
+            ]
+            assert prints == [
+                "slider value 3",
+                "slider value 4",
+                "slider value 3",
+            ]
+            assert "model.removed" in second.names()
+            new_id = [
+                r["data"]["model"]["id"]
+                for r in first.records
+                if r.get("event") == "model"
+            ][-1]
+            assert new_id != model["id"]
+            unchanged = await finished(
+                app,
+                "POST",
+                f"{base}/models/{new_id}/update",
+                headers=key("unchanged"),
+                body=b'{"state":{"value":3}}',
+            )
+            assert unchanged.status == 202
+            assert (await write_outcome(second, "unchanged"))[
+                "outcome"
+            ] == "applied"
+            assert not any(
+                r.get("event") == "model"
+                and r["data"].get("request_id") == "unchanged"
+                for r in second.records
+            )
+            stale = await finished(
+                app,
+                "POST",
+                path,
+                headers=key("stale"),
+                body=b'{"state":{"value":8}}',
+            )
+            assert stale.status == 404
+            stop = await finished(
+                app, "DELETE", f"{base}/runtime", headers=key("stop")
+            )
+            assert stop.status == 202
+            await wait_for(
+                first,
+                lambda s: any(
+                    r.get("event") == "model.removed"
+                    and r["data"]["id"] == new_id
+                    for r in s.records
+                ),
+            )
+            restart = await finished(
+                app, "PUT", f"{base}/runtime", headers=key("start-again")
+            )
+            assert restart.status == 202
+            await wait_for(first, lambda s: "runtime.removed" in s.names())
+            assert first.names().index("runtime.removed") > max(
+                i
+                for i, name in enumerate(first.names())
+                if name == "model.removed"
+            )
+
+
+async def test_slider_lifetime_follows_last_reporting_execution(
+    tmp_path: Path,
+) -> None:
+    source = """import marimo
+app = marimo.App()
+
+@app.cell
+def _():
+    import marimo as mo
+    s = mo.ui.slider(0, 10)
+    return mo, s
+
+@app.cell
+def _(mo, s):
+    mo.hstack([s])
+    return
+"""
+    async with open_host(tmp_path, source) as (app, notebook_id, events):
+        base = f"/notebooks/{notebook_id}"
+        cells = [
+            r["data"]["cell"]["id"]
+            for r in events.records
+            if r.get("event") == "cell"
+        ]
+        await run_cells(app, base, events, cells, "create")
+        await run_cells(app, base, events, [cells[1]], "redisplay")
+        reports = [
+            r["data"]["model"]
+            for r in events.records
+            if r.get("event") == "model"
+        ]
+        assert len(reports) == 3
+        assert len({r["id"] for r in reports}) == 1
+        assert "model.removed" not in events.names()
+        result = await finished(
+            app,
+            "POST",
+            f"{base}/edits",
+            headers=key("delete"),
+            body=json.dumps(
+                {
+                    "changes": [
+                        {
+                            "kind": "delete_cell",
+                            "id": cells[1],
+                            "base_etag": "*",
+                        }
+                    ]
+                }
+            ).encode(),
+        )
+        assert result.status == 200, result.body
+        async with model_stream(app, base) as snapshot:
+            assert "model" not in snapshot.names()
+        assert [
+            r["data"]["id"]
+            for r in events.records
+            if r.get("event") == "model.removed"
+        ] == [reports[0]["id"]]
+
+
+async def test_writes_to_anonymous_and_collected_sliders(
+    tmp_path: Path,
+) -> None:
+    source = """import marimo
+app = marimo.App()
+
+@app.cell
+def _():
+    import marimo as mo
+    _discard = mo.ui.slider(0, 10, value=7, label="collected")
+    del _discard
+    mo.hstack([mo.ui.slider(steps=[1, 3, 9], label="shown")])
+    return
+"""
+    async with open_host(tmp_path, source) as (app, notebook_id, events):
+        base = f"/notebooks/{notebook_id}"
+        cells = [
+            r["data"]["cell"]["id"]
+            for r in events.records
+            if r.get("event") == "cell"
+        ]
+        await run_cells(app, base, events, cells, "create")
+        async with model_stream(app, base) as observer:
+            models = {
+                r["data"]["model"]["config"]["label"]: r["data"]["model"]
+                for r in observer.records
+                if r.get("event") == "model"
+            }
+            for label, request_id, index in [
+                ("collected", "gone", 2),
+                ("shown", "first", 1),
+                ("shown", "first", 1),
+                ("shown", "second", 2),
+            ]:
+                response = await finished(
+                    app,
+                    "POST",
+                    f"{base}/models/{models[label]['id']}/update",
+                    headers=key(request_id),
+                    body=json.dumps({"state": {"value": index}}).encode(),
+                )
+                assert response.status == 202, response.body
+            await write_outcome(observer, "second")
+            updates = [
+                r["data"]
+                for r in observer.records
+                if r.get("event") == "model.update"
+            ]
+            assert [
+                (u["request_id"], u["update"]["outcome"], u["update"]["state"])
+                for u in updates
+            ] == [
+                ("gone", "failed", {"value": 7}),
+                ("first", "applied", {"value": 1}),
+                ("second", "applied", {"value": 2}),
+            ]

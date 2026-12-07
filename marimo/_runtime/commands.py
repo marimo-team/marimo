@@ -436,6 +436,14 @@ class RenameNotebookCommand(Command):
     filename: str
 
 
+class UpdateModelCommand(Command):
+    """One accepted host write. Each command requires its own outcome."""
+
+    model_id: UIElementId
+    state: dict[str, Any]
+    request_id: str
+
+
 class UpdateUIElementCommand(Command):
     """Update UI element values.
 
@@ -1013,6 +1021,7 @@ NotebookCommand = (
     | RenameNotebookCommand
     | StopKernelCommand
     | CancelRunCommand
+    | UpdateModelCommand
 )
 """Commands whose subject is the whole notebook, issued by its owner.
 

@@ -1124,6 +1124,16 @@ class Model(Struct, frozen=True):
     ]
 
 
+class ModelAccepted(Struct, frozen=True):
+    id: ModelId
+    request_id: Annotated[
+        str,
+        Meta(
+            description="The request's `Idempotency-Key`, which the events it causes carry."
+        ),
+    ]
+
+
 if TYPE_CHECKING:
     ModelId = NewType("ModelId", str)
 else:
@@ -1176,7 +1186,7 @@ class ModelUpdate(Struct, frozen=True):
     state: Annotated[
         dict[str, Any],
         Meta(
-            description="The members the change named. Each replaces the member of the same name in the retained record; members it omits are unchanged."
+            description="The confirmed values of the members named by the write."
         ),
     ]
 
@@ -2023,6 +2033,15 @@ Problem: TypeAlias = Annotated[
         description="An error. Every error response is a problem, following RFC 9457, and is served as `application/problem+json`. `type` says which. A client ignores members it does not recognize. Hosts redact tokens from errors."
     ),
 ]
+
+
+class UpdateModelRequest(Struct, frozen=True, forbid_unknown_fields=True):
+    state: Annotated[
+        dict[str, Any],
+        Meta(
+            description="The members to change. Each replaces the member of the same name; members left out are unchanged, and null is a value."
+        ),
+    ]
 
 
 class UpdateNotebookRequest(Struct, frozen=True, forbid_unknown_fields=True):

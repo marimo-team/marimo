@@ -1,6 +1,7 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import re
 import weakref
 from typing import TYPE_CHECKING, Any, TypeAlias, TypeVar
 
@@ -122,6 +123,16 @@ class UIElementRegistry:
         obj = self._objects[object_id]()
         assert obj is not None
         return obj
+
+    def models_in_html(self, html: str) -> Iterable[UIElement[Any, Any]]:
+        """Resolve model references in rendered marimo UI elements."""
+        for object_id in dict.fromkeys(
+            re.findall(r"<marimo-ui-element object-id='([^']+)'", html)
+        ):
+            reference = self._objects.get(UIElementId(object_id))
+            model = reference() if reference is not None else None
+            if model is not None and model._model_enabled:
+                yield model
 
     def get_cell(self, object_id: UIElementId) -> CellId_t:
         return self._constructing_cells[object_id]

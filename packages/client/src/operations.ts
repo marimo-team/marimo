@@ -324,6 +324,24 @@ export const operations = {
       501: [Protocol.UnsupportedOperationProblem],
     },
   },
+  /** Change a model's state. */
+  "model.update": {
+    method: "POST",
+    path: "/notebooks/{notebook_id}/models/{model_id}/update",
+    query: {},
+    headers: { "idempotency-key": true },
+    body: Protocol.UpdateModelRequest,
+    responses: { 202: Protocol.ModelAccepted },
+    problems: {
+      400: [Protocol.InvalidRequestProblem],
+      401: [Protocol.UnauthorizedProblem],
+      403: [Protocol.ForbiddenProblem],
+      404: [Protocol.NotFoundProblem],
+      409: [Protocol.ConflictProblem, Protocol.NoRuntimeProblem],
+      500: [Protocol.InternalProblem],
+      501: [Protocol.UnsupportedOperationProblem],
+    },
+  },
   /** Replace the notebook's debugger breakpoints. */
   "notebook.extensions.breakpoints.replace": {
     method: "PUT",

@@ -40,6 +40,7 @@ from marimo._runtime.commands import (
     SyncGraphCommand,
     UpdateAgentAttachmentsCommand,
     UpdateCellConfigCommand,
+    UpdateModelCommand,
     UpdateUIElementCommand,
     UpdateUserConfigCommand,
 )
@@ -82,6 +83,7 @@ class KernelRequestHandlers:
         self._kernel = kernel
 
     def register(self, router: RequestRouter) -> None:
+        router.register(UpdateModelCommand, self._handle_model_update)
         router.register(CreateNotebookCommand, self._handle_instantiate)
         router.register(DeleteCellCommand, self._handle_delete_cell)
         router.register(ExecuteCellsCommand, self._handle_execute_multiple)
@@ -249,6 +251,10 @@ class KernelRequestHandlers:
             await self._kernel.packages_callbacks.install_missing_packages(
                 request
             )
+
+    async def _handle_model_update(self, request: UpdateModelCommand) -> None:
+        with self._run_context():
+            await self._kernel.update_model(request)
 
     async def _handle_set_ui_element_value(
         self, request: UpdateUIElementCommand

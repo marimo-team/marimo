@@ -240,6 +240,12 @@ class Executions:
 
     # ---- reads ---------------------------------------------------------
 
+    def execution(
+        self, execution_id: protocol.ExecutionId
+    ) -> protocol.Execution | None:
+        result = self._results.get(execution_id)
+        return result.execution if result is not None else None
+
     def current(self, cell_id: protocol.CellId) -> CellExecution | None:
         """A copy of the cell's completed result, or `None` while it runs."""
         execution_id = self._cells.get(cell_id, self._previous.get(cell_id))
