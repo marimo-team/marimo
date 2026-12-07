@@ -486,10 +486,16 @@ class UIElement(Html, Generic[S, T]):
         """
 
         from marimo._messaging.notification import (
+            ModelCustomNotification,
             UIElementMessageNotification,
         )
         from marimo._messaging.notification_utils import broadcast_notification
 
+        if self._model_enabled:
+            broadcast_notification(
+                ModelCustomNotification(self._id, message, list(buffers or []))
+            )
+            return
         broadcast_notification(
             UIElementMessageNotification(
                 ui_element=self._id,

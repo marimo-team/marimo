@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "marimo.custom.v1",
+  "type": "object",
+  "required": ["contract", "content"],
+  "properties": {
+    "contract": { "const": "marimo.custom.v1" },
+    "content": {}
+  },
+  "additionalProperties": false
+}

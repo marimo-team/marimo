@@ -60,7 +60,8 @@ change has one. A client can follow the current state through `model` and
 
 ## Messages
 
-`model.send` delivers a message to a model. The stream does not repeat it.
+`model.send` delivers a message to a model. HTTP 202 acknowledges acceptance.
+The stream does not repeat the client message.
 Messages the runtime sends arrive as `model.message` events. They are replayed
 while event history is retained and never appear in a snapshot.
 
@@ -71,22 +72,26 @@ A client can call any function registered on a live model through the
 [function call contract](contracts/rpc.v1.json), `marimo.rpc.v1`. The client
 supplies the function name and its arguments. The kernel looks up that name
 in the target model's function registry. Each function keeps its existing
-argument schema, result format, and effects. The editor uses the same route
-for the functions declared by a model's plugin.
+argument schema, result format, and effects.
 
 For example, a table's `search` takes `page_number`, `page_size`, and an
 optional `query`. It returns a page and updates the table's current search
 result. A later `get_size_bytes` call with `args: {}` estimates the size of
 that result. Both calls preserve the selected source row IDs.
 
-A client subscribes to model events before sending the call. The host returns
-`202`. Each observer gets one terminal `result` or `error` message with the
+A client subscribes to model events before sending the call. Each observer
+gets one terminal `result` or `error` message with the
 model ID and the request's idempotency key. A call can finish before the HTTP
 response reaches the client. An unknown function gives `not-found`, invalid
 function arguments give `invalid-args`, and an execution failure gives
 `failed`. Model removal settles pending calls with `removed`. After 30 seconds
 a pending call gets `timeout` and the kernel can still finish its work. A
 stream reset leaves the caller's outcome unknown.
+
+The [custom message contract](contracts/custom.v1.json) carries an opaque
+`content` value. Optional base64 buffers travel beside the payload. Custom
+sends have no terminal reply or timeout. Anywidgets use this contract for
+custom messages, and chat uses it for response chunks.
 
 The [Effect module](../../../../packages/host-protocol/src/experimental/features/model.ts) defines the message formats and operations.
 The [examples](fixtures/) show complete messages.

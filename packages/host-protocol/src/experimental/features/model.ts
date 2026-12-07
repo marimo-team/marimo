@@ -186,7 +186,7 @@ export const Send = HttpApiEndpoint.post(
   .annotate(OpenApi.Summary, "Send a message to a model")
   .annotate(
     OpenApi.Description,
-    "Delivers a message to a model in the runtime. The stream does not\nrepeat it. What the runtime sends in return arrives as\n`model.message` events with this request's key, sent to every\nattachment. Whether a message has a reply, and which reply ends an\nexchange, is defined by the message contract and not by the host.\n\nAn id that names no retained model is `not-found`. If the notebook\nhas no runtime, the host answers `no-runtime`.\n",
+    "HTTP 202 acknowledges acceptance. The stream carries only kernel messages. RPC replies carry the request key. Custom sends have no terminal reply.\n\nAn id that names no retained model is `not-found`. If the notebook\nhas no runtime, the host answers `no-runtime`.\n",
   );
 
 export default defineFeature({

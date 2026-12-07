@@ -590,3 +590,113 @@ async def test_table_model_rpc(tmp_path: Path) -> None:
                 body=json.dumps({"message": call}).encode(),
             )
             assert stale.status == 404, stale.body
+
+
+async def test_chat_chunks_are_kernel_messages(tmp_path: Path) -> None:
+    source = """import marimo
+app = marimo.App()
+
+@app.cell
+def _():
+    import marimo as mo
+    chat = mo.ui.chat(lambda messages: "hello")
+    chat
+    return (chat,)
+
+@app.cell
+def _(chat):
+    print("history", [item.content for item in chat.value])
+    return
+"""
+    async with open_host(tmp_path, source) as (app, notebook_id, stream):
+        base = f"/notebooks/{notebook_id}"
+        cells = [
+            r["data"]["cell"]["id"]
+            for r in stream.records
+            if r.get("event") == "cell"
+        ]
+        await run_cells(app, base, stream, cells, "create")
+        [model] = [
+            r["data"]["model"]
+            for r in stream.records
+            if r.get("event") == "model"
+        ]
+        assert model["contract"] == "marimo.ui.chat.v1"
+        path = f"{base}/models/{model['id']}/send"
+        malformed = [
+            {"message": {"contract": "marimo.custom.v1"}},
+            {
+                "message": {"contract": "marimo.custom.v1", "content": None},
+                "buffers": ["?"],
+            },
+        ]
+        for i, body in enumerate(malformed):
+            response = await finished(
+                app,
+                "POST",
+                path,
+                headers=key(f"malformed-{i}"),
+                body=json.dumps(body).encode(),
+            )
+            assert response.status == 400, response.body
+        prompt = {
+            "contract": "marimo.rpc.v1",
+            "type": "call",
+            "function": "send_prompt",
+            "args": {
+                "messages": [],
+                "config": model["config"]["config"],
+                "request_id": "prompt",
+            },
+        }
+        response = await finished(
+            app,
+            "POST",
+            path,
+            headers=key("prompt"),
+            body=json.dumps({"message": prompt}).encode(),
+        )
+        assert response.status == 202, response.body
+        await wait_for(
+            stream,
+            lambda s: any(
+                r.get("event") == "model.message"
+                and r["data"].get("request_id") == "prompt"
+                for r in s.records
+            ),
+        )
+        messages = [
+            r["data"]["message"]["payload"]
+            for r in stream.records
+            if r.get("event") == "model.message"
+        ]
+        assert messages.pop() == {
+            "contract": "marimo.rpc.v1",
+            "type": "result",
+            "value": None,
+        }
+        assert all(m["contract"] == "marimo.custom.v1" for m in messages)
+        chunks = [m["content"] for m in messages]
+        assert all(c["message_id"] == "prompt" for c in chunks)
+        assert [
+            c["content"]["delta"]
+            for c in chunks
+            if c["content"] and c["content"].get("type") == "text-delta"
+        ] == ["hello"]
+        assert [c["is_final"] for c in chunks].count(True) == 1
+        assert chunks[-1]["is_final"]
+        await wait_for(
+            stream,
+            lambda s: any(
+                r.get("event") == "console"
+                and r["data"]["console"]["content"].get("text", "").strip()
+                == "history ['hello']"
+                for r in s.records
+            ),
+        )
+        async with model_stream(app, base) as late:
+            assert late.names() == ["model", "ready"]
+            [message] = late.records[0]["data"]["model"]["state"]["value"][
+                "messages"
+            ]
+            assert message["content"] == "hello"

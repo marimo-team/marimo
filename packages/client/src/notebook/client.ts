@@ -218,10 +218,7 @@ class NotebookOperations {
   }
 
   /**
-   * Send a message to a model.
-   *
-   * What the runtime sends in return arrives on the notebook stream as
-   * `model.message` events that carry the request's key.
+   * Queue a model message. Observe kernel messages on the notebook stream.
    */
   public sendModel(
     modelId: Protocol.Model["id"],

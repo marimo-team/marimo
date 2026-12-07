@@ -214,6 +214,7 @@ class chat(UIElement[dict[str, Any], list[ChatMessage]]):
     """
 
     _name: Final[str] = "marimo-chatbot"
+    _model_contract = "marimo.ui.chat.v1"
 
     def __init__(
         self,
@@ -591,6 +592,7 @@ class chat(UIElement[dict[str, Any], list[ChatMessage]]):
             if isinstance(msg, ChatMessage):
                 if prev_content is not None:
                     msg.content = prev_content
+                result.append(msg)
                 continue
 
             msg_id = msg.get("id")
