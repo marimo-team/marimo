@@ -78,10 +78,9 @@ def _normalize_image(
             )
             import numpy
 
-            # Capture those sparse cases
-            if hasattr(src, "toarray"):
-                src = src.toarray()
-            array = numpy.array(src)
+            array = numpy.array(
+                src.toarray() if hasattr(src, "toarray") else src
+            )
 
         # uint8 (typestr '|u1') is already in [0, 255]; use directly
         # see https://numpy.org/doc/stable/reference/arrays.interface.html
