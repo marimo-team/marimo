@@ -568,7 +568,6 @@ async def test_interrupt_entering_execution_context_finalizes_cell(
         assert cell.runtime_state == "running"
         handler(signal.SIGINT, None)
 
-    monkeypatch.setattr(k.autoreload_manager, "cell_scope", interrupt)
     runner = Runner(
         roots={er.cell_id},
         graph=k.graph,
@@ -578,7 +577,9 @@ async def test_interrupt_entering_execution_context_finalizes_cell(
         execution_context=k._install_execution_context,
     )
 
-    await runner.run_all()
+    with monkeypatch.context() as patch:
+        patch.setattr(k.autoreload_manager, "cell_scope", interrupt)
+        await runner.run_all()
 
     assert (cell.runtime_state, cell.run_result_status) == (
         "idle",
@@ -595,6 +596,11 @@ async def test_interrupt_entering_execution_context_finalizes_cell(
         op.output is not None and op.output.data == [MarimoInterruptionError()]
         for op in notifications
     )
+
+    await k.run([recovery := exec_req.get("recovered = 456")])
+
+    assert k.graph.cells[recovery.cell_id].run_result_status == "success"
+    assert k.globals["recovered"] == 456
 
 
 @pytest.mark.parametrize("with_execution_context", [True, False])
