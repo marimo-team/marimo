@@ -143,7 +143,7 @@ class ConnectorXEngine(QueryEngine["ConnectorXConnection"]):
         DependencyManager.pyarrow.require(
             "to read ConnectorX results as Arrow"
         )
-        import connectorx as cx
+        import connectorx as cx  # type: ignore[import-not-found]
 
         sql_output_format = self.sql_output_format()
 
@@ -169,15 +169,10 @@ class ConnectorXEngine(QueryEngine["ConnectorXConnection"]):
                 f" ({mask_uri(self._connection.uri)}): {msg}"
             ) from None
 
-        def to_polars() -> pl.DataFrame:
+        def to_polars() -> pl.DataFrame | pl.Series:
             import polars as pl
 
             return pl.from_arrow(table)
-
-        def to_lazy_polars() -> pl.LazyFrame:
-            import polars as pl
-
-            return pl.from_arrow(table).lazy()
 
         def to_pandas() -> pd.DataFrame:
             return table.to_pandas()
@@ -187,5 +182,4 @@ class ConnectorXEngine(QueryEngine["ConnectorXConnection"]):
             to_polars=to_polars,
             to_pandas=to_pandas,
             to_native=lambda: table,
-            to_lazy_polars=to_lazy_polars,
         )

@@ -202,9 +202,7 @@ def test_credential_masking_on_error() -> None:
 def test_credential_masking_url_encoded() -> None:
     """URL-decoded password must also be redacted from error messages."""
     engine = ConnectorXEngine(
-        ConnectorXConnection(
-            "postgresql://user:p%40ss@nonexistent:5432/db"
-        )
+        ConnectorXConnection("postgresql://user:p%40ss@nonexistent:5432/db")
     )
 
     with (
