@@ -381,8 +381,8 @@ async def index(request: Request) -> Response:
         html = home_page_template(
             html=html,
             base_url=app_state.base_url,
-            user_config=app_state.config_manager.get_config(),
-            config_overrides={},
+            user_config=app_state.config_manager.get_user_config(),
+            config_overrides=app_state.config_manager.get_config_overrides(),
             server_token=app_state.skew_protection_token,
             mode=app_state.mode,
             asset_url=app_state.asset_url,

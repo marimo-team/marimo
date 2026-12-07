@@ -12,6 +12,8 @@ from marimo import _loggers
 from marimo._config.config import PartialMarimoConfig
 from marimo._config.config_schema import MarimoConfig
 from marimo._config.manager import MarimoConfigManager, ScriptConfigReader
+from marimo._config.resolver import config_paths
+from marimo._config.schema_utils import config_leaf_types
 from marimo._config.store import MemoryConfigStore
 from marimo._export.exporter import Exporter, export_markdown, export_script
 from marimo._export.requests import (
@@ -383,7 +385,15 @@ class PyodideBridge:
         config = self.session.config_manager.get_config(hide_secrets=False)
         self.session._initial_user_config = config
         self.session.put_control_request(
-            UpdateUserConfigCommand(config=config.to_dict())
+            UpdateUserConfigCommand(
+                config=config.to_dict(),
+                edited_paths=tuple(
+                    config_paths(
+                        parsed.config,
+                        leaf_paths=frozenset(config_leaf_types(MarimoConfig)),
+                    )
+                ),
+            )
         )
 
     def rename_file(self, filename: str) -> None:

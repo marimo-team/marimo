@@ -28,7 +28,8 @@ export const Configuration = Schema.Struct({
 const Change = Schema.Struct({
   path: Schema.Array(Schema.String),
   value: Schema.optionalKey(JsonValue),
-  unset: Schema.optionalKey(Schema.Literal(true)),
+  // Pyodide's msgspec cannot decode boolean literals; the handler requires true.
+  unset: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "ConfigurationChange" });
 const Update = Schema.Struct({
   source_id: Schema.String,

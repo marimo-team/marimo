@@ -17,7 +17,10 @@ from marimo._config.manager import MarimoConfigManager
 from marimo._config.provenance import ConfigPath
 from marimo._config.resolver import config_paths
 from marimo._config.schema_utils import config_leaf_types
-from marimo._config.secrets import SECRET_PLACEHOLDER, redact_secrets_partial
+from marimo._config.secrets import (
+    redact_secrets_partial,
+    restore_secret_placeholders,
+)
 from marimo._core import protocol
 from marimo._core.errors import Forbidden, NotFound
 from marimo._core.result import Err, Ok
@@ -55,21 +58,6 @@ def _null(value: Any) -> bool:
     if isinstance(value, list):
         return any(_null(item) for item in value)
     return value is None
-
-
-def _secrets(value: Any, previous: Any, redacted: Any) -> Any:
-    if value == SECRET_PLACEHOLDER and redacted == SECRET_PLACEHOLDER:
-        return previous
-    if isinstance(value, dict):
-        return {
-            key: _secrets(
-                item,
-                previous.get(key) if isinstance(previous, dict) else None,
-                redacted.get(key) if isinstance(redacted, dict) else None,
-            )
-            for key, item in value.items()
-        }
-    return value
 
 
 def _issue(path: ConfigPath, message: str) -> str:
@@ -212,25 +200,34 @@ class Configuration(api.Handlers):
                 change.unset is msgspec.UNSET
             ):
                 message = "Provide either a value or unset: true."
+            elif (
+                change.unset is not msgspec.UNSET and change.unset is not True
+            ):
+                message = "unset must be true."
             seen.add(change.path)
             if message is not None:
                 issues.append(_issue(path=change.path, message=message))
         if not issues and body.changes:
 
             def edit(values: PartialMarimoConfig) -> None:
-                redacted = redact_secrets_partial(
-                    values, mask_collections=True
-                )
                 restored: dict[ConfigPath, Any] = {}
                 validation_issues = []
                 for change in body.changes:
                     if change.value is msgspec.UNSET:
                         continue
-                    value = _secrets(
-                        change.value,
-                        _get(values, change.path),
-                        _get(redacted, change.path),
-                    )
+                    try:
+                        restored_field = restore_secret_placeholders(
+                            _field(change.path, change.value), values
+                        )
+                    except ValueError:
+                        validation_issues.append(
+                            _issue(
+                                change.path,
+                                "No secret exists in this source to preserve. Enter a value or unset the field.",
+                            )
+                        )
+                        continue
+                    value = _get(restored_field, change.path)
                     restored[change.path] = value
                     message = None
                     try:

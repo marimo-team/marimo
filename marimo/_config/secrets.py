@@ -113,6 +113,61 @@ def _redact_dict(
     return new_config
 
 
+def restore_secret_placeholders(
+    config: PartialMarimoConfig, previous: PartialMarimoConfig
+) -> PartialMarimoConfig:
+    """Restore schema-declared secrets from the selected source only."""
+    missing = object()
+
+    def restore(path: tuple[str, ...], value: Any, stored: Any) -> Any:
+        if not path:
+            if value == SECRET_PLACEHOLDER:
+                if stored is missing:
+                    raise ValueError(
+                        "No secret exists in this source to preserve"
+                    )
+                return copy.deepcopy(stored)
+            return value
+        key, *remaining = path
+        if key == "*":
+            if isinstance(value, dict):
+                return {
+                    name: restore(
+                        tuple(remaining),
+                        item,
+                        stored.get(name, missing)
+                        if isinstance(stored, dict)
+                        else missing,
+                    )
+                    for name, item in value.items()
+                }
+            if isinstance(value, list):
+                return [
+                    restore(
+                        tuple(remaining),
+                        item,
+                        stored[index]
+                        if isinstance(stored, list) and index < len(stored)
+                        else missing,
+                    )
+                    for index, item in enumerate(value)
+                ]
+        elif isinstance(value, dict) and key in value:
+            value[key] = restore(
+                tuple(remaining),
+                value[key],
+                stored.get(key, missing)
+                if isinstance(stored, dict)
+                else missing,
+            )
+        return value
+
+    restored = copy.deepcopy(config)
+    for path in (("ai", "*", "api_key"), *_sensitive_paths(MarimoConfig)):
+        restored = restore(path, restored, previous)
+    return restored
+
+
 T = TypeVar("T")
 
 

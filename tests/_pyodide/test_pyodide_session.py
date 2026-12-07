@@ -939,6 +939,7 @@ def test_pyodide_bridge_save_user_config(
     assert isinstance(command, UpdateUserConfigCommand)
     assert command.config["ai"]["open_ai"]["api_key"] == "configured-key"
     assert command.config["ai"]["mode"] == "manual"
+    assert command.edited_paths == (("ai", "models", "chat_model"),)
     assert command.config["ai"]["models"]["chat_model"] == "openai/gpt-4o"
 
     pyodide_bridge.save_user_config(
@@ -949,6 +950,7 @@ def test_pyodide_bridge_save_user_config(
     assert isinstance(command, UpdateUserConfigCommand)
     assert command.config["ai"]["open_ai"]["api_key"] == "configured-key"
     assert command.config["ai"]["mode"] == "agent"
+    assert command.edited_paths == (("ai", "mode"),)
     assert command.config["ai"]["models"]["chat_model"] == "openai/gpt-4o"
 
 

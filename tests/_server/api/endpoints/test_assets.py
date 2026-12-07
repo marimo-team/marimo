@@ -102,7 +102,7 @@ def test_index_when_empty(client: TestClient) -> None:
 
 
 @with_workspace(FixedFilesWorkspace([]))
-def test_file_browser_bootstrap_contains_backend_resolved_configuration(
+def test_file_browser_bootstrap_preserves_user_values_and_overrides(
     client: TestClient,
 ) -> None:
     manager = get_user_config_manager(client)
@@ -118,9 +118,9 @@ def test_file_browser_bootstrap_contains_backend_resolved_configuration(
         response = client.get("/", headers=token_header())
         assert response.status_code == 200
         bootstrap = parse_mount_config(response.text)
-        assert bootstrap["config"] == manager.get_config().to_dict()
-        assert bootstrap["config"]["display"]["theme"] == "dark"
-        assert bootstrap["configOverrides"] == {}
+        assert bootstrap["config"] == manager.get_user_config().to_dict()
+        assert bootstrap["config"]["display"]["theme"] == "light"
+        assert bootstrap["configOverrides"]["display"]["theme"] == "dark"
 
 
 @with_workspace(EmptyWorkspace())

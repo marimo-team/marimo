@@ -2462,7 +2462,7 @@ export type UnknownProblemOutput = zod.output<typeof UnknownProblem>;
 export const ConfigurationChange = zod.strictObject({
   path: zod.array(zod.string()),
   value: JsonValue.optional(),
-  unset: zod.literal(true).optional(),
+  unset: zod.boolean().optional(),
 });
 
 export type ConfigurationChange = zod.input<typeof ConfigurationChange>;

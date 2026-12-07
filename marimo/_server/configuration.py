@@ -28,8 +28,9 @@ async def reconfigure_services(
     try:
         from marimo._server.ai.mcp import get_mcp_client
 
-        if not is_mcp_config_empty(config.mcp):
-            await get_mcp_client().configure(config.mcp)
+        client = get_mcp_client()
+        if not is_mcp_config_empty(config.mcp) or client.servers:
+            await client.configure(config.mcp)
     except Exception:
         LOGGER.exception(
             "Could not reconfigure MCP servers after saving configuration"

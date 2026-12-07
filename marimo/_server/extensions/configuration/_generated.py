@@ -13,7 +13,7 @@ the handlers for one notebook.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Final, Literal, Protocol, TypeAlias, assert_never
+from typing import Annotated, Final, Protocol, TypeAlias, assert_never
 
 import msgspec
 from msgspec import UNSET, Meta, Struct, UnsetType
@@ -33,7 +33,7 @@ class Configuration(Struct, frozen=True):
 
 class ConfigurationChange(Struct, frozen=True, forbid_unknown_fields=True):
     path: tuple[str, ...]
-    unset: Literal[True] | UnsetType = UNSET
+    unset: bool | UnsetType = UNSET
     value: JsonValue | UnsetType = UNSET
 
 

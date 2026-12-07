@@ -535,3 +535,53 @@ Authorization = "test-secret"
     assert status == 400
     assert workspace.read() == {}
     assert "test-secret" in path.read_text()
+
+
+@pytest.mark.parametrize("nested", [False, True], ids=["scalar", "collection"])
+async def test_unresolved_scalar_placeholders_are_not_persisted(
+    configured, nested
+):
+    from marimo._config.store import MemoryConfigStore
+
+    bridge, path = configured
+    path.write_text('[ai.open_ai]\napi_key = "test-secret"\n')
+    workspace = MemoryConfigStore({}, source_id="workspace", label="Workspace")
+    bridge._configuration_manager = bridge._configuration_manager.with_partial(
+        workspace
+    )
+    change = (
+        {
+            "path": ["ai", "custom_providers"],
+            "value": {"example": {"api_key": "********"}},
+        }
+        if nested
+        else {"path": ["ai", "open_ai", "api_key"], "value": "********"}
+    )
+    status, error = await update(bridge, [change], source="workspace")
+    assert status == 400
+    assert "No secret exists in this source" in error.detail
+    assert workspace.read() == {}
+    assert "test-secret" in path.read_text()
+
+    # The placeholder is only reserved at schema-declared secret paths.
+    status, _ = await update(
+        bridge,
+        [{"path": ["ai", "models", "chat_model"], "value": "********"}],
+        source="workspace",
+        key="non-secret",
+    )
+    assert status == 200
+    assert workspace.read()["ai"]["models"]["chat_model"] == "********"
+
+
+async def test_unset_false_is_rejected_without_changing_configuration(
+    configured,
+):
+    bridge, path = configured
+    previous = path.read_text()
+    status, error = await update(
+        bridge, [{"path": ["display", "theme"], "unset": False}]
+    )
+    assert status == 400
+    assert "unset must be true" in error.detail
+    assert path.read_text() == previous
