@@ -8,7 +8,7 @@ import {
   NotebookClient,
   type unstable_NotebookCall,
 } from "../notebook/client.ts";
-import type { OperationsBelow, ProblemOf } from "../request.ts";
+import type { ExtensionId, OperationsBelow, ProblemOf } from "../request.ts";
 import * as Protocol from "../protocol.ts";
 
 const fixtures = new NodeUrl.URL(
@@ -557,7 +557,7 @@ describe("NotebookClient.unstable_over", () => {
 
   it("types each call from the operations table", () => {
     expectTypeOf<unstable_NotebookCall["operation"]>().toEqualTypeOf<
-      OperationsBelow<"/notebooks/{notebook_id}">
+      OperationsBelow<"/notebooks/{notebook_id}"> | ExtensionId
     >();
     expectTypeOf<
       unstable_NotebookCall<"runtime.interrupt">["params"]

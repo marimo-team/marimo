@@ -483,6 +483,27 @@ json.dumps(result)
         /@app\.function\s+def seven\(/,
       );
 
+      const configure = async (key, changes) => JSON.parse(await notebook.call(JSON.stringify({
+        operation: "notebook.extensions.configuration.set",
+        params: { notebook_id: cell.notebook_id },
+        headers: { "idempotency-key": key },
+        body: { source_id: "user", changes },
+      })));
+      const configured = await configure("wasm-config-set", [
+        { path: ["display", "theme"], value: "dark" },
+      ]);
+      assert.equal(configured.status, 200);
+      assert.equal(configured.body.effective_config.display.theme, "dark");
+      const invalidUnset = await configure("wasm-config-invalid-unset", [
+        { path: ["display", "theme"], unset: false },
+      ]);
+      assert.equal(invalidUnset.status, 400);
+      const resetConfig = await configure("wasm-config-unset", [
+        { path: ["display", "theme"], unset: true },
+      ]);
+      assert.equal(resetConfig.status, 200);
+      assert.equal("theme" in resetConfig.body.source_values.user.display, false);
+
       await testHostInputs(notebook, cell.notebook_id, frames);
       notebook.unsubscribe("acceptance");
     } finally {

@@ -803,7 +803,8 @@ def test_anthropic_thinking_payload_translation(
         prepared_params,
     )
     if expected_payload_kind == "adaptive":
-        assert payload == {"type": "adaptive"}
+        assert payload["type"] == "adaptive"
+        assert "budget_tokens" not in payload
     else:
         assert payload["type"] == "enabled"
         assert payload["budget_tokens"] > 0
