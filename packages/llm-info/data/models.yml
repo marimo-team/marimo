@@ -163,62 +163,6 @@ anthropic:
     limits: {context: 200000, output: 64000}
 
 openai:
-  - name: GPT-6 Astra Healthcare
-    model: gpt-6-astra-healthcare
-    description: ""
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text, image, pdf]
-    output_types: [text]
-    release_date: 2026-11-24
-    cost: {input: 10, output: 50}
-    reasoning_options:
-      - type: effort
-        values: [low, medium, high, xhigh, max]
-    limits: {context: 1050000, output: 128000}
-
-  - name: GPT-6.1 Sol Healthcare
-    model: gpt-6.1-sol-healthcare
-    description: ""
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text, image, pdf]
-    output_types: [text]
-    release_date: 2026-11-24
-    cost: {input: 2, output: 10}
-    reasoning_options:
-      - type: effort
-        values: [low, medium, high, xhigh, max]
-    limits: {context: 1050000, output: 128000}
-
-  - name: GPT-6.2 Astra Healthcare
-    model: gpt-6.2-astra-healthcare
-    description: ""
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text, image, pdf]
-    output_types: [text]
-    release_date: 2026-11-24
-    cost: {input: 8, output: 40}
-    reasoning_options:
-      - type: effort
-        values: [low, medium, high, xhigh, max]
-    limits: {context: 1050000, output: 128000}
-
-  - name: GPT-6.2 Sol Healthcare
-    model: gpt-6.2-sol-healthcare
-    description: ""
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text, image, pdf]
-    output_types: [text]
-    release_date: 2026-11-24
-    cost: {input: 2, output: 10}
-    reasoning_options:
-      - type: effort
-        values: [low, medium, high, xhigh, max]
-    limits: {context: 1050000, output: 128000}
-
   - name: GPT-6.2 Astra
     model: gpt-6.2-astra
     description: "Advanced reasoning model for complex coding, research, and professional work"
@@ -698,7 +642,7 @@ google:
 bedrock:
   - name: Ergo 1.0 (Global)
     model: global.amazon.ergo-1.0
-    description: ""
+    description: "Open-weight reasoning model from Amazon for software engineering and long-running agent tasks"
     roles: [chat, edit]
     capabilities: [thinking, tool_calling]
     input_types: [text]
@@ -709,34 +653,6 @@ bedrock:
       - type: effort
         values: [low, medium, high, xhigh, max]
     limits: {context: 1048576, output: 131072}
-
-  - name: Ergo 1.0 (US)
-    model: us.amazon.ergo-1.0
-    description: ""
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text]
-    output_types: [text]
-    release_date: 2026-12-01
-    cost: {input: 1.1, output: 3.3}
-    reasoning_options:
-      - type: effort
-        values: [low, medium, high, xhigh, max]
-    limits: {context: 1048576, output: 131072}
-
-  - name: GPT-6.2 Astra
-    model: openai.gpt-6.2-astra
-    description: ""
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text, image]
-    output_types: [text]
-    release_date: 2026-11-17
-    cost: {input: 8.8, output: 44}
-    reasoning_options:
-      - type: effort
-        values: [low, medium, high, xhigh, max]
-    limits: {context: 1050000, output: 128000}
 
   - name: GPT-6.2 Astra (Global)
     model: global.openai.gpt-6.2-astra
@@ -1474,7 +1390,7 @@ azure:
 ollama:
   - name: Ergo 1.0
     model: ergo
-    description: ""
+    description: "Open-weight reasoning model from Amazon for software engineering and long-running agent tasks"
     roles: [chat, edit]
     capabilities: [thinking, tool_calling]
     input_types: [text]
@@ -1488,7 +1404,7 @@ ollama:
 
   - name: GLM-5.4
     model: glm-5.4
-    description: ""
+    description: "Multimodal reasoning model from Z.ai for coding and visual understanding"
     roles: [chat, edit]
     capabilities: [thinking, tool_calling]
     input_types: [text, image]
@@ -2068,23 +1984,9 @@ wandb:
     limits: {context: 131072, output: 131072}
 
 opencode-go:
-  - name: SubQ Savant 1.4 Free
-    model: subq-savant-1.4-free
-    description: ""
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text, image, pdf]
-    output_types: [text]
-    release_date: 2026-12-06
-    cost: {input: 0, output: 0}
-    reasoning_options:
-      - type: effort
-        values: [low, high, max]
-    limits: {context: 4194304, output: 4194304}
-
   - name: GLM-5.4
     model: glm-5.4
-    description: ""
+    description: "Multimodal reasoning model from Z.ai for coding and visual understanding"
     roles: [chat, edit]
     capabilities: [thinking, tool_calling]
     input_types: [text, image, pdf]
@@ -2098,7 +2000,7 @@ opencode-go:
 
   - name: MiniMax M4
     model: minimax-m4
-    description: ""
+    description: "Multimodal reasoning model from MiniMax for complex coding and long-running agent tasks"
     roles: [chat, edit]
     capabilities: [thinking, tool_calling]
     input_types: [text, image]
@@ -2110,23 +2012,9 @@ opencode-go:
         values: [low, medium, high, xhigh, max]
     limits: {context: 1000000, output: 262144}
 
-  - name: Beam Contributor
-    model: beam-contributor
-    description: ""
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text]
-    output_types: [text]
-    release_date: 2026-12-01
-    cost: {input: 0, output: 0}
-    reasoning_options:
-      - type: effort
-        values: [low, medium, high, xhigh, max]
-    limits: {context: 1048576, output: 131072}
-
   - name: Hy4 flash
     model: hy4-flash
-    description: ""
+    description: "Cost-efficient multimodal model from Tencent for coding assistance and agent workflows"
     roles: [chat, edit]
     capabilities: [thinking, tool_calling]
     input_types: [text, image]
