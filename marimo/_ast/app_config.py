@@ -38,7 +38,6 @@ class _AppConfig:
     # HTML head file, relative to the app file
     html_head_file: str | None = None
 
-    # msgspec 0.22 omits defaults from dataclass field factories.
     auto_download: Annotated[
         list[ExportType], Meta(extra_json_schema={"default": []})
     ] = field(default_factory=list)
