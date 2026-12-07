@@ -337,33 +337,6 @@ def _attachment_problem(error: msgspec.ValidationError) -> str:
     return "attachment headers are invalid"
 
 
-def _initial_events(
-    bridge: SessionBridge,
-    cursor: str | None,
-    kinds: set[str] | None,
-    *,
-    notebook_id: protocol.NotebookId | None,
-    run_id: str | None = None,
-    include_session: bool = False,
-) -> list[RoutedEvent]:
-    """Capture a snapshot or replay, with `ready` marking its end."""
-    events = bridge.host.events(
-        cursor, notebook_id=notebook_id, kinds=kinds, run_id=run_id
-    )
-    needs_snapshot = cursor is None or isinstance(
-        events[0].event, protocol.ResetEvent
-    )
-    if include_session and notebook_id is not None and needs_snapshot:
-        ready = events.pop()
-        events.extend(
-            event
-            for event in bridge.session_snapshot(notebook_id)
-            if event.wanted(kinds, run_id)
-        )
-        events.append(ready)
-    return events
-
-
 class _EventSubscription:
     def __init__(
         self, initial: list[RoutedEvent], queue: asyncio.Queue[RoutedEvent]
@@ -399,8 +372,7 @@ def _subscribe_events(
         run_id=run_id,
     )
     try:
-        initial = _initial_events(
-            bridge,
+        initial = bridge.initial_events(
             cursor,
             kinds,
             notebook_id=notebook_id,

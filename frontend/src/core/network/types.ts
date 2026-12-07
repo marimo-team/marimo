@@ -85,7 +85,6 @@ export type ListDataSourceConnectionRequest =
 export type DiscoverDataSourcesRequest = schemas["DiscoverDataSourcesRequest"];
 export type ValidateSQLRequest = schemas["ValidateSQLRequest"];
 export type DebugCellRequest = schemas["DebugCellRequest"];
-export type SetBreakpointsRequest = schemas["SetBreakpointsRequest"];
 export type ReadCodeResponse = schemas["ReadCodeResponse"];
 export type RecentFilesResponse = schemas["RecentFilesResponse"];
 export type RenameNotebookRequest = schemas["RenameNotebookRequest"];
@@ -186,7 +185,6 @@ export interface EditRequests {
   // Debugger
   sendPdbReply: (request: schemas["PdbInputReplyRequest"]) => Promise<null>;
   sendPdb: (request: DebugCellRequest) => Promise<null>;
-  sendSetBreakpoints: (request: SetBreakpointsRequest) => Promise<null>;
   // File explorer requests
   getFileRoots: () => Promise<FileRootsResponse>;
   sendListFiles: (request: FileListRequest) => Promise<FileListResponse>;

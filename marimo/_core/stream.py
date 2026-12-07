@@ -77,7 +77,9 @@ class ExtensionEvent(msgspec.Struct, frozen=True, tag_field="event"):
     id: str | msgspec.UnsetType = UNSET
 
 
-def event_name(event: protocol.Event | ExtensionEvent) -> str:
+def event_name(
+    event: protocol.Event | ExtensionEvent | type[ExtensionEvent],
+) -> str:
     """Read the wire tag for transport framing and client type filters."""
     tag = event.__struct_config__.tag
     assert isinstance(tag, str)

@@ -888,7 +888,7 @@ class Kernel:
             assert_never(command)
 
     def set_breakpoints(self, request: SetBreakpointsCommand) -> None:
-        """Update the live debugger's breakpoints (session-scoped).
+        """Update this runtime's debugger breakpoints.
 
         Replaces the full set; read by the frame watcher (`DebuggerLifecycle`).
         """
