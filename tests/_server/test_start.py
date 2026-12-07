@@ -56,6 +56,7 @@ def test_package_manager_follows_sandbox_backend(
         monkeypatch.delenv(f"MARIMO_{setting}", raising=False)
 
     with (
+        patch.dict("os.environ"),
         patch("marimo._server.start.CompositeLspServer"),
         patch("marimo._server.start.initialize_fd_limit"),
         patch("marimo._server.start.initialize_signals"),
@@ -137,7 +138,15 @@ def test_start_uses_resolved_server_config(
             argv=[],
         )
 
+    from uvicorn.protocols.websockets.websockets_sansio_impl import (
+        WebSocketsSansIOProtocol,
+    )
+
     uvicorn_config = server.call_args.args[0]
+    uvicorn_config.load()
+    assert uvicorn_config.ws_protocol_class is WebSocketsSansIOProtocol
+    assert uvicorn_config.ws_ping_interval == 1
+    assert uvicorn_config.ws_ping_timeout == 60
     app = uvicorn_config.app
     session_manager = app.state.session_manager
     assert {

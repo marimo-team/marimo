@@ -8,7 +8,9 @@ import textwrap
 import pytest
 
 from marimo._ast import load
+from marimo._ast.compiler import compile_cell
 from marimo._ast.parse import MarimoFileError, NonMarimoPythonScriptError
+from tests.performance import assert_call_budget
 
 DIR_PATH = os.path.dirname(os.path.realpath(__file__))
 
@@ -546,6 +548,22 @@ def test_source_cells_identify_cells_as_a_loaded_app_does(tmp_path) -> None:
         (data.cell_id, data.code, data.name, data.config)
         for data in app._cell_manager.cell_data()
     ] == [(cell.id, cell.code, cell.name, cell.config) for cell in cells]
+
+
+def test_notebook_code_matches_registered_code(tmp_path) -> None:
+    path = tmp_path / "notebook.py"
+    # Compilation normalizes non-breaking spaces only when it succeeds.
+    source = _SOURCES.replace("2 * x", 'x + "a\u00a0b"')
+    source += '\n@app.function\ndef repeated(a, a):\n    return "a\u00a0b"\n'
+    path.write_text(source, encoding="utf-8")
+    notebook = load.read_notebook(path)
+    app = load.load_app(path)
+    assert notebook is not None
+    assert app is not None
+    with assert_call_budget({compile_cell: 2}):
+        assert load.notebook_code(notebook) == "".join(
+            app._cell_manager.codes()
+        )
 
 
 def test_a_cell_that_does_not_compile_keeps_its_source_name(tmp_path) -> None:

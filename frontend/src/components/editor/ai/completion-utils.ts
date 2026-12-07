@@ -17,10 +17,6 @@ import { Logger } from "@/utils/Logger";
 
 export const CONTEXT_TRIGGER = "@";
 
-interface Opts {
-  input: string;
-}
-
 interface AICompletionBodyWithAttachments {
   body: Omit<AiCompletionRequest, "language" | "prompt" | "code">;
   attachments: FileUIPart[];
@@ -31,7 +27,11 @@ interface AICompletionBodyWithAttachments {
  */
 export function getAICompletionBody({
   input,
-}: Opts): Omit<AiCompletionRequest, "language" | "prompt" | "code"> {
+  includeOtherCode,
+}: {
+  input: string;
+  includeOtherCode: string;
+}): Omit<AiCompletionRequest, "language" | "prompt" | "code"> {
   let contextString = "";
 
   // Skip if no '@' in the input
@@ -41,7 +41,7 @@ export function getAICompletionBody({
   }
 
   return {
-    includeOtherCode: getCodes(""),
+    includeOtherCode,
     context: {
       plainText: contextString,
       schema: [],
@@ -175,7 +175,9 @@ export async function resolveChatContext(
  */
 export async function getAICompletionBodyWithAttachments({
   input,
-}: Opts): Promise<AICompletionBodyWithAttachments> {
+}: {
+  input: string;
+}): Promise<AICompletionBodyWithAttachments> {
   const { plainText, attachments } = await resolveContextAttachments(input);
 
   return {

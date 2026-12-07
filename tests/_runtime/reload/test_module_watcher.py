@@ -29,8 +29,8 @@ from marimo._runtime.reload.module_watcher import (
     _get_excluded_modules,
 )
 from marimo._runtime.runtime import Kernel
-from tests._runtime._helpers.performance import assert_call_budget
 from tests.conftest import ExecReqProvider, MockedKernel
+from tests.performance import assert_call_budget
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -694,7 +694,11 @@ def _park_watcher(
     real_check_modules = mw._check_modules
 
     def gated(**kwargs: Any) -> dict[str, int]:
-        if modname in reloader.watcher_modules_mtimes and not release.is_set():
+        if (
+            kwargs["reloader"] is reloader
+            and modname in reloader.watcher_modules_mtimes
+            and not release.is_set()
+        ):
             parked.set()
             release.wait(timeout=10)
         return real_check_modules(**kwargs)
@@ -743,7 +747,9 @@ async def test_reload_self_import_cycle_race_with_other_cell(
     from the watcher. Cells that import dependents of the module are still
     marked stale (#10191)."""
     k = execution_kernel
-    sys.path.append(str(tmp_path))
+    monkeypatch.syspath_prepend(str(tmp_path))
+    commands: Queue[CommandMessage] = Queue()
+    monkeypatch.setattr(k, "enqueue_control_request", commands.put)
 
     py_function_file = tmp_path / pathlib.Path(py_modname + "_helper" + ".py")
     py_function_file.write_text(
@@ -783,18 +789,22 @@ async def test_reload_self_import_cycle_race_with_other_cell(
     reloader = k.autoreload_manager._reloader
     assert reloader is not None
     parked, release = _park_watcher(monkeypatch, reloader, py_modname)
-    assert await _wait_for(parked.is_set)
+    try:
+        assert await asyncio.to_thread(parked.wait, 30)
 
-    # The unrelated cell's run reloads the edited module first and consumes
-    # the mtime change the kernel tracks.
-    update_file(py_file, "def func(): return 2")
-    await k.run([exec_req.get_with_id(er_3.cell_id, "pass")])
-    assert not k.graph.cells[er_1.cell_id].stale
-    release.set()
+        # The unrelated cell's run reloads the edited module first and consumes
+        # the mtime change the kernel tracks.
+        update_file(py_file, "def func(): return 2")
+        await k.run([exec_req.get_with_id(er_3.cell_id, "pass")])
+        assert not k.graph.cells[er_1.cell_id].stale
+    finally:
+        release.set()
 
-    assert await _wait_for(lambda: k.graph.cells[er_1.cell_id].stale)
+    command = await asyncio.to_thread(commands.get, timeout=30)
+    assert isinstance(command, ExecuteStaleCellsCommand)
+    assert k.graph.cells[er_1.cell_id].stale
     assert k.graph.cells[er_2.cell_id].stale
-    await k.run_stale_cells()
+    await k.handle_message(command)
     assert k.globals["x"] == 4
 
 
@@ -1909,17 +1919,27 @@ async def test_reload_output_goes_to_the_cell(
     assert "SyntaxError" in "".join(mocked_kernel.stderr.messages)
 
 
-@pytest.mark.parametrize("n_cells", [2, 20])
-async def test_run_scans_modules_once(
-    execution_kernel: Kernel, exec_req: ExecReqProvider, n_cells: int
-) -> None:
-    """One scan per run, plus each cell's check of the modules it imported."""
-    k = execution_kernel
+@pytest.fixture
+def reload_budget_kernel(
+    execution_kernel: Kernel, monkeypatch: pytest.MonkeyPatch
+) -> Kernel:
+    # Measure a run with no edits reported by the filesystem watcher.
+    monkeypatch.setattr(mw, "watch_modules", lambda *_: None)
     config = copy.deepcopy(DEFAULT_CONFIG)
     config.runtime.auto_reload = "lazy"
-    k.set_user_config(UpdateUserConfigCommand(config=config.to_dict()))
+    execution_kernel.set_user_config(
+        UpdateUserConfigCommand(config=config.to_dict())
+    )
+    return execution_kernel
 
-    with assert_call_budget({ModuleReloader._check: n_cells + 1}):
+
+@pytest.mark.parametrize("n_cells", [2, 20])
+async def test_run_scans_modules_once(
+    reload_budget_kernel: Kernel, exec_req: ExecReqProvider, n_cells: int
+) -> None:
+    """One scan per run, plus each cell's check of the modules it imported."""
+    k = reload_budget_kernel
+    with assert_call_budget({ModuleReloader.check: n_cells + 1}):
         await k.run([exec_req.get(f"x{i} = {i}") for i in range(n_cells)])
     assert k.globals[f"x{n_cells - 1}"] == n_cells - 1
 
@@ -1928,16 +1948,13 @@ async def test_run_scans_modules_once(
     ("entry", "expected_checks"), [("empty_run", 3), ("non_cell", 5)]
 )
 async def test_nested_entry_does_not_rescan_outer_run(
-    execution_kernel: Kernel,
+    reload_budget_kernel: Kernel,
     exec_req: ExecReqProvider,
     monkeypatch: pytest.MonkeyPatch,
     entry: Literal["empty_run", "non_cell"],
     expected_checks: int,
 ) -> None:
-    k = execution_kernel
-    config = copy.deepcopy(DEFAULT_CONFIG)
-    config.runtime.auto_reload = "lazy"
-    k.set_user_config(UpdateUserConfigCommand(config=config.to_dict()))
+    k = reload_budget_kernel
 
     async def run_nested() -> int:
         if entry == "empty_run":
@@ -1950,7 +1967,7 @@ async def test_nested_entry_does_not_rescan_outer_run(
     monkeypatch.setitem(k.globals, "run_nested", run_nested)
     er_1 = exec_req.get("x = await run_nested()")
     er_2 = exec_req.get("y = x + 1")
-    with assert_call_budget({ModuleReloader._check: expected_checks}):
+    with assert_call_budget({ModuleReloader.check: expected_checks}):
         await k.run([er_1, er_2])
     assert k.globals["y"] == 2
 

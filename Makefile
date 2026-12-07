@@ -109,6 +109,22 @@ fe-check: fe-lint fe-typecheck
 fe-test:
 	CI=true pnpm turbo --filter @marimo-team/frontend test -- --run
 
+.PHONY: test-relay
+# Test editor relay behavior and execution planning payloads
+test-relay:
+	uv run --group test pytest -q \
+		tests/_utils/test_asyncio_utils.py \
+		tests/_server/host/test_host_translate.py \
+		tests/_server/host/test_host_events.py \
+		tests/_server/host/test_editor_websocket.py \
+		tests/_runtime/test_execution_lifecycle.py \
+		tests/_runtime/test_runtime.py::test_cell_cleanup_includes_virtual_files_without_widgets \
+		tests/_runtime/test_runtime.py::test_cached_widget_cleanup_before_replacement
+	pnpm --dir frontend exec vitest run \
+		src/core/transports/__tests__ \
+		src/core/session/__tests__/useNotebookSession.hook.test.tsx \
+		src/core/static/__tests__/virtual-file-tracker.test.ts
+
 .PHONY: e2e
 # 🧪 Test end-to-end
 e2e:

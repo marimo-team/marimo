@@ -11,7 +11,6 @@ import {
 import React, { Fragment } from "react";
 import { Slot } from "radix-ui";
 import useEvent from "react-use-event-hook";
-import { renderMinimalShortcut } from "@/components/shortcuts/renderShortcut";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -20,7 +19,6 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { menuItemVariants } from "@/components/ui/menu-items";
-import { Tooltip } from "@/components/ui/tooltip";
 import { toast } from "@/components/ui/use-toast";
 import { useRestoreFocus } from "@/components/ui/use-restore-focus";
 import { useCellData, useCellRuntime } from "@/core/cells/cells";
@@ -37,6 +35,7 @@ import {
   type CellActionButtonProps,
   useCellActionButtons,
 } from "../actions/useCellActionButton";
+import { CellActionBody } from "./cell-action-body";
 
 interface Props extends Pick<
   CellActionButtonProps,
@@ -328,67 +327,42 @@ const CellMenuContent = ({
       }}
     >
       {visibleActions.flatMap((group, i) => [
-        ...group.map((action) => {
-          let body = (
-            <div className="flex items-center flex-1">
-              {action.icon && (
-                <div className="mr-2 w-5 text-muted-foreground">
-                  {action.icon}
+        ...group.map((action) => (
+          <Fragment key={action.label}>
+            {
+              // Set disableClick items such as cell name input
+              // to div to prevent roving focus
+              action.disableClick ? (
+                <div
+                  className={menuItemVariants({
+                    className: action.disabled ? "opacity-50!" : "",
+                    variant: action.variant,
+                  })}
+                  onKeyDown={(evt) => {
+                    evt.stopPropagation();
+                  }}
+                  // Prevent keydown propagation, that focus does not jump to shortcut which start with same letter
+                  // e.g. input "C", then focus jump to "Copy"
+                >
+                  <CellActionBody action={action} />
                 </div>
-              )}
-              <div className="flex-1">{action.label}</div>
-              <div className="shrink-0 text-sm">
-                {action.hotkey && renderMinimalShortcut(action.hotkey)}
-                {action.rightElement}
-              </div>
-            </div>
-          );
-
-          if (action.tooltip) {
-            body = (
-              <Tooltip delayDuration={100} content={action.tooltip}>
-                {body}
-              </Tooltip>
-            );
-          }
-
-          return (
-            <Fragment key={action.label}>
-              {
-                // Set disableClick items such as cell name input
-                // to div to prevent roving focus
-                action.disableClick ? (
-                  <div
-                    className={menuItemVariants({
-                      className: action.disabled ? "opacity-50!" : "",
-                      variant: action.variant,
-                    })}
-                    onKeyDown={(evt) => {
-                      evt.stopPropagation();
-                    }}
-                    // Prevent keydown propagation, that focus does not jump to shortcut which start with same letter
-                    // e.g. input "C", then focus jump to "Copy"
-                  >
-                    {body}
-                  </div>
-                ) : (
-                  <ContextMenuItem
-                    className={action.disabled ? "opacity-50!" : ""}
-                    onSelect={(evt) => {
-                      if (action.disableClick || action.disabled) {
-                        return;
-                      }
-                      pendingAction.current = () => action.handle(evt);
-                    }}
-                    variant={action.variant}
-                  >
-                    {body}
-                  </ContextMenuItem>
-                )
-              }
-            </Fragment>
-          );
-        }),
+              ) : (
+                <ContextMenuItem
+                  className={action.disabled ? "opacity-50!" : ""}
+                  onSelect={(evt) => {
+                    if (action.disableClick || action.disabled) {
+                      return;
+                    }
+                    pendingAction.current = () => action.handle(evt);
+                  }}
+                  variant={action.variant}
+                >
+                  <CellActionBody action={action} />
+                </ContextMenuItem>
+              )
+            }
+          </Fragment>
+        )),
         i < visibleActions.length - 1 && (
           <ContextMenuSeparator key={`separator-${group[0].label}`} />
         ),

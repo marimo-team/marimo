@@ -426,7 +426,7 @@ class TestMockTracer:
     def test_kernel_hooks_are_not_wrapped_when_tracing_is_off(self) -> None:
         from marimo._runtime.runner.hooks_post_execution import (
             FINALIZATION_HOOKS,
-            POST_EXECUTION_HOOKS,
+            create_post_execution_hooks,
         )
         from marimo._runtime.runner.hooks_pre_execution import (
             PRE_EXECUTION_HOOKS,
@@ -441,7 +441,9 @@ class TestMockTracer:
             pytest.skip("kernel hooks are only unwrapped when tracing is off")
         assert isinstance(kernel_tracer, MockTracer)
         per_cell_hooks = (
-            PRE_EXECUTION_HOOKS + POST_EXECUTION_HOOKS + FINALIZATION_HOOKS
+            PRE_EXECUTION_HOOKS
+            + create_post_execution_hooks()
+            + FINALIZATION_HOOKS
         )
         assert [
             hook for hook in per_cell_hooks if hasattr(hook, "__wrapped__")

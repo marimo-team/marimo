@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     from marimo._types.ids import CellId_t
     from marimo._utils.typed_connection import TypedConnection
 
-_T = TypeVar("_T")
+_T = TypeVar("_T", bound=commands.CommandMessage | str)
 
 
 class _AppHostPushQueue(QueueType[_T]):

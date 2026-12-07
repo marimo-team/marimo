@@ -40,7 +40,6 @@ export function createErrorToastingRequests(
     sendSearchFiles: "", // Search callers handle errors
     sendPdbReply: "Failed to send debugger command",
     sendPdb: "Failed to start debug session",
-    sendSetBreakpoints: "", // No toast
     sendCreateFileOrFolder: "Failed to create file or folder",
     sendDeleteFileOrFolder: "Failed to delete file or folder",
     sendCopyFileOrFolder: "Failed to duplicate file or folder",

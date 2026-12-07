@@ -225,7 +225,12 @@ function resultRecord(
   let outcome: Protocol.ExecutionOutcomeOutput;
   let output: Protocol.Output | null = null;
   if (primary === undefined) {
-    return null;
+    // Console output alone is still a restored output, so record the cell
+    // as restored even though it shows nothing else.
+    if (!sessionCell?.console?.length) {
+      return null;
+    }
+    outcome = { kind: "succeeded" };
   } else if (primary.type === "error") {
     const traceback = normalizeTraceback(primary.traceback);
     outcome = {

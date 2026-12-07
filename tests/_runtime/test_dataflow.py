@@ -1,6 +1,7 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import random
 from functools import partial
 from unittest.mock import patch
 
@@ -1066,6 +1067,7 @@ def test_is_disabled() -> None:
     graph.register_cell("3", fourth_cell)
 
     # No cells are disabled initially
+    assert graph.disabled_cells() == set()
     assert not graph.is_disabled("0")
     assert not graph.is_disabled("1")
     assert not graph.is_disabled("2")
@@ -1075,6 +1077,7 @@ def test_is_disabled() -> None:
     graph.cells["0"].config.disabled = True
 
     # All cells should be considered disabled
+    assert graph.disabled_cells() == {"0", "1", "2", "3"}
     assert graph.is_disabled("0")
     assert graph.is_disabled("1")
     assert graph.is_disabled("2")
@@ -1096,6 +1099,7 @@ def test_is_disabled() -> None:
     graph.cells["2"].config.disabled = True
 
     # Now all cells except the first should be disabled
+    assert graph.disabled_cells() == {"1", "2", "3"}
     assert not graph.is_disabled("0")
     assert graph.is_disabled("1")
     assert graph.is_disabled("2")
@@ -1124,6 +1128,7 @@ def test_is_disabled() -> None:
     graph.register_cell("2", third_cell)
 
     # The disconnected cell should not be affected by other disabled cells
+    assert graph.disabled_cells() == {"0", "1"}
     assert not graph.is_disabled("2")
 
 
@@ -1518,6 +1523,8 @@ def test_directed_graph_copy() -> None:
 
     graph.register_cell("0", cell1)
 
+    cell1.config.disabled = True
+
     # Mock compile_cell to verify it's called with filename
     with patch("marimo._ast.compiler.compile_cell") as mock_compile:
         mock_compile.return_value = parse_cell(code)
@@ -1533,6 +1540,8 @@ def test_directed_graph_copy() -> None:
         # Verify the copied graph has the same structure
         assert len(copied_graph.cells) == 1
         assert set(copied_graph.cells.keys()) == {"0"}
+
+        assert copied_graph.disabled_cells() == {"0"}
 
         # Verify import workspace data is preserved
         for cell_id in copied_graph.cells:
@@ -1789,6 +1798,72 @@ def test_is_any_ancestor_errored() -> None:
     assert not graph.is_any_ancestor_errored("0")
     assert not graph.is_any_ancestor_errored("1")
     assert not graph.is_any_ancestor_errored("2")
+
+
+def test_is_any_ancestor_stale_and_disabled() -> None:
+    graph = dataflow.DirectedGraph()
+    # Create a chain: 0 -> 1 -> 2
+    graph.register_cell("0", parse_cell("x = 0"))
+    graph.register_cell("1", parse_cell("y = x"))
+    graph.register_cell("2", parse_cell("z = y"))
+
+    for cell_id in ("0", "1", "2"):
+        assert not graph.is_any_ancestor_stale(cell_id)
+        assert not graph.is_any_ancestor_disabled(cell_id)
+
+    graph.cells["0"].set_stale(stale=True)
+    graph.cells["1"].configure({"disabled": True})
+
+    assert not graph.is_any_ancestor_stale("0")  # no ancestors
+    assert graph.is_any_ancestor_stale("1")  # parent
+    assert graph.is_any_ancestor_stale("2")  # grandparent
+    assert not graph.is_any_ancestor_disabled("0")
+    assert not graph.is_any_ancestor_disabled("1")  # itself, not an ancestor
+    assert graph.is_any_ancestor_disabled("2")
+
+
+def test_is_any_ancestor_excludes_the_cell_in_a_cycle() -> None:
+    graph = dataflow.DirectedGraph()
+    # Create a cycle: 0 -> 1 -> 0, with a child 2 of both
+    graph.register_cell("0", parse_cell("x = y"))
+    graph.register_cell("1", parse_cell("y = x"))
+    graph.register_cell("2", parse_cell("z = x + y"))
+
+    graph.cells["0"].set_run_result_status("exception")
+
+    # A cell on a cycle reaches itself, but is not its own ancestor
+    assert not graph.is_any_ancestor_errored("0")
+    assert graph.is_any_ancestor_errored("1")
+    assert graph.is_any_ancestor_errored("2")
+
+
+def test_name_indexes_match_cells_after_edits() -> None:
+    names = ["a", "b", "c", "d"]
+    statements = [
+        *(f"{x} = {y}" for x in names for y in names if x != y),
+        *(f"del {x}" for x in names),
+    ]
+    rng = random.Random(0)
+    graph = dataflow.DirectedGraph()
+    for step in range(300):
+        cell_id = CellId_t(str(rng.randrange(12)))
+        # Replace the cell, as editing its code does
+        if cell_id in graph.cells:
+            graph.delete_cell(cell_id)
+        if rng.random() < 0.7:
+            graph.register_cell(cell_id, parse_cell(rng.choice(statements)))
+
+        cells = graph.cells.items()
+        for name in names:
+            assert graph.referring_cells(name) == {
+                cid for cid, cell in cells if name in cell.refs
+            }, step
+            assert graph.deleting_cells(name) == {
+                cid for cid, cell in cells if name in cell.deleted_refs
+            }, step
+            assert graph.definitions.get(name, set()) == {
+                cid for cid, cell in cells if name in cell.defs
+            }, step
 
 
 def test_is_any_ancestor_errored_marimo_error() -> None:

@@ -12,7 +12,11 @@ import type {
 } from "../Objects.ts";
 
 const list = new Intl.ListFormat("en", { type: "conjunction" });
-const title = (kind: string) => kind[0].toUpperCase() + kind.slice(1);
+const title = (kind: string) =>
+  kind
+    .split(".")
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join("");
 const carriers = (streams: ReadonlyArray<StreamName>) =>
   `carried by the ${list.format(streams)} ${streams.length > 1 ? "streams" : "stream"}`;
 

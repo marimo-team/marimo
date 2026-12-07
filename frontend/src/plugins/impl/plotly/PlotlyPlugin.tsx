@@ -4,10 +4,11 @@ import type * as Plotly from "plotly.js";
 import { z } from "zod";
 import type { IPlugin, IPluginProps, Setter } from "@/plugins/types";
 import { Logger } from "@/utils/Logger";
+import { migrateLegacyMapbox } from "./legacy-mapbox";
 import type { Figure } from "./Plot";
 
 import "./plotly.css";
-import "./mapbox.css";
+import "./maplibre.css";
 import { set } from "lodash-es";
 import { type JSX, lazy, memo, useMemo } from "react";
 import useEvent from "react-use-event-hook";
@@ -47,7 +48,7 @@ type T =
       };
       // These are kept in the state to persist selections across re-renders
       // on the frontend, but likely not used in the backend.
-      selections?: unknown[];
+      selections?: Plotly.Layout["selections"];
       dragmode?: Plotly.Layout["dragmode"];
       xaxis?: Partial<Plotly.LayoutAxis>;
       yaxis?: Partial<Plotly.LayoutAxis>;
@@ -58,7 +59,9 @@ export class PlotlyPlugin implements IPlugin<T, Data> {
   public tagName = "marimo-plotly";
 
   public validator = z.object({
-    figure: z.looseObject({}).transform((spec) => spec as unknown as Figure),
+    figure: z
+      .looseObject({})
+      .transform((spec) => migrateLegacyMapbox(spec) as unknown as Figure),
     config: z.looseObject({}),
   });
 
@@ -90,12 +93,10 @@ export const PlotlyComponent = memo(
     const scriptStatus = useScript(
       "https://cdn.jsdelivr.net/npm/mathjax-full@3.2.2/es5/tex-mml-svg.min.js",
     );
-    const isScriptLoaded = scriptStatus === "ready";
 
     const { figure, layout, setLayout, handleReset } = usePlotlyLayout({
       originalFigure,
       initialValue: value,
-      isScriptLoaded,
     });
 
     const handleResetWithClear = useEvent(() => {
@@ -135,6 +136,8 @@ export const PlotlyComponent = memo(
 
       return {
         displaylogo: false,
+        // Disable "Share chart"  which uploads the figure's data to cloud.plotly.com
+        showSendToCloud: false,
         // Prioritize user's config
         ...configMemo,
         modeBarButtonsToAdd: mergeModeBarButtonsToAdd(
@@ -149,6 +152,7 @@ export const PlotlyComponent = memo(
     return (
       <LazyPlot
         {...figure}
+        mathJaxReady={scriptStatus === "ready"}
         layout={layout}
         onRelayout={(layoutUpdate) => {
           // Persist dragmode in the state to keep it across re-renders
@@ -232,7 +236,9 @@ export const PlotlyComponent = memo(
           setValue((prev) => ({
             ...prev,
             selections:
-              "selections" in evt ? (evt.selections as unknown[]) : [],
+              "selections" in evt
+                ? (evt.selections as Plotly.Layout["selections"])
+                : [],
             points: extractPoints(evt.points),
             indices: extractIndices(evt.points),
             range: evt.range,

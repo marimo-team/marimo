@@ -20,7 +20,7 @@
  *   memory primitive.
  *
  * Usage:
- *   node --experimental-wasm-jspi tests/_pyodide/test_wasm_concurrency_matrix.mjs \
+ *   node tests/_pyodide/test_wasm_concurrency_matrix.mjs \
  *     "$(ls -t dist/marimo_base-*-py3-none-any.whl | head -n 1)"
  *
  */

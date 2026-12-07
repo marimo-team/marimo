@@ -97,6 +97,11 @@ as `edit` and `run`, use the same result shape. The notebook's advertised
 operations describe which actions it permits. Invalid request data,
 invalid responses, and connection failures throw.
 
+Marimo-specific operations are available under `notebook.extensions`. If the
+notebook's `operations` list includes `notebook.extensions.breakpoints.replace`,
+you can set its breakpoints even before starting a runtime. The set survives
+runtime restarts and is available on the notebook stream as `marimo.breakpoints`.
+
 Problems form a discriminated union. Checking `type` makes the fields for that
 problem available without presence checks:
 

@@ -17,8 +17,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "prepare": "npm run build",
-    "codegen": "node ../host-protocol/scripts/openapi.ts --experimental | node --experimental-strip-types scripts/generate-protocol.ts",
-    "codegen:check": "node ../host-protocol/scripts/openapi.ts --experimental | node --experimental-strip-types scripts/generate-protocol.ts --check",
+    "codegen": "node ../host-protocol/scripts/openapi.ts --marimo | node --experimental-strip-types scripts/generate-protocol.ts",
+    "codegen:check": "node ../host-protocol/scripts/openapi.ts --marimo | node --experimental-strip-types scripts/generate-protocol.ts --check",
     "test": "vitest",
     "typecheck": "tsgo"
   },

@@ -66,6 +66,7 @@ function refName(ref: string | undefined): string {
  */
 function operationsModule(spec: OpenApiDocument): string {
   const entries: string[] = [];
+  const extensionMethods = new Map<string, string[]>();
   for (const [path, item] of Object.entries(spec.paths ?? {})) {
     for (const [method, value] of Object.entries(item ?? {})) {
       if (!["get", "post", "put", "patch", "delete"].includes(method)) {
@@ -73,6 +74,15 @@ function operationsModule(spec: OpenApiDocument): string {
       }
       const operation = value as Operation;
       const id = operation.operationId;
+      if (id.startsWith("notebook.extensions.")) {
+        const [, , group, name, ...extra] = id.split(".");
+        if (!group || !name || extra.length > 0) {
+          throw new Error(`Invalid notebook extension operation: ${id}`);
+        }
+        const methods = extensionMethods.get(group) ?? [];
+        methods.push(`${JSON.stringify(name)}: bind(${JSON.stringify(id)})`);
+        extensionMethods.set(group, methods);
+      }
       const query: string[] = [];
       const headers: string[] = [];
       const pathNames: string[] = [];
@@ -135,7 +145,12 @@ function operationsModule(spec: OpenApiDocument): string {
       );
     }
   }
+  const groups = Array.from(
+    extensionMethods,
+    ([name, methods]) => `${JSON.stringify(name)}: { ${methods.join(", ")} }`,
+  );
   return `${header}import * as Protocol from "./protocol.ts";
+import type { bindNotebookExtension } from "./request.ts";
 
 /**
  * The host API's operations by id.
@@ -151,6 +166,10 @@ ${entries.join("\n")}
 
 /** An operation id, such as \`notebook.edit\`. */
 export type OperationId = keyof typeof operations;
+
+export function notebookExtensions(bind: ReturnType<typeof bindNotebookExtension>) {
+  return { ${groups.join(", ")} };
+}
 `;
 }
 
@@ -201,6 +220,25 @@ try {
     );
   }
   for (const [name, schema] of Object.entries(schemas)) {
+    // Orval emits every dictionary key as a string, even when OpenAPI
+    // specifies the CellId schema in propertyNames.
+    if (typeof schema === "object" && "properties" in schema) {
+      for (const [field, property] of Object.entries(schema.properties ?? {})) {
+        if (
+          typeof property === "object" &&
+          "propertyNames" in property &&
+          NodeUtil.isDeepStrictEqual(property.propertyNames, schemas.CellId)
+        ) {
+          const keys = new RegExp(
+            `(export const ${name} = [^;]*?"${field}": zod\\.record\\()zod\\.string\\(\\)`,
+          );
+          if (!keys.test(generated)) {
+            throw new Error(`Expected CellId keys for ${name}.${field}`);
+          }
+          generated = generated.replace(keys, "$1CellId");
+        }
+      }
+    }
     if (
       typeof schema === "object" &&
       "additionalProperties" in schema &&

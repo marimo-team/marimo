@@ -6,6 +6,7 @@ import json
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
+import msgspec
 from starlette.authentication import requires
 from starlette.responses import JSONResponse, StreamingResponse
 
@@ -14,6 +15,7 @@ from marimo._messaging.input import InputReply
 from marimo._runtime.commands import (
     DebugCellCommand,
     HTTPRequest,
+    SetBreakpointsCommand,
     UpdateUIElementCommand,
 )
 from marimo._server.api.deps import AppState
@@ -23,6 +25,8 @@ from marimo._server.api.utils import (
     get_code_mode_credentials,
     parse_request,
 )
+from marimo._server.extensions.breakpoints import _generated as breakpoint_api
+from marimo._server.host import notebook_api
 from marimo._server.models.models import (
     BaseResponse,
     DebugCellRequest,
@@ -54,6 +58,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
     from starlette.requests import Request
+    from starlette.responses import Response
 
 LOGGER = _loggers.marimo_logger()
 
@@ -458,8 +463,10 @@ async def reply_pdb(*, request: Request) -> BaseResponse:
 async def set_breakpoints(
     *,
     request: Request,
-) -> BaseResponse:
+) -> BaseResponse | Response:
     """
+    deprecated: true
+    description: Use the notebook.extensions.breakpoints.replace operation.
     parameters:
         - in: header
           name: Marimo-Session-Id
@@ -479,7 +486,30 @@ async def set_breakpoints(
                     schema:
                         $ref: "#/components/schemas/SuccessResponse"
     """
-    return await dispatch_control_request(request, SetBreakpointsRequest)
+    state = AppState(request)
+    body = await parse_request(request, cls=SetBreakpointsRequest)
+    enforce_consumer_capability(state, SetBreakpointsCommand)
+    try:
+        replacement = msgspec.convert(
+            {"cells": body.breakpoints},
+            type=breakpoint_api.ReplaceBreakpointsRequest,
+        )
+    except msgspec.ValidationError as exc:
+        return notebook_api.problem("invalid-request", str(exc))
+
+    host = state.host_context
+    notebook = state.notebook_for_session(state.require_current_session())
+    if notebook is None or host is None:
+        return await dispatch_control_request(
+            request, SetBreakpointsCommand(breakpoints=body.breakpoints)
+        )
+    call = breakpoint_api.Replace.Call(
+        params=breakpoint_api.Replace.Params(notebook_id=notebook.id),
+        headers=breakpoint_api.Replace.Headers(idempotency_key=str(uuid4())),
+        body=replacement,
+    )
+    response = await notebook_api.serve_extension(call, host)
+    return response if response.status_code >= 400 else SuccessResponse()
 
 
 @router.post("/restart_session")

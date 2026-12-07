@@ -4,6 +4,7 @@ import { createSharedResource } from "./shared-resource";
 /** One observer per options set, with independently disposable subscriptions. */
 export function createSharedIntersectionObserver(
   options: IntersectionObserverInit,
+  isVisible = (entry: IntersectionObserverEntry) => entry.isIntersecting,
 ) {
   const subscribers = new Map<Element, Set<(visible: boolean) => void>>();
   let observer: IntersectionObserver | undefined;
@@ -17,7 +18,7 @@ export function createSharedIntersectionObserver(
         const snapshot = [...(callbacks ?? [])];
         for (const callback of snapshot) {
           if (callbacks?.has(callback)) {
-            callback(entry.isIntersecting);
+            callback(isVisible(entry));
           }
         }
       }

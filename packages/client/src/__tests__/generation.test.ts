@@ -14,7 +14,11 @@ it.each(["stable", "catalog feature"] as const)(
     const project = NodeFs.mkdtempSync(NodePath.join(root, ".protocol-test-"));
     const output = NodePath.join(project, "src");
     try {
-      NodeFs.cpSync(NodePath.join(root, "src"), output, { recursive: true });
+      NodeFs.cpSync(NodePath.join(root, "src"), output, {
+        recursive: true,
+        // Package tests target the checked-in feature selection.
+        filter: (path) => NodePath.basename(path) !== "__tests__",
+      });
       const command = [
         "--experimental-strip-types",
         NodePath.join(root, "scripts/generate-protocol.ts"),

@@ -7,26 +7,27 @@ import { dequal } from "dequal";
 import { atom, type Atom, type createStore } from "jotai";
 import { atomFamily, selectAtom } from "jotai/utils";
 import type { CellId } from "@/core/cells/ids";
-import type { Outline } from "@/core/cells/outline";
 import { parseOutline } from "@/core/dom/outline";
 import {
   ConnectionState,
   type Executions,
   type NotebookReplica,
-  type ReplicaFrame,
+  type FrameSource,
+  type Result,
   type Results,
 } from "@/core/notebook/replica";
+import { EMBEDDED } from "@/core/cells/session";
 import { atomWithSelectedInputs } from "@/core/state/atom-with-selected-inputs";
-import { arrayShallowEquals } from "@/utils/arrays";
 import {
   activeNotebookReplicaAtom,
   activeNotebookFrameAtom,
 } from "@/core/session/active-notebook";
+import { Functions } from "@/utils/functions";
 import { type CellFreshnessInputs, freshnessOf } from "./freshness";
 import {
   type CellOutputInputs,
   type ClearedOutput,
-  type CellOutput,
+  cellOutputsView,
   resultOutput,
   shownCellExecution,
   shownExecution,
@@ -112,7 +113,7 @@ function current<T>(marks: Marks<T>, shown: ShownNotebook | null, empty: T): T {
     : empty;
 }
 
-type ReplicaSource = Atom<ReplicaFrame | null>;
+type ReplicaSource = Atom<FrameSource | null>;
 
 function createShownNotebookAtom(source: ReplicaSource) {
   return atom((get): ShownNotebook | null => {
@@ -250,41 +251,39 @@ const displayedNotebookAtom = atom((get): ShownNotebook | null => {
       };
 });
 
-/** What every cell's output derives from. Pair with `cellOutputView`. */
-export const cellOutputInputsAtom = atom((get): CellOutputInputs => {
-  const frame = get(activeNotebookFrameAtom);
-  return {
-    executions: frame === null ? NO_EXECUTIONS : get(frame.executionsAtom),
-    results: frame === null ? NO_RESULTS : get(frame.resultsAtom),
-    cleared: current(
-      get(clearedOutputsAtom),
-      get(displayedNotebookAtom),
-      NO_CLEARED,
-    ),
-    cells:
-      frame === null ? NO_CELLS : (get(frame.documentAtom)?.cells ?? NO_CELLS),
-  };
-});
+function createOutputInputsAtom(
+  source: ReplicaSource,
+  notebookAtom: Atom<ShownNotebook | null>,
+) {
+  return atom((get): CellOutputInputs => {
+    const state = get(source);
+    return {
+      executions: state === null ? NO_EXECUTIONS : get(state.executionsAtom),
+      results: state === null ? NO_RESULTS : get(state.resultsAtom),
+      cleared: current(get(clearedOutputsAtom), get(notebookAtom), NO_CLEARED),
+      cells:
+        state === null
+          ? NO_CELLS
+          : (get(state.documentAtom)?.cells ?? NO_CELLS),
+    };
+  });
+}
 
-/** What every cell shows, by cell id. Pair with `cellOutputAtom` for one cell. */
-const outputCellIdsAtom = selectAtom(
-  cellOutputInputsAtom,
-  (inputs) => [
-    ...new Set([...inputs.results.keys(), ...inputs.executions.latest.keys()]),
-  ],
-  arrayShallowEquals,
+/** What each cell shows in the last published frame. */
+export const cellOutputInputsAtom = createOutputInputsAtom(
+  activeNotebookFrameAtom,
+  displayedNotebookAtom,
 );
 
-export const cellOutputsAtom = atom((get) => {
-  const outputs = new Map<CellId, CellOutput>();
-  for (const id of get(outputCellIdsAtom)) {
-    const output = get(cellOutputAtom(id));
-    if (output !== null) {
-      outputs.set(id, output);
-    }
-  }
-  return outputs;
-});
+const immediateOutputInputsAtom = createOutputInputsAtom(
+  activeNotebookReplicaAtom,
+  shownNotebookAtom,
+);
+
+/** Read at export time, including output received since the last display frame. */
+export const cellOutputsAtom = atom((get) =>
+  cellOutputsView(get(immediateOutputInputsAtom)),
+);
 
 function latestFor(executions: Executions, id: Protocol.CellId) {
   const latest = executions.latest.get(id);
@@ -388,13 +387,53 @@ export const cellFreshnessForAtom = atomFamily((id: Protocol.CellId) =>
 );
 
 /** The headings in a cell's output, for the table of contents and folding. */
-export const cellOutlineAtom = atomFamily((cellId: CellId) =>
-  atom((get): Outline | null => parseOutline(get(cellOutputAtom(cellId)))),
+export const cellOutlineAtom = atomFamily((cellId: CellId) => {
+  const outline = atomWithSelectedInputs(
+    cellOutputAtom(cellId),
+    (output) => [output?.mimetype, output?.data],
+    ([mimetype, data]) =>
+      mimetype == null || data == null
+        ? null
+        : parseOutline({ mimetype, data }),
+  );
+  return selectAtom(outline, Functions.identity, dequal);
+});
+
+/**
+ * Whether no runtime produced `showing`: it was restored from the session
+ * file stored beside the notebook, or the page was served with it.
+ */
+function isRestored(showing: Result | null): boolean {
+  const runtimeId = showing?.record.runtime_id;
+  return runtimeId === null || runtimeId === EMBEDDED;
+}
+
+/**
+ * Whether a cell shows a restored output, so the notebook's code did not
+ * produce what is on screen. Turns false once a run of the cell shows
+ * something.
+ */
+export const cellShowsRestoredOutputAtom = atomFamily((cellId: CellId) =>
+  atom((get) => isRestored(shownExecution(get(cellOutputInputsAtom), cellId))),
 );
+
+/** Whether any cell shows a restored output. */
+export const anyCellShowsRestoredOutputAtom = atom((get) => {
+  const inputs = get(cellOutputInputsAtom);
+  for (const ids of [inputs.results.keys(), inputs.executions.latest.keys()]) {
+    for (const id of ids) {
+      if (isRestored(shownExecution(inputs, id))) {
+        return true;
+      }
+    }
+  }
+  return false;
+});
 
 /** Drop the cached atoms of a cell that left the document. */
 export function releaseCellOutputAtoms(cellId: CellId): void {
   cellOutputAtom.remove(cellId);
+  cellShowsRestoredOutputAtom.remove(cellId);
   cellExecutionAtom.remove(cellId);
   cellFreshnessForAtom.remove(cellId);
   cellOutlineAtom.remove(cellId);

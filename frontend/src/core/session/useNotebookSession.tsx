@@ -7,7 +7,7 @@ import { toast } from "@/components/ui/use-toast";
 import { notebookAtom, useReducerActions } from "@/core/cells/cells";
 import { useStagedAICellsActions } from "@/core/ai/staged-cells";
 import { followDocument } from "@/core/cells/document";
-import { SCRATCH_CELL_ID, type CellId } from "@/core/cells/ids";
+import { SCRATCH_CELL_ID } from "@/core/cells/ids";
 import { AUTOCOMPLETER } from "@/core/codemirror/completion/Autocompleter";
 import { createDocumentModel } from "@/core/notebook/document";
 import type { NotificationPayload } from "@/core/kernel/messages";
@@ -21,14 +21,12 @@ import { logNever } from "@/utils/assertNever";
 import { prettyError } from "@/utils/errors";
 import { safeExtractSetUIElementMessageBuffers } from "@/utils/json/base64";
 import { Logger } from "@/utils/Logger";
-import { Objects } from "@/utils/objects";
 import { reloadSafe } from "@/utils/reload-safe";
 import { useAlertActions } from "../alerts/state";
 import { cacheInfoAtom } from "../cache/requests";
 import { useRunsActions } from "../cells/runs";
 import { focusAndScrollCellOutputIntoView } from "../cells/scrollCellIntoView";
 import {
-  breakpointsAtom,
   pendingPdbInputAtom,
   setActiveLine,
 } from "../codemirror/cells/debugger-state";
@@ -36,7 +34,6 @@ import { notebookCells } from "../cells/utils";
 import { capabilitiesAtom } from "../config/capabilities";
 import { connectionTransportTypeAtom } from "../config/config";
 import { useDataSourceActions } from "../datasets/data-source-connections";
-import { invalidateDataSourceDiscovery } from "../datasets/data-source-discovery";
 import type { ConnectionName } from "../datasets/engines";
 import {
   DiscoverDataSources,
@@ -148,12 +145,6 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
           setCapabilities,
         });
         store.set(savedLayoutAtom, layout);
-        if (!msg.data.resumed) {
-          // A freshly started kernel may expose a different environment
-          // (e.g. new env vars); re-run discovery instead of reusing stale
-          // suggestions from the previous kernel instance.
-          invalidateDataSourceDiscovery();
-        }
         setKioskMode(msg.data.kiosk);
         setStableSessionId(
           (msg.data.stable_session_id as StableSessionId | null | undefined) ??
@@ -325,16 +316,6 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
 
       case "focus-cell":
         focusAndScrollCellOutputIntoView(msg.data.cell_id);
-        return;
-      case "breakpoints":
-        store.set(
-          breakpointsAtom,
-          new Map(
-            Objects.entries<CellId, number[]>(msg.data.breakpoints).map(
-              ([cellId, lines]) => [cellId, new Set(lines)],
-            ),
-          ),
-        );
         return;
       case "active-line":
         setActiveLine(

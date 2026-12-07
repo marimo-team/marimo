@@ -386,10 +386,6 @@ export class PyodideBridge implements RunRequests, EditRequests {
     throwNotImplemented();
   };
 
-  public sendSetBreakpoints: EditRequests["sendSetBreakpoints"] = async () => {
-    throwNotImplemented();
-  };
-
   public sendRunScratchpad: EditRequests["sendRunScratchpad"] = async (
     request,
   ) => {

@@ -1,6 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { EditorState, Text } from "@codemirror/state";
+import { EditorSelection, EditorState, Text } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cellId } from "@/__tests__/branded";
@@ -138,23 +138,26 @@ describe("navigate", () => {
       expect(state.currentView?.range).toEqual({ from: 0, to: 5 });
     });
 
-    it("should find next match in different view when current view exhausted", () => {
-      // Set current position to after last match in view1
-      store.set(findReplaceAtom, {
-        type: "setCurrentView",
-        view: view1,
-        range: { from: 30, to: 35 },
+    it("skips a selection dispatch when the preceding editor is already reset", () => {
+      store.set(findReplaceAtom, { type: "setFind", find: "Different" });
+
+      expect(findNext()).toMatchObject({ from: 14, to: 23 });
+      expect(view1.dispatch).not.toHaveBeenCalled();
+      expect(view2.dispatch).toHaveBeenCalledOnce();
+      expect(store.get(findReplaceAtom).currentView?.cellId).toBe(cell2);
+    });
+
+    it("clears the preceding editor's selection when moving to another editor", () => {
+      view1 = createMockView(
+        view1.state.update({ selection: EditorSelection.single(0, 5) }).state,
+      );
+      mockGetAllEditorViews.mockReturnValue([view1, view2]);
+      store.set(findReplaceAtom, { type: "setFind", find: "Different" });
+
+      expect(findNext()).toMatchObject({ from: 14, to: 23 });
+      expect(view1.dispatch).toHaveBeenCalledExactlyOnceWith({
+        selection: EditorSelection.single(0),
       });
-
-      const result = findNext();
-
-      expect(result).toBeTruthy();
-      invariant(result, "findNext should return a result");
-      // Should find match somewhere (either view1 wraps or view2)
-      expect(view1.dispatch).toHaveBeenCalled();
-
-      const state = store.get(findReplaceAtom);
-      expect(state.currentView?.cellId).toBeDefined();
     });
 
     it("should wrap around to beginning when reaching end", () => {

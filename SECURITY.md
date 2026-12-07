@@ -27,6 +27,10 @@ We will keep you informed throughout the process and credit you in the advisory 
 
 ### What Warrants a Security Advisory
 
+Running notebook code gives it the permissions of the process running it. App operators are responsible for the code they deploy, the inputs it accepts, and the privileges they grant it.
+
+We welcome reports that show how marimo lets someone exceed those permissions. Examples include a visitor reaching editor-only functionality, one viewer reading another viewer's data, or a chart executing attacker-supplied JavaScript when marimo presents the input as text.
+
 We issue CVEs and security advisories when:
 
 - A vulnerability could affect long-running app deployments
@@ -76,5 +80,12 @@ We would like to acknowledge and thank the following individuals for their respo
  - @Wang-Haimin
  - @Grg0rry
  - @tomasilluminati
+ - @Honeymalik007
+ - @fullymiddleaged
+ - @ghostbyt3
+ - @FORIMOC
+ - @lalalala5678
+ - @immanuwell
+ - + HackerOne contributors
 
 Your contributions help keep marimo safe for the entire community. We encourage security researchers to report issues and welcome your help in making marimo more secure.

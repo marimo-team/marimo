@@ -2,6 +2,7 @@
 
 import type { Table } from "@tanstack/react-table";
 import type { TableData } from "@/plugins/impl/DataTablePlugin";
+import type { CellId } from "@/core/cells/ids";
 import { vegaLoadData } from "@/plugins/impl/vega/loader";
 import { jsonParseWithSpecialChar } from "@/utils/json/json-parser";
 import { isRecord } from "@/utils/records";
@@ -68,6 +69,7 @@ export function splitLeadingTrailingWhitespace(value: string): {
  */
 export async function loadTableData<T = object>(
   tableData: TableData<T>,
+  cellId: CellId | null = null,
 ): Promise<T[]> {
   // If we already have the data, return it
   if (Array.isArray(tableData)) {
@@ -83,7 +85,7 @@ export async function loadTableData<T = object>(
   tableData = await vegaLoadData(
     tableData,
     { type: "json" },
-    { handleBigIntAndNumberLike: true },
+    { handleBigIntAndNumberLike: true, cellId },
   );
   return tableData;
 }
@@ -95,12 +97,16 @@ export async function loadTableData<T = object>(
 export async function loadTableAndRawData<T>(
   tableData: TableData<T>,
   rawTableData?: TableData<T> | null,
+  cellId: CellId | null = null,
 ): Promise<[T[], T[] | undefined]> {
   if (rawTableData) {
-    return Promise.all([loadTableData(tableData), loadTableData(rawTableData)]);
+    return Promise.all([
+      loadTableData(tableData, cellId),
+      loadTableData(rawTableData, cellId),
+    ]);
   }
 
-  return [await loadTableData(tableData), undefined];
+  return [await loadTableData(tableData, cellId), undefined];
 }
 
 /**

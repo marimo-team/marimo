@@ -1,26 +1,147 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import msgspec
 import pytest
+from hypothesis import given, settings, strategies as st
 
 from marimo._session.startup import SessionStartup
+
+_MSGPACK_VALUES = st.recursive(
+    st.one_of(
+        st.none(),
+        st.booleans(),
+        st.integers(min_value=-(2**63), max_value=2**64 - 1),
+        st.floats(),
+        st.binary(max_size=256),
+        st.text(max_size=256),
+    ),
+    lambda children: st.one_of(
+        st.lists(children, max_size=8),
+        st.dictionaries(st.text(max_size=32), children, max_size=8),
+    ),
+    max_leaves=32,
+)
 
 
 @pytest.mark.requires("zmq")
 class TestAppHostCommands:
-    def test_commands_roundtrip_json(self) -> None:
-        """All commands must survive JSON encode/decode."""
-        from marimo._config.config import DEFAULT_CONFIG
-        from marimo._runtime.commands import AppMetadata
+    @settings(max_examples=500, deadline=None)
+    @given(payload=st.binary(max_size=8_192))
+    def test_arbitrary_bytes_cannot_escape_management_schemas(
+        self, payload: bytes
+    ) -> None:
         from marimo._session.app_host.commands import (
-            CreateKernelCmd,
-            KernelCreatedResponse,
-            ShutdownAppHostCmd,
-            StopKernelCmd,
             decode_mgmt_command,
             decode_mgmt_response,
+        )
+
+        for decode in (decode_mgmt_command, decode_mgmt_response):
+            try:
+                decoded = decode(payload)
+            except (msgspec.DecodeError, UnicodeDecodeError):
+                continue
+            assert isinstance(decoded, msgspec.Struct)
+
+    @settings(max_examples=1_000, deadline=None)
+    @given(
+        payload=st.binary(max_size=8_192),
+        channel_index=st.integers(min_value=0, max_value=3),
+    )
+    def test_arbitrary_bytes_cannot_escape_command_schema(
+        self, payload: bytes, channel_index: int
+    ) -> None:
+        from marimo._session.app_host.commands import (
+            Channel,
+            decode_kernel_command,
+        )
+
+        channel = tuple(Channel)[channel_index]
+        try:
+            decoded = decode_kernel_command(payload, channel)
+        except (msgspec.DecodeError, UnicodeDecodeError):
+            return
+
+        if channel is Channel.INPUT:
+            assert isinstance(decoded, str)
+        else:
+            assert isinstance(decoded, msgspec.Struct)
+
+    @settings(max_examples=500, deadline=None)
+    @given(
+        value=_MSGPACK_VALUES,
+        channel_index=st.integers(min_value=0, max_value=3),
+    )
+    def test_arbitrary_msgpack_values_cannot_escape_command_schema(
+        self, value: object, channel_index: int
+    ) -> None:
+        from marimo._session.app_host.commands import (
+            Channel,
+            decode_kernel_command,
+        )
+
+        channel = tuple(Channel)[channel_index]
+        try:
+            decoded = decode_kernel_command(
+                msgspec.msgpack.encode(value), channel
+            )
+        except msgspec.DecodeError:
+            return
+
+        if channel is Channel.INPUT:
+            assert isinstance(decoded, str)
+        else:
+            assert isinstance(decoded, msgspec.Struct)
+
+    @settings(max_examples=1_000, deadline=None)
+    @given(payload=st.binary(max_size=8_192))
+    def test_arbitrary_bytes_cannot_escape_stream_schema(
+        self, payload: bytes
+    ) -> None:
+        from marimo._session.app_host.commands import (
+            KernelExited,
+            decode_stream_message,
+        )
+
+        try:
+            decoded = decode_stream_message(payload)
+        except msgspec.DecodeError:
+            return
+
+        assert isinstance(decoded, (bytes, KernelExited))
+
+    def test_commands_roundtrip(self) -> None:
+        """All commands must survive encode/decode."""
+        from marimo._config.config import DEFAULT_CONFIG
+        from marimo._messaging.types import KernelMessage
+        from marimo._runtime.commands import (
+            AppMetadata,
+            CodeCompletionCommand,
+            ExecuteCellCommand,
+            ExecuteCellsCommand,
+            HTTPRequest,
+            ModelCommand,
+            ModelUpdateMessage,
+            SetBreakpointsCommand,
+            StopKernelCommand,
+            UpdateUIElementCommand,
+        )
+        from marimo._session.app_host.commands import (
+            Channel,
+            CreateKernelCmd,
+            KernelCommand,
+            KernelCreatedResponse,
+            KernelExited,
+            ShutdownAppHostCmd,
+            StopKernelCmd,
+            decode_kernel_command,
+            decode_mgmt_command,
+            decode_mgmt_response,
+            decode_stream_message,
+            encode_kernel_command,
             encode_mgmt_command,
             encode_mgmt_response,
+            encode_stream_message,
         )
 
         app_metadata = AppMetadata(
@@ -63,6 +184,73 @@ class TestAppHostCommands:
             data = encode_mgmt_response(resp)
             restored = decode_mgmt_response(data)
             assert type(restored) is type(resp)
+
+        request = HTTPRequest(
+            url={"path": "/run"},
+            base_url={"path": "/"},
+            headers={"content-type": "application/json"},
+            query_params={"key": ["one", "two"]},
+            path_params={"notebook": "app.py"},
+            cookies={"session": "value"},
+            meta={"tenant": "test"},
+            user={"username": "user", "is_authenticated": True},
+        )
+        data_messages: list[tuple[Channel, KernelCommand]] = [
+            (Channel.CONTROL, StopKernelCommand()),
+            (
+                Channel.CONTROL,
+                ExecuteCellsCommand(
+                    execution_requests=[
+                        ExecuteCellCommand(cell_id="cell", code="x = 1")
+                    ],
+                    request=request,
+                ),
+            ),
+            (
+                Channel.UI_ELEMENT,
+                UpdateUIElementCommand(
+                    object_ids=["ui"], values=[1], token="token"
+                ),
+            ),
+            (
+                Channel.UI_ELEMENT,
+                ModelCommand(
+                    model_id="model",
+                    message=ModelUpdateMessage(
+                        state={"value": [1, 2]}, buffer_paths=[]
+                    ),
+                    buffers=[b"\x00\xff"],
+                    token="model-token",
+                ),
+            ),
+            (
+                Channel.COMPLETION,
+                CodeCompletionCommand(
+                    id="request", document="x", cell_id="cell"
+                ),
+            ),
+            (
+                Channel.COMPLETION,
+                SetBreakpointsCommand(breakpoints={"cell": [1, 3]}),
+            ),
+            (Channel.INPUT, "input"),
+        ]
+
+        for channel, message in data_messages:
+            data = encode_kernel_command(message)
+            assert decode_kernel_command(data, channel) == message
+
+        kernel_message = KernelMessage(bytes(range(256)) * 4096)
+        data = encode_stream_message(kernel_message)
+        assert len(data) < len(kernel_message) + 16
+        assert decode_stream_message(data) == kernel_message
+
+        exited = KernelExited()
+        data = encode_stream_message(exited)
+        assert decode_stream_message(data) == exited
+
+        with pytest.raises(msgspec.DecodeError):
+            decode_stream_message(b"cos\nsystem\n(S'id'\ntR.")
 
 
 @pytest.mark.requires("zmq")
@@ -154,6 +342,189 @@ class TestAppHost:
         while app_host.is_alive() and time.monotonic() < deadline:
             time.sleep(0.05)
         assert not app_host.is_alive()
+
+    def test_start_and_shutdown_over_curve_tcp(self) -> None:
+        import time
+        from unittest.mock import patch
+
+        import zmq
+
+        from marimo._session.app_host.host import AppHost
+
+        if not zmq.has("curve"):
+            pytest.skip("ZMQ CURVE is unavailable")
+
+        real_has = zmq.has
+        app_host = AppHost("/tmp/test_app.py")
+        with patch.object(
+            zmq,
+            "has",
+            side_effect=lambda feature: (
+                False if feature == "ipc" else real_has(feature)
+            ),
+        ):
+            app_host.start()
+
+        assert app_host.is_alive()
+        assert app_host._conn is not None
+        assert app_host._conn.authenticator is not None
+        app_host.shutdown()
+
+        deadline = time.monotonic() + 5.0
+        while app_host.is_alive() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not app_host.is_alive()
+
+    def test_stream_rejects_invalid_frames_and_recovers(self) -> None:
+        import pickle
+        import queue
+        from unittest.mock import Mock, patch
+
+        import zmq
+
+        from marimo._messaging.types import KernelMessage
+        from marimo._session.app_host.commands import encode_stream_message
+        from marimo._session.app_host.host import AppHost
+
+        host = AppHost("/tmp/test_app.py")
+        stream_queue: queue.Queue[KernelMessage | None] = queue.Queue()
+        host.register_stream("s1", stream_queue)
+
+        message = KernelMessage(b'{"op":"still-alive"}')
+        valid = encode_stream_message(message)
+        stream = Mock()
+        stream.recv_multipart.side_effect = [
+            *(
+                [b"s1", pickle.dumps(b"not-delivered", protocol=protocol)]
+                for protocol in range(pickle.HIGHEST_PROTOCOL + 1)
+            ),
+            [b"s1"],
+            [b"\xff", valid],
+            [b"s1", b"\xc1"],
+            [b"s1", b"\x91" * 10_000 + b"\xc0"],
+            [b"s1", valid, b"extra"],
+            [b"s1", valid],
+            zmq.ContextTerminated(),
+        ]
+        host._conn = Mock(stream=stream)
+        with patch.object(pickle, "loads") as loads:
+            host._stream_receiver_loop()
+            loads.assert_not_called()
+
+        assert stream_queue.get_nowait() == message
+        assert stream_queue.empty()
+
+    @pytest.mark.parametrize(
+        ("channel", "malformed"),
+        [
+            (
+                b"control",
+                {"type": "execute-cells", "cellIds": ["a"], "codes": []},
+            ),
+            (
+                b"ui_element",
+                {
+                    "type": "update-ui-element",
+                    "objectIds": ["ui"],
+                    "values": [],
+                },
+            ),
+        ],
+        ids=["execute-cells", "update-ui-element"],
+    )
+    def test_kernel_runs_after_malformed_command(
+        self, channel: bytes, malformed: dict[str, object]
+    ) -> None:
+        import queue
+
+        import zmq
+
+        from marimo._ast.app_config import _AppConfig
+        from marimo._messaging.notification import CompletedRunNotification
+        from marimo._messaging.serde import deserialize_kernel_message
+        from marimo._messaging.types import KernelMessage
+        from marimo._runtime.commands import (
+            AppMetadata,
+            ExecuteCellCommand,
+            ExecuteCellsCommand,
+        )
+        from marimo._session.app_host.commands import Channel
+        from marimo._session.app_host.host import AppHost
+
+        host = AppHost("/tmp/test_app.py")
+        stream: queue.Queue[KernelMessage | None] = queue.Queue()
+        try:
+            host.start()
+            host.register_stream("s1", stream)
+            assert host.create_kernel(
+                session_id="s1",
+                configs={},
+                app_metadata=AppMetadata(
+                    query_params={}, cli_args={}, app_config=_AppConfig()
+                ),
+                user_config={},
+                virtual_file_storage=None,
+                redirect_console_to_browser=False,
+                log_level=30,
+            ).success
+            assert host._conn is not None
+            # Bound the shutdown send if the malformed command kills the host.
+            host._conn.mgmt.setsockopt(zmq.SNDTIMEO, 1000)
+            host._conn.cmd.send_multipart(
+                [b"s1", channel, msgspec.msgpack.encode(malformed)]
+            )
+            host.send_command(
+                "s1",
+                Channel.CONTROL,
+                ExecuteCellsCommand(
+                    execution_requests=[
+                        ExecuteCellCommand(cell_id="a", code="x = 1")
+                    ],
+                    run_id="after-malformed",
+                ),
+            )
+            while True:
+                message = stream.get(timeout=5)
+                assert message is not None
+                notification = deserialize_kernel_message(message)
+                if isinstance(notification, CompletedRunNotification):
+                    assert notification.run_id == "after-malformed"
+                    assert notification.outcome == "succeeded"
+                    break
+        finally:
+            host.shutdown()
+
+    def test_management_channel_survives_malformed_messages(self) -> None:
+        import time
+
+        from marimo._session.app_host.commands import (
+            StopKernelCmd,
+            encode_mgmt_command,
+        )
+        from marimo._session.app_host.host import AppHost
+
+        app_host = AppHost("/tmp/test_app.py")
+        try:
+            app_host.start()
+            assert app_host._conn is not None
+            app_host._conn.mgmt.send(b"not-json")
+            app_host._conn.mgmt.send(
+                b'{"type":"StopKernelCmd","session_id":"\xff"}'
+            )
+            app_host._conn.mgmt.send(
+                b'{"type":"StopKernelCmd","unknown":'
+                + b"[" * 10_000
+                + b"null"
+                + b"]" * 10_000
+                + b"}"
+            )
+            app_host._conn.mgmt.send(
+                encode_mgmt_command(StopKernelCmd(session_id="unknown"))
+            )
+            time.sleep(0.3)
+            assert app_host.is_alive()
+        finally:
+            app_host.shutdown()
 
 
 @pytest.mark.requires("zmq")

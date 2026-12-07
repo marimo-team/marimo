@@ -19,7 +19,6 @@ import {
   cellExecutionInputsAtom,
   cellExecutionAtom,
   cellOutputAtom,
-  cellOutputsAtom,
   scratchOutputAtom,
   cellOutputInputsAtom,
   cellOutlineAtom,
@@ -264,7 +263,6 @@ it.each([25, 500])(
       }
       onTestFinished(() => releaseCellOutputAtoms(id));
     }
-    onTestFinished(store.sub(cellOutputsAtom, () => undefined));
     onTestFinished(store.sub(scratchOutputAtom, () => undefined));
     scratchView.mockClear();
     executionView.mockClear();

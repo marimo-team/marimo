@@ -453,7 +453,6 @@ export class IslandsPyodideBridge implements RunRequests, EditRequests {
   public sendSearchFiles = throwNotImplemented;
   public sendPdbReply = throwNotImplemented;
   public sendPdb = throwNotImplemented;
-  public sendSetBreakpoints = throwNotImplemented;
   public sendCreateFileOrFolder = throwNotImplemented;
   public sendDeleteFileOrFolder = throwNotImplemented;
   public sendCopyFileOrFolder = throwNotImplemented;

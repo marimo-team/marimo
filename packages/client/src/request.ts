@@ -173,7 +173,7 @@ export type OperationCall<Id extends RequestOperationId> = {
 }[Id];
 
 /** What a request sends besides its operation. */
-interface Call<Id extends RequestOperationId> {
+export interface Call<Id extends RequestOperationId> {
   /** Values for the placeholders in the path below the target's prefix. */
   readonly params?: Readonly<Record<string, string>>;
   readonly body?: Entry<Id>["body"] extends z.ZodType
@@ -249,6 +249,39 @@ export function resolve<Prefix extends string>(
       return encodeURIComponent(value);
     });
   return below(target.url, suffix);
+}
+
+type ExtensionId = Extract<
+  OperationsBelow<"">,
+  `notebook.extensions.${string}`
+>;
+type ExtensionParams<Id extends ExtensionId> = Omit<
+  OperationCall<Id>["params"],
+  "notebook_id"
+>;
+type ExtensionCall<Id extends ExtensionId> = Call<Id> &
+  (keyof ExtensionParams<Id> extends never
+    ? { params?: never }
+    : { params: ExtensionParams<Id> }) &
+  (Entry<Id>["body"] extends z.ZodType
+    ? Required<Pick<Call<Id>, "body">>
+    : unknown);
+
+/** Bind extension routes to the same host, notebook id, and credentials. */
+export function bindNotebookExtension(notebook: URL, client: ClientOptions) {
+  const match = /^(.*)\/notebooks\/([^/]+)\/?$/.exec(notebook.pathname);
+  if (!match) {
+    throw new Error("Extension routes require a host notebook URL");
+  }
+  const url = new URL(notebook);
+  url.pathname = match[1];
+  const notebookId = decodeURIComponent(match[2]);
+  return <Id extends ExtensionId>(id: Id) =>
+    (call: ExtensionCall<Id>) =>
+      request<"", Id>({ prefix: "", url, client }, id, {
+        ...call,
+        params: { ...call.params, notebook_id: notebookId },
+      });
 }
 
 /** A host's answer, read the same way whichever way the request went. */
