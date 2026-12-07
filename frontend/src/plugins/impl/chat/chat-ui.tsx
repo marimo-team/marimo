@@ -81,6 +81,7 @@ interface Props extends PluginFunctions {
   maxHeight: number | undefined;
   allowAttachments: boolean | string[];
   disabled: boolean;
+  modelReadOnly?: boolean;
   value: UIMessage[];
   setValue: (messages: UIMessage[]) => void;
   host: HTMLElement;
@@ -183,6 +184,9 @@ export const Chatbot: React.FC<Props> = (props) => {
   };
 
   const { data: backendMessages } = useAsyncData(async () => {
+    if (props.modelReadOnly !== undefined) {
+      return [];
+    }
     const response = await props.get_chat_history({});
     return response.messages;
   }, []);
@@ -341,6 +345,13 @@ export const Chatbot: React.FC<Props> = (props) => {
     },
   });
 
+  const hasModel = props.modelReadOnly !== undefined;
+  useEffect(() => {
+    if (hasModel) {
+      setMessages(props.value);
+    }
+  }, [hasModel, props.value, setMessages]);
+
   // Listen for streaming chunks from backend
   useEventListener(
     props.host as HTMLElementNotDerivedFromRef,
@@ -436,6 +447,7 @@ export const Chatbot: React.FC<Props> = (props) => {
 
   return (
     <div
+      inert={props.modelReadOnly || undefined}
       className="flex flex-col h-full bg-(--slate-1) rounded-lg shadow border border-(--slate-6) overflow-hidden relative"
       style={{ maxHeight: props.maxHeight }}
     >

@@ -130,12 +130,16 @@ export class WidgetRegistry implements WidgetResolver {
    * Tear down everything known about `key`: the model's lifecycle
    * signal and the current generation.
    */
-  public delete(key: WidgetModelId): void {
+  public delete(key: WidgetModelId, options?: { keepViews: boolean }): void {
     const runtime = this.#runtimes.get(key);
     if (!runtime) {
       return;
     }
-    runtime.dispose();
+    if (options?.keepViews) {
+      runtime.retire();
+    } else {
+      runtime.dispose();
+    }
     this.#runtimes.delete(key);
   }
 }
@@ -240,10 +244,7 @@ export async function handleWidgetMessage(
     case "custom": {
       const model = await registry.getModel(modelId);
       // For custom messages, we need to reconstruct the custom-message shape
-      getMarimoInternal(model).emitCustomMessage(
-        { method: "custom", content: msg.content },
-        buffers,
-      );
+      getMarimoInternal(model).emitCustomMessage(msg.content, buffers);
       return;
     }
 

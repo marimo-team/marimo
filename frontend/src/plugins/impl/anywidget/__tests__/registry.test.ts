@@ -534,7 +534,7 @@ describe("WidgetRegistry generation swap (hot reload)", () => {
 
   const makeWidget = (label: string) => ({
     initialize: vi.fn(),
-    render: vi.fn(({ el }: { el: HTMLElement }) => {
+    render: vi.fn(({ el }: { el: HTMLElement; signal: AbortSignal }) => {
       el.textContent = label;
     }),
   });
@@ -576,6 +576,18 @@ describe("WidgetRegistry generation swap (hot reload)", () => {
 
     return { registry, model, widget, el, viewController, v1, v2 };
   }
+
+  it("keeps a removed model's view inert until the view unmounts", async () => {
+    const { registry, el, viewController, v1 } = await setup(true);
+    registry.delete(testId, { keepViews: true });
+    expect(registry.getModelSync(testId)).toBeUndefined();
+    expect(el.inert).toBe(true);
+    expect(el.textContent).toBe("v1");
+    const signal = v1.render.mock.calls[0][0].signal;
+    expect(signal.aborted).toBe(false);
+    viewController.abort();
+    expect(signal.aborted).toBe(true);
+  });
 
   it("preserves the initial spec before first mount outside edit mode", async () => {
     const registry = new WidgetRegistry(50, () => false);
@@ -854,10 +866,7 @@ describe("WidgetRegistry custom messages during rendezvous", () => {
       registry.setSpec(testId, SPEC);
 
       const pending = registry.getWidget(testId);
-      getMarimoInternal(model).emitCustomMessage({
-        method: "custom",
-        content: { ping: 1 },
-      });
+      getMarimoInternal(model).emitCustomMessage({ ping: 1 });
       await pending;
       expect(callback).toHaveBeenCalledWith({ ping: 1 }, []);
     } finally {

@@ -109,3 +109,13 @@ Synchronized traits are top-level state fields. The kernel owns `_css` and
 for their locations within the traits, in the same order. A partial write
 supplies the paths and buffers for the traits it changes. The resulting record
 includes the buffers of the other traits.
+
+## Chat
+
+The [chat contract](contracts/chat.v1.json) stores the conversation under
+`state.value.messages`. A streamed chunk carries its prompt's `message_id`.
+The registered functions are `get_chat_history({})`, `delete_chat_history({})`,
+`delete_chat_message({index})`, `send_prompt({messages, config, request_id})`,
+and `cancel_prompt({request_id})`. A headless RPC call to `send_prompt`
+has the standard RPC timeout. The editor uses its existing transport for
+`send_prompt` and `cancel_prompt` because generation can exceed that timeout.

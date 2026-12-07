@@ -326,10 +326,7 @@ describe("Model", () => {
       model.on("msg:custom", callback);
 
       const content = { type: "test" };
-      getMarimoInternal(model).emitCustomMessage({
-        method: "custom",
-        content,
-      });
+      getMarimoInternal(model).emitCustomMessage(content);
 
       expect(callback).toHaveBeenCalledWith(content, []);
     });
@@ -340,13 +337,7 @@ describe("Model", () => {
 
       const content = { type: "test" };
       const buffer = new DataView(new ArrayBuffer(8));
-      getMarimoInternal(model).emitCustomMessage(
-        {
-          method: "custom",
-          content,
-        },
-        [buffer],
-      );
+      getMarimoInternal(model).emitCustomMessage(content, [buffer]);
 
       expect(callback).toHaveBeenCalledWith(content, [buffer]);
     });

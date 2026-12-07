@@ -11,6 +11,7 @@ import {
   type MockInstance,
   vi,
 } from "vitest";
+import { MockExecutions } from "@/__mocks__/executions";
 import { islandsPendingInitialRunsAtom } from "@/core/islands/state";
 import type { IPluginProps } from "@/plugins/types";
 import { visibleForTesting } from "../AnyWidgetPlugin";
@@ -88,6 +89,32 @@ describe("AnyWidgetSlot", () => {
       expect(mockWidget.initialize).toHaveBeenCalledTimes(1);
       expect(mockWidget.render).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it("shows a fallback for a retained host output without a record", () => {
+    const store = createStore();
+    MockExecutions.seed(store, []);
+    const view = props(modelId);
+    const { container } = render(
+      <Provider store={store}>
+        <AnyWidgetSlot {...view} data={{ ...view.data, hostModel: true }} />
+      </Provider>,
+    );
+    expect(container.textContent).toContain("Widget is no longer available.");
+    expect(mockWidget.initialize).not.toHaveBeenCalled();
+  });
+
+  it("renders an exported host output from its static model", async () => {
+    vi.stubGlobal("__MARIMO_STATIC__", { files: {} });
+    const view = props(modelId);
+    try {
+      render(
+        <AnyWidgetSlot {...view} data={{ ...view.data, hostModel: true }} />,
+      );
+      await waitFor(() => expect(mockWidget.render).toHaveBeenCalledTimes(1));
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("waits for islands hydration before resolving the model", async () => {

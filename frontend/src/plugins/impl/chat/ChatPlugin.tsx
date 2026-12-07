@@ -1,5 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import type { JsonValue } from "@marimo-team/client/protocol";
 import type { UIMessage } from "ai";
 import React, { Suspense } from "react";
 import { z } from "zod";
@@ -42,6 +43,21 @@ const configSchema = z.object({
 
 export const ChatPlugin = createPlugin<{ messages: UIMessage[] }>(
   "marimo-chatbot",
+  {
+    model: {
+      contract: "marimo.ui.chat.v1",
+      // A generation can exceed the host RPC timeout. Keep its cancellation
+      // on the same transport.
+      legacyFunctions: ["send_prompt", "cancel_prompt"],
+      isValue: (
+        value: unknown,
+      ): value is { messages: UIMessage[] } & JsonValue =>
+        typeof value === "object" &&
+        value !== null &&
+        "messages" in value &&
+        Array.isArray(value.messages),
+    },
+  },
 )
   .withData(
     z.object({
@@ -84,6 +100,7 @@ export const ChatPlugin = createPlugin<{ messages: UIMessage[] }>(
         maxHeight={props.data.maxHeight}
         allowAttachments={props.data.allowAttachments}
         disabled={props.data.disabled}
+        modelReadOnly={props.readOnly}
         config={props.data.config}
         get_chat_history={props.functions.get_chat_history}
         delete_chat_history={props.functions.delete_chat_history}

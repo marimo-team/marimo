@@ -59,6 +59,7 @@ export class WidgetRuntime {
   #generation: Generation | undefined;
   #generationCleanup = Promise.resolve();
   #css = "";
+  #retired = false;
 
   public constructor(key: WidgetModelId, options: WidgetRuntimeOptions) {
     this.#key = key;
@@ -160,15 +161,28 @@ export class WidgetRuntime {
     if (options.signal.aborted || this.#controller.signal.aborted) {
       return;
     }
+    if (this.#retired) {
+      throw new Error("Widget is no longer available");
+    }
     const view: RuntimeView = {
       el: options.el,
       signal: options.signal,
     };
     this.#views.add(view);
     this.#mountStyle(view);
-    options.signal.addEventListener("abort", () => this.#views.delete(view), {
-      once: true,
-    });
+    options.signal.addEventListener(
+      "abort",
+      () => {
+        this.#views.delete(view);
+        if (this.#retired) {
+          view.el.inert = false;
+          if (this.#views.size === 0) {
+            this.dispose();
+          }
+        }
+      },
+      { once: true },
+    );
     await this.#renderView(view);
   }
 
@@ -353,6 +367,18 @@ export class WidgetRuntime {
       }
     };
     view.signal.addEventListener("abort", release, { once: true });
+  }
+
+  public retire(): void {
+    this.#retired = true;
+    if (this.#views.size === 0) {
+      this.dispose();
+    } else {
+      // Widget cleanup can remove its DOM. Keep the last view until it unmounts.
+      for (const view of this.#views) {
+        view.el.inert = true;
+      }
+    }
   }
 
   public dispose(): void {

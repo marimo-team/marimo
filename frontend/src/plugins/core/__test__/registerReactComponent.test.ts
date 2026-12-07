@@ -365,7 +365,7 @@ describe("plugin function: not-found recovery", () => {
 });
 
 describe("plugin function: model messaging", () => {
-  function mount(marked: boolean, inCell = false) {
+  function mount(marked: boolean, inCell = false, legacyFunctions?: string[]) {
     const store = createStore();
     const replica = MockExecutions.seed(store, []);
     const callModel = vi.fn<NotebookReplica["callModel"]>();
@@ -394,6 +394,7 @@ describe("plugin function: model messaging", () => {
             validator: z.any(),
             model: {
               contract: "marimo.ui.table.v1",
+              legacyFunctions,
               isValue: (value): value is number => typeof value === "number",
             },
             functions: {
@@ -487,6 +488,15 @@ describe("plugin function: model messaging", () => {
       page,
     );
     expect(requestMock).not.toHaveBeenCalled();
+  });
+
+  test("sends a long-running function through its legacy transport", async () => {
+    const { functions, callModel } = mount(true, false, ["get_size_bytes"]);
+    await expect(functions.get_size_bytes({})).resolves.toEqual({
+      size_bytes: 64,
+    });
+    expect(requestMock).toHaveBeenCalledTimes(1);
+    expect(callModel).not.toHaveBeenCalled();
   });
 
   test("uses the model call while presenting an edit session", async () => {
