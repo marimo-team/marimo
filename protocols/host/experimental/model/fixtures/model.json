@@ -1,0 +1,6 @@
+{
+  "id": "Hbol-x7Qa",
+  "contract": "marimo.ui.slider.v1",
+  "config": { "start": 0, "stop": 10, "step": 1, "label": "x" },
+  "state": { "value": 3 }
+}

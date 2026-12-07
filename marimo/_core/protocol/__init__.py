@@ -1101,6 +1101,116 @@ class MethodNotAllowedProblem(
     title: str = "Method not allowed"
 
 
+class Model(Struct, frozen=True):
+    config: Annotated[
+        dict[str, Any],
+        Meta(
+            description="What the model was constructed with, as its contract defines. Clients cannot write it."
+        ),
+    ]
+    contract: Annotated[
+        str,
+        Meta(
+            description="Names the published definition of this model's `config`, `state`, and functions, such as `marimo.ui.slider.v1`. Producers use a namespace they control and a major version. Clients keep a model whose contract they do not recognize and do not write to it.",
+            min_length=1,
+        ),
+    ]
+    id: ModelId
+    state: Annotated[
+        dict[str, Any],
+        Meta(
+            description="The model's current state, as its contract defines. Clients request changes with `model.update`."
+        ),
+    ]
+
+
+if TYPE_CHECKING:
+    ModelId = NewType("ModelId", str)
+else:
+    ModelId = NewType(
+        "ModelId",
+        Annotated[
+            str,
+            Meta(
+                description="Identifies one model. The runtime assigns it when the model is constructed, and no later model in the notebook receives the same id, including after a runtime restart. Opaque: clients compare ids and never parse them.",
+                min_length=1,
+            ),
+        ],
+    )
+
+
+class ModelMessage(Struct, frozen=True):
+    model: Model
+    request_id: _RequestId | UnsetType = UNSET
+    time: _Time | UnsetType = UNSET
+
+
+class ModelEvent(
+    Envelope[ModelMessage], frozen=True, tag_field="event", tag="model"
+):
+    @property
+    def record(self) -> Model:
+        return self.data.model
+
+
+ModelOutcome: TypeAlias = Annotated[
+    Literal["applied", "failed"],
+    Meta(
+        description="Whether the runtime applied a state change. `applied` carries the state as requested. `failed` carries the state the runtime still holds for the same members, and nothing changed."
+    ),
+]
+
+
+class ModelRemovedEvent(
+    Envelope[RemovedMessage[ModelId]],
+    frozen=True,
+    tag_field="event",
+    tag="model.removed",
+):
+    pass
+
+
+class ModelUpdate(Struct, frozen=True):
+    id: ModelId
+    outcome: ModelOutcome
+    state: Annotated[
+        dict[str, Any],
+        Meta(
+            description="The members the change named. Each replaces the member of the same name in the retained record; members it omits are unchanged."
+        ),
+    ]
+
+
+class ModelUpdateMessage(Struct, frozen=True):
+    time: Annotated[
+        Timestamp,
+        Meta(
+            description="When the host published this event. Preserved on replay."
+        ),
+    ]
+    update: ModelUpdate
+    request_id: (
+        Annotated[
+            str,
+            Meta(
+                description="The `Idempotency-Key` of the request that caused this event. Omitted when no request did."
+            ),
+        ]
+        | UnsetType
+    ) = UNSET
+
+
+class ModelUpdateEvent(
+    Envelope[ModelUpdateMessage],
+    frozen=True,
+    tag_field="event",
+    tag="model.update",
+):
+    @property
+    def record(self) -> ModelUpdate:
+        return self.data.update
+
+
 class NoRuntimeProblem(
     Struct, frozen=True, tag_field="type", tag="urn:marimo:problem:no-runtime"
 ):
@@ -1208,10 +1318,11 @@ ObjectKind: TypeAlias = Annotated[
         "input",
         "variable",
         "analysis",
+        "model",
         "custom",
     ],
     Meta(
-        description="The kinds a stream carries, and the values `kinds` accepts. The catalog stream carries host, project, notebook, runtime, and attachment. A notebook's stream carries notebook, document, cell, runtime, attachment, run, execution, output, console, input, variable, analysis, and custom. Custom events describe occurrences rather than object state."
+        description="The kinds a stream carries, and the values `kinds` accepts. The catalog stream carries host, project, notebook, runtime, and attachment. A notebook's stream carries notebook, document, cell, runtime, attachment, run, execution, output, console, input, variable, analysis, model, and custom. Custom events describe occurrences rather than object state."
     ),
 ]
 
@@ -1995,7 +2106,9 @@ Event: TypeAlias = Annotated[
     | InputEvent
     | VariableEvent
     | AnalysisEvent
+    | ModelEvent
     | CustomEvent
+    | ModelUpdateEvent
     | ProjectRemovedEvent
     | NotebookRemovedEvent
     | CellRemovedEvent
@@ -2005,6 +2118,7 @@ Event: TypeAlias = Annotated[
     | ExecutionRemovedEvent
     | ConsoleRemovedEvent
     | VariableRemovedEvent
+    | ModelRemovedEvent
     | ResetEvent
     | ReadyEvent,
     Meta(
@@ -2026,7 +2140,9 @@ NotebookStreamEvent: TypeAlias = Annotated[
     | InputEvent
     | VariableEvent
     | AnalysisEvent
+    | ModelEvent
     | CustomEvent
+    | ModelUpdateEvent
     | NotebookRemovedEvent
     | CellRemovedEvent
     | RuntimeRemovedEvent
@@ -2035,6 +2151,7 @@ NotebookStreamEvent: TypeAlias = Annotated[
     | ExecutionRemovedEvent
     | ConsoleRemovedEvent
     | VariableRemovedEvent
+    | ModelRemovedEvent
     | ResetEvent
     | ReadyEvent,
     Meta(description="Any event a notebook stream carries."),

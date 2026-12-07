@@ -5,6 +5,7 @@ import { type HttpApiClient, HttpApiEndpoint, OpenApi } from "effect/http-api";
 import { expect, expectTypeOf, it } from "vitest";
 import { Host as ExperimentalHost } from "../experimental.ts";
 import analysis from "../experimental/features/analysis.ts";
+import model from "../experimental/features/model.ts";
 import * as Host from "../Host.ts";
 import * as P from "../api/Parameters.ts";
 import * as S from "../Schemas.ts";
@@ -130,6 +131,30 @@ it("rejects overlapping object events and ambiguous record adapters", () => {
   expect(() => makeHostContract([analysis, withKind("mirror")])).toThrow(
     "analysis and mirror share a payload schema",
   );
+});
+
+it("adds a feature's notebook events that are not object state", () => {
+  const extended = experimental.components.schemas;
+  const members = (name: string) =>
+    (extended[name].anyOf as { $ref: string }[]).map((member) => member.$ref);
+  const reference = "#/components/schemas/ModelUpdateEvent";
+  expect(members("NotebookStreamEvent")).toContain(reference);
+  expect(members("Event")).toContain(reference);
+  expect(members("CatalogStreamEvent")).not.toContain(reference);
+  expect(schemas).not.toHaveProperty("ModelUpdateEvent");
+  // An occurrence is selected with the kind it is named below.
+  expect(extended.ObjectKind.enum).toContain("model");
+  expect(extended.ObjectKind.enum).not.toContain("model.update");
+
+  const [event] = model.notebookEvents;
+  expect(() =>
+    makeHostContract([model, defineFeature({ notebook: { events: [event] } })]),
+  ).toThrow("Duplicate event name: model.update");
+  expect(() =>
+    makeHostContract([
+      defineFeature({ notebook: { events: [{ ...event, name: "other" }] } }),
+    ]),
+  ).toThrow("differs from wire name");
 });
 
 it("rejects endpoint names already used in the same group", () => {

@@ -25,6 +25,8 @@ Body: TypeAlias = (
     | protocol.Execution
     | protocol.Host
     | protocol.Input
+    | protocol.Model
+    | protocol.ModelUpdate
     | protocol.Notebook
     | protocol.Output
     | protocol.Project
@@ -41,6 +43,7 @@ SnapshotBody: TypeAlias = (
     | protocol.Execution
     | protocol.Host
     | protocol.Input
+    | protocol.Model
     | protocol.Notebook
     | protocol.Output
     | protocol.Project
@@ -58,6 +61,8 @@ RecordEvent: TypeAlias = (
     | protocol.ExecutionEvent
     | protocol.HostEvent
     | protocol.InputEvent
+    | protocol.ModelEvent
+    | protocol.ModelUpdateEvent
     | protocol.NotebookEvent
     | protocol.OutputEvent
     | protocol.ProjectEvent
@@ -70,6 +75,7 @@ RemovableBody: TypeAlias = (
     | protocol.Cell
     | protocol.Console
     | protocol.Execution
+    | protocol.Model
     | protocol.Notebook
     | protocol.Project
     | protocol.Run
@@ -81,6 +87,7 @@ RemovalEvent: TypeAlias = (
     | protocol.CellRemovedEvent
     | protocol.ConsoleRemovedEvent
     | protocol.ExecutionRemovedEvent
+    | protocol.ModelRemovedEvent
     | protocol.NotebookRemovedEvent
     | protocol.ProjectRemovedEvent
     | protocol.RunRemovedEvent
@@ -151,6 +158,20 @@ def record(
             return protocol.InputEvent(
                 protocol.InputMessage(
                     input=value, request_id=request_id, time=time
+                )
+            )
+        case protocol.Model():
+            return protocol.ModelEvent(
+                protocol.ModelMessage(
+                    model=value, request_id=request_id, time=time
+                )
+            )
+        case protocol.ModelUpdate():
+            if isinstance(time, UnsetType):
+                raise ValueError("ModelUpdateEvent requires an emission time")
+            return protocol.ModelUpdateEvent(
+                protocol.ModelUpdateMessage(
+                    update=value, request_id=request_id, time=time
                 )
             )
         case protocol.Notebook():
@@ -224,6 +245,14 @@ def removed(
         return protocol.ExecutionRemovedEvent(
             protocol.RemovedMessage(
                 id=protocol.ExecutionId(object_id),
+                request_id=request_id,
+                time=time,
+            )
+        )
+    if record_type is protocol.Model:
+        return protocol.ModelRemovedEvent(
+            protocol.RemovedMessage(
+                id=protocol.ModelId(object_id),
                 request_id=request_id,
                 time=time,
             )

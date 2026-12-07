@@ -221,6 +221,53 @@ describe("NotebookEvents", () => {
     expect(events.status).toBe("closed");
   });
 
+  it("delivers model outcomes to a model subscriber", async () => {
+    const stream = body();
+    const events = new NotebookEvents(url, {
+      kinds: ["model"],
+      fetch: answering(stream.response).fetch,
+    });
+    const received = collect(events);
+    try {
+      stream.push(
+        NodeFs.readFileSync(
+          new NodeUrl.URL(
+            "../experimental/model/fixtures/notebook-events.sse",
+            fixtures,
+          ),
+          "utf8",
+        ) + "\n\n",
+      );
+      await vi.waitFor(() => expect(events.cursor).toBe("47"));
+      expect(
+        received
+          .filter((e) => e.event === "model.update")
+          .map((e) => e.data.update.outcome),
+      ).toEqual(["applied", "failed", "applied"]);
+    } finally {
+      events.close();
+    }
+  });
+
+  it("keeps the native marimo stream separate from named extension records", async () => {
+    const stream = body();
+    const events = new NotebookEvents(url, {
+      kinds: ["marimo"],
+      fetch: answering(stream.response).fetch,
+    });
+    const received = collect(events);
+    try {
+      stream.push(
+        'event: marimo.breakpoints\ndata: {"marimo.breakpoints":{"cells":{}}}\n\n',
+      );
+      stream.push('id: 1\nevent: marimo\ndata: {"marimo":{}}\n\n');
+      await vi.waitFor(() => expect(events.cursor).toBe("1"));
+      expect(received.map((event) => event.event)).toEqual(["marimo"]);
+    } finally {
+      events.close();
+    }
+  });
+
   it("narrows events to the requested kinds", () => {
     const events = new NotebookEvents(url, {
       kinds: ["cell", "marimo"],

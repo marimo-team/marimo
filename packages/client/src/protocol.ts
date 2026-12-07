@@ -1477,6 +1477,76 @@ export const AnalysisEvent = zod
 export type AnalysisEvent = zod.input<typeof AnalysisEvent>;
 export type AnalysisEventOutput = zod.output<typeof AnalysisEvent>;
 
+export const ModelId = zod
+  .string()
+  .min(1)
+  .describe(
+    "Identifies one model. The runtime assigns it when the model is constructed, and no later model in the notebook receives the same id, including after a runtime restart. Opaque: clients compare ids and never parse them.",
+  );
+
+export type ModelId = zod.input<typeof ModelId>;
+export type ModelIdOutput = zod.output<typeof ModelId>;
+
+export const Model = zod
+  .object({
+    id: ModelId,
+    contract: zod
+      .string()
+      .min(1)
+      .describe(
+        "Names the published definition of this model's `config`, `state`, and functions, such as `marimo.ui.slider.v1`. Producers use a namespace they control and a major version. Clients keep a model whose contract they do not recognize and do not write to it.",
+      ),
+    config: zod
+      .looseObject({})
+      .describe(
+        "What the model was constructed with, as its contract defines. Clients cannot write it.",
+      ),
+    state: zod
+      .looseObject({})
+      .describe(
+        "The model's current state, as its contract defines. Clients request changes with `model.update`.",
+      ),
+  })
+  .describe(
+    "The state of one widget, which exists whether or not a client is\nshowing it. A host retains one record per model and removes it with\nthe execution that last reported it, or when the runtime stops. The\noutput of an execution refers to a model by id.\n",
+  );
+
+export type Model = zod.input<typeof Model>;
+export type ModelOutput = zod.output<typeof Model>;
+
+export const ModelMessage = zod
+  .object({
+    request_id: zod
+      .string()
+      .optional()
+      .describe(
+        "The `Idempotency-Key` of the request that caused this event. Omitted when no request did, and on snapshots unless that request's work is still in progress.",
+      ),
+    time: Timestamp.optional().describe(
+      "When the host published this event. Present on live and replayed events; omitted on snapshots.",
+    ),
+    model: Model,
+  })
+  .describe("The data of the `model` event. The model as it now is.");
+
+export type ModelMessage = zod.input<typeof ModelMessage>;
+export type ModelMessageOutput = zod.output<typeof ModelMessage>;
+
+export const ModelEvent = zod
+  .object({
+    event: zod.enum(["model"]),
+    id: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe("The resume cursor. Omitted on snapshot and reset events."),
+    data: ModelMessage,
+  })
+  .describe("The `model` event, carried by the notebook stream.");
+
+export type ModelEvent = zod.input<typeof ModelEvent>;
+export type ModelEventOutput = zod.output<typeof ModelEvent>;
+
 export const BreakpointLine = zod.int().min(1);
 
 export type BreakpointLine = zod.input<typeof BreakpointLine>;
@@ -1666,6 +1736,65 @@ export const CustomEvent = zod
 
 export type CustomEvent = zod.input<typeof CustomEvent>;
 export type CustomEventOutput = zod.output<typeof CustomEvent>;
+
+export const ModelOutcome = zod
+  .enum(["applied", "failed"])
+  .describe(
+    "Whether the runtime applied a state change. `applied` carries the state as requested. `failed` carries the state the runtime still holds for the same members, and nothing changed.",
+  );
+
+export type ModelOutcome = zod.input<typeof ModelOutcome>;
+export type ModelOutcomeOutput = zod.output<typeof ModelOutcome>;
+
+export const ModelUpdate = zod
+  .object({
+    id: ModelId,
+    outcome: ModelOutcome,
+    state: zod
+      .looseObject({})
+      .describe(
+        "The members the change named. Each replaces the member of the same name in the retained record; members it omits are unchanged.",
+      ),
+  })
+  .describe(
+    "The outcome of one state change, whether a client requested it or\nthe runtime's own code made it.\n",
+  );
+
+export type ModelUpdate = zod.input<typeof ModelUpdate>;
+export type ModelUpdateOutput = zod.output<typeof ModelUpdate>;
+
+export const ModelUpdateMessage = zod
+  .object({
+    update: ModelUpdate,
+    request_id: zod
+      .string()
+      .optional()
+      .describe(
+        "The `Idempotency-Key` of the request that caused this event. Omitted when no request did.",
+      ),
+    time: Timestamp.describe(
+      "When the host published this event. Preserved on replay.",
+    ),
+  })
+  .describe("The data of a `model.update` event.");
+
+export type ModelUpdateMessage = zod.input<typeof ModelUpdateMessage>;
+export type ModelUpdateMessageOutput = zod.output<typeof ModelUpdateMessage>;
+
+export const ModelUpdateEvent = zod
+  .object({
+    event: zod.enum(["model.update"]),
+    id: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe("The resume cursor. Omitted on snapshot and reset events."),
+    data: ModelUpdateMessage,
+  })
+  .describe("The `model.update` event, carried by the notebook stream.");
+
+export type ModelUpdateEvent = zod.input<typeof ModelUpdateEvent>;
+export type ModelUpdateEventOutput = zod.output<typeof ModelUpdateEvent>;
 
 export const ProjectRemovedMessage = zod
   .object({
@@ -2012,6 +2141,41 @@ export type VariableRemovedEventOutput = zod.output<
   typeof VariableRemovedEvent
 >;
 
+export const ModelRemovedMessage = zod
+  .object({
+    request_id: zod
+      .string()
+      .optional()
+      .describe(
+        "The `Idempotency-Key` of the request that caused this event. Omitted when no request did, and on snapshots unless that request's work is still in progress.",
+      ),
+    time: Timestamp.optional().describe(
+      "When the host published this event. Present on live and replayed events; omitted on snapshots.",
+    ),
+    id: ModelId,
+  })
+  .describe(
+    "The data of the `model.removed` event. The id of the model to delete from the client's view.",
+  );
+
+export type ModelRemovedMessage = zod.input<typeof ModelRemovedMessage>;
+export type ModelRemovedMessageOutput = zod.output<typeof ModelRemovedMessage>;
+
+export const ModelRemovedEvent = zod
+  .object({
+    event: zod.enum(["model.removed"]),
+    id: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe("The resume cursor. Omitted on snapshot and reset events."),
+    data: ModelRemovedMessage,
+  })
+  .describe("The `model.removed` event, carried by the notebook stream.");
+
+export type ModelRemovedEvent = zod.input<typeof ModelRemovedEvent>;
+export type ModelRemovedEventOutput = zod.output<typeof ModelRemovedEvent>;
+
 export const ResetEvent = zod
   .object({
     event: zod.enum(["reset"]),
@@ -2057,9 +2221,11 @@ export const Event = zod
     InputEvent,
     VariableEvent,
     AnalysisEvent,
+    ModelEvent,
     MarimoBreakpointsEvent,
     MarimoConfigurationEvent,
     CustomEvent,
+    ModelUpdateEvent,
     ProjectRemovedEvent,
     NotebookRemovedEvent,
     CellRemovedEvent,
@@ -2069,6 +2235,7 @@ export const Event = zod
     ExecutionRemovedEvent,
     ConsoleRemovedEvent,
     VariableRemovedEvent,
+    ModelRemovedEvent,
     ResetEvent,
     ReadyEvent,
   ])
@@ -2112,9 +2279,11 @@ export const NotebookStreamEvent = zod
     InputEvent,
     VariableEvent,
     AnalysisEvent,
+    ModelEvent,
     MarimoBreakpointsEvent,
     MarimoConfigurationEvent,
     CustomEvent,
+    ModelUpdateEvent,
     NotebookRemovedEvent,
     CellRemovedEvent,
     RuntimeRemovedEvent,
@@ -2123,6 +2292,7 @@ export const NotebookStreamEvent = zod
     ExecutionRemovedEvent,
     ConsoleRemovedEvent,
     VariableRemovedEvent,
+    ModelRemovedEvent,
     ResetEvent,
     ReadyEvent,
   ])
@@ -2147,12 +2317,13 @@ export const ObjectKind = zod
     "input",
     "variable",
     "analysis",
+    "model",
     "marimo.breakpoints",
     "marimo.configuration",
     "custom",
   ])
   .describe(
-    "The kinds a stream carries, and the values `kinds` accepts. The catalog stream carries host, project, notebook, runtime, and attachment. A notebook's stream carries notebook, document, cell, runtime, attachment, run, execution, output, console, input, variable, analysis, marimo.breakpoints, marimo.configuration, and custom. Custom events describe occurrences rather than object state.",
+    "The kinds a stream carries, and the values `kinds` accepts. The catalog stream carries host, project, notebook, runtime, and attachment. A notebook's stream carries notebook, document, cell, runtime, attachment, run, execution, output, console, input, variable, analysis, model, marimo.breakpoints, marimo.configuration, and custom. Custom events describe occurrences rather than object state.",
   );
 
 export type ObjectKind = zod.input<typeof ObjectKind>;

@@ -219,16 +219,20 @@ def test_custom_events_are_on_the_notebook_stream_only(
 
 def test_every_body_has_a_kind_a_stream_and_a_typed_event() -> None:
     for body_type in get_args(protocol.events.Body):
-        kind = body_type.__name__.lower()
         event = Stream().publish(
             _blank(body_type),
             notebook_id=protocol.NotebookId("n1"),
         )
         assert type(event.event).__name__ == f"{body_type.__name__}Event"
-        assert event_name(event.event) == kind
+        # A record's event is named for its kind. An occurrence is named
+        # below the kind it belongs to, such as `model.update`.
+        name = event_name(event.event)
+        kind, _, occurrence = name.partition(".")
+        if not occurrence:
+            assert name == body_type.__name__.lower()
         wrapper = type(event.event.data)
         assert wrapper.__name__ == f"{body_type.__name__}Message"
-        assert kind in {
+        assert (occurrence or kind) in {
             field.name for field in msgspec.structs.fields(wrapper)
         }
         assert event.wanted({kind})
