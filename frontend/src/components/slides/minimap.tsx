@@ -628,6 +628,23 @@ const SlideThumbnailCard = ({
   ...props
 }: SlideThumbnailCardProps) => {
   const { width, height, scale } = dimensions;
+  const thumbnailContentRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const container = thumbnailContentRef.current;
+    if (!container) {
+      return;
+    }
+    const stripIds = () => {
+      for (const el of container.querySelectorAll("[id]")) {
+        el.removeAttribute("id");
+      }
+    };
+    stripIds();
+    const observer = new MutationObserver(stripIds);
+    observer.observe(container, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [cell.output, isNoOutput]);
   const { execution, freshness } = useCellPresentation(cell.id);
   const visual = isNoOutput ? NO_OUTPUT_VISUAL : getSlideTypeVisual(slideType);
   const isSkipped = isNoOutput || slideType === "skip";
@@ -664,6 +681,7 @@ const SlideThumbnailCard = ({
     >
       {showContent && (
         <div
+          ref={thumbnailContentRef}
           className="flex p-6 box-border pointer-events-none mo-slide-content overflow-hidden"
           style={{
             transform: `scale(${scale})`,
