@@ -1,13 +1,9 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import type { Role } from "@marimo-team/llm-info";
-import { atom, useSetAtom } from "jotai";
+import { useSetAtom } from "jotai";
 import type { QualifiedModelId } from "@/core/ai/ids/ids";
-import {
-  mergeConfig,
-  resolvedMarimoConfigAtom,
-  userConfigAtom,
-} from "@/core/config/config";
+import { mergeConfig, userConfigAtom } from "@/core/config/config";
 import type {
   AIModelKey,
   CopilotMode,
@@ -17,11 +13,6 @@ import { useRequestClient } from "@/core/network/requests";
 
 // Extract only the supported roles from the Role type
 export type SupportedRole = Extract<Role, "chat" | "autocomplete" | "edit">;
-
-export const aiEditModelAtom = atom((get) => {
-  const models = get(resolvedMarimoConfigAtom).ai?.models;
-  return models?.edit_model || models?.chat_model || null;
-});
 
 interface AiConfigPatch {
   mode?: CopilotMode;

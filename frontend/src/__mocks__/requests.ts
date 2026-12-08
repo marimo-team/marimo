@@ -26,9 +26,6 @@ export const MockRequestClient = {
       saveUserConfig: vi.fn().mockResolvedValue({}),
       saveAppConfig: vi.fn().mockResolvedValue({}),
       sendFunctionRequest: vi.fn().mockResolvedValue({}),
-      checkAiCompletionDependencies: vi
-        .fn()
-        .mockResolvedValue({ requirement: null }),
       sendInstallMissingPackages: vi.fn().mockResolvedValue({}),
       readCode: vi.fn().mockResolvedValue({ contents: "" }),
       readSnippets: vi.fn().mockResolvedValue({ snippets: [] }),

@@ -78,16 +78,6 @@ components:
       required: []
       title: AiCompletionContext
       type: object
-    AiCompletionDependenciesResponse:
-      properties:
-        requirement:
-          anyOf:
-          - type: string
-          - type: 'null'
-      required:
-      - requirement
-      title: AiCompletionDependenciesResponse
-      type: object
     AiCompletionRequest:
       description: 'UIMessages are expected to be AI SDK messages.
 
@@ -6600,22 +6590,6 @@ paths:
                 additionalProperties: true
                 type: object
           description: Get AI completion for a prompt
-  /api/ai/completion/check:
-    post:
-      description: Check the selected AI edit model's dependencies.
-      parameters:
-      - in: header
-        name: Marimo-Session-Id
-        required: true
-        schema:
-          type: string
-      responses:
-        200:
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AiCompletionDependenciesResponse'
-          description: The requirement to install if setup is required.
   /api/ai/inline_completion:
     post:
       parameters:

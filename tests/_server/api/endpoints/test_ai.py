@@ -10,6 +10,7 @@ from starlette.exceptions import HTTPException
 
 from marimo._config.config_schema import MarimoConfig
 from marimo._config.types import CopilotMode
+from marimo._messaging.notification import MissingPackageAlertNotification
 from marimo._server.ai.completion_output import (
     CELL_COMPLETION_DATA_TYPE,
     NOTEBOOK_CELLS_COMPLETION_DATA_TYPE,
@@ -187,7 +188,7 @@ def _assert_completion_prompt_in_messages(
 
 
 @with_session(SESSION_ID)
-def test_edit_dependency_check_uses_the_selected_model(
+def test_completion_offers_to_install_missing_provider_dependencies(
     client: TestClient,
 ) -> None:
     requirement = "pydantic-ai-slim[google]>=2.34.0,<3.0.0"
@@ -201,15 +202,34 @@ def test_edit_dependency_check_uses_the_selected_model(
             return_value=config,
         ),
         patch(
-            "marimo._server.api.endpoints.ai.get_missing_ai_requirement",
+            "marimo._server.ai.providers.get_missing_ai_requirement",
             return_value=requirement,
         ) as check,
+        patch("marimo._server.errors.send_message_to_consumer") as notify,
     ):
-        response = client.post("/api/ai/completion/check", headers=HEADERS)
+        response = client.post(
+            "/api/ai/completion",
+            headers=HEADERS,
+            json={
+                "prompt": "Create a dataframe",
+                "code": "",
+                "includeOtherCode": "",
+                "language": "python",
+            },
+        )
 
-    assert response.status_code == 200, response.text
-    assert response.json() == {"requirement": requirement}
+    assert response.status_code == 500, response.text
+    assert response.json() == {
+        "detail": f"AI assistance requires {requirement}."
+    }
     check.assert_called_once_with(AiProviderId("google"))
+    notify.assert_called_once()
+    assert notify.call_args.kwargs["consumer_id"] == SESSION_ID
+    assert notify.call_args.kwargs[
+        "operation"
+    ] == MissingPackageAlertNotification(
+        packages=[requirement], isolated=True, source="server"
+    )
 
 
 @pytest.mark.requires("openai", "pydantic_ai")

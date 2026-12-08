@@ -149,11 +149,6 @@ export function createNetworkRequests(): EditRequests & RunRequests {
         })
         .then(handleResponseReturnNull);
     },
-    checkAiCompletionDependencies: () => {
-      return getClient()
-        .POST("/api/ai/completion/check", { params: getParams() })
-        .then(handleResponse);
-    },
     sendInstallMissingPackages: (request) => {
       return getClient()
         .POST("/api/kernel/install_missing_packages", {
