@@ -10,47 +10,20 @@ from importlib.metadata import (
     version,
 )
 
-from marimo._server.ai.ids import AiProviderId
-
 # The AI SDK compatibility check compares this with marimo[recommended].
 PYDANTIC_AI_VERSION_RANGE = ">=2.34.0,<3.0.0"
-
-_NATIVE_PROVIDER_EXTRAS = frozenset(
-    (
-        "anthropic",
-        "bedrock",
-        "bedrock-mantle",
-        "cerebras",
-        "cohere",
-        "crusoe",
-        "google",
-        "groq",
-        "huggingface",
-        "mistral",
-        "openrouter",
-        "sentence-transformers",
-        "snowflake",
-        "typesafe",
-        "voyageai",
-        "xai",
-        "zai",
-    )
-)
 _PYDANTIC_AI = "pydantic-ai-slim"
-_GITHUB_COPILOT_MIN_VERSION = "2.42.0"
 
 
-def get_missing_ai_requirement(provider: AiProviderId) -> str | None:
+def get_missing_ai_requirement(
+    extra: str, *, minimum_version: str | None = None
+) -> str | None:
     from packaging.requirements import Requirement
     from packaging.specifiers import SpecifierSet
 
-    if provider in {"google-cloud", "google-interactions", "google-decisions"}:
-        extra = "google"
-    else:
-        extra = provider if provider in _NATIVE_PROVIDER_EXTRAS else "openai"
     bounds = SpecifierSet(PYDANTIC_AI_VERSION_RANGE)
-    if provider == "github":
-        bounds = bounds & f">={_GITHUB_COPILOT_MIN_VERSION}"
+    if minimum_version is not None:
+        bounds = bounds & f">={minimum_version}"
     install_requirement = f"{_PYDANTIC_AI}[{extra}]{bounds}"
 
     try:

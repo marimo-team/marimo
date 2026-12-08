@@ -13,16 +13,9 @@ from marimo._server.ai.dependencies import (
     loaded_versions_before_ai_install,
     loaded_versions_changed,
 )
-from marimo._server.ai.ids import AiProviderId
 
 
-@pytest.mark.parametrize(
-    "provider",
-    ["google", "google-cloud", "google-interactions", "google-decisions"],
-)
-def test_missing_pydantic_ai_offers_install_without_marimo_metadata(
-    provider: str,
-) -> None:
+def test_missing_pydantic_ai_offers_install_without_marimo_metadata() -> None:
     with (
         patch(
             "importlib.metadata.requires",
@@ -33,7 +26,7 @@ def test_missing_pydantic_ai_offers_install_without_marimo_metadata(
             side_effect=PackageNotFoundError("pydantic-ai-slim"),
         ),
     ):
-        assert get_missing_ai_requirement(AiProviderId(provider)) == (
+        assert get_missing_ai_requirement("google") == (
             "pydantic-ai-slim[google]<3.0.0,>=2.34.0"
         )
 
@@ -71,7 +64,7 @@ def test_checks_dependencies_for_selected_extra(
             side_effect=[sdk_version_or_error],
         ) as version,
     ):
-        assert get_missing_ai_requirement(AiProviderId("openai")) == expected
+        assert get_missing_ai_requirement("openai") == expected
     version.assert_called_once_with("openai")
 
 
@@ -98,13 +91,13 @@ def test_incompatible_pydantic_core_offers_dependency_repair() -> None:
             }.__getitem__,
         ),
     ):
-        assert get_missing_ai_requirement(AiProviderId("openai")) == (
+        assert get_missing_ai_requirement("openai") == (
             "pydantic-ai-slim[openai]<3.0.0,>=2.34.0"
         )
 
 
 @pytest.mark.parametrize(
-    ("provider", "missing", "expected"),
+    ("extra", "missing", "expected"),
     [
         ("openrouter", "tiktoken", None),
         ("openrouter", "pydantic-graph", "openrouter"),
@@ -112,11 +105,11 @@ def test_incompatible_pydantic_core_offers_dependency_repair() -> None:
     ],
 )
 def test_checks_core_and_native_provider_requirements(
-    provider: str, missing: str, expected: str | None
+    extra: str, missing: str, expected: str | None
 ) -> None:
     package_metadata = Message()
-    for extra in ("openai", "openrouter", "groq"):
-        package_metadata["Provides-Extra"] = extra
+    for declared_extra in ("openai", "openrouter", "groq"):
+        package_metadata["Provides-Extra"] = declared_extra
     installed = SimpleNamespace(
         version="2.66.0",
         metadata=package_metadata,
@@ -145,7 +138,7 @@ def test_checks_core_and_native_provider_requirements(
             side_effect=get_version,
         ),
     ):
-        assert get_missing_ai_requirement(AiProviderId(provider)) == (
+        assert get_missing_ai_requirement(extra) == (
             f"pydantic-ai-slim[{expected}]<3.0.0,>=2.34.0"
             if expected is not None
             else None
