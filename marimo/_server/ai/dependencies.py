@@ -6,6 +6,7 @@ from importlib.metadata import (
     PackageNotFoundError,
     distribution,
     packages_distributions,
+    requires,
     version,
 )
 
@@ -43,7 +44,7 @@ def get_missing_ai_requirement(provider: AiProviderId) -> str | None:
     from packaging.requirements import Requirement
     from packaging.specifiers import SpecifierSet
 
-    if provider == "google-cloud":
+    if provider in {"google-cloud", "google-interactions", "google-decisions"}:
         extra = "google"
     else:
         extra = provider if provider in _NATIVE_PROVIDER_EXTRAS else "openai"
@@ -72,14 +73,36 @@ def get_missing_ai_requirement(provider: AiProviderId) -> str | None:
         ):
             continue
         try:
-            installed_version = version(dependency.name)
+            if not dependency.specifier.contains(
+                version(dependency.name), prereleases=True
+            ):
+                return install_requirement
+            if (
+                dependency.name == "pydantic"
+                and not _pydantic_core_is_compatible()
+            ):
+                return install_requirement
         except PackageNotFoundError:
             return install_requirement
-        if not dependency.specifier.contains(
-            installed_version, prereleases=True
-        ):
-            return install_requirement
     return None
+
+
+def _pydantic_core_is_compatible() -> bool:
+    from packaging.requirements import Requirement
+
+    # Pydantic checks the exact pydantic-core version when it imports.
+    for line in requires("pydantic") or ():
+        dependency = Requirement(line)
+        if dependency.name != "pydantic-core" or (
+            dependency.marker is not None
+            and not dependency.marker.evaluate({"extra": ""})
+        ):
+            continue
+        if not dependency.specifier.contains(
+            version(dependency.name), prereleases=True
+        ):
+            return False
+    return True
 
 
 def loaded_versions_before_ai_install(
