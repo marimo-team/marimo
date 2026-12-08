@@ -670,21 +670,19 @@ class ProxyMiddleware:
                 raise
 
         try:
-            original_params = websocket.query_params
-            if original_params:
-                # Re-encode query params from Starlette's already-decoded
-                # values so spaces become %20 while preserving literal plus
-                # signs instead of incorrectly treating them as spaces.
-                # Strip the access_token param — it's only used by marimo
-                # for authentication and should not be forwarded to
-                # upstream LSP servers.
-                encoded_params = [
-                    (k, quote(v))
-                    for k, v in original_params.items()
-                    if k != TOKEN_QUERY_PARAM
-                ]
-                if encoded_params:
-                    ws_url = f"{ws_url}?{'&'.join(f'{k}={v}' for k, v in encoded_params)}"
+            # Re-encode query params from Starlette's already-decoded
+            # values so spaces become %20 while preserving literal plus
+            # signs instead of incorrectly treating them as spaces.
+            # Strip the access_token param — it's only used by marimo
+            # for authentication and should not be forwarded to
+            # upstream LSP servers.
+            encoded_params = [
+                (k, quote(v))
+                for k, v in websocket.query_params.items()
+                if k != TOKEN_QUERY_PARAM
+            ]
+            if encoded_params:
+                ws_url = f"{ws_url}?{'&'.join(f'{k}={v}' for k, v in encoded_params)}"
             await websocket.accept()
 
             # Try to connect to the upstream WebSocket with retries
