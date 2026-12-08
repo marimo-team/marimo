@@ -131,7 +131,7 @@ class GitHubIssueReader(FileReader):
         if "```python" not in body:
             raise ValueError(f"No Python code found in GitHub issue {body}")
 
-        return body.split("```python")[1].rsplit("```", 1)[0]
+        return body.split("```python", 1)[1].split("```", 1)[0]
 
 
 class StaticNotebookReader(FileReader):

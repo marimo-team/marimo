@@ -227,6 +227,24 @@ def test_find_python_code_in_github_issue_multiple_codes() -> None:
     assert actual == expected
 
 
+def test_find_python_code_in_github_issue_with_trailing_code_block() -> None:
+    body = dedent("""\
+        Here is a minimal reproduction:
+        ```python
+        import marimo as mo
+        app = mo.App()
+        ```
+
+        Here is my error:
+        ```
+        ModuleNotFoundError: No module named 'xyz'
+        ```
+    """)
+    expected = "\nimport marimo as mo\napp = mo.App()\n"
+    actual = GitHubIssueReader._find_python_code_in_github_issue(body)
+    assert actual == expected
+
+
 def test_validate_name_with_invalid_extension():
     with pytest.raises(click.ClickException):
         validate_name(
