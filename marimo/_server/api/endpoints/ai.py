@@ -43,10 +43,7 @@ from marimo._server.ai.providers import (
 from marimo._server.ai.tools.tool_manager import get_tool_manager
 from marimo._server.ai.tracing import SpanInfo
 from marimo._server.api.deps import AppState
-from marimo._server.api.utils import (
-    notify_server_missing_packages,
-    parse_request,
-)
+from marimo._server.api.utils import parse_request
 from marimo._server.models.completion import (
     AiCompletionRequest,
     AiInlineCompletionRequest,
@@ -54,12 +51,12 @@ from marimo._server.models.completion import (
     UIMessage,
 )
 from marimo._server.models.models import (
+    AiCompletionDependenciesResponse,
     InvokeAiToolRequest,
     InvokeAiToolResponse,
     MCPRefreshResponse,
     MCPStatusResponse,
     ProviderModelsResponse,
-    SuccessResponse,
 )
 from marimo._server.responses import StructResponse
 from marimo._server.router import APIRouter
@@ -186,9 +183,9 @@ async def list_provider_models(*, request: Request) -> Response:
 @requires("edit")
 async def check_ai_completion_dependencies(
     *, request: Request
-) -> SuccessResponse:
+) -> AiCompletionDependenciesResponse:
     """
-    description: Offer to install the selected AI edit model's dependencies.
+    description: Check the selected AI edit model's dependencies.
     parameters:
         - in: header
           name: Marimo-Session-Id
@@ -197,23 +194,21 @@ async def check_ai_completion_dependencies(
           required: true
     responses:
         200:
-            description: Checked dependencies and notified the editor if setup is required.
+            description: The requirement to install if setup is required.
             content:
                 application/json:
                     schema:
-                        $ref: "#/components/schemas/SuccessResponse"
+                        $ref: "#/components/schemas/AiCompletionDependenciesResponse"
     """
     app_state = AppState(request)
-    session = app_state.require_current_session()
+    app_state.require_current_session()
     config = app_state.app_config_manager.get_config(hide_secrets=True)
     model = get_edit_model(get_ai_config(config))
-    if requirement := get_missing_ai_requirement(
-        AiModelId.from_model(model).provider
-    ):
-        notify_server_missing_packages(
-            session, app_state.require_current_session_id(), [requirement]
+    return AiCompletionDependenciesResponse(
+        requirement=get_missing_ai_requirement(
+            AiModelId.from_model(model).provider
         )
-    return SuccessResponse()
+    )
 
 
 @router.post("/completion")

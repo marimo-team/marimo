@@ -42,6 +42,7 @@ import {
   triggerOptions,
 } from "@marimo-team/codemirror-ai";
 import { Logger } from "@/utils/Logger";
+import { checkAiEditDependencies } from "../ai/edit-dependencies";
 import type { Theme } from "../../theme/useTheme";
 import type { CellId } from "../cells/ids";
 import type {
@@ -52,7 +53,7 @@ import type {
   LSPConfig,
 } from "../config/config-schema";
 import type { HotkeyProvider } from "../hotkeys/hotkeys";
-import { getRequestClient } from "../network/requests";
+import { store } from "../state/jotai";
 import { requestEditCompletion } from "./ai/request";
 import { cellBundle } from "./cells/extensions";
 import type { CodemirrorCellActions } from "./cells/state";
@@ -208,9 +209,7 @@ export const setupCodeMirror = (opts: CodeMirrorSetupOpts): Extension[] => {
               !startState.field(inputState, false)?.show &&
               state.field(inputState).show
             ) {
-              void getRequestClient()
-                .checkAiCompletionDependencies()
-                .catch(Logger.error);
+              void checkAiEditDependencies(store).catch(Logger.error);
             }
           }),
         ]
