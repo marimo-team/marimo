@@ -274,6 +274,7 @@ class SessionView:
         # Auto-saving
         self.auto_export_state = AutoExportState()
         self._auto_export_html_layout: LayoutConfig | None = None
+        self._auto_export_html_asset_url: str | None = None
 
     def _add_ui_value(self, name: str, value: Any) -> None:
         self.ui_values[name] = value
@@ -1077,6 +1078,7 @@ class SessionView:
         self,
         layout: LayoutConfig | None = None,
         *,
+        asset_url: str | None = None,
         generation: int | None = None,
     ) -> bool:
         if not self.auto_export_state.mark_exported(
@@ -1084,11 +1086,16 @@ class SessionView:
         ):
             return False
         self._auto_export_html_layout = copy.deepcopy(layout)
+        self._auto_export_html_asset_url = asset_url
         return True
 
-    def needs_auto_export_html(self, layout: LayoutConfig | None) -> bool:
-        return self.needs_export("html") or (
-            layout != self._auto_export_html_layout
+    def needs_auto_export_html(
+        self, layout: LayoutConfig | None, *, asset_url: str | None = None
+    ) -> bool:
+        return (
+            self.needs_export("html")
+            or layout != self._auto_export_html_layout
+            or asset_url != self._auto_export_html_asset_url
         )
 
     def mark_auto_export_md(self, *, generation: int | None = None) -> bool:

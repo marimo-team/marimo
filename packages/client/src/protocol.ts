@@ -1541,6 +1541,78 @@ export const JsonValue = zod.json();
 export type JsonValue = zod.input<typeof JsonValue>;
 export type JsonValueOutput = zod.output<typeof JsonValue>;
 
+export const ConfigurationSource = zod.object({
+  id: zod.string(),
+  label: zod.string(),
+  writable: zod.boolean(),
+});
+
+export type ConfigurationSource = zod.input<typeof ConfigurationSource>;
+export type ConfigurationSourceOutput = zod.output<typeof ConfigurationSource>;
+
+export const ConfigurationOrigin = zod.object({
+  path: zod.array(zod.string()),
+  source_id: zod.string(),
+});
+
+export type ConfigurationOrigin = zod.input<typeof ConfigurationOrigin>;
+export type ConfigurationOriginOutput = zod.output<typeof ConfigurationOrigin>;
+
+export const Configuration = zod.object({
+  effective_config: zod.record(zod.string(), JsonValue),
+  source_values: zod.record(zod.string(), zod.record(zod.string(), JsonValue)),
+  sources: zod.array(ConfigurationSource),
+  provenance: zod.array(ConfigurationOrigin),
+});
+
+export type Configuration = zod.input<typeof Configuration>;
+export type ConfigurationOutput = zod.output<typeof Configuration>;
+
+export const MarimoConfigurationMessage = zod
+  .object({
+    request_id: zod
+      .string()
+      .optional()
+      .describe(
+        "The `Idempotency-Key` of the request that caused this event. Omitted when no request did, and on snapshots unless that request's work is still in progress.",
+      ),
+    time: Timestamp.optional().describe(
+      "When the host published this event. Present on live and replayed events; omitted on snapshots.",
+    ),
+    "marimo.configuration": Configuration,
+  })
+  .describe(
+    "The data of the `marimo.configuration` event. The marimo.configuration as it now is.",
+  );
+
+export type MarimoConfigurationMessage = zod.input<
+  typeof MarimoConfigurationMessage
+>;
+export type MarimoConfigurationMessageOutput = zod.output<
+  typeof MarimoConfigurationMessage
+>;
+
+export const MarimoConfigurationEvent = zod
+  .object({
+    event: zod.enum(["marimo.configuration"]),
+    id: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe("The resume cursor. Omitted on snapshot and reset events."),
+    data: MarimoConfigurationMessage,
+  })
+  .describe(
+    "The `marimo.configuration` event, carried by the notebook stream.",
+  );
+
+export type MarimoConfigurationEvent = zod.input<
+  typeof MarimoConfigurationEvent
+>;
+export type MarimoConfigurationEventOutput = zod.output<
+  typeof MarimoConfigurationEvent
+>;
+
 export const Custom = zod
   .object({
     type: zod
@@ -1986,6 +2058,7 @@ export const Event = zod
     VariableEvent,
     AnalysisEvent,
     MarimoBreakpointsEvent,
+    MarimoConfigurationEvent,
     CustomEvent,
     ProjectRemovedEvent,
     NotebookRemovedEvent,
@@ -2040,6 +2113,7 @@ export const NotebookStreamEvent = zod
     VariableEvent,
     AnalysisEvent,
     MarimoBreakpointsEvent,
+    MarimoConfigurationEvent,
     CustomEvent,
     NotebookRemovedEvent,
     CellRemovedEvent,
@@ -2074,10 +2148,11 @@ export const ObjectKind = zod
     "variable",
     "analysis",
     "marimo.breakpoints",
+    "marimo.configuration",
     "custom",
   ])
   .describe(
-    "The kinds a stream carries, and the values `kinds` accepts. The catalog stream carries host, project, notebook, runtime, and attachment. A notebook's stream carries notebook, document, cell, runtime, attachment, run, execution, output, console, input, variable, analysis, marimo.breakpoints, and custom. Custom events describe occurrences rather than object state.",
+    "The kinds a stream carries, and the values `kinds` accepts. The catalog stream carries host, project, notebook, runtime, and attachment. A notebook's stream carries notebook, document, cell, runtime, attachment, run, execution, output, console, input, variable, analysis, marimo.breakpoints, marimo.configuration, and custom. Custom events describe occurrences rather than object state.",
   );
 
 export type ObjectKind = zod.input<typeof ObjectKind>;
@@ -2383,6 +2458,25 @@ export const UnknownProblem = zod
 
 export type UnknownProblem = zod.input<typeof UnknownProblem>;
 export type UnknownProblemOutput = zod.output<typeof UnknownProblem>;
+
+export const ConfigurationChange = zod.strictObject({
+  path: zod.array(zod.string()),
+  value: JsonValue.optional(),
+  unset: zod.boolean().optional(),
+});
+
+export type ConfigurationChange = zod.input<typeof ConfigurationChange>;
+export type ConfigurationChangeOutput = zod.output<typeof ConfigurationChange>;
+
+export const SetConfigurationRequest = zod.strictObject({
+  source_id: zod.string(),
+  changes: zod.array(ConfigurationChange),
+});
+
+export type SetConfigurationRequest = zod.input<typeof SetConfigurationRequest>;
+export type SetConfigurationRequestOutput = zod.output<
+  typeof SetConfigurationRequest
+>;
 
 export const ReplaceBreakpointsRequest = zod.strictObject({
   cells: zod

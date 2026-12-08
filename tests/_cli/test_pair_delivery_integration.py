@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import socket
 import subprocess
 import sys
 import threading
@@ -472,6 +473,44 @@ def test_failed_start_removes_record(tmp_path: Path) -> None:
     assert "private-token" not in "".join(
         path.read_text() for path in tmp_path.glob("*.json")
     )
+
+
+def test_started_forwarder_owns_its_record(tmp_path: Path) -> None:
+    from marimo._cli.pair.client import PairError
+    from marimo._cli.pair.forwarder import ForwarderConfig, start_forwarder
+
+    identity = connection_identity("s_one", "codex", "thread")
+    connected = threading.Event()
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        server.settimeout(10)
+
+        def accept() -> None:
+            # The forwarder opens its stream only after it finds itself as
+            # the recorded owner.
+            connection, _ = server.accept()
+            connected.set()
+            connection.close()
+
+        acceptor = threading.Thread(target=accept, daemon=True)
+        acceptor.start()
+        config = ForwarderConfig(
+            f"http://127.0.0.1:{server.getsockname()[1]}",
+            "s_one",
+            identity,
+            "private-token",
+            DeliveryTarget(
+                "codex",
+                "thread",
+                "Codex",
+                process=ProcessHandle.capture(os.getpid()),
+            ),
+        )
+        store = ConnectionStore(tmp_path)
+        with store.locked(identity):
+            with pytest.raises(PairError, match="could not attach"):
+                start_forwarder(config, store)
+        acceptor.join(timeout=10)
+    assert connected.is_set()
 
 
 def test_subprocess_reconnect_replays_messages_and_server_detach(

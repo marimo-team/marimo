@@ -41,6 +41,7 @@ from marimo._schemas.export_options import (
 )
 from marimo._session.model import SessionMode
 from marimo._session.notebook.file_manager import AppFileManager
+from marimo._templates import get_default_asset_url
 from marimo._types.ids import CellId_t, SessionId
 from marimo._utils.http import HTTPException
 from marimo._utils.platform import is_windows
@@ -1088,13 +1089,34 @@ def test_auto_export_html(client: TestClient, temp_marimo_file: str) -> None:
     response = auto_export()
     assert response.status_code == 200
     assert response.json() == {"success": True}
-    exported_html = (
+    snapshot_path = (
         Path(temp_marimo_file).parent / "__marimo__" / "notebook.html"
-    ).read_text(encoding="utf-8")
+    )
+    exported_html = snapshot_path.read_text(encoding="utf-8")
     assert "export-current-session" in exported_html
-
+    assert f'src="{get_default_asset_url()}/' in exported_html
     assert auto_export().status_code == 304
 
+    with patch.object(
+        client.app.state,
+        "asset_url",
+        "https://hub.example/{version}",
+        create=True,
+    ):
+        assert auto_export().status_code == 200
+        exported_html = snapshot_path.read_text(encoding="utf-8")
+        assert f'src="https://hub.example/{__version__}/' in exported_html
+        assert get_default_asset_url() not in exported_html
+        assert auto_export(assetUrl=None).status_code == 304
+
+        explicit_url = "https://other.example"
+        assert auto_export(assetUrl=explicit_url).status_code == 200
+        exported_html = snapshot_path.read_text(encoding="utf-8")
+        assert f'src="{explicit_url}/' in exported_html
+        assert "https://hub.example/" not in exported_html
+        assert auto_export(assetUrl=explicit_url).status_code == 304
+
+    assert auto_export().status_code == 200
     slides = {"type": "slides", "data": {}}
     assert auto_export(layout=slides).status_code == 200
     assert auto_export(layout=slides).status_code == 304

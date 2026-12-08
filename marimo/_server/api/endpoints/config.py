@@ -22,7 +22,7 @@ from marimo._server.api.utils import (
     enforce_consumer_capability,
     parse_request,
 )
-from marimo._server.lsp import any_lsp_server_running
+from marimo._server.configuration import reconfigure_services
 from marimo._server.models.models import (
     SaveUserConfigurationRequest,
     SuccessResponse,
@@ -89,11 +89,6 @@ async def save_user_config(
     config = config_manager.get_config(hide_secrets=False)
 
     async def handle_background_tasks() -> None:
-        # Update the server's view of the config
-        if any_lsp_server_running(config):
-            LOGGER.debug("Starting language servers")
-            await app_state.session_manager.start_lsp_server()
-
         # Reconfigure MCP servers if config changed
         mcp_config = config.mcp
 
@@ -113,18 +108,7 @@ async def save_user_config(
                     consumer_id=ConsumerId(session_id),
                 )
 
-        try:
-            from marimo._server.ai.mcp import get_mcp_client
-
-            if mcp_config and not is_mcp_config_empty(mcp_config):
-                LOGGER.debug("Reconfiguring MCP servers with updated config")
-                mcp_client = get_mcp_client()
-                await mcp_client.configure(mcp_config)
-                LOGGER.info(
-                    f"MCP servers reconfigured: {list(mcp_client.servers.keys())}"
-                )
-        except Exception as e:
-            LOGGER.warning(f"Failed to reconfigure MCP servers: {e}")
+        await reconfigure_services(config, app_state.session_manager)
 
     background_task = BackgroundTask(handle_background_tasks)
 

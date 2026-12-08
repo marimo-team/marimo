@@ -251,7 +251,7 @@ export function resolve<Prefix extends string>(
   return below(target.url, suffix);
 }
 
-type ExtensionId = Extract<
+export type ExtensionId = Extract<
   OperationsBelow<"">,
   `notebook.extensions.${string}`
 >;
@@ -268,7 +268,18 @@ type ExtensionCall<Id extends ExtensionId> = Call<Id> &
     : unknown);
 
 /** Bind extension routes to the same host, notebook id, and credentials. */
-export function bindNotebookExtension(notebook: URL, client: ClientOptions) {
+export function bindNotebookExtension(
+  notebook: URL | CallTarget<"/notebooks/{notebook_id}">,
+  client: ClientOptions = {},
+) {
+  if ("send" in notebook) {
+    return <Id extends ExtensionId>(id: Id) =>
+      (call: ExtensionCall<Id>) =>
+        request<"", Id>({ ...notebook, prefix: "" }, id, {
+          ...call,
+          params: { ...notebook.params, ...call.params },
+        });
+  }
   const match = /^(.*)\/notebooks\/([^/]+)\/?$/.exec(notebook.pathname);
   if (!match) {
     throw new Error("Extension routes require a host notebook URL");

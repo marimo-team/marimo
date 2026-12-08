@@ -180,11 +180,23 @@ def start_forwarder(
     import psutil
 
     assert config.target.process is not None
+    python = sys.executable
+    env = None
+    base: str = getattr(sys, "_base_executable", python)
+    if sys.platform == "win32" and os.path.normcase(base) != os.path.normcase(
+        python
+    ):
+        # A Windows venv python.exe is a launcher that runs the base
+        # interpreter as a child, so its PID is not the forwarder's. Like
+        # multiprocessing, start the base interpreter and point it at the venv.
+        env = {**os.environ, "__PYVENV_LAUNCHER__": python}
+        python = base
     process = subprocess.Popen(
-        [sys.executable, "-P", "-m", "marimo._cli.pair.forwarder"],
+        [python, "-P", "-m", "marimo._cli.pair.forwarder"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
+        env=env,
         **detached_options(),
     )
     record = None

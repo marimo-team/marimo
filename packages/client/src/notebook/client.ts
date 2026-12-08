@@ -8,6 +8,7 @@ import {
   bindNotebookExtension,
   type CallTarget,
   type ClientOptions,
+  type ExtensionId,
   type MutationOptions,
   type OperationCall,
   type OperationsBelow,
@@ -34,7 +35,7 @@ interface SaveOptions extends DecisionOptions {
 
 type Scope = "/notebooks/{notebook_id}";
 
-type NotebookOperationId = OperationsBelow<Scope>;
+type NotebookOperationId = OperationsBelow<Scope> | ExtensionId;
 
 /**
  * A notebook operation as one message, the parts of its request without a URL.
@@ -54,6 +55,15 @@ class NotebookOperations {
 
   public constructor(target: Target<Scope> | CallTarget<Scope>) {
     this.#target = target;
+  }
+
+  public get extensions() {
+    const target = this.#target;
+    return notebookExtensions(
+      "send" in target
+        ? bindNotebookExtension(target)
+        : bindNotebookExtension(target.url, target.client),
+    );
   }
 
   /** Rename or move the notebook. */
@@ -225,7 +235,7 @@ export class NotebookClient extends NotebookOperations {
   public static unstable_over(
     send: (call: unstable_NotebookCall) => Promise<unknown>,
     { notebookId }: { readonly notebookId: string },
-  ): Omit<NotebookClient, "url" | "events" | "extensions"> {
+  ): Omit<NotebookClient, "url" | "events"> {
     return new NotebookOperations({
       // SAFETY: `request` builds each message from its operation's table
       // entry. Its params fill the path's placeholders, its headers are the
@@ -245,11 +255,6 @@ export class NotebookClient extends NotebookOperations {
    */
   public get url(): URL {
     return new URL(this.#url);
-  }
-
-  /** marimo extensions scoped to this notebook. */
-  public get extensions() {
-    return notebookExtensions(bindNotebookExtension(this.#url, this.#options));
   }
 
   /**

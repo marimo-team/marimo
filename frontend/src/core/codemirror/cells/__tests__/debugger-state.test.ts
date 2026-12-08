@@ -36,7 +36,12 @@ describe("debugger-state", () => {
       ...backend,
       notebook: (id) => ({
         ...backend.notebook(id),
-        extensions: { breakpoints: { replace } },
+        extensions: {
+          breakpoints: { replace },
+          configuration: {
+            set: vi.fn<NotebookClient["extensions"]["configuration"]["set"]>(),
+          },
+        },
       }),
     });
     replace.mockImplementation(async ({ body }) => {

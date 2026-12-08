@@ -8,7 +8,6 @@ from marimo._runtime._wasm import ensure_wasm_runtime_bootstrapped
 
 ensure_wasm_runtime_bootstrapped()
 
-from marimo._config.config import merge_config
 from marimo._runtime.commands import AppMetadata, SerializedQueryParams
 from marimo._runtime.patches import extract_docstring_from_header
 from marimo._server.app_defaults import AppDefaults
@@ -52,14 +51,21 @@ def create_session(
     ensure_wasm_runtime_bootstrapped()
 
     # Lazy import to decrease startup time
-    from marimo._config.config import merge_default_config
-    from marimo._config.manager import ScriptConfigReader
+    from marimo._config.config_schema import MarimoConfig
+    from marimo._config.manager import MarimoConfigManager, ScriptConfigReader
+    from marimo._config.store import MemoryConfigStore
 
-    # Add default config
-    user_config = merge_default_config(user_config)
-    script_config = ScriptConfigReader(filename).read()
-    # Merge with inline script-metadata config
-    user_config = merge_config(user_config, script_config)
+    config_manager = MarimoConfigManager(
+        MemoryConfigStore(
+            user_config.to_dict()
+            if isinstance(user_config, MarimoConfig)
+            else user_config,
+            source_id="user",
+            label="User configuration",
+        ),
+        ScriptConfigReader(filename),
+    )
+    user_config = config_manager.get_config(hide_secrets=False)
 
     app_file_manager = AppFileManager(
         filename=filename,
@@ -86,6 +92,7 @@ def create_session(
             ),
         ),
         user_config,
+        config_manager=config_manager,
     )
 
     bridge = PyodideBridge(session)

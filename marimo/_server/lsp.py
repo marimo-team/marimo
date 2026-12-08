@@ -851,12 +851,18 @@ class CompositeLspServer(LspServer):
         self,
         config_reader: MarimoConfigManager,
         min_port: int,
+        *,
+        editor_port: int | None = None,
     ) -> None:
         self.config_reader = config_reader
         self.min_port = min_port
+        # The editor binds its port only after these probes run.
+        reserved_ports = {editor_port} if editor_port is not None else set()
 
         # Probing all interfaces can trigger the Windows firewall prompt.
-        last_free_port = find_free_port(min_port, addr="127.0.0.1")
+        last_free_port = find_free_port(
+            min_port, addr="127.0.0.1", exclude=reserved_ports
+        )
 
         # NOTE: we construct all servers up front regardless of whether they are enabled
         # in order to properly mount them as Starlette routes with their own ports
@@ -867,7 +873,7 @@ class CompositeLspServer(LspServer):
         self.servers: dict[str, LspServer] = {}
         for server_name, server_constructor in self.LANGUAGE_SERVERS.items():
             last_free_port = find_free_port(
-                last_free_port + 1, addr="127.0.0.1"
+                last_free_port + 1, addr="127.0.0.1", exclude=reserved_ports
             )
             self.servers[server_name] = server_constructor(last_free_port)
 
