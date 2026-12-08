@@ -4,6 +4,7 @@ import {
   act,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
 } from "@testing-library/react";
@@ -11,7 +12,7 @@ import { createStore, Provider } from "jotai";
 import { expect, it, vi } from "vitest";
 import { MockRequestClient } from "@/__mocks__/requests";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { alertAtom } from "@/core/alerts/state";
+import { alertAtom, useAlertActions } from "@/core/alerts/state";
 import {
   defaultUserConfig,
   type PackageManagerName,
@@ -22,6 +23,7 @@ import {
 } from "@/__mocks__/configuration";
 import { requestClientAtom } from "@/core/network/requests";
 import { sandboxAtom } from "@/core/packages/sandbox-state";
+import { Deferred } from "@/utils/Deferred";
 import { PackageAlert } from "../package-alert";
 
 vi.mock("@/hooks/usePackageMetadata", () => ({
@@ -81,14 +83,19 @@ function mountPackageAlert({
   return { client, store, replica };
 }
 
-it("passes server requirements to the installer with their extras and bounds", () => {
+it("keeps a server requirement visible until its installation finishes", async () => {
   const requirement = "pydantic-ai-slim[openai]>=2.34.0,<3.0.0";
-  const client = mountPackageAlert({
+  const { client, store } = mountPackageAlert({
     configuredManager: "uv",
     sandboxBackend: null,
     source: "server",
     packages: [requirement],
   });
+  const { result: actions } = renderHook(useAlertActions, {
+    wrapper: ({ children }) => <Provider store={store}>{children}</Provider>,
+  });
+  const installation = new Deferred<null>();
+  client.sendInstallMissingPackages.mockReturnValueOnce(installation.promise);
 
   expect(screen.getByText(requirement)).toBeVisible();
   expect(screen.queryByDisplayValue("latest")).not.toBeInTheDocument();
@@ -98,6 +105,19 @@ it("passes server requirements to the installer with their extras and bounds", (
     versions: { [requirement]: "" },
     source: "server",
   });
+  expect(screen.getByRole("button", { name: "Installing…" })).toBeDisabled();
+  act(() =>
+    actions.current.addMissingPackageAlert({
+      kind: "missing",
+      isolated: true,
+      source: "server",
+      packages: [requirement],
+    }),
+  );
+  expect(screen.getByText(requirement)).toBeVisible();
+
+  await act(async () => installation.resolve(null));
+  expect(screen.queryByText(requirement)).not.toBeInTheDocument();
 });
 
 it.each(["uv", "pixi"] as const)(

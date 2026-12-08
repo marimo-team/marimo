@@ -1,6 +1,7 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING
 
 from starlette.authentication import requires
@@ -178,13 +179,17 @@ async def install_missing_packages(request: Request) -> BaseResponse:
         app_state = AppState(request)
         enforce_consumer_capability(app_state, cmd)
         if cmd.versions:
-            before = loaded_versions_before_ai_install(cmd.versions)
+            before = await asyncio.to_thread(
+                loaded_versions_before_ai_install, cmd.versions
+            )
             try:
                 await install_packages_on_server(cmd.versions)
             finally:
+                restart_required = bool(before) and await asyncio.to_thread(
+                    loaded_versions_changed, before
+                )
                 if (
-                    before
-                    and loaded_versions_changed(before)
+                    restart_required
                     and (session := app_state.get_current_session())
                     is not None
                     and (session_id := app_state.get_current_session_id())

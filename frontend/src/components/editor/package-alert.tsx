@@ -7,6 +7,7 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   DownloadCloudIcon,
+  LoaderCircleIcon,
   PackageCheckIcon,
   PackageXIcon,
   PlusIcon,
@@ -23,6 +24,7 @@ import {
   FormItem,
   FormMessage,
 } from "@/components/ui/form";
+import { toast } from "@/components/ui/use-toast";
 import {
   type EnvironmentOperationAlert,
   isEnvironmentOperationAlert,
@@ -451,25 +453,42 @@ const InstallPackagesButton = ({
   source?: "kernel" | "server";
 }) => {
   const { sendInstallMissingPackages } = useRequestClient();
+  const [isInstalling, setIsInstalling] = useState(false);
   return (
     <Button
       variant="outline"
       data-testid="install-packages-button"
       size="sm"
+      disabled={isInstalling}
       onClick={async () => {
-        clearPackageAlert();
-
-        await sendInstallMissingPackages({
-          manager,
-          versions,
-          source,
-        }).catch((error) => {
+        if (source === "server") {
+          setIsInstalling(true);
+        } else {
+          clearPackageAlert();
+        }
+        try {
+          await sendInstallMissingPackages({ manager, versions, source });
+          if (source === "server") {
+            clearPackageAlert();
+            toast({ title: "Packages installed" });
+          }
+        } catch (error) {
           Logger.error(error);
-        });
+        } finally {
+          if (source === "server") {
+            setIsInstalling(false);
+          }
+        }
       }}
     >
-      <DownloadCloudIcon className="w-4 h-4 mr-2" />
-      <span className="font-semibold">Install</span>
+      {isInstalling ? (
+        <LoaderCircleIcon className="w-4 h-4 mr-2 animate-spin" />
+      ) : (
+        <DownloadCloudIcon className="w-4 h-4 mr-2" />
+      )}
+      <span className="font-semibold">
+        {isInstalling ? "Installing…" : "Install"}
+      </span>
     </Button>
   );
 };
