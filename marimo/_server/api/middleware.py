@@ -639,10 +639,7 @@ class ProxyMiddleware:
                 background=BackgroundTask(rp_resp.aclose),
             )
         except ConnectionRefusedError as e:
-            if self.connection_error_handler is not None:
-                response = self.connection_error_handler(e, request.url.path)
-            else:
-                raise
+            response = self.connection_error_handler(e, request.url.path)
 
         await response(scope, receive, send)
 
