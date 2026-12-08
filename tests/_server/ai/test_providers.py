@@ -431,16 +431,16 @@ def test_get_github_copilot_completion_provider() -> None:
 @pytest.mark.parametrize(
     ("model", "installed_version", "requirement"),
     [
-        ("openai/gpt-4o", "1.30.1", "pydantic-ai-slim[openai]>=2.34.0,<3.0.0"),
+        ("openai/gpt-4o", "1.30.1", "pydantic-ai-slim[openai]<3.0.0,>=2.34.0"),
         (
             "openrouter/gpt-4o",
             "1.30.1",
-            "pydantic-ai-slim[openrouter]>=2.34.0,<3.0.0",
+            "pydantic-ai-slim[openrouter]<3.0.0,>=2.34.0",
         ),
         (
             "github/gpt-5.4",
             "2.34.0",
-            "pydantic-ai-slim[openai]>=2.42.0,<3.0.0",
+            "pydantic-ai-slim[openai]<3.0.0,>=2.34.0,>=2.42.0",
         ),
     ],
 )

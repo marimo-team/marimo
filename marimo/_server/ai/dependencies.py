@@ -3,8 +3,13 @@ from __future__ import annotations
 
 import sys
 from importlib import metadata
+from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 from marimo._server.ai.ids import AiProviderId
+
+if TYPE_CHECKING:
+    from packaging.specifiers import SpecifierSet
 
 _NATIVE_PROVIDER_EXTRAS = frozenset(
     (
@@ -28,8 +33,37 @@ _NATIVE_PROVIDER_EXTRAS = frozenset(
     )
 )
 _PYDANTIC_AI = "pydantic-ai-slim"
-_MIN_VERSION = "2.34.0"
-_COPILOT_MIN_VERSION = "2.42.0"
+_GITHUB_COPILOT_MIN_VERSION = "2.42.0"
+_SOURCE_PYPROJECT = Path(__file__).parents[3] / "pyproject.toml"
+
+
+def _recommended_requirements() -> list[str]:
+    # A source checkout may run against another marimo's installed metadata.
+    if _SOURCE_PYPROJECT.is_file():
+        import tomllib
+
+        with _SOURCE_PYPROJECT.open("rb") as file:
+            project = tomllib.load(file).get("project", {})
+        if project.get("name") == "marimo":
+            return cast(
+                "list[str]", project["optional-dependencies"]["recommended"]
+            )
+    return metadata.requires("marimo") or []
+
+
+def _pydantic_ai_specifier() -> SpecifierSet:
+    from packaging.requirements import Requirement
+
+    for line in _recommended_requirements():
+        requirement = Requirement(line)
+        if requirement.name == _PYDANTIC_AI and (
+            requirement.marker is None
+            or requirement.marker.evaluate({"extra": "recommended"})
+        ):
+            return requirement.specifier
+    raise RuntimeError(
+        "marimo's recommended dependencies must declare pydantic-ai-slim."
+    )
 
 
 def get_missing_ai_requirement(provider: AiProviderId) -> str | None:
@@ -39,16 +73,16 @@ def get_missing_ai_requirement(provider: AiProviderId) -> str | None:
         extra = "google"
     else:
         extra = provider if provider in _NATIVE_PROVIDER_EXTRAS else "openai"
-    minimum = _COPILOT_MIN_VERSION if provider == "github" else _MIN_VERSION
-    bounds = f">={minimum},<3.0.0"
+    bounds = _pydantic_ai_specifier()
+    if provider == "github":
+        bounds = bounds & f">={_GITHUB_COPILOT_MIN_VERSION}"
     install_requirement = f"{_PYDANTIC_AI}[{extra}]{bounds}"
 
     try:
         installed = metadata.distribution(_PYDANTIC_AI)
     except metadata.PackageNotFoundError:
         return install_requirement
-    requirement = Requirement(install_requirement)
-    if not requirement.specifier.contains(installed.version):
+    if not bounds.contains(installed.version):
         return install_requirement
 
     if extra not in (installed.metadata.get_all("Provides-Extra") or ()):
