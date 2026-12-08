@@ -433,7 +433,7 @@ export class IslandsPyodideBridge implements RunRequests, EditRequests {
   public sendRunScratchpad = throwNotImplemented;
   public sendShutdown = throwNotImplemented;
   public sendFormat = throwNotImplemented;
-  public checkAiCompletionDependencies = async () => null;
+  public checkAiCompletionDependencies = async () => ({ requirement: null });
   public sendInstallMissingPackages = throwNotImplemented;
   public sendCodeCompletionRequest = throwNotImplemented;
   public saveUserConfig = throwNotImplemented;

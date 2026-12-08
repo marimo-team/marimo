@@ -292,6 +292,10 @@ class ProviderModelsResponse(msgspec.Struct, rename="camel"):
     models: list[ProviderModel]
 
 
+class AiCompletionDependenciesResponse(msgspec.Struct):
+    requirement: str | None
+
+
 class MCPStatusResponse(msgspec.Struct, rename="camel"):
     status: Literal["ok", "partial", "error"]
     error: str | None = None

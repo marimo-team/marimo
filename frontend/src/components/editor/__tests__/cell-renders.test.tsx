@@ -13,14 +13,17 @@ import { cellId } from "@/__tests__/branded";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { stagedAICellsAtom } from "@/core/ai/staged-cells";
 import { aiCompletionCellAtom } from "@/core/ai/state";
+import { alertAtom, getPackageAlert } from "@/core/alerts/state";
 import { notebookAtom } from "@/core/cells/cells";
 import { HTMLCellId } from "@/core/cells/ids";
 import * as notebookCode from "@/core/codemirror/copilot/getCodes";
 import { editorMountScheduler } from "@/core/codemirror/editor-mount-scheduler";
 import { setupNotebook } from "@/core/cells/__tests__/harness";
+import { mergeConfig, userConfigAtom } from "@/core/config/config";
 import { defaultUserConfig } from "@/core/config/config-schema";
 import { isPlatformMac } from "@/core/hotkeys/shortcuts";
 import { requestClientAtom } from "@/core/network/requests";
+import { Deferred } from "@/utils/Deferred";
 import { invariant } from "@/utils/invariant";
 import { Cell } from "../notebook-cell";
 
@@ -102,17 +105,47 @@ function completionResponse(code: string) {
   });
 }
 
-it("checks AI dependencies when the edit prompt opens", async () => {
+it("checks AI dependencies for the open edit prompt's current model", async () => {
   const { store, order } = await setup(1);
   const client = store.get(requestClientAtom);
   invariant(client, "The request client must be available");
-  const check = client.checkAiCompletionDependencies;
+  const check = vi.mocked(client.checkAiCompletionDependencies);
+  const first = new Deferred<{ requirement: string | null }>();
+  const anthropic = "pydantic-ai-slim[anthropic]>=2.34.0,<3.0.0";
+  check
+    .mockReturnValueOnce(first.promise)
+    .mockResolvedValueOnce({ requirement: anthropic })
+    .mockResolvedValueOnce({ requirement: null });
 
+  const setEditModel = (edit_model: string) =>
+    store.set(userConfigAtom, (config) =>
+      mergeConfig(config, { ai: { models: { edit_model } } }),
+    );
+
+  await act(async () => setEditModel("openai/gpt-4o"));
   expect(check).not.toHaveBeenCalled();
   await act(async () =>
     store.set(aiCompletionCellAtom, { cellId: order()[0] }),
   );
   expect(check).toHaveBeenCalledTimes(1);
+
+  await act(async () => setEditModel("anthropic/claude-opus-4-5"));
+  expect(check).toHaveBeenCalledTimes(2);
+  expect(getPackageAlert(store.get(alertAtom))).toMatchObject({
+    packages: [anthropic],
+    source: "server",
+  });
+
+  await act(async () =>
+    first.resolve({ requirement: "pydantic-ai-slim[openai]>=2.34.0,<3.0.0" }),
+  );
+  expect(getPackageAlert(store.get(alertAtom))).toMatchObject({
+    packages: [anthropic],
+  });
+
+  await act(async () => setEditModel("openrouter/openai/gpt-4o"));
+  expect(check).toHaveBeenCalledTimes(3);
+  expect(getPackageAlert(store.get(alertAtom))).toBeNull();
 });
 
 it("shares the tooltip hover delay across cells", async () => {
