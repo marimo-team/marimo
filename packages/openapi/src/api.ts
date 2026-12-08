@@ -139,7 +139,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** @description Offer to install the selected AI edit model's dependencies. */
+    /** @description Check the selected AI edit model's dependencies. */
     post: {
       parameters: {
         query?: never;
@@ -151,13 +151,13 @@ export interface paths {
       };
       requestBody?: never;
       responses: {
-        /** @description Checked dependencies and notified the editor if setup is required. */
+        /** @description The requirement to install if setup is required. */
         200: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            "application/json": components["schemas"]["SuccessResponse"];
+            "application/json": components["schemas"]["AiCompletionDependenciesResponse"];
           };
         };
       };
@@ -3701,6 +3701,10 @@ export interface components {
       schema?: components["schemas"]["SchemaTable"][];
       /** @default [] */
       variables?: (string | components["schemas"]["VariableContext"])[];
+    };
+    /** AiCompletionDependenciesResponse */
+    AiCompletionDependenciesResponse: {
+      requirement: string | null;
     };
     /**
      * AiCompletionRequest

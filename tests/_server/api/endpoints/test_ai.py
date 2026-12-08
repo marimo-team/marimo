@@ -204,15 +204,12 @@ def test_edit_dependency_check_uses_the_selected_model(
             "marimo._server.api.endpoints.ai.get_missing_ai_requirement",
             return_value=requirement,
         ) as check,
-        patch(
-            "marimo._server.api.endpoints.ai.notify_server_missing_packages"
-        ) as notify,
     ):
         response = client.post("/api/ai/completion/check", headers=HEADERS)
 
     assert response.status_code == 200, response.text
+    assert response.json() == {"requirement": requirement}
     check.assert_called_once_with(AiProviderId("google"))
-    assert notify.call_args.args[1:] == (SESSION_ID, [requirement])
 
 
 @pytest.mark.requires("openai", "pydantic_ai")

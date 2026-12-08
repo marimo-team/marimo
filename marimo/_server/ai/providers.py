@@ -895,13 +895,13 @@ class CustomProvider(OpenAIClientMixin, PydanticProvider["Provider"]):
 
         Reference: https://ai.pydantic.dev/models/openai/#openai-compatible-models
         """
-        from pydantic_ai.providers.openai import (
-            OpenAIProvider as PydanticOpenAI,
-        )
-
         # Try to infer the provider class
         provider_class = _try_infer_provider_class(self._provider_name)
         if provider_class is None:
+            from pydantic_ai.providers.openai import (
+                OpenAIProvider as PydanticOpenAI,
+            )
+
             # Unknown provider, fall back to OpenAI-compatible
             LOGGER.debug(
                 f"Unknown provider: {self._provider_name}. Falling back to OpenAIProvider."
@@ -965,12 +965,13 @@ class CustomProvider(OpenAIClientMixin, PydanticProvider["Provider"]):
         """
         from pydantic_ai import UserError
         from pydantic_ai.models import infer_model
-        from pydantic_ai.models.openai import OpenAIChatModel
 
         if (
             self._provider_name == "deepseek"
             and self.model == "deepseek-flash"
         ):
+            from pydantic_ai.models.openai import OpenAIChatModel
+
             # Remove once pydantic/pydantic-ai#8353 fixes this model's profile.
             return OpenAIChatModel(
                 model_name=self.model,
@@ -993,6 +994,8 @@ class CustomProvider(OpenAIClientMixin, PydanticProvider["Provider"]):
             LOGGER.error(
                 f"Error creating model: {e}. Falling back to OpenAIChatModel."
             )
+
+        from pydantic_ai.models.openai import OpenAIChatModel
 
         return OpenAIChatModel(model_name=self.model, provider=self.provider)
 
