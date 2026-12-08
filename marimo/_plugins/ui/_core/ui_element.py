@@ -309,8 +309,11 @@ class UIElement(Html, Generic[S, T]):
     def _report_model(self) -> None:
         if not self._model_enabled:
             return
+        import msgspec
+
         from marimo._core import protocol
         from marimo._messaging.context import EXECUTION_CTX
+        from marimo._messaging.msgspec_encoder import encode_json_bytes
         from marimo._messaging.notification import ModelReportedNotification
         from marimo._messaging.notification_utils import broadcast_notification
 
@@ -325,8 +328,18 @@ class UIElement(Html, Generic[S, T]):
                 model=protocol.Model(
                     id=protocol.ModelId(self._id),
                     contract=self._model_contract,
-                    config={**self._component_args, "label": self._args.label},
-                    state={"value": self._value_frontend},
+                    config=msgspec.json.decode(
+                        encode_json_bytes(
+                            {**self._component_args, "label": self._args.label}
+                        ),
+                        type=dict[str, protocol.JsonValue],
+                    ),
+                    state={
+                        "value": msgspec.json.decode(
+                            encode_json_bytes(self._value_frontend),
+                            type=protocol.JsonValue,
+                        )
+                    },
                 ),
             )
         )
@@ -551,10 +564,7 @@ class UIElement(Html, Generic[S, T]):
         result = cls.__new__(cls)
         if memo is None:
             memo = {}
-        if basis is None:
-            basis = result
-
-        memo[id(basis)] = result
+        memo[id(result if basis is None else basis)] = result
         for k, v in data.items():
             if isinstance(v, RuntimeContext):
                 setattr(result, k, v)
@@ -597,8 +607,11 @@ class UIElement(Html, Generic[S, T]):
 
         # Use the newly constructed arguments, instead of the one in the naive deepcopy.
         result._args = args
-        # Composite widgets route writes through the parent.
-        result._model_contract = None
+        if basis is None:
+            result._reported_execution = None
+        else:
+            # Composite widgets route writes through the parent.
+            result._model_contract = None
         result._initialize(args)
         return result
 

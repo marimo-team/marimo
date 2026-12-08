@@ -1,6 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 import { atom, useAtomValue, useStore } from "jotai";
-import { type JSX, useState } from "react";
+import { type JSX, useEffect, useId, useState } from "react";
 import useEvent from "react-use-event-hook";
 import {
   activeNotebookFrameAtom,
@@ -37,13 +37,22 @@ export function ModelPluginSlot<S>({
   model: NonNullable<IPlugin<S>["model"]>;
   initialValue: S;
   children: (
-    binding: Pick<IPluginProps<S, unknown>, "value" | "readOnly" | "setValue">,
+    binding: Pick<
+      IPluginProps<S, unknown>,
+      "value" | "readOnly" | "setValue" | "setPreview"
+    >,
   ) => JSX.Element;
 }) {
   const record = useRecord(id);
   const draft = useDraft(id);
   const writable = useAtomValue(writableAtom);
   const store = useStore();
+  const owner = useId();
+  const replica = useAtomValue(activeNotebookReplicaAtom);
+  useEffect(
+    () => () => replica?.previewModelValue(id, owner),
+    [replica, id, owner],
+  );
   const [lastConfirmed, setLastConfirmed] = useState(() => initialValue);
   const confirmed = record?.state.value;
   const valid = record?.contract === model.contract && model.isValue(confirmed);
@@ -51,7 +60,6 @@ export function ModelPluginSlot<S>({
     setLastConfirmed(() => confirmed);
   }
   const setValue: Setter<S> = useEvent((update) => {
-    const replica = store.get(activeNotebookReplicaAtom);
     if (!replica) {
       return;
     }
@@ -69,6 +77,13 @@ export function ModelPluginSlot<S>({
   const value = valid ? confirmed : lastConfirmed;
   return children({
     value: valid && draft && model.isValue(draft.value) ? draft.value : value,
+    setPreview: (value) => {
+      if (value === undefined) {
+        replica?.previewModelValue(id, owner);
+      } else if (valid && writable && model.isValue(value)) {
+        replica?.previewModelValue(id, owner, value);
+      }
+    },
     readOnly: !writable || !valid,
     setValue,
   });

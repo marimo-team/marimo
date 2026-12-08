@@ -236,7 +236,7 @@ describe("NotebookEvents", () => {
             fixtures,
           ),
           "utf8",
-        ) + "\n\n",
+        ),
       );
       await vi.waitFor(() => expect(events.cursor).toBe("49"));
       expect(

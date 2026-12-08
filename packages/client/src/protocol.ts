@@ -1487,6 +1487,11 @@ export const ModelId = zod
 export type ModelId = zod.input<typeof ModelId>;
 export type ModelIdOutput = zod.output<typeof ModelId>;
 
+export const JsonValue = zod.json();
+
+export type JsonValue = zod.input<typeof JsonValue>;
+export type JsonValueOutput = zod.output<typeof JsonValue>;
+
 export const Model = zod
   .object({
     id: ModelId,
@@ -1497,12 +1502,12 @@ export const Model = zod
         "Names the published definition of this model's `config`, `state`, and functions, such as `marimo.ui.slider.v1`. Producers use a namespace they control and a major version. Clients keep a model whose contract they do not recognize and do not write to it.",
       ),
     config: zod
-      .looseObject({})
+      .record(zod.string(), JsonValue)
       .describe(
         "What the model was constructed with, as its contract defines. Clients cannot write it.",
       ),
     state: zod
-      .looseObject({})
+      .record(zod.string(), JsonValue)
       .describe(
         "The model's current state, as its contract defines. Clients request changes with `model.update`.",
       ),
@@ -1605,11 +1610,6 @@ export type MarimoBreakpointsEvent = zod.input<typeof MarimoBreakpointsEvent>;
 export type MarimoBreakpointsEventOutput = zod.output<
   typeof MarimoBreakpointsEvent
 >;
-
-export const JsonValue = zod.json();
-
-export type JsonValue = zod.input<typeof JsonValue>;
-export type JsonValueOutput = zod.output<typeof JsonValue>;
 
 export const ConfigurationSource = zod.object({
   id: zod.string(),
@@ -1751,7 +1751,7 @@ export const ModelUpdate = zod
     id: ModelId,
     outcome: ModelOutcome,
     state: zod
-      .looseObject({})
+      .record(zod.string(), JsonValue)
       .describe("The confirmed values of the members named by the write."),
   })
   .describe(
@@ -2751,7 +2751,7 @@ export type SendModelRequestOutput = zod.output<typeof SendModelRequest>;
 export const UpdateModelRequest = zod
   .strictObject({
     state: zod
-      .looseObject({})
+      .record(zod.string(), JsonValue)
       .describe(
         "The members to change. Each replaces the member of the same name; members left out are unchanged, and null is a value.",
       ),

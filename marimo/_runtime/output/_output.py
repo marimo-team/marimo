@@ -1,6 +1,8 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from marimo._messaging.cell_output import CellChannel
 from marimo._messaging.command_output import console_notification
 from marimo._messaging.notification_utils import (
@@ -14,11 +16,35 @@ from marimo._runtime.context import get_context
 from marimo._runtime.context.types import ContextNotInitializedError
 from marimo._types.ids import CellId_t
 
+if TYPE_CHECKING:
+    from typing import Any
+
+    from marimo._plugins.ui._core.ui_element import UIElement
+
 
 def write_internal(cell_id: CellId_t, value: object) -> None:
     output = formatting.try_format(value)
     if output.traceback is not None:
         write_traceback(output.traceback)
+    models = broadcast_output(cell_id, output)
+    if (cell := get_context().graph.cells.get(cell_id)) is not None:
+        cell.set_output(models or None)
+
+
+def broadcast_output(
+    cell_id: CellId_t, output: formatting.FormattedOutput
+) -> tuple[UIElement[Any, Any], ...]:
+    models: tuple[UIElement[Any, Any], ...] = ()
+    if (
+        output.mimetype == "text/html"
+        and isinstance(output.data, str)
+        and "<marimo-ui-element " in output.data
+    ):
+        models = tuple(
+            get_context().ui_element_registry.models_in_html(output.data)
+        )
+        for model in models:
+            model._report_model()
     CellNotificationUtils.broadcast_output(
         channel=CellChannel.OUTPUT,
         mimetype=output.mimetype,
@@ -26,6 +52,7 @@ def write_internal(cell_id: CellId_t, value: object) -> None:
         cell_id=cell_id,
         status=None,
     )
+    return models
 
 
 @mddoc

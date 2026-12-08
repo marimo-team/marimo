@@ -115,7 +115,12 @@ export function createModelRpc(
     },
     reset() {
       for (const key of pending.keys()) {
-        fail(key, new Error("Model connection ended"));
+        fail(
+          key,
+          new Error(
+            "Model connection ended. The function may have run and its outcome is unknown.",
+          ),
+        );
       }
     },
   };

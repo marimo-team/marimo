@@ -97,3 +97,11 @@ async def open_host(
             timeout=15,
         )
         yield app, notebook.id, events
+
+
+def cell_ids(snapshot: Response) -> list[str]:
+    return [
+        record["data"]["cell"]["id"]
+        for record in snapshot.records
+        if record.get("event") == "cell"
+    ]

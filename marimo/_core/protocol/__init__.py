@@ -1103,7 +1103,7 @@ class MethodNotAllowedProblem(
 
 class Model(Struct, frozen=True):
     config: Annotated[
-        dict[str, Any],
+        dict[str, JsonValue],
         Meta(
             description="What the model was constructed with, as its contract defines. Clients cannot write it."
         ),
@@ -1117,7 +1117,7 @@ class Model(Struct, frozen=True):
     ]
     id: ModelId
     state: Annotated[
-        dict[str, Any],
+        dict[str, JsonValue],
         Meta(
             description="The model's current state, as its contract defines. Clients request changes with `model.update`."
         ),
@@ -1233,7 +1233,7 @@ class ModelUpdate(Struct, frozen=True):
     id: ModelId
     outcome: ModelOutcome
     state: Annotated[
-        dict[str, Any],
+        dict[str, JsonValue],
         Meta(
             description="The confirmed values of the members named by the write."
         ),
@@ -2104,7 +2104,7 @@ Problem: TypeAlias = Annotated[
 
 class UpdateModelRequest(Struct, frozen=True, forbid_unknown_fields=True):
     state: Annotated[
-        dict[str, Any],
+        dict[str, JsonValue],
         Meta(
             description="The members to change. Each replaces the member of the same name; members left out are unchanged, and null is a value."
         ),

@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from tests._server.host.drive import finished, request, wait_for
-from tests._server.host.live import AUTH, key, open_host
+from tests._server.host.live import AUTH, cell_ids, key, open_host
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -114,6 +114,8 @@ def _(s):
             for request_id, value, outcome in [
                 ("good", 4, "applied"),
                 ("bad", "abc", "failed"),
+                ("numeric-string", "4", "failed"),
+                ("boolean", True, "failed"),
             ]:
                 response = await finished(
                     app,
@@ -156,7 +158,7 @@ def _(s):
                     "value": 4
                 }
             await run_cells(app, base, first, cells, "rerun")
-            # The rerun is a barrier after both writes. Only the successful
+            # The rerun is a barrier after the writes. Only the successful
             # write scheduled a dependent execution between the two cell runs.
             prints = [
                 r["data"]["console"]["content"]["text"].strip()
@@ -225,8 +227,42 @@ def _(s):
             )
 
 
+async def test_restored_slider_publishes_its_own_model(tmp_path: Path) -> None:
+    source = """import marimo
+app = marimo.App()
+
+@app.cell
+def _():
+    import marimo as mo
+    from marimo._save.stubs.ui_element_stub import UIElementStub
+    slider = mo.ui.slider(0, 10, value=3)
+    restored = UIElementStub(slider).load()
+    return restored, slider
+"""
+    async with open_host(tmp_path, source) as (app, notebook_id, events):
+        base = f"/notebooks/{notebook_id}"
+        await run_cells(app, base, events, cell_ids(events), "restore")
+        async with model_stream(app, base) as snapshot:
+            models = [
+                r["data"]["model"]
+                for r in snapshot.records
+                if r.get("event") == "model"
+            ]
+            assert len({model["id"] for model in models}) == 2
+            assert all(
+                model["contract"] == "marimo.ui.slider.v1"
+                and model["state"] == {"value": 3}
+                for model in models
+            )
+
+
+@pytest.mark.parametrize(
+    "display",
+    ["mo.hstack([s])", "mo.output.append(s)", "mo.output.replace(s)"],
+)
 async def test_slider_lifetime_follows_last_reporting_execution(
     tmp_path: Path,
+    display: str,
 ) -> None:
     source = """import marimo
 app = marimo.App()
@@ -239,10 +275,14 @@ def _():
 
 @app.cell
 def _(mo, s):
-    mo.hstack([s])
+    DISPLAY
     return
 """
-    async with open_host(tmp_path, source) as (app, notebook_id, events):
+    async with open_host(tmp_path, source.replace("DISPLAY", display)) as (
+        app,
+        notebook_id,
+        events,
+    ):
         base = f"/notebooks/{notebook_id}"
         cells = [
             r["data"]["cell"]["id"]
@@ -297,6 +337,7 @@ def _():
     import marimo as mo
     _discard = mo.ui.slider(0, 10, value=7, label="collected")
     del _discard
+    mo.output.append(mo.ui.slider(0, 10, label="replaced"))
     mo.hstack([mo.ui.slider(steps=[1, 3, 9], label="shown")])
     return
 """

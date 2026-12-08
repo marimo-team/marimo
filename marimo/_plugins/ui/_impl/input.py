@@ -24,7 +24,11 @@ from marimo._data.series import (
 from marimo._dependencies.dependencies import DependencyManager
 from marimo._output.rich_help import mddoc
 from marimo._plugins.core.web_component import JSONType
-from marimo._plugins.ui._core.ui_element import S as JSONTypeBound, UIElement
+from marimo._plugins.ui._core.ui_element import (
+    MarimoConvertValueException,
+    S as JSONTypeBound,
+    UIElement,
+)
 from marimo._plugins.validators import (
     validate_between_range,
     validate_range,
@@ -379,6 +383,15 @@ class slider(UIElement[Numeric, Numeric]):
             )
         label = kwargs.pop("label", info.label)
         return slider(start=start, stop=stop, label=label, **kwargs)
+
+    def _update(self, value: Numeric) -> None:
+        if self._model_enabled and (
+            isinstance(value, bool) or not isinstance(value, (int, float))
+        ):
+            raise MarimoConvertValueException(
+                "Expected a numeric slider value"
+            )
+        super()._update(value)
 
     def _convert_value(self, value: Numeric) -> Numeric:
         if self._mapping is not None:
