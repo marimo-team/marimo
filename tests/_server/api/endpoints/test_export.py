@@ -1074,7 +1074,7 @@ def test_auto_export_html(client: TestClient, temp_marimo_file: str) -> None:
         )
     )
 
-    # CI copies the unbuilt index.html, which has no relative asset URLs.
+    # Use a built template so the exporter has relative asset URLs to rewrite.
     template = (
         Path(__file__).parents[2] / "templates" / "data" / "index.html"
     ).read_text(encoding="utf-8")
