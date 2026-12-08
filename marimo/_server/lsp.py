@@ -929,30 +929,7 @@ class CompositeLspServer(LspServer):
             if not self._is_enabled(config, server_id):
                 continue
 
-            is_running = server.is_running()
-
-            # Determine server status
-            server_status: LspServerStatus
-            last_ping_ms: float | None = None
-
-            if server.has_failed():
-                server_status = "crashed"
-            elif not is_running:
-                server_status = "stopped"
-            else:
-                # Process is running - check responsiveness
-                is_responsive, last_ping_ms = await server.ping()
-                server_status = "running" if is_responsive else "unresponsive"
-
-            server_healths.append(
-                LspServerHealth(
-                    server_id=LspServerId(server_id),
-                    status=server_status,
-                    port=server.port,
-                    last_ping_ms=last_ping_ms,
-                    started_at=server._started_at,
-                )
-            )
+            server_healths.append(await server.server_health())
 
         # Determine aggregate status
         status: Literal["healthy", "degraded", "unhealthy"]
