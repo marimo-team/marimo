@@ -302,8 +302,7 @@ class BaseLspServer(LspServer):
         # Process is running - will need to check responsiveness externally
         return "running"
 
-    async def get_health(self) -> LspHealthResponse:
-        """Get health status of this single LSP server."""
+    async def server_health(self) -> LspServerHealth:
         is_running = self.is_running()
 
         # Determine server status
@@ -319,7 +318,7 @@ class BaseLspServer(LspServer):
             is_responsive, last_ping_ms = await self.ping()
             server_status = "running" if is_responsive else "unresponsive"
 
-        server_health = LspServerHealth(
+        return LspServerHealth(
             server_id=LspServerId(self.id),
             status=server_status,
             port=self.port,
@@ -327,8 +326,12 @@ class BaseLspServer(LspServer):
             started_at=self._started_at,
         )
 
+    async def get_health(self) -> LspHealthResponse:
+        """Get health status of this single LSP server."""
+        server_health = await self.server_health()
+
         status: Literal["healthy", "degraded", "unhealthy"]
-        if server_status == "running":
+        if server_health.status == "running":
             status = "healthy"
         else:
             status = "unhealthy"
