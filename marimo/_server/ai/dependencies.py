@@ -9,8 +9,10 @@ from importlib.metadata import (
     version,
 )
 
-from marimo._dependencies.dependencies import get_marimo_extra_requirement
 from marimo._server.ai.ids import AiProviderId
+
+# The AI SDK compatibility check compares this with marimo[recommended].
+PYDANTIC_AI_VERSION_RANGE = ">=2.34.0,<3.0.0"
 
 _NATIVE_PROVIDER_EXTRAS = frozenset(
     (
@@ -39,19 +41,13 @@ _GITHUB_COPILOT_MIN_VERSION = "2.42.0"
 
 def get_missing_ai_requirement(provider: AiProviderId) -> str | None:
     from packaging.requirements import Requirement
-
-    declaration = get_marimo_extra_requirement("recommended", _PYDANTIC_AI)
-    if declaration is None:
-        raise RuntimeError(
-            "Could not find pydantic-ai-slim in marimo's recommended package metadata. "
-            "Install marimo or install the current checkout in editable mode."
-        )
+    from packaging.specifiers import SpecifierSet
 
     if provider == "google-cloud":
         extra = "google"
     else:
         extra = provider if provider in _NATIVE_PROVIDER_EXTRAS else "openai"
-    bounds = Requirement(declaration).specifier
+    bounds = SpecifierSet(PYDANTIC_AI_VERSION_RANGE)
     if provider == "github":
         bounds = bounds & f">={_GITHUB_COPILOT_MIN_VERSION}"
     install_requirement = f"{_PYDANTIC_AI}[{extra}]{bounds}"
