@@ -4,11 +4,11 @@ from __future__ import annotations
 from email.message import Message
 from importlib.metadata import PackageNotFoundError
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 import pytest
 
+from marimo._dependencies.dependencies import get_marimo_extra_requirement
 from marimo._server.ai.dependencies import (
     get_missing_ai_requirement,
     loaded_versions_before_ai_install,
@@ -16,13 +16,10 @@ from marimo._server.ai.dependencies import (
 )
 from marimo._server.ai.ids import AiProviderId
 
-if TYPE_CHECKING:
-    from pathlib import Path
-
 
 def test_missing_pydantic_ai_offers_version_and_provider_extra() -> None:
     with patch(
-        "marimo._server.ai.dependencies.metadata.distribution",
+        "marimo._server.ai.dependencies.distribution",
         side_effect=PackageNotFoundError,
     ):
         assert get_missing_ai_requirement(AiProviderId("google")) == (
@@ -30,28 +27,32 @@ def test_missing_pydantic_ai_offers_version_and_provider_extra() -> None:
         )
 
 
-def test_packaged_marimo_declares_the_install_range(tmp_path: Path) -> None:
-    with (
-        patch(
-            "marimo._server.ai.dependencies._SOURCE_PYPROJECT",
-            tmp_path / "pyproject.toml",
-        ),
-        patch(
-            "marimo._server.ai.dependencies.metadata.requires",
-            return_value=[
-                "pydantic-ai-slim>=3.0.0; extra == 'other'",
-                "pydantic-ai-slim[openai]>=2.50.0,<3.0.0; extra == 'recommended'",
-            ],
-        ) as requires,
-        patch(
-            "marimo._server.ai.dependencies.metadata.distribution",
-            side_effect=PackageNotFoundError,
-        ),
-    ):
-        assert get_missing_ai_requirement(AiProviderId("google")) == (
-            "pydantic-ai-slim[google]<3.0.0,>=2.50.0"
-        )
-    requires.assert_called_once_with("marimo")
+def test_ai_install_uses_cached_marimo_requirement() -> None:
+    get_marimo_extra_requirement.cache_clear()
+    try:
+        with (
+            patch(
+                "marimo._dependencies.dependencies.importlib.metadata.requires",
+                return_value=[
+                    "pydantic-ai-slim>=3.0.0",
+                    "pydantic-ai-slim>=3.0.0; extra == 'other'",
+                    "pydantic-ai-slim[openai]>=2.50.0,<3.0.0; extra == 'recommended'",
+                ],
+            ) as requires,
+            patch(
+                "marimo._server.ai.dependencies.distribution",
+                side_effect=PackageNotFoundError,
+            ),
+        ):
+            assert get_missing_ai_requirement(AiProviderId("google")) == (
+                "pydantic-ai-slim[google]<3.0.0,>=2.50.0"
+            )
+            assert get_missing_ai_requirement(AiProviderId("openrouter")) == (
+                "pydantic-ai-slim[openrouter]<3.0.0,>=2.50.0"
+            )
+        requires.assert_called_once_with("marimo")
+    finally:
+        get_marimo_extra_requirement.cache_clear()
 
 
 @pytest.mark.parametrize(
@@ -79,11 +80,11 @@ def test_checks_dependencies_for_selected_extra(
     sdk_version_or_error = sdk_version or PackageNotFoundError("openai")
     with (
         patch(
-            "marimo._server.ai.dependencies.metadata.distribution",
+            "marimo._server.ai.dependencies.distribution",
             return_value=installed,
         ),
         patch(
-            "marimo._server.ai.dependencies.metadata.version",
+            "marimo._server.ai.dependencies.version",
             side_effect=[sdk_version_or_error],
         ) as version,
     ):
@@ -125,11 +126,11 @@ def test_checks_core_and_native_provider_requirements(
 
     with (
         patch(
-            "marimo._server.ai.dependencies.metadata.distribution",
+            "marimo._server.ai.dependencies.distribution",
             return_value=installed,
         ),
         patch(
-            "marimo._server.ai.dependencies.metadata.version",
+            "marimo._server.ai.dependencies.version",
             side_effect=get_version,
         ),
     ):
@@ -144,14 +145,14 @@ def test_detects_upgraded_distributions_already_loaded_on_the_server() -> None:
     versions = {"pytest": "8.0.0", "unloaded-test-distribution": "1.0.0"}
     with (
         patch(
-            "marimo._server.ai.dependencies.metadata.packages_distributions",
+            "marimo._server.ai.dependencies.packages_distributions",
             return_value={
                 "pytest": ["pytest"],
                 "unloaded_test_module": ["unloaded-test-distribution"],
             },
         ),
         patch(
-            "marimo._server.ai.dependencies.metadata.version",
+            "marimo._server.ai.dependencies.version",
             side_effect=versions.__getitem__,
         ),
     ):
