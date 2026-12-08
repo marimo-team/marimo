@@ -133,6 +133,7 @@ export interface NotebookReplica {
   /** Live attachments, empty until the stream is ready or while disconnected. */
   readonly attachmentsAtom: Atom<readonly Attachment[]>;
   readonly modelDraftsAtom: Atom<ReadonlyMap<string, { value: JsonValue }>>;
+  previewModelValue(id: string, owner: string, value?: JsonValue): void;
   writeModelValue(id: string, value: JsonValue): void;
   callModel(
     id: string,
@@ -390,6 +391,7 @@ export function createNotebookReplica(
     modelsAtom,
     modelDraftsAtom: modelDrafts.drafts,
     writeModelValue: modelDrafts.write,
+    previewModelValue: modelDrafts.preview,
     callModel: modelRpc.call,
     runtimeAtom,
     executionsAtom,

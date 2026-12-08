@@ -25,8 +25,8 @@ from marimo._plugins.ui._impl.anywidget.utils import (
     is_writable_buffer_path,
 )
 from marimo._runtime.commands import (
-    ModelCommand,
     ModelUpdateMessage,
+    SendModelCommand,
 )
 from marimo._types.ids import WidgetModelId
 from marimo._utils.code import hash_code
@@ -54,7 +54,7 @@ class MarimoCommManager:
 
     def receive_comm_message(
         self,
-        command: ModelCommand,
+        command: SendModelCommand,
     ) -> tuple[str | None, dict[str, Any] | None]:
         """Receive a message from the frontend and forward to the comm.
 

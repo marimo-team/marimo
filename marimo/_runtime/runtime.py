@@ -2686,7 +2686,7 @@ class Kernel:
                             (request.model_id, request.state["value"]),
                         ]
                     ),
-                    notify_frontend=True,
+                    notify_frontend=False,
                     model_request_id=request.request_id,
                 )
                 return

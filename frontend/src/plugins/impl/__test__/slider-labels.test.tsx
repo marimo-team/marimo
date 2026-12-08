@@ -112,24 +112,24 @@ describe("SliderPlugin accessible labels", () => {
 
   test("preserves mapped values while naming the index-space thumb", () => {
     const initial = props("Mapped price");
-    render(
-      plugin.render({
-        ...initial,
-        value: 1,
-        data: {
-          ...initial.data,
-          start: 0,
-          stop: 2,
-          steps: [10, 20, 50],
-          showValue: true,
-        },
-      }),
-    );
+    const mapped = {
+      ...initial,
+      value: 1,
+      data: {
+        ...initial.data,
+        start: 0,
+        stop: 2,
+        steps: [10, 20, 50],
+        showValue: true,
+      },
+    };
+    const { rerender } = render(plugin.render(mapped));
     expect(screen.getByText("20")).toBeInTheDocument();
     fireEvent.keyDown(screen.getByRole("slider", { name: "Mapped price" }), {
       key: "ArrowRight",
     });
     expect(initial.setValue).toHaveBeenCalledWith(2);
+    rerender(plugin.render({ ...mapped, value: 2 }));
     expect(screen.getByRole("slider")).toHaveAttribute("aria-valuenow", "2");
     expect(screen.getByRole("tooltip")).toHaveTextContent("50");
   });

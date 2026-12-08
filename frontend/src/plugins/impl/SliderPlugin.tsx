@@ -73,12 +73,14 @@ export class SliderPlugin implements IPlugin<T, Data> {
         value={props.value}
         setValue={props.setValue}
         valueMap={valueMap}
+        setSharedPreview={props.setPreview}
       />
     );
   }
 }
 
 interface SliderProps extends Data {
+  setSharedPreview?: (value: number | undefined) => void;
   value: T;
   setValue: (value: T) => void;
   valueMap: (sliderValue: number) => number;
@@ -147,6 +149,7 @@ function computeStepsConfig(steps: T[] | null): StepsConfig | null {
 const SliderComponent = ({
   label,
   setValue,
+  setSharedPreview,
   value,
   start,
   stop,
@@ -167,7 +170,13 @@ const SliderComponent = ({
 
   const [preview, setPreview] = useInternalStateWithSync(value);
   const [dragging, setDragging] = useState(false);
-  const internalValue = debounce && dragging && !disabled ? preview : value;
+  const internalValue =
+    debounce && dragging && !disabled && !setSharedPreview ? preview : value;
+
+  const endDrag = () => {
+    setDragging(false);
+    setSharedPreview?.(undefined);
+  };
 
   const stepsConfig = useMemo(() => computeStepsConfig(steps), [steps]);
   const stepDigits = countFractionDigits(step ?? 0);
@@ -274,12 +283,18 @@ const SliderComponent = ({
             setPreview(value);
             setDragging(true);
           }}
-          onPointerCancel={() => setDragging(false)}
-          onLostPointerCapture={() => setDragging(false)}
+          onPointerCancel={endDrag}
+          onLostPointerCapture={endDrag}
           // Triggered on all value changes
           onValueChange={([nextValue]: number[]) => {
             if (debounce) {
-              setPreview(nextValue);
+              if (setSharedPreview) {
+                if (dragging) {
+                  setSharedPreview(nextValue);
+                }
+              } else {
+                setPreview(nextValue);
+              }
             } else {
               setValue(nextValue);
             }
@@ -288,6 +303,7 @@ const SliderComponent = ({
           onValueCommit={([nextValue]: [number]) => {
             if (debounce) {
               setValue(nextValue);
+              endDrag();
             }
           }}
           valueMap={valueMap} // Pass valueMap to Slider

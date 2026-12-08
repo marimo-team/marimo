@@ -21,6 +21,8 @@ export interface IPluginProps<S, D, F = {}> {
   host: HTMLElement;
   /** The host currently disallows edits to this model. */
   readOnly?: boolean;
+  /** Share a temporary value across mounted views until the drag ends. */
+  setPreview?: (value: S | undefined) => void;
   /**
    * The state of the plugin.
    */

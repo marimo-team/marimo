@@ -227,7 +227,7 @@ describe("NotebookReplica model RPC", () => {
   });
 
   it.each([
-    [{ event: "reset", data: {} }, "Model connection ended"],
+    [{ event: "reset", data: {} }, "outcome is unknown"],
     [
       { event: "model.removed", id: "2", data: { id: table.id, time } },
       "Model was removed",

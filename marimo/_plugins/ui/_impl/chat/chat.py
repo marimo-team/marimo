@@ -286,15 +286,23 @@ class chat(UIElement[dict[str, Any], list[ChatMessage]]):
         return GetChatHistoryResponse(messages=self._chat_history)
 
     def _delete_chat_history(self, _args: EmptyArgs) -> None:
-        self._value = self._chat_history = []
+        self._set_remaining_messages([])
 
     def _delete_chat_message(self, args: DeleteChatMessageRequest) -> None:
         index = args.index
         if index < 0 or index >= len(self._chat_history):
             raise ValueError("Invalid message index")
 
-        del self._chat_history[index]
-        self._value = self._chat_history
+        remaining = self._chat_history.copy()
+        del remaining[index]
+        self._set_remaining_messages(remaining)
+
+    def _set_remaining_messages(self, messages: list[ChatMessage]) -> None:
+        if self._model_enabled:
+            self._update_chat_history(messages)
+        else:
+            # The legacy editor submits its own value update after deletion.
+            self._value = self._chat_history = messages
 
     def _send_chat_message(
         self,

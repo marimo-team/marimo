@@ -945,7 +945,21 @@ class ModelCustomMessage(
 ModelMessage = ModelUpdateMessage | ModelCustomMessage
 
 
-class ModelCommand(Command):
+class SendModelCommand(Command):
+    """Deliver a host message in the same control queue as model writes."""
+
+    model_id: WidgetModelId
+    message: ModelMessage
+    buffers: list[bytes]
+
+    def into_comm_payload(self) -> dict[str, Any]:
+        return {
+            "content": self.message.into_comm_payload_content(),
+            "buffers": self.buffers,
+        }
+
+
+class ModelCommand(SendModelCommand):
     """Widget model message command.
 
     Handles widget model communication between frontend and backend.
@@ -957,16 +971,7 @@ class ModelCommand(Command):
         token: Unique identifier for deduplication across dual queues.
     """
 
-    model_id: WidgetModelId
-    message: ModelMessage
-    buffers: list[bytes]
     token: str = msgspec.field(default_factory=lambda: str(uuid4()))
-
-    def into_comm_payload(self) -> dict[str, Any]:
-        return {
-            "content": self.message.into_comm_payload_content(),
-            "buffers": self.buffers,
-        }
 
 
 # Commands that can be batched and merged (last-write-wins) by the
@@ -1026,6 +1031,7 @@ NotebookCommand = (
     | StopKernelCommand
     | CancelRunCommand
     | UpdateModelCommand
+    | SendModelCommand
     | InvokeModelFunctionCommand
 )
 """Commands whose subject is the whole notebook, issued by its owner.

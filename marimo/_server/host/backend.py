@@ -32,8 +32,8 @@ from marimo._runtime.commands import (
     ExecuteCellsCommand,
     ExecuteScratchpadCommand,
     HTTPRequest,
-    ModelCommand,
     ModelCustomMessage,
+    SendModelCommand,
     UpdateModelCommand,
 )
 from marimo._server.host.events import notification_event
@@ -452,7 +452,7 @@ class SessionBackend(SessionConsumer):
             except msgspec.ValidationError as exc:
                 raise Invalid(str(exc)) from exc
             self.apply(
-                ModelCommand(
+                SendModelCommand(
                     model_id=WidgetModelId(model_id),
                     message=ModelCustomMessage(content=custom.content),
                     buffers=buffers,

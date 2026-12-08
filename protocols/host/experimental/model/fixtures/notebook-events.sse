@@ -43,3 +43,4 @@ data: {"id":"Hbol-x7Qa","request_id":"9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d","tim
 id: 49
 event: model
 data: {"model":{"id":"Hbol-m2Lp","contract":"marimo.ui.slider.v1","config":{"start":0,"stop":10,"step":1,"label":"x"},"state":{"value":3}},"request_id":"9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d","time":"2026-10-01T09:22:00Z"}
+

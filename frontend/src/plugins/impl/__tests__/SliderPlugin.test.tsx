@@ -2,6 +2,7 @@
 
 import { Provider, atom, createStore } from "jotai";
 import type { ModelOutput } from "@marimo-team/client/protocol";
+import { createModelDrafts } from "@/core/notebook/replica/model-drafts";
 import { MockExecutions } from "@/__mocks__/executions";
 import {
   activeNotebookFrameAtom,
@@ -138,81 +139,104 @@ describe("SliderPlugin", () => {
     };
   };
 
-  it("follows host records and sends only user input through the replica", () => {
-    const viewStore = createStore();
-    const frame = MockExecutions.seed(viewStore, []);
-    const writeModelValue = vi.fn();
+  it.each([false, true])(
+    "shares the model preview and submits edits (debounce=%s)",
+    (debounce) => {
+      const viewStore = createStore();
+      const frame = MockExecutions.seed(viewStore, []);
+      const writes = createModelDrafts(viewStore, () => ({
+        updateModel: async () => ({
+          ok: true,
+          status: 202,
+          data: { id: "m1", request_id: "test" },
+        }),
+      }));
+      const writeModelValue = vi.fn(writes.write);
 
-    viewStore.set(frame.notebookAtom, {
-      ...MockExecutions.notebook(),
-      operations: ["model.update"],
-    });
-    const model = (value: number): ModelOutput => ({
-      id: "m1",
-      contract: "marimo.ui.slider.v1",
-      config: {},
-      state: { value },
-    });
-    const records = atom(new Map([["m1", model(3)]]));
-    const drafts = atom(new Map<string, { value: number }>());
-    viewStore.set(activeNotebookFrameAtom, {
-      ...frame,
-      flush: () => undefined,
-      modelsAtom: records,
-      modelDraftsAtom: drafts,
-    });
-    viewStore.set(activeNotebookReplicaAtom, {
-      ...frame,
-      modelsAtom: records,
-      writeModelValue,
-    });
-    const props = createProps({
-      debounce: false,
-      includeInput: true,
-      setValue: vi.fn(),
-    });
-    const wrapper = document.createElement("marimo-ui-element");
-    wrapper.setAttribute("data-host-model", "");
-    wrapper.setAttribute("object-id", "m1");
-    wrapper.append(props.host);
-    const inputEvent = vi.fn();
-    props.host.addEventListener(MarimoValueInputEvent.TYPE, inputEvent);
-    for (const [key, value] of Object.entries(props.data)) {
-      props.host.dataset[key] = JSON.stringify(value);
-    }
-    const plugin = new SliderPlugin();
-    const mount = () =>
-      render(
-        <Provider store={viewStore}>
-          <PluginSlot
-            plugin={plugin}
-            hostElement={props.host}
-            getInitialValue={() => props.value}
-          />
-        </Provider>,
+      viewStore.set(frame.notebookAtom, {
+        ...MockExecutions.notebook(),
+        operations: ["model.update"],
+      });
+      const model = (value: number): ModelOutput => ({
+        id: "m1",
+        contract: "marimo.ui.slider.v1",
+        config: {},
+        state: { value },
+      });
+      const records = atom(new Map([["m1", model(3)]]));
+      viewStore.set(activeNotebookFrameAtom, {
+        ...frame,
+        flush: () => undefined,
+        modelsAtom: records,
+        modelDraftsAtom: writes.drafts,
+      });
+      viewStore.set(activeNotebookReplicaAtom, {
+        ...frame,
+        modelsAtom: records,
+        modelDraftsAtom: writes.drafts,
+        writeModelValue,
+        previewModelValue: writes.preview,
+      });
+      const props = createProps({
+        debounce,
+        includeInput: true,
+        setValue: vi.fn(),
+      });
+      const wrapper = document.createElement("marimo-ui-element");
+      wrapper.setAttribute("data-host-model", "");
+      wrapper.setAttribute("object-id", "m1");
+      wrapper.append(props.host);
+      const inputEvent = vi.fn();
+      props.host.addEventListener(MarimoValueInputEvent.TYPE, inputEvent);
+      for (const [key, value] of Object.entries(props.data)) {
+        props.host.dataset[key] = JSON.stringify(value);
+      }
+      const plugin = new SliderPlugin();
+      const mount = () =>
+        render(
+          <Provider store={viewStore}>
+            <PluginSlot
+              plugin={plugin}
+              hostElement={props.host}
+              getInitialValue={() => props.value}
+            />
+          </Provider>,
+        );
+      const first = mount();
+      const input = () => first.container.querySelector("input")!;
+      expect(input().value).toBe("3");
+      act(() => viewStore.set(records, new Map([["m1", model(7)]])));
+      expect(input().value).toBe("7");
+      const second = mount();
+      expect(second.container.querySelector("input")!.value).toBe("7");
+      expect(writeModelValue).not.toHaveBeenCalled();
+      fireEvent.pointerDown(
+        first.container.querySelector('button[aria-label="Slider change"]')!,
       );
-    const first = mount();
-    const input = () => first.container.querySelector("input")!;
-    expect(input().value).toBe("3");
-    act(() => viewStore.set(records, new Map([["m1", model(7)]])));
-    expect(input().value).toBe("7");
-    const second = mount();
-    expect(second.container.querySelector("input")!.value).toBe("7");
-    expect(writeModelValue).not.toHaveBeenCalled();
-    fireEvent.click(
-      first.container.querySelector('button[aria-label="Slider change"]')!,
-    );
-    expect(writeModelValue).toHaveBeenCalledExactlyOnceWith("m1", 8);
-    act(() => viewStore.set(drafts, new Map([["m1", { value: 8 }]])));
-    expect(input().value).toBe("8");
-    expect(second.container.querySelector("input")!.value).toBe("8");
-    act(() => viewStore.set(drafts, new Map()));
-    expect(input().value).toBe("7");
-    act(() => viewStore.set(records, new Map()));
-    expect(input().value).toBe("7");
-    expect(input().disabled).toBe(true);
-    expect(inputEvent).not.toHaveBeenCalled();
-  });
+      fireEvent.click(
+        first.container.querySelector('button[aria-label="Slider change"]')!,
+      );
+      expect(writeModelValue).toHaveBeenCalledTimes(debounce ? 0 : 1);
+      act(() => viewStore.set(records, new Map([["m1", model(7)]])));
+      expect(second.container.querySelector("input")!.value).toBe("8");
+      if (debounce) {
+        fireEvent.click(
+          first.container.querySelector('button[aria-label="Slider commit"]')!,
+        );
+      }
+      expect(writeModelValue).toHaveBeenCalledExactlyOnceWith("m1", 8);
+      expect(input().value).toBe("8");
+      expect(second.container.querySelector("input")!.value).toBe("8");
+      act(() =>
+        writes.settle("m1", viewStore.get(writes.drafts).get("m1")!.key),
+      );
+      expect(input().value).toBe("7");
+      act(() => viewStore.set(records, new Map()));
+      expect(input().value).toBe("7");
+      expect(input().disabled).toBe(true);
+      expect(inputEvent).not.toHaveBeenCalled();
+    },
+  );
 
   const typeAndCommit = (input: HTMLElement, value: string) => {
     act(() => {

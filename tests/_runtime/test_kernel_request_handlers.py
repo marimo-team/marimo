@@ -10,7 +10,9 @@ from marimo._core import protocol
 from marimo._messaging.notification import (
     FunctionCallResultNotification,
     HumanReadableStatus,
+    ModelOutcomeNotification,
     ModelReplyNotification,
+    UIElementMessageNotification,
 )
 from marimo._runtime.commands import (
     ExecuteCellCommand,
@@ -22,6 +24,7 @@ from marimo._runtime.commands import (
     ModelCommand,
     ModelUpdateMessage,
     UpdateAgentAttachmentsCommand,
+    UpdateModelCommand,
 )
 from marimo._runtime.kernel_request_handlers import KernelRequestHandlers
 from marimo._types.ids import CellId_t, RequestId, WidgetModelId
@@ -253,6 +256,37 @@ class TestReceiveModelMessage:
             await handlers._handle_receive_model_message(model_command)
 
             mock_set_ui.assert_awaited_once()
+
+
+async def test_host_model_write_only_emits_model_outcome(
+    mocked_kernel: MockedKernel,
+) -> None:
+    kernel = mocked_kernel.k
+    await kernel.router.dispatch(
+        ExecuteCellsCommand(
+            execution_requests=[
+                ExecuteCellCommand(
+                    cell_id=CellId_t("slider"),
+                    code="import marimo as mo\ns = mo.ui.slider(0, 10)",
+                )
+            ]
+        )
+    )
+    await kernel.router.dispatch(
+        UpdateModelCommand(
+            model_id=kernel.globals["s"]._id,
+            state={"value": 4},
+            request_id="write",
+        )
+    )
+    messages = MockStream(mocked_kernel.stream).parsed_operations
+    [outcome] = [
+        m for m in messages if isinstance(m, ModelOutcomeNotification)
+    ]
+    assert outcome.update.state == {"value": 4}
+    assert not any(
+        isinstance(m, UIElementMessageNotification) for m in messages
+    )
 
 
 async def test_model_function_uses_legacy_argument_parsing(

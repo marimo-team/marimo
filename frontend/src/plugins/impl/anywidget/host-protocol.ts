@@ -65,7 +65,9 @@ export function connectHostWidgets({
       }
     }
     getMarimoInternal(model).updateAndEmitDiffs(
-      Object.fromEntries([...changed].map((k) => [k, entry.confirmed[k]])),
+      structuredClone(
+        Object.fromEntries([...changed].map((k) => [k, entry.confirmed[k]])),
+      ),
       preserveUnsaved,
     );
   }
@@ -107,7 +109,7 @@ export function connectHostWidgets({
       }
     }
     return new Model(
-      entry.confirmed,
+      structuredClone(entry.confirmed),
       {
         async sendUpdate(patch) {
           const signal = request();

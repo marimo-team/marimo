@@ -74,7 +74,7 @@ async function setup() {
     disconnect();
   });
   const receive = await opened.promise;
-  const record = (count: number) =>
+  const record = (count: number, bytes = "AP8=") =>
     receive({
       event: "model",
       data: {
@@ -87,7 +87,7 @@ async function setup() {
             text: "saved",
             data: [null],
             buffer_paths: [["data", 0]],
-            buffers: ["AP8="],
+            buffers: [bytes],
           },
         },
       },
@@ -141,6 +141,22 @@ it("keeps unsaved and pending traits and restores rejected values", async () => 
   model.save_changes();
   await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(5));
   expect(update.mock.calls[4][1]).toEqual({ count: 6 });
+});
+
+it("restores confirmed bytes after a widget mutates a trait in place", async () => {
+  const { model, update, record, ack } = await setup();
+  for (const [index, expected] of [255, 42].entries()) {
+    if (index === 1) {
+      record(1, "ACo=");
+    }
+    const data = model.get("data");
+    data[0].setUint8(1, 10);
+    model.set("data", data);
+    model.save_changes();
+    await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(index + 1));
+    ack(update.mock.calls[index][2]?.idempotencyKey, "failed");
+    expect(model.get("data")[0].getUint8(1)).toBe(expected);
+  }
 });
 
 it("combines waiting trait patches on each side of a custom send", async () => {
