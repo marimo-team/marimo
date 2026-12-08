@@ -437,6 +437,24 @@ def test_get_github_copilot_completion_provider() -> None:
             "1.30.1",
             "pydantic-ai-slim[openrouter]<3.0.0,>=2.34.0",
         ),
+        *(
+            (
+                f"{provider}/gemini-3.5-flash",
+                "1.30.1",
+                "pydantic-ai-slim[google]<3.0.0,>=2.34.0",
+            )
+            for provider in (
+                "google",
+                "google-cloud",
+                "google-decisions",
+                "google-interactions",
+            )
+        ),
+        (
+            "my-custom-provider/gpt-4o",
+            "1.30.1",
+            "pydantic-ai-slim[openai]<3.0.0,>=2.34.0",
+        ),
         (
             "github/gpt-5.4",
             "2.34.0",

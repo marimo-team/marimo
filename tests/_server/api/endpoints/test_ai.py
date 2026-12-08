@@ -17,7 +17,6 @@ from marimo._server.ai.completion_output import (
     CellCompletion,
     NotebookCellsCompletion,
 )
-from marimo._server.ai.ids import AiProviderId
 from marimo._server.ai.prompts import (
     FIM_MIDDLE_TAG,
     FIM_PREFIX_TAG,
@@ -222,7 +221,7 @@ def test_completion_offers_to_install_missing_provider_dependencies(
     assert response.json() == {
         "detail": f"AI assistance requires {requirement}."
     }
-    check.assert_called_once_with(AiProviderId("google"))
+    check.assert_called_once_with("google", minimum_version=None)
     notify.assert_called_once()
     assert notify.call_args.kwargs["consumer_id"] == SESSION_ID
     assert notify.call_args.kwargs[
