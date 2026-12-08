@@ -165,6 +165,7 @@ nav:
             - Docker: guides/deploying/deploying_docker.md
             - HuggingFace: guides/deploying/deploying_hugging_face.md
             - Railway: guides/deploying/deploying_railway.md
+            - Weeny Cloud: guides/deploying/deploying_weeny_cloud.md
             - nginx: guides/deploying/deploying_nginx.md
       - WebAssembly notebooks: guides/wasm.md
       - Configuration:

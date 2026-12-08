@@ -35,6 +35,7 @@ other applications.
 | [Docker](deploying_docker.md) | Deploy with Docker |
 | [HuggingFace](deploying_hugging_face.md) | Deploy to Hugging Face Spaces |
 | [Railway](deploying_railway.md) | Deploy to Railway |
+| [Weeny Cloud](deploying_weeny_cloud.md) | Run a notebook as an app on a cloud VM |
 | [nginx](deploying_nginx.md) | Deploy behind nginx |
 
 ### Health and status endpoints
