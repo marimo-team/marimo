@@ -3,6 +3,11 @@
 
 from __future__ import annotations
 
+import multiprocessing
+import subprocess
+import sys
+from textwrap import dedent
+
 import pytest
 
 from marimo._server.token_manager import TokenManager
@@ -49,6 +54,38 @@ def test_token_manager_run_mode_code_based_tokens() -> None:
     assert str(manager.skew_protection_token) == str(
         manager2.skew_protection_token
     )
+
+
+@pytest.mark.skipif(
+    "fork" not in multiprocessing.get_all_start_methods(),
+    reason="requires the fork start method",
+)
+def test_run_mode_tokens_match_after_server_preload_and_fork() -> None:
+    script = dedent(
+        """\
+        import multiprocessing
+
+        from marimo._server.token_manager import TokenManager
+        from marimo._session.model import SessionMode
+
+        def print_token():
+            manager = TokenManager(mode=SessionMode.RUN, source_code="print(1)")
+            print(manager.auth_token, flush=True)
+
+        ctx = multiprocessing.get_context("fork")
+        for _ in range(2):
+            worker = ctx.Process(target=print_token)
+            worker.start()
+            worker.join()
+            assert worker.exitcode == 0
+        """
+    )
+    tokens = subprocess.check_output(
+        [sys.executable, "-c", script], text=True, timeout=30
+    ).splitlines()
+    first, second = tokens
+    assert first
+    assert first == second
 
 
 def test_token_manager_run_mode_requires_source_code() -> None:
