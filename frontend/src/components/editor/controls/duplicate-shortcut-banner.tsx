@@ -31,10 +31,7 @@ export const DuplicateShortcutBanner: React.FC<
         </p>
         <ul className="space-y-2">
           {duplicates.map(({ key, actions }) => (
-            <li
-              key={`${key}:${actions.map((a) => a.action).join(",")}`}
-              className="text-xs"
-            >
+            <li key={key} className="text-xs">
               <div className="flex items-center gap-2 mb-1">
                 <KeyboardHotkeys shortcut={key} />
                 <span className="font-semibold">is used by:</span>

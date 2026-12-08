@@ -269,22 +269,33 @@ test("completion.moveUp/moveDown only preventDefault when autocomplete has optio
     expect(dispatchCtrlKey("k").defaultPrevented).toBe(false);
     expect(dispatchCtrlKey("j").defaultPrevented).toBe(false);
 
-    // Once resolved with options: Ctrl+J and Ctrl+K navigate completions and
-    // call preventDefault so global shortcuts ignore the event.
-    resolveCompletion({
-      completion_id: requestId("test-completion"),
-      prefix_length: 2,
-      options: [
-        { name: "alpha", type: "variable", completion_info: null },
-        { name: "alphanumeric", type: "variable", completion_info: null },
-      ],
-    });
-    await waitFor(() => expect(completionStatus(view.state)).toBe("active"));
-    expect(selectedCompletion(view.state)?.label).toBe("alpha");
-
-    // Advance past CodeMirror's default 75ms autocomplete interactionDelay.
-    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 100);
+    // Once resolved with options: Ctrl+J and Ctrl+K must consume the key
+    // immediately (even during CodeMirror's 75ms interactionDelay) so global
+    // shortcuts do not fire, and move the completion selection once the delay
+    // elapses.
+    const openedAt = Date.now();
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(openedAt);
     try {
+      resolveCompletion({
+        completion_id: requestId("test-completion"),
+        prefix_length: 2,
+        options: [
+          { name: "alpha", type: "variable", completion_info: null },
+          { name: "alphanumeric", type: "variable", completion_info: null },
+        ],
+      });
+      await waitFor(() => expect(completionStatus(view.state)).toBe("active"));
+      expect(selectedCompletion(view.state)?.label).toBe("alpha");
+
+      // At 0ms (within the 75ms interactionDelay): still consumed so global
+      // shortcuts ignore the event, while selection stays unchanged.
+      expect(dispatchCtrlKey("j").defaultPrevented).toBe(true);
+      expect(selectedCompletion(view.state)?.label).toBe("alpha");
+      expect(dispatchCtrlKey("k").defaultPrevented).toBe(true);
+      expect(selectedCompletion(view.state)?.label).toBe("alpha");
+
+      // Advance past CodeMirror's default 75ms autocomplete interactionDelay.
+      nowSpy.mockReturnValue(openedAt + 100);
       const moveDown = dispatchCtrlKey("j");
       expect(moveDown.defaultPrevented).toBe(true);
       expect(selectedCompletion(view.state)?.label).toBe("alphanumeric");

@@ -301,7 +301,8 @@ export const basicBundle = (opts: CodeMirrorSetupOpts): Extension[] => {
         key: hotkeys.getHotkey("completion.moveDown").key,
         run: (cm) => {
           if (currentCompletions(cm.state).length > 0) {
-            return moveCompletionSelection(true)(cm);
+            moveCompletionSelection(true)(cm);
+            return true;
           }
           return false;
         },
@@ -310,7 +311,8 @@ export const basicBundle = (opts: CodeMirrorSetupOpts): Extension[] => {
         key: hotkeys.getHotkey("completion.moveUp").key,
         run: (cm) => {
           if (currentCompletions(cm.state).length > 0) {
-            return moveCompletionSelection(false)(cm);
+            moveCompletionSelection(false)(cm);
+            return true;
           }
           return false;
         },
