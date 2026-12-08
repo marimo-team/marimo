@@ -47,7 +47,6 @@ export function createErrorToastingRequests(
     sendUpdateFile: "Failed to update file",
     sendFileDetails: "Failed to get file details",
     openTutorial: "Failed to open tutorial",
-    checkAiCompletionDependencies: "", // The completion request checks again.
     sendInstallMissingPackages: "Failed to install missing packages",
     getRecentFiles: "Failed to get recent files",
     getWorkspaceFiles: "Failed to get workspace files",

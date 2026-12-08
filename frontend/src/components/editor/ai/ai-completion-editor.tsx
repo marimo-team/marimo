@@ -24,7 +24,7 @@ import { customPythonLanguageSupport } from "@/core/codemirror/language/language
 import "./merge-editor.css";
 import { storePrompt } from "@marimo-team/codemirror-ai";
 import type { ReactCodeMirrorRef } from "@uiw/react-codemirror";
-import { useAtom, useAtomValue, useStore } from "jotai";
+import { useAtom } from "jotai";
 import { AIModelDropdown } from "@/components/ai/ai-model-dropdown";
 import {
   AddContextButton,
@@ -46,9 +46,6 @@ import { getCodes } from "@/core/codemirror/copilot/getCodes";
 import type { LanguageAdapterType } from "@/core/codemirror/language/types";
 import { selectAllText } from "@/core/codemirror/utils";
 import { useRuntimeManager } from "@/core/runtime/config";
-import { aiEditModelAtom } from "@/core/ai/config";
-import { checkAiEditDependencies } from "@/core/ai/edit-dependencies";
-import { Logger } from "@/utils/Logger";
 import type { RuntimeManager } from "@/core/runtime/runtime";
 import type { AiCompletionRequest } from "@/core/network/types";
 import { useTheme } from "@/theme/useTheme";
@@ -383,8 +380,6 @@ function AiCompletionPrompt({
   );
   const includeOtherCellsCheckboxId = useId();
   const runtime = useRuntimeManager();
-  const editModel = useAtomValue(aiEditModelAtom);
-  const store = useStore();
   const [draft, setDraft] = useState<{
     target: AiCompletionCell;
     text: string;
@@ -395,12 +390,6 @@ function AiCompletionPrompt({
   const submit = useEvent((prompt: string) => {
     void complete(prompt, includeOtherCells, runtime);
   });
-
-  useEffect(() => {
-    if (showInput) {
-      void checkAiEditDependencies(store).catch(Logger.error);
-    }
-  }, [showInput, editModel, store]);
 
   useEffect(() => {
     const { initialPrompt, triggerImmediately } = target;

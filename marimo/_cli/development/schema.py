@@ -416,7 +416,6 @@ def generate_server_api_schema() -> dict[str, Any]:
         models.InvokeAiToolResponse,
         models.ProviderModel,
         models.ProviderModelsResponse,
-        models.AiCompletionDependenciesResponse,
         models.InvokeFunctionRequest,
         models.KernelStatusResponse,
         models.ListDataSourceConnectionRequest,

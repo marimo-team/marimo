@@ -36,13 +36,7 @@ import {
   rectangularSelection,
   tooltips,
 } from "@codemirror/view";
-import {
-  aiExtension,
-  inputState,
-  triggerOptions,
-} from "@marimo-team/codemirror-ai";
-import { Logger } from "@/utils/Logger";
-import { checkAiEditDependencies } from "../ai/edit-dependencies";
+import { aiExtension, triggerOptions } from "@marimo-team/codemirror-ai";
 import type { Theme } from "../../theme/useTheme";
 import type { CellId } from "../cells/ids";
 import type {
@@ -53,7 +47,6 @@ import type {
   LSPConfig,
 } from "../config/config-schema";
 import type { HotkeyProvider } from "../hotkeys/hotkeys";
-import { store } from "../state/jotai";
 import { requestEditCompletion } from "./ai/request";
 import { cellBundle } from "./cells/extensions";
 import type { CodemirrorCellActions } from "./cells/state";
@@ -203,14 +196,6 @@ export const setupCodeMirror = (opts: CodeMirrorSetupOpts): Extension[] => {
           }),
           triggerOptions.of({
             hideOnBlur: true,
-          }),
-          EditorView.updateListener.of(({ startState, state }) => {
-            if (
-              !startState.field(inputState, false)?.show &&
-              state.field(inputState).show
-            ) {
-              void checkAiEditDependencies(store).catch(Logger.error);
-            }
           }),
         ]
       : [],
