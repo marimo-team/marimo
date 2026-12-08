@@ -250,7 +250,7 @@ class Extractor:
         return ParseResult(fixed_dedent(code), violations=violations)
 
     def to_cell_def(
-        self, node: FnNode, kwargs: dict[str, Any]
+        self, node: FnNode, kwargs: dict[str, object]
     ) -> ParseResult[CellDef]:
         # A general note on the apparent brittleness of this code:
         #    - Ast line reference and col index is on a 1-indexed basis
@@ -755,7 +755,7 @@ class PeekStack(Generic[U]):
 
 def _maybe_kwargs(
     node: ast.expr | None,
-) -> tuple[dict[str, Any], list[Violation]]:
+) -> tuple[dict[str, object], list[Violation]]:
     if isinstance(node, ast.Call):
         return _eval_kwargs(node.keywords)
     elif node is None or isinstance(node, ast.Attribute):
@@ -784,9 +784,9 @@ def _maybe_version(node: Node) -> str | None:
 
 def _eval_kwargs(
     keywords: list[ast.keyword],
-) -> tuple[dict[str, Any], list[Violation]]:
+) -> tuple[dict[str, object], list[Violation]]:
     """Convert a list of keyword arguments to a dictionary."""
-    kwargs: dict[str, Any] = {}
+    kwargs: dict[str, object] = {}
     violations = []
     for kw in keywords:
         # Only accept Constants, or lists of constants

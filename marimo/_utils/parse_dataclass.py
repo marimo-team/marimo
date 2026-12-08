@@ -112,14 +112,12 @@ class _DataclassParser:
             key_type, value_type = get_args(cls)
             return cast(
                 "T",
-                origin_cls(
-                    **{
-                        self._build_value(k, key_type): self._build_value(
-                            v, value_type
-                        )
-                        for k, v in value.items()
-                    }
-                ),
+                {
+                    self._build_value(k, key_type): self._build_value(
+                        v, value_type
+                    )
+                    for k, v in value.items()
+                },
             )
         elif origin_cls in _UNION_ORIGINS:
             arg_types = get_args(cls)

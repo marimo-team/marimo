@@ -129,6 +129,15 @@ class TestParseRaw:
         parsed = parse_raw(serialize(nested), Nested)
         assert parsed == nested
 
+    def test_nested_dict_with_integer_keys(self) -> None:
+        @dataclass
+        class Nested:
+            labels: dict[int, str]
+
+        assert parse_raw({"labels": {42: "answer"}}, Nested) == Nested(
+            labels={42: "answer"}
+        )
+
     def test_nested_tuple_ellipses(self) -> None:
         @dataclass
         class Nested:

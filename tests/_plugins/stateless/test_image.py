@@ -19,6 +19,8 @@ HAS_DEPS = DependencyManager.numpy.has() and DependencyManager.pillow.has()
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from numpy.typing import NDArray
+
 
 async def test_image() -> None:
     result = image(
@@ -241,6 +243,29 @@ def test_image_constructor_pil():
         Image.new("RGB", (100, 100), color="red"),
     )
     assert result.text.startswith("<img src='data:image/png;base64,")
+
+
+@pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")
+def test_image_array_protocols() -> None:
+    import numpy as np
+
+    array = np.array([[0, 255]], dtype=np.uint8)
+
+    class ArrayWrapper:
+        @property
+        def __array_interface__(self) -> object:
+            return array.__array_interface__
+
+        def __array__(self) -> NDArray[np.uint8]:
+            return array
+
+    class SparseArray:
+        def toarray(self) -> NDArray[np.uint8]:
+            return array.copy()
+
+    expected = image(array).text
+    assert image(ArrayWrapper()).text == expected
+    assert image(SparseArray()).text == expected
 
 
 @pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")

@@ -5,7 +5,7 @@ import html
 import io
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any
 
 import marimo._output.data.data as mo_data
 from marimo._dependencies.dependencies import DependencyManager
@@ -15,14 +15,8 @@ from marimo._output.rich_help import mddoc
 from marimo._output.utils import create_style, normalize_dimension
 from marimo._plugins.core.media import io_to_data_url
 
-if TYPE_CHECKING:
-    from numpy.typing import NDArray
-
 Image = str | bytes | io.BytesIO | io.BufferedReader | Path
-# Union[list, torch.Tensor, jax.numpy.ndarray,
-#             np.ndarray, scipy.sparse.spmatrix]
-Tensor = Any
-ImageLike = Image | Tensor
+ImageLike = object
 
 
 def _normalize_image(
@@ -70,27 +64,25 @@ def _normalize_image(
         )
         from PIL import Image as _Image
 
-        if hasattr(src, "__array_interface__"):
-            array = cast("NDArray[Any]", src)
-        else:
-            DependencyManager.numpy.require(
-                "to render images from generic arrays in `mo.image`"
-            )
-            import numpy
+        DependencyManager.numpy.require(
+            "to render images from arrays in `mo.image`"
+        )
+        import numpy
 
-            array = numpy.array(
+        if isinstance(src, numpy.ndarray):
+            array = src
+        else:
+            array = numpy.asarray(
                 src.toarray() if hasattr(src, "toarray") else src
             )
 
-        # uint8 (typestr '|u1') is already in [0, 255]; use directly
-        # see https://numpy.org/doc/stable/reference/arrays.interface.html
-        is_uint8 = array.__array_interface__["typestr"] == "|u1"
+        is_uint8 = array.dtype == numpy.uint8
         has_bounds = vmin is not None or vmax is not None
 
-        if 0 in array.__array_interface__.get("shape", (0,)):
+        if 0 in array.shape:
             raise ValueError(
                 f"Cannot render an image from an array with a zero-size "
-                f"dimension (shape {array.__array_interface__['shape']!r})."
+                f"dimension (shape {array.shape!r})."
             )
 
         if not is_uint8 or has_bounds:
@@ -101,14 +93,6 @@ def _normalize_image(
                     raise ValueError(
                         f"vmin ({vmin}) must be less than or equal to "
                         f"vmax ({vmax})."
-                    )
-                # torch/jax/tf tensors lack __array_interface__ and are
-                # converted to numpy above.
-                if not hasattr(array, "clip"):
-                    raise ValueError(
-                        f"Array of type {type(array)} does not support "
-                        "clipping. Convert to a numpy array before passing "
-                        "to `mo.image`."
                     )
                 array = array.clip(lo, hi)
             denom = hi - lo
