@@ -457,31 +457,32 @@ const InstallPackagesButton = ({
 }) => {
   const { sendInstallMissingPackages } = useRequestClient();
   const [isInstalling, setIsInstalling] = useState(false);
+  const isServerInstall = source === "server";
   return (
     <Button
       variant="outline"
       data-testid="install-packages-button"
       size="sm"
       disabled={isInstalling}
-      onClick={async () => {
-        if (source === "server") {
+      onClick={() => {
+        if (isServerInstall) {
           setIsInstalling(true);
         } else {
           clearPackageAlert();
         }
-        try {
-          await sendInstallMissingPackages({ manager, versions, source });
-          if (source === "server") {
-            clearPackageAlert();
-            toast({ title: "Packages installed" });
-          }
-        } catch (error) {
-          Logger.error(error);
-        } finally {
-          if (source === "server") {
-            setIsInstalling(false);
-          }
-        }
+        void sendInstallMissingPackages({ manager, versions, source })
+          .then(() => {
+            if (isServerInstall) {
+              clearPackageAlert();
+              toast({ title: "Packages installed" });
+            }
+          })
+          .catch((error: unknown) => Logger.error(error))
+          .finally(() => {
+            if (isServerInstall) {
+              setIsInstalling(false);
+            }
+          });
       }}
     >
       {isInstalling ? (

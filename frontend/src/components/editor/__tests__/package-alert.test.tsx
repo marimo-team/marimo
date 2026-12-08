@@ -116,6 +116,23 @@ it("keeps a server requirement visible until its installation finishes", async (
   expect(screen.queryByText(requirement)).not.toBeInTheDocument();
 });
 
+it("allows retrying a failed server package installation", async () => {
+  const { client } = mountPackageAlert({
+    configuredManager: "uv",
+    sandboxBackend: null,
+    source: "server",
+  });
+  client.sendInstallMissingPackages.mockRejectedValueOnce(
+    new Error("Installation failed"),
+  );
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Install" }));
+  });
+
+  expect(screen.getByRole("button", { name: "Install" })).toBeEnabled();
+});
+
 it.each(["uv", "pixi"] as const)(
   "shows the fixed %s manager for a sandbox",
   (sandboxBackend) => {
