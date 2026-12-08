@@ -6590,6 +6590,22 @@ paths:
                 additionalProperties: true
                 type: object
           description: Get AI completion for a prompt
+  /api/ai/completion/check:
+    post:
+      description: Offer to install the selected AI edit model's dependencies.
+      parameters:
+      - in: header
+        name: Marimo-Session-Id
+        required: true
+        schema:
+          type: string
+      responses:
+        200:
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+          description: Checked dependencies and notified the editor if setup is required.
   /api/ai/inline_completion:
     post:
       parameters:

@@ -88,6 +88,10 @@ function buildPackageSpecifier(name: string, extras: string[]): string {
   return `${name}[${extras.join(",")}]`;
 }
 
+function isConstrainedRequirement(requirement: string): boolean {
+  return /^[\w.-]+(?:\[[^\]]+\])?\s*[<=>!~]/.test(requirement);
+}
+
 const SourceBadge: React.FC<{ source?: "kernel" | "server" }> = ({
   source,
 }) => {
@@ -146,6 +150,9 @@ export const PackageAlert: React.FC = () => {
     packageManager !== "pixi";
 
   if (isMissingPackageAlert(packageAlert)) {
+    const isConstrained = (pkg: string) =>
+      packageAlert.source === "server" && isConstrainedRequirement(pkg);
+    const hasConstraints = packageAlert.packages.some(isConstrained);
     return (
       <div className="flex flex-col gap-4 mb-5 fixed top-5 left-12 min-w-[400px] z-200 opacity-95 max-w-[600px] pointer-events-none">
         <Banner
@@ -155,7 +162,7 @@ export const PackageAlert: React.FC = () => {
           <div className="flex justify-between">
             <span className="font-bold text-lg flex items-center mb-2">
               <PackageXIcon className="w-5 h-5 inline-block mr-2" />
-              Missing packages
+              {hasConstraints ? "Required packages" : "Missing packages"}
               <SourceBadge source={packageAlert.source} />
             </span>
             <Button
@@ -170,10 +177,15 @@ export const PackageAlert: React.FC = () => {
           </div>
           <div className="flex flex-col gap-4 justify-between items-start text-muted-foreground text-base">
             <div>
-              <p>The following packages were not found:</p>
+              <p>
+                {hasConstraints
+                  ? "Install compatible versions to continue."
+                  : "The following packages were not found:"}
+              </p>
               <table className="list-disc ml-2 mt-1">
                 <tbody>
                   {packageAlert.packages.map((pkg) => {
+                    const constrained = isConstrained(pkg);
                     const parsed = parsePackageSpecifier(pkg);
                     const currentExtras = selectedExtras[pkg] || parsed.extras;
 
@@ -183,18 +195,22 @@ export const PackageAlert: React.FC = () => {
                           <BoxIcon size="1rem" />
                         </td>
                         <td className="pr-2 py-1 align-middle">
-                          <ExtrasSelector
-                            packageName={parsed.name}
-                            selectedExtras={currentExtras}
-                            onExtrasChange={(extras) =>
-                              setSelectedExtras((prev) => ({
-                                ...prev,
-                                [pkg]: extras,
-                              }))
-                            }
-                          />
+                          {constrained ? (
+                            <span>{pkg}</span>
+                          ) : (
+                            <ExtrasSelector
+                              packageName={parsed.name}
+                              selectedExtras={currentExtras}
+                              onExtrasChange={(extras) =>
+                                setSelectedExtras((prev) => ({
+                                  ...prev,
+                                  [pkg]: extras,
+                                }))
+                              }
+                            />
+                          )}
                         </td>
-                        {doesSupportVersioning && (
+                        {doesSupportVersioning && !constrained && (
                           <td className="pr-2 py-1 align-middle">
                             <PackageVersionSelect
                               value={desiredPackageVersions[pkg] ?? "latest"}
@@ -219,13 +235,19 @@ export const PackageAlert: React.FC = () => {
                 <>
                   <InstallPackagesButton
                     manager={packageManager}
-                    packages={packageAlert.packages.map((pkg) => {
-                      const parsed = parsePackageSpecifier(pkg);
-                      const currentExtras =
-                        selectedExtras[pkg] || parsed.extras;
-                      return buildPackageSpecifier(parsed.name, currentExtras);
-                    })}
-                    versions={desiredPackageVersions}
+                    versions={Object.fromEntries(
+                      packageAlert.packages.map((pkg) => {
+                        if (isConstrained(pkg)) {
+                          return [pkg, ""];
+                        }
+                        const parsed = parsePackageSpecifier(pkg);
+                        const extras = selectedExtras[pkg] || parsed.extras;
+                        return [
+                          buildPackageSpecifier(parsed.name, extras),
+                          desiredPackageVersions[pkg] ?? "",
+                        ];
+                      }),
+                    )}
                     clearPackageAlert={() => clearPackageAlert(packageAlert.id)}
                     source={packageAlert.source}
                   />
@@ -422,13 +444,11 @@ const ProgressIcon = ({
 
 const InstallPackagesButton = ({
   manager,
-  packages,
   versions,
   clearPackageAlert,
   source,
 }: {
   manager: PackageManagerName;
-  packages: string[];
   versions: Record<string, string>;
   clearPackageAlert: () => void;
   source?: "kernel" | "server";
@@ -442,15 +462,9 @@ const InstallPackagesButton = ({
       onClick={async () => {
         clearPackageAlert();
 
-        // Empty version implies latest
-        const completePackages = { ...versions };
-        for (const pkg of packages) {
-          completePackages[pkg] = completePackages[pkg] ?? "";
-        }
-
         await sendInstallMissingPackages({
           manager,
-          versions: completePackages,
+          versions,
           source,
         }).catch((error) => {
           Logger.error(error);

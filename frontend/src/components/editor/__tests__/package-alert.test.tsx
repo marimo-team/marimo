@@ -72,6 +72,25 @@ function mountPackageAlert({
   return client;
 }
 
+it("passes server requirements to the installer with their extras and bounds", () => {
+  const requirement = "pydantic-ai-slim[openai]>=2.34.0,<3.0.0";
+  const client = mountPackageAlert({
+    configuredManager: "uv",
+    sandboxBackend: null,
+    source: "server",
+    packages: [requirement],
+  });
+
+  expect(screen.getByText(requirement)).toBeVisible();
+  expect(screen.queryByDisplayValue("latest")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByTestId("install-packages-button"));
+  expect(client.sendInstallMissingPackages).toHaveBeenCalledExactlyOnceWith({
+    manager: "uv",
+    versions: { [requirement]: "" },
+    source: "server",
+  });
+});
+
 it.each(["uv", "pixi"] as const)(
   "shows the fixed %s manager for a sandbox",
   (sandboxBackend) => {

@@ -46,6 +46,8 @@ import { getCodes } from "@/core/codemirror/copilot/getCodes";
 import type { LanguageAdapterType } from "@/core/codemirror/language/types";
 import { selectAllText } from "@/core/codemirror/utils";
 import { useRuntimeManager } from "@/core/runtime/config";
+import { useRequestClient } from "@/core/network/requests";
+import { Logger } from "@/utils/Logger";
 import type { RuntimeManager } from "@/core/runtime/runtime";
 import type { AiCompletionRequest } from "@/core/network/types";
 import { useTheme } from "@/theme/useTheme";
@@ -380,6 +382,7 @@ function AiCompletionPrompt({
   );
   const includeOtherCellsCheckboxId = useId();
   const runtime = useRuntimeManager();
+  const { checkAiCompletionDependencies } = useRequestClient();
   const [draft, setDraft] = useState<{
     target: AiCompletionCell;
     text: string;
@@ -390,6 +393,12 @@ function AiCompletionPrompt({
   const submit = useEvent((prompt: string) => {
     void complete(prompt, includeOtherCells, runtime);
   });
+
+  useEffect(() => {
+    if (showInput) {
+      void checkAiCompletionDependencies().catch(Logger.error);
+    }
+  }, [showInput, checkAiCompletionDependencies]);
 
   useEffect(() => {
     const { initialPrompt, triggerImmediately } = target;

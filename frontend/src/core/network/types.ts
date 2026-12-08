@@ -165,6 +165,7 @@ export interface EditRequests {
   saveUserConfig: (request: SaveUserConfigurationRequest) => Promise<null>;
   saveAppConfig: (request: SaveAppConfigurationRequest) => Promise<null>;
   sendRestart: () => Promise<null>;
+  checkAiCompletionDependencies: () => Promise<null>;
   sendInstallMissingPackages: (
     request: InstallPackagesRequest,
   ) => Promise<null>;

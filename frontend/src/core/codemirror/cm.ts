@@ -36,7 +36,12 @@ import {
   rectangularSelection,
   tooltips,
 } from "@codemirror/view";
-import { aiExtension, triggerOptions } from "@marimo-team/codemirror-ai";
+import {
+  aiExtension,
+  inputState,
+  triggerOptions,
+} from "@marimo-team/codemirror-ai";
+import { Logger } from "@/utils/Logger";
 import type { Theme } from "../../theme/useTheme";
 import type { CellId } from "../cells/ids";
 import type {
@@ -47,6 +52,7 @@ import type {
   LSPConfig,
 } from "../config/config-schema";
 import type { HotkeyProvider } from "../hotkeys/hotkeys";
+import { getRequestClient } from "../network/requests";
 import { requestEditCompletion } from "./ai/request";
 import { cellBundle } from "./cells/extensions";
 import type { CodemirrorCellActions } from "./cells/state";
@@ -190,11 +196,22 @@ export const setupCodeMirror = (opts: CodeMirrorSetupOpts): Extension[] => {
                 codeBefore: req.codeBefore,
                 codeAfter: req.codeAfter,
                 language: getCurrentLanguageAdapter(req.editorView),
+                signal: req.signal,
               });
             },
           }),
           triggerOptions.of({
             hideOnBlur: true,
+          }),
+          EditorView.updateListener.of(({ startState, state }) => {
+            if (
+              !startState.field(inputState, false)?.show &&
+              state.field(inputState).show
+            ) {
+              void getRequestClient()
+                .checkAiCompletionDependencies()
+                .catch(Logger.error);
+            }
           }),
         ]
       : [],
