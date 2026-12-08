@@ -4,6 +4,7 @@
 
 import { Schema } from "effect";
 import { Cursor, event } from "../../internal/events.ts";
+import { JsonValue } from "../../model/Events.ts";
 import { Timestamp } from "../../model/Ids.ts";
 import { defineFeature } from "../defineFeature.ts";
 
@@ -15,7 +16,7 @@ export const ModelId = Schema.String.check(Schema.isMinCodePoints(1))
   .pipe(Schema.brand("ModelId"))
   .annotate({ identifier: "ModelId" });
 
-const Members = Schema.Record(Schema.String, Schema.Json);
+const Members = Schema.Record(Schema.String, JsonValue);
 
 export const Model = Schema.Struct({
   id: ModelId,

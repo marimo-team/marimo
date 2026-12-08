@@ -80,6 +80,7 @@ export function carried(document: unknown): {
   }
 
   const records = new Map<string, RecordEvent>();
+  const payloadOwners = new Map<string, string>();
   const removed: Array<
     readonly [kind: string, event: string, message: string]
   > = [];
@@ -108,6 +109,13 @@ export function carried(document: unknown): {
       throw new Error(`${message} must contain one required record`);
     }
     const [[field, body]] = fields;
+    const owner = payloadOwners.get(body);
+    if (owner !== undefined) {
+      throw new Error(
+        `Events ${owner} and ${tag} share the payload class ${body}`,
+      );
+    }
+    payloadOwners.set(body, tag);
     const others = Object.keys(properties(message)).filter(
       (key) => key !== field,
     );
