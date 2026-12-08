@@ -677,12 +677,12 @@ class ProxyMiddleware:
             # for authentication and should not be forwarded to
             # upstream LSP servers.
             encoded_params = [
-                (k, quote(v))
+                f"{k}={quote(v)}"
                 for k, v in websocket.query_params.items()
                 if k != TOKEN_QUERY_PARAM
             ]
             if encoded_params:
-                ws_url = f"{ws_url}?{'&'.join(f'{k}={v}' for k, v in encoded_params)}"
+                ws_url = f"{ws_url}?{'&'.join(encoded_params)}"
             await websocket.accept()
 
             # Try to connect to the upstream WebSocket with retries
