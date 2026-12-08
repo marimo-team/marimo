@@ -102,6 +102,19 @@ function completionResponse(code: string) {
   });
 }
 
+it("checks AI dependencies when the edit prompt opens", async () => {
+  const { store, order } = await setup(1);
+  const client = store.get(requestClientAtom);
+  invariant(client, "The request client must be available");
+  const check = client.checkAiCompletionDependencies;
+
+  expect(check).not.toHaveBeenCalled();
+  await act(async () =>
+    store.set(aiCompletionCellAtom, { cellId: order()[0] }),
+  );
+  expect(check).toHaveBeenCalledTimes(1);
+});
+
 it("shares the tooltip hover delay across cells", async () => {
   await setup(2);
   const [first, second] = screen
