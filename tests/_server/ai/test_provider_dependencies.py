@@ -4,6 +4,7 @@ from __future__ import annotations
 from email.message import Message
 from importlib.metadata import PackageNotFoundError
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 import pytest
@@ -15,6 +16,9 @@ from marimo._server.ai.dependencies import (
 )
 from marimo._server.ai.ids import AiProviderId
 
+if TYPE_CHECKING:
+    from pathlib import Path
+
 
 def test_missing_pydantic_ai_offers_version_and_provider_extra() -> None:
     with patch(
@@ -22,15 +26,39 @@ def test_missing_pydantic_ai_offers_version_and_provider_extra() -> None:
         side_effect=PackageNotFoundError,
     ):
         assert get_missing_ai_requirement(AiProviderId("google")) == (
-            "pydantic-ai-slim[google]>=2.34.0,<3.0.0"
+            "pydantic-ai-slim[google]<3.0.0,>=2.34.0"
         )
+
+
+def test_packaged_marimo_declares_the_install_range(tmp_path: Path) -> None:
+    with (
+        patch(
+            "marimo._server.ai.dependencies._SOURCE_PYPROJECT",
+            tmp_path / "pyproject.toml",
+        ),
+        patch(
+            "marimo._server.ai.dependencies.metadata.requires",
+            return_value=[
+                "pydantic-ai-slim>=3.0.0; extra == 'other'",
+                "pydantic-ai-slim[openai]>=2.50.0,<3.0.0; extra == 'recommended'",
+            ],
+        ) as requires,
+        patch(
+            "marimo._server.ai.dependencies.metadata.distribution",
+            side_effect=PackageNotFoundError,
+        ),
+    ):
+        assert get_missing_ai_requirement(AiProviderId("google")) == (
+            "pydantic-ai-slim[google]<3.0.0,>=2.50.0"
+        )
+    requires.assert_called_once_with("marimo")
 
 
 @pytest.mark.parametrize(
     ("sdk_version", "expected"),
     [
-        (None, "pydantic-ai-slim[openai]>=2.34.0,<3.0.0"),
-        ("1.109.1", "pydantic-ai-slim[openai]>=2.34.0,<3.0.0"),
+        (None, "pydantic-ai-slim[openai]<3.0.0,>=2.34.0"),
+        ("1.109.1", "pydantic-ai-slim[openai]<3.0.0,>=2.34.0"),
         ("3.48.0", None),
     ],
 )
@@ -106,7 +134,7 @@ def test_checks_core_and_native_provider_requirements(
         ),
     ):
         assert get_missing_ai_requirement(AiProviderId(provider)) == (
-            f"pydantic-ai-slim[{expected}]>=2.34.0,<3.0.0"
+            f"pydantic-ai-slim[{expected}]<3.0.0,>=2.34.0"
             if expected is not None
             else None
         )
