@@ -450,7 +450,7 @@ def test_provider_checks_version_before_construction(
     config = AnyProviderConfig(api_key="test-key", base_url=None)
     with (
         patch(
-            "marimo._server.ai.dependencies.metadata.distribution",
+            "marimo._server.ai.dependencies.distribution",
             return_value=MagicMock(version=installed_version),
         ),
         patch(
