@@ -17,7 +17,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
-from importlib.metadata import version
+from importlib.metadata import distribution, version
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
@@ -63,6 +63,19 @@ def check_server_dependency_range() -> None:
         raise RuntimeError(
             f"The server's Pydantic AI install range ({server}) differs from "
             f"marimo[recommended] in pyproject.toml ({declared})."
+        )
+
+
+def check_server_provider_extras() -> None:
+    from marimo._server.ai.providers import completion_provider_extras
+
+    installed = distribution("pydantic-ai-slim")
+    provided = installed.metadata.get_all("Provides-Extra") or ()
+    missing = completion_provider_extras().difference(provided)
+    if missing:
+        raise RuntimeError(
+            f"Pydantic AI {installed.version} does not declare the provider "
+            f"extras required by marimo: {', '.join(sorted(missing))}."
         )
 
 
@@ -394,10 +407,17 @@ def main() -> None:
     parser.add_argument(
         "--requirement", choices=("minimum", "latest", "upstream")
     )
+    parser.add_argument(
+        "--check-provider-extras",
+        action="store_true",
+        help="Check provider extras against the latest supported SDK.",
+    )
     args = parser.parse_args()
     if args.requirement:
         sys.stdout.write(f"{dependency_requirement(args.requirement)}\n")
     else:
+        if args.check_provider_extras:
+            check_server_provider_extras()
         asyncio.run(check_compatibility())
 
 

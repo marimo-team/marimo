@@ -1128,11 +1128,67 @@ class BedrockProvider(PydanticProvider["PydanticBedrock"]):
         return settings
 
 
+@dataclass(frozen=True)
+class _CompletionProviderRoute:
+    extra: str
+    provider_type: type[PydanticProvider[Provider]] | None = None
+    minimum_sdk_version: str | None = None
+
+
+_GOOGLE_SDK_ROUTE = _CompletionProviderRoute("google")
+_DEFAULT_COMPLETION_ROUTE = _CompletionProviderRoute("openai")
+_COMPLETION_PROVIDER_ROUTES = {
+    "anthropic": _CompletionProviderRoute("anthropic", AnthropicProvider),
+    "azure": _CompletionProviderRoute("openai", AzureOpenAIProvider),
+    "bedrock": _CompletionProviderRoute("bedrock", BedrockProvider),
+    "github": _CompletionProviderRoute(
+        "openai", GitHubCopilotProvider, minimum_sdk_version="2.42.0"
+    ),
+    "google": replace(_GOOGLE_SDK_ROUTE, provider_type=GoogleProvider),
+    # These model IDs share [google] and use Pydantic AI's own routing.
+    "google-cloud": _GOOGLE_SDK_ROUTE,
+    "google-decisions": _GOOGLE_SDK_ROUTE,
+    "google-interactions": _GOOGLE_SDK_ROUTE,
+    "openai": _CompletionProviderRoute("openai", OpenAIProvider),
+    # Pydantic AI routes these providers and names their extras after them.
+    **{
+        name: _CompletionProviderRoute(name)
+        for name in (
+            "bedrock-mantle",
+            "cerebras",
+            "cohere",
+            "crusoe",
+            "groq",
+            "huggingface",
+            "mistral",
+            "openrouter",
+            "sentence-transformers",
+            "snowflake",
+            "typesafe",
+            "voyageai",
+            "xai",
+            "zai",
+        )
+    },
+}
+
+
+def completion_provider_extras() -> set[str]:
+    return {route.extra for route in _COMPLETION_PROVIDER_ROUTES.values()} | {
+        _DEFAULT_COMPLETION_ROUTE.extra
+    }
+
+
 def get_completion_provider(
     config: AnyProviderConfig, model: str, *, session_id: str | None = None
 ) -> PydanticProvider[Provider]:
     model_id = AiModelId.from_model(model)
-    if requirement := get_missing_ai_requirement(model_id.provider):
+    route = _COMPLETION_PROVIDER_ROUTES.get(
+        model_id.provider, _DEFAULT_COMPLETION_ROUTE
+    )
+    if requirement := get_missing_ai_requirement(
+        route.extra, minimum_version=route.minimum_sdk_version
+    ):
         raise ManyModulesNotFoundError(
             [requirement],
             f"AI assistance requires {requirement}.",
@@ -1155,17 +1211,6 @@ def get_completion_provider(
             headers[header_names.get(name.lower(), name)] = value
         config = replace(config, extra_headers=headers)
 
-    if model_id.provider == "anthropic":
-        return AnthropicProvider(model_id.model, config)
-    elif model_id.provider == "google":
-        return GoogleProvider(model_id.model, config)
-    elif model_id.provider == "bedrock":
-        return BedrockProvider(model_id.model, config)
-    elif model_id.provider == "azure":
-        return AzureOpenAIProvider(model_id.model, config)
-    elif model_id.provider == "openai":
-        return OpenAIProvider(model_id.model, config)
-    elif model_id.provider == "github":
-        return GitHubCopilotProvider(model_id.model, config)
-    else:
-        return CustomProvider(model_id, config)
+    if route.provider_type is not None:
+        return route.provider_type(model_id.model, config)
+    return CustomProvider(model_id, config)
