@@ -10,7 +10,11 @@ import {
 import { createStore, Provider } from "jotai";
 import { Controller, useForm } from "react-hook-form";
 import { describe, expect, it, vi } from "vitest";
-import { userConfigAtom } from "@/core/config/config";
+import {
+  configurationRecord,
+  seedConfiguration,
+} from "@/__mocks__/configuration";
+import { resolvedMarimoConfigAtom, userConfigAtom } from "@/core/config/config";
 import {
   defaultUserConfig,
   type UserConfig,
@@ -223,10 +227,24 @@ describe("AddModelForm discovery", () => {
       },
     };
     const store = createStore();
-    store.set(userConfigAtom, config);
+    const replica = seedConfiguration(store, config);
     store.set(activeUserConfigCategoryAtom, "ai");
     store.set(aiSettingsSubTabAtom, "ai-models");
-    saveUserConfig.mockReset().mockResolvedValue(null);
+    saveUserConfig.mockReset().mockImplementation(async ({ config: patch }) => {
+      const current = store.get(resolvedMarimoConfigAtom);
+      store.set(
+        replica.configurationAtom,
+        configurationRecord({
+          ...current,
+          ai: {
+            ...current.ai,
+            ...patch.ai,
+            models: { ...current.ai.models, ...patch.ai?.models },
+          },
+        }),
+      );
+      return null;
+    });
     vi.mocked(listProviderModels)
       .mockReset()
       .mockResolvedValue({
@@ -252,34 +270,38 @@ describe("AddModelForm discovery", () => {
     await openAddModel("gateway");
     fireEvent.click(search());
     await screen.findByRole("button", { name: "Second model — second-model" });
-    const pendingSave = Promise.withResolvers<null>();
-    saveUserConfig.mockReturnValueOnce(pendingSave.promise);
     const input = screen.getByLabelText("Model");
     act(() => input.focus());
     fireEvent.change(input, { target: { value: "second" } });
-    await waitFor(() => expect(saveUserConfig).toHaveBeenCalledTimes(2));
-    expect(store.get(pendingConfigSavesAtom)).toBe(1);
-    expect(screen.getByLabelText("Model")).toBe(input);
-    expect(input).toHaveFocus();
-
-    await act(async () => pendingSave.resolve(null));
-    await screen.findByRole("button", { name: "Second model — second-model" });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    });
+    expect(saveUserConfig).toHaveBeenCalledOnce();
+    const current = store.get(resolvedMarimoConfigAtom);
+    act(() =>
+      store.set(
+        replica.configurationAtom,
+        configurationRecord({
+          ...current,
+          display: { ...current.display, theme: "dark" },
+        }),
+      ),
+    );
     expect(screen.getByLabelText("Model")).toBe(input);
     expect(input).toHaveFocus();
     expect(input).toHaveValue("second");
-    expect(store.get(userConfigAtom).ai?.models?.custom_models).toEqual([
-      "gateway/first-model",
-    ]);
+    expect(
+      store.get(resolvedMarimoConfigAtom).ai?.models?.custom_models,
+    ).toEqual(["gateway/first-model"]);
 
     fireEvent.click(
       screen.getByRole("button", { name: "Second model — second-model" }),
     );
     fireEvent.click(screen.getByRole("button", { name: /^Add$/ }));
     await waitFor(() =>
-      expect(store.get(userConfigAtom).ai?.models?.custom_models).toEqual([
-        "gateway/second-model",
-        "gateway/first-model",
-      ]),
+      expect(
+        store.get(resolvedMarimoConfigAtom).ai?.models?.custom_models,
+      ).toEqual(["gateway/second-model", "gateway/first-model"]),
     );
   });
 });

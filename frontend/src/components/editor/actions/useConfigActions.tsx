@@ -1,20 +1,20 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import { useAppConfig, useResolvedMarimoConfig } from "@/core/config/config";
-import type { AppConfig, UserConfig } from "@/core/config/config-schema";
+import type { AppConfig } from "@/core/config/config-schema";
 import { getAppWidths } from "@/core/config/widths";
 import { useRequestClient } from "@/core/network/requests";
 import type { ActionButton } from "./types";
 
 export function useConfigActions() {
-  const [config, setConfig] = useResolvedMarimoConfig();
+  const [config] = useResolvedMarimoConfig();
   const appConfig = useAppConfig();
   const { saveAppConfig, saveUserConfig } = useRequestClient();
 
-  const handleUserConfig = async (values: Partial<UserConfig>) => {
-    await saveUserConfig({ config: values }).then(() => {
-      setConfig((prev) => ({ ...prev, ...values }));
-    });
+  const handleUserConfig = async (
+    values: Parameters<typeof saveUserConfig>[0]["config"],
+  ) => {
+    await saveUserConfig({ config: values });
   };
 
   // The host document carries the saved config back.
@@ -39,7 +39,6 @@ export function useConfigActions() {
       handle: () => {
         handleUserConfig({
           display: {
-            ...config.display,
             theme: "dark",
           },
         });
@@ -50,7 +49,6 @@ export function useConfigActions() {
       handle: () => {
         handleUserConfig({
           display: {
-            ...config.display,
             theme: "light",
           },
         });
@@ -61,7 +59,6 @@ export function useConfigActions() {
       handle: () => {
         handleUserConfig({
           display: {
-            ...config.display,
             theme: "system",
           },
         });
@@ -73,7 +70,6 @@ export function useConfigActions() {
       handle: () => {
         handleUserConfig({
           keymap: {
-            ...config.keymap,
             preset: "vim",
           },
         });
@@ -86,7 +82,6 @@ export function useConfigActions() {
       handle: () => {
         handleUserConfig({
           keymap: {
-            ...config.keymap,
             preset: "default",
           },
         });
@@ -97,7 +92,6 @@ export function useConfigActions() {
       handle: () => {
         handleUserConfig({
           completion: {
-            ...config.completion,
             copilot: false,
           },
         });
@@ -109,7 +103,6 @@ export function useConfigActions() {
       handle: () => {
         handleUserConfig({
           completion: {
-            ...config.completion,
             copilot: "github",
           },
         });
@@ -122,7 +115,6 @@ export function useConfigActions() {
       handle: () => {
         handleUserConfig({
           display: {
-            ...config.display,
             reference_highlighting: false,
           },
         });
@@ -134,7 +126,6 @@ export function useConfigActions() {
       handle: () => {
         handleUserConfig({
           display: {
-            ...config.display,
             reference_highlighting: true,
           },
         });
@@ -146,7 +137,6 @@ export function useConfigActions() {
       handle: () => {
         handleUserConfig({
           display: {
-            ...config.display,
             code_lens: false,
           },
         });
@@ -158,7 +148,6 @@ export function useConfigActions() {
       handle: () => {
         handleUserConfig({
           display: {
-            ...config.display,
             code_lens: true,
           },
         });
@@ -170,7 +159,6 @@ export function useConfigActions() {
       handle: () => {
         handleUserConfig({
           display: {
-            ...config.display,
             cell_output: "above",
           },
         });
@@ -182,7 +170,6 @@ export function useConfigActions() {
       handle: () => {
         handleUserConfig({
           display: {
-            ...config.display,
             cell_output: "below",
           },
         });

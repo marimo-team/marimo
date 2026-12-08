@@ -112,6 +112,10 @@ import {
   createReplicaFrame,
   type NotebookReplica,
 } from "@/core/notebook/replica";
+import {
+  configurationRecord,
+  seedConfiguration,
+} from "@/__mocks__/configuration";
 import { MockExecutions } from "@/__mocks__/executions";
 import { mockAnimationFrames } from "@/__mocks__/animation-frames";
 import { fixtureMessages } from "@/core/notebook/replica/__tests__/fixtures";
@@ -592,6 +596,38 @@ it("cancels a received running event before the display frame catches up", async
     lifetime.abort();
     disconnect();
     buffer[0] = 0;
+    store.set(activeNotebookReplicaAtom, null);
+    store.set(initialModeAtom, undefined);
+  }
+});
+
+it("saves configuration through the WASM notebook command instead of the legacy RPC", async () => {
+  vi.clearAllMocks();
+  store.set(initialModeAtom, "edit");
+  rpcListeners.initialized();
+  const replica = seedConfiguration(store);
+  try {
+    const backend = await PyodideBridge.INSTANCE.createNotebookBackend();
+    store.set(replica.backendAtom, backend);
+    mockNotebookCall.mockResolvedValue({
+      status: 200,
+      body: configurationRecord(),
+    });
+    await PyodideBridge.INSTANCE.saveUserConfig({
+      config: { display: { theme: "dark" } },
+    });
+    expect(mockNotebookCall).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        operation: "notebook.extensions.configuration.set",
+        body: {
+          source_id: "user",
+          changes: [{ path: ["display", "theme"], value: "dark" }],
+        },
+      }),
+    );
+    expect(mockBridge).not.toHaveBeenCalled();
+    expect(store.get(replica.configurationAtom)).toEqual(configurationRecord());
+  } finally {
     store.set(activeNotebookReplicaAtom, null);
     store.set(initialModeAtom, undefined);
   }

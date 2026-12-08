@@ -10,7 +10,7 @@ import {
   defaultUserConfig,
   type PackageManagerName,
 } from "@/core/config/config-schema";
-import { userConfigAtom } from "@/core/config/config";
+import { seedConfiguration } from "@/__mocks__/configuration";
 import { requestClientAtom } from "@/core/network/requests";
 import { sandboxAtom } from "@/core/packages/sandbox-state";
 import { PackageAlert } from "../package-alert";
@@ -37,7 +37,7 @@ function mountPackageAlert({
   const store = createStore();
   const client = MockRequestClient.create();
   const config = defaultUserConfig();
-  store.set(userConfigAtom, {
+  seedConfiguration(store, {
     ...config,
     package_management: { manager: configuredManager },
   });

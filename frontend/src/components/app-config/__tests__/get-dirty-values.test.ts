@@ -5,6 +5,39 @@ import type { UserConfig } from "@/core/config/config-schema";
 import { applyManualInjections, getDirtyValues } from "../get-dirty-values";
 
 describe("getDirtyValues", () => {
+  test("sends whole collections when a nested entry is dirty", () => {
+    const values = {
+      ai: {
+        custom_providers: {
+          first: { base_url: "https://first", api_key: "********" },
+          second: { base_url: "https://second" },
+        },
+      },
+      runtime: { dotenv: [".env", ".env.local"] },
+    };
+    expect(
+      getDirtyValues(values, {
+        ai: { custom_providers: { first: { base_url: true } } },
+        runtime: { dotenv: [false, true] },
+      }),
+    ).toEqual(values);
+  });
+
+  test("omits collections that have returned to their original values", () => {
+    expect(
+      getDirtyValues(
+        {
+          ai: { custom_providers: { first: { api_key: "********" } } },
+          runtime: { dotenv: [".env"] },
+        },
+        {
+          ai: { custom_providers: { first: { api_key: false } } },
+          runtime: { dotenv: [false] },
+        },
+      ),
+    ).toEqual({});
+  });
+
   test("extracts only dirty fields", () => {
     const values = {
       display: { theme: "dark", fontSize: 14 },

@@ -1,7 +1,18 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import type { DeepPartial, FieldPath, FieldValues } from "react-hook-form";
-import type { UserConfig } from "@/core/config/config-schema";
+import { z } from "zod";
+import { UserConfigSchema, type UserConfig } from "@/core/config/config-schema";
+import { configurationShape } from "@/core/config/configuration";
+
+function isDirty(dirty: unknown): boolean {
+  return (
+    dirty === true ||
+    (typeof dirty === "object" &&
+      dirty !== null &&
+      Object.values(dirty).some(isDirty))
+  );
+}
 
 /**
  * Extract only the values that have been modified (dirty) from form state.
@@ -10,24 +21,34 @@ import type { UserConfig } from "@/core/config/config-schema";
 export function getDirtyValues<T extends FieldValues>(
   values: T,
   dirtyFields: Partial<Record<keyof T, unknown>>,
+  schema: z.core.$ZodType | undefined = UserConfigSchema,
 ): Partial<T> {
   const result: Partial<T> = {};
+  const shape = schema && configurationShape(schema);
   for (const key of Object.keys(dirtyFields) as (keyof T)[]) {
     const dirty = dirtyFields[key];
     const value = values[key];
 
     // Skip if the value no longer exists (e.g., deleted from a record)
-    if (value === undefined) {
+    if (value === undefined || !isDirty(dirty)) {
       continue;
     }
 
-    if (dirty === true) {
+    const field =
+      shape instanceof z.ZodObject ? shape.shape[String(key)] : undefined;
+    // Collections are replaced by the API, so include their untouched entries.
+    if (
+      dirty === true ||
+      Array.isArray(value) ||
+      (field && !(configurationShape(field) instanceof z.ZodObject))
+    ) {
       result[key] = value;
     } else if (typeof dirty === "object" && dirty !== null) {
       // Nested object - recurse
       const nested = getDirtyValues(
         value as FieldValues,
         dirty as Partial<Record<string, unknown>>,
+        field,
       );
       if (Object.keys(nested).length > 0) {
         result[key] = nested as T[keyof T];

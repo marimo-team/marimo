@@ -1,5 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import { saveConfiguration } from "../config/configuration";
 import { once } from "@/utils/once";
 import { getRuntimeManager } from "../runtime/config";
 import { API, createClientWithRuntimeManager } from "./api";
@@ -117,13 +118,7 @@ export function createNetworkRequests(): EditRequests & RunRequests {
         })
         .then(handleResponseReturnNull);
     },
-    saveUserConfig: (request) => {
-      return getClient()
-        .POST("/api/kernel/save_user_config", {
-          body: request,
-        })
-        .then(handleResponseReturnNull);
-    },
+    saveUserConfig: (request) => saveConfiguration(request.config),
     saveLayout: (request) => {
       return getClient()
         .POST("/api/kernel/save_layout", {

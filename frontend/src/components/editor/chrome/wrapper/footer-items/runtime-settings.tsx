@@ -28,18 +28,12 @@ import { FooterItem } from "../footer-item";
 
 export const RuntimeSettings: React.FC = () => {
   const { saveUserConfig } = useRequestClient();
-  const [config, setUserConfig] = useResolvedMarimoConfig();
+  const [config] = useResolvedMarimoConfig();
 
   const handleStartupToggle = async (checked: boolean) => {
     // Send only the changed portion to avoid overwriting other config values
     await saveUserConfig({
       config: { runtime: { auto_instantiate: checked } },
-    }).then(() => {
-      // Update local state with merged config
-      setUserConfig((prev) => ({
-        ...prev,
-        runtime: { ...prev.runtime, auto_instantiate: checked },
-      }));
     });
   };
 
@@ -48,12 +42,6 @@ export const RuntimeSettings: React.FC = () => {
     // Send only the changed portion to avoid overwriting other config values
     await saveUserConfig({
       config: { runtime: { on_cell_change: onCellChange } },
-    }).then(() => {
-      // Update local state with merged config
-      setUserConfig((prev) => ({
-        ...prev,
-        runtime: { ...prev.runtime, on_cell_change: onCellChange },
-      }));
     });
   };
 
@@ -63,12 +51,6 @@ export const RuntimeSettings: React.FC = () => {
     // Send only the changed portion to avoid overwriting other config values
     await saveUserConfig({
       config: { runtime: { auto_reload: option } },
-    }).then(() => {
-      // Update local state with merged config
-      setUserConfig((prev) => ({
-        ...prev,
-        runtime: { ...prev.runtime, auto_reload: option },
-      }));
     });
   };
 

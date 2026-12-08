@@ -12,7 +12,7 @@ import { AiModelId } from "../ids/ids";
 import { useAIConfigActions } from "../config";
 
 describe("useAIConfigActions", () => {
-  it("persists a model change without overwriting newer AI config", async () => {
+  it("sends a model change without updating confirmed configuration", async () => {
     const store = createStore();
     const saveUserConfig = vi.fn().mockResolvedValue(null);
     store.set(userConfigAtom, defaultUserConfig());
@@ -45,11 +45,11 @@ describe("useAIConfigActions", () => {
     });
     expect(store.get(userConfigAtom).ai).toMatchObject({
       mode: "agent",
-      models: { chat_model: "openai/gpt-4o" },
+      models: { chat_model: null },
     });
   });
 
-  it("preserves concurrent AI changes when saves resolve out of order", async () => {
+  it("leaves confirmed configuration unchanged when saves resolve out of order", async () => {
     const store = createStore();
     const resolvers: Array<() => void> = [];
     const saveUserConfig = vi.fn(
@@ -89,8 +89,8 @@ describe("useAIConfigActions", () => {
     });
 
     expect(store.get(userConfigAtom).ai).toMatchObject({
-      mode: "agent",
-      models: { chat_model: "openai/gpt-4o" },
+      mode: "ask",
+      models: { chat_model: null },
     });
   });
 });

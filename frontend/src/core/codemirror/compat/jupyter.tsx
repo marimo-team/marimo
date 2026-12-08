@@ -4,7 +4,6 @@ import { EditorView } from "@codemirror/view";
 import { focusPackagesInput } from "@/components/editor/chrome/panels/packages-utils";
 import { chromeAtom } from "@/components/editor/chrome/state";
 import { Kbd } from "@/components/ui/kbd";
-import { userConfigAtom } from "@/core/config/config";
 import { getRequestClient } from "@/core/network/requests";
 import { store } from "@/core/state/jotai";
 import { toast } from "../../../components/ui/use-toast";
@@ -42,20 +41,10 @@ const COMMON_MAGIC_COMMANDS = [
 let toastResponse: ReturnType<typeof toast>;
 
 export function jupyterHelpExtension(): Extension {
-  // Function to update the module reload mode
-  // Updates local config and saves to server
   const handleUpdateModuleReload = async (mode: "lazy" | "autorun" | "off") => {
-    const config = store.get(userConfigAtom);
-    const { saveUserConfig } = getRequestClient();
-    // Send only the changed portion to avoid overwriting other config values
-    await saveUserConfig({ config: { runtime: { auto_reload: mode } } }).then(
-      () =>
-        // Update local state with merged config
-        store.set(userConfigAtom, {
-          ...config,
-          runtime: { ...config.runtime, auto_reload: mode },
-        }),
-    );
+    await getRequestClient().saveUserConfig({
+      config: { runtime: { auto_reload: mode } },
+    });
   };
 
   const commands: ReplaceCommand[] = [

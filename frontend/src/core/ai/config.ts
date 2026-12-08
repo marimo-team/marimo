@@ -1,9 +1,7 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import type { Role } from "@marimo-team/llm-info";
-import { useSetAtom } from "jotai";
 import type { QualifiedModelId } from "@/core/ai/ids/ids";
-import { mergeConfig, userConfigAtom } from "@/core/config/config";
 import type {
   AIModelKey,
   CopilotMode,
@@ -34,14 +32,11 @@ const getModelKeyForRole = (forRole: SupportedRole): AIModelKey | null => {
  * Hook for saving AI config changes
  */
 export const useAIConfigActions = () => {
-  const setUserConfig = useSetAtom(userConfigAtom);
   const { saveUserConfig } = useRequestClient();
 
   const saveConfig = async (aiConfig: AiConfigPatch) => {
     const newConfig = { ai: aiConfig };
-    await saveUserConfig({ config: newConfig }).then(() => {
-      setUserConfig((prev) => mergeConfig(prev, newConfig));
-    });
+    await saveUserConfig({ config: newConfig });
   };
 
   const saveModelChange = async (
