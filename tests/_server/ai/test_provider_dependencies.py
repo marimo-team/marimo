@@ -16,7 +16,13 @@ from marimo._server.ai.dependencies import (
 from marimo._server.ai.ids import AiProviderId
 
 
-def test_missing_pydantic_ai_offers_install_without_marimo_metadata() -> None:
+@pytest.mark.parametrize(
+    "provider",
+    ["google", "google-cloud", "google-interactions", "google-decisions"],
+)
+def test_missing_pydantic_ai_offers_install_without_marimo_metadata(
+    provider: str,
+) -> None:
     with (
         patch(
             "importlib.metadata.requires",
@@ -27,7 +33,7 @@ def test_missing_pydantic_ai_offers_install_without_marimo_metadata() -> None:
             side_effect=PackageNotFoundError("pydantic-ai-slim"),
         ),
     ):
-        assert get_missing_ai_requirement(AiProviderId("google")) == (
+        assert get_missing_ai_requirement(AiProviderId(provider)) == (
             "pydantic-ai-slim[google]<3.0.0,>=2.34.0"
         )
 
@@ -67,6 +73,34 @@ def test_checks_dependencies_for_selected_extra(
     ):
         assert get_missing_ai_requirement(AiProviderId("openai")) == expected
     version.assert_called_once_with("openai")
+
+
+def test_incompatible_pydantic_core_offers_dependency_repair() -> None:
+    installed = SimpleNamespace(
+        version="2.66.0",
+        metadata=Message(),
+        requires=["pydantic>=2.12"],
+    )
+    with (
+        patch(
+            "marimo._server.ai.dependencies.distribution",
+            return_value=installed,
+        ),
+        patch(
+            "marimo._server.ai.dependencies.requires",
+            return_value=["pydantic-core==2.46.3"],
+        ),
+        patch(
+            "marimo._server.ai.dependencies.version",
+            side_effect={
+                "pydantic": "2.13.3",
+                "pydantic-core": "2.50.4",
+            }.__getitem__,
+        ),
+    ):
+        assert get_missing_ai_requirement(AiProviderId("openai")) == (
+            "pydantic-ai-slim[openai]<3.0.0,>=2.34.0"
+        )
 
 
 @pytest.mark.parametrize(

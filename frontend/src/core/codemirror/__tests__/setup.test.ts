@@ -4,11 +4,14 @@ import { defaultUserConfig } from "@/core/config/config-schema";
 
 import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
+import { showAiEditInput } from "@marimo-team/codemirror-ai";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { cellId } from "@/__tests__/branded";
 import { configOverridesAtom } from "@/core/config/config";
 import type { ExperimentalFeatures } from "@/core/config/feature-flag";
 import { OverridingHotkeyProvider } from "@/core/hotkeys/hotkeys";
+import { connectionAtom } from "@/core/network/connection";
+import { ConnectionState } from "@/core/session/types";
 import { store } from "@/core/state/jotai";
 import { invariant } from "@/utils/invariant";
 import { Objects } from "@/utils/objects";
@@ -332,4 +335,59 @@ describe("editor styles are shared between cells", () => {
       second.destroy();
     }
   });
+});
+
+test("reopens inline editing after an AI dependency error", async () => {
+  const previousConnection = store.get(connectionAtom);
+  store.set(connectionAtom, { state: ConnectionState.OPEN });
+  const fetch = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(
+      Response.json(
+        { detail: "AI assistance requires pydantic-ai-slim." },
+        { status: 500 },
+      ),
+    )
+    .mockResolvedValueOnce(
+      new Response(
+        'data: {"type":"data-cell-completion","data":{"code":"x = 2"}}\n\n' +
+          'data: {"type":"finish","finishReason":"stop"}\n\n' +
+          "data: [DONE]\n\n",
+        { headers: { "Content-Type": "text/event-stream" } },
+      ),
+    );
+  const view = new EditorView({
+    doc: "x = 1",
+    extensions: setup({ enableAI: true, inlineAiTooltip: true }),
+    parent: document.body,
+  });
+
+  const submitEdit = () => {
+    view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } });
+    expect(showAiEditInput(view)).toBe(true);
+    const input = view.dom.querySelector<HTMLInputElement>(".cm-ai-input");
+    invariant(input, "The inline edit prompt must be available");
+    input.value = "Change x to 2";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    const generate = view.dom.querySelector<HTMLButtonElement>(
+      ".cm-ai-generate-button",
+    );
+    invariant(generate, "The inline edit prompt must have a Generate button");
+    generate.click();
+  };
+
+  try {
+    submitEdit();
+    await vi.waitFor(() => {
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(view.dom.querySelector(".cm-ai-input")).toBeNull();
+    });
+    submitEdit();
+    await vi.waitFor(() => expect(view.state.doc.toString()).toBe("x = 2"));
+    expect(fetch).toHaveBeenCalledTimes(2);
+  } finally {
+    view.destroy();
+    fetch.mockRestore();
+    store.set(connectionAtom, previousConnection);
+  }
 });

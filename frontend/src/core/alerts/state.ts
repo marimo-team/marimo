@@ -1,5 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import { dequal } from "dequal";
 import { useAtomValue } from "jotai";
 import type { NotificationMessageData } from "@/core/kernel/messages";
 import { createReducerAndAtoms } from "@/utils/createReducer";
@@ -117,10 +118,22 @@ export const { valueAtom: alertAtom, useActions: useAlertActions } =
       },
     }),
     {
-      addMissingPackageAlert: (state, alert: MissingPackageAlert) => ({
-        ...state,
-        packageAlert: { id: generateUUID(), ...alert },
-      }),
+      addMissingPackageAlert: (state, alert: MissingPackageAlert) => {
+        const current = state.packageAlert;
+        if (
+          alert.source === "server" &&
+          current?.kind === "missing" &&
+          current.source === "server" &&
+          current.isolated === alert.isolated &&
+          dequal(current.packages, alert.packages)
+        ) {
+          return state;
+        }
+        return {
+          ...state,
+          packageAlert: { id: generateUUID(), ...alert },
+        };
+      },
 
       updateEnvironment: (
         state,
