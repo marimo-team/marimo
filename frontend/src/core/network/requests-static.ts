@@ -69,7 +69,6 @@ export function createStaticRequests(): EditRequests & RunRequests {
     sendUpdateFile: throwNotInEditMode,
     sendFileDetails: throwNotInEditMode,
     openTutorial: throwNotInEditMode,
-    checkAiCompletionDependencies: async () => ({ requirement: null }),
     sendInstallMissingPackages: throwNotInEditMode,
     getRecentFiles: throwNotInEditMode,
     getWorkspaceFiles: throwNotInEditMode,

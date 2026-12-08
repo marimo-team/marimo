@@ -1,7 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import { useAtomValue } from "jotai";
-import { aiEditModelAtom } from "@/core/ai/config";
 import type { NotificationMessageData } from "@/core/kernel/messages";
 import { createReducerAndAtoms } from "@/utils/createReducer";
 import { generateUUID } from "@/utils/uuid";
@@ -20,7 +19,6 @@ export interface MissingPackageAlert {
   packages: string[];
   isolated: boolean;
   source?: "kernel" | "server";
-  editModel?: string | null;
 }
 
 export interface EnvironmentOperationAlert extends EnvironmentOperation {
@@ -108,105 +106,75 @@ function setEnvironment(
   };
 }
 
-export const {
-  valueAtom: alertAtom,
-  useActions: useAlertActions,
-  getActionsForStore: getAlertActions,
-} = createReducerAndAtoms(
-  (): AlertState => ({
-    packageAlert: null,
-    startupLogsAlert: null,
-    environments: {
-      kernel: emptyEnvironmentState(),
-      server: emptyEnvironmentState(),
-    },
-  }),
-  {
-    addMissingPackageAlert: (state, alert: MissingPackageAlert) => ({
-      ...state,
-      packageAlert: { id: generateUUID(), ...alert },
-    }),
-
-    setAiEditDependencyAlert: (
-      state,
-      {
-        model,
-        requirement,
-      }: { model: string | null; requirement: string | null },
-    ) => {
-      if (requirement !== null) {
-        return {
-          ...state,
-          packageAlert: {
-            id: generateUUID(),
-            kind: "missing",
-            packages: [requirement],
-            isolated: true,
-            source: "server",
-            editModel: model,
-          },
-        };
-      }
-      if (
-        state.packageAlert?.kind === "missing" &&
-        state.packageAlert.editModel !== undefined
-      ) {
-        return { ...state, packageAlert: null };
-      }
-      return state;
-    },
-
-    updateEnvironment: (
-      state,
-      update: NotificationMessageData<"environment-operation">,
-    ) => {
-      const source = update.source;
-      const environment = reduceEnvironmentState(
-        state.environments[source],
-        update,
-      );
-      if (!isPackageOperation(update)) {
-        return {
-          ...state,
-          environments: { ...state.environments, [source]: environment },
-        };
-      }
-      return setEnvironment(
-        {
-          ...state,
-          packageAlert: {
-            kind: "environment",
-            id: update.operation_id,
-            source,
-          },
-        },
-        source,
-        environment,
-      );
-    },
-
-    setEnvironment: (
-      state,
-      snapshot: NotificationMessageData<"environment-state">,
-    ) => setEnvironment(state, snapshot.source, snapshot.state),
-
-    clearPackageAlert: (state, id: string) =>
-      state.packageAlert?.id === id ? { ...state, packageAlert: null } : state,
-
-    addStartupLog: (
-      state,
-      logData: { content: string; status: "append" | "start" | "done" },
-    ) => ({
-      ...state,
-      startupLogsAlert: {
-        content: (state.startupLogsAlert?.content ?? "") + logData.content,
-        status: logData.status,
+export const { valueAtom: alertAtom, useActions: useAlertActions } =
+  createReducerAndAtoms(
+    (): AlertState => ({
+      packageAlert: null,
+      startupLogsAlert: null,
+      environments: {
+        kernel: emptyEnvironmentState(),
+        server: emptyEnvironmentState(),
       },
     }),
+    {
+      addMissingPackageAlert: (state, alert: MissingPackageAlert) => ({
+        ...state,
+        packageAlert: { id: generateUUID(), ...alert },
+      }),
 
-    clearStartupLogsAlert: (state) => ({ ...state, startupLogsAlert: null }),
-  },
-);
+      updateEnvironment: (
+        state,
+        update: NotificationMessageData<"environment-operation">,
+      ) => {
+        const source = update.source;
+        const environment = reduceEnvironmentState(
+          state.environments[source],
+          update,
+        );
+        if (!isPackageOperation(update)) {
+          return {
+            ...state,
+            environments: { ...state.environments, [source]: environment },
+          };
+        }
+        return setEnvironment(
+          {
+            ...state,
+            packageAlert: {
+              kind: "environment",
+              id: update.operation_id,
+              source,
+            },
+          },
+          source,
+          environment,
+        );
+      },
+
+      setEnvironment: (
+        state,
+        snapshot: NotificationMessageData<"environment-state">,
+      ) => setEnvironment(state, snapshot.source, snapshot.state),
+
+      clearPackageAlert: (state, id: string) =>
+        state.packageAlert?.id === id
+          ? { ...state, packageAlert: null }
+          : state,
+
+      addStartupLog: (
+        state,
+        logData: { content: string; status: "append" | "start" | "done" },
+      ) => ({
+        ...state,
+        startupLogsAlert: {
+          content: (state.startupLogsAlert?.content ?? "") + logData.content,
+          status: logData.status,
+        },
+      }),
+
+      clearStartupLogsAlert: (state) => ({ ...state, startupLogsAlert: null }),
+    },
+  );
 
 export function getPackageAlert(
   state: AlertState,
@@ -226,15 +194,8 @@ export function getPackageAlert(
 
 export function useAlerts() {
   const state = useAtomValue(alertAtom);
-  const editModel = useAtomValue(aiEditModelAtom);
-  const packageAlert = getPackageAlert(state);
   return {
-    packageAlert:
-      packageAlert?.kind === "missing" &&
-      packageAlert.editModel !== undefined &&
-      packageAlert.editModel !== editModel
-        ? null
-        : packageAlert,
+    packageAlert: getPackageAlert(state),
     startupLogsAlert: state.startupLogsAlert,
   };
 }
