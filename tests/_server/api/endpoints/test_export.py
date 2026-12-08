@@ -1074,17 +1074,25 @@ def test_auto_export_html(client: TestClient, temp_marimo_file: str) -> None:
         )
     )
 
+    # Use a built template so the exporter has relative asset URLs to rewrite.
+    template = (
+        Path(__file__).parents[2] / "templates" / "data" / "index.html"
+    ).read_text(encoding="utf-8")
+
     def auto_export(**overrides: object) -> Response:
-        return client.post(
-            "/api/export/auto_export/html",
-            headers=HEADERS,
-            json={
-                "download": False,
-                "files": [],
-                "includeCode": True,
-                **overrides,
-            },
-        )
+        with patch(
+            "marimo._export.exporter.get_html_contents", return_value=template
+        ):
+            return client.post(
+                "/api/export/auto_export/html",
+                headers=HEADERS,
+                json={
+                    "download": False,
+                    "files": [],
+                    "includeCode": True,
+                    **overrides,
+                },
+            )
 
     response = auto_export()
     assert response.status_code == 200
