@@ -6,35 +6,9 @@ import importlib.util
 import shutil
 import sys
 from dataclasses import dataclass
-from functools import cache
 from typing import Literal
 
 from marimo._dependencies.errors import ManyModulesNotFoundError
-
-
-@cache
-def get_marimo_extra_requirement(extra: str, package: str) -> str | None:
-    """Return the declared requirement for a package enabled by a marimo extra."""
-    from packaging.requirements import Requirement
-    from packaging.utils import canonicalize_name
-
-    try:
-        requirements = importlib.metadata.requires("marimo") or ()
-    except importlib.metadata.PackageNotFoundError:
-        return None
-
-    package_name = canonicalize_name(package)
-    for declaration in requirements:
-        requirement = Requirement(declaration)
-        marker = requirement.marker
-        if (
-            canonicalize_name(requirement.name) == package_name
-            and marker is not None
-            and marker.evaluate({"extra": extra})
-            and not marker.evaluate({"extra": ""})
-        ):
-            return declaration
-    return None
 
 
 @dataclass

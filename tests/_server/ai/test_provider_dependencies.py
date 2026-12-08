@@ -8,7 +8,6 @@ from unittest.mock import patch
 
 import pytest
 
-from marimo._dependencies.dependencies import get_marimo_extra_requirement
 from marimo._server.ai.dependencies import (
     get_missing_ai_requirement,
     loaded_versions_before_ai_install,
@@ -17,42 +16,20 @@ from marimo._server.ai.dependencies import (
 from marimo._server.ai.ids import AiProviderId
 
 
-def test_missing_pydantic_ai_offers_version_and_provider_extra() -> None:
-    with patch(
-        "marimo._server.ai.dependencies.distribution",
-        side_effect=PackageNotFoundError,
+def test_missing_pydantic_ai_offers_install_without_marimo_metadata() -> None:
+    with (
+        patch(
+            "importlib.metadata.requires",
+            side_effect=PackageNotFoundError("marimo"),
+        ),
+        patch(
+            "marimo._server.ai.dependencies.distribution",
+            side_effect=PackageNotFoundError("pydantic-ai-slim"),
+        ),
     ):
         assert get_missing_ai_requirement(AiProviderId("google")) == (
             "pydantic-ai-slim[google]<3.0.0,>=2.34.0"
         )
-
-
-def test_ai_install_uses_cached_marimo_requirement() -> None:
-    get_marimo_extra_requirement.cache_clear()
-    try:
-        with (
-            patch(
-                "marimo._dependencies.dependencies.importlib.metadata.requires",
-                return_value=[
-                    "pydantic-ai-slim>=3.0.0",
-                    "pydantic-ai-slim>=3.0.0; extra == 'other'",
-                    "pydantic-ai-slim[openai]>=2.50.0,<3.0.0; extra == 'recommended'",
-                ],
-            ) as requires,
-            patch(
-                "marimo._server.ai.dependencies.distribution",
-                side_effect=PackageNotFoundError,
-            ),
-        ):
-            assert get_missing_ai_requirement(AiProviderId("google")) == (
-                "pydantic-ai-slim[google]<3.0.0,>=2.50.0"
-            )
-            assert get_missing_ai_requirement(AiProviderId("openrouter")) == (
-                "pydantic-ai-slim[openrouter]<3.0.0,>=2.50.0"
-            )
-        requires.assert_called_once_with("marimo")
-    finally:
-        get_marimo_extra_requirement.cache_clear()
 
 
 @pytest.mark.parametrize(
