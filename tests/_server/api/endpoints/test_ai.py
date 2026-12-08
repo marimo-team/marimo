@@ -16,6 +16,7 @@ from marimo._server.ai.completion_output import (
     CellCompletion,
     NotebookCellsCompletion,
 )
+from marimo._server.ai.ids import AiProviderId
 from marimo._server.ai.prompts import (
     FIM_MIDDLE_TAG,
     FIM_PREFIX_TAG,
@@ -183,6 +184,35 @@ def _assert_completion_prompt_in_messages(
     assert len(messages) == 1
     assert messages[0]["role"] == "user"
     assert messages[0]["parts"][0]["text"] == prompt
+
+
+@with_session(SESSION_ID)
+def test_edit_dependency_check_uses_the_selected_model(
+    client: TestClient,
+) -> None:
+    requirement = "pydantic-ai-slim[google]>=2.34.0,<3.0.0"
+    config = MarimoConfig.from_dict(
+        {"ai": {"models": {"edit_model": "google/gemini-2.5-flash"}}}
+    )
+    with (
+        patch.object(
+            get_session_config_manager(client),
+            "get_config",
+            return_value=config,
+        ),
+        patch(
+            "marimo._server.api.endpoints.ai.get_missing_ai_requirement",
+            return_value=requirement,
+        ) as check,
+        patch(
+            "marimo._server.api.endpoints.ai.notify_server_missing_packages"
+        ) as notify,
+    ):
+        response = client.post("/api/ai/completion/check", headers=HEADERS)
+
+    assert response.status_code == 200, response.text
+    check.assert_called_once_with(AiProviderId("google"))
+    assert notify.call_args.args[1:] == (SESSION_ID, [requirement])
 
 
 @pytest.mark.requires("openai", "pydantic_ai")

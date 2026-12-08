@@ -35,7 +35,6 @@ from marimo._server.ai.providers import (
     StreamOptions,
     _infer_provider_name_from_base_url,
     _normalize_base_url,
-    _require_github_copilot_dependency,
     _structured_completion_finish_reason,
     get_completion_provider,
 )
@@ -415,7 +414,8 @@ def test_get_github_copilot_completion_provider() -> None:
 
     with (
         patch(
-            "marimo._server.ai.providers._require_github_copilot_dependency"
+            "marimo._server.ai.providers.get_missing_ai_requirement",
+            return_value=None,
         ),
         patch.object(
             GitHubCopilotProvider,
@@ -428,16 +428,41 @@ def test_get_github_copilot_completion_provider() -> None:
     assert isinstance(provider, GitHubCopilotProvider)
 
 
-def test_github_copilot_requires_supported_pydantic_ai() -> None:
-    with patch(
-        "marimo._server.ai.providers."
-        "GITHUB_COPILOT_DEPENDENCY.has_required_version",
-        return_value=False,
+@pytest.mark.parametrize(
+    ("model", "installed_version", "requirement"),
+    [
+        ("openai/gpt-4o", "1.30.1", "pydantic-ai-slim[openai]>=2.34.0,<3.0.0"),
+        (
+            "openrouter/gpt-4o",
+            "1.30.1",
+            "pydantic-ai-slim[openai]>=2.34.0,<3.0.0",
+        ),
+        (
+            "github/gpt-5.4",
+            "2.34.0",
+            "pydantic-ai-slim[openai]>=2.42.0,<3.0.0",
+        ),
+    ],
+)
+def test_provider_checks_version_before_construction(
+    model: str, installed_version: str, requirement: str
+) -> None:
+    config = AnyProviderConfig(api_key="test-key", base_url=None)
+    with (
+        patch(
+            "marimo._server.ai.dependencies.metadata.distribution",
+            return_value=MagicMock(version=installed_version),
+        ),
+        patch(
+            "marimo._server.ai.providers._try_infer_provider_class"
+        ) as infer,
+        pytest.raises(ManyModulesNotFoundError) as exc_info,
     ):
-        with pytest.raises(ManyModulesNotFoundError) as exc_info:
-            _require_github_copilot_dependency()
+        get_completion_provider(config, model)
 
-    assert exc_info.value.package_names == ["pydantic-ai-slim[openai]>=2.42.0"]
+    infer.assert_not_called()
+    assert exc_info.value.package_names == [requirement]
+    assert exc_info.value.source == "server"
 
 
 @pytest.mark.requires("pydantic_ai")
