@@ -4,6 +4,7 @@ The host protocol lets clients discover hosts, find notebooks, edit documents,
 and follow execution through HTTP requests and event streams.
 
 - [Specification](spec.md) — the model and behavior a host implements.
+- [Developer guide](guide.md) and [glossary](guide.md#glossary)
 - [OpenAPI](#get-the-openapi-document) — HTTP routes and wire schemas, printed on demand.
 - [TypeScript client](../../packages/client/README.md) — connect to a host.
 - [Effect contracts](../../packages/host-protocol/README.md) — author the definitions.
