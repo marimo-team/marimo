@@ -31,6 +31,7 @@ import type { FieldTypesWithExternalType } from "@/components/data-table/types";
 import { store } from "@/core/state/jotai";
 import { Deferred } from "@/utils/Deferred";
 import {
+  DataTablePlugin,
   type GetDataUrl,
   type GetRowIds,
   LoadingDataTableComponent,
@@ -51,6 +52,18 @@ vi.mock("@/core/static/static-state", async (importOriginal) => {
 
 beforeAll(() => {
   SetupMocks.resizeObserver();
+});
+
+describe("table model selection", () => {
+  it("accepts rows and cells and rejects mixed or malformed coordinates", () => {
+    const accepts = DataTablePlugin.model?.isValue;
+    expect(accepts?.([])).toBe(true);
+    expect(accepts?.([0, "7"])).toBe(true);
+    expect(accepts?.([{ rowId: "7", columnName: "name" }])).toBe(true);
+    expect(accepts?.([{ rowId: "7" }])).toBe(false);
+    expect(accepts?.([{ rowId: "03", columnName: "name" }])).toBe(true);
+    expect(accepts?.([0, { rowId: "7", columnName: "name" }])).toBe(false);
+  });
 });
 
 describe("LoadingDataTableComponent", () => {

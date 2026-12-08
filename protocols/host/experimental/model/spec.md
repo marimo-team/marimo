@@ -14,11 +14,11 @@ The [slider contract](contracts/slider.v1.json) defines the fields for
 `marimo.ui.slider.v1`. A slider with explicit steps uses the index of the
 selected step as its wire value.
 
-The [table row-selection contract](contracts/table.v1.json) uses source row IDs.
-In edit mode a table with stable row IDs and single or multiple row selection
-can publish this record. Sorting and filtering in one editor do not change the
-meaning of an ID in another editor. Tables that use positions in the current
-search result continue to use the existing selection path.
+The [table contract](contracts/table.v1.json) carries the same selection as the
+table view: a list of row IDs or a list of cell coordinates. For positional
+tables, a position refers to the kernel's most recent search result. Two views
+with different searches can therefore interpret the same position differently.
+The model preserves the table's initial selection as supplied.
 
 ## Identity and lifetime
 

@@ -286,7 +286,7 @@ def _():
 
 @asynccontextmanager
 async def table_host(
-    tmp_path: Path, mode: str
+    tmp_path: Path, mode: str, *, initial: list[int] | None = None
 ) -> AsyncIterator[tuple[Starlette, str, Response, list[str]]]:
     pytest.importorskip("pandas")
     source = """import marimo
@@ -296,11 +296,10 @@ app = marimo.App()
 def _():
     import marimo as mo
     import pandas as pd
-    positional = mo.ui.table(["banana", "apple"])
     table = mo.ui.table(
         pd.DataFrame({"fruit": ["banana", "apple"]}),
         selection=MODE,
-        initial_selection=[0],
+        initial_selection=INITIAL,
         style_cell=lambda _row, _column, _value: {"color": "green"},
     )
     table
@@ -311,7 +310,12 @@ def _(table):
     print("selection", table.value["fruit"].tolist())
     return
 """
-    async with open_host(tmp_path, source.replace("MODE", repr(mode))) as (
+    async with open_host(
+        tmp_path,
+        source.replace("MODE", repr(mode)).replace(
+            "INITIAL", repr([0] if initial is None else initial)
+        ),
+    ) as (
         app,
         notebook_id,
         first,
@@ -372,6 +376,120 @@ async def test_table_row_selection(tmp_path: Path, mode: str) -> None:
                     r["data"]["console"]["content"].get("text", "").strip()
                     == "selection ['apple']"
                     for r in stream.records
+                    if r.get("event") == "console"
+                ),
+            )
+
+
+async def test_table_preserves_initial_row_ids(tmp_path: Path) -> None:
+    initial = [0, 0, 99]
+    async with table_host(tmp_path, "multi", initial=initial) as (
+        app,
+        base,
+        first,
+        _,
+    ):
+        async with model_stream(app, base) as observer:
+            [model] = [
+                r["data"]["model"]
+                for r in observer.records
+                if r.get("event") == "model"
+            ]
+            assert model["state"] == {"value": initial}
+            await wait_for(
+                first,
+                lambda s: any(
+                    r["data"]["console"]["content"].get("text", "").strip()
+                    == "selection ['banana']"
+                    for r in s.records
+                    if r.get("event") == "console"
+                ),
+            )
+
+
+@pytest.mark.parametrize(
+    "mode", ["single", "multi", "single-cell", "multi-cell", None]
+)
+async def test_positional_table_model(
+    tmp_path: Path, mode: str | None
+) -> None:
+    source = f"""import marimo
+app = marimo.App()
+
+@app.cell
+def _():
+    import marimo as mo
+    t = mo.ui.table(["pear", "apple"], selection={mode!r})
+    return (t,)
+
+@app.cell
+def _(t):
+    print("picked", t.value)
+    return
+"""
+    async with open_host(tmp_path, source) as (app, notebook_id, stream):
+        base = f"/notebooks/{notebook_id}"
+        await run_cells(app, base, stream, cell_ids(stream), "create")
+        async with model_stream(app, base) as observer:
+            [model] = [
+                r["data"]["model"]
+                for r in observer.records
+                if r.get("event") == "model"
+            ]
+            assert model["config"]["selection"] == mode
+            assert model["config"]["has-stable-row-id"] is False
+            path = f"{base}/models/{model['id']}"
+            search = await finished(
+                app,
+                "POST",
+                f"{path}/send",
+                headers=key("search"),
+                body=json.dumps(
+                    {
+                        "message": {
+                            "contract": "marimo.rpc.v1",
+                            "type": "call",
+                            "function": "search",
+                            "args": {
+                                "page_size": 1,
+                                "page_number": 0,
+                                "query": "apple",
+                            },
+                        }
+                    }
+                ).encode(),
+            )
+            assert search.status == 202
+            await wait_for(observer, lambda s: "model.message" in s.names())
+            reply = next(
+                r["data"]["message"]["payload"]
+                for r in observer.records
+                if r.get("event") == "model.message"
+            )
+            assert json.loads(reply["value"]["data"]) == [{"value": "apple"}]
+            if mode is None:
+                return
+            value = (
+                [{"rowId": "0", "columnName": "value"}]
+                if mode.endswith("-cell")
+                else ["0"]
+            )
+            update = await finished(
+                app,
+                "POST",
+                f"{path}/update",
+                headers=key("pick"),
+                body=json.dumps({"state": {"value": value}}).encode(),
+            )
+            assert update.status == 202
+            outcome = await write_outcome(observer, "pick")
+            assert outcome["outcome"] == "applied"
+            assert outcome["state"] == {"value": value}
+            await wait_for(
+                stream,
+                lambda s: any(
+                    "apple" in r["data"]["console"]["content"].get("text", "")
+                    for r in s.records
                     if r.get("event") == "console"
                 ),
             )

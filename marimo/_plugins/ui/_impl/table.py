@@ -611,6 +611,7 @@ class table(
     Display = TableDisplay
 
     _name: Final[str] = "marimo-table"
+    _model_contract = "marimo.ui.table.v1"
 
     @staticmethod
     def lazy(
@@ -813,13 +814,11 @@ class table(
             None
         )
 
-        # Positional IDs refer to the last search, which can differ by client.
-        if (
+        self._validate_model_row_ids = (
             has_stable_row_id
             and selection in ("single", "multi")
             and self._manager.supports_selection()
-        ):
-            self._model_contract = "marimo.ui.table.v1"
+        )
         self._selection = selection
         self._has_any_selection = False
         # Either a list of int (for selection "single" or "multiple")
@@ -859,10 +858,10 @@ class table(
                         self._searched_manager.select_rows(indexes)
                     )
                     # Preserve legacy initial selections that do not identify distinct rows.
-                    if self._model_contract and not _matches_row_ids(
+                    if self._validate_model_row_ids and not _matches_row_ids(
                         self._selected_manager, indexes
                     ):
-                        self._model_contract = None
+                        self._validate_model_row_ids = False
             except IndexError as e:
                 raise IndexError(
                     "initial_selection contains invalid row indices"
@@ -1098,7 +1097,7 @@ class table(
             self._has_any_selection = len(coordinates) > 0
             return self._searched_manager.select_cells(coordinates)  # type: ignore
         else:
-            if self._model_enabled:
+            if self._model_enabled and self._validate_model_row_ids:
                 if not isinstance(value, list) or not all(
                     type(v) is int or (isinstance(v, str) and str(int(v)) == v)
                     for v in value
@@ -1110,8 +1109,10 @@ class table(
             if self._has_stable_row_id:
                 # Search across the original data
                 selected = self._manager.select_rows(indices)
-                if self._model_enabled and not _matches_row_ids(
-                    selected, indices
+                if (
+                    self._model_enabled
+                    and self._validate_model_row_ids
+                    and not _matches_row_ids(selected, indices)
                 ):
                     raise ValueError("Unknown or duplicate row ID")
                 self._selected_manager = selected.drop_columns(
