@@ -71,6 +71,7 @@ from marimo._server.api.utils import (
     install_packages_on_server,
     notify_server_missing_packages,
     parse_request,
+    server_restart_message,
 )
 from marimo._server.models.models import SuccessResponse
 from marimo._server.router import APIRouter
@@ -170,9 +171,13 @@ async def install_export_requirements(
 
     format_availability = await _get_export_format_availability(body.format)
     if format_availability.missing_packages:
-        await install_packages_on_server(
+        if restart_required := await install_packages_on_server(
             dict.fromkeys(format_availability.missing_packages, "")
-        )
+        ):
+            raise HTTPException(
+                status_code=HTTPStatus.SERVER_ERROR,
+                detail=server_restart_message(restart_required),
+            )
         format_availability = await _get_export_format_availability(
             body.format
         )

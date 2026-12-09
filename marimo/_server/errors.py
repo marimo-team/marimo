@@ -1,6 +1,8 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import importlib.util
+import sys
 from typing import TYPE_CHECKING, Any
 
 import msgspec
@@ -8,8 +10,14 @@ from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 
 from marimo import _loggers
-from marimo._dependencies.errors import ManyModulesNotFoundError
+from marimo._dependencies.errors import (
+    DependencyNotFoundError,
+    ManyModulesNotFoundError,
+)
 from marimo._messaging.notification import MissingPackageAlertNotification
+from marimo._runtime.packages.module_name_to_pypi_name import (
+    module_name_to_pypi_name,
+)
 from marimo._runtime.packages.utils import is_python_isolated
 from marimo._server.api.deps import AppState
 from marimo._session import send_message_to_consumer
@@ -36,6 +44,36 @@ def _is_api_request(request: Request) -> bool:
     # Check Accept header for application/json (case-insensitive)
     accept = request.headers.get("accept", "")
     return "application/json" in accept.lower()
+
+
+def _packages_for_module_error(error: ModuleNotFoundError) -> list[str]:
+    """Map a server-side `ModuleNotFoundError` to packages worth installing."""
+    name = error.name
+    if not name:
+        return []
+    pypi_names = module_name_to_pypi_name()
+    if isinstance(error, DependencyNotFoundError):
+        return [pypi_names.get(name, name)]
+
+    top_level = name.partition(".")[0]
+    if top_level == name:
+        return [pypi_names.get(name, name)]
+
+    parent = sys.modules.get(top_level)
+    spec = (
+        getattr(parent, "__spec__", None)
+        if parent is not None
+        else importlib.util.find_spec(top_level)
+    )
+    if parent is None and spec is None:
+        return [pypi_names.get(top_level, top_level)]
+    if spec is not None and spec.origin is None:
+        # Namespace packages like `google` span many distributions; pip and
+        # uv resolve the dotted name (`google.genai` -> `google-genai`).
+        return [name]
+    # A missing submodule of an installed package means incompatible
+    # installed versions; installing the submodule's name can't fix it.
+    return []
 
 
 # Convert exceptions to JSON responses
@@ -86,13 +124,13 @@ async def handle_error(request: Request, response: Any) -> Any:
                 if isinstance(response, ManyModulesNotFoundError):
                     packages = response.package_names
                     source = response.source
-                elif isinstance(response, ModuleNotFoundError):
-                    if not response.name:
+                else:
+                    packages = _packages_for_module_error(response)
+                    source = "server"
+                    if not packages:
                         return JSONResponse(
                             {"detail": str(response)}, status_code=500
                         )
-                    packages = [response.name]
-                    source = "server"
                 # TODO(dmadisetti): Consider checking if the server is in a virtual environment
                 # and if so, set isolated to False.
                 isolated = True if source == "server" else is_python_isolated()

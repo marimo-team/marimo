@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 import pytest
@@ -9,9 +10,15 @@ from marimo._dependencies.dependencies import (
     Dependency,
     DependencyManager,
     DependencyRequirement,
-    _version_check,
+    _version_mismatch,
 )
-from marimo._dependencies.errors import ManyModulesNotFoundError
+from marimo._dependencies.errors import (
+    DependencyNotFoundError,
+    ManyModulesNotFoundError,
+)
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 def test_dependencies() -> None:
@@ -162,78 +169,92 @@ def test_has_as_version_when_not_installed():
     assert missing.has_at_version(min_version="2.0.0") is False
 
 
-def test_version_check():
-    # within range
+@pytest.mark.parametrize(
+    ("v", "min_v", "max_v", "expected"),
+    [
+        ("1.0.0", "0.0.0", "2.0.0", None),
+        ("1.0.0", "1.0.0", "2.0.0", None),
+        ("1.5.0", None, None, None),
+        (
+            "1.0.0",
+            "2.0.0",
+            "3.0.0",
+            "Mismatched version of test: expected >=2.0.0, got 1.0.0",
+        ),
+        (
+            "3.0.0",
+            "2.0.0",
+            "3.0.0",
+            "Mismatched version of test: expected <3.0.0, got 3.0.0",
+        ),
+        (
+            None,
+            "1.0.0",
+            None,
+            "Could not determine the installed version of test",
+        ),
+        (None, None, None, None),
+        ("1.2.0-custom-build", "2.0.0", None, None),
+    ],
+)
+def test_version_mismatch(
+    v: str | None, min_v: str | None, max_v: str | None, expected: str | None
+) -> None:
     assert (
-        _version_check(pkg="test", v="1.0.0", min_v="0.0.0", max_v="2.0.0")
-        is True
-    )
-    assert (
-        _version_check(pkg="test", v="1.0.0", min_v="1.0.0", max_v="2.0.0")
-        is True
-    )
-
-    # outside range
-    assert (
-        _version_check(pkg="test", v="0.4.0", min_v="1.0.0", max_v="2.0.0")
-        is False
-    )
-    assert (
-        _version_check(pkg="test", v="2.0.0", min_v="1.0.0", max_v="2.0.0")
-        is False
-    )
-
-    # does not raise
-    assert (
-        _version_check(
-            pkg="test",
-            v="1.0.0",
-            min_v="1.0.0",
-            max_v="2.0.0",
-            raise_error=True,
-        )
-        is True
-    )
-    assert (
-        _version_check(
-            pkg="test",
-            v="1.5.0",
-            min_v="1.0.0",
-            max_v="2.0.0",
-            raise_error=True,
-        )
-        is True
+        _version_mismatch(pkg="test", v=v, min_v=min_v, max_v=max_v)
+        == expected
     )
 
-    # too low
-    with pytest.raises(RuntimeError) as excinfo:
-        _version_check(
-            pkg="test",
-            v="1.0.0",
-            min_v="2.0.0",
-            max_v="3.0.0",
-            raise_error=True,
-        )
 
-    assert (
-        str(excinfo.value)
-        == "Mismatched version of test: expected >=2.0.0, got 1.0.0"
-    )
+def test_require_version_raises_when_version_unknown() -> None:
+    dep = Dependency("pkg")
 
-    with pytest.raises(RuntimeError) as excinfo:
-        _version_check(
-            pkg="test",
-            v="3.0.0",
-            min_v="2.0.0",
-            max_v="3.0.0",
-            raise_error=True,
-        )
+    with (
+        patch.object(dep, "get_version", return_value=None),
+        pytest.raises(RuntimeError, match="Could not determine"),
+    ):
+        dep.require_version(min_version="1.0.0")
 
-    # too high
-    assert (
-        str(excinfo.value)
-        == "Mismatched version of test: expected <3.0.0, got 3.0.0"
-    )
+
+def test_require_version_without_bounds_ignores_unknown_version() -> None:
+    dep = Dependency("pkg")
+
+    with patch.object(dep, "get_version", return_value=None):
+        dep.require_version()
+
+
+def test_get_version_prefers_the_imported_module(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import importlib.machinery
+    import importlib.metadata
+    import types
+
+    loaded = types.ModuleType("marimo_stale_pkg")
+    loaded.__spec__ = importlib.machinery.ModuleSpec("marimo_stale_pkg", None)
+    loaded.__version__ = "1.0.0"  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "marimo_stale_pkg", loaded)
+    dep = Dependency("marimo_stale_pkg", min_version="2.0.0")
+
+    with patch.object(importlib.metadata, "version", return_value="2.0.0"):
+        assert dep.get_version() == "1.0.0"
+        assert dep.installed_version() == "2.0.0"
+        assert not dep.has_required_version()
+
+
+def test_installed_version_prefers_the_distribution_name() -> None:
+    import importlib.metadata
+
+    versions = {"dist-name": "1.2.3", "import_name": "9.9.9"}
+
+    def fake_version(distribution: str) -> str:
+        if distribution in versions:
+            return versions[distribution]
+        raise importlib.metadata.PackageNotFoundError(distribution)
+
+    dep = Dependency("import_name", pkg_name_to_install="dist-name")
+    with patch("importlib.metadata.version", side_effect=fake_version):
+        assert dep.installed_version() == "1.2.3"
 
 
 def test_require_many() -> None:
@@ -336,3 +357,153 @@ def test_require_many_uses_package_name() -> None:
             source="kernel",
         )
         assert result is None
+
+
+@pytest.mark.parametrize(
+    ("pkg_name_to_install", "expected"),
+    [
+        ("pkg", "pkg>=2.0.0,<3.0.0"),
+        ("pkg[extra]", "pkg[extra]>=2.0.0,<3.0.0"),
+        ("pkg>=2.5.0", "pkg>=2.5.0"),
+    ],
+)
+def test_missing_packages_includes_out_of_range_dependency(
+    pkg_name_to_install: str, expected: str
+) -> None:
+    dep = Dependency(
+        "pkg",
+        min_version="2.0.0",
+        max_version="3.0.0",
+        pkg_name_to_install=pkg_name_to_install,
+    )
+
+    with (
+        patch.object(dep, "has", return_value=True),
+        patch.object(dep, "get_version", return_value="1.0.0"),
+    ):
+        assert DependencyManager.missing_packages(dep) == [expected]
+    with (
+        patch.object(dep, "has", return_value=True),
+        patch.object(dep, "get_version", return_value="2.1.0"),
+    ):
+        assert DependencyManager.missing_packages(dep) == []
+
+
+def test_missing_packages_installs_without_bounds_when_absent() -> None:
+    dep = Dependency("pkg", min_version="2.0.0")
+
+    with patch.object(dep, "has", return_value=False):
+        assert DependencyManager.missing_packages(dep) == ["pkg"]
+
+
+def test_missing_packages_ignores_undetectable_version_without_bounds() -> (
+    None
+):
+    dep = Dependency("pkg")
+
+    with (
+        patch.object(dep, "has", return_value=True),
+        patch.object(dep, "get_version", return_value=None),
+    ):
+        assert DependencyManager.missing_packages(dep) == []
+
+
+def test_missing_packages_checks_grouped_requirement_versions() -> None:
+    outdated = Dependency("outdated", min_version="2.0.0")
+    requirement = DependencyRequirement(
+        package="feature[extra]", dependencies=(outdated,)
+    )
+
+    with (
+        patch.object(outdated, "has", return_value=True),
+        patch.object(outdated, "get_version", return_value="1.0.0"),
+    ):
+        assert DependencyManager.missing_packages(requirement) == [
+            "feature[extra]"
+        ]
+
+
+def test_get_version_uses_distribution_name() -> None:
+    import importlib.metadata
+
+    def fake_version(distribution: str) -> str:
+        if distribution == "dist-name":
+            return "1.2.3"
+        raise importlib.metadata.PackageNotFoundError(distribution)
+
+    dep = Dependency("import_name", pkg_name_to_install="dist-name[extra]")
+    with patch("importlib.metadata.version", side_effect=fake_version):
+        assert dep.get_version() == "1.2.3"
+
+
+def test_broken_install_is_reported_for_upgrade(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    package = tmp_path / "marimo_broken_pkg"
+    package.mkdir()
+    (package / "__init__.py").write_text(
+        "from marimo_missing_dependency import thing\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.delitem(sys.modules, "marimo_broken_pkg", raising=False)
+
+    dep = Dependency("marimo_broken_pkg", min_version="1.0.0")
+
+    assert dep.get_version() is None
+    assert DependencyManager.missing_packages(dep) == [
+        "marimo_broken_pkg>=1.0.0"
+    ]
+
+
+def test_has_does_not_warn_about_version_mismatch(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    dep = Dependency("pkg", min_version="2.0.0")
+
+    with (
+        patch("importlib.util.find_spec", return_value=object()),
+        patch.object(dep, "get_version", return_value="1.0.0"),
+    ):
+        assert dep.has()
+
+    assert capsys.readouterr().err == ""
+
+
+def test_require_warns_about_version_mismatch(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    dep = Dependency("pkg", min_version="2.0.0", max_version="3.0.0")
+
+    with (
+        patch("importlib.util.find_spec", return_value=object()),
+        patch.object(dep, "get_version", return_value="1.0.0"),
+    ):
+        dep.require("for testing")
+
+    assert capsys.readouterr().err == (
+        "pkg >=2.0.0,<3.0.0 is required for testing, but 1.0.0 is installed. "
+        "Some features may not work correctly.\n\n"
+    )
+
+
+def test_require_is_silent_within_bounds(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    dep = Dependency("pkg", min_version="2.0.0")
+
+    with (
+        patch("importlib.util.find_spec", return_value=object()),
+        patch.object(dep, "get_version", return_value="2.1.0"),
+    ):
+        dep.require("for testing")
+
+    assert capsys.readouterr().err == ""
+
+
+def test_require_raises_dependency_not_found_error() -> None:
+    dep = Dependency("missing_module", pkg_name_to_install="missing-package")
+
+    with pytest.raises(DependencyNotFoundError) as excinfo:
+        dep.require("for testing")
+
+    assert excinfo.value.name == "missing-package"

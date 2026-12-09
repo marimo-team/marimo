@@ -132,6 +132,7 @@ def test_get_column_preview(column_name: str, snapshot_prefix: str) -> None:
     with patch("marimo._data.preview_column.DependencyManager") as mock_dm:
         # Keep altair available but make vegafusion unavailable
         mock_dm.altair.has.return_value = True
+        mock_dm.altair.unmet_requirement.return_value = None
         mock_dm.vegafusion.has.return_value = False
         mock_dm.vl_convert_python.has.return_value = True
 
@@ -690,3 +691,52 @@ def test_preview_column_duration_dtype(df) -> None:
         assert result.chart_spec is not None
 
         assert_serialize_roundtrip(result)
+
+
+@pytest.mark.skipif(
+    not HAS_DF_DEPS, reason="optional dependencies not installed"
+)
+@pytest.mark.parametrize("altair_version", ["5.0.0", "7.0.0"])
+def test_preview_column_out_of_range_altair_offers_upgrade(
+    altair_version: str,
+) -> None:
+    import pandas as pd
+
+    df = pd.DataFrame({"A": [1, 2, 3]})
+
+    with patch.object(
+        DependencyManager.altair, "get_version", return_value=altair_version
+    ):
+        result = get_column_preview_dataset(
+            table=get_table_manager(df),
+            table_name="table",
+            column_name="A",
+        )
+
+    assert result.chart_spec is None
+    assert result.chart_code is None
+    assert result.stats is not None
+    assert result.error == "altair>=5.3.0,<7.0.0 is required to render charts"
+    assert result.missing_packages == ["altair>=5.3.0,<7.0.0"]
+
+
+@pytest.mark.skipif(
+    not HAS_SQL_DEPS, reason="optional dependencies not installed"
+)
+def test_duckdb_preview_skips_chart_for_out_of_range_altair() -> None:
+    import duckdb
+
+    duckdb.execute(
+        "CREATE OR REPLACE TABLE tbl AS SELECT range AS id FROM range(10)"
+    )
+
+    with patch.object(
+        DependencyManager.altair, "get_version", return_value="5.0.0"
+    ):
+        result = get_column_preview_for_duckdb(
+            fully_qualified_table_name="tbl",
+            column_name="id",
+        )
+
+    assert result.chart_spec is None
+    assert result.stats is not None

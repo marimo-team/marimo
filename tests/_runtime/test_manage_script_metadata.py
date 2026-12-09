@@ -1,6 +1,7 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import sys
 from functools import partial
 from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import AsyncMock, Mock, call, patch
@@ -15,6 +16,7 @@ from marimo._messaging.notification import (
     EnvironmentOperationNotification,
     MissingPackageAlertNotification,
     OperationFailed,
+    OperationRestartRequired,
     OperationSucceeded,
 )
 from marimo._runtime.commands import (
@@ -695,3 +697,117 @@ async def test_install_logs_reach_the_stream_from_worker_threads(
             {package: final_message},
             "append",
         )
+
+
+def _fake_package_manager(mocked_kernel: MockedKernel, install: Any) -> Mock:
+    k = mocked_kernel.k
+    current = k.packages_callbacks.package_manager
+    assert current is not None
+    fake = Mock(restart_required=False)
+    fake.name = current.name
+    fake.is_manager_installed.return_value = True
+    fake.attempted_to_install.return_value = False
+    fake.package_to_module.side_effect = lambda package: package
+    fake.install = install
+    fake.stream_install = partial(PackageManager.stream_install, fake)
+    k.packages_callbacks.package_manager = fake
+    return fake
+
+
+async def test_upgrading_an_imported_module_requires_restart(
+    mocked_kernel: MockedKernel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import importlib.metadata
+    import types
+
+    installed = {"marimo_stale_pkg": "1.0.0"}
+
+    async def install(package: str, **kwargs: Any) -> bool:
+        del package, kwargs
+        installed["marimo_stale_pkg"] = "2.0.0"
+        return True
+
+    fake = _fake_package_manager(mocked_kernel, install)
+    loaded = types.ModuleType("marimo_stale_pkg")
+    loaded.__version__ = "1.0.0"  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "marimo_stale_pkg", loaded)
+    with patch.object(
+        importlib.metadata, "version", side_effect=installed.get
+    ):
+        await mocked_kernel.k.packages_callbacks.install_missing_packages(
+            InstallPackagesCommand(
+                manager=fake.name,
+                versions={"marimo_stale_pkg>=2.0.0": ""},
+                source="kernel",
+            )
+        )
+
+    outcome = [
+        message
+        for message in mocked_kernel.stream.operations
+        if isinstance(message, EnvironmentOperationNotification)
+    ][-1]
+    assert isinstance(outcome.status, OperationRestartRequired)
+    assert outcome.packages == {"marimo_stale_pkg>=2.0.0": "restart-required"}
+
+
+async def test_reinstalling_an_imported_module_does_not_require_restart(
+    mocked_kernel: MockedKernel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A `__version__` that never matches the distribution (like `cv2`'s)
+    isn't a reason to restart."""
+    import importlib.metadata
+    import types
+
+    fake = _fake_package_manager(mocked_kernel, AsyncMock(return_value=True))
+    loaded = types.ModuleType("marimo_cv2_like")
+    loaded.__version__ = "4.8.0"  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "marimo_cv2_like", loaded)
+    with patch.object(importlib.metadata, "version", return_value="4.8.0.76"):
+        await mocked_kernel.k.packages_callbacks.install_missing_packages(
+            InstallPackagesCommand(
+                manager=fake.name,
+                versions={"marimo_cv2_like": ""},
+                source="kernel",
+            )
+        )
+
+    outcome = [
+        message
+        for message in mocked_kernel.stream.operations
+        if isinstance(message, EnvironmentOperationNotification)
+    ][-1]
+    assert isinstance(outcome.status, OperationSucceeded)
+
+
+async def test_installed_requirement_reruns_cells_by_module_name(
+    mocked_kernel: MockedKernel,
+) -> None:
+    k = mocked_kernel.k
+    fake = _fake_package_manager(mocked_kernel, AsyncMock(return_value=True))
+    update_script_metadata = Mock()
+    defining_cell = Mock(return_value=None)
+
+    with (
+        patch.object(
+            k.packages_callbacks,
+            "should_update_script_metadata",
+            return_value=True,
+        ),
+        patch.object(
+            k.packages_callbacks,
+            "update_script_metadata",
+            update_script_metadata,
+        ),
+        patch.object(k.module_registry, "defining_cell", defining_cell),
+    ):
+        await k.packages_callbacks.install_missing_packages(
+            InstallPackagesCommand(
+                manager=fake.name,
+                versions={"marimo_fresh_pkg[extra]>=1.0.0": ""},
+                source="kernel",
+            )
+        )
+
+    update_script_metadata.assert_called_once_with(["marimo_fresh_pkg"])
+    defining_cell.assert_called_once_with("marimo_fresh_pkg")

@@ -5,6 +5,7 @@ import sys
 import pytest
 
 from marimo._runtime.packages.utils import (
+    PackageRequirement,
     append_version,
     filter_requirements_for_emscripten,
     is_python_isolated,
@@ -291,3 +292,50 @@ def test_strip_requirement_name_url_and_vcs() -> None:
 def test_marker_environment_for_platform_overrides_sys_platform() -> None:
     env = marker_environment_for_platform("emscripten")
     assert env["sys_platform"] == "emscripten"
+
+
+@pytest.mark.parametrize(
+    ("requirement", "name", "extras", "specifier"),
+    [
+        ("polars", "polars", set(), ""),
+        ("polars[pyarrow]", "polars", {"pyarrow"}, ""),
+        ("duckdb>=1.0.0", "duckdb", set(), ">=1.0.0"),
+        (
+            "pydantic-ai-slim[openai]>=2.34.0,<3.0.0",
+            "pydantic-ai-slim",
+            {"openai"},
+            ">=2.34.0,<3.0.0",
+        ),
+    ],
+)
+def test_package_requirement_keeps_specifier(
+    requirement: str, name: str, extras: set[str], specifier: str
+) -> None:
+    parsed = PackageRequirement.parse(requirement)
+    assert (parsed.name, parsed.extras, parsed.specifier) == (
+        name,
+        extras,
+        specifier,
+    )
+    assert str(parsed) == requirement
+
+
+@pytest.mark.parametrize(
+    ("requirement", "name", "extras", "specifier"),
+    [
+        ("  polars [ pyarrow ] >=1.9.0 ", "polars", {"pyarrow"}, ">=1.9.0"),
+        ("duckdb(>=1.0.0)", "duckdb", set(), "(>=1.0.0)"),
+        ("duckdb (>=1.0.0)", "duckdb", set(), "(>=1.0.0)"),
+        ("\tduckdb>=1", "duckdb", set(), ">=1"),
+    ],
+)
+def test_package_requirement_matches_frontend_parser(
+    requirement: str, name: str, extras: set[str], specifier: str
+) -> None:
+    """Mirrors `parsePackageRequirement` in `package-alert.tsx`."""
+    parsed = PackageRequirement.parse(requirement)
+    assert (parsed.name, parsed.extras, parsed.specifier) == (
+        name,
+        extras,
+        specifier,
+    )

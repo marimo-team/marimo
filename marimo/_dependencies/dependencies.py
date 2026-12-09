@@ -6,9 +6,16 @@ import importlib.util
 import shutil
 import sys
 from dataclasses import dataclass
-from typing import Literal
+from functools import cached_property
+from typing import TYPE_CHECKING, Literal
 
-from marimo._dependencies.errors import ManyModulesNotFoundError
+from marimo._dependencies.errors import (
+    DependencyNotFoundError,
+    ManyModulesNotFoundError,
+)
+
+if TYPE_CHECKING:
+    from packaging.requirements import Requirement
 
 
 @dataclass
@@ -22,7 +29,7 @@ class Dependency:
         if self.pkg_name_to_install is None:
             self.pkg_name_to_install = self.pkg
 
-    def has(self, quiet: bool = False) -> bool:
+    def has(self) -> bool:
         """Return True if the dependency is installed. For a more performant check, use imported()."""
         try:
             has_dep = importlib.util.find_spec(self.pkg) is not None
@@ -31,9 +38,6 @@ class Dependency:
         except (ModuleNotFoundError, importlib.metadata.PackageNotFoundError):
             # Could happen for nested imports (e.g. foo.bar)
             return False
-
-        if not quiet and (self.min_version or self.max_version):
-            self.warn_if_mismatch_version(self.min_version, self.max_version)
         return True
 
     def has_at_version(
@@ -41,23 +45,27 @@ class Dependency:
         *,
         min_version: str | None,
         max_version: str | None = None,
-        quiet: bool = False,
     ) -> bool:
-        if not self.has(quiet=quiet):
-            return False
-        return _version_check(
-            pkg=self.pkg,
-            v=self.get_version(),
-            min_v=min_version,
-            max_v=max_version,
-            quiet=quiet,
+        return self.has() and self._satisfies(min_version, max_version)
+
+    def has_required_version(self) -> bool:
+        return self.has() and self._satisfies(
+            self.min_version, self.max_version
         )
 
-    def has_required_version(self, quiet: bool = False) -> bool:
-        return self.has_at_version(
-            min_version=self.min_version,
-            max_version=self.max_version,
-            quiet=quiet,
+    def _satisfies(
+        self, min_version: str | None, max_version: str | None
+    ) -> bool:
+        if min_version is None and max_version is None:
+            return True
+        return (
+            _version_mismatch(
+                pkg=self.pkg,
+                v=self.get_version(),
+                min_v=min_version,
+                max_v=max_version,
+            )
+            is None
         )
 
     def imported(self) -> bool:
@@ -95,9 +103,17 @@ class Dependency:
                     del sys.modules[self.pkg]
 
             # Including the `name` helps with auto-installations
-            raise ModuleNotFoundError(
+            raise DependencyNotFoundError(
                 message, name=self.pkg_name_to_install
             ) from None
+
+        if not self._satisfies(self.min_version, self.max_version):
+            version = self.get_version() or "an unknown version"
+            sys.stderr.write(
+                f"{self.pkg} {self.bounds()} is required {why}, "
+                f"but {version} is installed. "
+                "Some features may not work correctly.\n\n"
+            )
 
     def require_at_version(
         self,
@@ -107,35 +123,71 @@ class Dependency:
         max_version: str | None = None,
     ) -> None:
         self.require(why)
-
-        _version_check(
-            pkg=self.pkg,
-            v=self.get_version(),
-            min_v=min_version,
-            max_v=max_version,
-            raise_error=True,
-        )
+        self.require_version(min_version=min_version, max_version=max_version)
 
     def get_version(self) -> str | None:
-        try:
-            return importlib.metadata.version(self.pkg)
-        except importlib.metadata.PackageNotFoundError:
-            try:
-                return f"{__import__(self.pkg).__version__}"
-            except AttributeError:
-                return None
+        """Return the version in use: the imported module's, else the installed one."""
+        return self._loaded_version() or self._installed_version()
 
-    def warn_if_mismatch_version(
-        self,
-        min_version: str | None = None,
-        max_version: str | None = None,
-    ) -> bool:
-        return _version_check(
-            pkg=self.pkg,
-            v=self.get_version(),
-            min_v=min_version,
-            max_v=max_version,
-            raise_error=False,
+    def installed_version(self) -> str | None:
+        """Return the version on disk, which can differ from an imported one."""
+        importlib.invalidate_caches()
+        return self._installed_version()
+
+    def _loaded_version(self) -> str | None:
+        # An upgrade on disk doesn't replace a module that is already imported.
+        version = getattr(sys.modules.get(self.pkg), "__version__", None)
+        return version if isinstance(version, str) else None
+
+    def _installed_version(self) -> str | None:
+        for distribution in dict.fromkeys(
+            (self._distribution_name(), self.pkg)
+        ):
+            try:
+                return importlib.metadata.version(distribution)
+            except importlib.metadata.PackageNotFoundError:
+                continue
+        try:
+            return f"{__import__(self.pkg).__version__}"
+        except (AttributeError, ImportError):
+            # A broken install can fail to import; its version is unknown.
+            return None
+
+    def unmet_requirement(self) -> str | None:
+        """Return the requirement to install if missing or out of range."""
+        if not self.has():
+            return self.pkg_name_to_install
+        if self._satisfies(self.min_version, self.max_version):
+            return None
+        return self._requirement_with_bounds()
+
+    @cached_property
+    def _install_requirement(self) -> Requirement | None:
+        from packaging.requirements import InvalidRequirement, Requirement
+
+        try:
+            return Requirement(self.pkg_name_to_install or self.pkg)
+        except InvalidRequirement:
+            return None
+
+    def _distribution_name(self) -> str:
+        requirement = self._install_requirement
+        return requirement.name if requirement else self.pkg
+
+    def _requirement_with_bounds(self) -> str:
+        install_name = self.pkg_name_to_install or self.pkg
+        requirement = self._install_requirement
+        if requirement is not None and requirement.specifier:
+            return install_name
+        return f"{install_name}{self.bounds()}"
+
+    def bounds(self) -> str:
+        """Return the version range as a specifier, like `>=1.0,<2.0`."""
+        return ",".join(
+            [
+                *([f">={self.min_version}"] if self.min_version else []),
+                *([f"<{self.max_version}"] if self.max_version else []),
+            ]
         )
 
     def require_version(
@@ -143,13 +195,14 @@ class Dependency:
         min_version: str | None = None,
         max_version: str | None = None,
     ) -> None:
-        _version_check(
+        mismatch = _version_mismatch(
             pkg=self.pkg,
             v=self.get_version(),
             min_v=min_version,
             max_v=max_version,
-            raise_error=True,
         )
+        if mismatch is not None:
+            raise RuntimeError(mismatch)
 
 
 @dataclass(frozen=True)
@@ -163,53 +216,47 @@ class DependencyRequirement:
     def pkg_name_to_install(self) -> str:
         return self.package
 
-    def has(self, quiet: bool = False) -> bool:
-        return all(
-            dependency.has(quiet=quiet) for dependency in self.dependencies
-        )
+    def has(self) -> bool:
+        return all(dependency.has() for dependency in self.dependencies)
+
+    def unmet_requirement(self) -> str | None:
+        """Return the package to install if any dependency is unmet."""
+        if all(
+            dependency.has_required_version()
+            for dependency in self.dependencies
+        ):
+            return None
+        return self.package
 
 
 DependencyLike = Dependency | DependencyRequirement
 
 
-def _version_check(
+def _version_mismatch(
     *,
     pkg: str,
     v: str | None,
     min_v: str | None = None,
     max_v: str | None = None,
-    raise_error: bool = False,
-    quiet: bool = False,
-) -> bool:
-    if v is None:
-        return False
-
+) -> str | None:
+    """Describe how `v` violates the bounds, or return None if it satisfies them."""
     if min_v is None and max_v is None:
-        return True
+        return None
+    if v is None:
+        return f"Could not determine the installed version of {pkg}"
 
     from packaging import version
 
-    parsed_min_version = version.parse(min_v) if min_v else None
-    parsed_max_version = version.parse(max_v) if max_v else None
-    parsed_v = version.parse(v)
-
-    if parsed_min_version is not None and parsed_v < parsed_min_version:
-        msg = f"Mismatched version of {pkg}: expected >={min_v}, got {v}"
-        if raise_error:
-            raise RuntimeError(msg)
-        if not quiet:
-            sys.stderr.write(f"{msg}. Some features may not work correctly.")
-        return False
-
-    if parsed_max_version is not None and parsed_v >= parsed_max_version:
-        msg = f"Mismatched version of {pkg}: expected <{max_v}, got {v}"
-        if raise_error:
-            raise RuntimeError(msg)
-        if not quiet:
-            sys.stderr.write(f"{msg}. Some features may not work correctly.")
-        return False
-
-    return True
+    try:
+        parsed_v = version.parse(v)
+    except version.InvalidVersion:
+        # Custom builds can report versions we can't compare; trust them.
+        return None
+    if min_v is not None and parsed_v < version.parse(min_v):
+        return f"Mismatched version of {pkg}: expected >={min_v}, got {v}"
+    if max_v is not None and parsed_v >= version.parse(max_v):
+        return f"Mismatched version of {pkg}: expected <{max_v}, got {v}"
+    return None
 
 
 class DependencyManager:
@@ -217,14 +264,16 @@ class DependencyManager:
 
     sympy = Dependency("sympy")
     pandas = Dependency("pandas")
-    polars = Dependency("polars")
+    polars = Dependency("polars", min_version="1.9.0")
     ibis = Dependency("ibis")
     dotenv = Dependency("dotenv")
     numpy = Dependency("numpy")
     altair = Dependency("altair", min_version="5.3.0", max_version="7.0.0")
-    duckdb = Dependency("duckdb")
+    duckdb = Dependency("duckdb", min_version="1.0.0")
     chdb = Dependency("chdb")
     clickhouse_connect = Dependency("clickhouse_connect")
+    # pyproject's sqlglot floor picks compiled wheels; older versions still
+    # work, and Pyodide bundles one.
     sqlglot = Dependency("sqlglot")
     pillow = Dependency("PIL")
     plotly = Dependency("plotly")
@@ -238,7 +287,7 @@ class DependencyManager:
     watchdog = Dependency("watchdog")
     ipython = Dependency("IPython")
     ipywidgets = Dependency("ipywidgets")
-    nbformat = Dependency("nbformat")
+    nbformat = Dependency("nbformat", min_version="5.7.0")
     nbconvert = Dependency("nbconvert")
     playwright = Dependency("playwright")  # installed by nbconvert[webpdf]
     narwhals = Dependency("narwhals")
@@ -271,7 +320,10 @@ class DependencyManager:
     starrocks = Dependency("starrocks")
     mcp = Dependency("mcp", min_version="2.0.0", max_version="3.0.0")
     pydantic_ai = Dependency(
-        "pydantic_ai", pkg_name_to_install="pydantic-ai-slim"
+        "pydantic_ai",
+        min_version="2.34.0",
+        max_version="3.0.0",
+        pkg_name_to_install="pydantic-ai-slim",
     )
     pydantic = Dependency("pydantic")
     duckduckgo_search = Dependency("ddgs")  # For web search
@@ -309,16 +361,12 @@ class DependencyManager:
 
     @staticmethod
     def missing_packages(*dependencies: DependencyLike) -> list[str]:
-        """Return installable package names for missing dependencies."""
+        """Return requirements for missing or out-of-range dependencies."""
         missing: list[str] = []
         for dependency in dependencies:
-            package = dependency.pkg_name_to_install
-            if (
-                not dependency.has()
-                and package is not None
-                and package not in missing
-            ):
-                missing.append(package)
+            requirement = dependency.unmet_requirement()
+            if requirement is not None and requirement not in missing:
+                missing.append(requirement)
         return missing
 
     @staticmethod

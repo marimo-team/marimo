@@ -68,24 +68,40 @@ const RestartKernelButton = () => {
   return <Button onClick={restartKernel}>Restart Kernel</Button>;
 };
 
-function parsePackageSpecifier(spec: string): {
+/** Split a PEP 508 requirement like `polars[pyarrow]>=1.9.0`. */
+export function parsePackageRequirement(requirement: string): {
   name: string;
   extras: string[];
+  /** The version specifier, like `>=1.9.0`. */
+  specifier: string;
 } {
-  const match = spec.match(/^([^[]+)(?:\[([^\]]+)])?$/);
+  const match = requirement.match(
+    /^\s*([^[\]()\s<>=!~;@]+)\s*(?:\[([^\]]*)])?\s*(.*)$/,
+  );
   if (!match) {
-    return { name: spec, extras: [] };
+    return { name: requirement, extras: [], specifier: "" };
   }
-  const [, name, extrasStr] = match;
-  const extras = extrasStr ? extrasStr.split(",").map((e) => e.trim()) : [];
-  return { name, extras };
+  const [, name, extrasStr, specifier] = match;
+  const extras = extrasStr
+    ? extrasStr
+        .split(",")
+        .map((e) => e.trim())
+        .filter(Boolean)
+    : [];
+  return { name, extras, specifier: specifier.trim() };
 }
 
-function buildPackageSpecifier(name: string, extras: string[]): string {
-  if (extras.length === 0) {
-    return name;
-  }
-  return `${name}[${extras.join(",")}]`;
+export function buildPackageRequirement(
+  name: string,
+  extras: string[],
+  specifier = "",
+): string {
+  const extrasPart = extras.length === 0 ? "" : `[${extras.join(",")}]`;
+  return `${name}${extrasPart}${specifier}`;
+}
+
+function isPinnedVersion(version: string | undefined): version is string {
+  return version !== undefined && version !== "" && version !== "latest";
 }
 
 const SourceBadge: React.FC<{ source?: "kernel" | "server" }> = ({
@@ -174,8 +190,11 @@ export const PackageAlert: React.FC = () => {
               <table className="list-disc ml-2 mt-1">
                 <tbody>
                   {packageAlert.packages.map((pkg) => {
-                    const parsed = parsePackageSpecifier(pkg);
+                    const parsed = parsePackageRequirement(pkg);
                     const currentExtras = selectedExtras[pkg] || parsed.extras;
+                    const showSpecifier =
+                      parsed.specifier !== "" &&
+                      !isPinnedVersion(desiredPackageVersions[pkg]);
 
                     return (
                       <tr className="font-mono text-sm" key={pkg}>
@@ -183,16 +202,23 @@ export const PackageAlert: React.FC = () => {
                           <BoxIcon size="1rem" />
                         </td>
                         <td className="pr-2 py-1 align-middle">
-                          <ExtrasSelector
-                            packageName={parsed.name}
-                            selectedExtras={currentExtras}
-                            onExtrasChange={(extras) =>
-                              setSelectedExtras((prev) => ({
-                                ...prev,
-                                [pkg]: extras,
-                              }))
-                            }
-                          />
+                          <div className="flex items-center gap-1">
+                            <ExtrasSelector
+                              packageName={parsed.name}
+                              selectedExtras={currentExtras}
+                              onExtrasChange={(extras) =>
+                                setSelectedExtras((prev) => ({
+                                  ...prev,
+                                  [pkg]: extras,
+                                }))
+                              }
+                            />
+                            {showSpecifier && (
+                              <span className="opacity-70">
+                                {parsed.specifier}
+                              </span>
+                            )}
+                          </div>
                         </td>
                         {doesSupportVersioning && (
                           <td className="pr-2 py-1 align-middle">
@@ -219,13 +245,20 @@ export const PackageAlert: React.FC = () => {
                 <>
                   <InstallPackagesButton
                     manager={packageManager}
-                    packages={packageAlert.packages.map((pkg) => {
-                      const parsed = parsePackageSpecifier(pkg);
-                      const currentExtras =
-                        selectedExtras[pkg] || parsed.extras;
-                      return buildPackageSpecifier(parsed.name, currentExtras);
-                    })}
-                    versions={desiredPackageVersions}
+                    versions={Object.fromEntries(
+                      packageAlert.packages.map((pkg) => {
+                        const parsed = parsePackageRequirement(pkg);
+                        const version = desiredPackageVersions[pkg];
+                        const pinned = isPinnedVersion(version);
+                        // A pinned version replaces the range we suggested.
+                        const requirement = buildPackageRequirement(
+                          parsed.name,
+                          selectedExtras[pkg] || parsed.extras,
+                          pinned ? "" : parsed.specifier,
+                        );
+                        return [requirement, pinned ? version : ""];
+                      }),
+                    )}
                     clearPackageAlert={() => clearPackageAlert(packageAlert.id)}
                     source={packageAlert.source}
                   />
@@ -422,13 +455,12 @@ const ProgressIcon = ({
 
 const InstallPackagesButton = ({
   manager,
-  packages,
   versions,
   clearPackageAlert,
   source,
 }: {
   manager: PackageManagerName;
-  packages: string[];
+  /** Requirement to install, mapped to a pinned version or "" for latest. */
   versions: Record<string, string>;
   clearPackageAlert: () => void;
   source?: "kernel" | "server";
@@ -441,16 +473,9 @@ const InstallPackagesButton = ({
       size="sm"
       onClick={async () => {
         clearPackageAlert();
-
-        // Empty version implies latest
-        const completePackages = { ...versions };
-        for (const pkg of packages) {
-          completePackages[pkg] = completePackages[pkg] ?? "";
-        }
-
         await sendInstallMissingPackages({
           manager,
-          versions: completePackages,
+          versions,
           source,
         }).catch((error) => {
           Logger.error(error);

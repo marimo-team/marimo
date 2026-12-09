@@ -32,6 +32,9 @@ from tests.mocks import fake_async_playwright
 def test_export_requirements_when_dependencies_are_installed() -> None:
     with (
         patch.object(DependencyManager.nbformat, "has", return_value=True),
+        patch.object(
+            DependencyManager.nbformat, "get_version", return_value="5.10.4"
+        ),
         patch.object(DependencyManager.nbconvert, "has", return_value=True),
         patch.object(DependencyManager.playwright, "has", return_value=True),
     ):
@@ -218,6 +221,9 @@ def test_ipynb_export_requires_server_dependency() -> None:
 def test_require_export_dependencies_reports_server_source() -> None:
     with (
         patch.object(DependencyManager.nbformat, "has", return_value=True),
+        patch.object(
+            DependencyManager.nbformat, "get_version", return_value="5.10.4"
+        ),
         patch.object(DependencyManager.nbconvert, "has", return_value=True),
         patch.object(DependencyManager.playwright, "has", return_value=False),
         pytest.raises(ManyModulesNotFoundError) as exc_info,

@@ -73,8 +73,8 @@ def test_code_mcp_server_requires_supported_mcp_version(monkeypatch):
     ):
         setup_code_mcp_server(Starlette())
 
-    has_required_version.assert_called_once_with(quiet=True)
-    has_mcp.assert_called_once_with(quiet=True)
+    has_required_version.assert_called_once_with()
+    has_mcp.assert_called_once_with()
     get_version.assert_called_once_with()
 
 
