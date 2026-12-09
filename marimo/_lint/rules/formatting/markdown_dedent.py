@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from marimo._ast.codegen import format_markdown
+from marimo._ast.dedent import count_source_lines
 from marimo._lint.diagnostic import Diagnostic, Severity
 from marimo._lint.rules.base import LintRule
 
@@ -99,7 +100,7 @@ class MarkdownDedentRule(LintRule):
             # Only applicable in python context
             overly_dedented = False
             if ctx.notebook.filename and ctx.notebook.filename.endswith(".py"):
-                line_count = len(cell.code.splitlines())
+                line_count = count_source_lines(cell.code)
                 line_start = notebook_cell.lineno + 1
                 overly_dedented = any(
                     line[0] != " "

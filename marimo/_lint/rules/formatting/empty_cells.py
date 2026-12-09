@@ -4,6 +4,7 @@ from __future__ import annotations
 import ast
 from typing import TYPE_CHECKING
 
+from marimo._ast.dedent import split_source_lines
 from marimo._ast.parse import ast_parse
 from marimo._lint.diagnostic import Diagnostic, Severity
 from marimo._lint.rules.base import UnsafeFixRule
@@ -176,7 +177,7 @@ class EmptyCellRule(UnsafeFixRule):
         Returns:
             True if the code contains only comments and whitespace
         """
-        lines = code.splitlines()
+        lines = split_source_lines(code)
 
         for line in lines:
             stripped_line = line.strip()
