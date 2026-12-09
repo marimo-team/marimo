@@ -7,6 +7,7 @@ import logging  # noqa: TC003
 import threading
 from typing import TYPE_CHECKING
 
+from marimo._ast.dedent import split_source_lines
 from marimo._ast.names import SETUP_CELL_NAME
 
 # Note: load_notebook_ir not used - we do manual compilation for per-cell log capture
@@ -41,7 +42,10 @@ class LintContext:
         logs: list[logging.LogRecord] | None = None,
     ):
         self.notebook = notebook
-        self.contents = contents.splitlines()
+        # Split the way ast/tokenize count lines so these line up with
+        # AST-indexed cell line windows; str.splitlines() would also split
+        # on \f, \v and Unicode line separators inside string literals.
+        self.contents = split_source_lines(contents)
         self._diagnostics: list[tuple[int, int, Diagnostic]] = []
         self._graph: DirectedGraph | None = None
         self._cell_ids: list[CellId_t | None] = []
