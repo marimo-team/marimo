@@ -437,8 +437,7 @@ export class PyodideBridge implements RunRequests, EditRequests {
       return null;
     };
 
-  public saveUserConfig: EditRequests["saveUserConfig"] = (request) =>
-    saveConfiguration(request.config);
+  public saveUserConfig: EditRequests["saveUserConfig"] = saveConfiguration;
 
   public saveAppConfig: EditRequests["saveAppConfig"] = async (request) => {
     await this.rpc.proxy.request.bridge({

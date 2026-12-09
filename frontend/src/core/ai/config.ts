@@ -2,20 +2,11 @@
 
 import type { Role } from "@marimo-team/llm-info";
 import type { QualifiedModelId } from "@/core/ai/ids/ids";
-import type {
-  AIModelKey,
-  CopilotMode,
-  UserConfig,
-} from "@/core/config/config-schema";
+import type { AIModelKey, CopilotMode } from "@/core/config/config-schema";
 import { useRequestClient } from "@/core/network/requests";
 
 // Extract only the supported roles from the Role type
 export type SupportedRole = Extract<Role, "chat" | "autocomplete" | "edit">;
-
-interface AiConfigPatch {
-  mode?: CopilotMode;
-  models?: Partial<NonNullable<NonNullable<UserConfig["ai"]>["models"]>>;
-}
 
 const getModelKeyForRole = (forRole: SupportedRole): AIModelKey | null => {
   switch (forRole) {
@@ -34,11 +25,6 @@ const getModelKeyForRole = (forRole: SupportedRole): AIModelKey | null => {
 export const useAIConfigActions = () => {
   const { saveUserConfig } = useRequestClient();
 
-  const saveConfig = async (aiConfig: AiConfigPatch) => {
-    const newConfig = { ai: aiConfig };
-    await saveUserConfig({ config: newConfig });
-  };
-
   const saveModelChange = async (
     model: QualifiedModelId,
     forRole: SupportedRole,
@@ -49,17 +35,11 @@ export const useAIConfigActions = () => {
       return;
     }
 
-    const newConfig: AiConfigPatch = {
-      models: { [modelKey]: model },
-    };
-
-    await saveConfig(newConfig);
+    await saveUserConfig([{ path: ["ai", "models", modelKey], value: model }]);
   };
 
   const saveModeChange = async (newMode: CopilotMode) => {
-    const newConfig: AiConfigPatch = { mode: newMode };
-
-    await saveConfig(newConfig);
+    await saveUserConfig([{ path: ["ai", "mode"], value: newMode }]);
   };
 
   return { saveModelChange, saveModeChange };

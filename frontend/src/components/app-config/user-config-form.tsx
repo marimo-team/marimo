@@ -51,7 +51,7 @@ import { AiConfig } from "./ai-config";
 import { pendingConfigSavesAtom } from "./state";
 import { formItemClasses, SettingGroup } from "./common";
 import { DataForm } from "./data-form";
-import { applyManualInjections, getDirtyValues } from "./get-dirty-values";
+import { getDirtyConfigurationChanges } from "./get-configuration-changes";
 import {
   IsOverridden,
   OverriddenFormField,
@@ -144,55 +144,43 @@ const ConfigurationEditor: React.FC = () => {
     resetOptions: { keepDirtyValues: true },
   });
 
-  const setAiModels = (
-    values: UserConfig["ai"],
-    dirtyAiConfig: UserConfig["ai"],
-  ) => {
-    const { chatModel, editModel } = autoPopulateModels(values);
-    if (chatModel || editModel) {
-      dirtyAiConfig = {
-        ...dirtyAiConfig,
-        models: {
-          ...dirtyAiConfig?.models,
-          ...(chatModel && { chat_model: chatModel }),
-          ...(editModel && { edit_model: editModel }),
-        },
-      } as typeof dirtyAiConfig;
-      if (chatModel) {
-        form.setValue("ai.models.chat_model", chatModel);
-      }
-      if (editModel) {
-        form.setValue("ai.models.edit_model", editModel);
-      }
-    }
-
-    return dirtyAiConfig;
-  };
-
   const onSubmitNotDebounced = async (values: UserConfig) => {
     if (!canEdit) {
       return;
     }
-    // Only send values that were actually changed to avoid
-    // overwriting backend values the form doesn't manage
-    const dirtyValues = getDirtyValues(values, form.formState.dirtyFields);
-    applyManualInjections({
+    const changes = getDirtyConfigurationChanges(
       values,
-      dirtyValues,
-      touchedFields: form.formState.touchedFields,
-    });
-    if (Object.keys(dirtyValues).length === 0) {
+      form.formState.dirtyFields,
+      form.formState.touchedFields,
+    );
+    if (changes.length === 0) {
       setSaveError(null);
       return;
     }
 
-    // Auto-populate AI models when credentials are set, makes it easier to get started
-    if (dirtyValues.ai) {
-      dirtyValues.ai = setAiModels(values.ai, dirtyValues.ai);
+    // Auto-populate AI models when credentials are set.
+    if (changes.some((change) => change.path[0] === "ai")) {
+      const { chatModel, editModel } = autoPopulateModels(values.ai);
+      for (const [key, model] of [
+        ["chat_model", chatModel],
+        ["edit_model", editModel],
+      ] as const) {
+        if (!model) {
+          continue;
+        }
+        form.setValue(`ai.models.${key}`, model);
+        const existing = changes.findIndex(
+          (change) => change.path.join(".") === `ai.models.${key}`,
+        );
+        if (existing !== -1) {
+          changes.splice(existing, 1);
+        }
+        changes.push({ path: ["ai", "models", key], value: model });
+      }
     }
 
     const submitted = structuredClone(form.getValues());
-    await saveUserConfig({ config: dirtyValues });
+    await saveUserConfig(changes);
     setSaveError(null);
     if (dequal(form.getValues(), submitted)) {
       form.reset(form.getValues());

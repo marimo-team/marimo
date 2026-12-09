@@ -40,9 +40,9 @@ describe("useAIConfigActions", () => {
       );
     });
 
-    expect(saveUserConfig).toHaveBeenCalledWith({
-      config: { ai: { models: { chat_model: "openai/gpt-4o" } } },
-    });
+    expect(saveUserConfig).toHaveBeenCalledWith([
+      { path: ["ai", "models", "chat_model"], value: "openai/gpt-4o" },
+    ]);
     expect(store.get(userConfigAtom).ai).toMatchObject({
       mode: "agent",
       models: { chat_model: null },
@@ -74,12 +74,12 @@ describe("useAIConfigActions", () => {
     );
     const modeChange = result.current.saveModeChange("agent");
 
-    expect(saveUserConfig).toHaveBeenNthCalledWith(1, {
-      config: { ai: { models: { chat_model: "openai/gpt-4o" } } },
-    });
-    expect(saveUserConfig).toHaveBeenNthCalledWith(2, {
-      config: { ai: { mode: "agent" } },
-    });
+    expect(saveUserConfig).toHaveBeenNthCalledWith(1, [
+      { path: ["ai", "models", "chat_model"], value: "openai/gpt-4o" },
+    ]);
+    expect(saveUserConfig).toHaveBeenNthCalledWith(2, [
+      { path: ["ai", "mode"], value: "agent" },
+    ]);
 
     await act(async () => {
       resolvers[1]();

@@ -47,51 +47,32 @@ export const KeyboardShortcuts: React.FC = () => {
 
   useHotkey("global.showHelp", () => setIsOpen((v) => !v));
 
-  const saveConfig = async (
-    newConfig: Parameters<typeof saveUserConfig>[0]["config"],
-  ) => {
-    await saveUserConfig({ config: newConfig });
-  };
-
   const handleNewShortcut = async (shortcut: string[]) => {
     if (!editingShortcut) {
       return;
     }
 
     const shortcutString = shortcut.join("-");
-    const newConfig = {
-      keymap: {
-        overrides: {
-          ...config.keymap.overrides,
-          [editingShortcut]: shortcutString,
-        },
-      },
+    const overrides = {
+      ...config.keymap.overrides,
+      [editingShortcut]: shortcutString,
     };
 
     setEditingShortcut(null);
     setNewShortcut([]);
-    await saveConfig(newConfig);
+    await saveUserConfig([{ path: ["keymap", "overrides"], value: overrides }]);
   };
 
   const handleResetShortcut = async () => {
     if (!editingShortcut) {
       return;
     }
-
-    const newConfig = {
-      keymap: {
-        overrides: {
-          ...config.keymap.overrides,
-        },
-      },
-    };
-
+    const overrides = { ...config.keymap.overrides };
     // oxlint-disable-next-line typescript/no-dynamic-delete
-    delete newConfig.keymap.overrides[editingShortcut];
-
+    delete overrides[editingShortcut];
     setEditingShortcut(null);
     setNewShortcut([]);
-    await saveConfig(newConfig);
+    await saveUserConfig([{ path: ["keymap", "overrides"], value: overrides }]);
   };
 
   const handleResetAllShortcuts = async () => {
@@ -103,15 +84,9 @@ export const KeyboardShortcuts: React.FC = () => {
       return;
     }
 
-    const newConfig: Parameters<typeof saveUserConfig>[0]["config"] = {
-      keymap: {
-        overrides: {},
-      },
-    };
-
     setEditingShortcut(null);
     setNewShortcut([]);
-    await saveConfig(newConfig);
+    await saveUserConfig([{ path: ["keymap", "overrides"], value: {} }]);
   };
 
   if (!isOpen) {

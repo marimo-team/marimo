@@ -13,7 +13,7 @@ import {
 } from "@/core/session/active-notebook";
 import { store } from "@/core/state/jotai";
 import { resolvedMarimoConfigAtom } from "../config";
-import { configurationChanges, saveConfiguration } from "../configuration";
+import { saveConfiguration } from "../configuration";
 
 afterEach(() => {
   store.set(activeNotebookReplicaAtom, null);
@@ -35,33 +35,13 @@ function setup(send: Parameters<typeof NotebookClient.unstable_over>[0]) {
 }
 
 describe("configuration mutations", () => {
-  it("adapts scalar patches, collection replacements, and resets", () => {
-    expect(
-      configurationChanges({
-        display: { theme: "dark", locale: null, cell_output: undefined },
-        keymap: { overrides: {} },
-        ai: { custom_providers: { gateway: { extra_headers: "********" } } },
-        runtime: { dotenv: [".env"] },
-      }),
-    ).toEqual([
-      { path: ["display", "theme"], value: "dark" },
-      { path: ["display", "locale"], unset: true },
-      { path: ["keymap", "overrides"], value: {} },
-      {
-        path: ["ai", "custom_providers"],
-        value: { gateway: { extra_headers: "********" } },
-      },
-      { path: ["runtime", "dotenv"], value: [".env"] },
-    ]);
-  });
-
   it("uses the notebook command and waits for events to change confirmed state", async () => {
     const response = configurationRecord();
     response.effective_config.display = { theme: "dark" };
     const send = vi.fn(async () => ({ status: 200, body: response }));
     const replica = setup(send);
     const before = store.get(resolvedMarimoConfigAtom);
-    await saveConfiguration({ display: { theme: "dark" } });
+    await saveConfiguration([{ path: ["display", "theme"], value: "dark" }]);
     expect(send).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         operation: "notebook.extensions.configuration.set",
@@ -88,7 +68,7 @@ describe("configuration mutations", () => {
     }));
     const before = store.get(resolvedMarimoConfigAtom);
     await expect(
-      saveConfiguration({ display: { theme: "invalid" } }),
+      saveConfiguration([{ path: ["display", "theme"], value: "invalid" }]),
     ).rejects.toThrow("display.theme: Invalid theme");
     expect(store.get(resolvedMarimoConfigAtom)).toBe(before);
   });
@@ -100,9 +80,13 @@ describe("configuration mutations", () => {
     }>();
     const send = vi.fn(() => first.promise);
     const replica = setup(send);
-    const one = saveConfiguration({ display: { theme: "dark" } });
+    const one = saveConfiguration([
+      { path: ["display", "theme"], value: "dark" },
+    ]);
     await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
-    const two = saveConfiguration({ display: { theme: "light" } });
+    const two = saveConfiguration([
+      { path: ["display", "theme"], value: "light" },
+    ]);
     const failure = two.catch((error: unknown) => error);
     expect(send).toHaveBeenCalledOnce();
     store.set(activeNotebookReplicaAtom, null);
@@ -117,7 +101,7 @@ describe("configuration mutations", () => {
 
   it("rejects writes with no notebook or a read-only user source", async () => {
     await expect(
-      saveConfiguration({ display: { theme: "dark" } }),
+      saveConfiguration([{ path: ["display", "theme"], value: "dark" }]),
     ).rejects.toThrow("editable notebook");
     const send = vi.fn();
     const replica = setup(send);
@@ -125,7 +109,7 @@ describe("configuration mutations", () => {
     record.sources[0].writable = false;
     store.set(replica.configurationAtom, record);
     await expect(
-      saveConfiguration({ display: { theme: "dark" } }),
+      saveConfiguration([{ path: ["display", "theme"], value: "dark" }]),
     ).rejects.toThrow("editable notebook");
     expect(send).not.toHaveBeenCalled();
   });

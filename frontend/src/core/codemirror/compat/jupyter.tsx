@@ -42,9 +42,9 @@ let toastResponse: ReturnType<typeof toast>;
 
 export function jupyterHelpExtension(): Extension {
   const handleUpdateModuleReload = async (mode: "lazy" | "autorun" | "off") => {
-    await getRequestClient().saveUserConfig({
-      config: { runtime: { auto_reload: mode } },
-    });
+    await getRequestClient().saveUserConfig([
+      { path: ["runtime", "auto_reload"], value: mode },
+    ]);
   };
 
   const commands: ReplaceCommand[] = [

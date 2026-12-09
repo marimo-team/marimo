@@ -32,26 +32,24 @@ export const RuntimeSettings: React.FC = () => {
 
   const handleStartupToggle = async (checked: boolean) => {
     // Send only the changed portion to avoid overwriting other config values
-    await saveUserConfig({
-      config: { runtime: { auto_instantiate: checked } },
-    });
+    await saveUserConfig([
+      { path: ["runtime", "auto_instantiate"], value: checked },
+    ]);
   };
 
   const handleCellChangeToggle = async (checked: boolean) => {
     const onCellChange = checked ? "autorun" : "lazy";
     // Send only the changed portion to avoid overwriting other config values
-    await saveUserConfig({
-      config: { runtime: { on_cell_change: onCellChange } },
-    });
+    await saveUserConfig([
+      { path: ["runtime", "on_cell_change"], value: onCellChange },
+    ]);
   };
 
   const handleModuleReloadChange = async (
     option: "off" | "lazy" | "autorun",
   ) => {
     // Send only the changed portion to avoid overwriting other config values
-    await saveUserConfig({
-      config: { runtime: { auto_reload: option } },
-    });
+    await saveUserConfig([{ path: ["runtime", "auto_reload"], value: option }]);
   };
 
   // Check if all reactivity is disabled

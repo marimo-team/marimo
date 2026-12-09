@@ -613,9 +613,9 @@ it("saves configuration through the WASM notebook command instead of the legacy 
       status: 200,
       body: configurationRecord(),
     });
-    await PyodideBridge.INSTANCE.saveUserConfig({
-      config: { display: { theme: "dark" } },
-    });
+    await PyodideBridge.INSTANCE.saveUserConfig([
+      { path: ["display", "theme"], value: "dark" },
+    ]);
     expect(mockNotebookCall).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         operation: "notebook.extensions.configuration.set",

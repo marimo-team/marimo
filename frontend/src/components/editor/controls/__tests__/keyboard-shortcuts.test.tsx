@@ -54,8 +54,8 @@ describe("shortcut recorder keyboard navigation", () => {
     act(() => reset.focus());
     expect(reset).toHaveFocus();
     await act(async () => fireEvent.click(reset, { detail: 0 }));
-    expect(saveUserConfig).toHaveBeenCalledExactlyOnceWith({
-      config: { keymap: { overrides: {} } },
-    });
+    expect(saveUserConfig).toHaveBeenCalledExactlyOnceWith([
+      { path: ["keymap", "overrides"], value: {} },
+    ]);
   });
 });

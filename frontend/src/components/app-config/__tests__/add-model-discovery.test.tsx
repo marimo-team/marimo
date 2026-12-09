@@ -7,6 +7,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { set, unset } from "lodash-es";
 import { createStore, Provider } from "jotai";
 import { Controller, useForm } from "react-hook-form";
 import { describe, expect, it, vi } from "vitest";
@@ -230,19 +231,16 @@ describe("AddModelForm discovery", () => {
     const replica = seedConfiguration(store, config);
     store.set(activeUserConfigCategoryAtom, "ai");
     store.set(aiSettingsSubTabAtom, "ai-models");
-    saveUserConfig.mockReset().mockImplementation(async ({ config: patch }) => {
-      const current = store.get(resolvedMarimoConfigAtom);
-      store.set(
-        replica.configurationAtom,
-        configurationRecord({
-          ...current,
-          ai: {
-            ...current.ai,
-            ...patch.ai,
-            models: { ...current.ai.models, ...patch.ai?.models },
-          },
-        }),
-      );
+    saveUserConfig.mockReset().mockImplementation(async (changes) => {
+      const config = structuredClone(store.get(resolvedMarimoConfigAtom));
+      for (const change of changes) {
+        if (change.unset) {
+          unset(config, change.path);
+        } else {
+          set(config, change.path, change.value);
+        }
+      }
+      store.set(replica.configurationAtom, configurationRecord(config));
       return null;
     });
     vi.mocked(listProviderModels)

@@ -118,7 +118,7 @@ export function createNetworkRequests(): EditRequests & RunRequests {
         })
         .then(handleResponseReturnNull);
     },
-    saveUserConfig: (request) => saveConfiguration(request.config),
+    saveUserConfig: saveConfiguration,
     saveLayout: (request) => {
       return getClient()
         .POST("/api/kernel/save_layout", {

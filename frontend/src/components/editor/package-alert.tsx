@@ -47,7 +47,6 @@ import {
   PackageManagerNames,
   type UserConfig,
 } from "../../core/config/config-schema";
-import { getDirtyValues } from "../app-config/get-dirty-values";
 import { Button } from "../ui/button";
 import {
   DropdownMenu,
@@ -474,19 +473,23 @@ const PackageManagerForm: React.FC<{
     defaultValues: config,
     values: config,
     resetOptions: { keepDirtyValues: true },
-    disabled: !canEdit,
   });
 
   const onSubmit = async (values: UserConfig) => {
-    // Only send values that were actually changed to avoid
-    // overwriting backend values the form doesn't manage
-    const dirtyValues = getDirtyValues(values, form.formState.dirtyFields);
-    if (Object.keys(dirtyValues).length === 0) {
-      return; // Nothing changed
+    if (!canEdit || !form.getFieldState("package_management.manager").isDirty) {
+      return;
     }
+    const manager = values.package_management.manager;
     try {
-      await saveUserConfig({ config: dirtyValues });
+      await saveUserConfig([
+        { path: ["package_management", "manager"], value: manager },
+      ]);
       setSaveError(null);
+      if (form.getValues("package_management.manager") === manager) {
+        form.resetField("package_management.manager", {
+          defaultValue: manager,
+        });
+      }
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : String(error));
     }
@@ -514,7 +517,9 @@ const PackageManagerForm: React.FC<{
                     data-testid="install-package-manager-select"
                     onChange={(e) => field.onChange(e.target.value)}
                     value={fixedManager ?? field.value}
-                    disabled={fixedManager !== undefined || field.disabled}
+                    disabled={
+                      !canEdit || fixedManager !== undefined || field.disabled
+                    }
                     className="inline-flex mr-2"
                   >
                     {PackageManagerNames.map((option) => (
