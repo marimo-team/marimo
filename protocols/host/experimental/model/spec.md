@@ -26,6 +26,11 @@ Clients learn that a model ended only from `model.removed`.
 
 ## State updates
 
+Acceptance publishes one `model.update.requested` occurrence with the submitted
+state and request key before any effects or outcome. A rejected request publishes
+none. An idempotent retry does not repeat the occurrence. Replay delivers the
+recorded occurrence and snapshots contain only model records.
+
 A `model.update` event reports the outcome of a state change:
 
 - `applied` carries the members as requested, also when nothing changed.

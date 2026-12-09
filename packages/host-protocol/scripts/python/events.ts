@@ -18,6 +18,7 @@ export interface RecordEvent {
   readonly field: string;
   /** Whether the event describes an occurrence, which has a time. */
   readonly timed: boolean;
+  readonly requiresRequest: boolean;
 }
 
 export interface Removal extends RecordEvent {
@@ -128,6 +129,7 @@ export function carried(document: unknown): {
       body,
       field,
       timed: required(message).includes("time"),
+      requiresRequest: required(message).includes("request_id"),
     });
   }
 
@@ -206,6 +208,12 @@ ${all
         ? `
             if isinstance(time, UnsetType):
                 raise ValueError("${record.event} requires an emission time")`
+        : ""
+    }${
+      record.requiresRequest
+        ? `
+            if isinstance(request_id, UnsetType):
+                raise ValueError("${record.event} requires a request id")`
         : ""
     }
             return protocol.${record.event}(

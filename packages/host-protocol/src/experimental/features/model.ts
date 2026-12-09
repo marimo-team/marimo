@@ -57,19 +57,28 @@ export const ModelUpdate = Schema.Struct({
   identifier: "ModelUpdate",
 });
 
+export const ModelUpdateRequested = Schema.Struct({
+  id: ModelId,
+  state: Schema.optionalKey(Members),
+}).annotate({
+  description:
+    "An accepted write with the complete state object submitted by the caller.",
+  identifier: "ModelUpdateRequested",
+});
+
+const requestId = Schema.String.annotateKey({
+  description: "The idempotency key of the request that caused this event.",
+});
+
 // An occurrence has no snapshot form, so it always carries its emission time.
 function occurrence<
   const Name extends string,
   const Fields extends Schema.Struct.Fields,
->(name: Name, fields: Fields, identifier: string) {
+  const Key extends Schema.Constraint,
+>(name: Name, fields: Fields, identifier: string, key: Key) {
   const data = Schema.Struct({
     ...fields,
-    request_id: Schema.optionalKey(
-      Schema.String.annotateKey({
-        description:
-          "The `Idempotency-Key` of the request that caused this event. Omitted when no request did.",
-      }),
-    ),
+    request_id: key,
     time: Timestamp.annotateKey({
       description: "When the host published this event. Preserved on replay.",
     }),
@@ -97,7 +106,18 @@ export default defineFeature({
   ],
   notebook: {
     events: [
-      occurrence("model.update", { update: ModelUpdate }, "ModelUpdate"),
+      occurrence(
+        "model.update.requested",
+        { request: ModelUpdateRequested },
+        "ModelUpdateRequested",
+        requestId,
+      ),
+      occurrence(
+        "model.update",
+        { update: ModelUpdate },
+        "ModelUpdate",
+        Schema.optionalKey(requestId),
+      ),
     ],
   },
 });

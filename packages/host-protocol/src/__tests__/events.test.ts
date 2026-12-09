@@ -79,9 +79,14 @@ describe("scoped events", () => {
     const update = { id: "Hbol-x7Qa", outcome: "applied", state: { value: 4 } };
     const time = "2026-01-01T00:00:00Z";
     const accepts = Schema.is(ExperimentalNotebook.StreamEvent);
+    const request = { id: record.id, state: { value: 4 } };
     const events = [
       { event: "model", data: { model: record } },
       { event: "model.removed", data: { id: "Hbol-x7Qa" } },
+      {
+        event: "model.update.requested",
+        data: { request, request_id: "call", time },
+      },
       { event: "model.update", data: { update, time } },
     ];
     for (const event of events) {
@@ -90,6 +95,11 @@ describe("scoped events", () => {
       expect(accepts(event)).toBe(true);
     }
     const rejected = [
+      { event: "model.update.requested", data: { request, time } },
+      {
+        event: "model.update.requested",
+        data: { request, request_id: "call" },
+      },
       // An occurrence has no snapshot form, so it always has a time.
       { event: "model.update", data: { update } },
       {

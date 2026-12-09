@@ -221,7 +221,7 @@ describe("NotebookEvents", () => {
     expect(events.status).toBe("closed");
   });
 
-  it("delivers model outcomes to a model subscriber", async () => {
+  it("delivers model requests and outcomes to a model subscriber", async () => {
     const stream = body();
     const events = new NotebookEvents(url, {
       kinds: ["model"],
@@ -239,6 +239,11 @@ describe("NotebookEvents", () => {
         ),
       );
       await vi.waitFor(() => expect(events.cursor).toBe("47"));
+      expect(
+        received
+          .filter((e) => e.event === "model.update.requested")
+          .map((e) => e.data.request.state),
+      ).toEqual([{ value: 4 }, { value: "invalid" }]);
       expect(
         received
           .filter((e) => e.event === "model.update")

@@ -149,7 +149,7 @@ it("adds a feature's notebook events that are not object state", () => {
   const [event] = model.notebookEvents;
   expect(() =>
     makeHostContract([model, defineFeature({ notebook: { events: [event] } })]),
-  ).toThrow("Duplicate event name: model.update");
+  ).toThrow(`Duplicate event name: ${event.name}`);
   expect(() =>
     makeHostContract([
       defineFeature({ notebook: { events: [{ ...event, name: "other" }] } }),

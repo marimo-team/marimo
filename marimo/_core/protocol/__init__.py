@@ -1193,7 +1193,7 @@ class ModelUpdateMessage(Struct, frozen=True):
         Annotated[
             str,
             Meta(
-                description="The `Idempotency-Key` of the request that caused this event. Omitted when no request did."
+                description="The idempotency key of the request that caused this event."
             ),
         ]
         | UnsetType
@@ -1209,6 +1209,38 @@ class ModelUpdateEvent(
     @property
     def record(self) -> ModelUpdate:
         return self.data.update
+
+
+class ModelUpdateRequested(Struct, frozen=True):
+    id: ModelId
+    state: dict[str, JsonValue] | UnsetType = UNSET
+
+
+class ModelUpdateRequestedMessage(Struct, frozen=True):
+    request: ModelUpdateRequested
+    request_id: Annotated[
+        str,
+        Meta(
+            description="The idempotency key of the request that caused this event."
+        ),
+    ]
+    time: Annotated[
+        Timestamp,
+        Meta(
+            description="When the host published this event. Preserved on replay."
+        ),
+    ]
+
+
+class ModelUpdateRequestedEvent(
+    Envelope[ModelUpdateRequestedMessage],
+    frozen=True,
+    tag_field="event",
+    tag="model.update.requested",
+):
+    @property
+    def record(self) -> ModelUpdateRequested:
+        return self.data.request
 
 
 class NoRuntimeProblem(
@@ -2108,6 +2140,7 @@ Event: TypeAlias = Annotated[
     | AnalysisEvent
     | ModelEvent
     | CustomEvent
+    | ModelUpdateRequestedEvent
     | ModelUpdateEvent
     | ProjectRemovedEvent
     | NotebookRemovedEvent
@@ -2142,6 +2175,7 @@ NotebookStreamEvent: TypeAlias = Annotated[
     | AnalysisEvent
     | ModelEvent
     | CustomEvent
+    | ModelUpdateRequestedEvent
     | ModelUpdateEvent
     | NotebookRemovedEvent
     | CellRemovedEvent
