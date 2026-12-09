@@ -103,19 +103,27 @@ class TestAppHostConnectionSecurity:
             authenticated.sndtimeo = 3000
             with conn.stream.get_monitor_socket(
                 events=zmq.EVENT_HANDSHAKE_FAILED_PROTOCOL
+                | zmq.EVENT_HANDSHAKE_FAILED_NO_DETAIL
                 | zmq.EVENT_HANDSHAKE_FAILED_AUTH
                 | zmq.EVENT_HANDSHAKE_SUCCEEDED
             ) as monitor:
                 for client, expected in (
-                    (unauthenticated, zmq.EVENT_HANDSHAKE_FAILED_PROTOCOL),
-                    (wrong_key, zmq.EVENT_HANDSHAKE_FAILED_AUTH),
-                    (authenticated, zmq.EVENT_HANDSHAKE_SUCCEEDED),
+                    # Plaintext peers may close before the protocol error.
+                    (
+                        unauthenticated,
+                        {
+                            zmq.EVENT_HANDSHAKE_FAILED_PROTOCOL,
+                            zmq.EVENT_HANDSHAKE_FAILED_NO_DETAIL,
+                        },
+                    ),
+                    (wrong_key, {zmq.EVENT_HANDSHAKE_FAILED_AUTH}),
+                    (authenticated, {zmq.EVENT_HANDSHAKE_SUCCEEDED}),
                 ):
                     # One handshake per client keeps the events in order.
                     client.reconnect_ivl = -1
                     client.connect(args.stream_addr)
                     assert monitor.poll(timeout=3000)
-                    assert recv_monitor_message(monitor)["event"] == expected
+                    assert recv_monitor_message(monitor)["event"] in expected
 
             authenticated.send(b"authenticated")
             assert conn.stream.poll(timeout=3000)

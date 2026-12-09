@@ -2,13 +2,27 @@
 
 from __future__ import annotations
 
-from marimo._config.config_schema import MarimoConfig, StoreConfig
+from typing import TYPE_CHECKING
+
+import pytest
+
+from marimo._config.config_schema import StoreConfig
+from marimo._config.manager import MarimoConfigManager
+from marimo._config.store import MemoryConfigStore
 from marimo._save.stores import (
     DEFAULT_STORE,
     FileStore,
+    RestStore,
+    Store,
     TieredStore,
     _get_store_from_config,
+    configured_cache_store,
+    get_store,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
 
 
 class TestGetStoreFromConfig:
@@ -83,13 +97,13 @@ class TestGetStore:
     def _store_for(self, monkeypatch, config) -> object:
         from marimo._save import stores as stores_mod
 
-        class _Mgr:
-            def get_config(self):
-                return MarimoConfig.from_dict(config)
+        manager = MarimoConfigManager(
+            MemoryConfigStore(config, source_id="user", label="User")
+        )
 
         monkeypatch.setattr(
             "marimo._config.manager.get_default_config_manager",
-            lambda **_kwargs: _Mgr(),
+            lambda **_kwargs: manager,
         )
         return stores_mod.get_store()
 
@@ -116,13 +130,13 @@ class TestConfiguredCacheStore:
     def _store_for(self, monkeypatch, config) -> object:
         from marimo._save import stores as stores_mod
 
-        class _Mgr:
-            def get_config(self):
-                return MarimoConfig.from_dict(config)
+        manager = MarimoConfigManager(
+            MemoryConfigStore(config, source_id="user", label="User")
+        )
 
         monkeypatch.setattr(
             "marimo._config.manager.get_default_config_manager",
-            lambda **_kwargs: _Mgr(),
+            lambda **_kwargs: manager,
         )
         return stores_mod.configured_cache_store()
 
@@ -179,3 +193,57 @@ class TestCacheStoreProvenance:
         assert not self._untrusted_for(
             monkeypatch, {"cache": {"verification": "on"}}
         )
+
+
+@pytest.mark.parametrize("factory", [get_store, configured_cache_store])
+@pytest.mark.parametrize("tiered", [False, True])
+def test_store_construction_preserves_sensitive_arguments(
+    factory: Callable[[], Store | None],
+    tiered: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rest_args = {
+        "base_url": "https://cache.invalid",
+        "api_key": "cache-secret",
+        "project_id": "project",
+    }
+    rest_config = {"type": "rest", "args": rest_args}
+    store_config = (
+        [
+            {"type": "file", "args": {"save_path": str(tmp_path)}},
+            rest_config,
+        ]
+        if tiered
+        else rest_config
+    )
+    manager = MarimoConfigManager(
+        MemoryConfigStore(
+            {"cache": {"store": store_config}},
+            source_id="user",
+            label="User",
+        )
+    )
+    monkeypatch.setattr(
+        "marimo._config.manager.get_default_config_manager",
+        lambda **_kwargs: manager,
+    )
+
+    store = factory()
+    if tiered:
+        assert isinstance(store, TieredStore)
+        local, store = store.stores
+        assert isinstance(local, FileStore)
+        assert local.save_path == tmp_path
+    assert isinstance(store, RestStore)
+    assert {
+        "base_url": store.base_url,
+        "api_key": store.api_key,
+        "project_id": store.project_id,
+    } == rest_args
+    visible = (
+        [{"type": "file", "args": {}}, {"type": "rest", "args": {}}]
+        if tiered
+        else {"type": "rest", "args": {}}
+    )
+    assert manager.get_config().cache.to_dict()["store"] == visible
