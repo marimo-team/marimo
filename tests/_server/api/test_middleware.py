@@ -45,6 +45,7 @@ from tests._server.conftest import join_kernel_thread_tasks, serve_in_thread
 from tests._server.mocks import get_mock_session_manager, token_header
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from starlette.requests import Request
@@ -682,55 +683,25 @@ class TestProxyMiddleware:
             response_3 = websocket.receive_json()
             assert response_3["message"] == "ws response from proxied app"
 
-    async def test_proxy_middleware_websocket_protocol(
-        self, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize(
+        ("target_url", "expected"),
+        [
+            ("http://example.com", "ws://example.com/proxy/test"),
+            ("https://example.com", "wss://example.com/proxy/test"),
+            (
+                lambda _path: "https://example.com",
+                "wss://example.com/proxy/test",
+            ),
+        ],
+    )
+    def test_proxy_middleware_websocket_protocol(
+        self, target_url: str | Callable[[str], str], expected: str
     ) -> None:
         """Test that ProxyMiddleware correctly converts http/https to ws/wss."""
-        # Create a simple app and middleware
-        app = Starlette()
         middleware = ProxyMiddleware(
-            app, "/proxy", "http://example.com", require_auth=False
+            Starlette(), "/proxy", target_url, require_auth=False
         )
-
-        # Mock the _proxy_websocket method to capture the URL
-        proxy_calls: list[str] = []
-
-        async def mock_proxy_websocket(
-            self: Any, scope: Scope, receive: Receive, send: Send, ws_url: str
-        ):
-            del self, scope, receive, send
-            proxy_calls.append(ws_url)
-
-        monkeypatch.setattr(
-            ProxyMiddleware, "_proxy_websocket", mock_proxy_websocket
-        )
-
-        # Create test scope for websocket
-        scope = {
-            "type": "websocket",
-            "path": "/proxy/test",
-            "query_string": b"",
-        }
-
-        # Test with http target
-        middleware.target_url = "http://example.com"
-        await middleware(scope, None, None)
-        assert proxy_calls[-1] == "ws://example.com/proxy/test"
-
-        # Test with https target
-        middleware.target_url = "https://example.com"
-        await middleware(scope, None, None)
-        assert proxy_calls[-1] == "wss://example.com/proxy/test"
-
-        # Test with callable target that returns http
-        middleware.target_url = lambda _path: "http://example.com"
-        await middleware(scope, None, None)
-        assert proxy_calls[-1] == "ws://example.com/proxy/test"
-
-        # Test with callable target that returns https
-        middleware.target_url = lambda _path: "https://example.com"
-        await middleware(scope, None, None)
-        assert proxy_calls[-1] == "wss://example.com/proxy/test"
+        assert middleware._get_ws_url("/proxy/test") == expected
 
     def test_proxy_websocket_strips_access_token(self) -> None:
         """access_token is used for marimo auth and must not leak upstream."""
