@@ -165,7 +165,13 @@ class ModelMessageBackend(Protocol):
 class ModelMessaged:
     runtime_id: protocol.RuntimeId
     message: protocol.ModelPayload
-    request_id: str
+    request_id: str | None = None
+
+
+@dataclass(frozen=True)
+class ModelClosed:
+    runtime_id: protocol.RuntimeId
+    model_id: protocol.ModelId
 
 
 @dataclass(frozen=True)
@@ -324,9 +330,10 @@ class Done:
 
 Message = (
     RuntimeReport
-    | ModelMessaged
+    | ModelClosed
     | ModelReported
     | ModelOutcome
+    | ModelMessaged
     | Scheduled
     | Planned
     | Started

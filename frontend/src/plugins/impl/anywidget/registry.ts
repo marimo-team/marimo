@@ -130,12 +130,16 @@ export class WidgetRegistry implements WidgetResolver {
    * Tear down everything known about `key`: the model's lifecycle
    * signal and the current generation.
    */
-  public delete(key: WidgetModelId): void {
+  public delete(key: WidgetModelId, options?: { keepViews: boolean }): void {
     const runtime = this.#runtimes.get(key);
     if (!runtime) {
       return;
     }
-    runtime.dispose();
+    if (options?.keepViews) {
+      runtime.retire();
+    } else {
+      runtime.dispose();
+    }
     this.#runtimes.delete(key);
   }
 }
@@ -171,6 +175,7 @@ export async function handleWidgetMessage(
   const buffers = base64Buffers.map(base64ToDataView);
 
   switch (msg.method) {
+    case "update":
     case "open": {
       const { state, buffer_paths = [] } = msg;
       // Record the spec before resolving the model so a waiting
@@ -184,9 +189,10 @@ export async function handleWidgetMessage(
         buffers,
       });
 
-      // Check if a model already exists (created by the plugin using model_id reference)
-      // If so, just update its state instead of creating a duplicate
-      const existingModel = registry.getModelSync(modelId);
+      const existingModel =
+        msg.method === "update"
+          ? await registry.getModel(modelId)
+          : registry.getModelSync(modelId);
       if (existingModel) {
         getMarimoInternal(existingModel).updateAndEmitDiffs(stateWithBuffers);
         return;
@@ -240,32 +246,13 @@ export async function handleWidgetMessage(
     case "custom": {
       const model = await registry.getModel(modelId);
       // For custom messages, we need to reconstruct the custom-message shape
-      getMarimoInternal(model).emitCustomMessage(
-        { method: "custom", content: msg.content },
-        buffers,
-      );
+      getMarimoInternal(model).emitCustomMessage(msg.content, buffers);
       return;
     }
 
     case "close":
       registry.delete(modelId); // aborts the model's signal, destroys the binding
       return;
-
-    case "update": {
-      const { state, buffer_paths = [] } = msg;
-      // A spec on an update is a hot reload (handled by setSpec).
-      if (msg.esm_spec) {
-        registry.setSpec(modelId, msg.esm_spec);
-      }
-      const stateWithBuffers = decodeFromWire({
-        state,
-        bufferPaths: buffer_paths,
-        buffers,
-      });
-      const model = await registry.getModel(modelId);
-      getMarimoInternal(model).updateAndEmitDiffs(stateWithBuffers);
-      return;
-    }
 
     default:
       assertNever(msg);

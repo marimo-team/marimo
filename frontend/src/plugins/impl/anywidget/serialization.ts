@@ -41,6 +41,7 @@ function findDataViewPaths(obj: unknown, currentPath: Path = []): Path[] {
  */
 export function serializeBuffersToBase64<T extends Record<string, unknown>>(
   inputObject: T,
+  options?: { useNullPlaceholders: boolean },
 ): WireFormat<T> {
   // Dynamically find all DataView paths instead of using fixed bufferPaths
   const dataViewPaths = findDataViewPaths(inputObject);
@@ -59,7 +60,7 @@ export function serializeBuffersToBase64<T extends Record<string, unknown>>(
       const base64 = dataViewToBase64(dataView);
       buffers.push(base64);
       bufferPaths.push(bufferPath);
-      set(state, bufferPath, base64);
+      set(state, bufferPath, options?.useNullPlaceholders ? null : base64);
     }
   }
 

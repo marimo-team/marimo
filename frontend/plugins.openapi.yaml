@@ -2940,6 +2940,8 @@ components:
     marimo-anywidget.data:
       type: object
       properties:
+        hostModel:
+          type: boolean
         modelId:
           type: string
           minLength: 1

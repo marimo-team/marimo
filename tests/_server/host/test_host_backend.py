@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -25,12 +26,19 @@ from marimo._messaging.notification import (
 )
 from marimo._messaging.serde import serialize_kernel_message
 from marimo._runtime.commands import (
+    BatchableCommand,
     CancelRunCommand,
     CommandMessage,
     ExecuteCellsCommand,
     HTTPRequest,
     InvokeModelFunctionCommand,
+    StopKernelCommand,
     UpdateModelCommand,
+)
+from marimo._runtime.kernel_lifecycle import (
+    asyncio_queue_reader,
+    listen_messages,
+    make_control_enqueuer,
 )
 from marimo._runtime.scratch import SCRATCH_CELL_ID
 from marimo._server.host.backend import SessionBackend
@@ -99,6 +107,36 @@ async def test_a_failed_start_reports_the_reason(
     backend(manager, observed).start(RT1)
     await observed.wait_for(be.Exited)
     assert observed.messages == [be.Exited(RT1, "KeyError")]
+
+
+async def test_custom_sends_run_after_preceding_model_updates(
+    manager: FakeManager, observed: Observed
+) -> None:
+    b = backend(manager, observed)
+    b.start(RT1)
+    await observed.wait_for(be.Running)
+    model_id = protocol.ModelId("widget")
+    for value in (1, 2):
+        b.update_model(model_id, {"count": value}, str(value))
+        b.send_model(
+            model_id,
+            protocol.SendModelRequest(
+                message={"contract": "marimo.custom.v1", "content": value},
+            ),
+            lambda _reply: None,
+        )
+
+    control: asyncio.Queue[CommandMessage] = asyncio.Queue()
+    ui: asyncio.Queue[BatchableCommand] = asyncio.Queue()
+    enqueue = make_control_enqueuer(control, ui)
+    for command in manager.next_session.commands:
+        enqueue(command)
+    enqueue(StopKernelCommand())
+    kernel = AsyncMock()
+    await listen_messages(kernel, control, ui, asyncio_queue_reader)
+    assert [
+        call.args[0] for call in kernel.handle_message.await_args_list
+    ] == manager.next_session.commands
 
 
 async def test_deferred_model_dispatch_failure_settles_writes_and_calls(

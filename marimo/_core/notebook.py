@@ -870,13 +870,20 @@ class Notebook:
         if self._dispatch_reports is not None:
             self._dispatch_reports.append(msg)
             return
-        if isinstance(msg, be.ModelMessaged):
+        if isinstance(msg, be.ModelMessaged) and msg.request_id is not None:
             # A pending call can settle as the notebook disposes its models.
             self._publish(msg.message, msg.request_id)
             return
         if self._closed:
             return
         match msg:
+            case be.ModelClosed():
+                if (
+                    self.live_runtime
+                    and self.live_runtime.id == msg.runtime_id
+                    and msg.model_id in self._models
+                ):
+                    self._remove_model(msg.model_id, None)
             case be.ModelReported():
                 runtime = self.live_runtime
                 execution = self.executions.execution(msg.execution_id)
@@ -897,6 +904,13 @@ class Notebook:
                     self._publish(
                         msg.model, self.executions.request_id(execution.run_id)
                     )
+            case be.ModelMessaged():
+                if (
+                    self.live_runtime
+                    and self.live_runtime.id == msg.runtime_id
+                    and msg.message.id in self._models
+                ):
+                    self._publish(msg.message, None)
             case be.ModelOutcome():
                 if (
                     self.live_runtime

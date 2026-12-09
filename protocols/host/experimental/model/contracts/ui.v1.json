@@ -1,0 +1,1801 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Public mo.ui models",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/altair_chart"
+    },
+    {
+      "$ref": "#/$defs/anywidget"
+    },
+    {
+      "$ref": "#/$defs/array"
+    },
+    {
+      "$ref": "#/$defs/button"
+    },
+    {
+      "$ref": "#/$defs/chat"
+    },
+    {
+      "$ref": "#/$defs/checkbox"
+    },
+    {
+      "$ref": "#/$defs/code_editor"
+    },
+    {
+      "$ref": "#/$defs/data_editor"
+    },
+    {
+      "$ref": "#/$defs/data_explorer"
+    },
+    {
+      "$ref": "#/$defs/dataframe"
+    },
+    {
+      "$ref": "#/$defs/date"
+    },
+    {
+      "$ref": "#/$defs/date_range"
+    },
+    {
+      "$ref": "#/$defs/datetime"
+    },
+    {
+      "$ref": "#/$defs/dictionary"
+    },
+    {
+      "$ref": "#/$defs/dropdown"
+    },
+    {
+      "$ref": "#/$defs/file"
+    },
+    {
+      "$ref": "#/$defs/file_browser"
+    },
+    {
+      "$ref": "#/$defs/form"
+    },
+    {
+      "$ref": "#/$defs/matplotlib"
+    },
+    {
+      "$ref": "#/$defs/matrix"
+    },
+    {
+      "$ref": "#/$defs/microphone"
+    },
+    {
+      "$ref": "#/$defs/multiselect"
+    },
+    {
+      "$ref": "#/$defs/number"
+    },
+    {
+      "$ref": "#/$defs/panel"
+    },
+    {
+      "$ref": "#/$defs/plotly"
+    },
+    {
+      "$ref": "#/$defs/radio"
+    },
+    {
+      "$ref": "#/$defs/range_slider"
+    },
+    {
+      "$ref": "#/$defs/refresh"
+    },
+    {
+      "$ref": "#/$defs/slider"
+    },
+    {
+      "$ref": "#/$defs/switch"
+    },
+    {
+      "$ref": "#/$defs/table"
+    },
+    {
+      "$ref": "#/$defs/tabs"
+    },
+    {
+      "$ref": "#/$defs/text"
+    },
+    {
+      "$ref": "#/$defs/text_area"
+    }
+  ],
+  "$defs": {
+    "model": {
+      "type": "object",
+      "required": [
+        "id",
+        "contract",
+        "config",
+        "state"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "contract": {
+          "type": "string"
+        },
+        "config": {
+          "type": "object"
+        },
+        "state": {
+          "type": "object"
+        }
+      }
+    },
+    "altair_chart": {
+      "$ref": "#/$defs/model",
+      "properties": {
+        "contract": {
+          "const": "marimo.ui.altair_chart.v1"
+        },
+        "state": {
+          "type": "object",
+          "required": [
+            "value"
+          ],
+          "properties": {
+            "value": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "array"
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "or"
+                      ],
+                      "properties": {
+                        "or": {
+                          "type": "array"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "x-rpc": {}
+    },
+    "anywidget": {
+      "$ref": "anywidget.v1.json",
+      "x-rpc": {}
+    },
+    "array": {
+      "$ref": "#/$defs/model",
+      "properties": {
+        "contract": {
+          "const": "marimo.ui.array.v1"
+        },
+        "state": {
+          "type": "object",
+          "required": [
+            "value"
+          ],
+          "properties": {
+            "value": {
+              "type": "object",
+              "propertyNames": {
+                "pattern": "^(0|[1-9][0-9]*)$"
+              }
+            }
+          }
+        }
+      },
+      "x-rpc": {}
+    },
+    "button": {
+      "$ref": "#/$defs/model",
+      "properties": {
+        "contract": {
+          "const": "marimo.ui.button.v1"
+        },
+        "state": {
+          "type": "object",
+          "required": [
+            "value"
+          ],
+          "properties": {
+            "value": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      },
+      "x-rpc": {}
+    },
+    "chat": {
+      "$ref": "chat.v1.json",
+      "x-rpc": {
+        "cancel_prompt": {
+          "input": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-chatbot.cancel_prompt.input"
+          },
+          "output": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-chatbot.cancel_prompt.output"
+          }
+        },
+        "delete_chat_history": {
+          "input": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-chatbot.delete_chat_history.input"
+          },
+          "output": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-chatbot.delete_chat_history.output"
+          }
+        },
+        "delete_chat_message": {
+          "input": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-chatbot.delete_chat_message.input"
+          },
+          "output": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-chatbot.delete_chat_message.output"
+          }
+        },
+        "get_chat_history": {
+          "input": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-chatbot.get_chat_history.input"
+          },
+          "output": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-chatbot.get_chat_history.output"
+          }
+        },
+        "send_prompt": {
+          "input": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-chatbot.send_prompt.input"
+          },
+          "output": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-chatbot.send_prompt.output"
+          }
+        }
+      }
+    },
+    "checkbox": {
+      "$ref": "#/$defs/model",
+      "properties": {
+        "contract": {
+          "const": "marimo.ui.checkbox.v1"
+        },
+        "state": {
+          "type": "object",
+          "required": [
+            "value"
+          ],
+          "properties": {
+            "value": {
+              "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-checkbox.data/properties/initialValue"
+            }
+          }
+        }
+      },
+      "x-rpc": {}
+    },
+    "code_editor": {
+      "$ref": "#/$defs/model",
+      "properties": {
+        "contract": {
+          "const": "marimo.ui.code_editor.v1"
+        },
+        "state": {
+          "type": "object",
+          "required": [
+            "value"
+          ],
+          "properties": {
+            "value": {
+              "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-code-editor.data/properties/initialValue"
+            }
+          }
+        }
+      },
+      "x-rpc": {}
+    },
+    "data_editor": {
+      "$ref": "#/$defs/model",
+      "properties": {
+        "contract": {
+          "const": "marimo.ui.data_editor.v1"
+        },
+        "state": {
+          "type": "object",
+          "required": [
+            "value"
+          ],
+          "properties": {
+            "value": {
+              "type": "object",
+              "required": [
+                "edits"
+              ],
+              "properties": {
+                "edits": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-data-editor.data/properties/initialValue/properties/edits/items"
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "rowIdx",
+                          "type"
+                        ],
+                        "properties": {
+                          "rowIdx": {
+                            "type": "integer"
+                          },
+                          "type": {
+                            "const": "remove"
+                          }
+                        }
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "columnIdx",
+                          "type"
+                        ],
+                        "properties": {
+                          "columnIdx": {
+                            "type": "integer"
+                          },
+                          "type": {
+                            "const": "remove"
+                          }
+                        }
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "columnIdx",
+                          "newName",
+                          "type"
+                        ],
+                        "properties": {
+                          "columnIdx": {
+                            "type": "integer"
+                          },
+                          "newName": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "const": "rename"
+                          }
+                        }
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "columnIdx",
+                          "newName",
+                          "type"
+                        ],
+                        "properties": {
+                          "columnIdx": {
+                            "type": "integer"
+                          },
+                          "newName": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "const": "insert"
+                          },
+                          "dataType": {
+                            "enum": [
+                              "string",
+                              "boolean",
+                              "integer",
+                              "number",
+                              "date",
+                              "datetime",
+                              "time",
+                              "geometry",
+                              "unknown"
+                            ]
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "x-rpc": {}
+    },
+    "data_explorer": {
+      "$ref": "#/$defs/model",
+      "properties": {
+        "contract": {
+          "const": "marimo.ui.data_explorer.v1"
+        },
+        "state": {
+          "type": "object",
+          "required": [
+            "value"
+          ],
+          "properties": {
+            "value": {
+              "type": "object",
+              "required": [
+                "mark",
+                "encoding",
+                "config"
+              ],
+              "properties": {
+                "mark": {
+                  "type": [
+                    "string",
+                    "object"
+                  ]
+                },
+                "encoding": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "object",
+                    "required": [
+                      "field"
+                    ],
+                    "properties": {
+                      "field": {
+                        "type": [
+                          "string",
+                          "object"
+                        ]
+                      }
+                    }
+                  }
+                },
+                "config": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      },
+      "x-rpc": {}
+    },
+    "dataframe": {
+      "$ref": "#/$defs/model",
+      "properties": {
+        "contract": {
+          "const": "marimo.ui.dataframe.v1"
+        },
+        "state": {
+          "type": "object",
+          "required": [
+            "value"
+          ],
+          "properties": {
+            "value": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {
+                "transforms": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "const": "filter_rows"
+                          },
+                          "operation": {
+                            "type": "string",
+                            "enum": [
+                              "keep_rows",
+                              "remove_rows"
+                            ]
+                          },
+                          "where": {
+                            "anyOf": [
+                              {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "column_id": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string",
+                                          "minLength": 1
+                                        },
+                                        {
+                                          "type": "number"
+                                        }
+                                      ]
+                                    },
+                                    "operator": {
+                                      "type": "string",
+                                      "enum": [
+                                        "is_true",
+                                        "is_false",
+                                        "==",
+                                        "!=",
+                                        ">",
+                                        ">=",
+                                        "<",
+                                        "<=",
+                                        "between",
+                                        "is_null",
+                                        "is_not_null",
+                                        "equals",
+                                        "does_not_equal",
+                                        "contains",
+                                        "regex",
+                                        "starts_with",
+                                        "ends_with",
+                                        "in",
+                                        "not_in",
+                                        "is_empty"
+                                      ]
+                                    },
+                                    "type": {
+                                      "type": "string",
+                                      "const": "condition"
+                                    },
+                                    "value": {},
+                                    "negate": {
+                                      "type": "boolean"
+                                    }
+                                  },
+                                  "required": [
+                                    "column_id",
+                                    "operator"
+                                  ]
+                                }
+                              },
+                              {
+                                "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-dataframe.search.input/properties/filters"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "type"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "const": "select_columns"
+                          },
+                          "column_ids": {
+                            "minItems": 1,
+                            "type": "array",
+                            "items": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                {
+                                  "type": "number"
+                                }
+                              ]
+                            }
+                          }
+                        },
+                        "required": [
+                          "type"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "const": "rename_column"
+                          },
+                          "column_id": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              {
+                                "type": "number"
+                              }
+                            ]
+                          },
+                          "new_column_id": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "column_id",
+                          "new_column_id"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "const": "column_conversion"
+                          },
+                          "column_id": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              {
+                                "type": "number"
+                              }
+                            ]
+                          },
+                          "data_type": {
+                            "type": "string",
+                            "enum": [
+                              "int8",
+                              "int16",
+                              "int32",
+                              "int64",
+                              "uint8",
+                              "uint16",
+                              "uint32",
+                              "uint64",
+                              "float16",
+                              "float32",
+                              "float64",
+                              "complex64",
+                              "complex128",
+                              "bool",
+                              "object",
+                              "str",
+                              "unicode",
+                              "datetime64",
+                              "timedelta64"
+                            ]
+                          },
+                          "errors": {
+                            "type": "string",
+                            "enum": [
+                              "ignore",
+                              "raise"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "column_id"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "const": "sort_column"
+                          },
+                          "column_id": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              {
+                                "type": "number"
+                              }
+                            ]
+                          },
+                          "ascending": {
+                            "type": "boolean"
+                          },
+                          "na_position": {
+                            "type": "string",
+                            "enum": [
+                              "first",
+                              "last"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "column_id"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "const": "group_by"
+                          },
+                          "column_ids": {
+                            "type": "array",
+                            "items": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                {
+                                  "type": "number"
+                                }
+                              ]
+                            }
+                          },
+                          "aggregation_column_ids": {
+                            "type": "array",
+                            "items": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                {
+                                  "type": "number"
+                                }
+                              ]
+                            }
+                          },
+                          "aggregation": {
+                            "type": "string",
+                            "enum": [
+                              "count",
+                              "sum",
+                              "mean",
+                              "median",
+                              "min",
+                              "max"
+                            ]
+                          },
+                          "drop_na": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "type"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "const": "aggregate"
+                          },
+                          "column_ids": {
+                            "minItems": 1,
+                            "type": "array",
+                            "items": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                {
+                                  "type": "number"
+                                }
+                              ]
+                            }
+                          },
+                          "aggregations": {
+                            "minItems": 1,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "count",
+                                "sum",
+                                "mean",
+                                "median",
+                                "min",
+                                "max"
+                              ]
+                            }
+                          }
+                        },
+                        "required": [
+                          "type"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "const": "sample_rows"
+                          },
+                          "n": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "seed": {
+                            "type": "number"
+                          },
+                          "replace": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "n"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "const": "shuffle_rows"
+                          },
+                          "seed": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "type"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "const": "explode_columns"
+                          },
+                          "column_ids": {
+                            "minItems": 1,
+                            "type": "array",
+                            "items": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                {
+                                  "type": "number"
+                                }
+                              ]
+                            }
+                          }
+                        },
+                        "required": [
+                          "type"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "const": "expand_dict"
+                          },
+                          "column_id": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              {
+                                "type": "number"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "column_id"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "const": "unique"
+                          },
+                          "column_ids": {
+                            "minItems": 1,
+                            "type": "array",
+                            "items": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                {
+                                  "type": "number"
+                                }
+                              ]
+                            }
+                          },
+                          "keep": {
+                            "type": "string",
+                            "enum": [
+                              "first",
+                              "last",
+                              "none",
+                              "any"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "type"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "const": "pivot"
+                          },
+                          "column_ids": {
+                            "minItems": 1,
+                            "type": "array",
+                            "items": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                {
+                                  "type": "number"
+                                }
+                              ]
+                            }
+                          },
+                          "index_column_ids": {
+                            "type": "array",
+                            "items": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                {
+                                  "type": "number"
+                                }
+                              ]
+                            }
+                          },
+                          "value_column_ids": {
+                            "type": "array",
+                            "items": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                {
+                                  "type": "number"
+                                }
+                              ]
+                            }
+                          },
+                          "aggregation": {
+                            "type": "string",
+                            "enum": [
+                              "count",
+                              "sum",
+                              "mean",
+                              "median",
+                              "min",
+                              "max"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "type"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "transforms"
+              ]
+            }
+          }
+        }
+      },
+      "x-rpc": {
+        "download_as": {
+          "input": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-dataframe.download_as.input"
+          },
+          "output": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-dataframe.download_as.output"
+          }
+        },
+        "download_geojson": {
+          "input": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-dataframe.download_geojson.input"
+          },
+          "output": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-dataframe.download_geojson.output"
+          }
+        },
+        "get_column_values": {
+          "input": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-dataframe.get_column_values.input"
+          },
+          "output": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-dataframe.get_column_values.output"
+          }
+        },
+        "get_dataframe": {
+          "input": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-dataframe.get_dataframe.input"
+          },
+          "output": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-dataframe.get_dataframe.output"
+          }
+        },
+        "get_export_metadata": {
+          "input": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-dataframe.get_export_metadata.input"
+          },
+          "output": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-dataframe.get_export_metadata.output"
+          }
+        },
+        "get_size_bytes": {
+          "input": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-dataframe.get_size_bytes.input"
+          },
+          "output": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-dataframe.get_size_bytes.output"
+          }
+        },
+        "search": {
+          "input": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-dataframe.search.input"
+          },
+          "output": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-dataframe.search.output"
+          }
+        }
+      }
+    },
+    "date": {
+      "$ref": "#/$defs/model",
+      "properties": {
+        "contract": {
+          "const": "marimo.ui.date.v1"
+        },
+        "state": {
+          "type": "object",
+          "required": [
+            "value"
+          ],
+          "properties": {
+            "value": {
+              "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-date.data/properties/initialValue"
+            }
+          }
+        }
+      },
+      "x-rpc": {}
+    },
+    "date_range": {
+      "$ref": "#/$defs/model",
+      "properties": {
+        "contract": {
+          "const": "marimo.ui.date_range.v1"
+        },
+        "state": {
+          "type": "object",
+          "required": [
+            "value"
+          ],
+          "properties": {
+            "value": {
+              "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-date-range.data/properties/initialValue"
+            }
+          }
+        }
+      },
+      "x-rpc": {}
+    },
+    "datetime": {
+      "$ref": "#/$defs/model",
+      "properties": {
+        "contract": {
+          "const": "marimo.ui.datetime.v1"
+        },
+        "state": {
+          "type": "object",
+          "required": [
+            "value"
+          ],
+          "properties": {
+            "value": {
+              "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-datetime.data/properties/initialValue"
+            }
+          }
+        }
+      },
+      "x-rpc": {}
+    },
+    "dictionary": {
+      "$ref": "#/$defs/model",
+      "properties": {
+        "contract": {
+          "const": "marimo.ui.dictionary.v1"
+        },
+        "state": {
+          "type": "object",
+          "required": [
+            "value"
+          ],
+          "properties": {
+            "value": {
+              "type": "object"
+            }
+          }
+        }
+      },
+      "x-rpc": {}
+    },
+    "dropdown": {
+      "$ref": "#/$defs/model",
+      "properties": {
+        "contract": {
+          "const": "marimo.ui.dropdown.v1"
+        },
+        "state": {
+          "type": "object",
+          "required": [
+            "value"
+          ],
+          "properties": {
+            "value": {
+              "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-dropdown.data/properties/initialValue"
+            }
+          }
+        }
+      },
+      "x-rpc": {}
+    },
+    "file": {
+      "$ref": "#/$defs/model",
+      "properties": {
+        "contract": {
+          "const": "marimo.ui.file.v1"
+        },
+        "state": {
+          "type": "object",
+          "required": [
+            "value"
+          ],
+          "properties": {
+            "value": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "string",
+                    "contentEncoding": "base64"
+                  }
+                ],
+                "minItems": 2,
+                "maxItems": 2
+              }
+            }
+          }
+        }
+      },
+      "x-rpc": {}
+    },
+    "file_browser": {
+      "$ref": "#/$defs/model",
+      "properties": {
+        "contract": {
+          "const": "marimo.ui.file_browser.v1"
+        },
+        "state": {
+          "type": "object",
+          "required": [
+            "value"
+          ],
+          "properties": {
+            "value": {
+              "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-file-browser.list_directory.output/properties/files"
+            }
+          }
+        }
+      },
+      "x-rpc": {
+        "list_directory": {
+          "input": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-file-browser.list_directory.input"
+          },
+          "output": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-file-browser.list_directory.output"
+          }
+        }
+      }
+    },
+    "form": {
+      "$ref": "#/$defs/model",
+      "properties": {
+        "contract": {
+          "const": "marimo.ui.form.v1"
+        },
+        "state": {
+          "type": "object",
+          "required": [
+            "value"
+          ],
+          "properties": {
+            "value": {}
+          }
+        }
+      },
+      "x-rpc": {
+        "validate": {
+          "input": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-form.validate.input"
+          },
+          "output": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-form.validate.output"
+          }
+        }
+      }
+    },
+    "matplotlib": {
+      "$ref": "#/$defs/model",
+      "properties": {
+        "contract": {
+          "const": "marimo.ui.matplotlib.v1"
+        },
+        "state": {
+          "type": "object",
+          "required": [
+            "value"
+          ],
+          "properties": {
+            "value": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "maxProperties": 0
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "has_selection"
+                  ],
+                  "properties": {
+                    "has_selection": {
+                      "const": false
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "has_selection",
+                    "type",
+                    "data"
+                  ],
+                  "properties": {
+                    "has_selection": {
+                      "const": true
+                    },
+                    "type": {
+                      "const": "box"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "x_min",
+                        "x_max",
+                        "y_min",
+                        "y_max"
+                      ],
+                      "properties": {
+                        "x_min": {
+                          "type": "number"
+                        },
+                        "x_max": {
+                          "type": "number"
+                        },
+                        "y_min": {
+                          "type": "number"
+                        },
+                        "y_max": {
+                          "type": "number"
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "has_selection",
+                    "type",
+                    "data"
+                  ],
+                  "properties": {
+                    "has_selection": {
+                      "const": true
+                    },
+                    "type": {
+                      "const": "lasso"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        },
+                        "minItems": 2,
+                        "maxItems": 2
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "x-rpc": {}
+    },
+    "matrix": {
+      "$ref": "#/$defs/model",
+      "properties": {
+        "contract": {
+          "const": "marimo.ui.matrix.v1"
+        },
+        "state": {
+          "type": "object",
+          "required": [
+            "value"
+          ],
+          "properties": {
+            "value": {
+              "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-matrix.data/properties/initialValue"
+            }
+          }
+        }
+      },
+      "x-rpc": {}
+    },
+    "microphone": {
+      "$ref": "#/$defs/model",
+      "properties": {
+        "contract": {
+          "const": "marimo.ui.microphone.v1"
+        },
+        "state": {
+          "type": "object",
+          "required": [
+            "value"
+          ],
+          "properties": {
+            "value": {
+              "type": "string",
+              "contentEncoding": "base64"
+            }
+          }
+        }
+      },
+      "x-rpc": {}
+    },
+    "multiselect": {
+      "$ref": "#/$defs/model",
+      "properties": {
+        "contract": {
+          "const": "marimo.ui.multiselect.v1"
+        },
+        "state": {
+          "type": "object",
+          "required": [
+            "value"
+          ],
+          "properties": {
+            "value": {
+              "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-multiselect.data/properties/initialValue"
+            }
+          }
+        }
+      },
+      "x-rpc": {}
+    },
+    "number": {
+      "$ref": "#/$defs/model",
+      "properties": {
+        "contract": {
+          "const": "marimo.ui.number.v1"
+        },
+        "state": {
+          "type": "object",
+          "required": [
+            "value"
+          ],
+          "properties": {
+            "value": {
+              "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-number.data/properties/initialValue"
+            }
+          }
+        }
+      },
+      "x-rpc": {}
+    },
+    "panel": {
+      "$ref": "#/$defs/model",
+      "properties": {
+        "contract": {
+          "const": "marimo.ui.panel.v1"
+        },
+        "state": {
+          "type": "object",
+          "required": [
+            "value"
+          ],
+          "properties": {
+            "value": {
+              "type": "object",
+              "maxProperties": 0
+            }
+          }
+        }
+      },
+      "x-rpc": {
+        "send_to_widget": {
+          "input": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-panel.send_to_widget.input"
+          },
+          "output": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-panel.send_to_widget.output"
+          }
+        }
+      }
+    },
+    "plotly": {
+      "$ref": "#/$defs/model",
+      "properties": {
+        "contract": {
+          "const": "marimo.ui.plotly.v1"
+        },
+        "state": {
+          "type": "object",
+          "required": [
+            "value"
+          ],
+          "properties": {
+            "value": {
+              "type": "object",
+              "properties": {
+                "indices": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  }
+                },
+                "points": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                },
+                "range": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "array"
+                    },
+                    "y": {
+                      "type": "array"
+                    }
+                  }
+                },
+                "lasso": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "array"
+                    },
+                    "y": {
+                      "type": "array"
+                    }
+                  }
+                },
+                "xaxis": {
+                  "type": "object"
+                },
+                "yaxis": {
+                  "type": "object"
+                },
+                "selections": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                },
+                "dragmode": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "const": false
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "x-rpc": {}
+    },
+    "radio": {
+      "$ref": "#/$defs/model",
+      "properties": {
+        "contract": {
+          "const": "marimo.ui.radio.v1"
+        },
+        "state": {
+          "type": "object",
+          "required": [
+            "value"
+          ],
+          "properties": {
+            "value": {
+              "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-radio.data/properties/initialValue"
+            }
+          }
+        }
+      },
+      "x-rpc": {}
+    },
+    "range_slider": {
+      "$ref": "#/$defs/model",
+      "properties": {
+        "contract": {
+          "const": "marimo.ui.range_slider.v1"
+        },
+        "state": {
+          "type": "object",
+          "required": [
+            "value"
+          ],
+          "properties": {
+            "value": {
+              "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-range-slider.data/properties/initialValue"
+            }
+          }
+        }
+      },
+      "x-rpc": {}
+    },
+    "refresh": {
+      "$ref": "#/$defs/model",
+      "properties": {
+        "contract": {
+          "const": "marimo.ui.refresh.v1"
+        },
+        "state": {
+          "type": "object",
+          "required": [
+            "value"
+          ],
+          "properties": {
+            "value": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "x-rpc": {}
+    },
+    "slider": {
+      "$ref": "slider.v1.json",
+      "x-rpc": {}
+    },
+    "switch": {
+      "$ref": "#/$defs/model",
+      "properties": {
+        "contract": {
+          "const": "marimo.ui.switch.v1"
+        },
+        "state": {
+          "type": "object",
+          "required": [
+            "value"
+          ],
+          "properties": {
+            "value": {
+              "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-switch.data/properties/initialValue"
+            }
+          }
+        }
+      },
+      "x-rpc": {}
+    },
+    "table": {
+      "$ref": "table.v1.json",
+      "x-rpc": {
+        "calculate_top_k_rows": {
+          "input": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-table.calculate_top_k_rows.input"
+          },
+          "output": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-table.calculate_top_k_rows.output"
+          }
+        },
+        "download_as": {
+          "input": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-table.download_as.input"
+          },
+          "output": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-table.download_as.output"
+          }
+        },
+        "download_geojson": {
+          "input": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-table.download_geojson.input"
+          },
+          "output": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-table.download_geojson.output"
+          }
+        },
+        "get_column_summaries": {
+          "input": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-table.get_column_summaries.input"
+          },
+          "output": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-table.get_column_summaries.output"
+          }
+        },
+        "get_data_url": {
+          "input": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-table.get_data_url.input"
+          },
+          "output": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-table.get_data_url.output"
+          }
+        },
+        "get_export_metadata": {
+          "input": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-table.get_export_metadata.input"
+          },
+          "output": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-table.get_export_metadata.output"
+          }
+        },
+        "get_row_ids": {
+          "input": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-table.get_row_ids.input"
+          },
+          "output": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-table.get_row_ids.output"
+          }
+        },
+        "get_size_bytes": {
+          "input": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-table.get_size_bytes.input"
+          },
+          "output": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-table.get_size_bytes.output"
+          }
+        },
+        "preview_column": {
+          "input": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-table.preview_column.input"
+          },
+          "output": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-table.preview_column.output"
+          }
+        },
+        "search": {
+          "input": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-table.search.input"
+          },
+          "output": {
+            "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-table.search.output"
+          }
+        }
+      }
+    },
+    "tabs": {
+      "$ref": "#/$defs/model",
+      "properties": {
+        "contract": {
+          "const": "marimo.ui.tabs.v1"
+        },
+        "state": {
+          "type": "object",
+          "required": [
+            "value"
+          ],
+          "properties": {
+            "value": {
+              "type": "string",
+              "pattern": "^(|0|[1-9][0-9]*)$"
+            }
+          }
+        }
+      },
+      "x-rpc": {}
+    },
+    "text": {
+      "$ref": "#/$defs/model",
+      "properties": {
+        "contract": {
+          "const": "marimo.ui.text.v1"
+        },
+        "state": {
+          "type": "object",
+          "required": [
+            "value"
+          ],
+          "properties": {
+            "value": {
+              "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-text.data/properties/initialValue"
+            }
+          }
+        }
+      },
+      "x-rpc": {}
+    },
+    "text_area": {
+      "$ref": "#/$defs/model",
+      "properties": {
+        "contract": {
+          "const": "marimo.ui.text_area.v1"
+        },
+        "state": {
+          "type": "object",
+          "required": [
+            "value"
+          ],
+          "properties": {
+            "value": {
+              "$ref": "../../../../../frontend/plugins.openapi.yaml#/components/schemas/marimo-text-area.data/properties/initialValue"
+            }
+          }
+        }
+      },
+      "x-rpc": {}
+    },
+    "batch": {
+      "$ref": "#/$defs/dictionary"
+    },
+    "experimental_data_editor": {
+      "$ref": "#/$defs/data_editor"
+    },
+    "run_button": {
+      "$ref": "#/$defs/button"
+    }
+  }
+}

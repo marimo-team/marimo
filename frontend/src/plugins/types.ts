@@ -68,6 +68,7 @@ export interface IPlugin<
   /** Bind the plugin value and registered functions to a host model. */
   model?: {
     contract: string;
+    legacyFunctions?: readonly string[];
     isValue: (value: unknown) => value is S & JsonValue;
   };
   /**

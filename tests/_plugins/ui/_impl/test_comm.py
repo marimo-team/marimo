@@ -427,6 +427,7 @@ class TestEsmSpecMinting:
     def test_empty_esm_means_no_spec(self, comm_manager):
         _, message = self._open_comm(comm_manager, {"_esm": ""})
         assert message.esm_spec is None
+        assert message.state == {}
 
     def test_caller_state_is_not_mutated(self, comm_manager):
         # ipywidgets may still own the state dict it hands to open();

@@ -7,17 +7,6 @@ import { Logger } from "@/utils/Logger";
 import type { EventHandler, ModelState, WidgetModelId } from "./types";
 
 /**
- * The custom-message shape delivered to `msg:custom` listeners — the
- * only message shape the frontend re-declares; the wire contract is
- * the generated `model-lifecycle` type.
- */
-export interface CustomMessage {
-  method: "custom";
-  // oxlint-disable-next-line typescript/no-explicit-any
-  content: any;
-}
-
-/**
  * The model's channel back to the kernel; a no-op in static exports.
  */
 export interface MarimoComm<T> {
@@ -31,14 +20,11 @@ interface MarimoInternalApi<T extends ModelState> {
   /**
    * Update model state and emit change events for any differences.
    */
-  updateAndEmitDiffs: (value: T) => void;
+  updateAndEmitDiffs: (value: T, preserveUnsaved?: boolean) => void;
   /**
    * Emit a custom message to listeners.
    */
-  emitCustomMessage: (
-    message: CustomMessage,
-    buffers?: readonly DataView[],
-  ) => void;
+  emitCustomMessage: (content: unknown, buffers?: readonly DataView[]) => void;
 }
 
 /**
@@ -85,11 +71,10 @@ export class Model<T extends ModelState> implements AnyModel<T> {
    * Access via getMarimoInternal().
    */
   public [marimoSymbol]: MarimoInternalApi<T> = {
-    updateAndEmitDiffs: (value: T) => this.#updateAndEmitDiffs(value),
-    emitCustomMessage: (
-      message: CustomMessage,
-      buffers?: readonly DataView[],
-    ) => this.#emitCustomMessage(message, buffers),
+    updateAndEmitDiffs: (value, preserveUnsaved) =>
+      this.#updateAndEmitDiffs(value, preserveUnsaved),
+    emitCustomMessage: (content, buffers) =>
+      this.#emitCustomMessage(content, buffers),
   };
 
   public off(eventName?: string | null, callback?: EventHandler | null): void {
@@ -216,13 +201,17 @@ export class Model<T extends ModelState> implements AnyModel<T> {
    * The kernel wins conflicts: a pending unsaved widget write to the same
    * key is dropped, not replayed on top.
    */
-  #updateAndEmitDiffs(value: T) {
+  #updateAndEmitDiffs(value: T, preserveUnsaved = false) {
     if (value == null) {
       return;
     }
 
     Object.keys(value).forEach((key) => {
       const k = key as keyof T;
+      // A receipt for an earlier save can arrive after a new local edit.
+      if (preserveUnsaved && this.#dirtyFields.has(k)) {
+        return;
+      }
       // Unconditional: guarding on inequality would leave a same-valued
       // pending write dirty, and echo it back on save.
       this.#dirtyFields.delete(k);
@@ -235,14 +224,7 @@ export class Model<T extends ModelState> implements AnyModel<T> {
     });
   }
 
-  /**
-   * When receiving a message from the backend.
-   * We want to notify all listeners with `msg:custom`
-   */
-  #emitCustomMessage(
-    message: CustomMessage,
-    buffers: readonly DataView[] = [],
-  ) {
+  #emitCustomMessage(content: unknown, buffers: readonly DataView[] = []) {
     const listeners = this.#listeners["msg:custom"];
     if (!listeners) {
       return;
@@ -251,7 +233,7 @@ export class Model<T extends ModelState> implements AnyModel<T> {
     // oxlint-disable-next-line no-useless-spread -- snapshot is intentional
     for (const listener of [...listeners]) {
       try {
-        listener(message.content, buffers);
+        listener(content, buffers);
       } catch (error) {
         Logger.error("Error emitting event", error);
       }

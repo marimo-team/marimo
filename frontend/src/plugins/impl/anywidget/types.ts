@@ -1,4 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { z } from "zod";
 import type { Base64String } from "@/utils/json/base64";
 import type { TypedString } from "@/utils/typed";
 
@@ -35,7 +36,5 @@ export interface WireFormat<T = Record<string, unknown>> {
  * Structural mirror of the backend `EsmSpec`; `hash` keys the module
  * cache and detects code changes (hot reload).
  */
-export interface EsmSpec {
-  url: string;
-  hash: string;
-}
+export const EsmSpec = z.object({ url: z.string(), hash: z.string() });
+export type EsmSpec = z.infer<typeof EsmSpec>;

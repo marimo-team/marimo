@@ -62,7 +62,10 @@ def _maybe_as_anywidget_html(
         component_name="marimo-anywidget",
         initial_value={},
         label=None,
-        args={"model-id": model_id},
+        args={
+            "model-id": model_id,
+            "host-model": True if comm.host_model else None,
+        },
     )
     # Wrap in <marimo-ui-element> so the plugin gets proper lifecycle
     # management (remount on re-run via random-id change).

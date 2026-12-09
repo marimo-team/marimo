@@ -204,7 +204,7 @@ export const Send = HttpApiEndpoint.post(
   .annotate(OpenApi.Summary, "Send a message to a model")
   .annotate(
     OpenApi.Description,
-    "HTTP 202 acknowledges acceptance. The host publishes one `model.send.requested` with the submitted message and any supplied buffers before any kernel message. For RPC calls the event includes the function name and complete arguments. RPC replies carry the request key.\n\nAn id that names no retained model is `not-found`. If the notebook\nhas no runtime, the host answers `no-runtime`.\n",
+    "HTTP 202 acknowledges acceptance. The host publishes one `model.send.requested` with the submitted message and any supplied buffers before any kernel message. For RPC calls the event includes the function name and complete arguments. RPC replies carry the request key. Custom sends have no terminal reply.\n\nAn id that names no retained model is `not-found`. If the notebook\nhas no runtime, the host answers `no-runtime`.\n",
   );
 
 export default defineFeature({

@@ -7,6 +7,7 @@ from uuid import uuid4
 if TYPE_CHECKING:
     import ipywidgets  # type: ignore
 
+    from marimo._runtime.commands import ModelUpdateMessage
     from marimo._runtime.context.types import RuntimeContext
 
 from marimo._dependencies.dependencies import DependencyManager
@@ -48,11 +49,28 @@ def init_marimo_widget(w: ipywidgets.Widget) -> None:
     if getattr(w, "_model_id", None) is None:
         w._model_id = uuid4().hex
 
+    def write_traits(
+        message: ModelUpdateMessage, buffers: list[bytes]
+    ) -> None:
+        from ipywidgets.widgets.widget import _put_buffers  # type: ignore
+        from traitlets import TraitError
+
+        _put_buffers(message.state, message.buffer_paths, buffers)
+        # Widget._handle_msg logs validation errors. The host needs them
+        # to fail the request. TraitError also rolls back earlier traits.
+        with w.hold_trait_notifications():
+            try:
+                w.set_state(message.state)
+            except Exception as exc:
+                raise TraitError(str(exc)) from exc
+        w.send_state(key=list(message.state))
+
     # Initialize the comm...this will also send the initial state of the widget
     w.comm = MarimoComm(
         comm_id=w._model_id,  # pyright: ignore
         comm_manager=WIDGET_COMM_MANAGER,
         target_name="jupyter.widgets",
+        write_traits=write_traits,
         data={"state": state, "buffer_paths": buffer_paths, "method": "open"},
         buffers=cast(BufferType, buffers),
         metadata={"version": __protocol_version__},

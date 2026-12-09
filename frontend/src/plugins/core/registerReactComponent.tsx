@@ -235,7 +235,11 @@ function PluginSlotInternal<T>(
         }
 
         const modelId = modelContract ? getHostModelId(hostElement) : null;
-        if (modelId && modelContract) {
+        if (
+          modelId &&
+          modelContract &&
+          !plugin.model?.legacyFunctions?.includes(key)
+        ) {
           const replica = pluginStore.get(activeNotebookReplicaAtom);
           invariant(replica, "Model messaging is unavailable");
           const parsedArgs = prettyParse(input, args[0]);

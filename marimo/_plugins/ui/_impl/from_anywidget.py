@@ -17,7 +17,7 @@ from marimo import _loggers
 from marimo._messaging.mimetypes import KnownMimeType
 from marimo._output.rich_help import mddoc
 from marimo._plugins.ui._core.ui_element import InitializationArgs, UIElement
-from marimo._plugins.ui._impl.comm import MarimoComm
+from marimo._plugins.ui._impl.comm import CLONING_WIDGET, MarimoComm
 from marimo._types.ids import WidgetModelId
 from marimo._utils.methods import getcallable
 
@@ -195,10 +195,14 @@ class anywidget(UIElement[ModelIdRef, AnyWidgetState]):
         # Trigger comm initialization early to ensure _model_id is set.
         # Opening the comm broadcasts the widget's state and its ESM
         # spec; the component only needs to say which model it displays.
-        _ = widget.comm
+        comm = widget.comm
 
         # Get the model_id from the widget (should always be set after comm init)
         model_id = get_anywidget_model_id(widget)
+
+        args: dict[str, Any] = {"model-id": model_id}
+        if isinstance(comm, MarimoComm) and comm.host_model is not None:
+            args["host-model"] = True
 
         # Initial value is just the model_id reference
         # The frontend retrieves the actual state from the 'open' message
@@ -206,9 +210,16 @@ class anywidget(UIElement[ModelIdRef, AnyWidgetState]):
             component_name="marimo-anywidget",
             initial_value=ModelIdRef(model_id=model_id),
             label=None,
-            args={"model-id": model_id},
+            args=args,
             on_change=None,
         )
+
+    @property
+    def _view_model_id(self) -> str:
+        comm = self.widget.comm
+        if isinstance(comm, MarimoComm) and comm.host_model is not None:
+            return comm.comm_id
+        return self._id
 
     def _initialize(
         self,
@@ -278,6 +289,15 @@ class anywidget(UIElement[ModelIdRef, AnyWidgetState]):
     def value(self, value: AnyWidgetState) -> None:
         del value
         raise RuntimeError("Setting the value of a UIElement is not allowed.")
+
+    def _clone(self) -> UIElement[ModelIdRef, AnyWidgetState]:
+        # Composite children use the parent's transport. A widget-defined
+        # deepcopy can open a fresh comm during construction of the child.
+        token = CLONING_WIDGET.set(True)
+        try:
+            return super()._clone()
+        finally:
+            CLONING_WIDGET.reset(token)
 
     def __deepcopy__(self, memo: Any) -> Any:
         # Overriding UIElement deepcopy implementation

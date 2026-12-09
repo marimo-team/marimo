@@ -10,6 +10,7 @@ from typing import Any, Literal, TypeVar, cast
 import msgspec
 
 from marimo import _loggers
+from marimo._core import protocol
 from marimo._data.models import DataSourceConnection, DataTable
 from marimo._messaging.cell_output import CellChannel, CellOutput
 from marimo._messaging.mimetypes import KnownMimeType, MimeBundleTuple
@@ -26,8 +27,11 @@ from marimo._messaging.notification import (
     ExecutionNotification,
     InterruptedNotification,
     ModelClose,
+    ModelClosedNotification,
     ModelLifecycleNotification,
     ModelOpen,
+    ModelOutcomeNotification,
+    ModelReportedNotification,
     ModelUpdate,
     NotificationMessage,
     PdbInputNotification,
@@ -46,6 +50,10 @@ from marimo._messaging.notification import (
 )
 from marimo._messaging.serde import deserialize_kernel_message
 from marimo._messaging.types import KernelMessage
+from marimo._plugins.ui._impl.anywidget.utils import (
+    PROTECTED_TRAITS,
+    is_writable_buffer_path,
+)
 from marimo._runtime.commands import (
     CommandMessage,
     CreateNotebookCommand,
@@ -249,6 +257,7 @@ class SessionView:
         self.last_execution_time: dict[CellId_t, float] = {}
         # Aggregated model state — one snapshot per live model.
         # Updates merge in; close removes the entry.
+        self._export_models: dict[protocol.ModelId, protocol.Model] = {}
         self.model_states: dict[WidgetModelId, ModelReplayState] = {}
         # UI element messages
         self.ui_element_messages: dict[
@@ -335,11 +344,12 @@ class SessionView:
         view = self.model_states.get(request.model_id)
         if view is None:
             return
-        # Clients may write widget state, never code or style: replayed
-        # state reaches future viewers. Mirrors the kernel-side filter
-        # in MarimoCommManager.receive_comm_message.
+        if any(
+            not is_writable_buffer_path(path) for path in message.buffer_paths
+        ):
+            return
         state = {
-            k: v for k, v in message.state.items() if k not in ("_esm", "_css")
+            k: v for k, v in message.state.items() if k not in PROTECTED_TRAITS
         }
         view.apply_update(
             ModelUpdate(
@@ -622,6 +632,19 @@ class SessionView:
                 for ui_element_id in element_ids:
                     del self.ui_element_messages[ui_element_id]
 
+        elif isinstance(notification, ModelReportedNotification):
+            model = notification.model
+            if model.contract == "anywidget.v1":
+                self._export_models[model.id] = model
+        elif isinstance(notification, ModelOutcomeNotification):
+            update = notification.update
+            retained = self._export_models.get(update.id)
+            if retained is not None and update.outcome == "applied":
+                self._export_models[update.id] = msgspec.structs.replace(
+                    retained, state=retained.state | update.state
+                )
+        elif isinstance(notification, ModelClosedNotification):
+            self._export_models.pop(notification.model_id, None)
         elif isinstance(notification, ModelLifecycleNotification):
             model_id = notification.model_id
             msg = notification.message
@@ -1058,9 +1081,24 @@ class SessionView:
         Used to embed model state in static HTML exports so anywidgets
         can render without a running kernel.
         """
-        return [
+        notifications = [
             state.to_notification() for state in self.model_states.values()
         ]
+        for model in self._export_models.values():
+            traits = dict(model.state)
+            message = msgspec.convert(
+                {
+                    "buffer_paths": traits.pop("buffer_paths"),
+                    "buffers": traits.pop("buffers"),
+                    "state": traits,
+                    "esm_spec": model.config.get("esm"),
+                },
+                ModelOpen,
+            )
+            notifications.append(
+                ModelLifecycleNotification(WidgetModelId(model.id), message)
+            )
+        return notifications
 
     def is_empty(self) -> bool:
         if any(

@@ -4,15 +4,20 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
+
+import msgspec
 
 from marimo import _loggers
 from marimo._core import backend as be, model_rpc, protocol
-from marimo._core.errors import Conflict, NoRuntime
+from marimo._core.errors import Conflict, Invalid, NoRuntime
 from marimo._messaging.input import InputReply
 from marimo._messaging.notification import (
+    ModelClosedNotification,
+    ModelCustomNotification,
     ModelOutcomeNotification,
     ModelReplyNotification,
     ModelReportedNotification,
@@ -28,6 +33,8 @@ from marimo._runtime.commands import (
     ExecuteScratchpadCommand,
     HTTPRequest,
     InvokeModelFunctionCommand,
+    ModelCustomMessage,
+    SendModelCommand,
     UpdateModelCommand,
 )
 from marimo._server.host.events import notification_event
@@ -43,7 +50,13 @@ from marimo._session.consumer import SessionConsumer
 from marimo._session.model import ConnectionState
 from marimo._session.requests import InstantiateNotebookRequest
 from marimo._session.types import KernelState
-from marimo._types.ids import CellId_t, ConsumerId, SessionId, UIElementId
+from marimo._types.ids import (
+    CellId_t,
+    ConsumerId,
+    SessionId,
+    UIElementId,
+    WidgetModelId,
+)
 from marimo._version import __version__
 
 if TYPE_CHECKING:
@@ -68,6 +81,11 @@ _PHASES = {
 
 Observe = Callable[[be.Message], None]
 RequestMetadata = Callable[["Session"], dict[str, "Encodable"]]
+
+
+class _CustomMessage(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    contract: Literal["marimo.custom.v1"]
+    content: Any
 
 
 @dataclass
@@ -425,11 +443,30 @@ class SessionBackend(SessionConsumer):
         body: protocol.SendModelRequest,
         reply: Callable[[protocol.ModelPayload], None],
     ) -> None:
+        if (
+            isinstance(body.message, dict)
+            and body.message.get("contract") == "marimo.custom.v1"
+        ):
+            try:
+                custom = msgspec.convert(body.message, _CustomMessage)
+                buffers = msgspec.convert(body.buffers or (), list[bytes])
+            except msgspec.ValidationError as exc:
+                raise Invalid(str(exc)) from exc
+            self._submit_model(
+                SendModelCommand(
+                    model_id=WidgetModelId(model_id),
+                    message=ModelCustomMessage(content=custom.content),
+                    buffers=buffers,
+                )
+            )
+            return
         self._model_calls.send(model_id, body, reply)
 
     def _submit_model(
         self,
-        command: UpdateModelCommand | InvokeModelFunctionCommand,
+        command: UpdateModelCommand
+        | InvokeModelFunctionCommand
+        | SendModelCommand,
     ) -> None:
         kernel = self._kernel
         if kernel is None or kernel.session is None:
@@ -607,8 +644,34 @@ class SessionBackend(SessionConsumer):
             self._handle_notification(message)
 
     def _handle_notification(self, message: NotificationMessage) -> None:
+        if isinstance(message, ModelCustomNotification):
+            if self._kernel is not None:
+                self._observe(
+                    be.ModelMessaged(
+                        self._kernel.runtime_id,
+                        protocol.ModelPayload(
+                            id=protocol.ModelId(message.model_id),
+                            payload={
+                                "contract": "marimo.custom.v1",
+                                "content": message.content,
+                            },
+                            buffers=tuple(
+                                base64.b64encode(buffer).decode("ascii")
+                                for buffer in message.buffers
+                            )
+                            or msgspec.UNSET,
+                        ),
+                    )
+                )
+            return
         if isinstance(message, ModelReplyNotification):
             self._model_calls.finish(message.request_id, message.message)
+            return
+        if isinstance(message, ModelClosedNotification):
+            if self._kernel is not None:
+                self._observe(
+                    be.ModelClosed(self._kernel.runtime_id, message.model_id)
+                )
             return
         if isinstance(message, ModelReportedNotification):
             if self._kernel is not None:

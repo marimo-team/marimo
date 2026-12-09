@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "anywidget.v1",
+  "type": "object",
+  "required": ["id", "contract", "config", "state"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "contract": { "const": "anywidget.v1" },
+    "config": {
+      "type": "object",
+      "properties": {
+        "esm": {
+          "type": "object",
+          "required": ["url", "hash"],
+          "properties": {
+            "url": { "type": "string" },
+            "hash": { "type": "string" }
+          }
+        }
+      }
+    },
+    "state": {
+      "type": "object",
+      "required": ["buffers", "buffer_paths"],
+      "properties": {
+        "_esm": false,
+        "buffers": {
+          "type": "array",
+          "items": { "type": "string", "contentEncoding": "base64" }
+        },
+        "buffer_paths": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [{ "type": "string" }],
+            "items": { "type": ["string", "integer"] },
+            "minItems": 1
+          }
+        }
+      }
+    }
+  }
+}

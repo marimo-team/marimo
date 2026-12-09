@@ -3,6 +3,11 @@
 /** The editor session's replica, following its backend while mounted. */
 
 import type { ExecutionOutput as Execution } from "@marimo-team/client/protocol";
+import { connectHostWidgets } from "@/plugins/impl/anywidget/host-protocol";
+import { WIDGET_REGISTRY } from "@/plugins/impl/anywidget/registry";
+import { type Base64String, base64ToDataView } from "@/utils/json/base64";
+import type { UIElementId } from "../cells/ids";
+import { UI_ELEMENT_REGISTRY } from "../dom/uiregistry";
 import { consoleObservers } from "../cells/execution-console";
 import { useReducerActions } from "../cells/cells";
 import { useStore } from "jotai";
@@ -72,7 +77,24 @@ export function useNotebookReplica(options: Options): NotebookReplica {
     });
     store.set(activeNotebookFrameAtom, frame);
     store.set(activeNotebookReplicaAtom, replica);
+    const widgets = connectHostWidgets({
+      store,
+      replica,
+      registry: WIDGET_REGISTRY,
+      signal: lifetime.signal,
+    });
     const disconnect = replica.connect(backend, {
+      onModelUpdate: widgets.settle,
+      onCustomMessage(id, content, buffers) {
+        const decoded = buffers.map((b) => base64ToDataView(b as Base64String));
+        if (!widgets.receive(id, content, decoded)) {
+          UI_ELEMENT_REGISTRY.broadcastMessage(
+            id as UIElementId,
+            content,
+            decoded,
+          );
+        }
+      },
       ...consoleObservers({ addLogs, startCellConsole }, onExecution),
       // The host validates the envelope, not the native notification contents.
       onNotification: (notification) => {

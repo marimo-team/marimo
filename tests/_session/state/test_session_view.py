@@ -8,6 +8,7 @@ import msgspec
 import pytest
 
 from marimo._ast.cell import RuntimeStateType
+from marimo._core import protocol
 from marimo._core.protocol import ExecutionId, Revision
 from marimo._data.models import (
     Database,
@@ -37,9 +38,12 @@ from marimo._messaging.notification import (
     EsmSpec,
     ExecutionNotification,
     ModelClose,
+    ModelClosedNotification,
     ModelCustom,
     ModelLifecycleNotification,
     ModelOpen,
+    ModelOutcomeNotification,
+    ModelReportedNotification,
     ModelUpdate,
     OperationFailed,
     OperationRestartRequired,
@@ -674,6 +678,47 @@ def test_get_model_notifications(session_view: SessionView) -> None:
     result = session_view.get_model_notifications()
     assert len(result) == 1
     assert result[0].model_id == m2
+
+
+def test_export_comm_model_from_editor(session_view: SessionView) -> None:
+    model_id = protocol.ModelId("widget")
+    session_view.add_notification(
+        ModelReportedNotification(
+            ExecutionId("execution"),
+            protocol.Model(
+                id=model_id,
+                contract="anywidget.v1",
+                config={"esm": {"url": "/widget.js", "hash": "abc"}},
+                state={
+                    "count": 1,
+                    "data": None,
+                    "buffers": ["AP8="],
+                    "buffer_paths": [["data"]],
+                },
+            ),
+        )
+    )
+    session_view.add_notification(
+        ModelOutcomeNotification(
+            protocol.ModelUpdate(
+                id=model_id, outcome="applied", state={"count": 2}
+            ),
+            "save",
+        )
+    )
+    assert session_view.get_model_notifications() == [
+        ModelLifecycleNotification(
+            WidgetModelId(model_id),
+            ModelOpen(
+                state={"count": 2, "data": None},
+                buffers=[bytes([0, 255])],
+                buffer_paths=[["data"]],
+                esm_spec=EsmSpec(url="/widget.js", hash="abc"),
+            ),
+        )
+    ]
+    session_view.add_notification(ModelClosedNotification(model_id))
+    assert session_view.get_model_notifications() == []
 
 
 class TestModelReplayState:

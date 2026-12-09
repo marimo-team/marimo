@@ -13,6 +13,7 @@ from marimo._core import backend as be, protocol
 from marimo._core.errors import Conflict
 from marimo._runtime.commands import (
     InvokeModelFunctionCommand,
+    SendModelCommand,
     UpdateModelCommand,
 )
 from marimo._server.host.backend import SessionBackend
@@ -557,7 +558,9 @@ async def test_table_model_rpc(
 
     def record_call(
         backend: SessionBackend,
-        command: InvokeModelFunctionCommand | UpdateModelCommand,
+        command: InvokeModelFunctionCommand
+        | UpdateModelCommand
+        | SendModelCommand,
     ) -> None:
         if isinstance(command, InvokeModelFunctionCommand):
             dispatched.append(command.function_name)
@@ -885,3 +888,278 @@ async def test_pending_rpc_settles_on_teardown(
             reply = observer.records[3]["data"]
             assert reply["request_id"] == "pending"
             assert reply["message"]["payload"]["code"] == "removed"
+
+
+async def test_model_request_payloads_live_and_replay(tmp_path: Path) -> None:
+    source = """import marimo
+app = marimo.App()
+
+@app.cell
+def _():
+    import marimo as mo
+    class _Unknown(mo.ui.slider):
+        _model_contract = "vendor.unknown.v1"
+    password = mo.ui.text(kind="password")
+    password
+    unknown = _Unknown(0, 10)
+    table = mo.ui.table(["one", "two"], show_search=False)
+    return password, table, unknown
+
+@app.cell
+def _(password):
+    print("Password length", len(password.value))
+    return
+"""
+    async with open_host(tmp_path, source) as (app, notebook_id, first):
+        base = f"/notebooks/{notebook_id}"
+        await run_cells(app, base, first, cell_ids(first), "create")
+        async with model_stream(app, base) as observer:
+            cursor = observer.records[-1]["id"]
+            ids = {
+                model["contract"]: model["id"]
+                for model in observer.objects("model")
+            }
+            table = ids["marimo.ui.table.v1"]
+            requests: list[tuple[str, str, dict[str, object]]] = [
+                (
+                    ids["marimo.ui.text.v1"],
+                    "password",
+                    {"state": {"value": "sensitive"}},
+                ),
+                (
+                    ids["vendor.unknown.v1"],
+                    "unknown",
+                    {"state": {"value": "sensitive"}},
+                ),
+                (
+                    table,
+                    "search",
+                    {
+                        "message": {
+                            "contract": "marimo.rpc.v1",
+                            "type": "call",
+                            "function": "search",
+                            "args": {
+                                "query": "typed query",
+                                "page_number": 0,
+                                "page_size": 10,
+                            },
+                        }
+                    },
+                ),
+                (
+                    table,
+                    "custom",
+                    {
+                        "message": {
+                            "contract": "marimo.custom.v1",
+                            "content": "sensitive",
+                        },
+                        "buffers": ["c2Vuc2l0aXZl"],
+                    },
+                ),
+            ]
+            for model_id, request_id, body in requests:
+                operation = "update" if "state" in body else "send"
+                response = await finished(
+                    app,
+                    "POST",
+                    f"{base}/models/{model_id}/{operation}",
+                    headers=key(request_id),
+                    body=json.dumps(body).encode(),
+                )
+                assert response.status == 202
+
+            await wait_for(
+                observer,
+                lambda s: any(
+                    r.get("event") == "model.message"
+                    and r["data"].get("request_id") == "search"
+                    for r in s.records
+                ),
+            )
+            async with model_stream(app, base, cursor=cursor) as replay:
+                for stream in (observer, replay):
+                    requested = [
+                        r["data"]
+                        for r in stream.records
+                        if r.get("event", "").endswith(".requested")
+                    ]
+                    assert [r["request_id"] for r in requested] == [
+                        "password",
+                        "unknown",
+                        "search",
+                        "custom",
+                    ]
+                    assert [event["request"] for event in requested] == [
+                        {"id": model_id, **body}
+                        for model_id, _, body in requests
+                    ]
+                    [outcome] = [
+                        frame["data"]["update"]
+                        for frame in stream.records
+                        if frame.get("event") == "model.update"
+                        and frame["data"]["request_id"] == "password"
+                    ]
+                    assert outcome == {
+                        "id": ids["marimo.ui.text.v1"],
+                        "outcome": "applied",
+                        "state": {"value": "sensitive"},
+                    }
+
+            await run_cells(
+                app, base, first, [cell_ids(first)[1]], "check-password"
+            )
+            assert b"Password length 9" in first.body
+            async with model_stream(app, base) as late:
+                [password_record] = [
+                    model
+                    for model in late.objects("model")
+                    if model["id"] == ids["marimo.ui.text.v1"]
+                ]
+                assert password_record["state"] == {"value": "sensitive"}
+
+
+async def test_chat_chunks_are_kernel_messages(tmp_path: Path) -> None:
+    source = """import marimo
+app = marimo.App()
+
+@app.cell
+def _():
+    import marimo as mo
+    chat = mo.ui.chat(lambda messages: "hello")
+    chat
+    return (chat,)
+
+@app.cell
+def _(chat):
+    print("history", [item.content for item in chat.value])
+    return
+"""
+    async with open_host(tmp_path, source) as (app, notebook_id, stream):
+        base = f"/notebooks/{notebook_id}"
+        cells = cell_ids(stream)
+        await run_cells(app, base, stream, cells, "create")
+        [model] = stream.objects("model")
+        assert model["contract"] == "marimo.ui.chat.v1"
+        path = f"{base}/models/{model['id']}/send"
+        malformed = [
+            {"message": {"contract": "marimo.custom.v1"}},
+            {
+                "message": {"contract": "marimo.custom.v1", "content": None},
+                "buffers": ["?"],
+            },
+        ]
+        for i, body in enumerate(malformed):
+            response = await finished(
+                app,
+                "POST",
+                path,
+                headers=key(f"malformed-{i}"),
+                body=json.dumps(body).encode(),
+            )
+            assert response.status == 400, response.body
+        prompt = {
+            "contract": "marimo.rpc.v1",
+            "type": "call",
+            "function": "send_prompt",
+            "args": {
+                "messages": [{"role": "user", "content": "hi"}],
+                "config": model["config"]["config"],
+                "request_id": "prompt",
+            },
+        }
+        response = await finished(
+            app,
+            "POST",
+            path,
+            headers=key("prompt"),
+            body=json.dumps({"message": prompt}).encode(),
+        )
+        assert response.status == 202, response.body
+        await wait_for(
+            stream,
+            lambda s: any(
+                r.get("event") == "model.message"
+                and r["data"].get("request_id") == "prompt"
+                for r in s.records
+            ),
+        )
+        [requested] = [
+            r["data"]["request"]["message"]
+            for r in stream.records
+            if r.get("event") == "model.send.requested"
+            and r["data"]["request_id"] == "prompt"
+        ]
+        assert requested == prompt
+        messages = [
+            r["data"]["message"]["payload"]
+            for r in stream.records
+            if r.get("event") == "model.message"
+        ]
+        assert messages.pop() == {
+            "contract": "marimo.rpc.v1",
+            "type": "result",
+            "value": None,
+        }
+        assert all(m["contract"] == "marimo.custom.v1" for m in messages)
+        chunks = [m["content"] for m in messages]
+        assert all(c["message_id"] == "prompt" for c in chunks)
+        assert [
+            c["content"]["delta"]
+            for c in chunks
+            if c["content"] and c["content"].get("type") == "text-delta"
+        ] == ["hello"]
+        assert [c["is_final"] for c in chunks].count(True) == 1
+        assert chunks[-1]["is_final"]
+        await wait_for(
+            stream,
+            lambda s: any(
+                r.get("event") == "console"
+                and r["data"]["console"]["content"].get("text", "").strip()
+                == "history ['hi', 'hello']"
+                for r in s.records
+            ),
+        )
+        async with model_stream(app, base) as late:
+            assert late.names() == ["model", "ready"]
+            messages = late.records[0]["data"]["model"]["state"]["value"][
+                "messages"
+            ]
+            assert [message["content"] for message in messages] == [
+                "hi",
+                "hello",
+            ]
+
+        for function, args, expected in [
+            ("delete_chat_message", {"index": 0}, ["hello"]),
+            ("delete_chat_history", {}, []),
+        ]:
+            start = len(stream.records)
+            response = await finished(
+                app,
+                "POST",
+                path,
+                headers=key(function),
+                body=json.dumps(
+                    {
+                        "message": {
+                            **prompt,
+                            "function": function,
+                            "args": args,
+                        },
+                    }
+                ).encode(),
+            )
+            assert response.status == 202, response.body
+            await wait_for(
+                stream,
+                lambda s: "model" in s.names()[start:],  # noqa: B023
+            )
+            [updated] = [
+                r["data"]["model"]
+                for r in stream.records[start:]
+                if r.get("event") == "model"
+            ]
+            messages = updated["state"]["value"]["messages"]
+            assert [message["content"] for message in messages] == expected

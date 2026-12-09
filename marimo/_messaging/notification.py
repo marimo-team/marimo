@@ -202,6 +202,11 @@ class RemoveUIElementsNotification(Notification, tag="remove-ui-elements"):
     cell_id: CellId_t
 
 
+class ModelClosedNotification(Notification, tag="model-closed"):
+    name: ClassVar[str] = "model-closed"
+    model_id: protocol.ModelId
+
+
 class ModelReportedNotification(Notification, tag="model-reported"):
     name: ClassVar[str] = "model-reported"
     execution_id: protocol.ExecutionId
@@ -212,6 +217,13 @@ class ModelOutcomeNotification(Notification, tag="model-outcome"):
     name: ClassVar[str] = "model-outcome"
     update: protocol.ModelUpdate
     request_id: str | None
+
+
+class ModelCustomNotification(Notification, tag="model-custom"):
+    name: ClassVar[str] = "model-custom"
+    model_id: str
+    content: Any
+    buffers: list[bytes]
 
 
 class ModelReplyNotification(Notification, tag="model-reply"):
@@ -1213,8 +1225,10 @@ EditorNotification = (
 
 NotificationMessage = (
     EditorNotification
+    | ModelClosedNotification
     | ModelReportedNotification
     | ModelOutcomeNotification
+    | ModelCustomNotification
     | ModelReplyNotification
     | CellNotification
     | ExecutionNotification

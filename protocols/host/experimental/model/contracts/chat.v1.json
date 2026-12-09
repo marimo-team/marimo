@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "marimo.ui.chat.v1",
+  "type": "object",
+  "required": ["id", "contract", "config", "state"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "contract": { "const": "marimo.ui.chat.v1" },
+    "config": {
+      "type": "object",
+      "required": ["config", "show-configuration-controls", "allow-attachments", "disabled"],
+      "properties": {
+        "config": { "type": "object" },
+        "show-configuration-controls": { "type": "boolean" },
+        "allow-attachments": {
+          "oneOf": [{ "type": "boolean" }, { "type": "array", "items": { "type": "string" } }]
+        },
+        "prompts": { "type": ["array", "null"], "items": { "type": "string" } },
+        "max-height": { "type": ["integer", "null"] },
+        "disabled": { "type": "boolean" }
+      }
+    },
+    "state": {
+      "type": "object",
+      "required": ["value"],
+      "properties": {
+        "value": {
+          "type": "object",
+          "required": ["messages"],
+          "properties": { "messages": { "type": "array", "items": { "type": "object" } } }
+        }
+      }
+    }
+  }
+}

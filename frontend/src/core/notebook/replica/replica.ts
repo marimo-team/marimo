@@ -177,6 +177,12 @@ export interface NotebookReplica {
     options: {
       /** Handle a native marimo notification. Its payload has not been validated. */
       onNotification: (notification: unknown) => void;
+      onModelUpdate?: (id: string, requestId?: string) => void;
+      onCustomMessage?: (
+        id: string,
+        content: JsonValue,
+        buffers: string[],
+      ) => void;
       /** Observe an item for live logs and virtual files in an export. */
       onItem?: (record: HostExecution, item: Item, live: boolean) => void;
       /** Observe restored executions and live status changes for execution history. */
@@ -416,6 +422,8 @@ export function createNotebookReplica(
       onExecution,
       onItem,
       onOutput,
+      onModelUpdate,
+      onCustomMessage,
     }: Parameters<NotebookReplica["connect"]>[1],
   ) {
     current?.end();
@@ -531,10 +539,23 @@ export function createNotebookReplica(
       switch (event.event) {
         case "model.update":
           modelDrafts.settle(event.data.update.id, event.data.request_id);
+          onModelUpdate?.(event.data.update.id, event.data.request_id);
           break;
-        case "model.message":
-          modelRpc.receive(event.data);
+        case "model.message": {
+          const { id, payload, buffers } = event.data.message;
+          if (
+            payload &&
+            typeof payload === "object" &&
+            "contract" in payload &&
+            payload.contract === "marimo.custom.v1" &&
+            "content" in payload
+          ) {
+            onCustomMessage?.(id, payload.content, buffers ?? []);
+          } else {
+            modelRpc.receive(event.data);
+          }
           break;
+        }
         case "model.removed":
           modelDrafts.forget(event.data.id);
           modelRpc.forget(event.data.id);

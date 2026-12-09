@@ -73,6 +73,7 @@ import { generateUUID } from "@/utils/uuid";
 import { ErrorBanner } from "../common/error-banner";
 import type { PluginFunctions } from "./ChatPlugin";
 import type { ChatConfig } from "./types";
+import { useObservedMessages } from "./use-observed-messages";
 
 interface Props extends PluginFunctions {
   prompts: string[];
@@ -81,6 +82,7 @@ interface Props extends PluginFunctions {
   maxHeight: number | undefined;
   allowAttachments: boolean | string[];
   disabled: boolean;
+  modelReadOnly?: boolean;
   value: UIMessage[];
   setValue: (messages: UIMessage[]) => void;
   host: HTMLElement;
@@ -139,6 +141,11 @@ export function routeIncomingChatChunk(
 }
 
 export const Chatbot: React.FC<Props> = (props) => {
+  const localPrompts = useRef(new Set<string>());
+  const observed = useObservedMessages(
+    props.host,
+    props.modelReadOnly === false,
+  );
   const [input, setInput] = useState("");
   const [config, setConfig] = useState<ChatConfig>(props.config);
   const [prevPropsConfig, setPrevPropsConfig] = useState<ChatConfig>(
@@ -183,6 +190,9 @@ export const Chatbot: React.FC<Props> = (props) => {
   };
 
   const { data: backendMessages } = useAsyncData(async () => {
+    if (props.modelReadOnly !== undefined) {
+      return [];
+    }
     const response = await props.get_chat_history({});
     return response.messages;
   }, []);
@@ -244,6 +254,9 @@ export const Chatbot: React.FC<Props> = (props) => {
           // Client-generated id used to (a) route chunks back to this stream
           // and (b) ask the kernel to cancel just this run on Stop.
           const requestId = generateUUID();
+          if (props.modelReadOnly === false) {
+            localPrompts.current.add(requestId);
+          }
           clearAbortState();
 
           const stream = new ReadableStream<UIMessageChunk>({
@@ -290,6 +303,7 @@ export const Chatbot: React.FC<Props> = (props) => {
               config: chatConfig,
             })
             .catch((error: Error) => {
+              localPrompts.current.delete(requestId);
               frontendStreamControllerRef.current?.error(error);
               frontendStreamControllerRef.current = null;
               activeRequestIdRef.current = null;
@@ -341,6 +355,13 @@ export const Chatbot: React.FC<Props> = (props) => {
     },
   });
 
+  const hasModel = props.modelReadOnly !== undefined;
+  useEffect(() => {
+    if (hasModel) {
+      setMessages(props.value);
+    }
+  }, [hasModel, props.value, setMessages]);
+
   // Listen for streaming chunks from backend
   useEventListener(
     props.host as HTMLElementNotDerivedFromRef,
@@ -351,6 +372,18 @@ export const Chatbot: React.FC<Props> = (props) => {
       );
       if (!parsedMessage.success) {
         return;
+      }
+      const chunk = parsedMessage.data;
+      if (hasModel && !localPrompts.current.has(chunk.message_id)) {
+        observed.receive(
+          chunk.message_id,
+          chunk.content,
+          chunk.is_final === true,
+        );
+        return;
+      }
+      if (chunk.is_final) {
+        localPrompts.current.delete(chunk.message_id);
       }
       // Only record abort reasons for the active request. Late chunks from a
       // cancelled run must not overwrite the next turn's reason
@@ -375,12 +408,13 @@ export const Chatbot: React.FC<Props> = (props) => {
   const handleDelete = (id: string) => {
     const index = messages.findIndex((message) => message.id === id);
     if (index !== -1) {
-      const newMessages = messages.filter((message) => message.id !== id);
       props.delete_chat_message({ index });
-      setMessages(newMessages);
-
-      props.setValue(newMessages);
-      if (newMessages.length === 0) {
+      if (!hasModel) {
+        const remaining = messages.filter((message) => message.id !== id);
+        setMessages(remaining);
+        props.setValue(remaining);
+      }
+      if (messages.length === 1) {
         clearAbortState();
       }
     }
@@ -427,8 +461,10 @@ export const Chatbot: React.FC<Props> = (props) => {
   };
 
   const resetChatbot = () => {
-    setMessages([]);
-    props.setValue([]);
+    if (!hasModel) {
+      setMessages([]);
+      props.setValue([]);
+    }
     props.delete_chat_history({});
     clearError();
     clearAbortState();
@@ -444,7 +480,7 @@ export const Chatbot: React.FC<Props> = (props) => {
           aria-label="Reset chat"
           variant="text"
           size="icon"
-          disabled={messages.length === 0}
+          disabled={props.modelReadOnly || messages.length === 0}
           onClick={resetChatbot}
         >
           <RotateCwIcon className="h-3 w-3" />
@@ -454,7 +490,7 @@ export const Chatbot: React.FC<Props> = (props) => {
         className="grow overflow-y-auto gap-4 pt-8 pb-4 px-2 flex flex-col"
         ref={scrollContainerRef}
       >
-        {messages.length === 0 && (
+        {messages.length === 0 && observed.messages.size === 0 && (
           <div className="flex flex-col items-center justify-center h-full text-muted-foreground text-center p-4">
             <BotMessageSquareIcon className="h-12 w-12 mb-4" />
             <h3 className="text-lg font-semibold mb-2">No messages yet</h3>
@@ -489,9 +525,10 @@ export const Chatbot: React.FC<Props> = (props) => {
                   message,
                   isLast,
                   isActive: isLoading,
-                  addToolApprovalResponse: isLast
-                    ? addToolApprovalResponse
-                    : undefined,
+                  addToolApprovalResponse:
+                    isLast && !props.modelReadOnly
+                      ? addToolApprovalResponse
+                      : undefined,
                 })}
               </div>
               <div className="flex justify-end text-xs gap-2 opacity-0 group-hover:opacity-100 focus-within:opacity-100">
@@ -503,6 +540,7 @@ export const Chatbot: React.FC<Props> = (props) => {
                 <button
                   type="button"
                   aria-label="Delete message"
+                  disabled={props.modelReadOnly}
                   onClick={() => handleDelete(message.id)}
                   className="text-xs text-(--slate-9) hover:text-(--slate-11)"
                 >
@@ -513,6 +551,15 @@ export const Chatbot: React.FC<Props> = (props) => {
           );
         })}
 
+        {[...observed.messages].map(([id, message]) => (
+          <div
+            key={id}
+            className="self-start max-w-[80%] p-3 rounded-lg bg-(--slate-4)"
+          >
+            {renderUIMessage({ message, isLast: true, isActive: true })}
+          </div>
+        ))}
+
         {isLoading && messages.at(-1)?.role !== "assistant" && (
           <div className="flex items-center justify-center mb-4">
             <Spinner size="small" />
@@ -522,7 +569,12 @@ export const Chatbot: React.FC<Props> = (props) => {
         {error && (
           <div className="flex items-center justify-center space-x-2 mb-4">
             <ErrorBanner error={error} />
-            <Button variant="outline" size="sm" onClick={() => regenerate()}>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={props.modelReadOnly}
+              onClick={() => regenerate()}
+            >
               Retry
             </Button>
           </div>
@@ -537,7 +589,7 @@ export const Chatbot: React.FC<Props> = (props) => {
       <form
         onSubmit={async (evt) => {
           evt.preventDefault();
-          if (props.disabled) {
+          if (props.disabled || props.modelReadOnly) {
             return;
           }
 
@@ -553,7 +605,7 @@ export const Chatbot: React.FC<Props> = (props) => {
         }}
         ref={formRef}
         // oxlint-ignore-next-line -- inert is used to disable the entire form
-        inert={props.disabled || undefined}
+        inert={props.disabled || props.modelReadOnly || undefined}
         className={cn(
           "flex w-full border-t border-(--slate-6) px-2 py-1 items-center",
           props.disabled && "opacity-50 cursor-not-allowed",

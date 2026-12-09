@@ -42,6 +42,7 @@ from marimo._runtime.commands import (
     InvokeModelFunctionCommand,
     ModelCommand,
     RenameNotebookCommand,
+    SendModelCommand,
     StopKernelCommand,
     SyncGraphCommand,
     UpdateAgentAttachmentsCommand,
@@ -112,6 +113,7 @@ class KernelRequestHandlers:
             UpdateUIElementCommand, self._handle_set_ui_element_value
         )
         router.register(ModelCommand, self._handle_receive_model_message)
+        router.register(SendModelCommand, self._handle_receive_model_message)
         router.register(UpdateUserConfigCommand, self._handle_set_user_config)
         router.register(
             UpdateAgentAttachmentsCommand, self._handle_agent_attachments
@@ -282,7 +284,7 @@ class KernelRequestHandlers:
             await self._kernel.rename_file(request.filename)
 
     async def _handle_receive_model_message(
-        self, request: ModelCommand
+        self, request: SendModelCommand
     ) -> None:
         with self._run_context():
             ui_element_id, state = WIDGET_COMM_MANAGER.receive_comm_message(
