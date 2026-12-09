@@ -159,10 +159,8 @@ class BaseLspServer(LspServer):
                 LOGGER.error(f"Command: {' '.join(cmd)}")
                 LOGGER.error(f"Error output: {stderr_output}")
 
-                return AlertNotification(
-                    title=f"{self.id} LSP server failed to start",
-                    description=f"The {self.id} server crashed on startup. Check {self.log_file} for details. Error: {stderr_output[:200]}",
-                    variant="danger",
+                return self._startup_failed_alert(
+                    f"The {self.id} server crashed on startup. Check {self.log_file} for details. Error: {stderr_output[:200]}"
                 )
 
             LOGGER.info(f"Started LSP {self.id} at port {self.port}")
@@ -182,14 +180,10 @@ class BaseLspServer(LspServer):
                     )
                     LOGGER.error(f"Command: {' '.join(cmd)}")
                     LOGGER.error(f"Error output: {stderr_output}")
-                    return AlertNotification(
-                        title=f"{self.id} LSP server failed to start",
-                        description=(
-                            f"The {self.id} server exited before it was ready. "
-                            f"Check {self.log_file} for details. "
-                            f"Error: {stderr_output[:200]}"
-                        ),
-                        variant="danger",
+                    return self._startup_failed_alert(
+                        f"The {self.id} server exited before it was ready. "
+                        f"Check {self.log_file} for details. "
+                        f"Error: {stderr_output[:200]}"
                     )
                 LOGGER.warning(
                     "%s LSP server did not become ready within startup timeout.",
@@ -214,6 +208,13 @@ class BaseLspServer(LspServer):
             self.process = None
 
         return None
+
+    def _startup_failed_alert(self, description: str) -> AlertNotification:
+        return AlertNotification(
+            title=f"{self.id} LSP server failed to start",
+            description=description,
+            variant="danger",
+        )
 
     async def _read_stderr_output(self, fallback: str = "") -> str:
         process = self.process
