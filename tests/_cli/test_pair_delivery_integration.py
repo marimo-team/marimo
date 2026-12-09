@@ -509,12 +509,17 @@ def test_started_forwarder_owns_its_record(tmp_path: Path) -> None:
                 process=ProcessHandle.capture(os.getpid()),
             ),
         )
-        store = ConnectionStore(tmp_path)
+        store = ConnectionStore(tmp_path / "connections-v1")
         with store.locked(identity):
-            with pytest.raises(PairError, match="could not attach"):
+            with pytest.raises(PairError) as error:
                 start_forwarder(config, store)
         acceptor.join(timeout=10)
     assert connected.is_set()
+    log = tmp_path / f"forwarder-{identity}.log"
+    assert (
+        str(error.value) == f"Could not connect to the server. Details: {log}"
+    )
+    assert store.load(identity) is None
 
 
 def test_subprocess_reconnect_replays_messages_and_server_detach(
