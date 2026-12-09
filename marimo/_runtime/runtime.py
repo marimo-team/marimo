@@ -43,7 +43,7 @@ from marimo._config.provenance import ConfigPath
 from marimo._config.resolver import config_paths
 from marimo._config.schema_utils import default_if_unset
 from marimo._config.types import ExecutionType, OnCellChangeType
-from marimo._core.protocol import ExecutionId, ModelId, ModelUpdate, Revision
+from marimo._core.protocol import ExecutionId, Revision
 from marimo._dependencies.dependencies import DependencyManager
 from marimo._entrypoints.registry import EntryPointRegistry
 from marimo._messaging.cell_output import CellChannel
@@ -66,7 +66,6 @@ from marimo._messaging.input import InputReply
 from marimo._messaging.notification import (
     CallbackOutputNotification,
     HumanReadableStatus,
-    ModelOutcomeNotification,
     PdbOutputNotification,
     RemoveUIElementsNotification,
     UIElementMessageNotification,
@@ -78,6 +77,7 @@ from marimo._messaging.notification import (
 )
 from marimo._messaging.notification_utils import (
     CellNotificationUtils,
+    broadcast_model_outcome,
     broadcast_notification,
 )
 from marimo._messaging.streams import (
@@ -88,7 +88,7 @@ from marimo._messaging.streams import (
     ThreadSafeStdout,
     ThreadSafeStream,
 )
-from marimo._messaging.tracebacks import write_traceback
+from marimo._messaging.tracebacks import format_exception, write_traceback
 from marimo._messaging.types import (
     KernelMessage,
     KernelStreams,
@@ -2611,7 +2611,7 @@ class Kernel:
                 referring_cells |= self.graph.get_referring_cells(
                     name, language="python"
                 ) - self.graph.get_defining_cells(name)
-            except Exception:
+            except Exception as exc:
                 # This is a serious bug that should never be triggered;
                 # it means that we couldn't find a UIElement object
                 # that should exist.
@@ -2622,10 +2622,7 @@ class Kernel:
                     "Please copy the below traceback and paste it in an "
                     "issue: https://github.com/marimo-team/marimo/issues\n"
                 )
-                tmpio = io.StringIO()
-                traceback.print_exc(file=tmpio)
-                tmpio.seek(0)
-                write_traceback(tmpio.read())
+                write_traceback(format_exception(exc))
                 # Entering undefined behavior territory ...
                 continue
 
@@ -2690,18 +2687,14 @@ class Kernel:
                     model_request_id=request.request_id,
                 )
                 return
-        broadcast_notification(
-            ModelOutcomeNotification(
-                ModelUpdate(
-                    id=ModelId(request.model_id),
-                    outcome="applied"
-                    if component is not None and not request.state
-                    else "failed",
-                    state={},
-                ),
-                request.request_id,
-            ),
+        broadcast_model_outcome(
             self.stream,
+            request.model_id,
+            outcome="applied"
+            if component is not None and not request.state
+            else "failed",
+            state={},
+            request_id=request.request_id,
         )
 
     @kernel_tracer.start_as_current_span("set_ui_element_value")
@@ -2788,9 +2781,7 @@ class Kernel:
             try:
                 component = ui_element_registry.get_object(object_id)
                 LOGGER.debug(
-                    "Setting value on UIElement with id %s, value %s",
-                    object_id,
-                    value,
+                    "Setting value on UIElement with id %s", object_id
                 )
             except KeyError:
                 # KeyError: A UI element may go out of scope if it was not
@@ -2807,18 +2798,14 @@ class Kernel:
             ):
                 try:
                     component._update(value)
-                except MarimoConvertValueException:
+                except MarimoConvertValueException as exc:
                     if model_request_id is not None:
-                        broadcast_notification(
-                            ModelOutcomeNotification(
-                                ModelUpdate(
-                                    id=ModelId(object_id),
-                                    outcome="failed",
-                                    state={"value": component._value_frontend},
-                                ),
-                                model_request_id,
-                            ),
+                        broadcast_model_outcome(
                             self.stream,
+                            object_id,
+                            outcome="failed",
+                            state={"value": component._value_frontend},
+                            request_id=model_request_id,
                         )
                         return False
                     # Internal marimo error
@@ -2828,23 +2815,17 @@ class Kernel:
                         "the below traceback and paste it in an "
                         "issue: https://github.com/marimo-team/marimo/issues\n"
                     )
-                    tmpio = io.StringIO()
-                    traceback.print_exc(file=tmpio)
-                    tmpio.seek(0)
-                    write_traceback(tmpio.read())
+                    write_traceback(format_exception(exc))
                     # Don't run referring elements of this UI element
                     continue
-                except Exception:
+                except Exception as exc:
                     # User's on_change handler an exception ...
                     sys.stderr.write(
                         "An exception was raised by a "
                         "UIElement's on_change handler:\n"
                     )
 
-                    tmpio = io.StringIO()
-                    traceback.print_exc(file=tmpio)
-                    tmpio.seek(0)
-                    write_traceback(tmpio.read())
+                    write_traceback(format_exception(exc))
                 else:
                     updated_components.append(component)
                     if notify_frontend:
@@ -2860,16 +2841,12 @@ class Kernel:
                         )
 
             if component._model_enabled:
-                broadcast_notification(
-                    ModelOutcomeNotification(
-                        ModelUpdate(
-                            id=ModelId(object_id),
-                            outcome="applied",
-                            state={"value": component._value_frontend},
-                        ),
-                        model_request_id,
-                    ),
+                broadcast_model_outcome(
                     self.stream,
+                    object_id,
+                    outcome="applied",
+                    state={"value": component._value_frontend},
+                    request_id=model_request_id,
                 )
 
             referring_cells.update(self._ui_element_dependents(object_id))
@@ -2879,7 +2856,7 @@ class Kernel:
         for component in updated_components:
             try:
                 component._on_update_completion()
-            except Exception:
+            except Exception as exc:
                 # Internal marimo error
                 sys.stderr.write(
                     "An exception was raised when completing a UIElement's"
@@ -2887,10 +2864,7 @@ class Kernel:
                     "Please copy the below traceback and paste it in an "
                     "issue: https://github.com/marimo-team/marimo/issues\n"
                 )
-                tmpio = io.StringIO()
-                traceback.print_exc(file=tmpio)
-                tmpio.seek(0)
-                write_traceback(tmpio.read())
+                write_traceback(format_exception(exc))
 
         return bool(updated_components) or bool(referring_cells)
 
@@ -3036,6 +3010,15 @@ class Kernel:
                         e, InvalidModelFunctionArguments
                     ):
                         raise
+                    if is_model_call:
+                        return (
+                            HumanReadableStatus(
+                                code="error",
+                                message="The model function failed",
+                            ),
+                            None,
+                            found,
+                        )
                     error_title = "Exception"
                     error_message = f"Function call (name: {request.function_name}, args: {request.args}) failed with exception {e!s}"
                     LOGGER.info(error_message, exc_info=True)

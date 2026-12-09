@@ -18,10 +18,12 @@ from marimo._messaging.notification import (
     ModelCustomNotification,
     ModelMessage,
     ModelOpen,
-    ModelOutcomeNotification,
     ModelReportedNotification,
 )
-from marimo._messaging.notification_utils import broadcast_notification
+from marimo._messaging.notification_utils import (
+    broadcast_model_outcome,
+    broadcast_notification,
+)
 from marimo._plugins.ui._impl.anywidget.utils import (
     PROTECTED_TRAITS,
     is_writable_buffer_path,
@@ -153,12 +155,12 @@ class HostCommModel:
         outcome: protocol.ModelOutcome,
         request_id: str | None,
     ) -> None:
-        broadcast_notification(
-            ModelOutcomeNotification(
-                protocol.ModelUpdate(id=self.id, outcome=outcome, state=state),
-                request_id,
-            ),
+        broadcast_model_outcome(
             self.stream,
+            self.id,
+            outcome=outcome,
+            state=state,
+            request_id=request_id,
         )
 
     def apply(

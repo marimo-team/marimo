@@ -35,6 +35,11 @@ const MASK_PLACEHOLDER = "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022";
 export class TextInputPlugin implements IPlugin<T, Data> {
   public tagName = "marimo-text";
 
+  public model = {
+    contract: "marimo.ui.text.v1",
+    isValue: (value: unknown): value is string => typeof value === "string",
+  };
+
   public validator = z.object({
     initialValue: z.string(),
     placeholder: z.string(),
@@ -60,6 +65,10 @@ export class TextInputPlugin implements IPlugin<T, Data> {
       <TextComponent
         key={remountKey ?? undefined}
         {...props.data}
+        disabled={props.data.disabled || props.readOnly}
+        passwordHasValue={
+          props.readOnly === undefined && props.data.passwordHasValue
+        }
         value={props.value}
         setValue={props.setValue}
       />
@@ -122,66 +131,42 @@ const TextComponent = (props: TextComponentProps) => {
     "w-full": props.fullWidth,
   });
 
-  let input: JSX.Element;
+  const inputProps = {
+    id: inputId,
+    "data-testid": "marimo-plugin-text-input",
+    type: props.kind,
+    icon: icon[props.kind],
+    placeholder,
+    maxLength: props.maxLength,
+    minLength: props.minLength,
+    required: props.minLength != null && props.minLength > 0,
+    disabled: props.disabled,
+    className: inputClassName,
+    endAdornment,
+    value,
+    onInputCapture,
+  };
+  const onBlur = (event: React.FocusEvent<HTMLInputElement>) =>
+    setValueOnBlur(event.currentTarget.value);
 
+  let input: JSX.Element;
   if (props.debounce === true) {
-    input = (
-      <OnBlurredInput
-        id={inputId}
-        data-testid="marimo-plugin-text-input"
-        type={props.kind}
-        icon={icon[props.kind]}
-        placeholder={placeholder}
-        maxLength={props.maxLength}
-        minLength={props.minLength}
-        required={props.minLength != null && props.minLength > 0}
-        disabled={props.disabled}
-        className={inputClassName}
-        endAdornment={endAdornment}
-        value={value}
-        onValueChange={setValue}
-        onInputCapture={onInputCapture}
-      />
-    );
+    input = <OnBlurredInput {...inputProps} onValueChange={setValue} />;
   } else if (typeof props.debounce === "number") {
     input = (
       <DebouncedInput
-        id={inputId}
-        data-testid="marimo-plugin-text-input"
-        type={props.kind}
-        icon={icon[props.kind]}
-        placeholder={placeholder}
-        maxLength={props.maxLength}
-        minLength={props.minLength}
-        required={props.minLength != null && props.minLength > 0}
-        disabled={props.disabled}
-        className={inputClassName}
-        endAdornment={endAdornment}
-        value={value}
+        {...inputProps}
         onValueChange={setValue}
-        onBlur={(event) => setValueOnBlur(event.currentTarget.value)}
+        onBlur={onBlur}
         delay={props.debounce}
-        onInputCapture={onInputCapture}
       />
     );
   } else {
     input = (
       <Input
-        id={inputId}
-        data-testid="marimo-plugin-text-input"
-        type={props.kind}
-        icon={icon[props.kind]}
-        placeholder={placeholder}
-        maxLength={props.maxLength}
-        minLength={props.minLength}
-        required={props.minLength != null && props.minLength > 0}
-        disabled={props.disabled}
-        className={inputClassName}
-        endAdornment={endAdornment}
-        value={value}
+        {...inputProps}
         onInput={(event) => setValue(event.currentTarget.value)}
-        onBlur={(event) => setValueOnBlur(event.currentTarget.value)}
-        onInputCapture={onInputCapture}
+        onBlur={onBlur}
       />
     );
   }

@@ -240,13 +240,15 @@ class UIElement(Html, Generic[S, T]):
         initial_value_id = self._id
         self._model_enabled = False
         if self._ctx is not None:
-            if self._model_contract and self._ctx.parent is None:
+            if self._model_contract is not None:
                 from marimo._messaging.context import EXECUTION_CTX
-                from marimo._runtime.context.utils import get_mode
-                from marimo._utils.platform import is_pyodide
+                from marimo._runtime.context.utils import (
+                    get_mode,
+                    supports_host_models,
+                )
 
                 execution = EXECUTION_CTX.get()
-                if execution and get_mode() == "edit" and not is_pyodide():
+                if execution and supports_host_models(self._ctx, get_mode()):
                     self._model_enabled = True
                     self._id = UIElementId(
                         f"{execution.cell_id}-{uuid.uuid4().hex}"
@@ -284,7 +286,10 @@ class UIElement(Html, Generic[S, T]):
                 )
         frontend_value = self._frontend_initial_value(initial_value)
         self._initial_value_frontend = frontend_value
-        self._value_frontend = frontend_value
+        # A model keeps its wire value even when the initial HTML hides it.
+        self._value_frontend = (
+            initial_value if self._model_enabled else frontend_value
+        )
         self._value = self._initial_value = self._convert_value(initial_value)
         self._on_change = on_change
         self._component_args = args

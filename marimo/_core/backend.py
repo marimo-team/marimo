@@ -165,6 +165,7 @@ class ModelMessageBackend(Protocol):
 class ModelMessaged:
     runtime_id: protocol.RuntimeId
     message: protocol.ModelPayload
+    request_id: str | None = None
 
 
 @dataclass(frozen=True)

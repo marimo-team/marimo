@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, overload
@@ -13,7 +14,7 @@ import msgspec
 from msgspec import UNSET
 from msgspec.structs import replace
 
-from marimo._core import backend as be, protocol
+from marimo._core import backend as be, model_requests, protocol
 from marimo._core.document import Stale
 from marimo._core.errors import (
     Conflict,
@@ -65,6 +66,18 @@ class _RetainedModel:
     pending: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
+def _settles_model_request(
+    report: be.Message, model_id: protocol.ModelId, request_id: str
+) -> bool:
+    if isinstance(report, be.ModelOutcome):
+        return report.update.id == model_id and report.request_id == request_id
+    if isinstance(report, be.ModelMessaged):
+        return (
+            report.message.id == model_id and report.request_id == request_id
+        )
+    return False
+
+
 class Notebook:
     """A document, its execution results, and the runtime that produces them.
 
@@ -103,6 +116,7 @@ class Notebook:
         self._published: protocol.Document | None = self._document_record
         self._executions = executions
         self._models: dict[protocol.ModelId, _RetainedModel] = {}
+        self._dispatch_reports: list[be.Message] | None = None
         self.backend = backend
         self.sink = sink
         self._analyzer = analyzer
@@ -681,6 +695,15 @@ class Notebook:
             )
         return answered
 
+    def _require_model_runtime(
+        self, model_id: protocol.ModelId
+    ) -> Result[protocol.Runtime, NoRuntime]:
+        self._require_open()
+        runtime = self._require_runtime()
+        if runtime.ok and model_id not in self._models:
+            raise NotFound(f"model {model_id} does not exist")
+        return runtime
+
     def update_model(
         self,
         model_id: protocol.ModelId,
@@ -688,21 +711,14 @@ class Notebook:
         *,
         request_id: str,
     ) -> Result[protocol.ModelAccepted, NoRuntime]:
-        self._require_open()
-        runtime = self._require_runtime()
-        if not runtime.ok:
-            return Err(runtime.error)
-        retained = self._models.get(model_id)
-        if retained is None:
-            raise NotFound(f"model {model_id} does not exist")
+        runtime = self._require_model_runtime(model_id)
+        if isinstance(runtime, Err):
+            return runtime
         if not isinstance(self.backend, be.ModelBackend):
             raise Unsupported("This runtime does not support model updates")
-        retained.pending[request_id] = tuple(state)
-        try:
+        requested = model_requests.update_requested(model_id, state)
+        with self._dispatch_model(requested, request_id, members=tuple(state)):
             self.backend.update_model(model_id, state, request_id)
-        except Exception:
-            retained.pending.pop(request_id, None)
-            raise
         return Ok(protocol.ModelAccepted(id=model_id, request_id=request_id))
 
     def send_model(
@@ -712,18 +728,58 @@ class Notebook:
         *,
         request_id: str,
     ) -> Result[protocol.ModelAccepted, NoRuntime]:
-        self._require_open()
-        runtime = self._require_runtime()
-        if not runtime.ok:
-            return Err(runtime.error)
-        if model_id not in self._models:
-            raise NotFound(f"model {model_id} does not exist")
+        runtime = self._require_model_runtime(model_id)
+        if isinstance(runtime, Err):
+            return runtime
         if not isinstance(self.backend, be.ModelMessageBackend):
             raise Unsupported("This runtime does not support model messages")
-        self.backend.send_model(
-            model_id, body, lambda message: self._publish(message, request_id)
-        )
+        runtime_id = runtime.value.id
+        requested = model_requests.send_requested(model_id, body)
+        with self._dispatch_model(requested, request_id):
+            self.backend.send_model(
+                model_id,
+                body,
+                lambda message: self.observe(
+                    be.ModelMessaged(runtime_id, message, request_id)
+                ),
+            )
         return Ok(protocol.ModelAccepted(id=model_id, request_id=request_id))
+
+    @contextmanager
+    def _dispatch_model(
+        self,
+        request: protocol.ModelUpdateRequested | protocol.ModelSendRequested,
+        request_id: str,
+        *,
+        members: tuple[str, ...] | None = None,
+    ) -> Iterator[None]:
+        # A backend can report synchronously before dispatch returns. Hold its
+        # reports until the request has a place in the stream.
+        assert self._dispatch_reports is None
+        reports: list[be.Message] = []
+        self._dispatch_reports = reports
+        accepted = False
+        try:
+            yield
+            accepted = True
+        except Exception:
+            # A synchronous outcome proves the command ran. A retry must not
+            # run it again if the backend raises after the outcome.
+            accepted = any(
+                _settles_model_request(report, request.id, request_id)
+                for report in reports
+            )
+            if not accepted:
+                raise
+        finally:
+            self._dispatch_reports = None
+            with self.sink.deferred():
+                if accepted:
+                    if members is not None:
+                        self._models[request.id].pending[request_id] = members
+                    self._publish(request, request_id)
+                for report in reports:
+                    self.observe(report)
 
     def _model_outcome(
         self, update: protocol.ModelUpdate, request_id: str | None
@@ -811,6 +867,13 @@ class Notebook:
 
     def observe(self, msg: be.Message) -> None:
         """Apply a backend report and publish what changed."""
+        if self._dispatch_reports is not None:
+            self._dispatch_reports.append(msg)
+            return
+        if isinstance(msg, be.ModelMessaged) and msg.request_id is not None:
+            # A pending call can settle as the notebook disposes its models.
+            self._publish(msg.message, msg.request_id)
+            return
         if self._closed:
             return
         match msg:

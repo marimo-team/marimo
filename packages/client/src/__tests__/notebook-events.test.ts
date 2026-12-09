@@ -221,7 +221,7 @@ describe("NotebookEvents", () => {
     expect(events.status).toBe("closed");
   });
 
-  it("delivers model outcomes and messages to a model subscriber", async () => {
+  it("delivers records and occurrences to a model subscriber", async () => {
     const stream = body();
     const events = new NotebookEvents(url, {
       kinds: ["model"],
@@ -238,14 +238,57 @@ describe("NotebookEvents", () => {
           "utf8",
         ),
       );
-      await vi.waitFor(() => expect(events.cursor).toBe("49"));
+      await vi.waitFor(() => expect(events.cursor).toBe("56"));
+      expect(
+        received
+          .filter((e) => e.event === "model.update.requested")
+          .map((e) => e.data.request.state),
+      ).toEqual([{ value: 4 }, { value: 4 }, { value: "abc" }]);
+      const sends = received.filter((e) => e.event === "model.send.requested");
+      expect(sends.map((e) => e.data.request)).toEqual([
+        {
+          id: "Hbol-t4Kd",
+          message: {
+            contract: "marimo.rpc.v1",
+            type: "call",
+            function: "search",
+            args: {
+              page_number: 0,
+              page_size: 10,
+              query: "apple",
+              sort: [{ by: "fruit", descending: false }],
+              filters: {
+                type: "group",
+                operator: "and",
+                children: [
+                  {
+                    type: "condition",
+                    column_id: "fruit",
+                    operator: "contains",
+                    value: "app",
+                  },
+                ],
+              },
+            },
+          },
+        },
+        {
+          id: "Hbol-t4Kd",
+          message: {
+            contract: "marimo.rpc.v1",
+            type: "call",
+            function: "get_size_bytes",
+            args: {},
+          },
+        },
+      ]);
       expect(
         received
           .filter((e) => e.event === "model.update")
           .map((e) => e.data.update.outcome),
-      ).toEqual(["applied", "failed", "applied"]);
+      ).toEqual(["applied", "applied", "failed", "applied"]);
       expect(received.filter((e) => e.event === "model.message")).toHaveLength(
-        2,
+        3,
       );
     } finally {
       events.close();

@@ -289,6 +289,49 @@ async def test_host_model_write_only_emits_model_outcome(
     )
 
 
+async def test_host_password_model_keeps_the_real_value(
+    mocked_kernel: MockedKernel,
+) -> None:
+    kernel = mocked_kernel.k
+    await kernel.run(
+        [
+            ExecuteCellCommand(
+                cell_id=CellId_t("password"),
+                code="import marimo as mo\npassword = mo.ui.text('demo-initial', kind='password')",
+            )
+        ]
+    )
+    widget = kernel.globals["password"]
+    assert widget._value_frontend == "demo-initial"
+    assert "demo-initial" not in widget.text
+    assert widget._model_enabled
+    for index, value in enumerate(["", "demo-edit"]):
+        await kernel.router.dispatch(
+            UpdateModelCommand(
+                model_id=widget._id,
+                state={"value": value},
+                request_id=str(index),
+            )
+        )
+        assert widget.value == value
+    await kernel.router.dispatch(
+        UpdateModelCommand(
+            model_id=widget._id, state={"value": 42}, request_id="invalid"
+        )
+    )
+    assert widget.value == "demo-edit"
+    outcomes = [
+        (m.update.outcome, m.update.state)
+        for m in MockStream(mocked_kernel.stream).parsed_operations
+        if isinstance(m, ModelOutcomeNotification)
+    ]
+    assert outcomes == [
+        ("applied", {"value": ""}),
+        ("applied", {"value": "demo-edit"}),
+        ("failed", {"value": "demo-edit"}),
+    ]
+
+
 async def test_model_function_uses_legacy_argument_parsing(
     mocked_kernel: MockedKernel,
 ) -> None:

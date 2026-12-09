@@ -105,7 +105,7 @@ async function setup() {
 }
 
 it("keeps unsaved and pending traits and restores rejected values", async () => {
-  const { model, update, record, ack } = await setup();
+  const { model, update, record, ack, receive } = await setup();
   expect(model.get("data")[0].getUint8(1)).toBe(255);
   model.set("text", "unsaved");
   record(1);
@@ -125,6 +125,14 @@ it("keeps unsaved and pending traits and restores rejected values", async () => 
   ]);
   record(4);
   ack(update.mock.calls[1][2]?.idempotencyKey, "applied");
+  receive({
+    event: "model.update.requested",
+    data: {
+      request: { id },
+      request_id: update.mock.calls[2][2]?.idempotencyKey,
+      time,
+    },
+  });
   expect(model.get("count")).toBe(7);
   ack(update.mock.calls[2][2]?.idempotencyKey, "failed");
   expect(model.get("count")).toBe(4);
@@ -217,9 +225,12 @@ it("submits each binary trait path with a single copy of its bytes", async () =>
 });
 
 it("sends the exact view once and delivers only kernel messages to msg:custom", async () => {
-  const { model, registry, send, receive } = await setup();
+  const { model, registry, send, receive, receipt } = await setup();
+  const observer = await setup();
   const listener = vi.fn();
+  const observed = vi.fn();
   model.on("msg:custom", listener);
+  observer.model.on("msg:custom", observed);
   await model.send({ ping: true }, undefined, [
     new Uint8Array([9, 0, 255, 128, 9]).subarray(1, 4),
   ]);
@@ -231,8 +242,15 @@ it("sends the exact view once and delivers only kernel messages to msg:custom", 
     },
     expect.anything(),
   );
+  const request = {
+    event: "model.send.requested",
+    data: { request: { id }, request_id: receipt.data.request_id, time },
+  };
+  receive(request);
+  observer.receive(request);
   expect(listener).not.toHaveBeenCalled();
-  receive({
+  expect(observed).not.toHaveBeenCalled();
+  const reply = {
     event: "model.message",
     data: {
       message: {
@@ -242,8 +260,12 @@ it("sends the exact view once and delivers only kernel messages to msg:custom", 
       },
       time,
     },
-  });
+  };
+  receive(reply);
+  observer.receive(reply);
   expect(listener).toHaveBeenCalledTimes(1);
+  expect(observed.mock.calls).toEqual(listener.mock.calls);
+  expect(observer.send).not.toHaveBeenCalled();
   const [content, buffers] = listener.mock.calls[0];
   expect(content).toEqual({ pong: true });
   expect(new Uint8Array(buffers[0].buffer)).toEqual(

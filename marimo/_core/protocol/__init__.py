@@ -54,6 +54,14 @@ _RequestId: TypeAlias = Annotated[
 ]
 
 
+_Buffers: TypeAlias = Annotated[
+    tuple[str, ...],
+    Meta(
+        description="Binary data that accompanies the message, each base64-encoded."
+    ),
+]
+
+
 class Analysis(Struct, frozen=True):
     cells: Annotated[
         dict[str, CellAnalysis],
@@ -1179,15 +1187,7 @@ class ModelPayload(Struct, frozen=True):
             description="What the runtime sent, defined by the message contract it names. Hosts deliver it without reading it."
         ),
     ]
-    buffers: (
-        Annotated[
-            tuple[str, ...],
-            Meta(
-                description="Binary data that accompanies the message, each base64-encoded."
-            ),
-        ]
-        | UnsetType
-    ) = UNSET
+    buffers: _Buffers | UnsetType = UNSET
 
 
 class ModelPayloadMessage(Struct, frozen=True):
@@ -1202,7 +1202,7 @@ class ModelPayloadMessage(Struct, frozen=True):
         Annotated[
             str,
             Meta(
-                description="The `Idempotency-Key` of the request that caused this event. Omitted when no request did."
+                description="The idempotency key of the request that caused this event."
             ),
         ]
         | UnsetType
@@ -1229,6 +1229,39 @@ class ModelRemovedEvent(
     pass
 
 
+class ModelSendRequested(Struct, frozen=True):
+    id: ModelId
+    buffers: _Buffers | UnsetType = UNSET
+    message: JsonValue | UnsetType = UNSET
+
+
+class ModelSendRequestedMessage(Struct, frozen=True):
+    request: ModelSendRequested
+    request_id: Annotated[
+        str,
+        Meta(
+            description="The idempotency key of the request that caused this event."
+        ),
+    ]
+    time: Annotated[
+        Timestamp,
+        Meta(
+            description="When the host published this event. Preserved on replay."
+        ),
+    ]
+
+
+class ModelSendRequestedEvent(
+    Envelope[ModelSendRequestedMessage],
+    frozen=True,
+    tag_field="event",
+    tag="model.send.requested",
+):
+    @property
+    def record(self) -> ModelSendRequested:
+        return self.data.request
+
+
 class ModelUpdate(Struct, frozen=True):
     id: ModelId
     outcome: ModelOutcome
@@ -1252,7 +1285,7 @@ class ModelUpdateMessage(Struct, frozen=True):
         Annotated[
             str,
             Meta(
-                description="The `Idempotency-Key` of the request that caused this event. Omitted when no request did."
+                description="The idempotency key of the request that caused this event."
             ),
         ]
         | UnsetType
@@ -1268,6 +1301,38 @@ class ModelUpdateEvent(
     @property
     def record(self) -> ModelUpdate:
         return self.data.update
+
+
+class ModelUpdateRequested(Struct, frozen=True):
+    id: ModelId
+    state: dict[str, JsonValue] | UnsetType = UNSET
+
+
+class ModelUpdateRequestedMessage(Struct, frozen=True):
+    request: ModelUpdateRequested
+    request_id: Annotated[
+        str,
+        Meta(
+            description="The idempotency key of the request that caused this event."
+        ),
+    ]
+    time: Annotated[
+        Timestamp,
+        Meta(
+            description="When the host published this event. Preserved on replay."
+        ),
+    ]
+
+
+class ModelUpdateRequestedEvent(
+    Envelope[ModelUpdateRequestedMessage],
+    frozen=True,
+    tag_field="event",
+    tag="model.update.requested",
+):
+    @property
+    def record(self) -> ModelUpdateRequested:
+        return self.data.request
 
 
 class NoRuntimeProblem(
@@ -1942,18 +2007,10 @@ class SendModelRequest(Struct, frozen=True, forbid_unknown_fields=True):
     message: Annotated[
         JsonValue,
         Meta(
-            description="The message, defined by the message contract it names. Hosts deliver it without reading it."
+            description="The message defined by the named contract. The host publishes the original message on acceptance."
         ),
     ]
-    buffers: (
-        Annotated[
-            tuple[str, ...],
-            Meta(
-                description="Binary data that accompanies the message, each base64-encoded."
-            ),
-        ]
-        | UnsetType
-    ) = UNSET
+    buffers: _Buffers | UnsetType = UNSET
 
 
 class SetOrder(
@@ -2194,7 +2251,9 @@ Event: TypeAlias = Annotated[
     | AnalysisEvent
     | ModelEvent
     | CustomEvent
+    | ModelUpdateRequestedEvent
     | ModelUpdateEvent
+    | ModelSendRequestedEvent
     | ModelPayloadEvent
     | ProjectRemovedEvent
     | NotebookRemovedEvent
@@ -2229,7 +2288,9 @@ NotebookStreamEvent: TypeAlias = Annotated[
     | AnalysisEvent
     | ModelEvent
     | CustomEvent
+    | ModelUpdateRequestedEvent
     | ModelUpdateEvent
+    | ModelSendRequestedEvent
     | ModelPayloadEvent
     | NotebookRemovedEvent
     | CellRemovedEvent

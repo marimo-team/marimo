@@ -10,6 +10,7 @@ import pytest
 from tests._server.host.drive import finished, wait_for
 from tests._server.host.live import (
     cell_ids,
+    console_text,
     key,
     model_stream,
     open_host,
@@ -63,10 +64,7 @@ async def test_anywidget_round_trip(
         await run_cells(app, base, events, cells, "create")
         async with model_stream(app, base) as observer:
             [model] = [
-                r["data"]["model"]
-                for r in observer.records
-                if r.get("event") == "model"
-                and r["data"]["model"]["config"].get("esm")
+                m for m in observer.objects("model") if m["config"].get("esm")
             ]
             assert model["contract"] == "anywidget.v1"
             assert model["state"]["count"] == 0
@@ -128,12 +126,7 @@ async def test_anywidget_round_trip(
                 "buffers": [encoded],
             }
             assert base64.b64decode(reply["buffers"][0]) == data
-            prints = [
-                r["data"]["console"]["content"]["text"].strip()
-                for r in events.records
-                if r.get("event") == "console"
-                and r["data"]["console"]["content"].get("kind") == "text"
-            ]
+            prints = console_text(events)
             assert prints == [
                 "Python count 0",
                 "Python count 4",
@@ -141,11 +134,7 @@ async def test_anywidget_round_trip(
             ]
             async with model_stream(app, base) as late:
                 assert "model.message" not in late.names()
-                records = [
-                    r["data"]["model"]
-                    for r in late.records
-                    if r.get("event") == "model"
-                ]
+                records = late.objects("model")
                 assert {m["contract"] for m in records} == {"anywidget.v1"}
                 [record] = [m for m in records if m["id"] == model["id"]]
                 assert record == {
@@ -199,11 +188,9 @@ def _(bare):
         await run_cells(app, base, events, cells[:1], "open")
         async with model_stream(app, base) as observer:
             [bare] = [
-                r["data"]["model"]
-                for r in observer.records
-                if r.get("event") == "model"
-                and r["data"]["model"]["state"].get("_model_name")
-                == "IntSliderModel"
+                m
+                for m in observer.objects("model")
+                if m["state"].get("_model_name") == "IntSliderModel"
             ]
             assert bare["config"] == {}
             assert bare["contract"] == "anywidget.v1"
@@ -219,7 +206,5 @@ def _(bare):
             await run_cells(app, base, events, cells[2:], "close")
             async with model_stream(app, base) as late:
                 assert all(
-                    r["data"]["model"]["id"] != bare["id"]
-                    for r in late.records
-                    if r.get("event") == "model"
+                    m["id"] != bare["id"] for m in late.objects("model")
                 )

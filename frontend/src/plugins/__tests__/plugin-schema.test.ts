@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { parse, stringify } from "yaml";
 import { z } from "zod";
 import { LAYOUT_PLUGINS, UI_PLUGINS } from "../plugins";
+import { buildModelContracts } from "./model-contracts";
 import {
   buildPluginSpec,
   type BuildPluginSpecOptions,
@@ -114,8 +115,14 @@ const livePluginOverrides: BuildPluginSpecOptions = {
 };
 
 const document = buildPluginSpec(ALL_PLUGINS, livePluginOverrides);
+const modelPath = resolve(
+  import.meta.dirname,
+  "../../../../protocols/host/experimental/model/contracts/ui.v1.json",
+);
+const models = buildModelContracts(document);
 
 if (process.env.UPDATE_PLUGIN_SCHEMA) {
+  writeFileSync(modelPath, `${JSON.stringify(models, null, 2)}\n`);
   writeFileSync(
     SCHEMA_PATH,
     stringify(document, { aliasDuplicateObjects: false }),
@@ -152,6 +159,10 @@ function contractRefs(
 }
 
 describe("frontend/plugins.openapi.yaml", () => {
+  it("keeps the host model catalog in sync with plugin schemas", () => {
+    expect(JSON.parse(readFileSync(modelPath, "utf8"))).toEqual(models);
+  });
+
   it(`is in sync with the registered plugin schemas (run \`${REGENERATE_COMMAND}\` to update)`, () => {
     if (!existsSync(SCHEMA_PATH)) {
       throw new Error(

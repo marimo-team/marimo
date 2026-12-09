@@ -11,7 +11,9 @@ export {
   ModelId,
   ModelOutcome,
   ModelPayload,
+  ModelSendRequested,
   ModelUpdate,
+  ModelUpdateRequested,
   SendModelRequest,
   UpdateModelRequest,
 } from "./features/model.ts";

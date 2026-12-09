@@ -30,7 +30,6 @@ from marimo._runtime.commands import (
 )
 from marimo._types.ids import WidgetModelId
 from marimo._utils.code import hash_code
-from marimo._utils.platform import is_pyodide
 
 if TYPE_CHECKING:
     from marimo._messaging.types import Stream
@@ -204,7 +203,10 @@ class MarimoComm:
         # Bind the comm to the session in which it was opened so those sends
         # retain both their transport and edit/run policy.
         from marimo._runtime.context import safe_get_context
-        from marimo._runtime.context.utils import get_mode
+        from marimo._runtime.context.utils import (
+            get_mode,
+            supports_host_models,
+        )
 
         ctx = safe_get_context()
         self._stream: Stream | None = ctx.stream if ctx is not None else None
@@ -219,11 +221,9 @@ class MarimoComm:
                 ctx.stream,
             )
             if ctx is not None
-            and ctx.parent is None
             and not CLONING_WIDGET.get()
             and execution is not None
-            and self._mode == "edit"
-            and not is_pyodide()
+            and supports_host_models(ctx, self._mode)
             and target_name in ("jupyter.widgets", "jupyter.widget")
             else None
         )

@@ -1,5 +1,12 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { Provider, createStore, atom } from "jotai";
+import { MockExecutions } from "@/__mocks__/executions";
+import {
+  activeNotebookReplicaAtom,
+  activeNotebookFrameAtom,
+} from "@/core/session/active-notebook";
+import { PluginSlot } from "../../core/registerReactComponent";
 import { describe, expect, test, vi } from "vitest";
 import type { IPlugin } from "../../types";
 import { TextInputPlugin } from "../TextInputPlugin";
@@ -184,3 +191,73 @@ testLabelBehavior(new TextInputPlugin());
 testLabelBehavior(new TextAreaPlugin());
 testMultipleInstances(new TextInputPlugin());
 testMultipleInstances(new TextAreaPlugin());
+
+test("a password field writes the entered value and displays host confirmations", () => {
+  const store = createStore();
+  const frame = MockExecutions.seed(store, []);
+  const plugin = new TextInputPlugin();
+  const model = (value: string) => ({
+    id: "password",
+    contract: plugin.model.contract,
+    config: { kind: "password" },
+    state: { value },
+  });
+  const records = atom(new Map([["password", model("demo-initial")]]));
+  store.set(frame.notebookAtom, {
+    ...MockExecutions.notebook(),
+    operations: ["model.update"],
+  });
+  store.set(activeNotebookFrameAtom, {
+    ...frame,
+    modelsAtom: records,
+    flush: () => undefined,
+  });
+  const writeModelValue = vi.fn();
+  store.set(activeNotebookReplicaAtom, {
+    ...frame,
+    modelsAtom: records,
+    writeModelValue,
+  });
+  const mount = () => {
+    const wrapper = document.createElement("marimo-ui-element");
+    wrapper.setAttribute("data-host-model", "");
+    wrapper.setAttribute("object-id", "password");
+    const host = document.createElement("div");
+    wrapper.append(host);
+    for (const [key, value] of Object.entries({
+      kind: "password",
+      initialValue: "",
+      placeholder: "",
+      label: "Password",
+      passwordHasValue: true,
+      debounce: true,
+    })) {
+      host.dataset[key] = JSON.stringify(value);
+    }
+    const view = render(
+      <Provider store={store}>
+        <PluginSlot
+          hostElement={host}
+          plugin={plugin}
+          getInitialValue={() => ""}
+        />
+      </Provider>,
+    );
+    return view.container.querySelector("input")!;
+  };
+  const first = mount(),
+    peer = mount();
+  expect(first).toHaveAttribute("type", "password");
+  expect(first).toHaveValue("demo-initial");
+  fireEvent.change(first, { target: { value: "demo-edit" } });
+  expect(writeModelValue).not.toHaveBeenCalled();
+  fireEvent.keyDown(first, { key: "Enter" });
+  expect(writeModelValue).toHaveBeenCalledExactlyOnceWith(
+    "password",
+    "demo-edit",
+  );
+  act(() => store.set(records, new Map([["password", model("demo-edit")]])));
+  expect(peer).toHaveValue("demo-edit");
+  act(() => store.set(records, new Map()));
+  expect(first).toBeDisabled();
+});

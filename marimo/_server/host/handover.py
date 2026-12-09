@@ -58,7 +58,11 @@ class Handover:
         while self._turns and self._turns[0].finished:
             self._turns.popleft().passed.set()
 
-    def submit(self, put: Callable[[], None]) -> None:
+    def submit(
+        self,
+        put: Callable[[], None],
+        on_deferred_failure: Callable[[], None] | None = None,
+    ) -> None:
         """Call `put` in turn: at once when nothing is ahead, else when it is."""
         turn = self.take()
         if turn.ready:
@@ -72,6 +76,10 @@ class Handover:
             await turn.wait()
             try:
                 put()
+            except Exception:
+                if on_deferred_failure is None:
+                    raise
+                on_deferred_failure()
             finally:
                 self.finish(turn)
 

@@ -6,19 +6,19 @@ import type { createStore } from "jotai/vanilla";
 import { isEqual } from "lodash-es";
 import { z } from "zod";
 import type { NotebookReplica } from "@/core/notebook/replica";
-import {
-  type Base64String,
-  base64ToDataView,
-  dataViewToBase64,
-} from "@/utils/json/base64";
+import { type Base64String, dataViewToBase64 } from "@/utils/json/base64";
 import { Logger } from "@/utils/Logger";
 import { Semaphore } from "@/utils/semaphore";
 import { getMarimoInternal, Model } from "./model";
 import type { WidgetRegistry } from "./registry";
 import { decodeFromWire, serializeBuffersToBase64 } from "./serialization";
-import { isWidgetModelId, type ModelState, type WidgetModelId } from "./types";
+import {
+  EsmSpec,
+  isWidgetModelId,
+  type ModelState,
+  type WidgetModelId,
+} from "./types";
 
-const Spec = z.object({ url: z.string(), hash: z.string() });
 const State = z.looseObject({
   buffers: z.array(z.string()).default([]),
   buffer_paths: z.array(z.array(z.union([z.string(), z.number()]))).default([]),
@@ -100,13 +100,7 @@ export function connectHostWidgets({
       signal: AbortSignal,
     ) {
       signal.throwIfAborted();
-      const notebook = store.get(replica.notebookAtom);
-      if (
-        notebook?.operations.includes(operation) &&
-        store.get(replica.modelsAtom).has(id)
-      ) {
-        return store.get(replica.backendAtom)?.notebook(notebook.id);
-      }
+      return replica.modelClient(id, operation);
     }
     return new Model(
       structuredClone(entry.confirmed),
@@ -230,9 +224,9 @@ export function connectHostWidgets({
       const confirmed = decodeFromWire({
         state: structuredClone(traits),
         bufferPaths: buffer_paths,
-        buffers: buffers.map((b) => base64ToDataView(b as Base64String)),
+        buffers: buffers as Base64String[],
       });
-      const spec = Spec.safeParse(record.config.esm);
+      const spec = EsmSpec.safeParse(record.config.esm);
       if (spec.success) {
         registry.setSpec(id, spec.data);
       }

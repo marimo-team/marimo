@@ -31,6 +31,7 @@ import type { FieldTypesWithExternalType } from "@/components/data-table/types";
 import { store } from "@/core/state/jotai";
 import { Deferred } from "@/utils/Deferred";
 import {
+  DataTablePlugin,
   type GetDataUrl,
   type GetRowIds,
   LoadingDataTableComponent,
@@ -51,6 +52,18 @@ vi.mock("@/core/static/static-state", async (importOriginal) => {
 
 beforeAll(() => {
   SetupMocks.resizeObserver();
+});
+
+describe("table model selection", () => {
+  it("accepts rows and cells and rejects mixed or malformed coordinates", () => {
+    const accepts = DataTablePlugin.model?.isValue;
+    expect(accepts?.([])).toBe(true);
+    expect(accepts?.([0, "7"])).toBe(true);
+    expect(accepts?.([{ rowId: "7", columnName: "name" }])).toBe(true);
+    expect(accepts?.([{ rowId: "7" }])).toBe(false);
+    expect(accepts?.([{ rowId: "03", columnName: "name" }])).toBe(true);
+    expect(accepts?.([0, { rowId: "7", columnName: "name" }])).toBe(false);
+  });
 });
 
 describe("LoadingDataTableComponent", () => {
@@ -550,6 +563,37 @@ describe("table pagination and static notebook control suppression", () => {
 
   beforeEach(() => {
     mockIsStatic.mockReturnValue(false);
+  });
+
+  it("keeps the query and rows local to each view of a table", async () => {
+    const props = makeProps();
+    const search = vi.fn(async ({ query }: { query?: string }) => ({
+      data: JSON.stringify([{ id: 1, name: query || "initial" }]),
+      total_rows: 1,
+    }));
+    const queries = ["apple", "pear"];
+    const views = queries.map(() => {
+      const view = render(
+        <Wrapper>
+          <LoadingDataTableComponent
+            {...props}
+            showColumnSummaries={false}
+            search={search}
+          />
+        </Wrapper>,
+      );
+      return within(view.container);
+    });
+    for (const [i, query] of queries.entries()) {
+      const input = await views[i].findByPlaceholderText("Search...");
+      fireEvent.change(input, { target: { value: query } });
+      await views[i].findByRole("cell", { name: query });
+    }
+    expect(views[0].getByPlaceholderText("Search...")).toHaveValue("apple");
+    expect(views[0].getByRole("cell", { name: "apple" })).toBeInTheDocument();
+    expect(
+      search.mock.calls.map(([{ query }]) => query).filter(Boolean),
+    ).toEqual(queries);
   });
 
   it("keeps restored rows sanitized while live rows are loading", async () => {

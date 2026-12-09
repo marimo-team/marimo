@@ -6,19 +6,39 @@ The output of an execution refers to a model by id, and a client places a view
 there.
 
 A model names a **contract**, such as `marimo.ui.slider.v1`, that defines its
-`config`, its `state`, and the functions it offers. Hosts deliver models and
-their messages without reading them. Clients MUST keep a model whose contract
+`config`, its `state`, and the functions it offers. Clients MUST keep a model whose contract
 they do not recognize and MUST NOT write to it.
+
+The [UI model catalog](contracts/ui.v1.json) defines the wire state for
+each public `mo.ui` export. Look up an export at `#/$defs/<export>` and
+follow its reference. On a canonical entry, `x-rpc` maps registered function
+names to the schemas for the call's `args` and the result's `value`.
+References into [the plugin schemas](../../../../frontend/plugins.openapi.yaml)
+use the same input and output definitions as the frontend. Schema generation
+runs with `pnpm --filter @marimo-team/frontend plugins:generate-schema`.
+The catalog describes payloads independently of runtime transport support.
+
+The deprecated `experimental_data_editor` uses the `data_editor` contract.
+`run_button` and `button` share a click counter. `batch` and `dictionary`
+share a map of child wire values, and `array` uses a map with stringified
+indices. These maps can contain partial child updates. A form starts with
+null and submits its child's wire value. Cloned children retain their
+existing ownership and function namespaces. Password text starts masked
+when initialized with a secret. Its subsequent input is a string.
+
+`anywidget` points to the existing comm model described below. Panel starts
+with an empty state value and exchanges Bokeh patches through
+`send_to_widget` and its existing comm messages.
 
 The [slider contract](contracts/slider.v1.json) defines the fields for
 `marimo.ui.slider.v1`. A slider with explicit steps uses the index of the
 selected step as its wire value.
 
-The [table row-selection contract](contracts/table.v1.json) uses source row IDs.
-In edit mode a table with stable row IDs and single or multiple row selection
-can publish this record. Sorting and filtering in one editor do not change the
-meaning of an ID in another editor. Tables that use positions in the current
-search result continue to use the existing selection path.
+The [table contract](contracts/table.v1.json) carries the same selection as the
+table view: a list of row IDs or a list of cell coordinates. For positional
+tables, a position refers to the kernel's most recent search result. Two views
+with different searches can therefore interpret the same position differently.
+The model preserves the table's initial selection as supplied.
 
 ## Identity and lifetime
 
@@ -34,6 +54,27 @@ models. When the runtime stops, hosts MUST remove every model before
 model; a view without a record accepts no input.
 
 Clients learn that a model ended only from `model.removed`.
+
+## Observing accepted requests
+
+A subscription with `kinds=model` includes the record, its removal, and all
+four model occurrences. Only current records appear in a snapshot.
+
+For every accepted update or send, the host MUST publish one
+`model.update.requested` or `model.send.requested` before any resulting
+record, outcome, or reply. The occurrence carries the model ID under
+`request.id`, the idempotency key under `request_id`, and the publication
+time under `time`. A rejected HTTP request produces no occurrence. An
+idempotent retry returns the stored response without publishing or executing
+again. Live delivery and replay of a requested occurrence are observational.
+
+The host MUST publish the submitted `state` object in
+`model.update.requested`. For `model.send.requested`, the host MUST publish
+the submitted `message` and any supplied `buffers`. For example, a
+`marimo.rpc.v1` call includes the function name and complete `args` object.
+These events preserve empty, nested, and unrecognized fields, including
+values the kernel later rejects. Live subscribers and replay readers receive
+the same request payload.
 
 ## Changing state
 
@@ -56,12 +97,15 @@ unchanged, null is a value, and a member cannot be deleted.
 When an applied update changes state, the host publishes the full `model`
 record before the outcome. Both events carry the same request key when the
 change has one. A client can follow the current state through `model` and
-`model.removed` alone. A failed or unchanged write publishes only the outcome.
+`model.removed` alone. A failed or unchanged write produces the outcome
+immediately after the requested occurrence.
 
 ## Messages
 
 `model.send` delivers a message to a model. HTTP 202 acknowledges acceptance.
-The stream does not repeat the client message.
+The requested occurrence precedes any reply. Receiving that occurrence
+never starts a call, changes another view's search, or invokes an anywidget
+`msg:custom` handler.
 Messages the runtime sends arrive as `model.message` events. They are replayed
 while event history is retained and never appear in a snapshot.
 

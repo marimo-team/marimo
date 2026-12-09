@@ -202,8 +202,8 @@ class NotebookOperations {
   /**
    * Ask the runtime to change some members of a model's state.
    *
-   * The reply acknowledges the request. The outcome arrives on the notebook
-   * stream as a `model.update` event that carries the request's key.
+   * The notebook stream carries `model.update.requested`, then the outcome
+   * in `model.update`. Either can arrive before the HTTP acknowledgement.
    */
   public updateModel(
     modelId: Protocol.Model["id"],
@@ -218,7 +218,8 @@ class NotebookOperations {
   }
 
   /**
-   * Queue a model message. Observe kernel messages on the notebook stream.
+   * Queue a model message. The stream carries `model.send.requested` before
+   * any kernel reply. Match replies by model ID and request key.
    */
   public sendModel(
     modelId: Protocol.Model["id"],

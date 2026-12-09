@@ -14,7 +14,13 @@ from marimo._server.host.context import HostContext
 from marimo._server.main import create_starlette_app
 from marimo._server.workspace import SingleFileWorkspace
 from marimo._utils.marimo_path import MarimoPath
-from tests._server.host.drive import PORT, finished, request, wait_for
+from tests._server.host.drive import (
+    PORT,
+    finished,
+    request,
+    until_ready,
+    wait_for,
+)
 from tests._server.mocks import (
     get_mock_session_manager,
     get_starlette_server_state_init,
@@ -101,20 +107,30 @@ async def open_host(
 
 
 def cell_ids(snapshot: Response) -> list[str]:
+    return [cell["id"] for cell in snapshot.objects("cell")]
+
+
+def console_text(stream: Response) -> list[str]:
     return [
-        record["data"]["cell"]["id"]
-        for record in snapshot.records
-        if record.get("event") == "cell"
+        entry["content"]["text"].strip()
+        for entry in stream.objects("console")
+        if entry["content"].get("kind") == "text"
     ]
 
 
 @contextlib.asynccontextmanager
-async def model_stream(app: Starlette, base: str) -> AsyncIterator[Response]:
+async def model_stream(
+    app: Starlette, base: str, *, cursor: str | None = None
+) -> AsyncIterator[Response]:
     events, task, disconnect = request(
-        app, "GET", f"{base}/events", headers=AUTH, query="kinds=model"
+        app,
+        "GET",
+        f"{base}/events",
+        headers=AUTH if cursor is None else {**AUTH, "Last-Event-ID": cursor},
+        query="kinds=model",
     )
     try:
-        await wait_for(events, lambda stream: "ready" in stream.names())
+        await wait_for(events, until_ready)
         yield events
     finally:
         disconnect()
