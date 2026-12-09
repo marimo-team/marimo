@@ -923,11 +923,13 @@ class CompositeLspServer(LspServer):
     async def get_health(self) -> LspHealthResponse:
         """Get aggregated health status of all LSP servers."""
         config = self.config_reader.get_config()
-        server_healths = [
-            await server.server_health()
-            for server_id, server in self.servers.items()
-            if self._is_enabled(config, server_id)
-        ]
+        server_healths = await asyncio.gather(
+            *(
+                server.server_health()
+                for server_id, server in self.servers.items()
+                if self._is_enabled(config, server_id)
+            )
+        )
 
         # Determine aggregate status
         status: Literal["healthy", "degraded", "unhealthy"]
