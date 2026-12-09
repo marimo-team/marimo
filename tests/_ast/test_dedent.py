@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import sys
+
+import pytest
+
+from marimo._ast.app import App
 from marimo._ast.dedent import (
     fixed_dedent,
     smart_dedent,
     split_source_lines,
 )
+from marimo._ast.parse import parse_notebook
 from tests.utils import assert_call_counts
 
 
@@ -57,6 +63,107 @@ class TestSmartDedent:
         assert "  indented line" in result
         assert "    more indented" in result
         assert result.startswith('name = "world"')
+
+    def test_nested_fstring_interior_preserved(self):
+        code = (
+            '    s = f"""\n'
+            "header\n"
+            "{f'{x:.2f}'}\n"
+            "    indented\n"
+            '"""\n'
+            "    y = 1\n"
+        )
+        assert smart_dedent(code) == (
+            's = f"""\nheader\n{f\'{x:.2f}\'}\n    indented\n"""\ny = 1\n'
+        )
+
+    @pytest.mark.skipif(
+        sys.version_info < (3, 12),
+        reason="PEP 701 nested f-string syntax requires Python 3.12+",
+    )
+    def test_nested_fstring_pep701_variants_preserved(self):
+        # Same-quote nesting, multiple sequential nested f-strings, and
+        # format-spec nesting.
+        code = (
+            '    s = f"""\n'
+            "header\n"
+            '{f"{a:.2f}"}\n'
+            "    mid_indented\n"
+            '{b:{f">{w}"}}\n'
+            "    end_indented\n"
+            '"""\n'
+            "    y = 1\n"
+        )
+        assert smart_dedent(code) == (
+            's = f"""\n'
+            "header\n"
+            '{f"{a:.2f}"}\n'
+            "    mid_indented\n"
+            '{b:{f">{w}"}}\n'
+            "    end_indented\n"
+            '"""\n'
+            "y = 1\n"
+        )
+
+        # Multiline nested f-string inside multiline outer f-string.
+        nested_multiline = (
+            '    s = f"""\n'
+            "outer0\n"
+            "{f'''\n"
+            "inner0\n"
+            "    inner4\n"
+            "'''}\n"
+            "    outer4\n"
+            '"""\n'
+            "    y = 1\n"
+        )
+        assert smart_dedent(nested_multiline) == (
+            's = f"""\n'
+            "outer0\n"
+            "{f'''\n"
+            "inner0\n"
+            "    inner4\n"
+            "'''}\n"
+            "    outer4\n"
+            '"""\n'
+            "y = 1\n"
+        )
+
+        # Single-line outer f-string containing a multiline inner f-string.
+        single_outer = (
+            "    s = f\"prefix {f'''\ninner0\n    inner4\n'''}\"\n    y = 1\n"
+        )
+        assert smart_dedent(single_outer) == (
+            "s = f\"prefix {f'''\ninner0\n    inner4\n'''}\"\ny = 1\n"
+        )
+
+    def test_nested_fstring_deeper_indent_dedents_with_code(self):
+        code = (
+            "    def f(x):\n"
+            '        s = f"""\n'
+            "            {f'{x:.2f}'}\n"
+            "            hello\n"
+            '        """\n'
+            "        return s\n"
+        )
+        assert smart_dedent(code) == (
+            "def f(x):\n"
+            '    s = f"""\n'
+            "        {f'{x:.2f}'}\n"
+            "        hello\n"
+            '    """\n'
+            "    return s\n"
+        )
+
+    @pytest.mark.skipif(
+        sys.version_info < (3, 14),
+        reason="PEP 750 t-strings require Python 3.14+",
+    )
+    def test_nested_tstring_interior_preserved(self):
+        code = '    t = t"""\nheader\n{t"{x}"}\n    indented\n"""\n    y = 1\n'
+        assert smart_dedent(code) == (
+            't = t"""\nheader\n{t"{x}"}\n    indented\n"""\ny = 1\n'
+        )
 
     def test_raw_string_interior_preserved(self):
         code = '    x = r"""line0\n  raw content\n    more raw"""\n'
@@ -157,6 +264,42 @@ class TestFixedDedent:
         assert "  indented" in result
         assert "    more" in result
 
+    def test_nested_fstring_preserved(self):
+        code = (
+            '    mo.md(f"""\n'
+            "# Title\n\n"
+            "Value: {f'{x:.2f}'}\n\n"
+            "    indented_code_block()\n"
+            '""")\n'
+        )
+        assert fixed_dedent(code) == (
+            'mo.md(f"""\n'
+            "# Title\n\n"
+            "Value: {f'{x:.2f}'}\n\n"
+            "    indented_code_block()\n"
+            '""")'
+        )
+
+    @pytest.mark.skipif(
+        sys.version_info < (3, 12),
+        reason="PEP 701 same-quote nested f-strings require Python 3.12+",
+    )
+    def test_nested_fstring_same_quotes_preserved(self):
+        code = (
+            '    mo.md(f"""\n'
+            "# Title\n\n"
+            'Value: {f"{x:.2f}"}\n\n'
+            "    indented_code_block()\n"
+            '""")\n'
+        )
+        assert fixed_dedent(code) == (
+            'mo.md(f"""\n'
+            "# Title\n\n"
+            'Value: {f"{x:.2f}"}\n\n'
+            "    indented_code_block()\n"
+            '""")'
+        )
+
     def test_no_spurious_trailing_newline(self):
         # A trailing newline must not survive into the result (it would add a
         # spurious blank line before the auto-generated `return` on save).
@@ -194,3 +337,49 @@ def test_fixed_dedent_invalid_source_whitespace():
     )
     assert fixed_dedent("x = (\n  \n") == "x = (\n"
     assert fixed_dedent("    x = 1\r    y = 2\r") == "x = 1\ny = 2"
+
+
+def test_parse_notebook_preserves_nested_fstring_indentation():
+    nb = (
+        "import marimo\n\n"
+        '__generated_with = "0.26.1"\n'
+        "app = marimo.App()\n\n\n"
+        "@app.cell\n"
+        "def _(mo, x):\n"
+        '    mo.md(f"""\n'
+        "# Title\n\n"
+        "Value: {f'{x:.2f}'}\n\n"
+        "    indented_code_block()\n"
+        '""")\n'
+        "    return\n\n\n"
+        'if __name__ == "__main__":\n'
+        "    app.run()\n"
+    )
+    ir = parse_notebook(nb)
+    assert ir.cells[0].code == (
+        'mo.md(f"""\n'
+        "# Title\n\n"
+        "Value: {f'{x:.2f}'}\n\n"
+        "    indented_code_block()\n"
+        '""")'
+    )
+
+
+def test_setup_cell_with_nested_multiline_fstring():
+    app = App()
+
+    with app.setup:
+        x = 3.14159
+        template = f"""
+header
+{f"{x:.2f}"}
+    indented
+"""
+
+    @app.cell
+    def _():
+        result = template
+        return (result,)
+
+    _, defs = app.run()
+    assert defs["result"] == "\nheader\n3.14\n    indented\n"

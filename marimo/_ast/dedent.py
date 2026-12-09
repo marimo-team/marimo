@@ -5,11 +5,21 @@ from __future__ import annotations
 
 import io
 import re
+import sys
 import textwrap
 import tokenize
 from tokenize import TokenError
 
 _NEWLINE_RE = re.compile(r"\r\n|\r|\n")
+
+_INTERPOLATED_STRING_STARTS: set[int] = set()
+_INTERPOLATED_STRING_ENDS: set[int] = set()
+if sys.version_info >= (3, 12):
+    _INTERPOLATED_STRING_STARTS.add(tokenize.FSTRING_START)
+    _INTERPOLATED_STRING_ENDS.add(tokenize.FSTRING_END)
+if sys.version_info >= (3, 14):
+    _INTERPOLATED_STRING_STARTS.add(tokenize.TSTRING_START)
+    _INTERPOLATED_STRING_ENDS.add(tokenize.TSTRING_END)
 
 
 def split_source_lines(text: str, keepends: bool = False) -> list[str]:
@@ -40,18 +50,15 @@ def _get_protected_lines(
 ) -> list[bool]:
     """Return a bool list marking lines inside multiline string literals.
 
-    Handles both regular triple-quoted strings (STRING token) and f-strings
-    (FSTRING_START/FSTRING_MIDDLE/FSTRING_END tokens in Python 3.12+).
+    Handles regular triple-quoted strings (STRING tokens), f-strings
+    (FSTRING_START/FSTRING_END in Python 3.12+), and t-strings
+    (TSTRING_START/TSTRING_END in Python 3.14+), including nested literals.
     """
     lines = split_source_lines(code)
     n = len(lines)
     protected = [False] * n
 
-    # Token type values for f-string tokens (Python 3.12+)
-    FSTRING_START = getattr(tokenize, "FSTRING_START", None)
-    FSTRING_END = getattr(tokenize, "FSTRING_END", None)
-
-    fstring_start_line: int | None = None
+    interpolated_start_lines: list[int] = []
 
     for tok_type, tok_string, tok_start, tok_end, _ in tokens:
         # Regular triple-quoted strings: single STRING token spanning lines
@@ -62,17 +69,19 @@ def _get_protected_lines(
                 if i < n:
                     protected[i] = True
 
-        # Python 3.12+ f-strings: track FSTRING_START to FSTRING_END span
-        elif FSTRING_START and tok_type == FSTRING_START:
-            fstring_start_line = tok_start[0] - 1
+        # Python 3.12+ f-strings and Python 3.14+ t-strings can nest (PEP 701 /
+        # PEP 750), so track open spans with a stack.
+        elif tok_type in _INTERPOLATED_STRING_STARTS:
+            interpolated_start_lines.append(tok_start[0] - 1)
 
-        elif FSTRING_END and tok_type == FSTRING_END:
-            if fstring_start_line is not None:
-                end_line = tok_end[0] - 1
-                for i in range(fstring_start_line + 1, end_line + 1):
-                    if i < n:
-                        protected[i] = True
-                fstring_start_line = None
+        elif tok_type in _INTERPOLATED_STRING_ENDS:
+            if interpolated_start_lines:
+                start_line = interpolated_start_lines.pop()
+                if not interpolated_start_lines:
+                    end_line = tok_end[0] - 1
+                    for i in range(start_line + 1, end_line + 1):
+                        if i < n:
+                            protected[i] = True
 
     return protected
 
