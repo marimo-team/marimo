@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -10,12 +10,26 @@ from marimo._config.config_schema import PackageManagementConfig
 from marimo._config.manager import get_default_config_manager
 from marimo._config.settings import GLOBAL_SETTINGS
 from marimo._environments.sandbox import Backend
-from marimo._server.start import start
+from marimo._server.lsp import CompositeLspServer, PyLspServer
+from marimo._server.start import DEFAULT_PORT, start
 from marimo._server.workspace import DirectoryWorkspace
 from marimo._session.model import SessionMode
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
+    from unittest.mock import MagicMock
+
+
+@pytest.fixture
+def mock_uvicorn_server() -> Iterator[MagicMock]:
+    """Mock `uvicorn.Server` and keep `start()` from changing process-wide state."""
+    with (
+        patch("marimo._server.start.initialize_fd_limit"),
+        patch("marimo._server.start.initialize_signals"),
+        patch("marimo._server.start.uvicorn.Server", autospec=True) as server,
+    ):
+        yield server
 
 
 @pytest.mark.parametrize(
@@ -39,6 +53,7 @@ def test_package_manager_follows_sandbox_backend(
     sandbox: Backend | None,
     inherited_backend: Backend | None,
     expected_manager: str,
+    mock_uvicorn_server: MagicMock,
     mode: SessionMode,
 ) -> None:
     monkeypatch.chdir(tmp_path)
@@ -58,9 +73,6 @@ def test_package_manager_follows_sandbox_backend(
     with (
         patch.dict("os.environ"),
         patch("marimo._server.start.CompositeLspServer"),
-        patch("marimo._server.start.initialize_fd_limit"),
-        patch("marimo._server.start.initialize_signals"),
-        patch("marimo._server.start.uvicorn.Server", autospec=True) as server,
     ):
         start(
             workspace=DirectoryWorkspace(
@@ -77,7 +89,7 @@ def test_package_manager_follows_sandbox_backend(
             sandbox=sandbox,
         )
 
-    app = server.call_args.args[0].app
+    app = mock_uvicorn_server.call_args.args[0].app
     assert (
         app.state.config_manager.get_config().package_management
         == PackageManagementConfig(manager=expected_manager)
@@ -100,7 +112,10 @@ def test_package_manager_follows_sandbox_backend(
 @pytest.mark.usefixtures("clean_config_environment")
 @pytest.mark.parametrize("mode", [SessionMode.EDIT, SessionMode.RUN])
 def test_start_uses_resolved_server_config(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: SessionMode
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: SessionMode,
+    mock_uvicorn_server: MagicMock,
 ) -> None:
     monkeypatch.chdir(tmp_path)
     (tmp_path / ".marimo.toml").write_text("")
@@ -120,12 +135,7 @@ def test_start_uses_resolved_server_config(
             }
         }
     )
-    with (
-        patch("marimo._server.start.CompositeLspServer"),
-        patch("marimo._server.start.initialize_fd_limit"),
-        patch("marimo._server.start.initialize_signals"),
-        patch("marimo._server.start.uvicorn.Server", autospec=True) as server,
-    ):
+    with patch("marimo._server.start.CompositeLspServer"):
         start(
             config_manager=config_manager,
             workspace=DirectoryWorkspace(
@@ -142,7 +152,7 @@ def test_start_uses_resolved_server_config(
         WebSocketsSansIOProtocol,
     )
 
-    uvicorn_config = server.call_args.args[0]
+    uvicorn_config = mock_uvicorn_server.call_args.args[0]
     uvicorn_config.load()
     assert uvicorn_config.ws_protocol_class is WebSocketsSansIOProtocol
     assert uvicorn_config.ws_ping_interval == 1
@@ -174,3 +184,42 @@ def test_start_uses_resolved_server_config(
         "redirect_console_to_browser": mode == SessionMode.EDIT,
         "token_enabled": False,
     }
+
+
+@pytest.mark.usefixtures("clean_config_environment")
+@pytest.mark.asyncio
+async def test_editor_port_is_reserved_for_uvicorn(
+    tmp_path: Path, mock_uvicorn_server: MagicMock
+) -> None:
+    editor_port = DEFAULT_PORT + 401
+    config_manager = get_default_config_manager(
+        current_path=str(tmp_path)
+    ).with_overrides(
+        {
+            "server": {"headless": True, "port": editor_port},
+            "language_servers": {"pylsp": {"enabled": True}},
+            "completion": {"copilot": False},
+        }
+    )
+
+    with (
+        patch("marimo._utils.net._bind_sockets", return_value=[Mock()]),
+        patch.object(PyLspServer, "start", return_value=None),
+    ):
+        start(
+            workspace=DirectoryWorkspace(
+                str(tmp_path), include_markdown=False
+            ),
+            config_manager=config_manager,
+            mode=SessionMode.EDIT,
+            development_mode=False,
+            quiet=True,
+            cli_args={},
+            argv=[],
+        )
+        uvicorn_config = mock_uvicorn_server.call_args.args[0]
+        lsp = uvicorn_config.app.state.session_manager.lsp_server
+        assert isinstance(lsp, CompositeLspServer)
+        await lsp.start()
+
+    assert lsp.servers["pylsp"].port != uvicorn_config.port

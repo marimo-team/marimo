@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import quote
 
 import msgspec
+from starlette.background import BackgroundTask
 from starlette.responses import Response
 from starlette.routing import Route
 
@@ -29,7 +30,11 @@ from marimo._runtime.commands import HTTPRequest
 from marimo._server.api.auth import TOKEN_QUERY_PARAM
 from marimo._server.api.deps import AppState, AppStateBase
 from marimo._server.api.utils import format_url_host, open_url_in_browser
+from marimo._server.configuration import reconfigure_services
 from marimo._server.extensions import api as extensions
+from marimo._server.extensions.configuration import (
+    _generated as configuration_api,
+)
 from marimo._server.host.auth import bearer_matches
 from marimo._server.tokens import AuthToken
 from marimo._types.ids import ConsumerId
@@ -257,21 +262,44 @@ def _endpoint(
         except msgspec.DecodeError as e:
             return problem("invalid-request", str(e))
         host = _context(request)
-        if isinstance(call, extensions.Call):
-            return await serve_extension(call, host)
-        session = AppState(request).get_current_session()
-        notebook_id = request.path_params.get("notebook_id")
-        context = ServerContext(
-            request=_submitting_request(request),
-            allow_input=(
-                session is not None
-                and notebook_id is not None
-                and host.bridge.session_for_notebook(notebook_id) is session
-            ),
-            app=request.app,
+        retry = (
+            host.mutations.remembered(call.headers.idempotency_key) is not None
         )
-        status, body = await dispatch(host.mutations, host.api, call, context)
-        return _response(status, body)
+        if isinstance(call, extensions.Call):
+            response = await serve_extension(call, host)
+        else:
+            session = AppState(request).get_current_session()
+            notebook_id = request.path_params.get("notebook_id")
+            context = ServerContext(
+                request=_submitting_request(request),
+                allow_input=(
+                    session is not None
+                    and notebook_id is not None
+                    and host.bridge.session_for_notebook(notebook_id)
+                    is session
+                ),
+                app=request.app,
+            )
+            status, body = await dispatch(
+                host.mutations, host.api, call, context
+            )
+            response = _response(status, body)
+        if (
+            response.status_code == 200
+            and not retry
+            and isinstance(call, configuration_api.Call)
+            and call.body.changes
+        ):
+            manager = (
+                await host.bridge.extensions(call.params.notebook_id)
+            ).config_manager
+            assert manager is not None
+            response.background = BackgroundTask(
+                reconfigure_services,
+                manager.get_config(hide_secrets=False),
+                AppState(request).session_manager,
+            )
+        return response
 
     return handle
 

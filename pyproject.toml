@@ -252,6 +252,8 @@ test-optional = [
 
 typecheck = [
     "mypy~=1.15.0",
+    # mypy 1.15 cannot infer msgspec 0.23's TypeForm annotations.
+    "msgspec>=0.22.0,<0.23",
     # Types for mypy
     "altair>=5.4.0",
     "leafmap~=0.39.2",

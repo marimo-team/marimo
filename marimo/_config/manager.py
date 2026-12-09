@@ -5,9 +5,10 @@ import copy
 import json
 import os
 import re
+import tempfile
 from functools import cached_property, lru_cache
 from pathlib import Path
-from typing import Annotated, Any, cast, get_args, get_origin
+from typing import TYPE_CHECKING, Annotated, Any, cast, get_args, get_origin
 
 import msgspec
 
@@ -55,14 +56,17 @@ from marimo._config.secrets import (
     remove_secret_placeholders,
 )
 from marimo._config.settings import GLOBAL_SETTINGS
+from marimo._config.store import ConfigStore
 from marimo._config.utils import (
     drop_none_values,
-    get_or_create_user_config_path,
     get_user_config_path,
     is_trusted_user_config_path,
 )
 
 LOGGER = _loggers.marimo_logger()
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 def _validate_config(resolved: ResolvedConfig) -> None:
@@ -139,7 +143,7 @@ def get_default_config_manager(
 class MarimoConfigManager:
     def __init__(
         self,
-        user_config_mgr: UserConfigStore,
+        user_config_mgr: ConfigStore,
         *partials: ConfigReader,
     ) -> None:
         self.user_config_mgr = user_config_mgr
@@ -153,6 +157,22 @@ class MarimoConfigManager:
         self.security_partials = tuple(
             p for p in partials if isinstance(p, SecurityConfigReader)
         )
+
+    @property
+    def stores(self) -> dict[str, ConfigStore]:
+        stores: dict[str, ConfigStore] = {}
+        for reader in (
+            self.user_config_mgr,
+            *self.partials,
+            *self.security_partials,
+        ):
+            if isinstance(reader, ConfigStore):
+                if reader.id in stores:
+                    raise ValueError(
+                        f"Duplicate configuration source ID: {reader.id}"
+                    )
+                stores[reader.id] = reader
+        return stores
 
     # Convenience methods for common access patterns
 
@@ -641,11 +661,42 @@ class ScriptConfigReader(ConfigReader):
         return marimo_config
 
 
-class UserConfigStore(ConfigReader):
+class UserConfigStore(ConfigStore):
     """Read and write the user configuration"""
 
-    def __init__(self, *, create_if_missing: bool = True) -> None:
-        self.create_if_missing = create_if_missing
+    supports_null = False
+
+    def __init__(self) -> None:
+        super().__init__(source_id="user", label="User configuration")
+
+    def edit(
+        self,
+        edit: Callable[[PartialMarimoConfig], None],
+        *,
+        request_id: str | None = None,
+        paths: tuple[ConfigPath, ...] = (),
+    ) -> None:
+        import tomlkit
+
+        path = Path(self.get_config_path()).resolve()
+        try:
+            document = tomlkit.parse(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            document = tomlkit.document()
+        edit(document)
+        serialized = tomlkit.dumps(document)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor, temporary = tempfile.mkstemp(dir=path.parent)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                if path.exists():
+                    os.chmod(temporary, path.stat().st_mode & 0o777)
+                stream.write(serialized)
+            os.replace(temporary, path)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+        self.changed(request_id, paths)
 
     @property
     def source(self) -> ConfigSource:
@@ -692,18 +743,12 @@ class UserConfigStore(ConfigReader):
         drop_none_values(merged)
         serialized = tomlkit.dumps(merged, sort_keys=True)
 
+        Path(config_path).parent.mkdir(parents=True, exist_ok=True)
         with open(config_path, "w", encoding="utf-8") as f:
             f.write(serialized)
 
+        self.changed()
         return validated_config
-
-    def save_config_if_missing(self) -> None:
-        try:
-            config_path = self.get_config_path()
-            if not os.path.exists(config_path):
-                self.save_config(DEFAULT_CONFIG)
-        except Exception as e:
-            LOGGER.warning("Failed to save config: %s", e)
 
     def read(self) -> PartialMarimoConfig:
         """Read explicit user settings without applying defaults or masking."""
@@ -730,11 +775,14 @@ class UserConfigStore(ConfigReader):
             return {}
 
     def get_config_path(self) -> str:
-        if self.create_if_missing:
-            return get_or_create_user_config_path()
         from marimo._utils.xdg import marimo_config_path
 
-        return get_user_config_path() or str(marimo_config_path())
+        try:
+            path = get_user_config_path()
+        except OSError as e:
+            LOGGER.warning("Could not search for user configuration: %s", e)
+            path = None
+        return path or str(marimo_config_path())
 
     def _load_config(self, path: str) -> PartialMarimoConfig:
         """Read and sanitize a file, returning empty settings only if it is missing."""

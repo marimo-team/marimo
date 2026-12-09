@@ -561,10 +561,23 @@ async def test_a_thread_that_sets_state_keeps_its_own_cell_current(
         reader="x = get_x()",
     ) as c:
         await c.run(*c.cells)
-        before = (await c.snapshot()).latest(c.cells["worker"])
+        initial = await c.snapshot()
+        before = initial.latest(c.cells["worker"])
         assert before is not None
 
         await c.run(code="gate.set()\nthread.join()")
+        if mode == "autorun":
+            # Joining the setter thread does not wait for the reader's rerun.
+            reader = initial.latest(c.cells["reader"])
+            assert reader is not None
+            await wait_for(
+                c.events,
+                lambda response: any(
+                    r.get("event") == "execution.removed"
+                    and r["data"]["id"] == reader.id
+                    for r in response.records
+                ),
+            )
         await c.run(code="assert get_x() == 1")
         current = await c.snapshot()
         getter = next(

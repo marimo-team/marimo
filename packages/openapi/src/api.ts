@@ -7597,6 +7597,7 @@ export interface components {
     _AppConfig: {
       /** @default null */
       app_title?: string | null;
+      /** @default [] */
       auto_download?: ("html" | "ipynb" | "markdown")[];
       /** @default null */
       css_file?: string | null;

@@ -34,7 +34,7 @@ def test_deprecated_field_sources(
 ) -> None:
     user_path = tmp_path / ".marimo.toml"
     user_path.write_text("")
-    store = UserConfigStore(create_if_missing=False)
+    store = UserConfigStore()
     readers = []
     if source == "user":
         user_path.write_text('[completion]\napi_key = "secret-api-key"\n')

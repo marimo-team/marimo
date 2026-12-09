@@ -342,6 +342,24 @@ export const operations = {
       501: [Protocol.UnsupportedOperationProblem],
     },
   },
+  /** Set configuration values. */
+  "notebook.extensions.configuration.set": {
+    method: "PATCH",
+    path: "/extensions/marimo.configuration/notebooks/{notebook_id}",
+    query: {},
+    headers: { "idempotency-key": true },
+    body: Protocol.SetConfigurationRequest,
+    responses: { 200: Protocol.Configuration },
+    problems: {
+      400: [Protocol.InvalidRequestProblem],
+      401: [Protocol.UnauthorizedProblem],
+      403: [Protocol.ForbiddenProblem],
+      404: [Protocol.NotFoundProblem],
+      409: [Protocol.ConflictProblem],
+      500: [Protocol.InternalProblem],
+      501: [Protocol.UnsupportedOperationProblem],
+    },
+  },
 } as const;
 
 /** An operation id, such as `notebook.edit`. */
@@ -352,5 +370,6 @@ export function notebookExtensions(
 ) {
   return {
     breakpoints: { replace: bind("notebook.extensions.breakpoints.replace") },
+    configuration: { set: bind("notebook.extensions.configuration.set") },
   };
 }

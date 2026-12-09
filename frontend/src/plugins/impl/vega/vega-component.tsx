@@ -30,7 +30,6 @@ import { makeSelectable } from "./make-selectable";
 import { getSelectionParamNames, ParamNames } from "./params";
 import { resolveVegaSpecData } from "./resolve-data";
 import type { VegaLiteSpec } from "./types";
-import { useVegaContainerRemeasure } from "./use-vega-container-remeasure";
 import { getContainerWidth } from "./utils";
 
 // register arrow reader under type 'arrow'
@@ -293,7 +292,6 @@ const LoadedVegaComponent = ({
   });
 
   const containerWidth = getContainerWidth(selectableSpec);
-  useVegaContainerRemeasure(vegaRef, containerWidth === "container");
 
   useEffect(() => {
     signalListeners.forEach(({ signalName, handler }) => {

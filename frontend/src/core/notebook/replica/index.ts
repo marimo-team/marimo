@@ -29,8 +29,10 @@ export {
 export type { Result, Results } from "./resources/results";
 export {
   completedAt,
+  sourceForCell,
   dependsOn,
   type Shown,
   shown,
   startedAt,
 } from "./execution-state";
+export type { RetainedRun, RunHistory } from "./run-history";

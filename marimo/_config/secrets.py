@@ -16,9 +16,15 @@ from marimo._config.schema_utils import Config
 SECRET_PLACEHOLDER = "********"
 
 
-def redact_secrets_partial(config: PartialMarimoConfig) -> PartialMarimoConfig:
-    """Return a sparse configuration copy with sensitive values redacted."""
-    return _redact_dict(config)
+def redact_secrets_partial(
+    config: PartialMarimoConfig, *, mask_collections: bool = False
+) -> PartialMarimoConfig:
+    """Redact sensitive values, optionally masking collections for round trips.
+
+    Typed frontend callers omit sensitive collections; the configuration
+    extension uses placeholders so replacements can preserve hidden values.
+    """
+    return _redact_dict(config, mask_collections=mask_collections)
 
 
 def redact_secrets(config: MarimoConfig) -> MarimoConfig:
@@ -59,7 +65,9 @@ def _sensitive_paths(annotation: Any) -> tuple[tuple[str, ...], ...]:
     return ()
 
 
-def _redact_dict(config: PartialMarimoConfig) -> PartialMarimoConfig:
+def _redact_dict(
+    config: PartialMarimoConfig, *, mask_collections: bool = False
+) -> PartialMarimoConfig:
     """Return a configuration copy with sensitive values redacted."""
 
     def deep_remove_from_path(path: tuple[str, ...], obj: object) -> None:
@@ -88,7 +96,7 @@ def _redact_dict(config: PartialMarimoConfig) -> PartialMarimoConfig:
             if remaining_path:
                 deep_remove_from_path(tuple(remaining_path), obj[key])
             elif obj[key]:
-                if isinstance(obj[key], (list, dict)):
+                if isinstance(obj[key], (list, dict)) and not mask_collections:
                     del obj[key]
                 else:
                     obj[key] = SECRET_PLACEHOLDER
@@ -103,6 +111,61 @@ def _redact_dict(config: PartialMarimoConfig) -> PartialMarimoConfig:
         deep_remove_from_path(path, new_config)
 
     return new_config
+
+
+def restore_secret_placeholders(
+    config: PartialMarimoConfig, previous: PartialMarimoConfig
+) -> PartialMarimoConfig:
+    """Restore schema-declared secrets from the selected source only."""
+    missing = object()
+
+    def restore(path: tuple[str, ...], value: Any, stored: Any) -> Any:
+        if not path:
+            if value == SECRET_PLACEHOLDER:
+                if stored is missing:
+                    raise ValueError(
+                        "No secret exists in this source to preserve"
+                    )
+                return copy.deepcopy(stored)
+            return value
+        key, *remaining = path
+        if key == "*":
+            if isinstance(value, dict):
+                return {
+                    name: restore(
+                        tuple(remaining),
+                        item,
+                        stored.get(name, missing)
+                        if isinstance(stored, dict)
+                        else missing,
+                    )
+                    for name, item in value.items()
+                }
+            if isinstance(value, list):
+                return [
+                    restore(
+                        tuple(remaining),
+                        item,
+                        stored[index]
+                        if isinstance(stored, list) and index < len(stored)
+                        else missing,
+                    )
+                    for index, item in enumerate(value)
+                ]
+        elif isinstance(value, dict) and key in value:
+            value[key] = restore(
+                tuple(remaining),
+                value[key],
+                stored.get(key, missing)
+                if isinstance(stored, dict)
+                else missing,
+            )
+        return value
+
+    restored = copy.deepcopy(config)
+    for path in (("ai", "*", "api_key"), *_sensitive_paths(MarimoConfig)):
+        restored = restore(path, restored, previous)
+    return restored
 
 
 T = TypeVar("T")

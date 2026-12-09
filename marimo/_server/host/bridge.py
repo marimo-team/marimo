@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from marimo import _loggers
+from marimo._config.manager import MarimoConfigManager, ScriptConfigReader
 from marimo._core import protocol
 from marimo._core.document import Document, DocumentCell
 from marimo._core.errors import (
@@ -47,7 +48,6 @@ from marimo._utils.http import HTTPException, HTTPStatus
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
-    from marimo._config.manager import MarimoConfigManager
     from marimo._core.backend import Message
     from marimo._core.stream import RoutedEvent, Sink
     from marimo._messaging.notebook import NotebookCell
@@ -109,7 +109,16 @@ class SessionBridge(SessionEventListener):
         request_metadata: RequestMetadata | None = None,
     ) -> None:
         self._manager = manager
-        self._config_manager = config_manager
+        self._config_manager = config_manager or manager.config_manager
+        self._configuration_manager = MarimoConfigManager(
+            self._config_manager.user_config_mgr,
+            *(
+                reader
+                for reader in self._config_manager.partials
+                if not isinstance(reader, ScriptConfigReader)
+            ),
+            *self._config_manager.security_partials,
+        )
         self._request_metadata = request_metadata
         self._files_lock = asyncio.Lock()
         self._saving: set[protocol.NotebookId] = set()
@@ -250,7 +259,12 @@ class SessionBridge(SessionEventListener):
                 saved_etag=saved_etag,
                 analyzer=HostAnalyzer(),
             )
-            self._extensions[record.id] = NotebookExtensions(notebook)
+            self._extensions[record.id] = NotebookExtensions(
+                notebook,
+                self._configuration_manager.with_partial(
+                    ScriptConfigReader(str(file) if file is not None else None)
+                ),
+            )
             return notebook
 
     async def _restore(

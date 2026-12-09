@@ -217,6 +217,10 @@ export const Combobox = <TValue,>({
         <PopoverContent
           className="w-full min-w-(--radix-popover-trigger-width) p-0"
           align="start"
+          // The search input focuses itself. In full screen the popover is
+          // portaled into a shadow root, where Radix's open auto-focus can't
+          // see that focus moved and steals it for the content element.
+          onOpenAutoFocus={(e) => e.preventDefault()}
         >
           <Command filter={filterFn} shouldFilter={shouldFilter}>
             <CommandInput
