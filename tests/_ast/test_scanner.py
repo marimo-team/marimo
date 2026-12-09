@@ -135,6 +135,35 @@ class TestScanNotebook:
         assert result.cells[1].name == "two"
 
     @staticmethod
+    def test_unicode_line_separators_do_not_split_cells() -> None:
+        # Regression test for #12026: \u2028 is legal inside string
+        # literals but str.splitlines() treats it as a line break,
+        # which desynced scanned lines from tokenizer row numbers and
+        # truncated the first cell, leaking its lines into the next.
+        source = (
+            "@app.cell\n"
+            "def one():\n"
+            '    s = "a\u2028b\u2028c\u2028d"\n'
+            "    return (s,)\n"
+            "\n\n"
+            "@app.cell\n"
+            "def two():\n"
+            "    y = 2\n"
+            "    return (y,)\n"
+        )
+        result = scan_notebook(source)
+        assert len(result.cells) == 2
+        assert result.cells[0].source == (
+            "@app.cell\n"
+            "def one():\n"
+            '    s = "a\u2028b\u2028c\u2028d"\n'
+            "    return (s,)"
+        )
+        assert result.cells[1].source == (
+            "@app.cell\ndef two():\n    y = 2\n    return (y,)"
+        )
+
+    @staticmethod
     def test_empty_source() -> None:
         result = scan_notebook("")
         assert result.preamble == ""

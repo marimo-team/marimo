@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from marimo._ast.dedent import (
+    count_source_lines,
     fixed_dedent,
     smart_dedent,
     split_source_lines,
@@ -33,6 +34,29 @@ class TestSplitSourceLines:
             assert len(split_source_lines(text, keepends=True)) == len(
                 split_source_lines(text)
             )
+
+    def test_unicode_line_separators_are_not_breaks(self):
+        # \u2028, \u2029, \f and \v are legal inside string literals and
+        # must not split lines the way ast/tokenize count them.
+        assert split_source_lines('s = "a\u2028b"\n') == ['s = "a\u2028b"', ""]
+        assert split_source_lines("a\fb\vc") == ["a\fb\vc"]
+
+
+class TestCountSourceLines:
+    def test_counts_like_ast(self):
+        assert count_source_lines("") == 0
+        assert count_source_lines("x = 1") == 1
+        assert count_source_lines("x = 1\n") == 1
+        assert count_source_lines("a\nb\n") == 2
+        assert count_source_lines("a\nb") == 2
+        assert count_source_lines("a\r\nb\r\n") == 2
+        assert count_source_lines("a\rb") == 2
+        assert count_source_lines("\n") == 1
+
+    def test_unicode_line_separators_are_not_breaks(self):
+        assert count_source_lines('s = "a\u2028b"\nx = 1') == 2
+        assert count_source_lines('s = "a\u2028b"\nx = 1\n') == 2
+        assert count_source_lines("a\fb") == 1
 
 
 class TestSmartDedent:

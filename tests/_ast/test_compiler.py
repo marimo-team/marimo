@@ -1189,3 +1189,23 @@ class TestLazyImports:
                 is_lazy=True,
             ),
         }
+
+
+class TestCache:
+    @staticmethod
+    def test_linecache_lines_match_ast_line_numbers() -> None:
+        # Regression test for #12026: \u2028 is legal inside string
+        # literals but str.splitlines() treats it as a line break, so
+        # linecache entries were shifted and tracebacks showed the
+        # wrong source line.
+        import linecache
+
+        from marimo._ast.compiler import cache
+
+        filename = "<marimo-test-cache-12026>"
+        cache(filename, 's = "a\u2028b"\nx = 1 / 0\n')
+        try:
+            assert linecache.getline(filename, 1) == 's = "a\u2028b"\n'
+            assert linecache.getline(filename, 2) == "x = 1 / 0\n"
+        finally:
+            linecache.cache.pop(filename, None)

@@ -1692,6 +1692,11 @@ def test_format_tuple_elements() -> None:
         # Trailing comment on next line - NO blank line
         ("def foo():\n    pass\n# comment", False),
         ("import os\n# comment", False),
+        # Indented trailing comment containing a Unicode line separator:
+        # \u2028 is legal inside the comment but str.splitlines() would
+        # split it into a second, unindented line (regression test
+        # for #12026).
+        ("def foo():\n    pass\n    # note\u2028continued", True),
         # Regular statements - NO blank line
         ("x = 1", False),
         ("if True:\n    pass", False),
@@ -1712,6 +1717,7 @@ def test_format_tuple_elements() -> None:
         "trailing_whitespace",
         "function_trailing_comment",
         "import_trailing_comment",
+        "function_trailing_indented_comment_with_line_separator",
         "assignment",
         "if_statement",
         "import_then_assignment",
