@@ -101,21 +101,42 @@ export function useScrollToUrlFragment() {
       window.removeEventListener("scroll", onScroll, { capture: true });
     };
 
-    // Content rendering above the element moves it without scrolling, so a
-    // scroll that leaves a container somewhere else than this hook put it is
-    // the reader's, as through the scrollbar.
+    // Input from the reader stops tracking before it scrolls anything, so a
+    // scroll that arrives here came without input: from the browser, or from
+    // find in page or a script. One of the latter moves the element with its
+    // containers, by as much as they scrolled together. Scroll anchoring
+    // instead moves a container to hold the element in place as content
+    // renders above it, and content that rendered in the same frame may have
+    // moved the element as well. A hidden element does not move, so any
+    // scroll counts as the reader's.
     const onScroll = (event: Event) => {
       const scrolled =
         event.target === document ? document.scrollingElement : event.target;
-      if (!(scrolled instanceof Element)) {
+      const target = document.getElementById(id);
+      if (!(scrolled instanceof Element) || !target || pinnedTop === null) {
         return;
       }
       const position = scrollPositions.get(scrolled);
+      // Also the scroll event of this hook's own scrollIntoView.
       if (
-        position !== undefined &&
-        Math.abs(scrolled.scrollTop - position) > 1
+        position === undefined ||
+        Math.abs(scrolled.scrollTop - position) <= 1
+      ) {
+        return;
+      }
+      let scrolledBy = 0;
+      for (const [ancestor, saved] of scrollPositions) {
+        scrolledBy += ancestor.scrollTop - saved;
+      }
+      if (
+        target.getClientRects().length === 0 ||
+        Math.abs(topOf(target) - pinnedTop + scrolledBy) <= 1
       ) {
         stop();
+        return;
+      }
+      for (const ancestor of ancestors) {
+        scrollPositions.set(ancestor, ancestor.scrollTop);
       }
     };
 
