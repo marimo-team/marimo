@@ -543,6 +543,11 @@ class ProxyMiddleware:
 
         return self.target_url
 
+    def _get_ws_url(self, path: str) -> str:
+        url = urljoin(self._get_target_url(path), path)
+        # http -> ws, https -> wss
+        return url.replace("http", "ws", 1) if url.startswith("http") else url
+
     def _is_lsp_path(self, scope: Scope) -> bool:
         return "/lsp/" in scope.get("path", "")
 
@@ -578,12 +583,7 @@ class ProxyMiddleware:
                     scope, receive, send
                 )
 
-            ws_target_url = self._get_target_url(scope["path"])
-            ws_url = urljoin(ws_target_url, scope["path"])
-            if ws_url.startswith("http"):
-                # http -> ws
-                # https -> wss
-                ws_url = ws_url.replace("http", "ws", 1)
+            ws_url = self._get_ws_url(scope["path"])
 
             LOGGER.debug(f"Creating websocket proxy for {ws_url}")
             try:
