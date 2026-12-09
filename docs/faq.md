@@ -243,7 +243,7 @@ or by running `marimo tutorial markdown`.
 
 <a name="faq-logging"></a>
 
-### How do I use logging in marimo?
+### How do I use logging?
 
 You can use Python's standard
 [`logging`](https://docs.python.org/3/library/logging.html) module. In the editor,
