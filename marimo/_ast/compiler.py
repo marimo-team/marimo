@@ -21,7 +21,11 @@ from marimo._ast.cell import (
     ImportWorkspace,
     SourcePosition,
 )
-from marimo._ast.dedent import smart_dedent
+from marimo._ast.dedent import (
+    count_source_lines,
+    smart_dedent,
+    split_source_lines,
+)
 from marimo._ast.names import SETUP_CELL_NAME, TOPLEVEL_CELL_PREFIX
 from marimo._ast.pytest import has_fixture_decorator
 from marimo._ast.transformers import ContainedExtractWithBlock
@@ -102,11 +106,17 @@ def contains_only_tests(tree: ast.Module) -> bool:
 
 
 def cache(filename: str, code: str) -> None:
-    # Generate a cache entry in Python's linecache
+    # Generate a cache entry in Python's linecache. Split the way
+    # ast/tokenize count lines so linecache entries line up with the
+    # line numbers in tracebacks; str.splitlines() would also split on
+    # \f, \v and Unicode line separators inside string literals.
+    lines = split_source_lines(code)
+    if lines and lines[-1] == "":
+        lines.pop()
     linecache.cache[filename] = (
         len(code),
         None,
-        [line + "\n" for line in code.splitlines()],
+        [line + "\n" for line in lines],
         filename,
     )
 
@@ -302,7 +312,7 @@ def compile_cell(
         const.end_col_offset = final_expr.end_col_offset
         expr = ast.Expression(const)
         # use code over body since lineno corresponds to source
-        const.lineno = len(code.splitlines()) + 1
+        const.lineno = count_source_lines(code) + 1
         expr.lineno = const.lineno  # type: ignore[attr-defined]
     # Creating an expression clears source info, so it needs to be set back
     expr.col_offset = final_expr.end_col_offset  # type: ignore[attr-defined]

@@ -16,6 +16,8 @@ import token as token_types
 import tokenize as tokenize_mod
 from dataclasses import dataclass
 
+from marimo._ast.dedent import count_source_lines, split_source_lines
+
 # Cell boundary types
 CELL_TYPES = frozenset({"cell", "function", "class_definition"})
 
@@ -209,11 +211,11 @@ def _try_tokenize(
             tokens.append(tok)  # noqa: PERF402
     except tokenize_mod.TokenError as e:
         return tokens, (
-            e.args[1][0] if len(e.args) > 1 else len(source.splitlines()),
+            e.args[1][0] if len(e.args) > 1 else count_source_lines(source),
             e,
         )
     except IndentationError as e:
-        line = e.lineno or len(source.splitlines())
+        line = e.lineno or count_source_lines(source)
         return tokens, (line, e)
     return tokens, None
 
@@ -234,7 +236,14 @@ def scan_notebook(source: str) -> ScanResult:
     if not source.strip():
         return ScanResult(preamble="", cells=[], run_guard_line=None)
 
-    lines = source.splitlines(keepends=True)
+    # Split the way ast/tokenize count lines: str.splitlines() would also
+    # split on \f, \v and Unicode line separators inside string literals,
+    # desyncing these lines from tokenizer row numbers. A trailing line
+    # terminator yields a trailing "" element; drop it so total_lines is
+    # the tokenizer's line count.
+    lines = split_source_lines(source, keepends=True)
+    if lines and lines[-1] == "":
+        lines.pop()
     total_lines = len(lines)
 
     # Collect all boundaries by processing chunks
@@ -406,7 +415,9 @@ def _extract_body_code(cell_source: str, kind: str) -> str:
         # Already app._unparsable_cell(...) — return as-is
         return cell_source
 
-    lines = cell_source.splitlines(keepends=True)
+    lines = split_source_lines(cell_source, keepends=True)
+    if lines and lines[-1] == "":
+        lines.pop()
     body_start = _find_body_start(lines, kind)
 
     if body_start >= len(lines):

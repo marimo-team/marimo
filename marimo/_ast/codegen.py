@@ -19,6 +19,7 @@ from marimo._ast.compiler import (
     dedent_markdown,
     extract_markdown,
 )
+from marimo._ast.dedent import split_source_lines
 from marimo._ast.names import (
     DEFAULT_CELL_NAME,
     SETUP_CELL_NAME,
@@ -262,7 +263,7 @@ def build_setup_section(setup_cell: CellImpl | None) -> str:
 
     has_only_comments = all(
         not line.strip() or line.strip().startswith("#")
-        for line in setup_cell.code.splitlines()
+        for line in split_source_lines(setup_cell.code)
     )
     # Fails otherwise
     if has_only_comments:

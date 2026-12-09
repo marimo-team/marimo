@@ -35,6 +35,21 @@ def split_source_lines(text: str, keepends: bool = False) -> list[str]:
     return lines
 
 
+def count_source_lines(text: str) -> int:
+    r"""Number of lines in `text`, counted the way `ast`/`tokenize` count them.
+
+    Unlike `len(text.splitlines())`, this only treats `\\n`, `\\r`, and
+    `\\r\\n` as line breaks. A trailing line terminator does not add a line:
+    `"a\\n"` has one line, matching the line numbers `ast` assigns.
+    """
+    if not text:
+        return 0
+    lines = split_source_lines(text)
+    if text.endswith(("\n", "\r")):
+        lines.pop()
+    return len(lines)
+
+
 def _get_protected_lines(
     code: str, tokens: list[tokenize.TokenInfo]
 ) -> list[bool]:

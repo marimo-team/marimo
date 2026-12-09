@@ -27,7 +27,7 @@ def _needs_trailing_blank_line(mod: ast.Module, code: str) -> bool:
         and all(
             not line.strip()
             or len(line) - len(line.lstrip()) > node.col_offset
-            for line in code.splitlines()[node.end_lineno :]
+            for line in split_source_lines(code)[node.end_lineno :]
         )
         for node in ast.walk(last_stmt)
     )
