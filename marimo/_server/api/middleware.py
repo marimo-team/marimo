@@ -647,6 +647,7 @@ class ProxyMiddleware:
         self, scope: Scope, receive: Receive, send: Send, ws_url: str
     ) -> None:
         websocket = WebSocket(scope, receive=receive, send=send)
+        path = scope["path"]
 
         async def safe_close(
             *,
@@ -698,7 +699,7 @@ class ProxyMiddleware:
                         return ws_client
                     except Exception as e:
                         LOGGER.info(
-                            f"WebSocket connection attempt {attempt + 1}/{max_retries} failed for {ws_url}: {e}"
+                            f"WebSocket connection attempt {attempt + 1}/{max_retries} failed for {path}: {e}"
                         )
 
                         # If this is an LSP proxy path, attempt to bring up the
@@ -716,7 +717,7 @@ class ProxyMiddleware:
                             retry_delay *= exponential_backoff
                         else:
                             LOGGER.error(
-                                f"Failed to connect to {ws_url} after {max_retries} attempts. Final error: {e}"
+                                f"Failed to connect to {path} after {max_retries} attempts. Final error: {e}"
                             )
                             raise
 
@@ -782,13 +783,13 @@ class ProxyMiddleware:
                     await safe_close()
                     await ws_client.close()
         except Exception as e:
-            LOGGER.error(f"WebSocket proxy error for {ws_url}: {e}")
+            LOGGER.error(f"WebSocket proxy error for {path}: {e}")
             # Check if this is a connection error suggesting the LSP server isn't running
             if "Connection refused" in str(e) or "Connect call failed" in str(
                 e
             ):
                 LOGGER.error(
-                    f"LSP server appears to be down at {ws_url}. Check if the LSP server started successfully."
+                    f"LSP server appears to be down for {path}. Check if the LSP server started successfully."
                 )
             await safe_close(code=WebSocketCodes.UNEXPECTED_ERROR)
             raise
