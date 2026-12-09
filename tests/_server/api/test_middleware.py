@@ -853,19 +853,24 @@ class TestLspProxyMiddleware:
 class TestLspProxyAuth:
     """Access control for the LSP proxy middleware."""
 
-    @pytest.fixture
-    def lsp_app(self) -> Starlette:
+    @staticmethod
+    def _make_lsp_app(
+        lsp: BaseLspServer, session_manager: SessionManager | None = None
+    ) -> Starlette:
         app = create_starlette_app(
-            base_url="",
-            lsp_servers=[_mock_lsp_server("test-lsp", 8888)],
-            skew_protection=False,
+            base_url="", lsp_servers=[lsp], skew_protection=False
         )
         with_server(app)
         init_state(
-            session_manager=get_mock_session_manager(mode=SessionMode.EDIT),
+            session_manager=session_manager
+            or get_mock_session_manager(mode=SessionMode.EDIT),
             skew_protection=False,
         ).apply(app.state)
         return app
+
+    @pytest.fixture
+    def lsp_app(self) -> Starlette:
+        return self._make_lsp_app(_mock_lsp_server("test-lsp", 8888))
 
     def test_http_unauthenticated_is_rejected(
         self, lsp_app: Starlette
