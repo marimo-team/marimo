@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from textwrap import dedent
 from typing import TYPE_CHECKING
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 from urllib.parse import quote
 
 import pytest
@@ -41,6 +41,9 @@ from marimo._schemas.export_options import (
 )
 from marimo._session.model import SessionMode
 from marimo._session.notebook.file_manager import AppFileManager
+from marimo._session.session import SessionImpl
+from marimo._session.state.session_view import SessionView
+from marimo._session.types import KernelManager
 from marimo._templates import get_default_asset_url
 from marimo._types.ids import CellId_t, SessionId
 from marimo._utils.http import HTTPException
@@ -1045,13 +1048,28 @@ def test_other_exports_dont_work_in_read(client: TestClient) -> None:
     assert response.status_code == 401
 
 
-@with_session(SESSION_ID)
-def test_auto_export_html(client: TestClient, temp_marimo_file: str) -> None:
-    session = get_session_manager(client).get_session(SESSION_ID)
-    assert session
-    assert temp_marimo_file is not None
-    session.app_file_manager = AppFileManager(temp_marimo_file)
-    session.session_view.add_notification(
+@pytest.fixture
+def export_session(client: TestClient, temp_marimo_file: str) -> SessionImpl:
+    """Keep cached exports stable until the test changes the session."""
+    manager = get_session_manager(client)
+    session = SessionImpl(
+        initialization_id=temp_marimo_file,
+        session_consumer=None,
+        session_view=SessionView(),
+        kernel_manager=Mock(spec=KernelManager, kernel_task=None),
+        app_file_manager=AppFileManager(temp_marimo_file),
+        config_manager=manager.config_manager,
+        ttl_seconds=None,
+        extensions=[],
+    )
+    manager._repository.add_sync(SESSION_ID, session)
+    return session
+
+
+def test_auto_export_html(
+    client: TestClient, temp_marimo_file: str, export_session: SessionImpl
+) -> None:
+    export_session.session_view.add_notification(
         CellNotification(
             cell_id=CellId_t("new_cell"),
             output=CellOutput(
@@ -1061,8 +1079,8 @@ def test_auto_export_html(client: TestClient, temp_marimo_file: str) -> None:
             ),
         )
     )
-    cell_id = session.document.cell_ids[0]
-    session.document.apply(
+    cell_id = export_session.document.cell_ids[0]
+    export_session.document.apply(
         Transaction(
             changes=(
                 SetCode(
@@ -1174,14 +1192,10 @@ def test_auto_export_html_skips_a_renamed_notebook(
     assert not old_export.exists()
 
 
-@with_session(SESSION_ID)
 def test_auto_export_html_no_code(
-    client: TestClient, temp_marimo_file: str
+    client: TestClient, temp_marimo_file: str, export_session: SessionImpl
 ) -> None:
-    session = get_session_manager(client).get_session(SESSION_ID)
-    assert session
-    session.app_file_manager.filename = temp_marimo_file
-    session.session_view.add_notification(
+    export_session.session_view.add_notification(
         CellNotification(
             cell_id=CellId_t("new_cell"),
             output=None,
@@ -1219,14 +1233,10 @@ def test_auto_export_html_no_code(
     )
 
 
-@with_session(SESSION_ID)
 def test_auto_export_html_no_operations(
-    client: TestClient, temp_marimo_file: str
+    client: TestClient, export_session: SessionImpl
 ) -> None:
-    session = get_session_manager(client).get_session(SESSION_ID)
-    assert session
-    session.app_file_manager.filename = temp_marimo_file
-    assert session.session_view.is_empty()
+    assert export_session.session_view.is_empty()
 
     response = client.post(
         "/api/export/auto_export/html",
@@ -1241,14 +1251,10 @@ def test_auto_export_html_no_operations(
     assert response.status_code == 304
 
 
-@with_session(SESSION_ID)
+@pytest.mark.usefixtures("export_session")
 def test_auto_export_markdown(
     client: TestClient, *, temp_marimo_file: str
 ) -> None:
-    session = get_session_manager(client).get_session(SESSION_ID)
-    assert session
-    session.app_file_manager.filename = temp_marimo_file
-
     response = client.post(
         "/api/export/auto_export/markdown",
         headers=HEADERS,
@@ -1278,14 +1284,10 @@ def test_auto_export_markdown(
 @pytest.mark.skipif(
     not DependencyManager.nbformat.has(), reason="nbformat not installed"
 )
-@with_session(SESSION_ID)
+@pytest.mark.usefixtures("export_session")
 def test_auto_export_ipynb(
     client: TestClient, *, temp_marimo_file: str
 ) -> None:
-    session = get_session_manager(client).get_session(SESSION_ID)
-    assert session
-    session.app_file_manager.filename = temp_marimo_file
-
     response = client.post(
         "/api/export/auto_export/ipynb",
         headers=HEADERS,

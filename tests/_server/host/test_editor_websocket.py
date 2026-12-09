@@ -35,7 +35,7 @@ from marimo._session.state.serialize import (
 from marimo._types.ids import CellId_t, ConsumerId, SessionId
 from marimo._utils.code import hash_code
 from marimo._version import __version__
-from tests._server.api.endpoints.ws_helpers import headers
+from tests._server.api.endpoints.ws_helpers import headers, is_completed_run
 from tests._server.conftest import join_kernel_thread_tasks
 from tests._server.host.drive import socket_snapshot
 from tests._server.mocks import get_session_manager, run_cells
@@ -104,20 +104,11 @@ def assert_reconnect_alert(websocket: WebSocketTestSession) -> None:
     )
 
 
-def completed(event: dict[str, Any], run_id: str) -> bool:
-    """Whether `event` is the terminal event for this host run."""
-    return (
-        event["event"] == "run"
-        and event["data"]["run"]["state"]["status"] == "completed"
-        and event["data"]["run"]["id"] == run_id
-    )
-
-
 def receive_completed_run(
     websocket: WebSocketTestSession, run_id: str
 ) -> None:
     """Read until this run reaches its terminal host state."""
-    while not completed(websocket.receive_json(), run_id):
+    while not is_completed_run(websocket.receive_json(), run_id):
         pass
 
 
@@ -217,7 +208,7 @@ def test_editor_starts_and_runs_through_the_host_socket(
         while True:
             event = websocket.receive_json()
             messages.append(event)
-            if completed(event, response.json()["id"]):
+            if is_completed_run(event, response.json()["id"]):
                 break
         assert not any(
             event["event"] == "marimo"
@@ -320,7 +311,7 @@ def test_widget_callback_console_is_routed_to_its_defining_cell(
         last_seq = -1
         while True:
             frame = socket.receive_json()
-            if completed(frame, response.json()["id"]):
+            if is_completed_run(frame, response.json()["id"]):
                 break
             if frame["event"] == "console":
                 stdout.append(frame["data"]["console"]["content"]["text"])

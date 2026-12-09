@@ -11,12 +11,10 @@ so when the output changes we see it.
 The existing in-process `TestClient` fixture mocks the scratchpad
 stream out entirely, so real kernel timing and cross-process
 notification ordering aren't testable there. These tests share one
-`marimo edit` subprocess across the module and drive it through
-the full HTTP surface: a websocket for session setup and
-`completed-run` synchronization, host edits to populate
-`session.document` (required for `code_mode` cell
-lookup by name), host runs to execute cells, and
-`/api/kernel/execute` to hit the scratchpad. Each test gets a
+`marimo edit` subprocess across the module. They use host edits to populate
+`session.document` for cell lookup by name, submit host runs, and wait
+for each run to complete on the session websocket before calling
+`/api/kernel/execute`. Each test gets a
 fresh session via a per-test `session` fixture that calls
 `/api/kernel/restart_session` on teardown. The response body is
 snapshotted as SSE lines with volatile paths and version-specific
@@ -42,6 +40,8 @@ from typing import TYPE_CHECKING, Any
 import pytest
 import websockets.sync.client
 from inline_snapshot import snapshot
+
+from tests._server.api.endpoints.ws_helpers import is_completed_run
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -138,11 +138,7 @@ def _server(
 
 
 class _Session:
-    """Per-test session: unique ID → fresh kernel + empty document.
-
-    Wraps the websocket + HTTP calls. Use `wait_for_completed_run` to
-    synchronize with kernel activity instead of sleeping.
-    """
+    """A per-test session with a fresh kernel and an empty document."""
 
     def __init__(self, base: str) -> None:
         self.base = base
@@ -174,8 +170,8 @@ class _Session:
         self,
         predicate: Callable[[dict[str, Any]], bool],
         timeout_s: float = 10.0,
-    ) -> dict[str, Any]:
-        """Drain WS until a message matches `predicate(msg)`."""
+    ) -> None:
+        """Read host events until one matches the predicate."""
         deadline = time.monotonic() + timeout_s
         while True:
             remaining = deadline - time.monotonic()
@@ -188,18 +184,8 @@ class _Session:
             if event["event"] == "cell":
                 cell = event["data"]["cell"]
                 self.cells[cell["id"]] = cell["etag"]
-            if event["event"] != "marimo":
-                continue
-            msg: dict[str, Any] = event["data"]["marimo"]
-            if predicate(msg):
-                return msg
-
-    def wait_for_completed_run(self, timeout_s: float = 10.0) -> None:
-        """Block until the kernel broadcasts a `completed-run` event."""
-        self._recv_until(
-            lambda m: m.get("op") == "completed-run",
-            timeout_s=timeout_s,
-        )
+            if predicate(event):
+                return
 
     def _post(
         self,
@@ -239,12 +225,13 @@ class _Session:
 
     def run_cells(self, cell_ids: list[str]) -> None:
         """Run cells of the document through the host, then wait for idle."""
-        self._post(
+        body = self._post(
             f"/api/marimo/v1/notebooks/{self.notebook_id}/runtime/runs",
             {"cells": [{"id": cid} for cid in cell_ids]},
             headers={"Idempotency-Key": uuid.uuid4().hex},
         )
-        self.wait_for_completed_run()
+        run_id = json.loads(body)["id"]
+        self._recv_until(lambda event: is_completed_run(event, run_id))
 
     def setup_cells(
         self,
@@ -374,7 +361,13 @@ def _normalize(body: str) -> list[str]:
 def session(_server: str) -> Generator[_Session, None, None]:
     s = _Session(_server)
     try:
-        s._recv_until(lambda m: m.get("op") == "kernel-ready", timeout_s=60.0)
+        s._recv_until(
+            lambda event: (
+                event["event"] == "marimo"
+                and event["data"]["marimo"]["op"] == "kernel-ready"
+            ),
+            timeout_s=60.0,
+        )
         yield s
     finally:
         s.close()
