@@ -196,3 +196,40 @@ if __name__ == "__main__":
 
     mf007_errors = [e for e in errors if e.code == "MF007"]
     assert len(mf007_errors) == 0
+
+
+def test_markdown_dedent_no_false_positive_after_line_separator():
+    """Regression test for #12026: a cell containing \u2028 in a string
+    must not shift the AST-indexed line window used for the markdown
+    cell below it, which would falsely flag it as overly dedented."""
+    code = """
+import marimo
+
+__generated_with = "0.17.0"
+app = marimo.App()
+
+
+@app.cell
+def _():
+    s = "a\u2028b"
+    return (s,)
+
+
+@app.cell
+def _(mo):
+    mo.md(\"""
+    # Already dedented
+
+    This is correct.
+    \"\"")
+    return
+
+
+if __name__ == "__main__":
+    app.run()
+"""
+    notebook = parse_notebook(code, filepath="notebook.py")
+    errors = lint_notebook(notebook, code)
+
+    mf007_errors = [e for e in errors if e.code == "MF007"]
+    assert mf007_errors == []

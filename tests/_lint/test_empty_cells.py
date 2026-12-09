@@ -23,3 +23,14 @@ def test_empty_cells_detection_snapshot():
         error_output.append(error.format())
 
     snapshot("empty_cells.txt", "\n".join(error_output))
+
+
+def test_is_only_comments_with_unicode_line_separator():
+    """Regression test for #12026: a comment containing \u2028 is a
+    single line for tokenize, so _is_only_comments must not split it
+    into a second, non-comment line."""
+    from marimo._lint.rules.formatting.empty_cells import EmptyCellRule
+
+    rule = EmptyCellRule()
+    assert rule._is_only_comments("# note\u2028continued from a PDF") is True
+    assert rule._is_only_comments("# note\nx = 1") is False
