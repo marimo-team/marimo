@@ -72,6 +72,8 @@ class LspServer(ABC):
 
 
 class BaseLspServer(LspServer):
+    log_file_name: str | None = None
+
     def __init__(self, port: int) -> None:
         self.port = port
         self.process: subprocess.Popen[str] | None = None
@@ -80,7 +82,9 @@ class BaseLspServer(LspServer):
         self._started_at: float | None = None  # Unix timestamp
         self._start_lock = asyncio.Lock()
         self._last_validation_error: str | None = None
-        self.log_file = _loggers.get_log_directory() / f"{self.id}.log"
+        self.log_file = _loggers.get_log_directory() / (
+            self.log_file_name or f"{self.id}.log"
+        )
 
     @server_tracer.start_as_current_span("lsp_server.start")
     async def start(self) -> AlertNotification | None:
@@ -509,9 +513,7 @@ class BaseLspServer(LspServer):
 class CopilotLspServer(BaseLspServer):
     id = "copilot"
 
-    def __init__(self, port: int) -> None:
-        super().__init__(port)
-        self.log_file = _loggers.get_log_directory() / "github-copilot-lsp.log"
+    log_file_name = "github-copilot-lsp.log"
 
     def validate_requirements(self) -> str | Literal[True]:
         if not DependencyManager.which("node"):
@@ -664,9 +666,7 @@ class PyLspServer(BaseLspServer):
 class BasedpyrightServer(BaseLspServer):
     id = "basedpyright"
 
-    def __init__(self, port: int) -> None:
-        super().__init__(port)
-        self.log_file = _loggers.get_log_directory() / "basedpyright-lsp.log"
+    log_file_name = "basedpyright-lsp.log"
 
     async def start(self) -> AlertNotification | None:
         # basedpyright is not required, so we don't want to alert or fail if it is not installed
@@ -712,9 +712,7 @@ class BasedpyrightServer(BaseLspServer):
 class TyServer(BaseLspServer):
     id = "ty"
 
-    def __init__(self, port: int) -> None:
-        super().__init__(port)
-        self.log_file = _loggers.get_log_directory() / "ty-lsp.log"
+    log_file_name = "ty-lsp.log"
 
     async def start(self) -> AlertNotification | None:
         # ty is not required, so we don't want to alert or fail if it is not installed
@@ -773,9 +771,7 @@ class TyServer(BaseLspServer):
 class PyreflyServer(BaseLspServer):
     id = "pyrefly"
 
-    def __init__(self, port: int) -> None:
-        super().__init__(port)
-        self.log_file = _loggers.get_log_directory() / "pyrefly-lsp.log"
+    log_file_name = "pyrefly-lsp.log"
 
     async def start(self) -> AlertNotification | None:
         # Pyrefly is not required, so we don't want to alert or fail if it is not installed
