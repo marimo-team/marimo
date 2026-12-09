@@ -13,6 +13,7 @@ on:
       - "tsconfig.json"
       - ".github/actions/install/**"
       - "marimo/_core/protocol/**"
+      - "marimo/_server/extensions/**/_generated.py"
       - "tests/_core/test_protocol.py"
       - "tests/_core/test_protocol_calls.py"
       - "tests/_lint/test_host_protocol_documents.py"

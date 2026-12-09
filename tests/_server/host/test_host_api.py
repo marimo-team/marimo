@@ -498,7 +498,12 @@ async def test_the_catalog_stream_sends_a_snapshot_then_changes(
         harness.app, "GET", "/events", headers=AUTH
     )
     await wait_for(response, until_ready)
-    assert response.names() == ["host", "project", "notebook", "ready"]
+    assert response.names() == [
+        "host",
+        "project",
+        "notebook",
+        "ready",
+    ]
     assert "id" not in response.records[0]
     cursor = response.records[-1]["id"]
 
@@ -590,6 +595,8 @@ async def test_a_notebook_stream_attaches_the_client(harness: Harness) -> None:
         "document",
         "analysis",
         "attachment",
+        "marimo.breakpoints",
+        "marimo.configuration",
         "ready",
     ]
     assert response.records[2]["data"]["document"]["order"] == [
@@ -1240,6 +1247,20 @@ async def test_execution_permissions_are_independent(
             assert len(harness.backend().calls) == calls_before
 
 
+async def test_breakpoints_can_be_set_before_starting_a_runtime(
+    harness: Harness,
+) -> None:
+    response = await finished(
+        harness.app,
+        "PUT",
+        f"/extensions/marimo.breakpoints/notebooks/{harness.notebook_id}",
+        headers=key("set"),
+        body=b'{"cells":{"a":[3,1,3]}}',
+    )
+    assert response.status == 200
+    assert response.json() == {"cells": {"a": [1, 3]}}
+
+
 async def test_runtime_interrupt_over_http(harness: Harness) -> None:
     app, nid = harness.app, harness.notebook_id
     interrupt = f"/notebooks/{nid}/runtime/interrupt"
@@ -1833,6 +1854,8 @@ async def test_the_notebook_stream_carries_cells_then_the_document(
         "cell",
         "document",
         "attachment",
+        "marimo.breakpoints",
+        "marimo.configuration",
         "ready",
     ]
     assert names.count("analysis") == 1
@@ -2802,3 +2825,84 @@ def test_legacy_execution_does_not_start_a_cataloged_notebook(
     }
     assert harness.backends == {}
     assert "set-cookie" not in response.headers
+
+
+async def test_configuration_extension_http_errors_and_notebook_context(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = harness.root / "user.toml"
+    path.write_text('[display]\ntheme = "light"\n')
+    view = (
+        await harness.bridge.extensions(harness.notebook_id)
+    )._configuration
+    assert view is not None
+    store = view.manager.user_config_mgr
+    monkeypatch.setattr(store, "get_config_path", lambda: str(path))
+    store.changed()
+    configuration_path = (
+        f"/extensions/marimo.configuration/notebooks/{harness.notebook_id}"
+    )
+    changes = {
+        "source_id": "user",
+        "changes": [{"path": ["display", "theme"], "value": "dark"}],
+    }
+    write = key("config-http")
+    response = await finished(
+        harness.app,
+        "PATCH",
+        configuration_path,
+        headers=write,
+        body=json.dumps(changes).encode(),
+    )
+    assert response.status == 200
+    assert response.json()["effective_config"]["display"]["theme"] == "dark"
+    retry = await finished(
+        harness.app,
+        "PATCH",
+        configuration_path,
+        headers=write,
+        body=json.dumps(changes).encode(),
+    )
+    assert retry.json() == response.json()
+    changes["changes"][0]["value"] = "invalid"
+    invalid = await finished(
+        harness.app,
+        "PATCH",
+        configuration_path,
+        headers=key("invalid-config"),
+        body=json.dumps(changes).encode(),
+    )
+    assert invalid.status == 400
+    assert invalid.headers["content-type"] == "application/problem+json"
+    assert invalid.json()["type"] == "urn:marimo:problem:invalid-request"
+    assert invalid.json()["detail"].startswith("display.theme: ")
+    assert path.read_text() == '[display]\ntheme = "dark"\n'
+    changes["changes"] = [{"path": ["display", "theme"], "unset": True}]
+    response = await finished(
+        harness.app,
+        "PATCH",
+        f"/extensions/marimo.configuration/notebooks/{harness.notebook_id}",
+        headers=key("notebook-config"),
+        body=json.dumps(changes).encode(),
+    )
+    assert response.status == 200
+    assert response.json()["source_values"]["user"] == {"display": {}}
+    assert (
+        await harness.host.notebook(harness.notebook_id)
+    ).live_runtime is None
+    removed = await finished(
+        harness.app,
+        "PATCH",
+        "/extensions/marimo.configuration/global",
+        headers=key("no-global"),
+        body=b"{}",
+    )
+    assert removed.status == 404
+    malformed = await finished(
+        harness.app,
+        "PATCH",
+        configuration_path,
+        headers=key("bad-config-body"),
+        body=b"{",
+    )
+    assert malformed.status == 400

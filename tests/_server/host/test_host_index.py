@@ -265,6 +265,8 @@ def test_untitled_notebooks_offer_editing_and_the_runtime(
     assert set(index.untitled("__new__editor").operations) == {
         "notebook.edit",
         "notebook.emit",
+        "notebook.extensions.breakpoints.replace",
+        "notebook.extensions.configuration.set",
         "runtime.start",
         "runtime.stop",
         "runtime.restart",

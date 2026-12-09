@@ -10,6 +10,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from marimo._config.config import DEFAULT_CONFIG
+from marimo._config.manager import MarimoConfigManager, UserConfigStore
 from marimo._core import backend as be
 from marimo._messaging.notebook import NotebookDocument
 from marimo._messaging.notification import NotificationMessage
@@ -116,6 +117,7 @@ class FakeManager:
     mode = SessionMode.EDIT
 
     def __init__(self) -> None:
+        self.config_manager = MarimoConfigManager(UserConfigStore())
         self.sessions: dict[str, FakeSession] = {}
         self.event_bus = SessionEventBus()
         self.workspace: Any = MagicMock()

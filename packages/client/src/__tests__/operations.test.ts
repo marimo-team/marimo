@@ -18,8 +18,10 @@ function readFixture(name: string): unknown {
 }
 
 describe("operations", () => {
-  it("names every operation in the spec", () => {
-    expectTypeOf<OperationId>().toEqualTypeOf<
+  it("names the portable operations", () => {
+    expectTypeOf<
+      Exclude<OperationId, `notebook.extensions.${string}`>
+    >().toEqualTypeOf<
       | "events"
       | "notebook.create"
       | "notebook.update"

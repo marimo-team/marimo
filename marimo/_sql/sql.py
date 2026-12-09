@@ -45,7 +45,7 @@ from marimo._utils.narwhals_utils import can_narwhalify_lazyframe
 def _standalone_sql_limit(directory: str) -> int | None:
     # Standalone queries share file settings without creating a config file.
     manager = MarimoConfigManager(
-        UserConfigStore(create_if_missing=False),
+        UserConfigStore(),
         PyprojectConfigReader(directory),
     )
     return default_if_unset(

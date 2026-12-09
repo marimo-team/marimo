@@ -118,48 +118,25 @@ def test_refresh_session(client: TestClient) -> None:
 
 
 @pytest.mark.parametrize("refresh", [False, True])
-def test_breakpoints_follow_the_server_session(
+def test_notebook_breakpoints_survive_restart(
     client: TestClient, refresh: bool
 ) -> None:
-    with client.websocket_connect(
-        _create_ws_url("breakpoints-1")
-    ) as websocket:
-        assert receive_until("breakpoints", websocket)["data"] == {
-            "op": "breakpoints",
-            "breakpoints": {},
-        }
-        for breakpoints in ({"cell1": [1, 3]}, {"cell2": [2]}):
-            response = client.post(
-                "/api/kernel/pdb/breakpoints",
-                headers=headers("breakpoints-1"),
-                json={"breakpoints": breakpoints},
-            )
-            assert response.status_code == 200, response.text
-
-    session_id = "breakpoints-2" if refresh else "breakpoints-1"
-    with client.websocket_connect(_create_ws_url(session_id)) as websocket:
-        assert receive_until("breakpoints", websocket)["data"] == {
-            "op": "breakpoints",
-            "breakpoints": {"cell2": [2]},
-        }
-        response = client.post(
-            "/api/kernel/pdb/breakpoints",
-            headers=headers(session_id),
-            json={"breakpoints": {}},
+    kind = "marimo.breakpoints"
+    breakpoints = {"cells": {"cell2": [2]}}
+    with client.websocket_connect(_create_ws_url("editor")) as websocket:
+        notebook_id = receive_event(websocket, "notebook")["notebook"]["id"]
+        assert receive_event(websocket, kind)[kind] == {"cells": {}}
+        receive_until("kernel-ready", websocket)
+        response = client.put(
+            f"/api/marimo/v1/extensions/marimo.breakpoints/notebooks/{notebook_id}",
+            headers={**headers("editor"), "Idempotency-Key": "set-lines"},
+            json=breakpoints,
         )
         assert response.status_code == 200, response.text
 
+    session_id = "refreshed" if refresh else "editor"
     with client.websocket_connect(_create_ws_url(session_id)) as websocket:
-        assert receive_until("breakpoints", websocket)["data"] == {
-            "op": "breakpoints",
-            "breakpoints": {},
-        }
-        response = client.post(
-            "/api/kernel/pdb/breakpoints",
-            headers=headers(session_id),
-            json={"breakpoints": {"cell2": [2]}},
-        )
-        assert response.status_code == 200, response.text
+        assert receive_event(websocket, kind)[kind] == breakpoints
 
     response = client.post(
         "/api/home/shutdown_session",
@@ -168,12 +145,9 @@ def test_breakpoints_follow_the_server_session(
     )
     assert response.status_code == 200, response.text
     with client.websocket_connect(_create_ws_url(session_id)) as websocket:
-        ready = receive_notification(websocket)["data"]
-        assert ready["resumed"] is False
-        assert receive_until("breakpoints", websocket)["data"] == {
-            "op": "breakpoints",
-            "breakpoints": {},
-        }
+        assert receive_event(websocket, kind)[kind] == breakpoints
+        ready = receive_until("kernel-ready", websocket)
+        assert ready["data"]["resumed"] is False
 
 
 def test_refresh_resumes_directory_workspace_session(

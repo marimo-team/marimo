@@ -6,12 +6,14 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, get_args
 
 from marimo._core import protocol
+from marimo._server.extensions import api as extensions
 
 if TYPE_CHECKING:
     from starlette.requests import HTTPConnection
 
 OBJECT_KINDS = frozenset(get_args(get_args(protocol.ObjectKind)[0])) | {
-    "marimo"
+    "marimo",
+    *extensions.KINDS,
 }
 
 

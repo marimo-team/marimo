@@ -260,6 +260,7 @@ def start(
         lsp_composite_server = CompositeLspServer(
             config_reader=config_reader,
             min_port=DEFAULT_PORT + 400,
+            editor_port=port,
         )
 
     if watch and config_reader.is_auto_save_enabled:

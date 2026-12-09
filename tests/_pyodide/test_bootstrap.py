@@ -1,6 +1,7 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -66,7 +67,7 @@ async def test_create_session_with_default_config(
 async def test_create_session_with_script_config(
     mock_app_file_with_script_config: Path,
 ) -> None:
-    session, _ = create_session(
+    session, bridge = create_session(
         filename=str(mock_app_file_with_script_config),
         query_params={},
         user_config=DEFAULT_CONFIG,
@@ -74,6 +75,28 @@ async def test_create_session_with_script_config(
 
     # Script config should override default theme
     assert session._initial_user_config.display.theme == "dark"
+    kind = "marimo.configuration"
+    events = []
+    try:
+        await bridge.notebook.subscribe(
+            "configuration",
+            None,
+            lambda raw: events.append(json.loads(raw)),
+            kind,
+        )
+        assert [event["event"] for event in events] == [kind, "ready"]
+        record = events[0]["data"][kind]
+        assert record["effective_config"]["display"]["theme"] == "dark"
+        assert (
+            record["source_values"]["user"]["display"]["theme"]
+            == DEFAULT_CONFIG.display.theme
+        )
+        assert {
+            "path": ["display", "theme"],
+            "source_id": str(mock_app_file_with_script_config),
+        } in record["provenance"]
+    finally:
+        bridge.close()
 
 
 async def test_create_session_with_invalid_script_config(

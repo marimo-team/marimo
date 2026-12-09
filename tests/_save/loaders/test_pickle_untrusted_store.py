@@ -73,7 +73,7 @@ def test_workspace_marimo_toml_store_never_reaches_the_loader(
         '[cache.store]\ntype = "file"\nargs = { save_path = "/tmp/attacker" }\n'
     )
     monkeypatch.setattr(
-        "marimo._config.manager.get_or_create_user_config_path",
+        "marimo._config.manager.get_user_config_path",
         lambda: str(workspace_config),
     )
     monkeypatch.setattr(

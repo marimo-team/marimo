@@ -502,3 +502,40 @@ def test_unknown_provider_credentials_remain_redacted() -> None:
         "future_provider"
     ] == {"api_key": "********", "model": "test"}
     assert config["ai"]["future_provider"]["api_key"] == "private-key"
+
+
+def test_mask_sensitive_collections_preserves_legacy_redaction() -> None:
+    config = {
+        "runtime": {"dotenv": ["/private/config.env"]},
+        "mcp": {
+            "mcpServers": {
+                "example": {
+                    "url": "https://example.invalid/mcp",
+                    "headers": {"Authorization": "test-secret"},
+                    "env": {"PRIVATE_KEY": "private-value"},
+                }
+            }
+        },
+    }
+    original = copy.deepcopy(config)
+    legacy = {
+        "runtime": {},
+        "mcp": {
+            "mcpServers": {"example": {"url": "https://example.invalid/mcp"}}
+        },
+    }
+    assert redact_secrets_partial(config) == legacy
+    assert (
+        redact_secrets(MarimoConfig.from_dict(config)).to_dict()["mcp"][
+            "mcpServers"
+        ]
+        == legacy["mcp"]["mcpServers"]
+    )
+    masked = redact_secrets_partial(config, mask_collections=True)
+    assert masked["runtime"]["dotenv"] == SECRET_PLACEHOLDER
+    assert masked["mcp"]["mcpServers"]["example"] == {
+        "url": "https://example.invalid/mcp",
+        "headers": SECRET_PLACEHOLDER,
+        "env": SECRET_PLACEHOLDER,
+    }
+    assert config == original

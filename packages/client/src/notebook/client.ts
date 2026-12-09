@@ -1,11 +1,14 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import { notebookExtensions } from "../operations.ts";
 import type * as Protocol from "../protocol.ts";
 import type { NotebookKind } from "../kinds.ts";
 import {
   below,
+  bindNotebookExtension,
   type CallTarget,
   type ClientOptions,
+  type ExtensionId,
   type MutationOptions,
   type OperationCall,
   type OperationsBelow,
@@ -32,7 +35,7 @@ interface SaveOptions extends DecisionOptions {
 
 type Scope = "/notebooks/{notebook_id}";
 
-type NotebookOperationId = OperationsBelow<Scope>;
+type NotebookOperationId = OperationsBelow<Scope> | ExtensionId;
 
 /**
  * A notebook operation as one message, the parts of its request without a URL.
@@ -52,6 +55,15 @@ class NotebookOperations {
 
   public constructor(target: Target<Scope> | CallTarget<Scope>) {
     this.#target = target;
+  }
+
+  public get extensions() {
+    const target = this.#target;
+    return notebookExtensions(
+      "send" in target
+        ? bindNotebookExtension(target)
+        : bindNotebookExtension(target.url, target.client),
+    );
   }
 
   /** Rename or move the notebook. */

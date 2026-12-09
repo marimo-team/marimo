@@ -193,7 +193,6 @@ function handleNotification(
       case "focus-cell":
       case "pdb-input":
       case "pdb-output":
-      case "breakpoints":
       case "active-line":
       case "data-column-preview":
       case "sql-table-preview":

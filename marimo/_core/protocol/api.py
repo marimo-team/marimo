@@ -591,7 +591,7 @@ _T = TypeVar("_T")
 _E = TypeVar("_E")
 
 
-def _answered(
+def answered(
     status: int, outcome: result.Result[_T, _E]
 ) -> result.Result[tuple[int, _T], _E]:
     if outcome.ok:
@@ -615,47 +615,45 @@ class Api(Generic[_ContextT_contra]):
     async def handle(self, call: Call, context: _ContextT_contra) -> Result:
         match call:
             case Host.Create.Call():
-                return _answered(201, await self._host.create(call, context))
+                return answered(201, await self._host.create(call, context))
             case Notebook.Delete.Call():
-                return _answered(
+                return answered(
                     204, await self._notebook.delete(call, context)
                 )
             case Notebook.Edit.Call():
-                return _answered(200, await self._notebook.edit(call, context))
+                return answered(200, await self._notebook.edit(call, context))
             case Notebook.Open.Call():
-                return _answered(200, await self._notebook.open(call, context))
+                return answered(200, await self._notebook.open(call, context))
             case Notebook.Reply.Call():
-                return _answered(
-                    200, await self._notebook.reply(call, context)
-                )
+                return answered(200, await self._notebook.reply(call, context))
             case Notebook.Interrupt.Call():
-                return _answered(
+                return answered(
                     202, await self._notebook.interrupt(call, context)
                 )
             case Notebook.Cancel.Call():
-                return _answered(
+                return answered(
                     202, await self._notebook.cancel(call, context)
                 )
             case Notebook.Restart.Call():
-                return _answered(
+                return answered(
                     202, await self._notebook.restart(call, context)
                 )
             case Notebook.Run.Call():
-                return _answered(202, await self._notebook.run(call, context))
+                return answered(202, await self._notebook.run(call, context))
             case Notebook.Execute.Call():
-                return _answered(
+                return answered(
                     202, await self._notebook.execute(call, context)
                 )
             case Notebook.Start.Call():
                 return await self._notebook.start(call, context)
             case Notebook.Stop.Call():
-                return _answered(202, await self._notebook.stop(call, context))
+                return answered(202, await self._notebook.stop(call, context))
             case Notebook.Save.Call():
-                return _answered(200, await self._notebook.save(call, context))
+                return answered(200, await self._notebook.save(call, context))
             case Notebook.Update.Call():
-                return _answered(
+                return answered(
                     200, await self._notebook.update(call, context)
                 )
             case Notebook.Emit.Call():
-                return _answered(204, await self._notebook.emit(call, context))
+                return answered(204, await self._notebook.emit(call, context))
         assert_never(call)

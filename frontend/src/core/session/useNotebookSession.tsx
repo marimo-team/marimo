@@ -7,7 +7,7 @@ import { toast } from "@/components/ui/use-toast";
 import { notebookAtom, useReducerActions } from "@/core/cells/cells";
 import { useStagedAICellsActions } from "@/core/ai/staged-cells";
 import { followDocument } from "@/core/cells/document";
-import { SCRATCH_CELL_ID, type CellId } from "@/core/cells/ids";
+import { SCRATCH_CELL_ID } from "@/core/cells/ids";
 import { AUTOCOMPLETER } from "@/core/codemirror/completion/Autocompleter";
 import { createDocumentModel } from "@/core/notebook/document";
 import type { NotificationPayload } from "@/core/kernel/messages";
@@ -21,14 +21,11 @@ import { logNever } from "@/utils/assertNever";
 import { prettyError } from "@/utils/errors";
 import { safeExtractSetUIElementMessageBuffers } from "@/utils/json/base64";
 import { Logger } from "@/utils/Logger";
-import { Objects } from "@/utils/objects";
 import { reloadSafe } from "@/utils/reload-safe";
 import { useAlertActions } from "../alerts/state";
 import { cacheInfoAtom } from "../cache/requests";
-import { useRunsActions } from "../cells/runs";
 import { focusAndScrollCellOutputIntoView } from "../cells/scrollCellIntoView";
 import {
-  breakpointsAtom,
   pendingPdbInputAtom,
   setActiveLine,
 } from "../codemirror/cells/debugger-state";
@@ -73,12 +70,8 @@ import {
 } from "../storage/request-registry";
 import { useStorageActions } from "../storage/state";
 import { variableBindingsAtom } from "../variables/state";
-import {
-  activeDocumentModelAtom,
-  confirmedDocumentAtom,
-} from "./active-notebook";
+import { activeDocumentModelAtom } from "./active-notebook";
 import { completedAt, startedAt } from "@/core/notebook/replica";
-import { executionSource } from "@/core/executions";
 import { embeddedSnapshotAtom } from "./embedded";
 import { WebSocketClosedReason, ConnectionState } from "./types";
 
@@ -95,7 +88,6 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
     resetCellRuntimes,
   } = useReducerActions();
   const { reconcileStagedCells } = useStagedAICellsActions();
-  const { addExecution } = useRunsActions();
   const setInitialRunCompleted = useSetAtom(initialRunCompletedAtom);
   const { addColumnPreview, addDatasets, removeDatasetsForVariables } =
     useDatasetsActions();
@@ -319,16 +311,6 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
       case "focus-cell":
         focusAndScrollCellOutputIntoView(msg.data.cell_id);
         return;
-      case "breakpoints":
-        store.set(
-          breakpointsAtom,
-          new Map(
-            Objects.entries<CellId, number[]>(msg.data.breakpoints).map(
-              ([cellId, lines]) => [cellId, new Set(lines)],
-            ),
-          ),
-        );
-        return;
       case "active-line":
         setActiveLine(
           msg.data.line == null
@@ -393,11 +375,6 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
           },
         });
       }
-      addExecution({
-        record,
-        code: executionSource(record, store.get(confirmedDocumentAtom)?.cells),
-        receivedAt: timestamp,
-      });
     },
     onNotification: (notification) => {
       try {

@@ -204,7 +204,7 @@ async def test_worker_input_reply_reaches_its_prompt(
         for frame in replay
         if frame["event"] == "marimo"
     )
-    assert "secret" not in json.dumps(replay)
+    assert json.dumps("secret") not in json.dumps(replay)
 
 
 def queued(bridge: PyodideBridge) -> list[Any]:

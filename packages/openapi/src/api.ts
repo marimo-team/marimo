@@ -2146,6 +2146,10 @@ export interface paths {
     };
     get?: never;
     put?: never;
+    /**
+     * @deprecated
+     * @description Use the notebook.extensions.breakpoints.replace operation.
+     */
     post: {
       parameters: {
         query?: never;
@@ -3875,17 +3879,6 @@ export interface components {
       profile_name?: string;
       /** @description the AWS region to use */
       region_name?: string;
-    };
-    /**
-     * BreakpointsNotification
-     * @description The session's complete breakpoint set, restored on connection.
-     */
-    BreakpointsNotification: {
-      breakpoints: {
-        [key: string]: number[];
-      };
-      /** @enum {unknown} */
-      op: "breakpoints";
     };
     /**
      * CacheConfig
@@ -6213,7 +6206,6 @@ export interface components {
       | components["schemas"]["PdbOutputNotification"]
       | components["schemas"]["ConsoleInputsClearedNotification"]
       | components["schemas"]["PdbInputNotification"]
-      | components["schemas"]["BreakpointsNotification"]
       | components["schemas"]["ActiveLineNotification"]
       | components["schemas"]["ConsumerCapabilitiesNotification"];
     /**
@@ -7605,6 +7597,7 @@ export interface components {
     _AppConfig: {
       /** @default null */
       app_title?: string | null;
+      /** @default [] */
       auto_download?: ("html" | "ipynb" | "markdown")[];
       /** @default null */
       css_file?: string | null;

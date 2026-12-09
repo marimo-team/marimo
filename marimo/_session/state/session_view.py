@@ -14,7 +14,6 @@ from marimo._data.models import DataSourceConnection, DataTable
 from marimo._messaging.cell_output import CellChannel, CellOutput
 from marimo._messaging.mimetypes import KnownMimeType, MimeBundleTuple
 from marimo._messaging.notification import (
-    BreakpointsNotification,
     CallbackOutputNotification,
     CellNotification,
     ConsoleInputsClearedNotification,
@@ -54,7 +53,6 @@ from marimo._runtime.commands import (
     ExecuteCellsCommand,
     ModelCommand,
     ModelUpdateMessage,
-    SetBreakpointsCommand,
     SyncGraphCommand,
     UpdateAgentAttachmentsCommand,
     UpdateUIElementCommand,
@@ -244,7 +242,6 @@ class SessionView:
         self.variable_values: dict[str, VariableValue] = {}
         # Map of object id to value.
         self.ui_values: dict[str, Any] = {}
-        self.breakpoints = BreakpointsNotification(breakpoints={})
         self.pending_pdb_input: PdbInputNotification | None = None
         # Map of cell id to the last code that was executed in that cell.
         self.last_executed_code: dict[CellId_t, str] = {}
@@ -277,6 +274,7 @@ class SessionView:
         # Auto-saving
         self.auto_export_state = AutoExportState()
         self._auto_export_html_layout: LayoutConfig | None = None
+        self._auto_export_html_asset_url: str | None = None
 
     def _add_ui_value(self, name: str, value: Any) -> None:
         self.ui_values[name] = value
@@ -308,10 +306,6 @@ class SessionView:
         if isinstance(request, UpdateUIElementCommand):
             for object_id, value in request.ids_and_values:
                 self._add_ui_value(object_id, value)
-        elif isinstance(request, SetBreakpointsCommand):
-            self.breakpoints = BreakpointsNotification(
-                breakpoints=request.breakpoints
-            )
         elif isinstance(request, (ExecuteCellsCommand, SyncGraphCommand)):
             for execution_request in request.execution_requests:
                 self._add_last_run_code(execution_request)
@@ -1008,7 +1002,7 @@ class SessionView:
     def _notebook_notifications(
         self, scope: SnapshotScope
     ) -> list[NotificationMessage]:
-        all_notifications: list[NotificationMessage] = [self.breakpoints]
+        all_notifications: list[NotificationMessage] = []
         if scope == "full" and self.variable_notifications.variables:
             all_notifications.append(self.variable_notifications)
         if scope == "full" and self.variable_values:
@@ -1084,6 +1078,7 @@ class SessionView:
         self,
         layout: LayoutConfig | None = None,
         *,
+        asset_url: str | None = None,
         generation: int | None = None,
     ) -> bool:
         if not self.auto_export_state.mark_exported(
@@ -1091,11 +1086,16 @@ class SessionView:
         ):
             return False
         self._auto_export_html_layout = copy.deepcopy(layout)
+        self._auto_export_html_asset_url = asset_url
         return True
 
-    def needs_auto_export_html(self, layout: LayoutConfig | None) -> bool:
-        return self.needs_export("html") or (
-            layout != self._auto_export_html_layout
+    def needs_auto_export_html(
+        self, layout: LayoutConfig | None, *, asset_url: str | None = None
+    ) -> bool:
+        return (
+            self.needs_export("html")
+            or layout != self._auto_export_html_layout
+            or asset_url != self._auto_export_html_asset_url
         )
 
     def mark_auto_export_md(self, *, generation: int | None = None) -> bool:
