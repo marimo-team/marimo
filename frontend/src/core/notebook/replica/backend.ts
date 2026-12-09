@@ -19,7 +19,7 @@ export interface NotebookBackend {
     NotebookClient,
     "edit" | "emit" | "save" | "run" | "input" | "interrupt"
   > &
-    Partial<Pick<NotebookClient, "extensions">>;
+    Partial<Pick<NotebookClient, "extensions" | "updateModel" | "sendModel">>;
   /** Whether the host is reachable before an explicit reconnect. Absent means always. */
   checkHealth?(): Promise<boolean>;
 }

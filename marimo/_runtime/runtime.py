@@ -77,6 +77,7 @@ from marimo._messaging.notification import (
 )
 from marimo._messaging.notification_utils import (
     CellNotificationUtils,
+    broadcast_model_outcome,
     broadcast_notification,
 )
 from marimo._messaging.streams import (
@@ -87,7 +88,7 @@ from marimo._messaging.streams import (
     ThreadSafeStdout,
     ThreadSafeStream,
 )
-from marimo._messaging.tracebacks import write_traceback
+from marimo._messaging.tracebacks import format_exception, write_traceback
 from marimo._messaging.types import (
     KernelMessage,
     KernelStreams,
@@ -126,9 +127,11 @@ from marimo._runtime.commands import (
     ExecuteCellCommand,
     ExecuteStaleCellsCommand,
     InvokeFunctionCommand,
+    InvokeModelFunctionCommand,
     OutOfBandCommand,
     SetBreakpointsCommand,
     UpdateCellConfigCommand,
+    UpdateModelCommand,
     UpdateUIElementCommand,
     UpdateUserConfigCommand,
 )
@@ -145,6 +148,7 @@ from marimo._runtime.context.utils import get_mode
 from marimo._runtime.control_flow import MarimoInterrupt
 from marimo._runtime.execution import ExecutionAttempt
 from marimo._runtime.executor import Executor, resolve_executor
+from marimo._runtime.functions import InvalidModelFunctionArguments
 from marimo._runtime.input_override import getpass_override
 from marimo._runtime.kernel_request_handlers import KernelRequestHandlers
 from marimo._runtime.packages.module_registry import ModuleRegistry
@@ -2590,12 +2594,41 @@ class Kernel:
             MarimoConfig.from_dict(request.config)
         )
 
+    async def update_model(self, request: UpdateModelCommand) -> None:
+        registry = get_context().ui_element_registry
+        try:
+            component = registry.get_object(request.model_id)
+        except KeyError:
+            component = None
+        if component is not None and component._model_enabled:
+            if request.state.keys() == {"value"}:
+                await self.set_ui_element_value(
+                    UpdateUIElementCommand.from_ids_and_values(
+                        [
+                            (request.model_id, request.state["value"]),
+                        ]
+                    ),
+                    notify_frontend=False,
+                    model_request_id=request.request_id,
+                )
+                return
+        broadcast_model_outcome(
+            self.stream,
+            request.model_id,
+            outcome="applied"
+            if component is not None and not request.state
+            else "failed",
+            state={},
+            request_id=request.request_id,
+        )
+
     @kernel_tracer.start_as_current_span("set_ui_element_value")
     async def set_ui_element_value(
         self,
         request: UpdateUIElementCommand,
         *,
         notify_frontend: bool,
+        model_request_id: str | None = None,
     ) -> bool:
         """Set the value of a UI element bound to a global variable.
 
@@ -2603,6 +2636,7 @@ class Kernel:
 
         Args:
             request: The UI element update command.
+            model_request_id: The host request that must receive this write's outcome.
             notify_frontend: Whether to broadcast the new value back to
                 the frontend via a `marimo-ui-value-update` message.
                 Set `False` for user-initiated updates from the frontend
@@ -2672,9 +2706,7 @@ class Kernel:
             try:
                 component = ui_element_registry.get_object(object_id)
                 LOGGER.debug(
-                    "Setting value on UIElement with id %s, value %s",
-                    object_id,
-                    value,
+                    "Setting value on UIElement with id %s", object_id
                 )
             except KeyError:
                 # KeyError: A UI element may go out of scope if it was not
@@ -2691,7 +2723,16 @@ class Kernel:
             ):
                 try:
                     component._update(value)
-                except MarimoConvertValueException:
+                except MarimoConvertValueException as exc:
+                    if model_request_id is not None:
+                        broadcast_model_outcome(
+                            self.stream,
+                            object_id,
+                            outcome="failed",
+                            state={"value": component._value_frontend},
+                            request_id=model_request_id,
+                        )
+                        return False
                     # Internal marimo error
                     sys.stderr.write(
                         "An exception was raised when updating a UIElement's "
@@ -2699,23 +2740,17 @@ class Kernel:
                         "the below traceback and paste it in an "
                         "issue: https://github.com/marimo-team/marimo/issues\n"
                     )
-                    tmpio = io.StringIO()
-                    traceback.print_exc(file=tmpio)
-                    tmpio.seek(0)
-                    write_traceback(tmpio.read())
+                    write_traceback(format_exception(exc))
                     # Don't run referring elements of this UI element
                     continue
-                except Exception:
+                except Exception as exc:
                     # User's on_change handler an exception ...
                     sys.stderr.write(
                         "An exception was raised by a "
                         "UIElement's on_change handler:\n"
                     )
 
-                    tmpio = io.StringIO()
-                    traceback.print_exc(file=tmpio)
-                    tmpio.seek(0)
-                    write_traceback(tmpio.read())
+                    write_traceback(format_exception(exc))
                 else:
                     updated_components.append(component)
                     if notify_frontend:
@@ -2729,6 +2764,15 @@ class Kernel:
                             ),
                             self.stream,
                         )
+
+            if component._model_enabled:
+                broadcast_model_outcome(
+                    self.stream,
+                    object_id,
+                    outcome="applied",
+                    state={"value": component._value_frontend},
+                    request_id=model_request_id,
+                )
 
             bound_names = {
                 name
@@ -2774,7 +2818,7 @@ class Kernel:
         for component in updated_components:
             try:
                 component._on_update_completion()
-            except Exception:
+            except Exception as exc:
                 # Internal marimo error
                 sys.stderr.write(
                     "An exception was raised when completing a UIElement's"
@@ -2782,10 +2826,7 @@ class Kernel:
                     "Please copy the below traceback and paste it in an "
                     "issue: https://github.com/marimo-team/marimo/issues\n"
                 )
-                tmpio = io.StringIO()
-                traceback.print_exc(file=tmpio)
-                tmpio.seek(0)
-                write_traceback(tmpio.read())
+                write_traceback(format_exception(exc))
 
         return bool(updated_components) or bool(referring_cells)
 
@@ -2829,6 +2870,22 @@ class Kernel:
         function = ctx.function_registry.get_function(
             request.namespace, request.function_name
         )
+        is_model_call = isinstance(request, InvokeModelFunctionCommand)
+        if is_model_call:
+            try:
+                model = ctx.ui_element_registry.get_object(
+                    UIElementId(request.namespace)
+                )
+            except KeyError:
+                model = None
+            if function is None or model is None or not model._model_enabled:
+                return (
+                    HumanReadableStatus(
+                        code="error", title="Function not found"
+                    ),
+                    None,
+                    False,
+                )
         error_title, error_message = "", ""
 
         def debug(title: str, message: str) -> None:
@@ -2896,7 +2953,8 @@ class Kernel:
                 # TODO(akshayka): Do UI elements created in function calls
                 # get cleared from the FE registry? This could be a leak.
                 try:
-                    response = cast(JSONType, function(request.args))
+                    call = function.call_model if is_model_call else function
+                    response = cast(JSONType, call(request.args))
                     if asyncio.iscoroutine(response):
                         response = await response
                         return HumanReadableStatus(code="ok"), response, found
@@ -2910,6 +2968,19 @@ class Kernel:
                     error_message = f"Function call ({request.function_name}) was interrupted by the user"
                     debug(error_title, error_message)
                 except Exception as e:
+                    if is_model_call and isinstance(
+                        e, InvalidModelFunctionArguments
+                    ):
+                        raise
+                    if is_model_call:
+                        return (
+                            HumanReadableStatus(
+                                code="error",
+                                message="The model function failed",
+                            ),
+                            None,
+                            found,
+                        )
                     error_title = "Exception"
                     error_message = f"Function call (name: {request.function_name}, args: {request.args}) failed with exception {e!s}"
                     LOGGER.info(error_message, exc_info=True)

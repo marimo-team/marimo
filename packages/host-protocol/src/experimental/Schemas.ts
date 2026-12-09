@@ -7,9 +7,14 @@ export { Analysis, CellAnalysis, CellDiagnostic } from "./features/analysis.ts";
 export { EmitRequest } from "./features/emit.ts";
 export {
   Model,
+  ModelAccepted,
   ModelId,
   ModelOutcome,
+  ModelPayload,
+  ModelSendRequested,
   ModelUpdate,
   ModelUpdateRequested,
+  SendModelRequest,
+  UpdateModelRequest,
 } from "./features/model.ts";
 export const { ObjectKind } = events;

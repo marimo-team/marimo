@@ -387,6 +387,11 @@ def _connection_may_call(request: Request, operation: _Operation) -> bool:
     )
     return (
         capabilities.interact
-        if operation is api.Notebook.Reply
+        if operation
+        in (
+            api.Notebook.Reply,
+            api.Notebook.UpdateModel,
+            api.Notebook.SendModel,
+        )
         else capabilities.edit
     )

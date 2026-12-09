@@ -14,7 +14,6 @@ from marimo._data.get_datasets import (
     has_updates_to_datasource,
 )
 from marimo._dependencies.dependencies import DependencyManager
-from marimo._messaging.cell_output import CellChannel
 from marimo._messaging.errors import (
     MarimoExceptionRaisedError,
     MarimoInterruptionError,
@@ -44,6 +43,7 @@ from marimo._runtime.context.types import (
 )
 from marimo._runtime.context.utils import get_mode
 from marimo._runtime.control_flow import MarimoInterrupt, MarimoStopError
+from marimo._runtime.output._output import broadcast_output
 from marimo._runtime.runner import cell_runner
 from marimo._runtime.runner.hook_context import PostExecutionHookContext
 from marimo._runtime.runner.hooks import PostExecutionHook
@@ -275,13 +275,14 @@ def _store_reference_to_output(
     # anywidgets alive — their comm is closed on GC).
     # The _repr_mimebundle_ check is intentionally broad; the cost
     # is just one extra reference that's cleared on re-run.
-    if isinstance(run_result.output, UIElement):
-        cell.set_output(run_result.output)
-    elif run_result.output is not None:
-        if contains_instance(run_result.output, UIElement) or callable(
-            getattr(run_result.output, "_repr_mimebundle_", None)
-        ):
-            cell.set_output(run_result.output)
+    output = run_result.output
+    if output is not None:
+        retain = (
+            isinstance(output, UIElement)
+            or contains_instance(output, UIElement)
+            or callable(getattr(output, "_repr_mimebundle_", None))
+        )
+        cell.set_output(output if retain else None)
 
 
 def _store_state_reference(
@@ -359,13 +360,10 @@ def _broadcast_outputs(
         if formatted_output.traceback is not None:
             write_traceback(formatted_output.traceback, code=cell.code)
 
-        CellNotificationUtils.broadcast_output(
-            channel=CellChannel.OUTPUT,
-            mimetype=formatted_output.mimetype,
-            data=formatted_output.data,
-            cell_id=cell.cell_id,
-            status=None,
-        )
+        models = broadcast_output(cell.cell_id, formatted_output)
+        # Layouts can contain widgets that have no Python binding.
+        if models and cell.output is None:
+            cell.set_output(models)
     elif isinstance(run_result.exception, MarimoStrictExecutionError):
         LOGGER.debug("Cell %s raised a strict error", cell.cell_id)
         # Cell never runs, so clear console

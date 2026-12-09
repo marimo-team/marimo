@@ -25,6 +25,10 @@ class EmptyArgs:
     """Utility type for functions that take no arguments."""
 
 
+class InvalidModelFunctionArguments(ValueError):
+    """Model function arguments did not match the function's schema."""
+
+
 @dataclasses.dataclass
 class Function(Generic[S, T]):
     name: str
@@ -57,6 +61,13 @@ class Function(Generic[S, T]):
         except Exception as e:
             LOGGER.error(f"Error calling function {self.name}: {e}")
             raise
+
+    def call_model(self, args: dict[str, Any]) -> T | Coroutine[Any, Any, T]:
+        try:
+            parsed = parse_raw(args, self.arg_cls)
+        except (TypeError, ValueError) as error:
+            raise InvalidModelFunctionArguments(str(error)) from error
+        return self.function(parsed)
 
 
 @dataclasses.dataclass

@@ -40,6 +40,18 @@ const save = vi.fn(
 const emit = vi.fn(
   HttpApiBuilder.handler(Host.Api, "Notebook", "emit", () => Effect.void),
 );
+const updateModel = vi.fn(
+  HttpApiBuilder.handler(
+    Host.Api,
+    "Notebook",
+    "updateModel",
+    ({ params, headers }) =>
+      Effect.succeed({
+        id: params.modelId,
+        request_id: headers.idempotencyKey,
+      }),
+  ),
+);
 const events = vi.fn(
   HttpApiBuilder.handler(Host.Api, "Notebook", "events", () =>
     Effect.succeed(
@@ -76,6 +88,8 @@ const notebook = HttpApiBuilder.group(Host.Api, "Notebook", (handlers) =>
     stop: unavailable,
     save,
     update: unavailable,
+    updateModel,
+    sendModel: unavailable,
   }),
 );
 const admit = Layer.succeed(
@@ -145,6 +159,33 @@ describe("native HTTP implementation", () => {
       expect(emit).toHaveBeenCalledTimes(calls);
     },
   );
+
+  it("accepts a model update and rejects members it does not define", async () => {
+    const update = (body: unknown) =>
+      request("/notebooks/n/models/Hbol-x7Qa/update", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": "update-1",
+        },
+        body: JSON.stringify(body),
+      });
+    const response = await update({ state: { value: 4 } });
+    expect(response.status).toBe(202);
+    expect(await response.json()).toEqual({
+      id: "Hbol-x7Qa",
+      request_id: "update-1",
+    });
+    expect(updateModel.mock.lastCall?.[0]).toMatchObject({
+      params: { notebookId: "n", modelId: "Hbol-x7Qa" },
+      payload: { state: { value: 4 } },
+    });
+    const calls = updateModel.mock.calls.length;
+    for (const body of [{}, { state: {}, config: {} }]) {
+      expect((await update(body)).status).toBe(400);
+    }
+    expect(updateModel).toHaveBeenCalledTimes(calls);
+  });
 
   it("decodes path, headers and body into the typed save handler", async () => {
     const response = await request("/notebooks/n/save", {

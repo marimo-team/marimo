@@ -611,6 +611,7 @@ class table(
     Display = TableDisplay
 
     _name: Final[str] = "marimo-table"
+    _model_contract = "marimo.ui.table.v1"
 
     @staticmethod
     def lazy(
@@ -813,6 +814,11 @@ class table(
             None
         )
 
+        self._validate_model_row_ids = (
+            has_stable_row_id
+            and selection in ("single", "multi")
+            and self._manager.supports_selection()
+        )
         self._selection = selection
         self._has_any_selection = False
         # Either a list of int (for selection "single" or "multiple")
@@ -851,6 +857,11 @@ class table(
                     self._selected_manager = (
                         self._searched_manager.select_rows(indexes)
                     )
+                    # Preserve legacy initial selections that do not identify distinct rows.
+                    if self._validate_model_row_ids and not _matches_row_ids(
+                        self._selected_manager, indexes
+                    ):
+                        self._validate_model_row_ids = False
             except IndexError as e:
                 raise IndexError(
                     "initial_selection contains invalid row indices"
@@ -1086,17 +1097,32 @@ class table(
             self._has_any_selection = len(coordinates) > 0
             return self._searched_manager.select_cells(coordinates)  # type: ignore
         else:
+            if self._model_enabled and self._validate_model_row_ids:
+                if not isinstance(value, list) or not all(
+                    type(v) is int or (isinstance(v, str) and str(int(v)) == v)
+                    for v in value
+                ):
+                    raise ValueError("Expected a list of row IDs")
+                if self._selection == "single" and len(value) > 1:
+                    raise ValueError("Expected at most one selected row")
             indices = [int(v) for v in value if isinstance(v, (int, str))]
-            self._has_any_selection = len(indices) > 0
             if self._has_stable_row_id:
                 # Search across the original data
-                self._selected_manager = self._manager.select_rows(
-                    indices
-                ).drop_columns([INDEX_COLUMN_NAME])
+                selected = self._manager.select_rows(indices)
+                if (
+                    self._model_enabled
+                    and self._validate_model_row_ids
+                    and not _matches_row_ids(selected, indices)
+                ):
+                    raise ValueError("Unknown or duplicate row ID")
+                self._selected_manager = selected.drop_columns(
+                    [INDEX_COLUMN_NAME]
+                )
             else:
                 self._selected_manager = self._searched_manager.select_rows(
                     indices
                 )
+            self._has_any_selection = bool(indices)
             return unwrap_narwhals_dataframe(self._selected_manager.data)  # type: ignore[no-any-return]
 
     def _get_size_bytes(self, args: EmptyArgs) -> GetSizeBytesResponse:
@@ -1977,6 +2003,15 @@ class table(
 
     def __hash__(self) -> int:
         return id(self)
+
+
+def _matches_row_ids(selected: TableManager[Any], indices: list[int]) -> bool:
+    return (
+        all(type(i) is int for i in indices)
+        and selected.get_num_rows() == len(indices)
+        and len(selected.get_unique_column_values(INDEX_COLUMN_NAME))
+        == len(indices)
+    )
 
 
 def _validate_frozen_columns(

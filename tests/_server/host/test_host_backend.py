@@ -26,8 +26,11 @@ from marimo._messaging.notification import (
 from marimo._messaging.serde import serialize_kernel_message
 from marimo._runtime.commands import (
     CancelRunCommand,
+    CommandMessage,
     ExecuteCellsCommand,
     HTTPRequest,
+    InvokeModelFunctionCommand,
+    UpdateModelCommand,
 )
 from marimo._runtime.scratch import SCRATCH_CELL_ID
 from marimo._server.host.backend import SessionBackend
@@ -96,6 +99,65 @@ async def test_a_failed_start_reports_the_reason(
     backend(manager, observed).start(RT1)
     await observed.wait_for(be.Exited)
     assert observed.messages == [be.Exited(RT1, "KeyError")]
+
+
+async def test_deferred_model_dispatch_failure_settles_writes_and_calls(
+    manager: FakeManager, observed: Observed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    b = backend(manager, observed)
+    session = manager.next_session
+    b.adopt(RT1, session)
+    put = session.put_control_request
+
+    def fail_model(command: CommandMessage, from_consumer_id: object) -> None:
+        if isinstance(
+            command, (UpdateModelCommand, InvokeModelFunctionCommand)
+        ):
+            raise RuntimeError("Kernel queue closed")
+        put(command, from_consumer_id)
+
+    monkeypatch.setattr(session, "put_control_request", fail_model)
+    model_id = protocol.ModelId("table")
+    reply: asyncio.Future[protocol.ModelPayload] = (
+        asyncio.get_running_loop().create_future()
+    )
+    async with session.scratchpad_lock:
+        b.run(protocol.RunId("run-1"), "1", request=None)
+        b.update_model(model_id, {"value": [1]}, "write")
+        b.send_model(
+            model_id,
+            protocol.SendModelRequest(
+                message={
+                    "contract": "marimo.rpc.v1",
+                    "type": "call",
+                    "function": "search",
+                    "args": {},
+                }
+            ),
+            reply.set_result,
+        )
+        assert not reply.done()
+
+    await observed.wait_for(be.ModelOutcome)
+    assert (
+        be.ModelOutcome(
+            RT1,
+            protocol.ModelUpdate(id=model_id, outcome="failed", state={}),
+            "write",
+        )
+        in observed.messages
+    )
+    assert await asyncio.wait_for(reply, 5) == protocol.ModelPayload(
+        id=model_id,
+        payload={
+            "contract": "marimo.rpc.v1",
+            "type": "error",
+            "code": "failed",
+            "message": "Could not deliver the model call",
+        },
+    )
+    session.broadcast(CompletedRunNotification(run_id="run-1"))
+    await observed.wait_for(be.Done)
 
 
 async def test_stop_closes_the_session_and_reports_the_exit(

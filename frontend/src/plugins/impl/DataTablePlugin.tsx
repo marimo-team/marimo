@@ -83,6 +83,7 @@ import { Arrays } from "@/utils/arrays";
 import { Functions } from "@/utils/functions";
 import { Logger } from "@/utils/Logger";
 import { prettyNumber } from "@/utils/numbers";
+import { isRecord } from "@/utils/records";
 import {
   generateColumns,
   inferFieldTypes,
@@ -253,7 +254,24 @@ const cellHoverTextSchema = z
   .record(z.string(), z.record(z.string(), z.string().nullable()))
   .optional();
 
-export const DataTablePlugin = createPlugin<S>("marimo-table")
+export const DataTablePlugin = createPlugin<S>("marimo-table", {
+  model: {
+    contract: "marimo.ui.table.v1",
+    isValue: (value): value is S =>
+      Array.isArray(value) &&
+      (value.every((id) =>
+        typeof id === "string"
+          ? /^(?:0|-?[1-9]\d*)$/.test(id)
+          : Number.isSafeInteger(id),
+      ) ||
+        value.every(
+          (cell) =>
+            isRecord(cell) &&
+            typeof cell.rowId === "string" &&
+            typeof cell.columnName === "string",
+        )),
+  },
+})
   .withData(
     z.object({
       initialValue: z.union([
@@ -398,6 +416,7 @@ export const DataTablePlugin = createPlugin<S>("marimo-table")
           <LoadingDataTableComponent
             {...props.data}
             {...props.functions}
+            selection={props.readOnly ? null : props.data.selection}
             host={props.host}
             data={props.data.data}
             value={props.value}

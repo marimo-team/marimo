@@ -19,12 +19,12 @@ unnecessary if marimo adopts the core model directly.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 from marimo._core import protocol
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
     from marimo._core.document import Document
 
@@ -137,6 +137,49 @@ class Backend(Protocol):
 
         Later kernel messages for the run are dropped.
         """
+
+
+@runtime_checkable
+class ModelBackend(Protocol):
+    def update_model(
+        self,
+        model_id: protocol.ModelId,
+        state: dict[str, Any],
+        request_id: str,
+    ) -> None: ...
+
+
+@runtime_checkable
+class ModelMessageBackend(Protocol):
+    def send_model(
+        self,
+        model_id: protocol.ModelId,
+        body: protocol.SendModelRequest,
+        reply: Callable[[protocol.ModelPayload], None],
+    ) -> None: ...
+
+    def forget_model(self, model_id: protocol.ModelId) -> None: ...
+
+
+@dataclass(frozen=True)
+class ModelMessaged:
+    runtime_id: protocol.RuntimeId
+    message: protocol.ModelPayload
+    request_id: str
+
+
+@dataclass(frozen=True)
+class ModelReported:
+    runtime_id: protocol.RuntimeId
+    execution_id: protocol.ExecutionId
+    model: protocol.Model
+
+
+@dataclass(frozen=True)
+class ModelOutcome:
+    runtime_id: protocol.RuntimeId
+    update: protocol.ModelUpdate
+    request_id: str | None
 
 
 # Runtime reports
@@ -281,6 +324,9 @@ class Done:
 
 Message = (
     RuntimeReport
+    | ModelMessaged
+    | ModelReported
+    | ModelOutcome
     | Scheduled
     | Planned
     | Started

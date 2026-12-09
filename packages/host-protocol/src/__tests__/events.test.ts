@@ -78,16 +78,37 @@ describe("scoped events", () => {
     };
     const update = { id: "Hbol-x7Qa", outcome: "applied", state: { value: 4 } };
     const time = "2026-01-01T00:00:00Z";
+    const message = { id: "Hbol-x7Qa", payload: null };
+    const request = { id: "Hbol-x7Qa" };
     const accepts = Schema.is(ExperimentalNotebook.StreamEvent);
-    const request = { id: record.id, state: { value: 4 } };
     const events = [
       { event: "model", data: { model: record } },
       { event: "model.removed", data: { id: "Hbol-x7Qa" } },
       {
         event: "model.update.requested",
-        data: { request, request_id: "call", time },
+        data: {
+          request: { ...request, state: { value: null, extra: [false, 0] } },
+          request_id: "r1",
+          time,
+        },
+      },
+      {
+        event: "model.send.requested",
+        data: {
+          request: {
+            ...request,
+            message: {
+              contract: "marimo.custom.v1",
+              content: { text: "ping" },
+            },
+            buffers: ["AAEC"],
+          },
+          request_id: "r2",
+          time,
+        },
       },
       { event: "model.update", data: { update, time } },
+      { event: "model.message", data: { message, time } },
     ];
     for (const event of events) {
       expect(Schema.is(Notebook.StreamEvent)(event)).toBe(false);
@@ -95,13 +116,10 @@ describe("scoped events", () => {
       expect(accepts(event)).toBe(true);
     }
     const rejected = [
-      { event: "model.update.requested", data: { request, time } },
-      {
-        event: "model.update.requested",
-        data: { request, request_id: "call" },
-      },
       // An occurrence has no snapshot form, so it always has a time.
       { event: "model.update", data: { update } },
+      { event: "model.update.requested", data: { request, time } },
+      { event: "model.send.requested", data: { request, request_id: "r2" } },
       {
         event: "model.update",
         data: { update: { ...update, outcome: "merged" }, time },
@@ -111,6 +129,7 @@ describe("scoped events", () => {
         data: { update: { id: "m", outcome: "failed" }, time },
       },
       { event: "model", data: { model: { ...record, id: "" } } },
+      { event: "model.message", data: { message: { id: "m" }, time } },
     ];
     for (const event of rejected) {
       expect(accepts(event)).toBe(false);

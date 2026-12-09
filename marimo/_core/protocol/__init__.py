@@ -54,6 +54,14 @@ _RequestId: TypeAlias = Annotated[
 ]
 
 
+_Buffers: TypeAlias = Annotated[
+    tuple[str, ...],
+    Meta(
+        description="Binary data that accompanies the message, each base64-encoded."
+    ),
+]
+
+
 class Analysis(Struct, frozen=True):
     cells: Annotated[
         dict[str, CellAnalysis],
@@ -1124,6 +1132,16 @@ class Model(Struct, frozen=True):
     ]
 
 
+class ModelAccepted(Struct, frozen=True):
+    id: ModelId
+    request_id: Annotated[
+        str,
+        Meta(
+            description="The request's `Idempotency-Key`, which the events it causes carry."
+        ),
+    ]
+
+
 if TYPE_CHECKING:
     ModelId = NewType("ModelId", str)
 else:
@@ -1161,6 +1179,47 @@ ModelOutcome: TypeAlias = Annotated[
 ]
 
 
+class ModelPayload(Struct, frozen=True):
+    id: ModelId
+    payload: Annotated[
+        JsonValue,
+        Meta(
+            description="What the runtime sent, defined by the message contract it names. Hosts deliver it without reading it."
+        ),
+    ]
+    buffers: _Buffers | UnsetType = UNSET
+
+
+class ModelPayloadMessage(Struct, frozen=True):
+    message: ModelPayload
+    time: Annotated[
+        Timestamp,
+        Meta(
+            description="When the host published this event. Preserved on replay."
+        ),
+    ]
+    request_id: (
+        Annotated[
+            str,
+            Meta(
+                description="The idempotency key of the request that caused this event."
+            ),
+        ]
+        | UnsetType
+    ) = UNSET
+
+
+class ModelPayloadEvent(
+    Envelope[ModelPayloadMessage],
+    frozen=True,
+    tag_field="event",
+    tag="model.message",
+):
+    @property
+    def record(self) -> ModelPayload:
+        return self.data.message
+
+
 class ModelRemovedEvent(
     Envelope[RemovedMessage[ModelId]],
     frozen=True,
@@ -1170,13 +1229,46 @@ class ModelRemovedEvent(
     pass
 
 
+class ModelSendRequested(Struct, frozen=True):
+    id: ModelId
+    buffers: _Buffers | UnsetType = UNSET
+    message: JsonValue | UnsetType = UNSET
+
+
+class ModelSendRequestedMessage(Struct, frozen=True):
+    request: ModelSendRequested
+    request_id: Annotated[
+        str,
+        Meta(
+            description="The idempotency key of the request that caused this event."
+        ),
+    ]
+    time: Annotated[
+        Timestamp,
+        Meta(
+            description="When the host published this event. Preserved on replay."
+        ),
+    ]
+
+
+class ModelSendRequestedEvent(
+    Envelope[ModelSendRequestedMessage],
+    frozen=True,
+    tag_field="event",
+    tag="model.send.requested",
+):
+    @property
+    def record(self) -> ModelSendRequested:
+        return self.data.request
+
+
 class ModelUpdate(Struct, frozen=True):
     id: ModelId
     outcome: ModelOutcome
     state: Annotated[
         dict[str, JsonValue],
         Meta(
-            description="The members the change named. Each replaces the member of the same name in the retained record; members it omits are unchanged."
+            description="The confirmed values of the members named by the write."
         ),
     ]
 
@@ -1911,6 +2003,16 @@ class SaveRequest(Struct, frozen=True, forbid_unknown_fields=True):
     ) = UNSET
 
 
+class SendModelRequest(Struct, frozen=True, forbid_unknown_fields=True):
+    message: Annotated[
+        JsonValue,
+        Meta(
+            description="The message defined by the named contract. The host publishes the original message on acceptance."
+        ),
+    ]
+    buffers: _Buffers | UnsetType = UNSET
+
+
 class SetOrder(
     Struct,
     frozen=True,
@@ -2057,6 +2159,15 @@ Problem: TypeAlias = Annotated[
 ]
 
 
+class UpdateModelRequest(Struct, frozen=True, forbid_unknown_fields=True):
+    state: Annotated[
+        dict[str, JsonValue],
+        Meta(
+            description="The members to change. Each replaces the member of the same name; members left out are unchanged, and null is a value."
+        ),
+    ]
+
+
 class UpdateNotebookRequest(Struct, frozen=True, forbid_unknown_fields=True):
     name: (
         Annotated[str, Meta(description="The new label to show people.")]
@@ -2142,6 +2253,8 @@ Event: TypeAlias = Annotated[
     | CustomEvent
     | ModelUpdateRequestedEvent
     | ModelUpdateEvent
+    | ModelSendRequestedEvent
+    | ModelPayloadEvent
     | ProjectRemovedEvent
     | NotebookRemovedEvent
     | CellRemovedEvent
@@ -2177,6 +2290,8 @@ NotebookStreamEvent: TypeAlias = Annotated[
     | CustomEvent
     | ModelUpdateRequestedEvent
     | ModelUpdateEvent
+    | ModelSendRequestedEvent
+    | ModelPayloadEvent
     | NotebookRemovedEvent
     | CellRemovedEvent
     | RuntimeRemovedEvent

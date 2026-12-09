@@ -5,13 +5,17 @@ import asyncio
 import contextlib
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, cast
+
+import msgspec
 
 from marimo import _loggers
+from marimo._core import model_rpc, protocol
 from marimo._messaging.context import (
     http_request_context,
     run_id_context,
 )
+from marimo._messaging.msgspec_encoder import encode_json_bytes
 from marimo._messaging.notebook.document import (
     NotebookDocument,
     notebook_document_context,
@@ -20,6 +24,7 @@ from marimo._messaging.notebook.outputs import notebook_outputs_context
 from marimo._messaging.notification import (
     CompletedRunNotification,
     FunctionCallResultNotification,
+    ModelReplyNotification,
 )
 from marimo._messaging.notification_utils import broadcast_notification
 from marimo._plugins.ui._impl.anywidget.init import WIDGET_COMM_MANAGER
@@ -34,17 +39,20 @@ from marimo._runtime.commands import (
     ExecuteStaleCellsCommand,
     InstallPackagesCommand,
     InvokeFunctionCommand,
+    InvokeModelFunctionCommand,
     ModelCommand,
     RenameNotebookCommand,
     StopKernelCommand,
     SyncGraphCommand,
     UpdateAgentAttachmentsCommand,
     UpdateCellConfigCommand,
+    UpdateModelCommand,
     UpdateUIElementCommand,
     UpdateUserConfigCommand,
 )
 from marimo._runtime.context import safe_get_context
 from marimo._runtime.context.kernel_context import KernelRuntimeContext
+from marimo._runtime.functions import InvalidModelFunctionArguments
 from marimo._runtime.redirect_streams import stdin_context
 from marimo._types.ids import UIElementId
 
@@ -82,6 +90,7 @@ class KernelRequestHandlers:
         self._kernel = kernel
 
     def register(self, router: RequestRouter) -> None:
+        router.register(UpdateModelCommand, self._handle_model_update)
         router.register(CreateNotebookCommand, self._handle_instantiate)
         router.register(DeleteCellCommand, self._handle_delete_cell)
         router.register(ExecuteCellsCommand, self._handle_execute_multiple)
@@ -93,6 +102,9 @@ class KernelRequestHandlers:
         router.register(ExecuteStaleCellsCommand, self._handle_execute_stale)
         router.register(InstallPackagesCommand, self._handle_install)
         router.register(InvokeFunctionCommand, self._handle_function_call)
+        router.register(
+            InvokeModelFunctionCommand, self._handle_model_function_call
+        )
         router.register(DebugCellCommand, self._handle_pdb_request)
         router.register(RenameNotebookCommand, self._handle_rename)
         router.register(UpdateCellConfigCommand, self._handle_cell_config)
@@ -250,6 +262,10 @@ class KernelRequestHandlers:
                 request
             )
 
+    async def _handle_model_update(self, request: UpdateModelCommand) -> None:
+        with self._run_context():
+            await self._kernel.update_model(request)
+
     async def _handle_set_ui_element_value(
         self, request: UpdateUIElementCommand
     ) -> None:
@@ -306,6 +322,59 @@ class KernelRequestHandlers:
                     status=status,
                     found=found,
                 ),
+            )
+
+    async def _handle_model_function_call(
+        self, request: InvokeModelFunctionCommand
+    ) -> None:
+        with self._run_context():
+            try:
+                (
+                    status,
+                    result,
+                    found,
+                ) = await self._kernel.function_call_request(request)
+            except InvalidModelFunctionArguments:
+                payload = model_rpc.error(
+                    "invalid-args", "Invalid model function arguments"
+                )
+            else:
+                if not found:
+                    payload = model_rpc.error(
+                        "not-found", "The model does not offer this function"
+                    )
+                elif status.code == "error":
+                    payload = model_rpc.error(
+                        "failed", status.message or "The model function failed"
+                    )
+                else:
+                    try:
+                        value = cast(
+                            protocol.JsonValue,
+                            msgspec.json.decode(encode_json_bytes(result)),
+                        )
+                    except Exception:
+                        LOGGER.exception(
+                            "Could not encode model function result"
+                        )
+                        payload = model_rpc.error(
+                            "failed",
+                            "Could not encode the model function result",
+                        )
+                    else:
+                        payload = {
+                            "contract": "marimo.rpc.v1",
+                            "type": "result",
+                            "value": value,
+                        }
+            broadcast_notification(
+                ModelReplyNotification(
+                    message=protocol.ModelPayload(
+                        id=protocol.ModelId(request.namespace),
+                        payload=payload,
+                    ),
+                    request_id=request.function_call_id,
+                )
             )
 
     async def _handle_set_user_config(

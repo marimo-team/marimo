@@ -455,6 +455,8 @@ describe("NotebookClient", () => {
       "input.reply": "input",
       "runtime.interrupt": "interrupt",
       "runtime.cancel": "cancel",
+      "model.update": "updateModel",
+      "model.send": "sendModel",
     } as const).toExtend<Record<NotebookOperationId, keyof NotebookClient>>();
   });
 });

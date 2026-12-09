@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "marimo.ui.slider.v1",
+  "description": "An accepted write includes the submitted state object in model.update.requested, including values the kernel later rejects.",
+  "type": "object",
+  "required": ["id", "contract", "config", "state"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "contract": { "const": "marimo.ui.slider.v1" },
+    "config": {
+      "type": "object",
+      "required": ["start", "stop", "step", "label"],
+      "properties": {
+        "start": { "type": "number" },
+        "stop": { "type": "number" },
+        "step": { "type": ["number", "null"] },
+        "label": { "type": ["string", "null"] },
+        "steps": { "type": "array", "items": { "type": "number" } },
+        "orientation": { "enum": ["horizontal", "vertical"] },
+        "debounce": { "type": "boolean" },
+        "disabled": { "type": "boolean" },
+        "show-value": { "type": "boolean" },
+        "include-input": { "type": "boolean" },
+        "full-width": { "type": "boolean" }
+      }
+    },
+    "state": {
+      "type": "object",
+      "required": ["value"],
+      "properties": {
+        "value": {
+          "type": "number",
+          "description": "Slider position. When config.steps is nonempty, the position is the zero-based index into that array."
+        }
+      }
+    }
+  }
+}

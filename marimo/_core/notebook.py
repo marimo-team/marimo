@@ -5,14 +5,16 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextlib import contextmanager
 from copy import deepcopy
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, overload
 
 import msgspec
 from msgspec import UNSET
 from msgspec.structs import replace
 
-from marimo._core import backend as be, protocol
+from marimo._core import backend as be, model_requests, protocol
 from marimo._core.document import Stale
 from marimo._core.errors import (
     Conflict,
@@ -20,6 +22,7 @@ from marimo._core.errors import (
     NoRuntime,
     NotFound,
     PreconditionFailed,
+    Unsupported,
 )
 from marimo._core.executions import Executions, InputChanged, Released, Removed
 from marimo._core.ids import mint
@@ -53,6 +56,26 @@ def _status(runtime: protocol.Runtime) -> str:
             return "stopping"
         case protocol.RuntimeEnded():
             return "ended"
+
+
+@dataclass
+class _RetainedModel:
+    execution_id: protocol.ExecutionId
+    record: protocol.Model
+    # An accepted write still needs an outcome if its runtime or execution ends.
+    pending: dict[str, tuple[str, ...]] = field(default_factory=dict)
+
+
+def _settles_model_request(
+    report: be.Message, model_id: protocol.ModelId, request_id: str
+) -> bool:
+    if isinstance(report, be.ModelOutcome):
+        return report.update.id == model_id and report.request_id == request_id
+    if isinstance(report, be.ModelMessaged):
+        return (
+            report.message.id == model_id and report.request_id == request_id
+        )
+    return False
 
 
 class Notebook:
@@ -92,6 +115,8 @@ class Notebook:
         # it the same publishes nothing.
         self._published: protocol.Document | None = self._document_record
         self._executions = executions
+        self._models: dict[protocol.ModelId, _RetainedModel] = {}
+        self._dispatch_reports: list[be.Message] | None = None
         self.backend = backend
         self.sink = sink
         self._analyzer = analyzer
@@ -477,6 +502,8 @@ class Notebook:
         self, runtime: protocol.Runtime, outcome: protocol.RuntimeOutcome
     ) -> None:
         """Settle the runtime's work, then publish it as ended."""
+        for model_id in list(self._models):
+            self._remove_model(model_id, self._runtime_request)
         if isinstance(outcome, protocol.RuntimeFailedOutcome):
             self._apply(
                 self.executions.interrupt(
@@ -668,6 +695,136 @@ class Notebook:
             )
         return answered
 
+    def _require_model_runtime(
+        self, model_id: protocol.ModelId
+    ) -> Result[protocol.Runtime, NoRuntime]:
+        self._require_open()
+        runtime = self._require_runtime()
+        if runtime.ok and model_id not in self._models:
+            raise NotFound(f"model {model_id} does not exist")
+        return runtime
+
+    def update_model(
+        self,
+        model_id: protocol.ModelId,
+        state: dict[str, Any],
+        *,
+        request_id: str,
+    ) -> Result[protocol.ModelAccepted, NoRuntime]:
+        runtime = self._require_model_runtime(model_id)
+        if isinstance(runtime, Err):
+            return runtime
+        if not isinstance(self.backend, be.ModelBackend):
+            raise Unsupported("This runtime does not support model updates")
+        requested = model_requests.update_requested(model_id, state)
+        with self._dispatch_model(requested, request_id, members=tuple(state)):
+            self.backend.update_model(model_id, state, request_id)
+        return Ok(protocol.ModelAccepted(id=model_id, request_id=request_id))
+
+    def send_model(
+        self,
+        model_id: protocol.ModelId,
+        body: protocol.SendModelRequest,
+        *,
+        request_id: str,
+    ) -> Result[protocol.ModelAccepted, NoRuntime]:
+        runtime = self._require_model_runtime(model_id)
+        if isinstance(runtime, Err):
+            return runtime
+        if not isinstance(self.backend, be.ModelMessageBackend):
+            raise Unsupported("This runtime does not support model messages")
+        runtime_id = runtime.value.id
+        requested = model_requests.send_requested(model_id, body)
+        with self._dispatch_model(requested, request_id):
+            self.backend.send_model(
+                model_id,
+                body,
+                lambda message: self.observe(
+                    be.ModelMessaged(runtime_id, message, request_id)
+                ),
+            )
+        return Ok(protocol.ModelAccepted(id=model_id, request_id=request_id))
+
+    @contextmanager
+    def _dispatch_model(
+        self,
+        request: protocol.ModelUpdateRequested | protocol.ModelSendRequested,
+        request_id: str,
+        *,
+        members: tuple[str, ...] | None = None,
+    ) -> Iterator[None]:
+        # A backend can report synchronously before dispatch returns. Hold its
+        # reports until the request has a place in the stream.
+        assert self._dispatch_reports is None
+        reports: list[be.Message] = []
+        self._dispatch_reports = reports
+        accepted = False
+        try:
+            yield
+            accepted = True
+        except Exception:
+            # A synchronous outcome proves the command ran. A retry must not
+            # run it again if the backend raises after the outcome.
+            accepted = any(
+                _settles_model_request(report, request.id, request_id)
+                for report in reports
+            )
+            if not accepted:
+                raise
+        finally:
+            self._dispatch_reports = None
+            with self.sink.deferred():
+                if accepted:
+                    if members is not None:
+                        self._models[request.id].pending[request_id] = members
+                    self._publish(request, request_id)
+                for report in reports:
+                    self.observe(report)
+
+    def _model_outcome(
+        self, update: protocol.ModelUpdate, request_id: str | None
+    ) -> None:
+        retained = self._models.get(update.id)
+        if retained is None:
+            return
+        model = retained.record
+        if request_id is not None:
+            members = retained.pending.pop(request_id, None)
+            if members is None:
+                return
+            if update.outcome == "failed":
+                update = replace(
+                    update,
+                    state={
+                        key: model.state[key]
+                        for key in members
+                        if key in model.state
+                    },
+                )
+        # Compare wire values because Python treats True and 1 as equal.
+        if update.outcome == "applied" and any(
+            key not in model.state
+            or msgspec.json.encode(model.state[key], order="deterministic")
+            != msgspec.json.encode(value, order="deterministic")
+            for key, value in update.state.items()
+        ):
+            retained.record = replace(model, state=model.state | update.state)
+            self._publish(retained.record, request_id)
+        self._publish(update, request_id)
+
+    def _remove_model(
+        self, model_id: protocol.ModelId, request_id: str | None
+    ) -> None:
+        for key in list(self._models[model_id].pending):
+            self._model_outcome(
+                protocol.ModelUpdate(id=model_id, outcome="failed", state={}),
+                key,
+            )
+        if isinstance(self.backend, be.ModelMessageBackend):
+            self.backend.forget_model(model_id)
+        del self._models[model_id]
+        self._remove(protocol.Model, model_id, request_id)
+
     # ---- attachments ---------------------------------------------------
 
     @property
@@ -710,9 +867,42 @@ class Notebook:
 
     def observe(self, msg: be.Message) -> None:
         """Apply a backend report and publish what changed."""
+        if self._dispatch_reports is not None:
+            self._dispatch_reports.append(msg)
+            return
+        if isinstance(msg, be.ModelMessaged):
+            # A pending call can settle as the notebook disposes its models.
+            self._publish(msg.message, msg.request_id)
+            return
         if self._closed:
             return
         match msg:
+            case be.ModelReported():
+                runtime = self.live_runtime
+                execution = self.executions.execution(msg.execution_id)
+                if (
+                    runtime
+                    and runtime.id == msg.runtime_id
+                    and execution
+                    and execution.runtime_id == runtime.id
+                ):
+                    retained = self._models.get(msg.model.id)
+                    if retained is None:
+                        self._models[msg.model.id] = _RetainedModel(
+                            msg.execution_id, msg.model
+                        )
+                    else:
+                        retained.execution_id = msg.execution_id
+                        retained.record = msg.model
+                    self._publish(
+                        msg.model, self.executions.request_id(execution.run_id)
+                    )
+            case be.ModelOutcome():
+                if (
+                    self.live_runtime
+                    and self.live_runtime.id == msg.runtime_id
+                ):
+                    self._model_outcome(msg.update, msg.request_id)
             case be.Starting() | be.Running() | be.Stopped() | be.Exited():
                 runtime = self._runtime
                 if runtime is None or msg.runtime_id != runtime.id:
@@ -811,6 +1001,8 @@ class Notebook:
             yield self._runtime, None
         for attachment in self._attachments.values():
             yield attachment, None
+        for retained in self._models.values():
+            yield retained.record, None
         for record in self.executions._records():
             yield record, self.executions.run_id_of(record)
 
@@ -879,6 +1071,12 @@ class Notebook:
                     else executions.request_id(run_id)
                 )
                 if isinstance(change, Removed):
+                    if change.record_type is protocol.Execution:
+                        for model_id, retained in list(self._models.items()):
+                            if retained.execution_id == change.id:
+                                self._remove_model(
+                                    model_id, originating_request
+                                )
                     self.sink.remove(
                         change.record_type,
                         change.id,

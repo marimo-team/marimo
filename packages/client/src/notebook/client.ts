@@ -199,6 +199,40 @@ class NotebookOperations {
     });
   }
 
+  /**
+   * Ask the runtime to change some members of a model's state.
+   *
+   * The notebook stream carries `model.update.requested`, then the outcome
+   * in `model.update`. Either can arrive before the HTTP acknowledgement.
+   */
+  public updateModel(
+    modelId: Protocol.Model["id"],
+    state: Protocol.UpdateModelRequest["state"],
+    options?: MutationOptions,
+  ): Promise<ResultOf<"model.update">> {
+    return this.#send("model.update", {
+      params: { model_id: modelId },
+      body: { state },
+      options,
+    });
+  }
+
+  /**
+   * Queue a model message. The stream carries `model.send.requested` before
+   * any kernel reply. Match replies by model ID and request key.
+   */
+  public sendModel(
+    modelId: Protocol.Model["id"],
+    message: Protocol.SendModelRequest,
+    options?: MutationOptions,
+  ): Promise<ResultOf<"model.send">> {
+    return this.#send("model.send", {
+      params: { model_id: modelId },
+      body: message,
+      options,
+    });
+  }
+
   #send<Id extends OperationsBelow<Scope>>(
     id: Id,
     call: Parameters<typeof request<Scope, Id>>[2],

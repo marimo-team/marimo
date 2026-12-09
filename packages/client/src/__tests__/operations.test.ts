@@ -39,6 +39,8 @@ describe("operations", () => {
       | "input.reply"
       | "runtime.interrupt"
       | "runtime.cancel"
+      | "model.update"
+      | "model.send"
     >();
   });
 

@@ -436,6 +436,17 @@ class RenameNotebookCommand(Command):
     filename: str
 
 
+class UpdateModelCommand(Command):
+    """One accepted host write. Each command requires its own outcome."""
+
+    model_id: UIElementId
+    state: dict[str, Any]
+    request_id: str
+
+    def __repr__(self) -> str:
+        return f"UpdateModelCommand(model_id={self.model_id}, request_id={self.request_id})"
+
+
 class UpdateUIElementCommand(Command):
     """Update UI element values.
 
@@ -528,6 +539,13 @@ class UpdateAgentAttachmentsCommand(Command):
     """Replace the kernel's attachment snapshot from the editor host."""
 
     attachments: tuple[Attachment, ...]
+
+
+class InvokeModelFunctionCommand(InvokeFunctionCommand):
+    """Invoke a function offered by a host model."""
+
+    def __repr__(self) -> str:
+        return f"InvokeModelFunctionCommand(model_id={self.namespace}, call_id={self.function_call_id})"
 
 
 class AppMetadata(msgspec.Struct, rename="camel"):
@@ -1013,6 +1031,8 @@ NotebookCommand = (
     | RenameNotebookCommand
     | StopKernelCommand
     | CancelRunCommand
+    | UpdateModelCommand
+    | InvokeModelFunctionCommand
 )
 """Commands whose subject is the whole notebook, issued by its owner.
 

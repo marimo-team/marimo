@@ -16,6 +16,7 @@ import type {
   ExecutionOutput as HostExecution,
   Output as HostOutput,
   NotebookOutput,
+  JsonValue,
   Runtime,
 } from "@marimo-team/client/protocol";
 import { type Atom, atom, type createStore } from "jotai/vanilla";
@@ -37,6 +38,9 @@ import {
   resumeResults,
 } from "./resources/executions";
 import type { Results } from "./resources/results";
+import { createModelDrafts } from "./model-drafts";
+import { createModelRpc } from "./model-rpc";
+import { models, type Models } from "./resources/models";
 import { runtime } from "./resources/runtime";
 
 /**
@@ -58,6 +62,7 @@ export const EDITOR_EVENT_KINDS = [
   "variable",
   "analysis",
   "marimo.breakpoints",
+  "model",
   "marimo",
 ] as const;
 
@@ -127,6 +132,24 @@ export interface NotebookReplica {
   readonly breakpointsAtom: Atom<BreakpointsOutput | null>;
   /** Live attachments, empty until the stream is ready or while disconnected. */
   readonly attachmentsAtom: Atom<readonly Attachment[]>;
+  readonly modelDraftsAtom: Atom<ReadonlyMap<string, { value: JsonValue }>>;
+  /** Resolve model commands against the currently advertised notebook operations. */
+  modelClient(
+    id: string,
+    operation: "model.update" | "model.send",
+    contract?: string,
+  ):
+    | Pick<ReturnType<NotebookBackend["notebook"]>, "updateModel" | "sendModel">
+    | undefined;
+  previewModelValue(id: string, owner: string, value?: JsonValue): void;
+  writeModelValue(id: string, value: JsonValue): void;
+  callModel(
+    id: string,
+    contract: string,
+    name: string,
+    args: Record<string, JsonValue>,
+  ): Promise<JsonValue>;
+  readonly modelsAtom: Atom<Models>;
   /** The notebook's runtime, null while it has none or the stream is not ready. */
   readonly runtimeAtom: Atom<Runtime | null>;
   /**
@@ -213,6 +236,7 @@ export function createNotebookReplica(
     analysis,
     attachments,
     breakpoints,
+    models,
     runtime,
     executions,
   });
@@ -259,12 +283,40 @@ export function createNotebookReplica(
       ? get(streamAtom).resources.attachments
       : attachments.initial,
   );
+  const modelsAtom = atom((get) => get(streamAtom).resources.models);
   const runtimeAtom = atom((get) =>
     get(presentAtom) ? get(streamAtom).resources.runtime : null,
   );
   const executionsAtom = atom((get) => get(shownAtom).resources.executions);
   const resultsAtom = atom((get) => get(executionsAtom).results);
   const backendAtom = atom<NotebookBackend | null>(null);
+  const modelClient: NotebookReplica["modelClient"] = (
+    id,
+    operation,
+    contract,
+  ) => {
+    const notebook = store.get(notebookAtom);
+    const model = store.get(modelsAtom).get(id);
+    if (
+      model &&
+      (contract === undefined || model.contract === contract) &&
+      notebook?.operations.includes(operation)
+    ) {
+      return store.get(backendAtom)?.notebook(notebook.id);
+    }
+  };
+  const modelDrafts = createModelDrafts(store, (id) =>
+    modelClient(id, "model.update"),
+  );
+  const modelRpc = createModelRpc((id, contract) =>
+    modelClient(id, "model.send", contract),
+  );
+
+  function resetModelRequests() {
+    modelDrafts.reset();
+    modelRpc.reset();
+  }
+
   /** The connection this replica follows. Connecting again ends it. */
   let current: { end(): void; reconnect(): Promise<void> } | undefined;
 
@@ -317,11 +369,15 @@ export function createNotebookReplica(
     if (status.state === ConnectionState.CONNECTING) {
       setStream(reducer.resume(store.get(streamAtom)));
     }
+    if (status.state === ConnectionState.CLOSED) {
+      modelRpc.reset();
+    }
     store.set(connectionAtom, status);
   }
 
   /** Drop what the stream reported and show `status`. */
   function clear(status: ConnectionStatus) {
+    resetModelRequests();
     store.set(followedAtom, {
       stream: reducer.initial,
       retained: null,
@@ -340,6 +396,12 @@ export function createNotebookReplica(
     backendAtom,
     attachmentsAtom,
     breakpointsAtom: atom((get) => get(shownAtom).resources.breakpoints),
+    modelsAtom,
+    modelClient,
+    modelDraftsAtom: modelDrafts.drafts,
+    writeModelValue: modelDrafts.write,
+    previewModelValue: modelDrafts.preview,
+    callModel: modelRpc.call,
     runtimeAtom,
     executionsAtom,
     resultsAtom,
@@ -368,6 +430,7 @@ export function createNotebookReplica(
     /** Mirror one stream into the atoms until it closes. */
     function follow(cursor?: string) {
       if (cursor === undefined) {
+        resetModelRequests();
         pendingNotifications = [];
         setStream(reducer.initial);
       }
@@ -464,6 +527,22 @@ export function createNotebookReplica(
         Logger.error("Failed to apply notebook event", error);
         stopMalformed(source);
         return;
+      }
+      switch (event.event) {
+        case "model.update":
+          modelDrafts.settle(event.data.update.id, event.data.request_id);
+          break;
+        case "model.message":
+          modelRpc.receive(event.data);
+          break;
+        case "model.removed":
+          modelDrafts.forget(event.data.id);
+          modelRpc.forget(event.data.id);
+          break;
+        case "reset":
+        case "notebook.removed":
+          resetModelRequests();
+          break;
       }
       const after = store.get(streamAtom);
       if (

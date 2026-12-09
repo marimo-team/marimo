@@ -190,6 +190,30 @@ class NotebookHandlers(api.Notebook.Handlers[_ContextT], Generic[_ContextT]):
                 raise Conflict(f"run {run_id} has already ended.") from None
             raise
 
+    async def updateModel(
+        self, call: api.Notebook.UpdateModel.Call, _context: _ContextT
+    ) -> api.Notebook.UpdateModel.Result:
+        notebook = await self._bridge.host.notebook(call.params.notebook_id)
+        return answered(
+            notebook.update_model(
+                call.params.model_id,
+                call.body.state,
+                request_id=call.headers.idempotency_key,
+            )
+        )
+
+    async def sendModel(
+        self, call: api.Notebook.SendModel.Call, _context: _ContextT
+    ) -> api.Notebook.SendModel.Result:
+        notebook = await self._bridge.host.notebook(call.params.notebook_id)
+        return answered(
+            notebook.send_model(
+                call.params.model_id,
+                call.body,
+                request_id=call.headers.idempotency_key,
+            )
+        )
+
     async def reply(
         self, call: api.Notebook.Reply.Call, _context: _ContextT
     ) -> api.Notebook.Reply.Result:
