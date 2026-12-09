@@ -583,14 +583,10 @@ class ProxyMiddleware:
                     scope, receive, send
                 )
 
-            ws_url = self._get_ws_url(scope["path"])
-
-            LOGGER.debug(f"Creating websocket proxy for {ws_url}")
             try:
-                await self._proxy_websocket(scope, receive, send, ws_url)
+                await self._proxy_websocket(scope, receive, send)
             except Exception as e:
                 LOGGER.error(f"Error proxying websocket: {e}")
-            LOGGER.debug(f"Done with websocket proxy for {ws_url}")
             return
 
         if scope["type"] != "http":
@@ -644,7 +640,7 @@ class ProxyMiddleware:
         await response(scope, receive, send)
 
     async def _proxy_websocket(
-        self, scope: Scope, receive: Receive, send: Send, ws_url: str
+        self, scope: Scope, receive: Receive, send: Send
     ) -> None:
         websocket = WebSocket(scope, receive=receive, send=send)
         path = scope["path"]
@@ -679,8 +675,8 @@ class ProxyMiddleware:
                 for k, v in websocket.query_params.items()
                 if k != TOKEN_QUERY_PARAM
             ]
-            if encoded_params:
-                ws_url = f"{ws_url}?{'&'.join(encoded_params)}"
+            query = f"?{'&'.join(encoded_params)}" if encoded_params else ""
+            ws_url = self._get_ws_url(path) + query
             await websocket.accept()
 
             # Try to connect to the upstream WebSocket with retries
