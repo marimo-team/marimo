@@ -585,3 +585,44 @@ async def test_unset_false_is_rejected_without_changing_configuration(
     assert status == 400
     assert "unset must be true" in error.detail
     assert path.read_text() == previous
+
+
+@pytest.mark.parametrize("tiered", [False, True])
+async def test_cache_store_arguments_survive_configuration_round_trip(
+    configured, tiered, monkeypatch
+):
+    import tomlkit
+
+    bridge, path = configured
+    monkeypatch.setattr(
+        "marimo._config.manager.is_trusted_user_config_path", lambda _: True
+    )
+    stores = [
+        {"type": "rest", "args": {"api_key": "rest-secret"}},
+        {"type": "redis", "args": {"password": "redis-secret"}},
+    ]
+    original = {"cache": {"store": stores if tiered else stores[0]}}
+    path.write_text(tomlkit.dumps(original))
+    view = (
+        await bridge.extensions(next(iter(bridge.host.notebooks)))
+    )._configuration
+    snapshot = view.snapshot()
+    masked = [dict(store, args="********") for store in stores]
+    expected = {"store": masked if tiered else masked[0]}
+    assert snapshot.source_values["user"]["cache"] == expected
+    assert snapshot.effective_config["cache"]["store"] == expected["store"]
+    assert "rest-secret" not in msgspec.json.encode(snapshot).decode()
+    assert "redis-secret" not in msgspec.json.encode(snapshot).decode()
+
+    status, _ = await update(
+        bridge,
+        [
+            {"path": ["cache", "store"], "value": expected["store"]},
+            {"path": ["display", "theme"], "value": "dark"},
+        ],
+    )
+    assert status == 200
+    assert bridge._configuration_manager.user_config_mgr.read() == {
+        **original,
+        "display": {"theme": "dark"},
+    }
