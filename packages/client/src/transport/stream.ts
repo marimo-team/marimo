@@ -12,14 +12,20 @@ type ExtensionEvent<Name extends string> = Name extends unknown
 /**
  * An event a host stream delivers for the requested kinds.
  *
- * Selecting a kind includes its record and any removal event defined for it.
+ * Selecting a kind includes its record and protocol events under that kind.
  * `ready` and `reset` arrive for every stream. A kind the protocol does not
  * define arrives with its data unvalidated.
  */
 export type StreamEvent<K extends string = Protocol.ObjectKindOutput> =
   | Extract<
       Protocol.EventOutput,
-      { event: K | `${K}.removed` | "ready" | "reset" }
+      {
+        event:
+          | K
+          | `${Extract<K, Protocol.ObjectKindOutput>}.${string}`
+          | "ready"
+          | "reset";
+      }
     >
   | ExtensionEvent<Exclude<K, Protocol.ObjectKindOutput>>;
 
@@ -94,8 +100,15 @@ export class EventStream<const K extends string = Protocol.ObjectKindOutput> {
       "ready",
       "reset",
       ...(init.kinds ?? kinds).flatMap((kind) => {
-        const removed = `${kind}.removed`;
-        return PROTOCOL_EVENTS.has(removed) ? [kind, removed] : [kind];
+        if (!Protocol.ObjectKind.safeParse(kind).success) {
+          return [kind];
+        }
+        return [
+          kind,
+          ...Array.from(PROTOCOL_EVENTS).filter((name) =>
+            name.startsWith(`${kind}.`),
+          ),
+        ];
       }),
     ]);
   }

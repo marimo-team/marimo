@@ -307,6 +307,28 @@ it("writes adapters from schema references, whatever the schemas are called", ()
   );
 });
 
+it.each(["ModelUpdate", "Model"])(
+  "rejects an occurrence that reuses the %s record in the Python adapter",
+  (body) => {
+    const { components } = OpenApi.fromApi(ExperimentalHost.Api, {
+      referencePolicy: Host.referencePolicy,
+    });
+    const schemas = {
+      ...components.schemas,
+      Event: { anyOf: [component(`${body}Event`), component("AliasEvent")] },
+      AliasEvent: {
+        properties: {
+          event: { enum: ["alias"] },
+          data: component(`${body}Message`),
+        },
+      },
+    };
+    expect(() => events({ components: { schemas } }, options)).toThrow(
+      `share the payload class ${body}`,
+    );
+  },
+);
+
 it("gives each operation its call, its result, and a handler in its group", () => {
   const source = calls((visit) => HttpApi.reflect(Host.Api, visit), options);
   expect(source).toContain(

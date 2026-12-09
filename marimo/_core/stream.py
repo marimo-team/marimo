@@ -137,8 +137,13 @@ class RoutedEvent:
             return True
         if kinds is not None:
             kind = event_name(self.event)
-            if isinstance(self.event, protocol.events.RemovalEvent):
-                kind = kind.removesuffix(".removed")
+            # A protocol event named below a kind, such as `cell.removed`
+            # or `model.update`, is selected with that kind.
+            if isinstance(
+                self.event,
+                (protocol.events.RecordEvent, protocol.events.RemovalEvent),
+            ):
+                kind = kind.partition(".")[0]
             if kind not in kinds:
                 return False
         return run_id is None or self.run_id == run_id
