@@ -799,3 +799,29 @@ describe("NotebookReplica attachments", () => {
     },
   );
 });
+
+it("forwards canonical configuration events and clears them at lifecycle boundaries", async () => {
+  const { client, backend, opened } = setup();
+  const onConfiguration = vi.fn();
+  const end = client.connect(backend, {
+    onNotification: vi.fn(),
+    onConfiguration,
+  });
+  onTestFinished(end);
+  const { receive } = await opened();
+  fixtureMessages("notebook-events.sse").forEach(receive);
+  const data = {
+    "marimo.configuration": {
+      effective_config: { display: { notebook_width: "full" } },
+      source_values: {},
+      sources: [],
+      provenance: [],
+    },
+  };
+  receive({ event: "marimo.configuration", data });
+  expect(onConfiguration).toHaveBeenLastCalledWith(data);
+  receive({ event: "reset", data: {} });
+  expect(onConfiguration).toHaveBeenLastCalledWith(null);
+  end();
+  expect(onConfiguration).toHaveBeenLastCalledWith(null);
+});

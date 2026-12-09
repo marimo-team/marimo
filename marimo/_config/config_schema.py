@@ -3,10 +3,11 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self
 
 from msgspec import UNSET, Meta, UnsetType, field
 
+from marimo._config.deprecations import normalize_deprecated_config
 from marimo._config.packages import infer_package_manager
 from marimo._config.schema_utils import Config
 from marimo._config.types import (
@@ -205,13 +206,14 @@ class RuntimeConfig(Config, kw_only=True):
             description="Default maximum number of SQL result rows when a query has no LIMIT. Must be non-negative; None means no limit."
         ),
     ] = UNSET
-    default_sql_output: Annotated[
+    sql_output: Annotated[
         SqlOutputType,
         Meta(
-            description='the default output format for SQL queries. Can be one of: `"auto"`, `"native"`, `"polars"`, `"lazy-polars"`, or `"pandas"`.'
+            description='the output format for SQL queries. Can be one of: `"auto"`, `"native"`, `"polars"`, `"lazy-polars"`, or `"pandas"`.',
+            extra={"persist_on_notebook_creation": True},
         ),
     ] = "auto"
-    default_auto_download: Annotated[
+    auto_download: Annotated[
         list[ExportType],
         Meta(
             description="an Optional list of export types to automatically snapshot your notebook as: `html`, `markdown`, `ipynb`."
@@ -253,9 +255,15 @@ class DisplayConfig(Config, kw_only=True):
     cell_output: Annotated[
         Literal["above", "below"], Meta(description='`"above"` or `"below"`')
     ] = "below"
-    default_width: Annotated[
+    notebook_width: Annotated[
         WidthType, Meta(description="Default notebook width.")
     ] = "medium"
+    html_head_file: Annotated[
+        str,
+        Meta(
+            description="Path to an HTML head file, injected only in run mode. An empty string disables inherited content."
+        ),
+    ] = ""
     dataframes: Annotated[
         Literal["rich", "plain"], Meta(description='`"rich"` or `"plain"`')
     ] = "rich"
@@ -1064,6 +1072,10 @@ class MCPConfig(Config, kw_only=True):
 
 class MarimoConfig(Config, kw_only=True):
     """Configuration for the marimo editor"""
+
+    @classmethod
+    def from_dict(cls, values: dict[str, object]) -> Self:
+        return super().from_dict(normalize_deprecated_config(values))
 
     completion: Annotated[
         CompletionConfig,

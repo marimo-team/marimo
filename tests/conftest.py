@@ -703,7 +703,8 @@ def pytest_make_collect_report(collector):
 @pytest.fixture
 def clean_config_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     from marimo._config.config_schema import MarimoConfig
-    from marimo._config.provenance import DEPRECATED_ENV_VARS, env_var_name
+    from marimo._config.deprecations import DEPRECATED_ENV_VARS
+    from marimo._config.provenance import env_var_name
     from marimo._config.schema_utils import config_leaf_types
 
     for name in {

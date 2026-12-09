@@ -1,6 +1,7 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import copy
 import logging
 from pathlib import Path
 from unittest.mock import patch
@@ -8,9 +9,16 @@ from unittest.mock import patch
 import pytest
 
 from marimo import _loggers
-from marimo._config.config import DEFAULT_CONFIG
+from marimo._config.config import (
+    DEFAULT_CONFIG,
+    merge_config,
+    merge_default_config,
+    parse_config,
+)
+from marimo._config.config_schema import MarimoConfig
 from marimo._config.deprecations import (
     _warn_deprecated_field,
+    app_config_patch,
     warn_deprecated_fields,
 )
 from marimo._config.manager import (
@@ -156,3 +164,87 @@ def test_same_field_in_different_sources_warns_separately() -> None:
     assert len(records) == 2
     assert "one.toml" in records[0].getMessage()
     assert "two.toml" in records[1].getMessage()
+
+
+def test_legacy_names_and_values_resolve_consistently_without_mutating_input() -> (
+    None
+):
+    legacy = {
+        "display": {"default_width": "full", "notebook_width": "compact"},
+        "runtime": {
+            "default_sql_output": "native",
+            "default_auto_download": [],
+            "auto_reload": True,
+        },
+        "completion": {"copilot": "codeium"},
+    }
+    original = copy.deepcopy(legacy)
+    expected = MarimoConfig.from_dict(
+        {
+            "display": {"notebook_width": "compact"},
+            "runtime": {
+                "sql_output": "native",
+                "auto_download": [],
+                "auto_reload": "lazy",
+            },
+            "completion": {"copilot": False},
+        }
+    )
+    assert (
+        MarimoConfig.from_dict(legacy),
+        parse_config(legacy),
+        merge_default_config(legacy),
+    ) == (expected, expected, expected)
+    assert legacy == original
+
+
+def test_legacy_values_follow_layer_precedence() -> None:
+    lower = {
+        "runtime": {"auto_reload": "autorun"},
+        "completion": {"copilot": "github"},
+    }
+    higher = {
+        "runtime": {"auto_reload": "detect"},
+        "completion": {"copilot": "codeium"},
+    }
+    assert merge_config(lower, higher) == merge_default_config(
+        {"runtime": {"auto_reload": "lazy"}, "completion": {"copilot": False}}
+    )
+    assert merge_config(higher, lower) == merge_default_config(lower)
+
+
+def test_alias_warnings_do_not_require_legacy_schema_fields() -> None:
+    layer = ConfigLayer(
+        {"runtime": {"default_sql_output": "native"}}, Path("marimo.toml")
+    )
+    with _loggers.capture_output(log_level=logging.WARNING) as (_, _, records):
+        warn_deprecated_fields(layer)
+        warn_deprecated_fields(layer)
+    assert [record.getMessage() for record in records] == [
+        "Configuration field runtime.default_sql_output from marimo.toml is deprecated. Use `runtime.sql_output` instead."
+    ]
+
+
+def test_legacy_app_settings_round_trip_through_canonical_settings() -> None:
+    legacy = {
+        "width": "columns",
+        "sql_output": "native",
+        "auto_download": ["html"],
+        "css_file": "theme.css",
+        "html_head_file": "head.html",
+    }
+    canonical = app_config_patch(legacy)
+    assert canonical == {
+        "display": {
+            "notebook_width": "columns",
+            "custom_css": ["theme.css"],
+            "html_head_file": "head.html",
+        },
+        "runtime": {"sql_output": "native", "auto_download": ["html"]},
+    }
+
+
+def test_legacy_app_clear_values_remain_explicit() -> None:
+    assert app_config_patch({"css_file": None, "html_head_file": None}) == {
+        "display": {"custom_css": [], "html_head_file": ""}
+    }

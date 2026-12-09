@@ -1245,11 +1245,10 @@ def test_script_config_manager_sanitizes_isolate_apps(
     assert config.get("experimental") == {"markdown": True}
 
 
-def test_script_config_manager_sanitizes_custom_css(
+def test_script_config_manager_allows_custom_css(
     tmp_path: Path,
 ) -> None:
-    """display.custom_css in script metadata is stripped; the rest of display
-    passes through."""
+    """Notebook CSS uses the same configuration path as user CSS."""
     notebook_path = tmp_path / "notebook.py"
     notebook_content = """
     # /// script
@@ -1263,8 +1262,10 @@ def test_script_config_manager_sanitizes_custom_css(
 
     config = ScriptConfigReader(str(notebook_path)).read()
 
-    assert "custom_css" not in config.get("display", {})
-    assert config.get("display") == {"theme": "dark"}
+    assert config.get("display") == {
+        "theme": "dark",
+        "custom_css": ["/etc/passwd"],
+    }
 
 
 def test_script_config_manager_drops_credential_affecting_sections(
@@ -1875,3 +1876,35 @@ def test_invalid_config_warning_is_deduplicated_by_source_and_error(
         assert len(records) == 2
         assert "theme" in records[0].getMessage()
         assert "code_editor_font_size" in records[1].getMessage()
+
+
+def test_default_manager_uses_one_script_layer_with_app_options(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "notebook.py"
+    path.write_text(
+        '# /// script\n# [tool.marimo.runtime]\n# sql_output = "native"\n# ///\nimport marimo\napp = marimo.App(width="full", sql_output="polars")\n'
+    )
+    monkeypatch.setattr(
+        UserConfigStore,
+        "get_config_path",
+        lambda _self: str(tmp_path / "user.toml"),
+    )
+    manager = get_default_config_manager(
+        current_path=str(path),
+        script_reader=ScriptConfigReader(
+            str(path), app_options={"width": "compact", "sql_output": "auto"}
+        ),
+    )
+    assert (
+        sum(
+            isinstance(reader, ScriptConfigReader)
+            for reader in manager.partials
+        )
+        == 1
+    )
+    config = manager.get_config()
+    assert config.runtime.sql_output == "native"
+    assert config.display.notebook_width == "compact"
+    monkeypatch.setenv("MARIMO_DISPLAY_NOTEBOOK_WIDTH", "columns")
+    assert manager.get_config().display.notebook_width == "columns"

@@ -1683,7 +1683,18 @@ components:
           default: 10
           description: default number of rows to display in tables
           type: integer
-        default_width:
+        html_head_file:
+          default: ''
+          description: Path to an HTML head file, injected only in run mode. An empty
+            string disables inherited content.
+          type: string
+        locale:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: locale for date formatting and internationalization (e.g.,
+            "en-US", "en-GB", "de-DE")
+        notebook_width:
           default: medium
           description: Default notebook width.
           enum:
@@ -1692,12 +1703,6 @@ components:
           - full
           - medium
           - normal
-        locale:
-          anyOf:
-          - type: string
-          - type: 'null'
-          description: locale for date formatting and internationalization (e.g.,
-            "en-US", "en-GB", "de-DE")
         reference_highlighting:
           default: true
           description: if `True`, highlight reactive variable references
@@ -1713,7 +1718,8 @@ components:
       - theme
       - code_editor_font_size
       - cell_output
-      - default_width
+      - notebook_width
+      - html_head_file
       - dataframes
       - default_table_page_size
       - default_table_max_columns
@@ -4509,7 +4515,8 @@ components:
       title: PackageOperationResponse
       type: object
     PdbInputNotification:
-      description: 'Identify the debugger prompt waiting for a command in a failed cell.
+      description: 'Identify the debugger prompt waiting for a command in a failed
+        cell.
 
 
         A null input ID closes the prompt.'
@@ -4926,6 +4933,16 @@ components:
     RuntimeConfig:
       description: Configuration for runtime.
       properties:
+        auto_download:
+          default: []
+          description: 'an Optional list of export types to automatically snapshot
+            your notebook as: `html`, `markdown`, `ipynb`.'
+          items:
+            enum:
+            - html
+            - ipynb
+            - markdown
+          type: array
         auto_instantiate:
           default: false
           description: if `False`, cells won't automatically run on startup. This
@@ -4944,30 +4961,10 @@ components:
           default: false
           description: Enable experimental automatic cell caching.
           type: boolean
-        default_auto_download:
-          default: []
-          description: 'an Optional list of export types to automatically snapshot
-            your notebook as: `html`, `markdown`, `ipynb`.'
-          items:
-            enum:
-            - html
-            - ipynb
-            - markdown
-          type: array
         default_csv_encoding:
           default: utf-8
           description: the default encoding for CSV exports.
           type: string
-        default_sql_output:
-          default: auto
-          description: 'the default output format for SQL queries. Can be one of:
-            `"auto"`, `"native"`, `"polars"`, `"lazy-polars"`, or `"pandas"`.'
-          enum:
-          - auto
-          - lazy-polars
-          - native
-          - pandas
-          - polars
         dotenv:
           description: Override .env discovery with a list of files to load. Use an
             empty list to skip .env loading entirely. In project settings and script
@@ -5029,6 +5026,16 @@ components:
           - type: 'null'
           description: Default maximum number of SQL result rows when a query has
             no LIMIT. Must be non-negative; None means no limit.
+        sql_output:
+          default: auto
+          description: 'the output format for SQL queries. Can be one of: `"auto"`,
+            `"native"`, `"polars"`, `"lazy-polars"`, or `"pandas"`.'
+          enum:
+          - auto
+          - lazy-polars
+          - native
+          - pandas
+          - polars
         std_stream_max_bytes:
           default: 1000000
           description: the maximum size in bytes of console outputs; larger values
@@ -5051,8 +5058,8 @@ components:
       - serve_cached_sessions_in_apps
       - std_stream_max_bytes
       - pythonpath
-      - default_sql_output
-      - default_auto_download
+      - sql_output
+      - auto_download
       - default_csv_encoding
       - show_tracebacks
       - cache_cells

@@ -107,7 +107,8 @@ def test_default_configuration_snapshot(config_tree: Path) -> None:
                 "theme": "light",
                 "code_editor_font_size": 14,
                 "cell_output": "below",
-                "default_width": "medium",
+                "notebook_width": "medium",
+                "html_head_file": "",
                 "dataframes": "rich",
                 "default_table_page_size": 10,
                 "default_table_max_columns": 50,
@@ -124,9 +125,9 @@ def test_default_configuration_snapshot(config_tree: Path) -> None:
                 "serve_cached_sessions_in_apps": False,
                 "on_cell_change": "autorun",
                 "pythonpath": [],
-                "default_sql_output": "auto",
+                "sql_output": "auto",
+                "auto_download": [],
                 "output_max_bytes": 8000000,
-                "default_auto_download": [],
                 "std_stream_max_bytes": 1000000,
                 "show_tracebacks": False,
                 "cache_cells": False,
@@ -312,9 +313,9 @@ def test_layered_configuration_snapshot(
                     "on_cell_change": "autorun",
                     "serve_cached_sessions_in_apps": False,
                     "pythonpath": ["<root>/home/project/src"],
-                    "default_sql_output": "auto",
+                    "sql_output": "auto",
+                    "auto_download": [],
                     "output_max_bytes": 8000000,
-                    "default_auto_download": [],
                     "std_stream_max_bytes": 1000000,
                     "show_tracebacks": False,
                     "cache_cells": False,
@@ -359,8 +360,9 @@ def test_layered_configuration_snapshot(
                     "dataframes": "rich",
                     "theme": "light",
                     "code_lens": True,
-                    "custom_css": ["<root>/home/project/style.css"],
-                    "default_width": "columns",
+                    "notebook_width": "columns",
+                    "html_head_file": "",
+                    "custom_css": ["ignored.css"],
                     "code_editor_font_size": 14,
                     "default_table_max_columns": 50,
                     "reference_highlighting": True,
@@ -438,9 +440,9 @@ def test_layered_configuration_snapshot(
                     "serve_cached_sessions_in_apps": False,
                     "on_cell_change": "autorun",
                     "pythonpath": ["<root>/home/project/src"],
-                    "default_sql_output": "auto",
+                    "sql_output": "auto",
+                    "auto_download": [],
                     "output_max_bytes": 8000000,
-                    "default_auto_download": [],
                     "std_stream_max_bytes": 1000000,
                     "show_tracebacks": False,
                     "cache_cells": False,
@@ -485,8 +487,9 @@ def test_layered_configuration_snapshot(
                     "dataframes": "rich",
                     "theme": "light",
                     "code_lens": True,
-                    "custom_css": ["<root>/home/project/style.css"],
-                    "default_width": "columns",
+                    "notebook_width": "columns",
+                    "html_head_file": "",
+                    "custom_css": ["ignored.css"],
                     "code_editor_font_size": 14,
                     "default_table_max_columns": 50,
                     "reference_highlighting": True,
@@ -531,7 +534,8 @@ def test_layered_configuration_snapshot(
                     "dataframes": "rich",
                     "theme": "dark",
                     "code_lens": True,
-                    "default_width": "full",
+                    "notebook_width": "full",
+                    "html_head_file": "",
                     "code_editor_font_size": 14,
                     "default_table_max_columns": 50,
                     "reference_highlighting": True,
@@ -590,10 +594,10 @@ def test_layered_configuration_snapshot(
                     "reactive_tests": True,
                     "auto_instantiate": False,
                     "serve_cached_sessions_in_apps": False,
-                    "default_sql_output": "auto",
                     "pythonpath": [],
+                    "sql_output": "auto",
+                    "auto_download": [],
                     "on_cell_change": "autorun",
-                    "default_auto_download": [],
                     "std_stream_max_bytes": 1000000,
                     "show_tracebacks": False,
                     "cache_cells": False,
@@ -647,8 +651,8 @@ def test_layered_configuration_snapshot(
             "overrides_unmasked": {
                 "display": {
                     "theme": "light",
-                    "default_width": "columns",
-                    "custom_css": ["<root>/home/project/style.css"],
+                    "custom_css": ["ignored.css"],
+                    "notebook_width": "columns",
                 },
                 "experimental": {},
                 "ai": {"open_ai": {"api_key": "project-secret"}},
@@ -665,7 +669,10 @@ def test_layered_configuration_snapshot(
             "script_unmasked": {
                 "formatting": {"line_length": 110},
                 "runtime": {"dotenv": ["<root>/home/project/script.env"]},
-                "display": {"default_width": "columns"},
+                "display": {
+                    "custom_css": ["ignored.css"],
+                    "notebook_width": "columns",
+                },
                 "experimental": {},
             },
         }
@@ -843,7 +850,8 @@ code_lens = true
 dataframes = "rich"
 default_table_max_columns = 50
 default_table_page_size = 10
-default_width = "medium"
+html_head_file = ""
+notebook_width = "medium"
 reference_highlighting = true
 theme = "dark"
 
@@ -884,12 +892,11 @@ presets = []
 manager = "pip"
 
 [runtime]
+auto_download = []
 auto_instantiate = false
 auto_reload = "off"
 cache_cells = false
-default_auto_download = []
 default_csv_encoding = "utf-8"
-default_sql_output = "auto"
 on_cell_change = "autorun"
 output_max_bytes = 8000000
 pin_modules = true
@@ -897,6 +904,7 @@ pythonpath = []
 reactive_tests = true
 serve_cached_sessions_in_apps = false
 show_tracebacks = false
+sql_output = "auto"
 std_stream_max_bytes = 1000000
 watcher_on_save = "lazy"
 
@@ -1108,15 +1116,15 @@ def test_secret_roundtrip_snapshot(config_tree: Path) -> None:
                 "runtime": {
                     "reactive_tests": True,
                     "auto_instantiate": False,
-                    "default_sql_output": "auto",
                     "output_max_bytes": 8000000,
                     "show_tracebacks": False,
                     "default_csv_encoding": "utf-8",
                     "serve_cached_sessions_in_apps": False,
                     "auto_reload": "off",
                     "pythonpath": [],
+                    "sql_output": "auto",
+                    "auto_download": [],
                     "std_stream_max_bytes": 1000000,
-                    "default_auto_download": [],
                     "on_cell_change": "autorun",
                     "watcher_on_save": "lazy",
                     "cache_cells": False,
@@ -1152,7 +1160,6 @@ def test_secret_roundtrip_snapshot(config_tree: Path) -> None:
                 },
                 "runtime": {
                     "auto_instantiate": False,
-                    "default_sql_output": "auto",
                     "default_csv_encoding": "utf-8",
                     "std_stream_max_bytes": 1000000,
                     "watcher_on_save": "lazy",
@@ -1161,8 +1168,9 @@ def test_secret_roundtrip_snapshot(config_tree: Path) -> None:
                     "show_tracebacks": False,
                     "pythonpath": [],
                     "output_max_bytes": 8000000,
+                    "sql_output": "auto",
+                    "auto_download": [],
                     "dotenv": ["secrets.env"],
-                    "default_auto_download": [],
                     "auto_reload": "off",
                     "on_cell_change": "autorun",
                     "cache_cells": False,
@@ -1530,9 +1538,10 @@ def test_merge_semantics_snapshot() -> None:
                     "code_lens": True,
                     "code_editor_font_size": 14,
                     "cell_output": "below",
+                    "notebook_width": "full",
+                    "html_head_file": "",
                     "dataframes": "rich",
                     "default_table_max_columns": 50,
-                    "default_width": "full",
                     "reference_highlighting": True,
                     "default_table_page_size": 10,
                     "theme": "light",
@@ -1548,9 +1557,10 @@ def test_merge_semantics_snapshot() -> None:
                     "code_lens": True,
                     "code_editor_font_size": 14,
                     "cell_output": "below",
+                    "notebook_width": "full",
+                    "html_head_file": "",
                     "dataframes": "rich",
                     "default_table_max_columns": 50,
-                    "default_width": "full",
                     "reference_highlighting": True,
                     "default_table_page_size": 10,
                     "theme": "light",
@@ -1892,7 +1902,6 @@ def test_trust_boundary_matrix_snapshot(
                 "cache.store",
                 "runtime.auto_instantiate",
                 "experimental.isolate_apps",
-                "display.custom_css",
             ],
         }
     )

@@ -276,7 +276,7 @@ export const UserConfigForm: React.FC = () => {
                * more sense as an autosave setting. */}
               <OverriddenFormField
                 control={form.control}
-                name="runtime.default_auto_download"
+                name="runtime.auto_download"
                 render={({ field, override }) => (
                   <div className="settings-field flex flex-col gap-y-1">
                     <FormItem className={formItemClasses}>
@@ -826,7 +826,7 @@ export const UserConfigForm: React.FC = () => {
             <SettingGroup title="Display">
               <OverriddenFormField
                 control={form.control}
-                name="display.default_width"
+                name="display.notebook_width"
                 render={({ field, override }) => (
                   <div className="settings-field flex flex-col space-y-1">
                     <FormItem className={formItemClasses}>

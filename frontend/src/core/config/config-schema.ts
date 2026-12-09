@@ -136,10 +136,8 @@ export const UserConfigSchema = z
         reactive_tests: z.boolean().prefault(true),
         watcher_on_save: z.enum(["lazy", "autorun"]).prefault("lazy"),
         sql_default_limit: z.number().int().nullable().optional(),
-        default_sql_output: z.enum(VALID_SQL_OUTPUT_FORMATS).prefault("auto"),
-        default_auto_download: z
-          .array(z.enum(AUTO_DOWNLOAD_FORMATS))
-          .prefault([]),
+        sql_output: z.enum(VALID_SQL_OUTPUT_FORMATS).prefault("auto"),
+        auto_download: z.array(z.enum(AUTO_DOWNLOAD_FORMATS)).prefault([]),
         show_tracebacks: z.boolean().prefault(false),
         pythonpath: z.array(z.string()).prefault([]),
         cache_cells: z.boolean().prefault(false),
@@ -155,7 +153,7 @@ export const UserConfigSchema = z
         dataframes: z.enum(["rich", "plain"]).prefault("rich"),
         default_table_page_size: z.number().prefault(10),
         default_table_max_columns: z.number().prefault(50),
-        default_width: z
+        notebook_width: z
           .enum(VALID_APP_WIDTHS)
           .prefault("medium")
           .transform((width) => {
@@ -164,6 +162,8 @@ export const UserConfigSchema = z
             }
             return width;
           }),
+        custom_css: z.array(z.string()).optional(),
+        html_head_file: z.string().prefault(""),
         locale: z.string().nullable().optional(),
         reference_highlighting: z.boolean().prefault(true),
         code_lens: z.boolean().prefault(true),
@@ -364,6 +364,7 @@ export const UserConfigSchema = z
     lint: {},
     datasources: {},
   }));
+
 export type UserConfig = MarimoConfig;
 export type SaveConfig = UserConfig["save"];
 export type CompletionConfig = UserConfig["completion"];
@@ -394,6 +395,7 @@ export const AppConfigSchema = z
         return width;
       }),
     app_title: AppTitleSchema.nullish(),
+    layout_file: z.string().nullish(),
     css_file: z.string().nullish(),
     html_head_file: z.string().nullish(),
     auto_download: z.array(z.enum(AUTO_DOWNLOAD_FORMATS)).prefault([]),

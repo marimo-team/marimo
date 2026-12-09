@@ -47,6 +47,8 @@ class NotebookExtensions:
         self,
         notebook: Notebook,
         config_manager: MarimoConfigManager | None = None,
+        *,
+        writable: bool = True,
     ) -> None:
         self.config_manager = config_manager
         self._notebook = notebook
@@ -60,7 +62,9 @@ class NotebookExtensions:
 
         self._configuration: configuration.Configuration | None = (
             self.install(
-                lambda scope: configuration.open(scope, config_manager),
+                lambda scope: configuration.open(
+                    scope, config_manager, writable=writable
+                ),
                 configuration_api.event,
             )
             if config_manager is not None

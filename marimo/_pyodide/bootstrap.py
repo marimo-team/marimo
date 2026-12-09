@@ -10,7 +10,6 @@ ensure_wasm_runtime_bootstrapped()
 
 from marimo._runtime.commands import AppMetadata, SerializedQueryParams
 from marimo._runtime.patches import extract_docstring_from_header
-from marimo._server.app_defaults import AppDefaults
 from marimo._session.model import SessionMode
 from marimo._session.notebook import AppFileManager
 
@@ -69,10 +68,7 @@ def create_session(
 
     app_file_manager = AppFileManager(
         filename=filename,
-        defaults=AppDefaults(
-            width=user_config.display.default_width,
-            sql_output=user_config.runtime.default_sql_output,
-        ),
+        config_manager=config_manager,
     )
     app = app_file_manager.app
 

@@ -9,9 +9,11 @@ import pytest
 from marimo import __version__
 from marimo._ast.app import App, InternalApp
 from marimo._ast.cell import CellConfig
+from marimo._config.config import merge_default_config
+from marimo._config.manager import MarimoConfigManager
 from marimo._config.settings import GLOBAL_SETTINGS
+from marimo._config.store import MemoryConfigStore
 from marimo._messaging.notebook.document import NotebookCell
-from marimo._server.app_defaults import AppDefaults
 from marimo._session.notebook import AppFileManager
 from marimo._types.ids import CellId_t
 from marimo._utils.cell_matching import similarity_score
@@ -771,17 +773,27 @@ if __name__ == "__main__":
 
 
 def test_default_app_settings(tmp_path: Path) -> None:
-    """Test that default_sql_output and default_width are properly applied."""
+    """Creation snapshots SQL output while existing App arguments survive."""
     # Test with custom defaults
     manager = AppFileManager(
         filename=None,
-        defaults=AppDefaults(
-            width="full",
-            sql_output="polars",
+        config_manager=MarimoConfigManager(
+            MemoryConfigStore(
+                (
+                    merge_default_config(
+                        {
+                            "display": {"notebook_width": "full"},
+                            "runtime": {"sql_output": "polars"},
+                        }
+                    )
+                ).to_dict(),
+                source_id="user",
+                label="User",
+            )
         ),
     )
-    assert manager.app.config.width == "full"
-    assert manager.app.config.sql_output == "polars"
+    assert manager.notebook_config().runtime.sql_output == "polars"
+    assert manager.app.config.explicit_dict() == {}
 
     # Test with None defaults (should use system defaults)
     manager = AppFileManager(filename=None)
@@ -799,9 +811,19 @@ app = marimo.App(sql_output="lazy-polars", width="columns")
     )
     manager = AppFileManager(
         filename=tmp_file,
-        defaults=AppDefaults(
-            width="full",
-            sql_output="polars",
+        config_manager=MarimoConfigManager(
+            MemoryConfigStore(
+                (
+                    merge_default_config(
+                        {
+                            "display": {"notebook_width": "full"},
+                            "runtime": {"sql_output": "polars"},
+                        }
+                    )
+                ).to_dict(),
+                source_id="user",
+                label="User",
+            )
         ),
     )
     assert manager.app.config.width == "columns"
@@ -825,6 +847,7 @@ def test_overload_app_settings() -> None:
 
         assert manager.app.config.auto_download == ["html", "ipynb"]
         assert manager.app.config.sql_output == "polars"
+        assert manager.notebook_config().runtime.sql_output == "polars"
     finally:
         os.environ.pop("_MARIMO_APP_OVERLOAD_SQL_OUTPUT", None)
         os.environ.pop("_MARIMO_APP_OVERLOAD_AUTO_DOWNLOAD", None)

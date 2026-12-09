@@ -483,7 +483,7 @@ Alternatively you can also use the [marimo configuration file](../configuration/
 
 ```toml
 [runtime]
-default_sql_output = "native"
+sql_output = "native"
 ```
 
 ## Example notebook {#example-notebook}

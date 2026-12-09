@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from marimo import _loggers
 from marimo._config.manager import MarimoConfigManager, ScriptConfigReader
+from marimo._config.notebook_store import NotebookConfigStore
 from marimo._core import protocol
 from marimo._core.document import Document, DocumentCell
 from marimo._core.errors import (
@@ -28,7 +29,6 @@ from marimo._runtime.commands import (
     RenameNotebookCommand,
     UpdateAgentAttachmentsCommand,
 )
-from marimo._server.app_defaults import AppDefaults
 from marimo._server.extensions.notebook import NotebookExtensions
 from marimo._server.host import OPERATIONS, document as documents
 from marimo._server.host.analysis import HostAnalyzer
@@ -134,6 +134,9 @@ class SessionBridge(SessionEventListener):
         self.host: Host = Host(
             operations=OPERATIONS if manager.mode is SessionMode.EDIT else ()
         )
+        self._notebook_configs: dict[
+            protocol.NotebookId, NotebookConfigStore
+        ] = {}
         self._extensions: dict[protocol.NotebookId, NotebookExtensions] = {}
         self._closed = False
         self._backends: dict[protocol.NotebookId, SessionBackend] = {}
@@ -176,6 +179,9 @@ class SessionBridge(SessionEventListener):
         for extensions in self._extensions.values():
             extensions.close()
         self._extensions.clear()
+        for store in self._notebook_configs.values():
+            store.bind(None)
+        self._notebook_configs.clear()
 
     def notebook_for_session(self, session: Session) -> Notebook | None:
         """Return the host notebook that owns this session's runtime."""
@@ -259,13 +265,49 @@ class SessionBridge(SessionEventListener):
                 saved_etag=saved_etag,
                 analyzer=HostAnalyzer(),
             )
+            store = NotebookConfigStore(
+                str(file) if file is not None else None
+            )
+            if session is not None:
+                store.bind(session.app_file_manager)
+                session.config_manager = session.config_manager.with_partial(
+                    store
+                )
+                session.app_file_manager.config_reader = session.config_manager
+            self._notebook_configs[record.id] = store
             self._extensions[record.id] = NotebookExtensions(
                 notebook,
-                self._configuration_manager.with_partial(
-                    ScriptConfigReader(str(file) if file is not None else None)
-                ),
+                self._configuration_manager.with_partial(store),
+                writable=self._manager.mode is SessionMode.EDIT,
+            )
+            store.subscribe(
+                lambda request_id, _paths: self._notebook_config_changed(
+                    record.id, store, request_id
+                )
             )
             return notebook
+
+    def _notebook_config_changed(
+        self,
+        notebook_id: protocol.NotebookId,
+        store: NotebookConfigStore,
+        request_id: str | None,
+    ) -> None:
+        if self._closed or self.session_for_notebook(notebook_id) is not None:
+            return
+        notebook = self.host.peek_notebook(notebook_id)
+        if notebook is None:
+            return
+        if store.filename is None:
+            return
+        cells, options = documents.from_file(store.filename)
+        notebook.replace(
+            list(notebook.document), options, request_id=request_id
+        )
+        notebook.mark_saved(
+            Document(cells, options).etag, request_id=request_id
+        )
+        self._file_texts[notebook_id] = _read_text(Path(store.filename))
 
     async def _restore(
         self, file: Path | None, cells: Sequence[DocumentCell]
@@ -287,18 +329,13 @@ class SessionBridge(SessionEventListener):
         # The text is read first, so that a change landing between the
         # two reads makes the next save ask rather than overwrite.
         text = _read_text(file)
-        cells, app_config = documents.from_file(str(file), self._defaults())
+        cells, app_config = documents.from_file(str(file))
         return _FileContents(text, cells, app_config)
-
-    def _defaults(self) -> AppDefaults | None:
-        if self._config_manager is None:
-            return None
-        return AppDefaults.from_config_manager(self._config_manager)
 
     def _file_manager(self, path: str) -> AppFileManager:
         from marimo._session.notebook import AppFileManager
 
-        return AppFileManager(path, defaults=self._defaults())
+        return AppFileManager(path, config_manager=self._config_manager)
 
     async def save(
         self,
@@ -405,7 +442,8 @@ class SessionBridge(SessionEventListener):
             manager = self._file_manager(path)
         text = manager.save_from_cells(cells)
         etag = Document(
-            documents.sources(cells), manager.app.config.asdict_difference()
+            documents.sources(cells),
+            documents.notebook_options(manager),
         ).etag
         return etag, text
 
@@ -581,6 +619,11 @@ class SessionBridge(SessionEventListener):
         notebook = self.host.peek_notebook(notebook_id)
         if session is None or notebook is None:
             return
+        store = self._notebook_configs.get(notebook_id)
+        if store is not None:
+            store.bind(session.app_file_manager)
+            session.config_manager = session.config_manager.with_partial(store)
+            session.app_file_manager.config_reader = session.config_manager
         self._follow_config(notebook_id, session)
         if self.app_sessions is not None:
             cells, app_config = documents.from_session(session)
@@ -673,6 +716,9 @@ class SessionBridge(SessionEventListener):
         Its baseline for external changes is the file as the editor
         left it, read off the event loop before the next save compares.
         """
+        store = self._notebook_configs.get(notebook_id)
+        if store is not None:
+            store.bind(None)
         session.app_file_manager.on_config_changed = None
         if self.app_sessions is not None:
             return
@@ -749,7 +795,6 @@ class SessionBridge(SessionEventListener):
         self, target: Path, *, name: str | None, request_id: str
     ) -> protocol.Notebook:
         """Create a notebook only after validating its destination."""
-        from marimo._convert.converters import MarimoConvert
         from marimo._session.notebook import AppFileManager
 
         def write() -> None:
@@ -757,9 +802,9 @@ class SessionBridge(SessionEventListener):
             if target.is_symlink():
                 raise Conflict(f"{target.name} already exists")
             file.parent.mkdir(parents=True, exist_ok=True)
-            content = MarimoConvert.from_ir(
-                AppFileManager(None).app.to_ir()
-            ).to_py()
+            content = AppFileManager(
+                None, config_manager=self._config_manager
+            ).to_code()
             with file.open("x", encoding="utf-8") as output:
                 output.write(content)
 
@@ -853,6 +898,10 @@ class SessionBridge(SessionEventListener):
         except OSError as e:
             raise Conflict(f"The notebook cannot be moved: {e}") from e
         self.index.moved(notebook_id, str(target), request_id=request_id)
+        store = self._notebook_configs.get(notebook_id)
+        if store is not None:
+            store.filename = str(target)
+            store.changed(request_id)
 
     def _put_for(
         self, notebook_id: protocol.NotebookId

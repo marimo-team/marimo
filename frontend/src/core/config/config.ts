@@ -21,8 +21,8 @@ import {
  * unspecified fields (for example, a provider's API key).
  * These rules match backend resolution so the editor and kernel use the same settings.
  */
-// TODO(MO-8400): Resolve configuration on the backend and send resolved values
-// with provenance, instead of duplicating source merging in the frontend.
+// TODO(MO-8400): Remove this legacy mount fallback once every host supplies
+// resolvedConfig. Connected notebooks use the backend hierarchy.
 export function mergeConfig<T extends object>(...sources: object[]): T {
   const result = {};
   for (const source of sources) {
@@ -65,7 +65,15 @@ export const userConfigAtom = atom<UserConfig>(defaultUserConfig());
 
 export const configOverridesAtom = atom<{}>({});
 
+/** Canonical config from the current notebook stream and initial page. */
+export const notebookConfigAtom = atom<UserConfig | null>(null);
+export const pageNotebookConfigAtom = atom<UserConfig | null>(null);
+
 export const resolvedMarimoConfigAtom = atom<UserConfig>((get) => {
+  const resolved = get(notebookConfigAtom) ?? get(pageNotebookConfigAtom);
+  if (resolved !== null) {
+    return resolved;
+  }
   const overrides = get(configOverridesAtom);
   const userConfig = get(userConfigAtom);
   return mergeConfig(userConfig, overrides);
@@ -190,9 +198,23 @@ const appConfigRecordAtom = selectAtom(
 );
 
 /** The notebook's app config, as the host document carries it. */
-export const appConfigAtom = atom((get) =>
-  parseAppConfig(get(appConfigRecordAtom)),
-);
+export const appConfigAtom = atom((get) => {
+  const config = get(resolvedMarimoConfigAtom);
+  const app = parseAppConfig(get(appConfigRecordAtom));
+  return parseAppConfig({
+    ...(app.app_title !== undefined ? { app_title: app.app_title } : {}),
+    ...(app.layout_file !== undefined ? { layout_file: app.layout_file } : {}),
+    width: config.display.notebook_width,
+    sql_output: config.runtime.sql_output,
+    auto_download: config.runtime.auto_download,
+    ...(config.display.custom_css !== undefined
+      ? { css_file: config.display.custom_css[0] ?? "" }
+      : {}),
+    ...(config.display.html_head_file
+      ? { html_head_file: config.display.html_head_file }
+      : {}),
+  });
+});
 
 export function useAppConfig(): AppConfig {
   return useAtomValue(appConfigAtom);

@@ -16,6 +16,7 @@ import {
 } from "../../notebook/replica/__tests__/fixtures";
 import { mockAnimationFrames } from "@/__mocks__/animation-frames";
 import { useNotebookAttachments } from "@/core/notebook";
+import { notebookConfigAtom, appConfigAtom } from "@/core/config/config";
 import {
   activeNotebookReplicaAtom,
   activeNotebookFrameAtom,
@@ -230,4 +231,37 @@ it("publishes views once per frame while delivering notifications immediately", 
   expect(options.onNotification).toHaveBeenCalledExactlyOnceWith({
     data: { op: "reload" },
   });
+});
+
+it("updates notebook config from its hierarchy snapshot and clears it on unmount", async () => {
+  const fake = makeTransport();
+  vi.mocked(createEditorBackend).mockReturnValue(
+    fakeBackend({ transport: fake.transport }),
+  );
+  const { store, unmount } = setup();
+  await act(async () => Promise.resolve());
+  const [connection] = fake.opened;
+  act(() => {
+    connection.open();
+    fixtureMessages("notebook-events.sse").forEach(connection.receive);
+    connection.receive({
+      event: "marimo.configuration",
+      data: {
+        "marimo.configuration": {
+          effective_config: {
+            display: { notebook_width: "full" },
+            runtime: { sql_output: "native" },
+          },
+          source_values: {},
+          sources: [],
+          provenance: [],
+        },
+      },
+    });
+  });
+  expect(store.get(appConfigAtom).width).toBe("full");
+  expect(store.get(appConfigAtom).sql_output).toBe("native");
+  expect(store.get(notebookConfigAtom)).not.toBeNull();
+  unmount();
+  expect(store.get(notebookConfigAtom)).toBeNull();
 });

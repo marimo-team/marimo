@@ -1,13 +1,17 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import copy
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any, cast
 
 from marimo import _loggers
 from marimo._config.config import PartialMarimoConfig
-from marimo._config.deprecations import warn_deprecated_fields
+from marimo._config.deprecations import (
+    normalize_deprecated_config,
+    warn_deprecated_fields,
+)
 from marimo._config.provenance import ConfigLayer, ConfigSource
 from marimo._utils.toml import toml_reader
 
@@ -33,6 +37,7 @@ class ConfigReader(ABC):
         """Read sparse settings and their sources, without validating inherited fields."""
         layer = ConfigLayer(self.read(), self.source)
         warn_deprecated_fields(layer)
+        layer.config = normalize_deprecated_config(layer.config)
         return layer
 
 
@@ -91,12 +96,8 @@ def sanitize_pyproject_dict(
 # → credential exfiltration), `mcp` (url → outbound beacon), `completion`
 # (api_key/base_url), `secrets`, `server`.
 #
-# NB. `runtime.auto_instantiate`, `experimental.isolate_apps`, and
-# `display.custom_css` are additionally stripped even though their parent
-# sections are allowed — forcing `auto_instantiate`/`isolate_apps` changes
-# what happens to the operator with no explicit "run" action, and
-# `custom_css` points to files that are read and inlined into the served
-# HTML before cell execution.
+# `runtime.auto_instantiate` and `experimental.isolate_apps` are stripped
+# because they change behavior before the operator explicitly runs a cell.
 ALLOWED_SCRIPT_CONFIG_TOP_KEYS: frozenset[str] = frozenset(
     {
         "formatting",
@@ -244,3 +245,23 @@ def find_nearest_pyproject_toml(
     except OSError:
         return None
     return path.joinpath("pyproject.toml")
+
+
+def sanitize_script_metadata_config(
+    metadata: dict[str, Any], *, location: str | None = None
+) -> PartialMarimoConfig:
+    """Apply notebook restrictions without mutating the supplied metadata."""
+    metadata = allowlist_script_config(
+        copy.deepcopy(metadata), ALLOWED_SCRIPT_CONFIG_TOP_KEYS
+    )
+    sanitize_pyproject_dict(
+        metadata,
+        (
+            ("tool", "marimo", "runtime", "auto_instantiate"),
+            ("tool", "marimo", "experimental", "isolate_apps"),
+        ),
+    )
+    return strip_untrusted_config(
+        get_marimo_config_from_pyproject_dict(metadata, location=location)
+        or {}
+    )

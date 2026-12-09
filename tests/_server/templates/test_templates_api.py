@@ -3,6 +3,10 @@ from __future__ import annotations
 
 import unittest
 from dataclasses import asdict
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 import pytest
 
@@ -230,3 +234,46 @@ if __name__ == "__main__":
         )
         assert "import marimo as mo" in html_with_code
         assert '<marimo-code hidden=""></marimo-code>' in html_without_code
+
+
+def test_source_metadata_controls_width_and_sanitized_css(
+    tmp_path: Path,
+) -> None:
+    css = tmp_path / "theme.css"
+    css.write_text("body { color: purple; } </style><script>bad()</script>")
+    code = '# /// script\n# [tool.marimo.display]\n# notebook_width = "full"\n# custom_css = ["theme.css"]\n# html_head_file = "head.html"\n# ///\nimport marimo\napp = marimo.App(width="compact")\n'
+    (tmp_path / "head.html").write_text(
+        '<meta name="custom-head" content="example">'
+    )
+    html = render_notebook(
+        code=code, filename=str(tmp_path / "notebook.py"), mode="edit"
+    )
+    assert '"notebook_width": "full"' in html
+    assert "body { color: purple; }" in html
+    assert "</style><script>bad()" not in html
+    assert '<meta name="custom-head"' not in html
+    html = render_notebook(
+        code=code, filename=str(tmp_path / "notebook.py"), mode="read"
+    )
+    assert '<meta name="custom-head"' in html
+
+
+def test_metadata_can_disable_inherited_assets(tmp_path: Path) -> None:
+    (tmp_path / "theme.css").write_text("body { color: purple; }")
+    (tmp_path / "head.html").write_text(
+        '<meta name="custom-head" content="example">'
+    )
+    code = '# /// script\n# [tool.marimo.display]\n# custom_css = []\n# html_head_file = ""\n# ///\nimport marimo\napp = marimo.App()\n'
+    html = render_notebook(
+        code=code,
+        filename=str(tmp_path / "notebook.py"),
+        mode="read",
+        config={
+            "display": {
+                "custom_css": ["theme.css"],
+                "html_head_file": "head.html",
+            }
+        },
+    )
+    assert "color: purple" not in html
+    assert '<meta name="custom-head"' not in html

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import os
 import tempfile
 from pathlib import Path
@@ -13,6 +14,7 @@ from marimo._config.reader import (
     read_marimo_config,
     read_pyproject_marimo_config,
     sanitize_pyproject_dict,
+    sanitize_script_metadata_config,
 )
 from marimo._utils.toml import toml_reader
 
@@ -186,3 +188,23 @@ def test_sanitize_pyproject_dict_strips_multiple_key_paths():
 
     assert "isolate_apps" not in result["tool"]["marimo"]["experimental"]
     assert result["tool"]["marimo"]["experimental"] == {"markdown": True}
+
+
+def test_script_metadata_sanitization_preserves_input() -> None:
+    metadata = {
+        "tool": {
+            "marimo": {
+                "runtime": {"sql_output": "native", "auto_instantiate": False},
+                "display": {"custom_css": ["theme.css"]},
+                "ai": {"enabled": True},
+                "experimental": {"isolate_apps": True},
+            }
+        }
+    }
+    original = copy.deepcopy(metadata)
+    assert sanitize_script_metadata_config(metadata) == {
+        "runtime": {"sql_output": "native"},
+        "display": {"custom_css": ["theme.css"]},
+        "experimental": {},
+    }
+    assert metadata == original

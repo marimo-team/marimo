@@ -79,7 +79,7 @@ The configuration sources are listed below **in order, from lowest to highest pr
     Changes require a server restart. Script metadata supports a subset of options:
     settings that access credentials or external services, such as the `ai`, `mcp`,
     `completion`, `secrets`, and `server` sections, are ignored. It also ignores
-    `runtime.auto_instantiate`, `experimental.isolate_apps`, and `display.custom_css`.
+    `runtime.auto_instantiate` and `experimental.isolate_apps`.
 
 4. <a id="environment-variables"></a>**Environment variables**
 
@@ -137,8 +137,3 @@ cannot be overridden through the editor's User settings menu.
     and [cache signing and trust](../../api/caching.md#cache-signing-and-trust).
 
 For authenticated cross-site embeds, see [cross-site session cookies](../deploying/authentication.md#cross-site-session-cookies).
-
-## Notebook settings
-
-Some notebook-specific settings, such as title, width, [custom CSS](theming.md),
-[HTML head](html_head.md), and automatic exports, are managed separately from the rest of marimo's configuration. These notebook-specific settings are stored in the notebook's `marimo.App(...)` Open the notebook menu (⚙️) in the top-right corner of the marimo editor to change them.

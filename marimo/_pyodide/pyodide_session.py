@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 from marimo import _loggers
 from marimo._config.config import PartialMarimoConfig
 from marimo._config.config_schema import MarimoConfig
-from marimo._config.manager import MarimoConfigManager, ScriptConfigReader
+from marimo._config.manager import MarimoConfigManager
 from marimo._config.resolver import config_paths
 from marimo._config.schema_utils import config_leaf_types
 from marimo._config.store import MemoryConfigStore
@@ -162,8 +162,11 @@ class PyodideSession:
                 source_id="user",
                 label="User configuration",
             ),
-            ScriptConfigReader(app.filename),
         )
+        self.config_manager = self.config_manager.with_partial(
+            app.config_store
+        )
+        self.app_manager.config_reader = self.config_manager
         self._initial_user_config = self.config_manager.get_config(
             hide_secrets=False
         )
@@ -375,7 +378,8 @@ class PyodideBridge:
 
     async def save_app_config(self, request: str) -> None:
         parsed = self._parse(request, SaveAppConfigurationRequest)
-        await self.notebook.save_app_config(parsed.config)
+        self.session.app_manager.save_app_config(parsed.config)
+        await self.notebook.persist_notebook_config()
 
     def save_user_config(self, request: str) -> None:
         parsed = self._parse(request, SaveUserConfigurationRequest)
@@ -531,7 +535,7 @@ class PyodideBridge:
                     drop_virtual_file_outputs=False,
                     include_model_notifications=True,
                 ),
-                display_config=self.session._initial_user_config.display,
+                config=self.session.config_manager.get_config(),
                 options=to_html_export_options(parsed),
                 layout=(
                     to_html_export_layout(

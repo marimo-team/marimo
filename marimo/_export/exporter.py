@@ -10,12 +10,6 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 from marimo import _loggers
 from marimo._ast.names import DEFAULT_CELL_NAME
-from marimo._config.config import DEFAULT_CONFIG
-from marimo._config.config_schema import (
-    DisplayConfig,
-    MarimoConfig,
-    SharingConfig,
-)
 from marimo._config.settings import GLOBAL_SETTINGS
 from marimo._convert.common.dom_traversal import (
     replace_public_files_with_data_uris,
@@ -127,9 +121,7 @@ class Exporter:
         filename = get_filename(request.filename)
 
         # Configure notebook with display and sharing settings
-        config = self._prepare_display_config(
-            request.display_config, request.sharing_config
-        )
+        config = copy.deepcopy(request.config)
 
         # Serialize notebook state
         session_snapshot = copy.deepcopy(request.snapshot.session)
@@ -179,6 +171,7 @@ class Exporter:
         html = static_notebook_template(
             html=index_html,
             user_config=config,
+            config=config,
             config_overrides={},
             server_token=SkewProtectionToken("static"),
             app_config=request.app_config,
@@ -195,18 +188,6 @@ class Exporter:
 
         download_filename = get_download_filename(filename, "html")
         return html, download_filename
-
-    def _prepare_display_config(
-        self,
-        display_config: DisplayConfig,
-        sharing_config: SharingConfig | None = None,
-    ) -> MarimoConfig:
-        """Prepare config with display and sharing settings for static notebook."""
-        config: MarimoConfig = copy.deepcopy(DEFAULT_CONFIG)
-        config.display = display_config
-        if sharing_config:
-            config.sharing = sharing_config
-        return config
 
     @staticmethod
     def _iter_html_data_strings(
@@ -440,9 +421,7 @@ class Exporter:
         index_html = get_html_contents()
         filename = get_filename(request.filename)
 
-        config = self._prepare_display_config(
-            request.display_config, request.sharing_config
-        )
+        config = copy.deepcopy(request.config)
         # Remove autosave
         config.save.autosave = "off"
 
@@ -452,6 +431,7 @@ class Exporter:
             filename=filename,
             mode=request.options.mode,
             user_config=config,
+            config=config,
             config_overrides={},
             app_config=request.app_config,
             code=request.code,

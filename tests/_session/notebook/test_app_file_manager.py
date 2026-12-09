@@ -280,8 +280,8 @@ def _cells_to_save(fm: AppFileManager) -> list[NotebookCell]:
 
 def test_infer_types_defaults_off_without_config(tmp_path: Path) -> None:
     fm = load_notebook(_write_notebook(tmp_path / "nb.py"))
-    assert fm.config_reader is None
-    assert fm.infer_types == "off"
+    assert fm.config_reader is not None
+    assert fm.infer_types == fm.notebook_config().formatting.infer_types
 
 
 def test_infer_types_follows_live_config(tmp_path: Path) -> None:
@@ -375,7 +375,8 @@ def test_on_persisted_reports_the_cells_and_config_written(
 
     fm.save_from_cells(cells)
 
-    assert seen == [(cells, {"width": "full"})]
+    assert seen == [(cells, {})]
+    assert fm.notebook_config().display.notebook_width == "full"
 
 
 def test_on_config_changed_fires_only_when_the_config_changes(

@@ -1,6 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useEffect, useId } from "react";
+import { useEffect, useId, useRef } from "react";
 import { useForm } from "react-hook-form";
 import type { z } from "zod";
 import {
@@ -50,9 +50,22 @@ export const AppConfigForm: React.FC = () => {
     defaultValues: config,
   });
 
+  const editedFields = useRef(new Set<string>());
+  useEffect(() => {
+    const subscription = form.watch((_values, { name }) => {
+      if (name) {
+        editedFields.current.add(name);
+      }
+    });
+    return () => subscription.unsubscribe();
+  }, [form]);
+
   // The host document carries the saved config back.
   const onSubmit = async (values: AppConfig) => {
-    await saveAppConfig({ config: values });
+    const edited = Object.fromEntries(
+      Object.entries(values).filter(([key]) => editedFields.current.has(key)),
+    );
+    await saveAppConfig({ config: edited });
   };
 
   const debouncedSubmit = useDebouncedCallback((v: AppConfig) => {

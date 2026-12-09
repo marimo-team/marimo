@@ -13,8 +13,12 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 from marimo._ast.app_config import _AppConfig
 from marimo._cli.pair.prompts import get_pair_command, load_prompt_templates
-from marimo._config.config import PartialMarimoConfig
+from marimo._config.config import (
+    PartialMarimoConfig,
+)
 from marimo._config.config_schema import MarimoConfig
+from marimo._config.deprecations import notebook_document_options
+from marimo._config.secrets import redact_secrets_partial
 from marimo._convert.common.filename import parse_title
 from marimo._convert.converters import MarimoConvert
 from marimo._messaging.notification import ModelLifecycleNotification
@@ -114,6 +118,7 @@ def _render_page_config(
     lsp_workspace: LspWorkspace | None = None,
     mode: Literal["edit", "home", "read", "gallery"],
     server_token: SkewProtectionToken,
+    config: MarimoConfig,
     user_config: MarimoConfig | PartialMarimoConfig,
     config_overrides: PartialMarimoConfig,
     app_config: _AppConfig | None,
@@ -141,7 +146,13 @@ def _render_page_config(
         "config_overrides": _get_frontend_config(
             config_overrides, readonly=readonly
         ),
-        "app_config": _del_none_or_empty(app_config.asdict())
+        "resolved_config": _get_frontend_config(
+            redact_secrets_partial(config.to_dict(), mask_collections=True),
+            readonly=readonly,
+        ),
+        "app_config": _del_none_or_empty(
+            notebook_document_options(app_config.asdict())
+        )
         if app_config
         else {},
         "layout": (
@@ -173,6 +184,7 @@ def _render_page_config(
             "serverToken": {server_token},
             "config": {user_config},
             "configOverrides": {config_overrides},
+            "resolvedConfig": {resolved_config},
             "appConfig": {app_config},
             "layout": {layout},
             "view": {view},
@@ -208,6 +220,7 @@ def _render_page_config(
 def home_page_template(
     html: str,
     base_url: str,
+    config: MarimoConfig,
     user_config: MarimoConfig | PartialMarimoConfig,
     config_overrides: PartialMarimoConfig,
     server_token: SkewProtectionToken,
@@ -226,14 +239,14 @@ def home_page_template(
         filename=None,
         mode=app_mode,
         server_token=server_token,
+        config=config,
         user_config=user_config,
         config_overrides=config_overrides,
         app_config=None,
     )
 
     # Add custom CSS from display config
-    html = _inject_custom_css_for_config(html, user_config)
-    html = _inject_custom_css_for_config(html, config_overrides)
+    html = _inject_custom_css_for_config(html, config)
     return html
 
 
@@ -313,6 +326,7 @@ def notebook_page_template(
     *,
     html: str,
     base_url: str,
+    config: MarimoConfig,
     user_config: MarimoConfig | PartialMarimoConfig,
     config_overrides: PartialMarimoConfig,
     server_token: SkewProtectionToken,
@@ -354,6 +368,7 @@ def notebook_page_template(
         lsp_workspace=lsp_workspace,
         mode="read" if mode == SessionMode.RUN else "edit",
         server_token=server_token,
+        config=config,
         user_config=user_config,
         config_overrides=config_overrides,
         app_config=app_config,
@@ -373,25 +388,7 @@ def notebook_page_template(
     if opengraph_tags:
         html = html.replace("</head>", f"{opengraph_tags}\n</head>")
 
-    # If has custom css, inline the css and add to the head
-    # Prefer the absolute path for IO, since `filename` can be a display
-    # path (workspace-relative) in gallery/workspace mode.
-    if app_config.css_file:
-        css_contents = read_css_file(
-            app_config.css_file, filename=filepath or filename
-        )
-        if css_contents:
-            css_contents = _custom_css_block(css_contents)
-            # Append to head
-            html = html.replace("</head>", f"{css_contents}</head>")
-
-    # Add custom CSS from display config
-    html = _inject_custom_css_for_config(
-        html, user_config, filepath or filename
-    )
-    html = _inject_custom_css_for_config(
-        html, config_overrides, filepath or filename
-    )
+    html = _inject_custom_css_for_config(html, config, filepath or filename)
 
     # Add global HTML head contents if specified (from create_asgi_app)
     if html_head:
@@ -400,9 +397,9 @@ def notebook_page_template(
     # html_head_file is blocked in edit mode: it can contain arbitrary scripts
     # and markup that could exfiltrate data or redress the UI. CSS-only styling
     # (css_file) is permitted. Run mode is unaffected.
-    if mode == SessionMode.RUN and app_config.html_head_file:
+    if mode == SessionMode.RUN and config.display.html_head_file:
         head_contents = read_html_head_file(
-            app_config.html_head_file, filename=filepath or filename
+            config.display.html_head_file, filename=filepath or filename
         )
         if head_contents:
             # Append to head
@@ -418,6 +415,7 @@ def get_default_asset_url() -> str:
 
 def static_notebook_template(
     html: str,
+    config: MarimoConfig,
     user_config: MarimoConfig | PartialMarimoConfig,
     config_overrides: PartialMarimoConfig,
     server_token: SkewProtectionToken,
@@ -449,6 +447,7 @@ def static_notebook_template(
         cwd=None,  # We don't need the cwd for static notebooks
         mode="read",
         server_token=server_token,
+        config=config,
         user_config=user_config,
         config_overrides=config_overrides,
         app_config=app_config,
@@ -466,31 +465,12 @@ def static_notebook_template(
     )
     static_block += _export_context_block(notebook_code=code)
 
-    # Add HTML head file contents if specified
-    if app_config.html_head_file:
+    if config.display.html_head_file:
         head_contents = read_html_head_file(
-            app_config.html_head_file, filename=filepath
+            config.display.html_head_file, filename=filepath
         )
         if head_contents:
-            static_block += dedent(
-                f"""
-            {head_contents}
-            """
-            )
-
-    # If has custom css, inline the css and add to the head
-    if app_config.css_file:
-        css_contents = read_css_file(app_config.css_file, filename=filepath)
-        if css_contents:
-            static_block += _custom_css_block(css_contents)
-
-    # Add custom CSS from display config
-    static_block = _inject_custom_css_for_config(
-        static_block, user_config, filepath
-    )
-    static_block = _inject_custom_css_for_config(
-        static_block, config_overrides, filepath
-    )
+            static_block += dedent(f"\n{head_contents}\n")
 
     code_block = dedent(
         f"""
@@ -514,10 +494,7 @@ def static_notebook_template(
     html = html.replace("</head>", f"{static_block}</head>")
     # Append to body
     html = html.replace("</body>", f"{code_block}</body>")
-
-    html = _inject_custom_css_for_config(html, user_config, filepath)
-    html = _inject_custom_css_for_config(html, config_overrides, filepath)
-    return html
+    return _inject_custom_css_for_config(html, config, filepath)
 
 
 def wasm_notebook_template(
@@ -525,6 +502,7 @@ def wasm_notebook_template(
     html: str,
     version: str,
     filename: str,
+    config: MarimoConfig,
     user_config: MarimoConfig | PartialMarimoConfig,
     config_overrides: PartialMarimoConfig,
     app_config: _AppConfig,
@@ -550,6 +528,7 @@ def wasm_notebook_template(
         default_title=parse_title(filename),
         mode="edit" if mode == "edit" else "read",
         server_token=SkewProtectionToken("unused"),
+        config=config,
         user_config=user_config,
         config_overrides=config_overrides,
         app_config=app_config,
@@ -598,25 +577,12 @@ def wasm_notebook_template(
     """
     body = body.replace("</head>", f"{wasm_styles}</head>")
 
-    # If has custom css, inline the css and add to the head
-    if app_config.css_file:
-        css_contents = read_css_file(app_config.css_file, filename=filename)
-        if css_contents:
-            css_contents = _custom_css_block(css_contents)
-            # Append to head
-            body = body.replace("</head>", f"{css_contents}</head>")
-
-    # Add custom CSS from display config
-    body = _inject_custom_css_for_config(body, user_config, filename)
-    body = _inject_custom_css_for_config(body, config_overrides, filename)
-
-    # Add HTML head file contents if specified
-    if app_config.html_head_file:
+    body = _inject_custom_css_for_config(body, config, filename)
+    if config.display.html_head_file:
         head_contents = read_html_head_file(
-            app_config.html_head_file, filename=filename
+            config.display.html_head_file, filename=filename
         )
         if head_contents:
-            # Append to head
             body = body.replace("</head>", f"{head_contents}</head>")
 
     body = body.replace(

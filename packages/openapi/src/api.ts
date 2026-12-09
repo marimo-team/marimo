@@ -4649,13 +4649,18 @@ export interface components {
        */
       default_table_page_size: number;
       /**
+       * @description Path to an HTML head file, injected only in run mode. An empty string disables inherited content.
+       * @default
+       */
+      html_head_file: string;
+      /** @description locale for date formatting and internationalization (e.g., "en-US", "en-GB", "de-DE") */
+      locale?: string | null;
+      /**
        * @description Default notebook width.
        * @default medium
        * @enum {unknown}
        */
-      default_width: "columns" | "compact" | "full" | "medium" | "normal";
-      /** @description locale for date formatting and internationalization (e.g., "en-US", "en-GB", "de-DE") */
-      locale?: string | null;
+      notebook_width: "columns" | "compact" | "full" | "medium" | "normal";
       /**
        * @description if `True`, highlight reactive variable references
        * @default true
@@ -6597,6 +6602,11 @@ export interface components {
      */
     RuntimeConfig: {
       /**
+       * @description an Optional list of export types to automatically snapshot your notebook as: `html`, `markdown`, `ipynb`.
+       * @default []
+       */
+      auto_download: ("html" | "ipynb" | "markdown")[];
+      /**
        * @description if `False`, cells won't automatically run on startup. This only applies when editing a notebook, and not when running as an application.
        * @default false
        */
@@ -6613,26 +6623,10 @@ export interface components {
        */
       cache_cells: boolean;
       /**
-       * @description an Optional list of export types to automatically snapshot your notebook as: `html`, `markdown`, `ipynb`.
-       * @default []
-       */
-      default_auto_download: ("html" | "ipynb" | "markdown")[];
-      /**
        * @description the default encoding for CSV exports.
        * @default utf-8
        */
       default_csv_encoding: string;
-      /**
-       * @description the default output format for SQL queries. Can be one of: `"auto"`, `"native"`, `"polars"`, `"lazy-polars"`, or `"pandas"`.
-       * @default auto
-       * @enum {unknown}
-       */
-      default_sql_output:
-        | "auto"
-        | "lazy-polars"
-        | "native"
-        | "pandas"
-        | "polars";
       /** @description Override .env discovery with a list of files to load. Use an empty list to skip .env loading entirely. In project settings and script metadata, paths are relative to the project folder, or the notebook's folder if there is no project. In user settings, paths must be absolute. */
       dotenv?: string[];
       /**
@@ -6678,6 +6672,12 @@ export interface components {
       show_tracebacks: boolean;
       /** @description Default maximum number of SQL result rows when a query has no LIMIT. Must be non-negative; None means no limit. */
       sql_default_limit?: number | null;
+      /**
+       * @description the output format for SQL queries. Can be one of: `"auto"`, `"native"`, `"polars"`, `"lazy-polars"`, or `"pandas"`.
+       * @default auto
+       * @enum {unknown}
+       */
+      sql_output: "auto" | "lazy-polars" | "native" | "pandas" | "polars";
       /**
        * @description the maximum size in bytes of console outputs; larger values may affect frontend performance
        * @default 1000000

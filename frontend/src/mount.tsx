@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import { z } from "zod";
 import {
   configOverridesAtom,
+  pageNotebookConfigAtom,
   pageAppConfigAtom,
   userConfigAtom,
 } from "@/core/config/config";
@@ -209,6 +210,7 @@ const mountOptionsSchema = z.object({
    * marimo config overrides
    */
   configOverrides: passthroughObject,
+  resolvedConfig: passthroughObject.optional(),
   pairConfig: pairConfigSchema.optional(),
   /**
    * marimo app config
@@ -344,6 +346,12 @@ function initStore(options: unknown) {
     parseConfigOverrides(parsedOptions.data.configOverrides),
   );
   store.set(userConfigAtom, parseUserConfig(parsedOptions.data.config));
+  store.set(
+    pageNotebookConfigAtom,
+    parsedOptions.data.resolvedConfig === undefined
+      ? null
+      : parseUserConfig(parsedOptions.data.resolvedConfig),
+  );
   store.set(pageAppConfigAtom, parsedOptions.data.appConfig);
   const appConfig = parseAppConfig(parsedOptions.data.appConfig);
   store.set(pairConfigAtom, parsedOptions.data.pairConfig);

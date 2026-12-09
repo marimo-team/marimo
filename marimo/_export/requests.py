@@ -10,7 +10,9 @@ from typing import Protocol
 
 from marimo._ast.app import InternalApp
 from marimo._ast.app_config import _AppConfig
-from marimo._config.config_schema import DisplayConfig, SharingConfig
+from marimo._config.config_schema import (
+    MarimoConfig,
+)
 from marimo._export._status import PDFExportStatusCallback
 from marimo._runtime.commands import SerializedCLIArgs
 from marimo._runtime.layout.layout import LayoutConfig
@@ -76,10 +78,9 @@ class HTMLExportRequest:
     app_code: str
     app_config: _AppConfig
     snapshot: NotebookExportSnapshot
-    display_config: DisplayConfig
+    config: MarimoConfig
     options: HTMLExportOptions
     layout: LayoutConfig | None = None
-    sharing_config: SharingConfig | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -93,13 +94,12 @@ class IPYNBExportRequest:
 class WASMExportRequest:
     filename: str | None
     app_config: _AppConfig
-    display_config: DisplayConfig
+    config: MarimoConfig
     code: str
     options: WASMExportOptions
     layout: LayoutConfig | None = None
     session_snapshot: NotebookSessionV1 | None = None
     notebook_snapshot: NotebookV1 | None = None
-    sharing_config: SharingConfig | None = None
 
 
 @dataclass(frozen=True, kw_only=True)

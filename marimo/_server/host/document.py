@@ -5,13 +5,13 @@ The host owns protocol edits and etags. Sessions still own the editor's
 transaction history, so the bridge mirrors each session transaction into
 the host document.
 
-While a session is attached it also owns the app config, and the host
-document only mirrors it. Host edits change cells and their order.
+While a session is attached it also owns the title and layout options,
+and the host document only mirrors them. Host edits change cells and their order.
 
-TODO: An editor app config change produces no document transaction, so
+TODO: An editor title or layout change produces no document transaction, so
 the host does not learn of it until the next cell transaction, and
 `app_config` and `app_config_etag` on the host stream lag until then.
-Nothing writes app config from the host side, so no data is at risk.
+Nothing writes these options from the host side, so no data is at risk.
 Resolve once the frontend consumes the host protocol, when a config
 change becomes a change on the core document like any other.
 """
@@ -24,6 +24,7 @@ from marimo._ast import load
 from marimo._ast.cell import CellConfig
 from marimo._ast.cell_id import notebook_cell_ids
 from marimo._ast.names import DEFAULT_CELL_NAME
+from marimo._config.deprecations import notebook_document_options
 from marimo._core import protocol
 from marimo._core.document import DocumentCell
 from marimo._messaging.notebook import (
@@ -41,7 +42,6 @@ from marimo._messaging.notification import (
     NotebookDocumentTransactionNotification,
 )
 from marimo._runtime.commands import EditCellsCommand
-from marimo._server.app_defaults import AppDefaults
 from marimo._session.notebook.file_manager import app_config
 from marimo._types.ids import CellId_t
 
@@ -55,12 +55,17 @@ if TYPE_CHECKING:
     from marimo._session.session import Session
 
 
+def notebook_options(manager: AppFileManager) -> dict[str, Any]:
+    """Project title and layout options into the editor document."""
+    return notebook_document_options(manager.app.config.asdict_difference())
+
+
 def from_session(
     session: Session,
 ) -> tuple[list[DocumentCell], dict[str, Any]]:
     return (
         sources(session.document.cells),
-        session.app_file_manager.app.config.asdict_difference(),
+        notebook_options(session.app_file_manager),
     )
 
 
@@ -89,20 +94,18 @@ def from_file_manager(
         )
         for data in manager.app.cell_manager.cell_data()
     ]
-    return cells, manager.app.config.asdict_difference()
+    return cells, notebook_options(manager)
 
 
-def from_file(
-    path: str, defaults: AppDefaults | None = None
-) -> tuple[list[DocumentCell], dict[str, Any]]:
-    """Read a notebook file's cells and app config without compiling a cell.
+def from_file(path: str) -> tuple[list[DocumentCell], dict[str, Any]]:
+    """Read a notebook file's cells and document options without compiling a cell.
 
     The cells have the ids a session loading the same file gives them.
 
     Raises what `marimo._ast.load.read_notebook` raises.
     """
     notebook = load.read_notebook(path)
-    config = app_config(notebook, defaults or AppDefaults())
+    config = app_config(notebook)
     cells = [] if notebook is None else sources(load.source_cells(notebook))
     if not cells:
         cells = [
@@ -113,7 +116,7 @@ def from_file(
                 _config(CellConfig()),
             )
         ]
-    return cells, config.asdict_difference()
+    return cells, notebook_document_options(config.asdict_difference())
 
 
 def _config(config: CellConfig) -> protocol.CellConfig:

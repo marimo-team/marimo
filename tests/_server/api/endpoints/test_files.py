@@ -226,7 +226,8 @@ def test_save_app_config(client: TestClient) -> None:
 
     def _assert_contents():
         file_contents = path.read_text()
-        assert 'marimo.App(width="medium"' in file_contents
+        assert '# notebook_width = "medium"' in file_contents
+        assert 'marimo.App(width="medium"' not in file_contents
 
     try_assert_n_times(5, _assert_contents)
 

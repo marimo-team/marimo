@@ -18,6 +18,7 @@ import marimo._templates as templates
 from marimo._ast.app_config import _AppConfig
 from marimo._config.config import PartialMarimoConfig, merge_default_config
 from marimo._config.config_schema import MarimoConfig, MCPConfig
+from marimo._config.deprecations import resolve_legacy_notebook_config
 from marimo._schemas.notebook import (
     NotebookCell,
     NotebookCellConfig,
@@ -182,7 +183,10 @@ def test_page_config_by_mode(
             mode=mode,
         )
     result = render(
-        html=template, user_config=config, config_overrides=overrides
+        html=template,
+        config=resolve_legacy_notebook_config(config, overrides),
+        user_config=config,
+        config_overrides=overrides,
     )
 
     mount_config = parse_mount_config(result)
@@ -251,6 +255,7 @@ def test_page_config_preserves_title_placeholders(
             mode=SessionMode.EDIT if page == "edit" else SessionMode.RUN,
         )
     result = render(
+        config=resolve_legacy_notebook_config({}, {}, app_config),
         html=template,
         user_config={},
         config_overrides={},
@@ -259,11 +264,7 @@ def test_page_config_preserves_title_placeholders(
     )
 
     config = parse_mount_config(result)
-    assert config["appConfig"] == {
-        key: value
-        for key, value in app_config.asdict().items()
-        if value is not None and value != ""
-    }
+    assert config["appConfig"] == {"app_title": title}
     assert f"<title>{html.escape(title)}</title>" in result
 
 
@@ -276,13 +277,14 @@ def test_page_config_empty(
         "{{ user_config }}" if legacy else templates.MOUNT_CONFIG_TEMPLATE
     )
     result = templates._render_page_config(
-        template,
+        config=resolve_legacy_notebook_config({}, {}, None),
         filename=None,
         mode=mode,
         user_config={},
         config_overrides={},
         server_token=SkewProtectionToken("token"),
         app_config=None,
+        html=template,
     )
     if legacy:
         assert result == "{}"
@@ -313,6 +315,9 @@ class TestNotebookPageTemplate(unittest.TestCase):
 
     def test_notebook_page_template(self) -> None:
         result = templates.notebook_page_template(
+            config=resolve_legacy_notebook_config(
+                self.user_config, self.config_overrides, self.app_config
+            ),
             html=self.html,
             base_url=self.base_url,
             user_config=self.user_config,
@@ -334,6 +339,9 @@ class TestNotebookPageTemplate(unittest.TestCase):
         absolute_path = str(self.filename.resolve())
         expected_cwd = str(self.filename.resolve().parent)
         result = templates.notebook_page_template(
+            config=resolve_legacy_notebook_config(
+                self.user_config, self.config_overrides, self.app_config
+            ),
             html=self.html,
             base_url=self.base_url,
             user_config=self.user_config,
@@ -352,6 +360,9 @@ class TestNotebookPageTemplate(unittest.TestCase):
 
     def test_notebook_page_template_no_filename(self) -> None:
         result = templates.notebook_page_template(
+            config=resolve_legacy_notebook_config(
+                self.user_config, self.config_overrides, self.app_config
+            ),
             html=self.html,
             base_url=self.base_url,
             user_config=self.user_config,
@@ -373,6 +384,9 @@ class TestNotebookPageTemplate(unittest.TestCase):
         root_uri = "file:///home/marimo/project"
         document_uri = "file:///home/marimo/project/notebooks/notebook.py"
         result = templates.notebook_page_template(
+            config=resolve_legacy_notebook_config(
+                self.user_config, self.config_overrides, self.app_config
+            ),
             html=self.html,
             base_url=self.base_url,
             user_config=self.user_config,
@@ -389,6 +403,9 @@ class TestNotebookPageTemplate(unittest.TestCase):
 
     def test_notebook_page_template_edit_mode(self) -> None:
         result = templates.notebook_page_template(
+            config=resolve_legacy_notebook_config(
+                self.user_config, self.config_overrides, self.app_config
+            ),
             html=self.html,
             base_url=self.base_url,
             user_config=self.user_config,
@@ -413,6 +430,11 @@ class TestNotebookPageTemplate(unittest.TestCase):
         css_file.write_text(css)
 
         result = templates.notebook_page_template(
+            config=resolve_legacy_notebook_config(
+                self.user_config,
+                self.config_overrides,
+                _AppConfig(css_file="custom.css"),
+            ),
             html=self.html,
             base_url=self.base_url,
             user_config=self.user_config,
@@ -437,6 +459,11 @@ class TestNotebookPageTemplate(unittest.TestCase):
         css_file.write_text(payload)
 
         result = templates.notebook_page_template(
+            config=resolve_legacy_notebook_config(
+                self.user_config,
+                self.config_overrides,
+                _AppConfig(css_file="custom.css"),
+            ),
             html=self.html,
             base_url=self.base_url,
             user_config=self.user_config,
@@ -478,14 +505,19 @@ class TestNotebookPageTemplate(unittest.TestCase):
         css_file.write_text(css)
 
         result = templates.notebook_page_template(
+            config=resolve_legacy_notebook_config(
+                self.user_config,
+                self.config_overrides,
+                _AppConfig(css_file="custom.css"),
+            ),
             html=self.html,
             base_url=self.base_url,
             user_config=self.user_config,
             config_overrides=self.config_overrides,
             server_token=self.server_token,
             app_config=_AppConfig(css_file="custom.css"),
-            filename="data/notebook.py",  # workspace-relative display name
-            filepath=str(notebook.resolve()),  # absolute path for I/O
+            filename="data/notebook.py",
+            filepath=str(notebook.resolve()),
             mode=self.mode,
         )
 
@@ -505,14 +537,19 @@ class TestNotebookPageTemplate(unittest.TestCase):
         head_file.write_text(head)
 
         result = templates.notebook_page_template(
+            config=resolve_legacy_notebook_config(
+                self.user_config,
+                self.config_overrides,
+                _AppConfig(html_head_file="head.html"),
+            ),
             html=self.html,
             base_url=self.base_url,
             user_config=self.user_config,
             config_overrides=self.config_overrides,
             server_token=self.server_token,
             app_config=_AppConfig(html_head_file="head.html"),
-            filename="data/notebook.py",  # workspace-relative display name
-            filepath=str(notebook.resolve()),  # absolute path for I/O
+            filename="data/notebook.py",
+            filepath=str(notebook.resolve()),
             mode=self.mode,
         )
 
@@ -537,6 +574,11 @@ class TestNotebookPageTemplate(unittest.TestCase):
         head_file.write_text(head)
 
         result = templates.notebook_page_template(
+            config=resolve_legacy_notebook_config(
+                self.user_config,
+                self.config_overrides,
+                _AppConfig(html_head_file="head.html"),
+            ),
             html=self.html,
             base_url=self.base_url,
             user_config=self.user_config,
@@ -563,8 +605,12 @@ class TestNotebookPageTemplate(unittest.TestCase):
         # Update config with custom CSS paths
         config = merge_default_config(self.user_config)
         config.display.custom_css = ["custom1.css", "custom2.css"]
+        self.app_config = _AppConfig()
 
         result = templates.notebook_page_template(
+            config=resolve_legacy_notebook_config(
+                config, self.config_overrides, self.app_config
+            ),
             html=self.html,
             base_url=self.base_url,
             user_config=config,
@@ -591,6 +637,9 @@ class TestNotebookPageTemplate(unittest.TestCase):
         config.display.custom_css = [str(css_file)]
 
         result = templates.notebook_page_template(
+            config=resolve_legacy_notebook_config(
+                config, self.config_overrides, self.app_config
+            ),
             html=self.html,
             base_url=self.base_url,
             user_config=config,
@@ -618,6 +667,9 @@ class TestNotebookPageTemplate(unittest.TestCase):
         config_overrides["display"] = {"custom_css": ["override.css"]}
 
         result = templates.notebook_page_template(
+            config=resolve_legacy_notebook_config(
+                self.user_config, config_overrides, self.app_config
+            ),
             html=self.html,
             base_url=self.base_url,
             user_config=self.user_config,
@@ -638,6 +690,9 @@ class TestNotebookPageTemplate(unittest.TestCase):
         config.display.custom_css = ["nonexistent.css"]
 
         result = templates.notebook_page_template(
+            config=resolve_legacy_notebook_config(
+                config, self.config_overrides, self.app_config
+            ),
             html=self.html,
             base_url=self.base_url,
             user_config=config,
@@ -658,6 +713,9 @@ class TestNotebookPageTemplate(unittest.TestCase):
         )
 
         result = templates.notebook_page_template(
+            config=resolve_legacy_notebook_config(
+                self.user_config, self.config_overrides, self.app_config
+            ),
             html=self.html,
             base_url=self.base_url,
             user_config=self.user_config,
@@ -684,6 +742,11 @@ class TestNotebookPageTemplate(unittest.TestCase):
         head_file.write_text(per_notebook_head)
 
         result = templates.notebook_page_template(
+            config=resolve_legacy_notebook_config(
+                self.user_config,
+                self.config_overrides,
+                _AppConfig(html_head_file="head.html"),
+            ),
             html=self.html,
             base_url=self.base_url,
             user_config=self.user_config,
@@ -709,6 +772,9 @@ class TestNotebookPageTemplate(unittest.TestCase):
         asset_url = "https://cdn.example.com/v{version}"
 
         result = templates.notebook_page_template(
+            config=resolve_legacy_notebook_config(
+                self.user_config, self.config_overrides, self.app_config
+            ),
             html=self.html,
             base_url=self.base_url,
             user_config=self.user_config,
@@ -733,6 +799,11 @@ class TestNotebookPageTemplate(unittest.TestCase):
         css_file.write_text(css)
 
         result = templates.notebook_page_template(
+            config=resolve_legacy_notebook_config(
+                self.user_config,
+                self.config_overrides,
+                _AppConfig(css_file="style.css"),
+            ),
             html=self.html,
             base_url=self.base_url,
             user_config=self.user_config,
@@ -754,6 +825,11 @@ class TestNotebookPageTemplate(unittest.TestCase):
         head_file.write_text(head)
 
         result = templates.notebook_page_template(
+            config=resolve_legacy_notebook_config(
+                self.user_config,
+                self.config_overrides,
+                _AppConfig(html_head_file="head.html"),
+            ),
             html=self.html,
             base_url=self.base_url,
             user_config=self.user_config,
@@ -777,6 +853,11 @@ class TestNotebookPageTemplate(unittest.TestCase):
         head_file.write_text(head)
 
         result = templates.notebook_page_template(
+            config=resolve_legacy_notebook_config(
+                self.user_config,
+                self.config_overrides,
+                _AppConfig(html_head_file="head.html"),
+            ),
             html=self.html,
             base_url=self.base_url,
             user_config=self.user_config,
@@ -796,6 +877,9 @@ class TestNotebookPageTemplate(unittest.TestCase):
         global_head = '<meta name="robots" content="noindex">'
 
         result = templates.notebook_page_template(
+            config=resolve_legacy_notebook_config(
+                self.user_config, self.config_overrides, self.app_config
+            ),
             html=self.html,
             base_url=self.base_url,
             user_config=self.user_config,
@@ -831,12 +915,15 @@ class TestHomePageTemplate(unittest.TestCase):
 
     def test_home_page_template(self) -> None:
         result = templates.home_page_template(
-            self.html,
-            self.base_url,
-            self.user_config,
-            self.config_overrides,
-            self.server_token,
-            SessionMode.EDIT,
+            config=resolve_legacy_notebook_config(
+                self.user_config, self.config_overrides, None
+            ),
+            html=self.html,
+            base_url=self.base_url,
+            user_config=self.user_config,
+            config_overrides=self.config_overrides,
+            server_token=self.server_token,
+            mode=SessionMode.EDIT,
         )
 
         assert self.base_url not in result
@@ -853,13 +940,16 @@ class TestHomePageTemplate(unittest.TestCase):
         asset_url = "https://cdn.example.com/v{version}"
 
         result = templates.home_page_template(
-            self.html,
-            self.base_url,
-            self.user_config,
-            self.config_overrides,
-            self.server_token,
-            SessionMode.EDIT,
+            config=resolve_legacy_notebook_config(
+                self.user_config, self.config_overrides, None
+            ),
             asset_url=asset_url,
+            html=self.html,
+            base_url=self.base_url,
+            user_config=self.user_config,
+            config_overrides=self.config_overrides,
+            server_token=self.server_token,
+            mode=SessionMode.EDIT,
         )
 
         # Asset URLs should be replaced
@@ -870,12 +960,15 @@ class TestHomePageTemplate(unittest.TestCase):
 
     def test_home_page_template_run_mode(self) -> None:
         result = templates.home_page_template(
-            self.html,
-            self.base_url,
-            self.user_config,
-            self.config_overrides,
-            self.server_token,
-            SessionMode.RUN,
+            config=resolve_legacy_notebook_config(
+                self.user_config, self.config_overrides, None
+            ),
+            html=self.html,
+            base_url=self.base_url,
+            user_config=self.user_config,
+            config_overrides=self.config_overrides,
+            server_token=self.server_token,
+            mode=SessionMode.RUN,
         )
 
         assert "gallery" in result
@@ -972,17 +1065,20 @@ class TestStaticNotebookTemplate(unittest.TestCase):
 
     def test_static_notebook_template(self) -> None:
         result = templates.static_notebook_template(
-            self.html,
-            self.user_config,
-            self.config_overrides,
-            self.server_token,
-            self.app_config,
-            self.filepath,
-            self.code,
-            hash_code(self.code),
-            self.session_snapshot,
-            self.notebook_snapshot,
-            self.files,
+            config=resolve_legacy_notebook_config(
+                self.user_config, self.config_overrides, self.app_config
+            ),
+            html=self.html,
+            user_config=self.user_config,
+            config_overrides=self.config_overrides,
+            server_token=self.server_token,
+            app_config=self.app_config,
+            filepath=self.filepath,
+            code=self.code,
+            code_hash=hash_code(self.code),
+            session_snapshot=self.session_snapshot,
+            notebook_snapshot=self.notebook_snapshot,
+            files=self.files,
         )
 
         assert "__MARIMO_EXPORT_CONTEXT__" in result
@@ -992,17 +1088,20 @@ class TestStaticNotebookTemplate(unittest.TestCase):
 
     def test_static_notebook_template_no_filename(self) -> None:
         result = templates.static_notebook_template(
-            self.html,
-            self.user_config,
-            self.config_overrides,
-            self.server_token,
-            self.app_config,
-            None,
-            self.code,
-            hash_code(self.code),
-            self.session_snapshot,
-            self.notebook_snapshot,
+            config=resolve_legacy_notebook_config(
+                self.user_config, self.config_overrides, self.app_config
+            ),
             files=self.files,
+            html=self.html,
+            user_config=self.user_config,
+            config_overrides=self.config_overrides,
+            server_token=self.server_token,
+            app_config=self.app_config,
+            filepath=None,
+            code=self.code,
+            code_hash=hash_code(self.code),
+            session_snapshot=self.session_snapshot,
+            notebook_snapshot=self.notebook_snapshot,
         )
 
         assert "__MARIMO_EXPORT_CONTEXT__" in result
@@ -1024,17 +1123,20 @@ class TestStaticNotebookTemplate(unittest.TestCase):
         )
 
         result = templates.static_notebook_template(
-            self.html,
-            self.user_config,
-            self.config_overrides,
-            self.server_token,
-            self.app_config,
-            self.filepath,
-            "",
-            hash_code(self.code),
-            empty_session,
-            empty_notebook,
-            {},
+            config=resolve_legacy_notebook_config(
+                self.user_config, self.config_overrides, self.app_config
+            ),
+            html=self.html,
+            user_config=self.user_config,
+            config_overrides=self.config_overrides,
+            server_token=self.server_token,
+            app_config=self.app_config,
+            filepath=self.filepath,
+            code="",
+            code_hash=hash_code(self.code),
+            session_snapshot=empty_session,
+            notebook_snapshot=empty_notebook,
+            files={},
         )
 
         assert "__MARIMO_EXPORT_CONTEXT__" in result
@@ -1062,17 +1164,22 @@ class TestStaticNotebookTemplate(unittest.TestCase):
         )
 
         result = templates.static_notebook_template(
-            self.html,
-            self.user_config,
-            self.config_overrides,
-            self.server_token,
-            _AppConfig(css_file="custom.css"),
-            str(self.filename),
-            "",
-            hash_code(self.code),
-            empty_session,
-            empty_notebook,
-            {},
+            config=resolve_legacy_notebook_config(
+                self.user_config,
+                self.config_overrides,
+                _AppConfig(css_file="custom.css"),
+            ),
+            html=self.html,
+            user_config=self.user_config,
+            config_overrides=self.config_overrides,
+            server_token=self.server_token,
+            app_config=_AppConfig(css_file="custom.css"),
+            filepath=str(self.filename),
+            code="",
+            code_hash=hash_code(self.code),
+            session_snapshot=empty_session,
+            notebook_snapshot=empty_notebook,
+            files={},
         )
 
         assert "__MARIMO_EXPORT_CONTEXT__" in result
@@ -1110,17 +1217,24 @@ class TestStaticNotebookTemplate(unittest.TestCase):
         )
 
         result = templates.static_notebook_template(
-            self.html,
-            self.user_config,
-            self.config_overrides,
-            self.server_token,
-            _AppConfig(html_head_file="head.html", app_title="My App"),
-            str(self.filename),
-            "",
-            hash_code(self.code),
-            empty_session,
-            empty_notebook,
-            {},
+            config=resolve_legacy_notebook_config(
+                self.user_config,
+                self.config_overrides,
+                _AppConfig(html_head_file="head.html", app_title="My App"),
+            ),
+            html=self.html,
+            user_config=self.user_config,
+            config_overrides=self.config_overrides,
+            server_token=self.server_token,
+            app_config=_AppConfig(
+                html_head_file="head.html", app_title="My App"
+            ),
+            filepath=str(self.filename),
+            code="",
+            code_hash=hash_code(self.code),
+            session_snapshot=empty_session,
+            notebook_snapshot=empty_notebook,
+            files={},
         )
 
         assert "__MARIMO_EXPORT_CONTEXT__" in result
@@ -1141,6 +1255,7 @@ class TestStaticNotebookTemplate(unittest.TestCase):
         # Update config with custom CSS paths
         config = merge_default_config(self.user_config)
         config.display.custom_css = ["custom1.css", "custom2.css"]
+        self.app_config = _AppConfig()
 
         # Create empty snapshots
         empty_session = NotebookSessionV1(
@@ -1155,17 +1270,20 @@ class TestStaticNotebookTemplate(unittest.TestCase):
         )
 
         result = templates.static_notebook_template(
-            self.html,
-            config,
-            self.config_overrides,
-            self.server_token,
-            self.app_config,
-            str(self.filename),
-            "",
-            hash_code(self.code),
-            empty_session,
-            empty_notebook,
-            {},
+            config=resolve_legacy_notebook_config(
+                config, self.config_overrides, self.app_config
+            ),
+            html=self.html,
+            user_config=config,
+            config_overrides=self.config_overrides,
+            server_token=self.server_token,
+            app_config=self.app_config,
+            filepath=str(self.filename),
+            code="",
+            code_hash=hash_code(self.code),
+            session_snapshot=empty_session,
+            notebook_snapshot=empty_notebook,
+            files={},
         )
 
         assert css1 in result
@@ -1199,17 +1317,20 @@ class TestStaticNotebookTemplate(unittest.TestCase):
         )
 
         result = templates.static_notebook_template(
-            self.html,
-            config,
-            self.config_overrides,
-            self.server_token,
-            self.app_config,
-            str(self.filename),
-            "",
-            hash_code(self.code),
-            empty_session,
-            empty_notebook,
-            {},
+            config=resolve_legacy_notebook_config(
+                config, self.config_overrides, self.app_config
+            ),
+            html=self.html,
+            user_config=config,
+            config_overrides=self.config_overrides,
+            server_token=self.server_token,
+            app_config=self.app_config,
+            filepath=str(self.filename),
+            code="",
+            code_hash=hash_code(self.code),
+            session_snapshot=empty_session,
+            notebook_snapshot=empty_notebook,
+            files={},
         )
 
         assert css in result
@@ -1236,17 +1357,20 @@ class TestStaticNotebookTemplate(unittest.TestCase):
         )
 
         result = templates.static_notebook_template(
-            self.html,
-            config,
-            self.config_overrides,
-            self.server_token,
-            self.app_config,
-            str(self.filename),
-            "",
-            hash_code(self.code),
-            empty_session,
-            empty_notebook,
-            {},
+            config=resolve_legacy_notebook_config(
+                config, self.config_overrides, self.app_config
+            ),
+            html=self.html,
+            user_config=config,
+            config_overrides=self.config_overrides,
+            server_token=self.server_token,
+            app_config=self.app_config,
+            filepath=str(self.filename),
+            code="",
+            code_hash=hash_code(self.code),
+            session_snapshot=empty_session,
+            notebook_snapshot=empty_notebook,
+            files={},
         )
 
         assert "nonexistent.css" in result
@@ -1264,17 +1388,20 @@ class TestStaticNotebookTemplate(unittest.TestCase):
         }
 
         result = templates.static_notebook_template(
-            self.html,
-            self.user_config,
-            self.config_overrides,
-            self.server_token,
-            self.app_config,
-            self.filepath,
-            self.code,
-            hash_code(self.code),
-            self.session_snapshot,
-            self.notebook_snapshot,
-            malicious_files,
+            config=resolve_legacy_notebook_config(
+                self.user_config, self.config_overrides, self.app_config
+            ),
+            html=self.html,
+            user_config=self.user_config,
+            config_overrides=self.config_overrides,
+            server_token=self.server_token,
+            app_config=self.app_config,
+            filepath=self.filepath,
+            code=self.code,
+            code_hash=hash_code(self.code),
+            session_snapshot=self.session_snapshot,
+            notebook_snapshot=self.notebook_snapshot,
+            files=malicious_files,
         )
 
         # Must not contain unescaped script breakout sequences (< and > escaped)
@@ -1294,17 +1421,20 @@ class TestStaticNotebookTemplate(unittest.TestCase):
         )
 
         result = templates.static_notebook_template(
-            self.html,
-            self.user_config,
-            self.config_overrides,
-            self.server_token,
-            self.app_config,
-            str(malicious_filepath),
-            self.code,
-            hash_code(self.code),
-            self.session_snapshot,
-            self.notebook_snapshot,
-            self.files,
+            config=resolve_legacy_notebook_config(
+                self.user_config, self.config_overrides, self.app_config
+            ),
+            html=self.html,
+            user_config=self.user_config,
+            config_overrides=self.config_overrides,
+            server_token=self.server_token,
+            app_config=self.app_config,
+            filepath=str(malicious_filepath),
+            code=self.code,
+            code_hash=hash_code(self.code),
+            session_snapshot=self.session_snapshot,
+            notebook_snapshot=self.notebook_snapshot,
+            files=self.files,
         )
 
         # Must not contain unescaped script tags
@@ -1348,17 +1478,20 @@ mo.md("<img src=x onerror=alert(1)>")
         )
 
         result = templates.static_notebook_template(
-            self.html,
-            self.user_config,
-            self.config_overrides,
-            self.server_token,
-            self.app_config,
-            self.filepath,
-            malicious_code,
-            hash_code(malicious_code),
-            malicious_session,
-            self.notebook_snapshot,
-            self.files,
+            config=resolve_legacy_notebook_config(
+                self.user_config, self.config_overrides, self.app_config
+            ),
+            html=self.html,
+            user_config=self.user_config,
+            config_overrides=self.config_overrides,
+            server_token=self.server_token,
+            app_config=self.app_config,
+            filepath=self.filepath,
+            code=malicious_code,
+            code_hash=hash_code(malicious_code),
+            session_snapshot=malicious_session,
+            notebook_snapshot=self.notebook_snapshot,
+            files=self.files,
         )
 
         # The malicious code itself should be in JSON context (escaped)
@@ -1376,17 +1509,20 @@ mo.md("<img src=x onerror=alert(1)>")
         # for the CDN URL to resolve.
         with _patch_template_version("0.16.5.dev6+gabc"):
             result = templates.static_notebook_template(
-                self.html,
-                self.user_config,
-                self.config_overrides,
-                self.server_token,
-                self.app_config,
-                self.filepath,
-                self.code,
-                hash_code(self.code),
-                self.session_snapshot,
-                self.notebook_snapshot,
-                self.files,
+                config=resolve_legacy_notebook_config(
+                    self.user_config, self.config_overrides, self.app_config
+                ),
+                html=self.html,
+                user_config=self.user_config,
+                config_overrides=self.config_overrides,
+                server_token=self.server_token,
+                app_config=self.app_config,
+                filepath=self.filepath,
+                code=self.code,
+                code_hash=hash_code(self.code),
+                session_snapshot=self.session_snapshot,
+                notebook_snapshot=self.notebook_snapshot,
+                files=self.files,
             )
 
         assert (
@@ -1401,17 +1537,20 @@ mo.md("<img src=x onerror=alert(1)>")
     ) -> None:
         with _patch_template_version("0.16.5"):
             result = templates.static_notebook_template(
-                self.html,
-                self.user_config,
-                self.config_overrides,
-                self.server_token,
-                self.app_config,
-                self.filepath,
-                self.code,
-                hash_code(self.code),
-                self.session_snapshot,
-                self.notebook_snapshot,
-                self.files,
+                config=resolve_legacy_notebook_config(
+                    self.user_config, self.config_overrides, self.app_config
+                ),
+                html=self.html,
+                user_config=self.user_config,
+                config_overrides=self.config_overrides,
+                server_token=self.server_token,
+                app_config=self.app_config,
+                filepath=self.filepath,
+                code=self.code,
+                code_hash=hash_code(self.code),
+                session_snapshot=self.session_snapshot,
+                notebook_snapshot=self.notebook_snapshot,
+                files=self.files,
             )
 
         assert (
@@ -1442,6 +1581,9 @@ class TestWasmNotebookTemplate(unittest.TestCase):
 
     def test_wasm_notebook_template(self) -> None:
         result = templates.wasm_notebook_template(
+            config=resolve_legacy_notebook_config(
+                self.user_config, self.config_overrides, self.app_config
+            ),
             html=self.html,
             version=self.version,
             filename=str(self.filename),
@@ -1473,6 +1615,11 @@ class TestWasmNotebookTemplate(unittest.TestCase):
         css_file.write_text(css)
 
         result = templates.wasm_notebook_template(
+            config=resolve_legacy_notebook_config(
+                self.user_config,
+                self.config_overrides,
+                _AppConfig(css_file="custom.css"),
+            ),
             html=self.html,
             version=self.version,
             filename=str(self.filename),
@@ -1511,6 +1658,11 @@ class TestWasmNotebookTemplate(unittest.TestCase):
         head_file.write_text(head)
 
         result = templates.wasm_notebook_template(
+            config=resolve_legacy_notebook_config(
+                self.user_config,
+                self.config_overrides,
+                _AppConfig(html_head_file="head.html", app_title="My App"),
+            ),
             html=self.html,
             version=self.version,
             filename=str(self.filename),
@@ -1605,6 +1757,9 @@ def test_pair_modal_command(editable: bool, command: str) -> None:
     template = (Path(__file__).parent / "data" / "index.html").read_text()
     with patch("marimo._cli.pair.prompts.is_editable", return_value=editable):
         result = templates.notebook_page_template(
+            config=resolve_legacy_notebook_config(
+                default_config, {}, _AppConfig()
+            ),
             html=template,
             base_url="",
             server_token=SkewProtectionToken("token"),

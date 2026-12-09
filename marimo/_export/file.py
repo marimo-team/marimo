@@ -266,11 +266,10 @@ async def export_wasm(
             WASMExportRequest(
                 filename=request.path.short_name,
                 app_config=app.config,
-                display_config=resolved.display,
+                config=resolved,
                 code=code,
                 options=options,
                 layout=layout,
-                sharing_config=resolved.sharing,
             )
         )
         return ExportResult(
@@ -402,7 +401,6 @@ async def export_html(
 
     config = get_default_config_manager(current_path=file_manager.path)
     resolved = config.get_config()
-    display_config = resolved.display
     # Export the session as HTML
     html, filename = Exporter().export_as_html(
         HTMLExportRequest(
@@ -415,12 +413,9 @@ async def export_html(
                 drop_virtual_file_outputs=False,
                 include_model_notifications=True,
             ),
-            display_config=display_config,
+            config=resolved,
             options=request.options,
             layout=layout,
-            sharing_config=(
-                resolved.sharing if request.execution is not None else None
-            ),
         )
     )
     return ExportResult(
@@ -509,7 +504,6 @@ async def _export_wasm_with_execution(
 
     config = get_default_config_manager(current_path=file_manager.path)
     resolved = config.get_config()
-    display_config = resolved.display
 
     from marimo._runtime.callbacks.cache import cache_cells_enabled
 
@@ -561,13 +555,12 @@ async def _export_wasm_with_execution(
         WASMExportRequest(
             filename=file_manager.filename,
             app_config=file_manager.app.config,
-            display_config=display_config,
+            config=resolved,
             code=code,
             options=options,
             layout=layout,
             session_snapshot=snapshot.session,
             notebook_snapshot=snapshot.notebook,
-            sharing_config=resolved.sharing,
         )
     )
     return ExportResult(

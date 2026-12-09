@@ -5,7 +5,15 @@ import { describe, expect, it } from "vitest";
 import { partial } from "@/__mocks__/partial";
 import type { Document, NotebookReplica } from "@/core/notebook/replica";
 import { activeNotebookReplicaAtom } from "@/core/session/active-notebook";
-import { appConfigAtom, pageAppConfigAtom } from "../config";
+import {
+  appConfigAtom,
+  pageAppConfigAtom,
+  userConfigAtom,
+  configOverridesAtom,
+  notebookConfigAtom,
+  pageNotebookConfigAtom,
+} from "../config";
+import { defaultUserConfig } from "../config-schema";
 
 function document(app_config: Record<string, unknown>, version = 1): Document {
   return {
@@ -31,22 +39,54 @@ function connect(store: ReturnType<typeof createStore>, current: Document) {
 }
 
 describe("appConfigAtom", () => {
-  it("reads the page's config until the host document arrives", () => {
+  it("adapts canonical preferences for the existing UI", () => {
     const store = createStore();
-    expect(store.get(appConfigAtom).width).toBe("compact");
-    store.set(pageAppConfigAtom, { width: "full" });
+    const config = defaultUserConfig();
+    config.display.notebook_width = "full";
+    config.runtime.auto_download = ["html"];
+    store.set(userConfigAtom, config);
+    connect(store, document({ auto_download: ["markdown"] }));
     expect(store.get(appConfigAtom).width).toBe("full");
-    connect(store, document({ width: "compact" }));
+    store.set(userConfigAtom, {
+      ...config,
+      display: { ...config.display, notebook_width: "columns" },
+    });
+    expect(store.get(appConfigAtom).width).toBe("columns");
+    expect(store.get(appConfigAtom).auto_download).toEqual(["html"]);
+    connect(
+      store,
+      document({ width: "compact", auto_download: ["markdown"] }, 2),
+    );
+    expect(store.get(appConfigAtom).width).toBe("columns");
+    store.set(configOverridesAtom, {
+      runtime: { auto_download: ["markdown"] },
+    });
+    expect(store.get(appConfigAtom).auto_download).toEqual(["markdown"]);
+  });
+  it("uses the backend hierarchy until a fresh configuration event arrives", () => {
+    const store = createStore();
+    const page = defaultUserConfig();
+    page.display.notebook_width = "full";
+    store.set(pageNotebookConfigAtom, page);
+    store.set(pageAppConfigAtom, { app_title: "Notebook" });
+    expect(store.get(appConfigAtom).width).toBe("full");
+    const live = defaultUserConfig();
+    live.display.notebook_width = "compact";
+    store.set(notebookConfigAtom, live);
+    connect(store, document({ app_title: "Live notebook", width: "columns" }));
     expect(store.get(appConfigAtom).width).toBe("compact");
+    expect(store.get(appConfigAtom).app_title).toBe("Live notebook");
+    store.set(notebookConfigAtom, null);
+    expect(store.get(appConfigAtom).width).toBe("full");
   });
 
-  it("fills what the host document leaves out with Python's defaults", () => {
+  it("inherits settings that the notebook does not override", () => {
     const store = createStore();
     store.set(pageAppConfigAtom, { width: "full" });
     // The document carries only the options that differ from the defaults.
     connect(store, document({}));
     expect(store.get(appConfigAtom)).toEqual({
-      width: "compact",
+      width: "medium",
       auto_download: [],
       sql_output: "auto",
     });
@@ -54,11 +94,11 @@ describe("appConfigAtom", () => {
 
   it("keeps the same object while the record is unchanged", () => {
     const store = createStore();
-    connect(store, document({ width: "full" }, 1));
+    connect(store, document({ app_title: "Notebook" }, 1));
     const first = store.get(appConfigAtom);
-    connect(store, document({ width: "full" }, 2));
+    connect(store, document({ app_title: "Notebook" }, 2));
     expect(store.get(appConfigAtom)).toBe(first);
-    connect(store, document({ width: "medium" }, 3));
-    expect(store.get(appConfigAtom).width).toBe("medium");
+    connect(store, document({ app_title: "New title" }, 3));
+    expect(store.get(appConfigAtom).app_title).toBe("New title");
   });
 });

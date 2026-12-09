@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 from contextlib import ExitStack, contextmanager
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 import msgspec
@@ -21,6 +22,7 @@ from marimo._config.secrets import (
     redact_secrets_partial,
     restore_secret_placeholders,
 )
+from marimo._config.store import ConfigStore
 from marimo._core import protocol
 from marimo._core.errors import Forbidden, NotFound
 from marimo._core.result import Err, Ok
@@ -86,7 +88,9 @@ class Configuration(api.Handlers):
         scope.put(self._read())
         self._subscriptions = ExitStack()
         for store in self._stores.values():
-            self._subscriptions.callback(store.subscribe(self.refresh))
+            self._subscriptions.callback(
+                store.subscribe(partial(self._store_changed, store))
+            )
 
     def _read(self) -> api.Configuration:
         resolved = self.manager.get_config_with_sources(hide_secrets=False)
@@ -155,12 +159,20 @@ class Configuration(api.Handlers):
         assert record is not None
         return record
 
+    def _store_changed(
+        self,
+        store: ConfigStore,
+        request_id: str | None,
+        paths: tuple[ConfigPath, ...],
+    ) -> None:
+        self.refresh(request_id, paths if store.live_updates else ())
+
     def refresh(
         self, request_id: str | None = None, paths: tuple[ConfigPath, ...] = ()
     ) -> None:
         record = self._read()
         self._scope.put(record, request_id=request_id)
-        if self.activate is not None and request_id is not None:
+        if paths and self.activate is not None and request_id is not None:
             self.activate(
                 UpdateUserConfigCommand(
                     self.manager.get_config(hide_secrets=False).to_dict(),
@@ -295,9 +307,12 @@ class Configuration(api.Handlers):
 
 @contextmanager
 def open(  # noqa: A001
-    scope: NotebookScope[api.Configuration], manager: MarimoConfigManager
+    scope: NotebookScope[api.Configuration],
+    manager: MarimoConfigManager,
+    *,
+    writable: bool = True,
 ) -> Iterator[Configuration]:
-    state = Configuration(manager, scope)
+    state = Configuration(manager, scope, writable=writable)
 
     @contextmanager
     def bind_runtime(_runtime_id: protocol.RuntimeId) -> Iterator[None]:

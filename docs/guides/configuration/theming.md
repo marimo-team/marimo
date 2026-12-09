@@ -2,11 +2,18 @@
 
 marimo provides basic support for theming. You can include a custom CSS file in your notebook that will be applied to the entire notebook. This allows you to customize the appearance of your notebook to your liking.
 
-To include a custom CSS file, in the configuration dropdown, add the relative file path to your CSS file in the `Custom CSS` field. Once saved, you should see the changes applied to your notebook:
+To include a custom CSS file, add its relative path in the `Custom CSS` field
+in the notebook settings menu. This writes the setting into the notebook's
+PEP 723 metadata. Reload the session to apply changes:
 
 ```python
-app = marimo.App(css_file="custom.css")
+# /// script
+# [tool.marimo.display]
+# custom_css = ["custom.css"]
+# ///
 ```
+
+CSS lists replace inherited lists. Set `custom_css = []` to disable inherited CSS.
 
 CSS paths also support `~` for your home directory, e.g. `~/theme.css`.
 

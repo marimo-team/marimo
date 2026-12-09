@@ -23,7 +23,6 @@ from marimo._runtime.commands import (
     SerializedCLIArgs,
     SerializedQueryParams,
 )
-from marimo._server.app_defaults import AppDefaults
 from marimo._server.lsp import LspServer
 from marimo._server.recents import RecentFilesManager
 from marimo._server.resume_strategies import create_resume_strategy
@@ -220,15 +219,13 @@ class SessionManager:
         Raises:
             HTTPException: If the workspace does not serve the file.
         """
-        defaults = AppDefaults.from_config_manager(self._config_manager)
-        return app_config(read_notebook(self.notebook_path(key)), defaults)
+        return app_config(read_notebook(self.notebook_path(key)))
 
     def app_manager(self, key: MarimoFileKey) -> AppFileManager:
         """Get the app manager for the given key."""
-        defaults = AppDefaults.from_config_manager(self._config_manager)
         if self.mode is SessionMode.EDIT and not key.startswith(NEW_FILE):
             self.workspace.register_allowed_path(key)
-        return self.workspace.load(key, defaults)
+        return self.workspace.load(key, self._config_manager)
 
     def connection_lock(
         self, session_id: SessionId, file_key: MarimoFileKey
@@ -395,10 +392,9 @@ class SessionManager:
         LOGGER.debug("Creating new session for id %s", session_id)
 
         # Get app file manager
-        defaults = AppDefaults.from_config_manager(self._config_manager)
         if self.mode is SessionMode.EDIT and not file_key.startswith(NEW_FILE):
             self.workspace.register_allowed_path(file_key)
-        app_file_manager = self.workspace.load(file_key, defaults)
+        app_file_manager = self.workspace.load(file_key, self._config_manager)
 
         # Create the session
         from marimo._runtime.commands import AppMetadata

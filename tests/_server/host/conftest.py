@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -40,11 +41,31 @@ class FakeSession:
         self.initialization_id = path or "__new__editor"
         self.app_file_manager = MagicMock()
         self.app_file_manager.path = path
+        self.app_file_manager._pending_config = {}
         self.app_file_manager.app.config.asdict_difference.return_value = {}
+        self.app_file_manager.app.config.explicit_dict.side_effect = lambda: (
+            self.app_file_manager.app.config.asdict_difference()
+        )
+        self.app_file_manager.app._app._header = ""
+        if path is not None and Path(path).is_file():
+            from marimo._session.notebook.serializer import (
+                get_notebook_serializer,
+            )
+
+            self.app_file_manager.app._app._header = (
+                get_notebook_serializer(Path(path)).extract_header(Path(path))
+                or ""
+            )
+        self.app_file_manager.notebook_config.side_effect = lambda: (
+            self.app_file_manager.app.config.asdict_difference()
+        )
         self.document = NotebookDocument([])
         self.session_view = MagicMock()
         self.config_manager = MagicMock()
         self.config_manager.get_config.return_value = DEFAULT_CONFIG
+        self.config_manager.with_partial.side_effect = lambda _reader: (
+            self.config_manager
+        )
 
     def connect_consumer(
         self, consumer: SessionConsumer, *, main: bool

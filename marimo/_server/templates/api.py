@@ -12,9 +12,16 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 from marimo._ast.app_config import _AppConfig
-from marimo._config.config import PartialMarimoConfig, parse_config
+from marimo._config.config import (
+    PartialMarimoConfig,
+    merge_config_dict,
+    parse_config,
+)
 from marimo._config.config_schema import MarimoConfig
+from marimo._config.deprecations import resolve_legacy_notebook_config
+from marimo._config.reader import sanitize_script_metadata_config
 from marimo._convert.converters import MarimoConvert
+from marimo._environments import script_metadata
 from marimo._runtime.layout.layout import parse_layout_config
 from marimo._schemas.notebook import NotebookV1
 from marimo._schemas.session import NotebookSessionV1
@@ -40,6 +47,15 @@ def _get_html_template() -> str:
 def _parse_config(config: dict[str, Any] | None) -> MarimoConfig:
     """Parse config dict to MarimoConfig."""
     return parse_config(config or {})
+
+
+def _source_config(code: str) -> PartialMarimoConfig:
+    try:
+        return sanitize_script_metadata_config(
+            script_metadata.loads(code) or {}
+        )
+    except (ValueError, TypeError):
+        return {}
 
 
 def _parse_partial_config(
@@ -122,11 +138,13 @@ def render_notebook(
         if notebook_snapshot is None:
             notebook_snapshot = converted_notebook
         if app_config is None:
-            app_config = converted_app_config.asdict()
+            app_config = converted_app_config.explicit_dict()
 
     # Parse configs
     user_config = _parse_config(config)
-    config_overrides_obj = _parse_partial_config(config_overrides)
+    config_overrides_obj = merge_config_dict(
+        _source_config(code), _parse_partial_config(config_overrides)
+    )
     app_config_obj = _AppConfig.from_untrusted_dict(app_config)
 
     # Get HTML template
@@ -135,6 +153,9 @@ def render_notebook(
     result = notebook_page_template(
         html=html,
         base_url=base_url,
+        config=resolve_legacy_notebook_config(
+            user_config, config_overrides_obj, app_config_obj
+        ),
         user_config=user_config,
         config_overrides=config_overrides_obj,
         server_token=SkewProtectionToken(server_token or ""),
@@ -203,11 +224,13 @@ def render_static_notebook(
         if notebook_snapshot is None:
             notebook_snapshot = converted_notebook
         if app_config is None:
-            app_config = converted_app_config.asdict()
+            app_config = converted_app_config.explicit_dict()
 
     # Parse configs
     user_config = _parse_config(config)
-    config_overrides_obj = _parse_partial_config(config or {})
+    config_overrides_obj = merge_config_dict(
+        _source_config(code), _parse_partial_config(config or {})
+    )
     app_config_obj = _AppConfig.from_untrusted_dict(app_config)
     layout_config = (
         parse_layout_config(layout, source="render_static_notebook")
@@ -220,6 +243,9 @@ def render_static_notebook(
 
     return static_notebook_template(
         html=html,
+        config=resolve_legacy_notebook_config(
+            user_config, config_overrides_obj, app_config_obj
+        ),
         user_config=user_config,
         config_overrides=config_overrides_obj,
         server_token=SkewProtectionToken("static"),

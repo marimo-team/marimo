@@ -42,6 +42,19 @@ class _AppConfig:
     # The type of SQL output to display
     sql_output: SqlOutputType = "auto"
 
+    def __post_init__(self) -> None:
+        self._explicit_fields: set[str] = set()
+
+    def explicit_dict(self) -> dict[str, Any]:
+        return {
+            **self.asdict_difference(),
+            **{
+                key: value
+                for key, value in self.asdict().items()
+                if key in self._explicit_fields
+            },
+        }
+
     @staticmethod
     def sanitize(updates: dict[str, Any]) -> dict[str, Any]:
         """Return only recognized config keys, silently dropping others."""
@@ -60,8 +73,9 @@ class _AppConfig:
         other_allowed = {"_filename"}
         config = _AppConfig()
         for key, value in updates.items():
-            if hasattr(config, key):
+            if hasattr(config, key) and not key.startswith("_"):
                 config.__setattr__(key, value)
+                config._explicit_fields.add(key)
             elif key not in other_allowed and not silent:
                 LOGGER.warning(
                     f"Unrecognized key '{key}' in app config. Ignoring."
@@ -77,8 +91,9 @@ class _AppConfig:
     def update(self, updates: dict[str, Any]) -> _AppConfig:
         config_dict = asdict(self)
         for key, value in updates.items():
-            if key in config_dict:
+            if key in config_dict and not key.startswith("_"):
                 self.__setattr__(key, value)
+                self._explicit_fields.add(key)
 
         return self
 

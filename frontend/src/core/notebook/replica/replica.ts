@@ -58,6 +58,7 @@ export const EDITOR_EVENT_KINDS = [
   "variable",
   "analysis",
   "marimo.breakpoints",
+  "marimo.configuration",
   "marimo",
 ] as const;
 
@@ -154,6 +155,8 @@ export interface NotebookReplica {
     options: {
       /** Handle a native marimo notification. Its payload has not been validated. */
       onNotification: (notification: unknown) => void;
+      /** Canonical configuration snapshots, cleared when the stream resets. */
+      onConfiguration?: (configuration: unknown | null) => void;
       /** Observe an item for live logs and virtual files in an export. */
       onItem?: (record: HostExecution, item: Item, live: boolean) => void;
       /** Observe restored executions and live status changes for execution history. */
@@ -351,6 +354,7 @@ export function createNotebookReplica(
     connected: NotebookBackend,
     {
       onNotification,
+      onConfiguration,
       onExecution,
       onItem,
       onOutput,
@@ -431,6 +435,10 @@ export function createNotebookReplica(
     }
 
     function apply(source: NotebookEvents<string>, event: EditorEvent) {
+      if (event.event === "marimo.configuration") {
+        onConfiguration?.(event.data);
+        return;
+      }
       if (event.event === "marimo") {
         const message = MarimoMessage.safeParse(event.data);
         if (message.success) {
@@ -447,6 +455,7 @@ export function createNotebookReplica(
         return;
       }
       if (event.event === "reset" || event.event === "notebook.removed") {
+        onConfiguration?.(null);
         pendingNotifications = [];
       }
       const before = store.get(streamAtom);
@@ -585,6 +594,7 @@ export function createNotebookReplica(
           current = undefined;
           store.set(backendAtom, null);
         }
+        onConfiguration?.(null);
         clear({ state: ConnectionState.NOT_STARTED });
       },
       reconnect,

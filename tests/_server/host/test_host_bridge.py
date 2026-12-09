@@ -531,7 +531,7 @@ async def test_editor_transactions_reach_the_host_document(
         )
     )
     session.app_file_manager.app.config.asdict_difference.return_value = {
-        "width": "full"
+        "app_title": "Notebook"
     }
     session.broadcast(
         NotebookDocumentTransactionNotification(transaction=applied)
@@ -540,7 +540,7 @@ async def test_editor_transactions_reach_the_host_document(
     cell = notebook.document.cell("Hbol")
     assert cell is not None
     assert cell.code == "x = 2"
-    assert notebook.document.app_config == {"width": "full"}
+    assert notebook.document.app_config == {"app_title": "Notebook"}
     assert names(events)[-2:] == ["cell", "document"]
     bridge.close()
 
@@ -658,7 +658,7 @@ async def test_edit_response_includes_app_config_mirrored_from_the_session(
         assert record is not None
         notebook = await bridge.host.notebook(record.id)
         session.app_file_manager.app.config.asdict_difference.return_value = {
-            "width": "full"
+            "app_title": "Notebook"
         }
 
         response = (
@@ -675,7 +675,7 @@ async def test_edit_response_includes_app_config_mirrored_from_the_session(
             )
         ).unwrap()
 
-        assert response.document.app_config == {"width": "full"}
+        assert response.document.app_config == {"app_title": "Notebook"}
         assert response.document.etag == notebook.document.etag
     finally:
         bridge.close()
@@ -1276,15 +1276,15 @@ async def test_the_editor_changing_the_app_config_is_mirrored(
 
     # The legacy endpoint changes the config in the session and writes
     # the file; the host document follows, and the write counts as saved.
-    session.app_file_manager.save_app_config({"width": "full"})
+    session.app_file_manager.save_app_config({"app_title": "Notebook"})
 
-    assert notebook.document.app_config == {"width": "full"}
+    assert notebook.document.app_config == {"app_title": "Notebook"}
     assert notebook.saved_etag == notebook.document.etag
-    # One revision for the change, one for the write that saved it.
+    # One revision for the change, one for the write, then the store update.
     assert names(events) == ["document", "document"]
     last = events[-1].event.data.document  # type: ignore[union-attr]
     assert last.saved_etag == last.etag
-    assert 'width="full"' in path.read_text()
+    assert 'app_title="Notebook"' in path.read_text()
 
     manager.close_session("browser-1")
     assert session.app_file_manager.on_config_changed is None

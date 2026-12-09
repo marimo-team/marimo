@@ -340,6 +340,7 @@ async def test_configuration_routes_edits_to_registered_sources(configured):
     assert record.source_values == {
         "user": {"display": {"theme": "light"}},
         "workspace": {"display": {"theme": "system"}},
+        "notebook": {},
     }
     assert record.effective_config["display"]["theme"] == "system"
     assert (
@@ -585,3 +586,126 @@ async def test_unset_false_is_rejected_without_changing_configuration(
     assert status == 400
     assert "unset must be true" in error.detail
     assert path.read_text() == previous
+
+
+async def test_notebook_store_edits_preserve_unsaved_host_cells(configured):
+    from marimo._ast.load import read_notebook
+    from tests._server.host.test_host_bridge import NOTEBOOK, replace_code
+
+    bridge, user_path = configured
+    (user_path.parent / "a.py").write_text(NOTEBOOK)
+    await bridge.open()
+    notebook_id = next(
+        record.id
+        for record in bridge.host.notebooks.values()
+        if record.path == "a.py"
+    )
+    notebook = await bridge.host.notebook(notebook_id)
+    original_user = user_path.read_text()
+    (cell,) = notebook.document
+    (
+        await bridge.edit(
+            notebook_id, [replace_code(cell, "x = 2")], request_id="cells"
+        )
+    ).unwrap()
+    status, record = await update(
+        bridge,
+        [
+            {"path": ["display", "notebook_width"], "value": "full"},
+            {"path": ["runtime", "sql_output"], "value": "native"},
+        ],
+        source="notebook",
+        key="settings",
+        notebook_id=notebook_id,
+    )
+    assert status == 200
+    assert record.source_values["notebook"] == {
+        "display": {"notebook_width": "full"},
+        "runtime": {"sql_output": "native"},
+    }
+    assert notebook.document.cell(cell.id).code == "x = 2"
+    assert notebook.saved_etag != notebook.document.etag
+    path = bridge.index.file_of(notebook_id)
+    assert "x = 1" in path.read_text()
+    assert user_path.read_text() == original_user
+    (
+        await bridge.save(
+            notebook_id, if_match=[notebook.document.etag], request_id="save"
+        )
+    ).unwrap()
+    assert "x = 2" in path.read_text()
+    assert notebook.saved_etag == notebook.document.etag
+    assert read_notebook(str(path)).app.options == {}
+
+
+async def test_compatibility_settings_refresh_registered_notebook_store(
+    configured,
+):
+    from marimo._config.manager import MarimoConfigManager
+    from marimo._config.store import MemoryConfigStore
+    from marimo._session.notebook import AppFileManager
+
+    bridge, _ = configured
+    await bridge.open()
+    notebook_id = next(
+        record.id
+        for record in bridge.host.notebooks.values()
+        if record.path == "a.py"
+    )
+    path = bridge.index.file_of(notebook_id)
+    session = FakeSession(str(path))
+    session.app_file_manager = AppFileManager(path)
+    session.document = session.app_file_manager.app.cell_manager.document
+    session.config_manager = MarimoConfigManager(
+        MemoryConfigStore({}, source_id="user", label="User")
+    ).with_partial(session.app_file_manager.config_store)
+    bridge._manager.sessions["editor"] = session
+    await bridge._manager.event_bus.emit_session_created(session)
+    handlers = (await bridge.extensions(notebook_id))._configuration
+    store = session.app_file_manager.config_store
+    assert session.config_manager.stores["notebook"] is store
+    activated = []
+    handlers.activate = activated.append
+    session.app_file_manager.save_app_config({"width": "full"})
+    assert (
+        handlers.snapshot().source_values["notebook"]["display"][
+            "notebook_width"
+        ]
+        == "full"
+    )
+    assert activated == []
+    status, record = await update(
+        bridge,
+        [{"path": ["display", "notebook_width"], "value": "columns"}],
+        source="notebook",
+        key="width",
+        notebook_id=notebook_id,
+    )
+    assert status == 200
+    assert record.effective_config["display"]["notebook_width"] == "columns"
+    assert (await bridge.host.notebook(notebook_id)).document.app_config == {}
+    assert activated == []
+    status, _ = await update(
+        bridge,
+        [{"path": ["runtime", "sql_output"], "value": "native"}],
+        source="notebook",
+        key="sql",
+        notebook_id=notebook_id,
+    )
+    assert status == 200
+    assert activated == []
+    status, _ = await update(
+        bridge,
+        [
+            {"path": ["display", "notebook_width"], "value": "full"},
+            {"path": ["runtime", "on_cell_change"], "value": "lazy"},
+        ],
+        source="notebook",
+        key="mixed",
+        notebook_id=notebook_id,
+    )
+    assert status == 200
+    assert activated == []
+    assert (await bridge.host.notebook(notebook_id)).saved_etag == (
+        await bridge.host.notebook(notebook_id)
+    ).document.etag

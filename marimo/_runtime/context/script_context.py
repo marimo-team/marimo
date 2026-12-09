@@ -10,7 +10,10 @@ from typing import TYPE_CHECKING, Any
 from marimo._ast.app import AppKernelRunnerRegistry
 from marimo._cli.parse_args import args_from_argv
 from marimo._config.config_schema import MarimoConfig
-from marimo._config.manager import get_default_config_manager
+from marimo._config.manager import (
+    ScriptConfigReader,
+    get_default_config_manager,
+)
 from marimo._plugins.ui._core.ids import NoIDProviderException
 from marimo._plugins.ui._core.registry import UIElementRegistry
 from marimo._runtime.cell_lifecycle_registry import CellLifecycleRegistry
@@ -67,7 +70,11 @@ class ScriptRuntimeContext(RuntimeContext):
     @cached_property
     def _cached_config(self) -> MarimoConfig:
         return get_default_config_manager(
-            current_path=self.filename
+            current_path=self.filename,
+            script_reader=ScriptConfigReader(
+                self._app.filename,
+                app_options=self._app.config.explicit_dict(),
+            ),
         ).get_config()
 
     @property

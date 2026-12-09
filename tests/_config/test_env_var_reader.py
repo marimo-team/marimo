@@ -7,9 +7,9 @@ import pytest
 
 from marimo import _loggers
 from marimo._config.config_schema import MarimoConfig
+from marimo._config.deprecations import DEPRECATED_ENV_VARS
 from marimo._config.manager import EnvVarReader
 from marimo._config.provenance import (
-    DEPRECATED_ENV_VARS,
     env_var_name,
     format_config_source,
 )
@@ -364,3 +364,19 @@ def test_negative_sql_environment_limit_is_skipped(
     with _loggers.capture_output() as (_, _, records):
         assert EnvVarReader(deprecated=deprecated).read() == {}
     assert "skipped" in records[-1].getMessage()
+
+
+def test_legacy_notebook_default_names_are_not_environment_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MARIMO_DISPLAY_DEFAULT_WIDTH", "full")
+    monkeypatch.setenv("MARIMO_RUNTIME_DEFAULT_SQL_OUTPUT", "native")
+    monkeypatch.setenv("MARIMO_RUNTIME_DEFAULT_AUTO_DOWNLOAD", '["html"]')
+    assert EnvVarReader().read() == {}
+    monkeypatch.setenv("MARIMO_DISPLAY_NOTEBOOK_WIDTH", "columns")
+    monkeypatch.setenv("MARIMO_RUNTIME_SQL_OUTPUT", "polars")
+    monkeypatch.setenv("MARIMO_RUNTIME_AUTO_DOWNLOAD", '["markdown"]')
+    assert EnvVarReader().read() == {
+        "display": {"notebook_width": "columns"},
+        "runtime": {"sql_output": "polars", "auto_download": ["markdown"]},
+    }

@@ -381,6 +381,7 @@ async def index(request: Request) -> Response:
         html = home_page_template(
             html=html,
             base_url=app_state.base_url,
+            config=app_state.config_manager.get_config(),
             user_config=app_state.config_manager.get_user_config(),
             config_overrides=app_state.config_manager.get_config_overrides(),
             server_token=app_state.skew_protection_token,
@@ -431,6 +432,7 @@ async def index(request: Request) -> Response:
         html = notebook_page_template(
             html=html,
             base_url=app_state.base_url,
+            config=config_manager.get_config(),
             user_config=config_manager.get_user_config(),
             config_overrides=config_manager.get_config_overrides(),
             server_token=app_state.skew_protection_token,

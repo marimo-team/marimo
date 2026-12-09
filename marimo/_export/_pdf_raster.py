@@ -9,7 +9,6 @@ from html import unescape
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from marimo import _loggers
-from marimo._config.config_schema import DisplayConfig
 from marimo._config.manager import get_default_config_manager
 from marimo._convert.ipynb.from_ir import _convert_marimo_tex_to_latex
 from marimo._export._html_asset_server import HtmlAssetServer
@@ -325,13 +324,6 @@ def _unescape_component_markup(data: Any) -> Any:
     return data
 
 
-def _to_display_config(filepath: str | None) -> DisplayConfig:
-    """Resolve display config for exporter rendering settings."""
-
-    config = get_default_config_manager(current_path=filepath).get_config()
-    return config.display
-
-
 def _to_data_url(image: bytes) -> str:
     encoded = base64.b64encode(image).decode("ascii")
     return f"data:image/png;base64,{encoded}"
@@ -372,7 +364,9 @@ async def _collect_static_captures(
                     drop_virtual_file_outputs=False,
                     include_model_notifications=True,
                 ),
-                display_config=_to_display_config(request.filepath),
+                config=get_default_config_manager(
+                    current_path=request.filepath
+                ).get_config(),
                 options=HTMLExportOptions(
                     files=(),
                     include_code=True,

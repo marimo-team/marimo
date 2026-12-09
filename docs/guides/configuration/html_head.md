@@ -4,15 +4,21 @@ You can include a custom HTML head file to add additional functionality to your 
 
 !!! note "Run mode only"
 
-    Custom HTML head content is only injected in **run mode** (`marimo run`). It is not applied in edit mode. If you need custom styling in edit mode, use [`css_file`](theming.md).
+    Custom HTML head content is only injected in **run mode** (`marimo run`). It is not applied in edit mode. If you need custom styling in edit mode, use [`display.custom_css`](theming.md).
 
-To include a custom HTML head file, specify the relative file path in your app configuration. This can be done through the marimo editor UI in the notebook settings (top-right corner).
+To include a custom HTML head file, set `display.html_head_file` to its relative path. This can be done through the marimo editor UI in the notebook settings (top-right corner).
 
 This will be reflected in your notebook file:
 
 ```python
-app = marimo.App(html_head_file="head.html")
+# /// script
+# [tool.marimo.display]
+# html_head_file = "head.html"
+# ///
 ```
+
+To disable inherited HTML head content, set `html_head_file = ""` and reload
+the session.
 
 ## Example Use Cases
 

@@ -526,11 +526,7 @@ def safe_serialize_cell(
 
 
 def generate_app_constructor(config: _AppConfig | None) -> str:
-    updates = {}
-    # only include a config setting if it's not a default setting, to
-    # avoid unnecessary edits to the app file
-    if config is not None:
-        updates = config.asdict_difference()
+    updates = config.explicit_dict() if config is not None else {}
 
     kwargs = tuple(
         f"{key}={_format_arg(value)}" for key, value in updates.items()
