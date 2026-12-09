@@ -4,6 +4,7 @@
 import type { RunOutput } from "@marimo-team/client/protocol";
 import { createRPCRequestHandler } from "rpc-anywhere";
 import { toast } from "@/components/ui/use-toast";
+import { saveConfiguration } from "@/core/config/configuration";
 import { userConfigAtom } from "@/core/config/config";
 import { serializeBlob } from "@/utils/blob";
 import { Deferred } from "@/utils/Deferred";
@@ -19,7 +20,6 @@ import { flushDocument } from "../cells/document";
 import { createWasmNotebookBackend } from "../transports/wasm";
 import type { ClientCommand } from "../kernel/messages";
 import { getInitialAppMode } from "../mode";
-import { API } from "../network/api";
 import { withDevAssetUrl } from "../network/export-asset-url";
 import type {
   EditRequests,
@@ -39,7 +39,6 @@ import type {
   FileUpdateResponse,
   FormatResponse,
   RunRequests,
-  SaveUserConfigurationRequest,
   Snippets,
 } from "../network/types";
 import { filenameAtom } from "../saving/file-state";
@@ -438,23 +437,7 @@ export class PyodideBridge implements RunRequests, EditRequests {
       return null;
     };
 
-  public saveUserConfig: EditRequests["saveUserConfig"] = async (request) => {
-    await this.rpc.proxy.request.bridge({
-      functionName: "save_user_config",
-      payload: request,
-    });
-
-    return API.post<SaveUserConfigurationRequest>(
-      "/kernel/save_user_config",
-      request,
-      { baseUrl: "/" },
-    ).catch((error) => {
-      // Just log to the console. It is likely a user who hosts their own web-assembly
-      // won't use this.
-      Logger.error(error);
-      return null;
-    });
-  };
+  public saveUserConfig: EditRequests["saveUserConfig"] = saveConfiguration;
 
   public saveAppConfig: EditRequests["saveAppConfig"] = async (request) => {
     await this.rpc.proxy.request.bridge({

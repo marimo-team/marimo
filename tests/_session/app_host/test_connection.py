@@ -67,7 +67,17 @@ class TestAppHostConnectionSecurity:
 
         assert not os.path.exists(directory)
 
-    def test_tcp_fallback_authenticates_client_key(self) -> None:
+    @pytest.mark.parametrize(
+        ("authentication", "handshake"),
+        [
+            ("none", "EVENT_HANDSHAKE_FAILED_PROTOCOL"),
+            ("wrong-key", "EVENT_HANDSHAKE_FAILED_AUTH"),
+            ("authorized", "EVENT_HANDSHAKE_SUCCEEDED"),
+        ],
+    )
+    def test_tcp_fallback_authenticates_client_key(
+        self, authentication: str, handshake: str
+    ) -> None:
         import zmq
         from zmq.utils.monitor import recv_monitor_message
 
@@ -85,45 +95,51 @@ class TestAppHostConnectionSecurity:
             conn, args = AppHostConnection.create("/tmp/test.py")
 
         context = zmq.Context()
-        unauthenticated = context.socket(zmq.PUSH)
-        wrong_key = context.socket(zmq.PUSH)
-        authenticated = context.socket(zmq.PUSH)
+        client = context.socket(zmq.PUSH)
         try:
             assert args.curve_keys is not None
             for socket in (conn.mgmt, conn.response, conn.cmd, conn.stream):
                 assert socket.getsockopt(zmq.CURVE_SERVER) == 1
 
-            wrong_key.curve_serverkey = args.curve_keys.server_public
-            wrong_key.curve_publickey, wrong_key.curve_secretkey = (
-                zmq.curve_keypair()
-            )
-            authenticated.curve_serverkey = args.curve_keys.server_public
-            authenticated.curve_publickey = args.curve_keys.client_public
-            authenticated.curve_secretkey = args.curve_keys.client_secret
-            authenticated.sndtimeo = 3000
-            with conn.stream.get_monitor_socket(
-                events=zmq.EVENT_HANDSHAKE_FAILED_PROTOCOL
+            if authentication != "none":
+                client.curve_serverkey = args.curve_keys.server_public
+                if authentication == "wrong-key":
+                    client.curve_publickey, client.curve_secretkey = (
+                        zmq.curve_keypair()
+                    )
+                else:
+                    client.curve_publickey = args.curve_keys.client_public
+                    client.curve_secretkey = args.curve_keys.client_secret
+            client.sndtimeo = 3000
+            events = (
+                zmq.EVENT_HANDSHAKE_FAILED_PROTOCOL
                 | zmq.EVENT_HANDSHAKE_FAILED_AUTH
                 | zmq.EVENT_HANDSHAKE_SUCCEEDED
-            ) as monitor:
-                for client, expected in (
-                    (unauthenticated, zmq.EVENT_HANDSHAKE_FAILED_PROTOCOL),
-                    (wrong_key, zmq.EVENT_HANDSHAKE_FAILED_AUTH),
-                    (authenticated, zmq.EVENT_HANDSHAKE_SUCCEEDED),
-                ):
-                    # One handshake per client keeps the events in order.
-                    client.reconnect_ivl = -1
-                    client.connect(args.stream_addr)
-                    assert monitor.poll(timeout=3000)
-                    assert recv_monitor_message(monitor)["event"] == expected
+            )
+            with (
+                conn.stream.get_monitor_socket(
+                    events=events
+                ) as server_monitor,
+                client.get_monitor_socket(events=events) as client_monitor,
+            ):
+                # Either peer can detect a mismatch before the other sees EOF.
+                poller = zmq.Poller()
+                poller.register(server_monitor, zmq.POLLIN)
+                poller.register(client_monitor, zmq.POLLIN)
+                client.connect(args.stream_addr)
+                ready = poller.poll(timeout=3000)
+                assert ready
+                for monitor, _ in ready:
+                    assert recv_monitor_message(monitor)["event"] == getattr(
+                        zmq, handshake
+                    )
 
-            authenticated.send(b"authenticated")
-            assert conn.stream.poll(timeout=3000)
-            assert conn.stream.recv() == b"authenticated"
+                if authentication == "authorized":
+                    client.send(b"authenticated")
+                    assert conn.stream.poll(timeout=3000)
+                    assert conn.stream.recv() == b"authenticated"
         finally:
-            unauthenticated.close(linger=0)
-            wrong_key.close(linger=0)
-            authenticated.close(linger=0)
+            client.close(linger=0)
             context.destroy(linger=0)
             conn.close()
 

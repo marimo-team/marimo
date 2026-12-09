@@ -5,6 +5,7 @@ import type { NotebookTransport } from "@marimo-team/client";
 import { atom, createStore, type Getter } from "jotai/vanilla";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { mockAnimationFrames } from "@/__mocks__/animation-frames";
+import { configurationRecord } from "@/__mocks__/configuration";
 import { MockExecutions } from "@/__mocks__/executions";
 import { cellId, runId } from "@/__tests__/branded";
 import {
@@ -227,3 +228,19 @@ it.each([5, 500])(
     expect(changed).toHaveBeenCalledOnce();
   },
 );
+
+it("publishes configuration with the display frame while commands can read it immediately", async () => {
+  const { store, replica, frame, receive, advanceFrame } = await setup();
+  const record = configurationRecord();
+  record.effective_config.display = { theme: "dark" };
+  const before = store.get(frame.configurationAtom);
+  receive({
+    event: "marimo.configuration",
+    id: "100",
+    data: { "marimo.configuration": record },
+  });
+  expect(store.get(replica.configurationAtom)).toEqual(record);
+  expect(store.get(frame.configurationAtom)).toBe(before);
+  advanceFrame();
+  expect(store.get(frame.configurationAtom)).toEqual(record);
+});

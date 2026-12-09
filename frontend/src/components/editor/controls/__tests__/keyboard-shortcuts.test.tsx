@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { createStore, Provider } from "jotai";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { userConfigAtom } from "@/core/config/config";
+import { seedConfiguration } from "@/__mocks__/configuration";
 import { defaultUserConfig } from "@/core/config/config-schema";
 import { getDefaultHotkey } from "@/core/hotkeys/hotkeys";
 import {
@@ -23,7 +23,7 @@ describe("shortcut recorder keyboard navigation", () => {
   it("allows Tab navigation and Reset without saving a shortcut", async () => {
     const store = createStore();
     const config = defaultUserConfig();
-    store.set(userConfigAtom, {
+    seedConfiguration(store, {
       ...config,
       keymap: { ...config.keymap, overrides: { "cell.run": "Ctrl-9" } },
     });
@@ -54,8 +54,8 @@ describe("shortcut recorder keyboard navigation", () => {
     act(() => reset.focus());
     expect(reset).toHaveFocus();
     await act(async () => fireEvent.click(reset, { detail: 0 }));
-    expect(saveUserConfig).toHaveBeenCalledExactlyOnceWith({
-      config: { keymap: { ...config.keymap, overrides: {} } },
-    });
+    expect(saveUserConfig).toHaveBeenCalledExactlyOnceWith([
+      { path: ["keymap", "overrides"], value: {} },
+    ]);
   });
 });

@@ -511,7 +511,7 @@ def test_started_forwarder_owns_its_record(tmp_path: Path) -> None:
         )
         store = ConnectionStore(tmp_path)
         with store.locked(identity):
-            with pytest.raises(PairError, match="could not attach"):
+            with pytest.raises(PairError, match="Could not connect to the server"):
                 start_forwarder(config, store)
         acceptor.join(timeout=10)
     assert connected.is_set()
