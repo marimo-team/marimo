@@ -913,8 +913,7 @@ async def test_a_kernel_exit_fails_the_runtime(bridge):
 async def test_a_failed_launch_fails_the_runtime(
     bridge, monkeypatch: pytest.MonkeyPatch
 ):
-    def refuse(**kwargs: Any) -> None:
-        del kwargs
+    def refuse(_session: PyodideSession) -> None:
         raise RuntimeError("no kernel")
 
     monkeypatch.setattr(pyodide_session, "_launch_pyodide_kernel", refuse)

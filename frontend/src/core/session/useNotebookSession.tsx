@@ -54,7 +54,6 @@ import {
 } from "../kernel/session";
 import { cellError } from "../executions/output";
 import { getCellLogsForMessage } from "../cells/logs";
-import { initialRunCompletedAtom } from "../kernel/state";
 import { useLayoutActions } from "../layout/state";
 import { kioskModeAtom } from "../mode";
 import { connectionAtom, startupProgressAtom } from "../network/connection";
@@ -88,7 +87,6 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
     resetCellRuntimes,
   } = useReducerActions();
   const { reconcileStagedCells } = useStagedAICellsActions();
-  const setInitialRunCompleted = useSetAtom(initialRunCompletedAtom);
   const { addColumnPreview, addDatasets, removeDatasetsForVariables } =
     useDatasetsActions();
   const { addDataSourceConnection, removeConnectionsForVariables } =
@@ -131,7 +129,6 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
         return;
       }
       case "kernel-ready": {
-        setInitialRunCompleted(msg.data.resumed);
         const layout = handleKernelReady(msg.data, {
           cells: notebookCells(store.get(notebookAtom)),
           resetCellRuntimes,
@@ -157,10 +154,6 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
         );
         return;
       }
-
-      case "completed-run":
-        setInitialRunCompleted(true);
-        return;
 
       case "kernel-startup-error":
         // Full error received via message before websocket close

@@ -21,7 +21,7 @@ import {
   ISLAND_TAG_NAMES,
   ISLANDS_JSON_SCRIPT_TYPE,
 } from "@/core/islands/constants";
-import { islandsPendingInitialRunsAtom } from "@/core/islands/state";
+import { islandsPendingSessionsAtom } from "@/core/islands/state";
 import { requestClientAtom } from "@/core/network/requests";
 import { store } from "@/core/state/jotai";
 import { buildIslandHTML } from "../../__tests__/test-utils";
@@ -41,7 +41,7 @@ afterAll(() => {
 
 beforeEach(() => {
   store.set(notebookAtom, MockNotebook.notebookState({ cellData: {} }));
-  store.set(islandsPendingInitialRunsAtom, new Set());
+  store.set(islandsPendingSessionsAtom, new Set());
   store.set(requestClientAtom, MockRequestClient.create());
 });
 
@@ -98,7 +98,7 @@ describe("MarimoIslandElement lifecycle", () => {
   });
 
   it("keeps static output until the initial run completes", async () => {
-    store.set(islandsPendingInitialRunsAtom, new Set([1]));
+    store.set(islandsPendingSessionsAtom, new Set([1]));
     setNotebook("runtime-cell", "runtime output");
     const container = document.createElement("div");
     container.innerHTML = `
@@ -122,7 +122,7 @@ describe("MarimoIslandElement lifecycle", () => {
     expect(island?.textContent).not.toContain("runtime output");
 
     await actAndFlush(() => {
-      store.set(islandsPendingInitialRunsAtom, new Set());
+      store.set(islandsPendingSessionsAtom, new Set());
     });
 
     expect(island?.textContent).toContain("runtime output");

@@ -292,32 +292,6 @@ components:
       required: []
       title: ColumnStats
       type: object
-    CompletedRunNotification:
-      description: The command's reactive cycle ended, after its console was flushed.
-      properties:
-        error:
-          anyOf:
-          - type: string
-          - type: 'null'
-          default: null
-        op:
-          enum:
-          - completed-run
-        outcome:
-          default: succeeded
-          enum:
-          - failed
-          - interrupted
-          - succeeded
-        run_id:
-          anyOf:
-          - type: string
-          - type: 'null'
-          default: null
-      required:
-      - op
-      title: CompletedRunNotification
-      type: object
     CompletionOption:
       properties:
         completion_info:
