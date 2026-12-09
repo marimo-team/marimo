@@ -305,6 +305,7 @@ export const MockExecutions = {
     const documentAtom = atom<Document | null>(document);
     const replica = {
       attachmentsAtom: atom([]),
+      modelClient: () => undefined,
       modelDraftsAtom: atom(new Map()),
       previewModelValue: () => undefined,
       writeModelValue: () => undefined,

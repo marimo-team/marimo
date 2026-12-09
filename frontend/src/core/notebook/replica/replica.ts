@@ -133,6 +133,14 @@ export interface NotebookReplica {
   /** Live attachments, empty until the stream is ready or while disconnected. */
   readonly attachmentsAtom: Atom<readonly Attachment[]>;
   readonly modelDraftsAtom: Atom<ReadonlyMap<string, { value: JsonValue }>>;
+  /** Resolve model commands against the currently advertised notebook operations. */
+  modelClient(
+    id: string,
+    operation: "model.update" | "model.send",
+    contract?: string,
+  ):
+    | Pick<ReturnType<NotebookBackend["notebook"]>, "updateModel" | "sendModel">
+    | undefined;
   previewModelValue(id: string, owner: string, value?: JsonValue): void;
   writeModelValue(id: string, value: JsonValue): void;
   callModel(
@@ -282,26 +290,33 @@ export function createNotebookReplica(
   const executionsAtom = atom((get) => get(shownAtom).resources.executions);
   const resultsAtom = atom((get) => get(executionsAtom).results);
   const backendAtom = atom<NotebookBackend | null>(null);
-  const modelDrafts = createModelDrafts(store, (id) => {
+  const modelClient: NotebookReplica["modelClient"] = (
+    id,
+    operation,
+    contract,
+  ) => {
     const notebook = store.get(notebookAtom);
+    const model = store.get(modelsAtom).get(id);
     if (
-      !notebook?.operations.includes("model.update") ||
-      !store.get(modelsAtom).has(id)
+      model &&
+      (contract === undefined || model.contract === contract) &&
+      notebook?.operations.includes(operation)
     ) {
-      return;
+      return store.get(backendAtom)?.notebook(notebook.id);
     }
-    return store.get(backendAtom)?.notebook(notebook.id);
-  });
-  const modelRpc = createModelRpc((id, contract) => {
-    const notebook = store.get(notebookAtom);
-    if (
-      !notebook?.operations.includes("model.send") ||
-      store.get(modelsAtom).get(id)?.contract !== contract
-    ) {
-      return;
-    }
-    return store.get(backendAtom)?.notebook(notebook.id);
-  });
+  };
+  const modelDrafts = createModelDrafts(store, (id) =>
+    modelClient(id, "model.update"),
+  );
+  const modelRpc = createModelRpc((id, contract) =>
+    modelClient(id, "model.send", contract),
+  );
+
+  function resetModelRequests() {
+    modelDrafts.reset();
+    modelRpc.reset();
+  }
+
   /** The connection this replica follows. Connecting again ends it. */
   let current: { end(): void; reconnect(): Promise<void> } | undefined;
 
@@ -362,8 +377,7 @@ export function createNotebookReplica(
 
   /** Drop what the stream reported and show `status`. */
   function clear(status: ConnectionStatus) {
-    modelDrafts.reset();
-    modelRpc.reset();
+    resetModelRequests();
     store.set(followedAtom, {
       stream: reducer.initial,
       retained: null,
@@ -383,6 +397,7 @@ export function createNotebookReplica(
     attachmentsAtom,
     breakpointsAtom: atom((get) => get(shownAtom).resources.breakpoints),
     modelsAtom,
+    modelClient,
     modelDraftsAtom: modelDrafts.drafts,
     writeModelValue: modelDrafts.write,
     previewModelValue: modelDrafts.preview,
@@ -415,8 +430,7 @@ export function createNotebookReplica(
     /** Mirror one stream into the atoms until it closes. */
     function follow(cursor?: string) {
       if (cursor === undefined) {
-        modelDrafts.reset();
-        modelRpc.reset();
+        resetModelRequests();
         pendingNotifications = [];
         setStream(reducer.initial);
       }
@@ -527,8 +541,7 @@ export function createNotebookReplica(
           break;
         case "reset":
         case "notebook.removed":
-          modelDrafts.reset();
-          modelRpc.reset();
+          resetModelRequests();
           break;
       }
       const after = store.get(streamAtom);

@@ -137,7 +137,12 @@ it("adds a feature's notebook events that are not object state", () => {
   const extended = experimental.components.schemas;
   const members = (name: string) =>
     (extended[name].anyOf as { $ref: string }[]).map((member) => member.$ref);
-  for (const name of ["ModelUpdateEvent", "ModelPayloadEvent"]) {
+  for (const name of [
+    "ModelUpdateRequestedEvent",
+    "ModelSendRequestedEvent",
+    "ModelUpdateEvent",
+    "ModelPayloadEvent",
+  ]) {
     const reference = `#/components/schemas/${name}`;
     expect(members("NotebookStreamEvent")).toContain(reference);
     expect(members("Event")).toContain(reference);
@@ -161,7 +166,7 @@ it("adds a feature's notebook events that are not object state", () => {
   const [event] = model.notebookEvents;
   expect(() =>
     makeHostContract([model, defineFeature({ notebook: { events: [event] } })]),
-  ).toThrow("Duplicate event name: model.update");
+  ).toThrow(`Duplicate event name: ${event.name}`);
   expect(() =>
     makeHostContract([
       defineFeature({ notebook: { events: [{ ...event, name: "other" }] } }),

@@ -83,6 +83,12 @@ class Response:
     def names(self) -> list[str]:
         return [r["event"] for r in self.records if "event" in r]
 
+    def objects(self, kind: str) -> list[dict[str, Any]]:
+        """Return the objects reported by record events of this kind, in order."""
+        return [
+            r["data"][kind] for r in self.records if r.get("event") == kind
+        ]
+
 
 def parse(raw: str) -> dict[str, Any]:
     record: dict[str, Any] = {}

@@ -13,6 +13,7 @@ from uuid import uuid4
 import msgspec
 
 from marimo import _loggers as loggers
+from marimo._core import protocol
 from marimo._messaging.cell_output import CellOutput
 from marimo._messaging.command_output import console_notification
 from marimo._messaging.errors import (
@@ -23,6 +24,7 @@ from marimo._messaging.errors import (
 from marimo._messaging.notification import (
     CallbackOutputNotification,
     CellNotification,
+    ModelOutcomeNotification,
     PdbOutputNotification,
 )
 from marimo._messaging.serde import serialize_kernel_message
@@ -76,6 +78,26 @@ def broadcast_notification(
             notification.__class__.__name__,
         )
         return
+
+
+def broadcast_model_outcome(
+    stream: Stream,
+    model_id: str,
+    *,
+    outcome: protocol.ModelOutcome,
+    state: dict[str, protocol.JsonValue],
+    request_id: str | None,
+) -> None:
+    """Publish the confirmed model state for a kernel update."""
+    broadcast_notification(
+        ModelOutcomeNotification(
+            protocol.ModelUpdate(
+                id=protocol.ModelId(model_id), outcome=outcome, state=state
+            ),
+            request_id,
+        ),
+        stream,
+    )
 
 
 class CellNotificationUtils:

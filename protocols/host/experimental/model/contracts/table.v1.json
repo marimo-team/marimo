@@ -1,8 +1,21 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "marimo.ui.table.v1",
+  "description": "Selection requests include the submitted state. A row selection uses integer or decimal-string row IDs. A cell selection uses rowId and columnName strings. Clearing selection sends an empty array. Table functions use marimo.rpc.v1. Observers receive the function name and complete call arguments.",
   "type": "object",
   "required": ["id", "contract", "config", "state"],
+  "$defs": {
+    "rowIdString": { "type": "string", "pattern": "^(0|-?[1-9][0-9]*)$" },
+    "rowId": { "oneOf": [{ "type": "integer" }, { "$ref": "#/$defs/rowIdString" }] },
+    "cell": {
+      "type": "object",
+      "required": ["rowId", "columnName"],
+      "properties": {
+        "rowId": { "type": "string" },
+        "columnName": { "type": "string" }
+      }
+    }
+  },
   "properties": {
     "id": { "type": "string", "minLength": 1 },
     "contract": { "const": "marimo.ui.table.v1" },
@@ -10,8 +23,10 @@
       "type": "object",
       "required": ["selection", "has-stable-row-id"],
       "properties": {
-        "selection": { "enum": ["single", "multi"] },
-        "has-stable-row-id": { "const": true }
+        "selection": { "enum": ["single", "multi", "single-cell", "multi-cell", null] },
+        "show-search": { "type": "boolean" },
+        "show-filters": { "type": "boolean" },
+        "has-stable-row-id": { "type": "boolean" }
       }
     },
     "state": {
@@ -19,12 +34,21 @@
       "required": ["value"],
       "properties": {
         "value": {
-          "description": "Selected source row IDs. IDs survive sorting, filtering and pagination. An empty list clears the selection. Single selection accepts at most one ID.",
-          "type": "array",
-          "uniqueItems": true,
-          "items": { "oneOf": [{ "type": "integer" }, { "type": "string", "pattern": "^(0|-?[1-9][0-9]*)$" }] }
+          "description": "Table selection in the existing wire format. Tables without stable row IDs use positions in the most recent search result.",
+          "type": "array"
         }
       }
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "config": { "properties": { "selection": { "enum": ["single-cell", "multi-cell"] } } } } },
+      "then": { "properties": { "state": { "properties": { "value": { "items": { "$ref": "#/$defs/cell" } } } } } },
+      "else": { "properties": { "state": { "properties": { "value": { "items": { "$ref": "#/$defs/rowId" } } } } } }
+    },
+    {
+      "if": { "properties": { "config": { "properties": { "selection": { "enum": ["single", "single-cell"] } } } } },
+      "then": { "properties": { "state": { "properties": { "value": { "maxItems": 1 } } } } }
+    }
+  ]
 }

@@ -334,8 +334,10 @@ class KernelRequestHandlers:
                     result,
                     found,
                 ) = await self._kernel.function_call_request(request)
-            except InvalidModelFunctionArguments as error:
-                payload = model_rpc.error("invalid-args", str(error))
+            except InvalidModelFunctionArguments:
+                payload = model_rpc.error(
+                    "invalid-args", "Invalid model function arguments"
+                )
             else:
                 if not found:
                     payload = model_rpc.error(

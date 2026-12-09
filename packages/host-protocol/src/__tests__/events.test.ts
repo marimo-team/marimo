@@ -79,10 +79,34 @@ describe("scoped events", () => {
     const update = { id: "Hbol-x7Qa", outcome: "applied", state: { value: 4 } };
     const time = "2026-01-01T00:00:00Z";
     const message = { id: "Hbol-x7Qa", payload: null };
+    const request = { id: "Hbol-x7Qa" };
     const accepts = Schema.is(ExperimentalNotebook.StreamEvent);
     const events = [
       { event: "model", data: { model: record } },
       { event: "model.removed", data: { id: "Hbol-x7Qa" } },
+      {
+        event: "model.update.requested",
+        data: {
+          request: { ...request, state: { value: null, extra: [false, 0] } },
+          request_id: "r1",
+          time,
+        },
+      },
+      {
+        event: "model.send.requested",
+        data: {
+          request: {
+            ...request,
+            message: {
+              contract: "marimo.custom.v1",
+              content: { text: "ping" },
+            },
+            buffers: ["AAEC"],
+          },
+          request_id: "r2",
+          time,
+        },
+      },
       { event: "model.update", data: { update, time } },
       { event: "model.message", data: { message, time } },
     ];
@@ -94,6 +118,8 @@ describe("scoped events", () => {
     const rejected = [
       // An occurrence has no snapshot form, so it always has a time.
       { event: "model.update", data: { update } },
+      { event: "model.update.requested", data: { request, time } },
+      { event: "model.send.requested", data: { request, request_id: "r2" } },
       {
         event: "model.update",
         data: { update: { ...update, outcome: "merged" }, time },

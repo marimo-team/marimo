@@ -1,6 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "marimo.rpc.v1",
+  "description": "A model.send.requested observation of a call identifies its contract, type, and function. The host publishes the complete args object as received, including an empty object for calls without arguments.",
   "type": "object",
   "required": ["contract", "type"],
   "properties": { "contract": { "const": "marimo.rpc.v1" } },

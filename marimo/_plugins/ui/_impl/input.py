@@ -805,6 +805,8 @@ class text(UIElement[str, str]):
         on_change: Callable[[str], None] | None = None,
         full_width: bool = False,
     ) -> None:
+        if kind == "password":
+            self._model_contract = "marimo.ui.text.v1"
         self._masked: bool = kind == "password" and bool(value)
         super().__init__(
             component_name=text._name,
@@ -823,11 +825,18 @@ class text(UIElement[str, str]):
         )
 
     def _frontend_initial_value(self, value: str) -> str:
-        if self._masked:
+        if self._component_args["kind"] == "password":
+            # The live model accepts explicit clears. Legacy views can emit
+            # an empty placeholder before the first edit.
+            self._masked = bool(value) and not self._model_enabled
             return ""
         return value
 
     def _update(self, value: str) -> None:
+        if self._model_enabled and not isinstance(value, str):
+            raise MarimoConvertValueException(
+                "Expected a string for text input"
+            )
         # While the frontend is in masked state it sends "" (user never typed).
         # Ignore that to preserve the real backend password. Once the user
         # sends a non-empty value we unmask, so a subsequent "" (intentional

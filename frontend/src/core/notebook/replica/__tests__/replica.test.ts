@@ -137,6 +137,12 @@ describe("NotebookReplica model RPC", () => {
       sendModel,
       receipt,
       receive,
+      search: (query: string) =>
+        client.callModel(table.id, table.contract, "search", {
+          page_number: 0,
+          page_size: 10,
+          query,
+        }),
       call: (id = table.id) =>
         client.callModel(id, table.contract, "get_size_bytes", {}),
       reply: (requestId: string, id: string, payload: unknown) =>
@@ -147,6 +153,41 @@ describe("NotebookReplica model RPC", () => {
         }),
     };
   }
+
+  it("resolves each table search in its caller when both clients receive both replies", async () => {
+    const views = await Promise.all([setupModel(), setupModel()]);
+    const queries = ["apple", "pear"];
+    const results = views.map((view, i) => view.search(queries[i]));
+    const calls = views.map((view) => view.sendModel.mock.calls[0]);
+    for (const [id, { message }, options] of calls) {
+      for (const view of views) {
+        view.receive({
+          event: "model.send.requested",
+          data: {
+            request: { id, message },
+            request_id: options?.idempotencyKey,
+            time,
+          },
+        });
+      }
+    }
+    for (const i of [1, 0]) {
+      const [id, , options] = calls[i];
+      for (const view of views) {
+        view.reply(options?.idempotencyKey ?? "", id, {
+          contract: "marimo.rpc.v1",
+          type: "result",
+          value: { data: [queries[i]], total_rows: 1 },
+        });
+      }
+    }
+    await expect(Promise.all(results)).resolves.toEqual(
+      queries.map((fruit) => ({ data: [fruit], total_rows: 1 })),
+    );
+    for (const view of views) {
+      expect(view.sendModel).toHaveBeenCalledTimes(1);
+    }
+  });
 
   it("waits for a matching model reply and handles it before the receipt", async () => {
     const { sendModel, receipt, call, reply } = await setupModel();

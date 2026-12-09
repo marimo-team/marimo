@@ -51,8 +51,7 @@ export const ModelUpdate = Schema.Struct({
   id: ModelId,
   outcome: ModelOutcome,
   state: Members.annotateKey({
-    description:
-      "The confirmed values of the members named by the write.",
+    description: "The confirmed values of the members named by the write.",
   }),
 }).annotate({
   description:
@@ -77,19 +76,38 @@ export const ModelPayload = Schema.Struct({
   identifier: "ModelPayload",
 });
 
+export const ModelUpdateRequested = Schema.Struct({
+  id: ModelId,
+  state: Schema.optionalKey(Members),
+}).annotate({
+  description:
+    "An accepted write with the complete state object submitted by the caller.",
+  identifier: "ModelUpdateRequested",
+});
+
+export const ModelSendRequested = Schema.Struct({
+  id: ModelId,
+  message: Schema.optionalKey(JsonValue),
+  buffers: Schema.optionalKey(Buffers),
+}).annotate({
+  description:
+    "An accepted send with the original message and any supplied buffers. RPC calls include the function name and complete args object.",
+  identifier: "ModelSendRequested",
+});
+
+const requestId = Schema.String.annotateKey({
+  description: "The idempotency key of the request that caused this event.",
+});
+
 // An occurrence has no snapshot form, so it always carries its emission time.
 function occurrence<
   const Name extends string,
   const Fields extends Schema.Struct.Fields,
->(name: Name, fields: Fields, identifier: string) {
+  const Key extends Schema.Constraint,
+>(name: Name, fields: Fields, identifier: string, key: Key) {
   const data = Schema.Struct({
     ...fields,
-    request_id: Schema.optionalKey(
-      Schema.String.annotateKey({
-        description:
-          "The `Idempotency-Key` of the request that caused this event. Omitted when no request did.",
-      }),
-    ),
+    request_id: key,
     time: Timestamp.annotateKey({
       description: "When the host published this event. Preserved on replay.",
     }),
@@ -119,7 +137,7 @@ export const UpdateModelRequest = Schema.Struct({
 export const SendModelRequest = Schema.Struct({
   message: JsonValue.annotateKey({
     description:
-      "The message, defined by the message contract it names. Hosts deliver it without reading it.",
+      "The message defined by the named contract. The host publishes the original message on acceptance.",
   }),
   buffers: Schema.optionalKey(Buffers),
 }).annotate({
@@ -163,7 +181,7 @@ export const Update = HttpApiEndpoint.post(
   .annotate(OpenApi.Summary, "Change a model's state")
   .annotate(
     OpenApi.Description,
-    "Asks the runtime to change some members of a model's state. The\nresponse acknowledges the request, not the change: the retained\nrecord keeps its state until the runtime reports the outcome. Every\naccepted request produces exactly one `model.update` event with this\nrequest's key, sent to every attachment including the sender, and\nhosts do not merge accepted requests. The outcome is `applied`, also\nwhen the value did not change, or `failed`, when the runtime could\nnot use the value or the model's object no longer exists. A failed\nchange alters nothing.\n\nHosts do not validate the state against the model's contract. An id\nthat names no retained model is `not-found`, including the id of a\nmodel that was removed. If the notebook has no runtime, the host\nanswers `no-runtime`.\n",
+    "Asks the runtime to change some members of a model's state. The\nresponse acknowledges the request, not the change: the retained\nrecord keeps its state until the runtime reports the outcome. Acceptance publishes one `model.update.requested` with the submitted state before its effects. Every\naccepted request produces exactly one `model.update` event with this\nrequest's key, sent to every attachment including the sender, and\nhosts do not merge accepted requests. The outcome is `applied`, also\nwhen the value did not change, or `failed`, when the runtime could\nnot use the value or the model's object no longer exists. A failed\nchange alters nothing.\n\nHosts do not validate the state against the model's contract. An id\nthat names no retained model is `not-found`, including the id of a\nmodel that was removed. If the notebook has no runtime, the host\nanswers `no-runtime`.\n",
   );
 
 export const Send = HttpApiEndpoint.post(
@@ -186,7 +204,7 @@ export const Send = HttpApiEndpoint.post(
   .annotate(OpenApi.Summary, "Send a message to a model")
   .annotate(
     OpenApi.Description,
-    "Delivers a message to a model in the runtime. The stream does not\nrepeat it. What the runtime sends in return arrives as\n`model.message` events with this request's key, sent to every\nattachment. Whether a message has a reply, and which reply ends an\nexchange, is defined by the message contract and not by the host.\n\nAn id that names no retained model is `not-found`. If the notebook\nhas no runtime, the host answers `no-runtime`.\n",
+    "HTTP 202 acknowledges acceptance. The host publishes one `model.send.requested` with the submitted message and any supplied buffers before any kernel message. For RPC calls the event includes the function name and complete arguments. RPC replies carry the request key.\n\nAn id that names no retained model is `not-found`. If the notebook\nhas no runtime, the host answers `no-runtime`.\n",
   );
 
 export default defineFeature({
@@ -201,8 +219,30 @@ export default defineFeature({
   notebook: {
     endpoints: [Update, Send],
     events: [
-      occurrence("model.update", { update: ModelUpdate }, "ModelUpdate"),
-      occurrence("model.message", { message: ModelPayload }, "ModelPayload"),
+      occurrence(
+        "model.update.requested",
+        { request: ModelUpdateRequested },
+        "ModelUpdateRequested",
+        requestId,
+      ),
+      occurrence(
+        "model.update",
+        { update: ModelUpdate },
+        "ModelUpdate",
+        Schema.optionalKey(requestId),
+      ),
+      occurrence(
+        "model.send.requested",
+        { request: ModelSendRequested },
+        "ModelSendRequested",
+        requestId,
+      ),
+      occurrence(
+        "model.message",
+        { message: ModelPayload },
+        "ModelPayload",
+        Schema.optionalKey(requestId),
+      ),
     ],
   },
 });

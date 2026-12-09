@@ -9,8 +9,8 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, cast
 
 from marimo import _loggers
-from marimo._core import backend as be, protocol
-from marimo._core.errors import Conflict
+from marimo._core import backend as be, model_rpc, protocol
+from marimo._core.errors import Conflict, NoRuntime
 from marimo._messaging.input import InputReply
 from marimo._messaging.notification import (
     ModelOutcomeNotification,
@@ -27,6 +27,7 @@ from marimo._runtime.commands import (
     ExecuteCellsCommand,
     ExecuteScratchpadCommand,
     HTTPRequest,
+    InvokeModelFunctionCommand,
     UpdateModelCommand,
 )
 from marimo._server.host.events import notification_event
@@ -132,7 +133,7 @@ class SessionBackend(SessionConsumer):
         self._runs: dict[protocol.RunId, _Run] = {}
         """Runs this backend submitted that have not finished, by run id."""
         self._handover = Handover()
-        self._model_calls = ModelCalls(self.apply)
+        self._model_calls = ModelCalls(self._submit_model)
         self._translators = RunTranslators(cell_order)
 
     @property
@@ -410,7 +411,7 @@ class SessionBackend(SessionConsumer):
         state: dict[str, Any],
         request_id: str,
     ) -> None:
-        self.apply(
+        self._submit_model(
             UpdateModelCommand(
                 model_id=UIElementId(model_id),
                 state=state,
@@ -425,6 +426,40 @@ class SessionBackend(SessionConsumer):
         reply: Callable[[protocol.ModelPayload], None],
     ) -> None:
         self._model_calls.send(model_id, body, reply)
+
+    def _submit_model(
+        self,
+        command: UpdateModelCommand | InvokeModelFunctionCommand,
+    ) -> None:
+        kernel = self._kernel
+        if kernel is None or kernel.session is None:
+            raise NoRuntime("The model has no runtime")
+
+        def failed() -> None:
+            if isinstance(command, UpdateModelCommand):
+                self._observe(
+                    be.ModelOutcome(
+                        kernel.runtime_id,
+                        protocol.ModelUpdate(
+                            id=protocol.ModelId(command.model_id),
+                            outcome="failed",
+                            state={},
+                        ),
+                        command.request_id,
+                    )
+                )
+            elif isinstance(command, InvokeModelFunctionCommand):
+                self._model_calls.finish(
+                    command.function_call_id,
+                    protocol.ModelPayload(
+                        id=protocol.ModelId(command.namespace),
+                        payload=model_rpc.error(
+                            "failed", "Could not deliver the model call"
+                        ),
+                    ),
+                )
+
+        self.apply(command, on_deferred_failure=failed)
 
     def forget_model(self, model_id: protocol.ModelId) -> None:
         self._model_calls.forget(model_id)
@@ -475,7 +510,12 @@ class SessionBackend(SessionConsumer):
     def forget(self, run_id: protocol.RunId) -> None:
         self._translators.forget(run_id)
 
-    def apply(self, command: CommandMessage) -> None:
+    def apply(
+        self,
+        command: CommandMessage,
+        *,
+        on_deferred_failure: Callable[[], None] | None = None,
+    ) -> None:
         """Send the kernel a command in turn with the runs handed over.
 
         An edit that followed a run must not reach the kernel before it.
@@ -488,7 +528,7 @@ class SessionBackend(SessionConsumer):
             if self.session is session:
                 session.put_control_request(command, from_consumer_id=None)
 
-        self._handover.submit(put)
+        self._handover.submit(put, on_deferred_failure)
 
     # Existing sessions
 

@@ -1,6 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "marimo.ui.slider.v1",
+  "description": "An accepted write includes the submitted state object in model.update.requested, including values the kernel later rejects.",
   "type": "object",
   "required": ["id", "contract", "config", "state"],
   "properties": {

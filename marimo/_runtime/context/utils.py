@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import os
-from typing import Literal, assert_never
+from typing import TYPE_CHECKING, Literal, assert_never
 
 from marimo._output.rich_help import mddoc
 from marimo._runtime.context import ContextNotInitializedError, get_context
 from marimo._session.model import SessionMode
+
+if TYPE_CHECKING:
+    from marimo._runtime.context.types import RuntimeContext
 
 RunMode = Literal["run", "edit", "script", "test"]
 
@@ -56,3 +59,12 @@ def get_mode() -> RunMode | None:
         return "test"
 
     return None
+
+
+def supports_host_models(
+    context: RuntimeContext, mode: RunMode | None
+) -> bool:
+    """Only the top-level native editor context publishes widget models."""
+    from marimo._utils.platform import is_pyodide
+
+    return context.parent is None and mode == "edit" and not is_pyodide()

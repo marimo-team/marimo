@@ -443,6 +443,9 @@ class UpdateModelCommand(Command):
     state: dict[str, Any]
     request_id: str
 
+    def __repr__(self) -> str:
+        return f"UpdateModelCommand(model_id={self.model_id}, request_id={self.request_id})"
+
 
 class UpdateUIElementCommand(Command):
     """Update UI element values.
@@ -540,6 +543,9 @@ class UpdateAgentAttachmentsCommand(Command):
 
 class InvokeModelFunctionCommand(InvokeFunctionCommand):
     """Invoke a function offered by a host model."""
+
+    def __repr__(self) -> str:
+        return f"InvokeModelFunctionCommand(model_id={self.namespace}, call_id={self.function_call_id})"
 
 
 class AppMetadata(msgspec.Struct, rename="camel"):
