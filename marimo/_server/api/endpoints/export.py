@@ -300,6 +300,8 @@ async def auto_export_as_html(
     """
     app_state = AppState(request)
     body = await parse_request(request, cls=ExportAsHTMLRequest)
+    if body.asset_url is None:
+        body.asset_url = app_state.asset_url
     session = app_state.require_current_session()
 
     session_view = session.session_view
@@ -315,7 +317,9 @@ async def auto_export_as_html(
         )
 
     # If we have already exported to HTML, don't do it again
-    if not session_view.needs_auto_export_html(layout):
+    if not session_view.needs_auto_export_html(
+        layout, asset_url=body.asset_url
+    ):
         LOGGER.debug("Already auto-exported to HTML")
         return PlainTextResponse(status_code=HTTPStatus.NOT_MODIFIED)
 
@@ -356,7 +360,9 @@ async def auto_export_as_html(
             revision=revision,
         )
         if committed:
-            session_view.mark_auto_export_html(layout, generation=generation)
+            session_view.mark_auto_export_html(
+                layout, asset_url=body.asset_url, generation=generation
+            )
 
     return JSONResponse(
         content=asdict(SuccessResponse()),

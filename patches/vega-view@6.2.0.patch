@@ -1,0 +1,34 @@
+diff --git a/build/vega-view.js b/build/vega-view.js
+index a6e0e08edc300d0fe5db8af94db4db70b96cdcc2..ee4801b353ee4c99d82fd0d7aa1717ec58327468 100644
+--- a/build/vega-view.js
++++ b/build/vega-view.js
+@@ -224,10 +224,11 @@ function observeContainer(view) {
+   let width = el.clientWidth,
+     height = el.clientHeight;
+   view._resizeObserver = new ResizeObserver(() => {
+-    if (!el.clientWidth && !el.clientHeight) return;
+     if (el.clientWidth === width && el.clientHeight === height) return;
+     width = el.clientWidth;
+     height = el.clientHeight;
++    // Remember a hidden container so revealing it at its old size triggers a run.
++    if (!width && !height) return;
+     listeners.forEach(handler => handler({
+       type: 'resize',
+       target: el
+diff --git a/src/observeContainer.js b/src/observeContainer.js
+index 52d562e9a879955b53210e008babf8d3f7ef684b..59d3220db0f0335ae1bee63c84bedfc5f2f7cd0e 100644
+--- a/src/observeContainer.js
++++ b/src/observeContainer.js
+@@ -20,10 +20,11 @@ export default function observeContainer(view) {
+       height = el.clientHeight;
+ 
+   view._resizeObserver = new ResizeObserver(() => {
+-    if (!el.clientWidth && !el.clientHeight) return;
+     if (el.clientWidth === width && el.clientHeight === height) return;
+     width = el.clientWidth;
+     height = el.clientHeight;
++    // Remember a hidden container so revealing it at its old size triggers a run.
++    if (!width && !height) return;
+     listeners.forEach(handler => handler({type: 'resize', target: el}));
+   });
+ 

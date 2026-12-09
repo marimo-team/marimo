@@ -69,6 +69,7 @@ class TestAppHostConnectionSecurity:
 
     def test_tcp_fallback_authenticates_client_key(self) -> None:
         import zmq
+        from zmq.utils.monitor import recv_monitor_message
 
         if not zmq.has("curve"):
             pytest.skip("ZMQ CURVE is unavailable")
@@ -92,22 +93,30 @@ class TestAppHostConnectionSecurity:
             for socket in (conn.mgmt, conn.response, conn.cmd, conn.stream):
                 assert socket.getsockopt(zmq.CURVE_SERVER) == 1
 
-            unauthenticated.connect(args.stream_addr)
-            unauthenticated.send(b"unauthenticated")
-            assert not conn.stream.poll(timeout=300)
-
             wrong_key.curve_serverkey = args.curve_keys.server_public
             wrong_key.curve_publickey, wrong_key.curve_secretkey = (
                 zmq.curve_keypair()
             )
-            wrong_key.connect(args.stream_addr)
-            wrong_key.send(b"wrong-key")
-            assert not conn.stream.poll(timeout=300)
-
             authenticated.curve_serverkey = args.curve_keys.server_public
             authenticated.curve_publickey = args.curve_keys.client_public
             authenticated.curve_secretkey = args.curve_keys.client_secret
-            authenticated.connect(args.stream_addr)
+            authenticated.sndtimeo = 3000
+            with conn.stream.get_monitor_socket(
+                events=zmq.EVENT_HANDSHAKE_FAILED_PROTOCOL
+                | zmq.EVENT_HANDSHAKE_FAILED_AUTH
+                | zmq.EVENT_HANDSHAKE_SUCCEEDED
+            ) as monitor:
+                for client, expected in (
+                    (unauthenticated, zmq.EVENT_HANDSHAKE_FAILED_PROTOCOL),
+                    (wrong_key, zmq.EVENT_HANDSHAKE_FAILED_AUTH),
+                    (authenticated, zmq.EVENT_HANDSHAKE_SUCCEEDED),
+                ):
+                    # One handshake per client keeps the events in order.
+                    client.reconnect_ivl = -1
+                    client.connect(args.stream_addr)
+                    assert monitor.poll(timeout=3000)
+                    assert recv_monitor_message(monitor)["event"] == expected
+
             authenticated.send(b"authenticated")
             assert conn.stream.poll(timeout=3000)
             assert conn.stream.recv() == b"authenticated"
