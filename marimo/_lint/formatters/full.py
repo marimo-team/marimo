@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING
 
+from marimo._ast.dedent import split_source_lines
 from marimo._cli.print import bold, cyan, light_blue, red, yellow
 from marimo._lint.diagnostic import Severity
 from marimo._lint.formatters.base import DiagnosticFormatter
@@ -53,7 +54,7 @@ class FullFormatter(DiagnosticFormatter):
         if code_lines is None and diagnostic.line and os.path.exists(filename):
             try:
                 with open(filename, encoding="utf-8") as f:
-                    code_lines = f.read().splitlines()
+                    code_lines = split_source_lines(f.read())
             except (OSError, UnicodeDecodeError):
                 # If we can't read the file, just return header
                 return header
