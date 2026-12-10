@@ -831,7 +831,7 @@ async def test_run_all_swallows_sigint_raise_and_fires_on_finish(
     )
 
     # Simulate the sync-path SIGINT handler: cancel the queue and raise.
-    def _raise_via_prescan(_cell_id: Any) -> Any:
+    def _raise_via_prescan(*_args: Any) -> Any:
         runner._scheduler.cancel_all()
         raise KeyboardInterrupt
 

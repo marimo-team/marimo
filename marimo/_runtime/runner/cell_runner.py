@@ -770,9 +770,15 @@ class Runner:
         return ref, blamed_cell
 
     def _find_first_blocked_missing_ref(
-        self, cell_id: CellId_t
+        self,
+        cell_id: CellId_t,
+        blocking_ancestors: dict[CellId_t, CellId_t | None],
     ) -> CellId_t | None:
-        """Return the first out-of-run ancestor still in a stopped/errored state."""
+        """Return the first out-of-run ancestor still in a stopped/errored state.
+
+        `blocking_ancestors` caches `_find_blocking_ancestor` by cancelled
+        cell, so consumers of a shared cancelled chain don't each re-walk it.
+        """
         cell = self.graph.cells[cell_id]
         for ref in cell.refs:
             if ref in self.glbls:
@@ -786,7 +792,11 @@ class Runner:
                 if status == "exception":
                     return defining_cell_id
                 if status == "cancelled":
-                    blocking = self._find_blocking_ancestor(defining_cell_id)
+                    if defining_cell_id not in blocking_ancestors:
+                        blocking_ancestors[defining_cell_id] = (
+                            self._find_blocking_ancestor(defining_cell_id)
+                        )
+                    blocking = blocking_ancestors[defining_cell_id]
                     if blocking is not None:
                         return blocking
         return None
@@ -1021,6 +1031,9 @@ class Runner:
         """
         snapshot = list(self._scheduler.cells_to_run)
         runnable: list[CellId_t] = []
+        # Safe to share across the loop: the walks only read cells outside
+        # this run, and the prescan only changes statuses of cells in it.
+        blocking_ancestors: dict[CellId_t, CellId_t | None] = {}
         interrupted_at: int | None = None
         for index, cell_id in enumerate(snapshot):
             if self._scheduler.interrupted:
@@ -1029,7 +1042,9 @@ class Runner:
             LOGGER.debug("Cell runner processing %s", cell_id)
             cell = self.graph.cells[cell_id]
 
-            blocked_ancestor_id = self._find_first_blocked_missing_ref(cell_id)
+            blocked_ancestor_id = self._find_first_blocked_missing_ref(
+                cell_id, blocking_ancestors
+            )
             if blocked_ancestor_id is not None:
                 # Cancel cell_id and descendants before the check below.
                 LOGGER.debug(
