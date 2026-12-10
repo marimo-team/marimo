@@ -145,7 +145,5 @@ it("lists the latest runs in which a cell other than pure markdown executed", ()
     "mixed",
     ...runs.slice(0, MAX_RUNS - 1).map((run) => run.id),
   ]);
-  expect(
-    listedRuns(history, new Set([runId("mixed")]), 1).map((run) => run.id),
-  ).toEqual(["run-0"]);
+  expect(listedRuns(history, new Set([runId("mixed")]))[0].id).toBe("run-0");
 });

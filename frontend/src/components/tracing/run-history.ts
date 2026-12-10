@@ -1,8 +1,7 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import type { RunId } from "@marimo-team/client/protocol";
-import { atom, useSetAtom } from "jotai";
-import { createKeyedAtomHook } from "@/core/state/create-keyed-atom-hook";
+import { atom, useAtomValue, useSetAtom } from "jotai";
 import {
   type RetainedRun,
   type RunHistory,
@@ -15,8 +14,8 @@ export const MAX_PREVIEW_LENGTH = 200;
 /** Dismissed runs stay hidden while the host keeps updating them. */
 const dismissedAtom = atom<ReadonlySet<RunId>>(new Set<RunId>());
 
-const useListedRuns = createKeyedAtomHook((limit: number) =>
-  atom((get) => listedRuns(get(runHistoryAtom), get(dismissedAtom), limit)),
+const listedRunsAtom = atom((get) =>
+  listedRuns(get(runHistoryAtom), get(dismissedAtom)),
 );
 
 /** Dismiss one run, or every run without an id. */
@@ -50,17 +49,16 @@ function isListed(run: RetainedRun): boolean {
 export function listedRuns(
   history: RunHistory,
   dismissed: ReadonlySet<RunId>,
-  limit = MAX_RUNS,
 ): readonly RetainedRun[] {
   return [...history.values()]
     .filter((run) => !dismissed.has(run.id) && isListed(run))
-    .slice(0, limit);
+    .slice(0, MAX_RUNS);
 }
 
 /** The listed runs and a function that dismisses one of them, or all. */
-export function useRunHistory({ limit = MAX_RUNS } = {}) {
+export function useRunHistory() {
   return {
-    runs: useListedRuns(limit),
+    runs: useAtomValue(listedRunsAtom),
     remove: useSetAtom(dismissRunsAtom),
   };
 }
