@@ -245,6 +245,18 @@ class TestHash:
             ),
             pytest.param(
                 """
+                _values = [chosen, object()]
+                if False:
+                    pass
+                else:
+                    _inner = _values
+                    with persistent_cache(name="test", _loader=MockLoader()) as cache:
+                        Y = _inner[0]
+                """,
+                id="else",
+            ),
+            pytest.param(
+                """
                 with contextlib.nullcontext([chosen, object()]) as _values:
                     with persistent_cache(name="test", _loader=MockLoader()) as cache:
                         Y = _values[0]
@@ -276,10 +288,22 @@ class TestHash:
         assert not k.errors
         assert not k.stderr.messages, k.stderr
         second = k.globals["cache"]._cache
-
-        assert first.cache_type == second.cache_type == "ContextExecutionPath"
         assert k.globals["Y"] == 2
+
+        await k.run([exec_req.get_with_id(chosen.cell_id, "chosen = 1")])
+        assert not k.errors
+        assert not k.stderr.messages, k.stderr
+        third = k.globals["cache"]._cache
+
+        assert (
+            first.cache_type
+            == second.cache_type
+            == third.cache_type
+            == "ContextExecutionPath"
+        )
+        assert k.globals["Y"] == 1
         assert first.hash != second.hash
+        assert first.hash == third.hash
 
     @staticmethod
     @pytest.mark.skipif(
