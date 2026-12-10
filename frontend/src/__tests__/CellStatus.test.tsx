@@ -214,6 +214,26 @@ describe("CellStatusComponent", () => {
     expect((await screen.findByRole("tooltip")).textContent).toBe(label);
   });
 
+  test.each([
+    [null, "This cell took 0ms to run"],
+    ["Interrupted", "This cell ran for 0ms before being interrupted"],
+  ] as const)(
+    "shows a zero-duration run for cancellation label %s",
+    async (label, expected) => {
+      render(
+        <TooltipProvider>
+          <CellStatusComponent
+            {...baseProps}
+            cancellationLabel={label}
+            elapsedTime={0 as Milliseconds}
+          />
+        </TooltipProvider>,
+      );
+      fireEvent.focus(screen.getByText("0ms").parentElement!);
+      expect((await screen.findByRole("tooltip")).textContent).toBe(expected);
+    },
+  );
+
   test("renders interrupted state", () => {
     const props = {
       ...baseProps,
