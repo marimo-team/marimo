@@ -9,7 +9,7 @@ on:
 permissions: {}
 
 env:
-  # Served by our OpenAI-compatible gateway (OPENAI_URL), so it needs the `openai/`
+  # Served by our OpenAI-compatible gateway (OPENAI_BASE_URL), so it needs the `openai/`
   # prefix to route through litellm's OpenAI-compatible path.
   PR_AGENT_MODEL: "openai/zai-org/GLM-5.2"
   # Required because the model isn't in PR-Agent's token registry.
@@ -23,13 +23,13 @@ jobs:
       github.event.issue.pull_request &&
       startsWith(github.event.comment.body, '/') &&
       contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)
+    # The gateway only accepts requests from our own runners' IP ranges.
     runs-on: "${{ vars.CI_RUNNER_SMALL || 'ubuntu-latest' }}"
     timeout-minutes: 15
     permissions:
       contents: read
       issues: write # replies to commands
       pull-requests: write # reviews, descriptions, and suggestions
-      id-token: write # fetch the model key from Doppler
     # PR-Agent reads the PR through the API. Write scopes stay safe only while nothing
     # here checks out or runs PR code, so don't add a checkout or build step.
     steps:
@@ -37,10 +37,8 @@ jobs:
         id: secrets
         uses: dopplerhq/secrets-fetch-action@cd2efbf9a404504316435873eff298b82f7e0562 # v1.3.0
         with:
-          auth-method: oidc
-          doppler-identity-id: ${{ vars.DOPPLER_IDENTITY_ID }}
-          doppler-project: marimo-oss
-          doppler-config: ci_pr_agent
+          # Read-only service token for marimo-agent/code-review.
+          doppler-token: ${{ secrets.AGENT_REVIEW_DOPPLER_TOKEN }}
 
       - name: Run PR Agent
         # v0.41.0; v0.41.1 was tagged on GitHub but never published to Docker Hub.
@@ -48,11 +46,11 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           OPENAI_KEY: ${{ steps.secrets.outputs.OPENAI_KEY }}
-          OPENAI.API_BASE: ${{ steps.secrets.outputs.OPENAI_URL }}
+          OPENAI.API_BASE: ${{ steps.secrets.outputs.OPENAI_BASE_URL }}
 
           config.model: ${{ env.PR_AGENT_MODEL }}
-          # The gateway serves one model, so repeating it buys a retry. Unset, PR-Agent
-          # falls back to OpenAI defaults the gateway doesn't serve.
+          # Repeating the model buys a retry. Unset, PR-Agent falls back to OpenAI
+          # defaults the gateway doesn't serve.
           config.fallback_models: '["${{ env.PR_AGENT_MODEL }}"]'
           config.custom_model_max_tokens: ${{ env.PR_AGENT_MODEL_CONTEXT_WINDOW }}
           # The effective input cap: PR-Agent takes min(this, custom_model_max_tokens),
