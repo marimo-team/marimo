@@ -5,24 +5,29 @@ import {
   EditorSelection,
   type EditorState,
   type SelectionRange,
-  type Text,
+  StateEffect,
+  StateField,
 } from "@codemirror/state";
-import type { Command, EditorView } from "@codemirror/view";
+import type { Command } from "@codemirror/view";
 import { NodeProp, type SyntaxNode } from "@lezer/common";
 
 // Selections before each expand, so shrink can retrace them.
-// Reset whenever the doc or selection changed since the last expand.
-const expansions = new WeakMap<
-  EditorView,
-  { doc: Text; last: EditorSelection; history: EditorSelection[] }
->();
+const setHistory = StateEffect.define<readonly EditorSelection[]>();
 
-const isCurrent = (view: EditorView) => {
-  const entry = expansions.get(view);
-  return entry?.doc === view.state.doc && entry.last.eq(view.state.selection)
-    ? entry
-    : undefined;
-};
+// Any other doc or selection change forgets the history for good.
+const historyField = StateField.define<readonly EditorSelection[]>({
+  create: () => [],
+  update(history, tr) {
+    for (const effect of tr.effects) {
+      if (effect.is(setHistory)) {
+        return effect.value;
+      }
+    }
+    return tr.docChanged || !tr.newSelection.eq(tr.startState.selection)
+      ? []
+      : history;
+  },
+});
 
 /** The node's closing bracket (its last child) and the matching opening bracket. */
 function bracketPair(
@@ -99,24 +104,29 @@ export const expandSelection: Command = (view) => {
   if (selection.eq(before)) {
     return false;
   }
-  const history = isCurrent(view)?.history ?? [];
-  view.dispatch({ selection, scrollIntoView: true, userEvent: "select" });
-  history.push(before);
-  expansions.set(view, {
-    doc: view.state.doc,
-    last: view.state.selection,
-    history,
+  if (view.state.field(historyField, false) === undefined) {
+    view.dispatch({ effects: StateEffect.appendConfig.of(historyField) });
+  }
+  view.dispatch({
+    selection,
+    effects: setHistory.of([...view.state.field(historyField), before]),
+    scrollIntoView: true,
+    userEvent: "select",
   });
   return true;
 };
 
 export const shrinkSelection: Command = (view) => {
-  const entry = isCurrent(view);
-  const prev = entry?.history.pop();
-  if (!entry || !prev) {
+  const history = view.state.field(historyField, false) ?? [];
+  const prev = history.at(-1);
+  if (!prev) {
     return false;
   }
-  view.dispatch({ selection: prev, scrollIntoView: true, userEvent: "select" });
-  entry.last = view.state.selection;
+  view.dispatch({
+    selection: prev,
+    effects: setHistory.of(history.slice(0, -1)),
+    scrollIntoView: true,
+    userEvent: "select",
+  });
   return true;
 };
