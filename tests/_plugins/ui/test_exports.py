@@ -4,6 +4,12 @@ from __future__ import annotations
 import subprocess
 import sys
 from textwrap import dedent
+from typing import TYPE_CHECKING
+
+import jedi
+
+if TYPE_CHECKING:
+    import pytest
 
 
 def test_ui_exports_on_first_access() -> None:
@@ -30,3 +36,13 @@ def test_ui_exports_on_first_access() -> None:
         ],
         check=True,
     )
+
+
+def test_ui_static_completions(monkeypatch: pytest.MonkeyPatch) -> None:
+    from marimo import ui
+
+    monkeypatch.setattr(jedi.settings, "auto_import_modules", [])
+    script = jedi.Script("import marimo as mo\nmo.ui.")
+    names = {completion.name for completion in script.complete()}
+
+    assert set(ui.__all__) <= names
