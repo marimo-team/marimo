@@ -25,6 +25,10 @@
     line-height: normal;
   }
 
+  .signature-overflow > summary {
+    @apply cursor-pointer text-sm text-muted-foreground;
+  }
+
   ul,
   li,
   ol,

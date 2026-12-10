@@ -54,6 +54,35 @@ def test_build_docstring_function_no_init():
         snapshot("docstrings_function.txt", result)
 
 
+def test_long_overloads_keep_the_docstring_outside_the_disclosure():
+    result = _build_docstring_cached(
+        "function",
+        "func",
+        tuple(f"func(arg{i})" for i in range(8)),
+        "Function documentation.",
+        None,
+    )
+    preview, rest = result.split("<details")
+    hidden, body = rest.split("</details>")
+    assert "arg0" in preview
+    assert "arg1" not in preview
+    assert "<summary>7 more overloads</summary>" in hidden
+    assert all(f"arg{i}" in hidden for i in range(1, 8))
+    assert "Function documentation." in body
+
+
+def test_long_single_signature_keeps_all_parameters_together():
+    params = ", ".join(f"keyword_argument_{i}" for i in range(20))
+    result = _build_docstring_cached(
+        "function", "func", (f"func({params})",), None, None
+    )
+    preview, rest = result.split("<details")
+    assert "func" in preview
+    assert "keyword_argument_0" not in preview
+    assert "<summary>Show full signature</summary>" in rest
+    assert all(f"keyword_argument_{i}" in rest for i in range(20))
+
+
 def test_docstring_function_with_google_style():
     result = _build_docstring_cached(
         completion_type="function",

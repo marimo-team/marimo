@@ -65,6 +65,7 @@ def _should_include_name(name: str, prefix: str) -> bool:
 
 
 DOC_CACHE_SIZE = 200
+_SIGNATURE_PREVIEW_LINES = 6
 # Characters that trigger the completion list when the prefix is empty.
 #
 # `.` triggers attribute completions and `/` triggers file-path completions.
@@ -123,25 +124,13 @@ def _build_docstring_cached(
         else:
             signature_text = ""
     else:
-        merged_sig = "\n\n".join(
-            [
-                format_signature(
-                    (
-                        "def "
-                        if completion_type == "function"
-                        else "class "
-                        if completion_type == "class"
-                        else ""
-                    ),
-                    s,
-                )
-                for s in signature_strings
-            ]
+        prefix = {"function": "def ", "class": "class "}.get(
+            completion_type, ""
         )
-        signature_text = _md(
-            f"```python3\n{merged_sig}\n```",
-            apply_markdown_class=False,
-        ).text
+        signatures = [format_signature(prefix, s) for s in signature_strings]
+        signature_text = _render_signatures(
+            signatures, prefix + completion_name
+        )
 
     body_converted = (
         _convert_docstring_to_markdown(raw_body, dict(param_types))
@@ -158,6 +147,36 @@ def _build_docstring_cached(
         docstring += "\n\n" + init_docstring
 
     return docstring
+
+
+def _render_signatures(signatures: list[str], name: str) -> str:
+    def highlight(code: str) -> str:
+        return _md(f"```python3\n{code}\n```", apply_markdown_class=False).text
+
+    code = "\n\n".join(signatures)
+    if len(code.splitlines()) <= _SIGNATURE_PREVIEW_LINES:
+        return highlight(code)
+
+    if len(signatures[0].splitlines()) > _SIGNATURE_PREVIEW_LINES:
+        preview = f"{name}(…)"
+        remaining = code
+        label = (
+            "Show full signature"
+            if len(signatures) == 1
+            else f"Show all {len(signatures)} signatures"
+        )
+    else:
+        preview = signatures[0]
+        remaining = "\n\n".join(signatures[1:])
+        count = len(signatures) - 1
+        label = "1 more overload" if count == 1 else f"{count} more overloads"
+
+    return (
+        highlight(preview)
+        + f'<details class="signature-overflow"><summary>{label}</summary>'
+        + highlight(remaining)
+        + "</details>"
+    )
 
 
 doc_convert = MarimoConverter()
