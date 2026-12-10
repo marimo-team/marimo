@@ -1,5 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import { RedactedCode } from "@/components/editor/code/redacted-code";
 import { useMemo, useRef, useState } from "react";
 import type { EditorView } from "@codemirror/view";
 import { useAtomValue } from "jotai";
@@ -105,14 +106,16 @@ export const SlideCellView = ({ cell }: { cell: RuntimeCell }) => {
         blocked={execution.shownBlock}
         uninstantiated={uninstantiated}
       />
-      <LanguageToggles
-        code={cell.code}
-        editorViewRef={editorViewRef}
-        currentLanguageAdapter={languageAdapter}
-        onAfterToggleSQL={afterToggleLanguage}
-        onAfterToggleMarkdown={afterToggleLanguage}
-        className="flex items-center gap-1"
-      />
+      {cell.code !== null && (
+        <LanguageToggles
+          code={cell.code}
+          editorViewRef={editorViewRef}
+          currentLanguageAdapter={languageAdapter}
+          onAfterToggleSQL={afterToggleLanguage}
+          onAfterToggleMarkdown={afterToggleLanguage}
+          className="flex items-center gap-1"
+        />
+      )}
       <div className="flex items-center shadow-none gap-1">
         <RunButton
           edited={freshness.sourceChanged}
@@ -185,7 +188,10 @@ export const SlideCellReadOnlyView = ({ cell }: { cell: RuntimeCell }) => {
   const cellOutputPosition = userConfig.display.cell_output;
   const { execution, freshness } = useCellPresentation(cell.id);
 
-  const display = useMemo(() => getReadonlyCodeDisplay(cell.code), [cell.code]);
+  const display = useMemo(
+    () => (cell.code === null ? null : getReadonlyCodeDisplay(cell.code)),
+    [cell.code],
+  );
 
   const output = (
     <CellOutputSlide
@@ -198,11 +204,15 @@ export const SlideCellReadOnlyView = ({ cell }: { cell: RuntimeCell }) => {
 
   const editor = (
     <div className="marimo-cell" {...cellDomProps(cell.id, cell.name)}>
-      <ReadonlyCode
-        code={display.code}
-        language={display.language}
-        showHideCode={false}
-      />
+      {display ? (
+        <ReadonlyCode
+          code={display.code}
+          language={display.language}
+          showHideCode={false}
+        />
+      ) : (
+        <RedactedCode />
+      )}
     </div>
   );
 

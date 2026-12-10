@@ -1,4 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { RedactedCode } from "@/components/editor/code/redacted-code";
 import { historyField } from "@codemirror/commands";
 import { EditorState, type Extension, StateEffect } from "@codemirror/state";
 import { EditorView, ViewPlugin } from "@codemirror/view";
@@ -56,10 +57,8 @@ import { useSplitCellCallback } from "../useSplitCell";
 import { CodePlaceholder } from "./code-placeholder";
 import { LanguageToggles } from "./language-toggle";
 
-export interface CellEditorProps extends Pick<
-  CellData,
-  "id" | "code" | "config"
-> {
+export interface CellEditorProps extends Pick<CellData, "id" | "config"> {
+  code: string | null;
   status: CellRunStatus;
   runCell: () => void;
   theme: Theme;
@@ -120,7 +119,7 @@ const CellEditorInternal = ({
   outputArea,
   tooltipParentSelector,
   extensions: extraExtensions,
-}: CellEditorProps) => {
+}: CellEditorProps & { code: string }) => {
   const aiCompletionCell = useAiCompletionCell(cellId);
   const setAiCompletionCell = useSetAtom(aiCompletionCellAtom);
   const serializedEditorState = useRestoredEditorState(cellId);
@@ -517,4 +516,9 @@ const CellCodeMirrorEditor = React.forwardRef(
 );
 CellCodeMirrorEditor.displayName = "CellCodeMirrorEditor";
 
-export const CellEditor = memo(CellEditorInternal);
+export const CellEditor = memo(function CellEditor(props: CellEditorProps) {
+  if (props.code === null) {
+    return props.hidden ? null : <RedactedCode />;
+  }
+  return <CellEditorInternal {...props} code={props.code} />;
+});

@@ -673,7 +673,7 @@ const SlideThumbnailCard = ({
           }}
         >
           {isNoOutput ? (
-            <MiniCodePreview code={cell.code} />
+            <MiniCodePreview code={cell.code ?? "<redacted>"} />
           ) : (
             <Slide
               cellId={cell.id}
