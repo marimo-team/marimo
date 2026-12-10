@@ -768,7 +768,7 @@ class TestProxyMiddleware:
         assert result == "file=a%2Bb.py"
 
 
-def _mock_lsp_server(server_id: str, port: int):
+def _mock_lsp_server(server_id: str, port: int | None):
     """Helper to create a mock LSP server."""
 
     class MockLspServer(BaseLspServer):
@@ -953,7 +953,7 @@ class TestLspProxyAuth:
     @pytest.mark.usefixtures("no_retry_delay")
     def test_proxy_unavailable_before_port_allocation(self) -> None:
         client = TestClient(
-            self._make_lsp_app(_mock_lsp_server("test-lsp", 0))
+            self._make_lsp_app(_mock_lsp_server("test-lsp", None))
         )
         headers = token_header("fake-token")
         assert client.get("/lsp/test-lsp", headers=headers).status_code == 503
@@ -968,7 +968,7 @@ class TestLspProxyAuth:
     def test_websocket_retries_until_lsp_port_is_assigned(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        lsp = _mock_lsp_server("test-lsp", 0)
+        lsp = _mock_lsp_server("test-lsp", None)
         session_manager = get_mock_session_manager(mode=SessionMode.EDIT)
 
         async def start_lsp_server() -> None:
@@ -997,8 +997,8 @@ class TestLspProxyAuth:
     async def test_websocket_injects_private_credential(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        lsp = _mock_lsp_server("test-lsp", 0)
-        assert lsp.auth_token != _mock_lsp_server("other-lsp", 0).auth_token
+        lsp = _mock_lsp_server("test-lsp", None)
+        assert lsp.auth_token != _mock_lsp_server("other-lsp", None).auth_token
 
         def echo(websocket):
             for message in websocket:
