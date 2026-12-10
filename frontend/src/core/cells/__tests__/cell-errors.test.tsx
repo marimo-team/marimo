@@ -1,5 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
-import { getNotebookActionsForStore } from "../cells";
+import { startCellConsoleAtom } from "../cells";
 import { showFixtureDocument } from "@/__mocks__/editor";
 
 import { act, render, screen } from "@testing-library/react";
@@ -82,7 +82,7 @@ describe("cellErrorsAtom", () => {
     read.mockClear();
 
     act(() => {
-      getNotebookActionsForStore(store).startCellConsole({ cellId: second });
+      store.set(startCellConsoleAtom, { cellId: second });
       cells.set(first, cell(first, "fixed()", { name: first }));
       cells.set(second, cell(second, "pass", { name: "renamed" }));
       showFixtureDocument(store, { order, cells });

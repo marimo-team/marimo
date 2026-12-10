@@ -8,7 +8,8 @@ import type * as Protocol from "@marimo-team/client/protocol";
 import {
   readNotebook,
   handlesAtom,
-  notebookAtom,
+  runtimesAtom,
+  logsAtom,
   historyAtom,
   scrollKeyAtom,
   type NotebookState,
@@ -114,10 +115,8 @@ export function seedEditor(
     });
   }
   store.set(handlesAtom, next.cellHandles);
-  store.set(notebookAtom, {
-    cellRuntime: next.cellRuntime,
-    cellLogs: next.cellLogs,
-  });
+  store.set(runtimesAtom, next.cellRuntime);
+  store.set(logsAtom, next.cellLogs);
   store.set(historyAtom, next.history);
   store.set(scrollKeyAtom, next.scrollKey);
   return model;
