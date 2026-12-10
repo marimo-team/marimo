@@ -68,12 +68,16 @@ function retainRuns(
     history.size < MAX_RETAINED_RUNS
       ? Number.NEGATIVE_INFINITY
       : milliseconds([...history.values()].at(-1)?.createdAt ?? null);
+  const changedExecutions = new Map<
+    Protocol.RunId,
+    Map<Protocol.ExecutionId, RetainedExecution>
+  >();
   for (const { record } of executions.values()) {
     const runId = record.run_id;
     if (runId === null) {
       continue;
     }
-    const run = (next ?? history).get(runId);
+    const run = history.get(runId);
     const retained = run?.executions.get(record.id);
     const source =
       retained?.source ??
@@ -86,19 +90,23 @@ function retainRuns(
     if (retained?.record === record && retained.source === source) {
       continue;
     }
-    const hostRun = runs.get(runId) ?? run?.run ?? null;
-    const createdAt = run
-      ? run.createdAt
-      : (hostRun?.created_at ??
-        record.created_at ??
-        startedAt(record) ??
-        completedAt(record));
-    if (!run && milliseconds(createdAt) <= oldest) {
-      continue;
+    let members = changedExecutions.get(runId);
+    if (members === undefined) {
+      const hostRun = runs.get(runId) ?? run?.run ?? null;
+      const createdAt = run
+        ? run.createdAt
+        : (hostRun?.created_at ??
+          record.created_at ??
+          startedAt(record) ??
+          completedAt(record));
+      if (!run && milliseconds(createdAt) <= oldest) {
+        continue;
+      }
+      members = new Map(run?.executions);
+      changedExecutions.set(runId, members);
+      put({ id: runId, createdAt, run: hostRun, executions: members });
     }
-    const members = new Map(run?.executions);
     members.set(record.id, { record, source });
-    put({ id: runId, createdAt, run: hostRun, executions: members });
   }
   for (const run of runs.values()) {
     const retained = (next ?? history).get(run.id);
