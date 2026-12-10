@@ -32,16 +32,6 @@ from marimo._convert.script import UnsupportedAsyncCodeError
 from marimo._dependencies.dependencies import DependencyManager
 from marimo._dependencies.errors import ManyModulesNotFoundError
 from marimo._export._status import PDFExportStatusEvent
-from marimo._export.exporter import Exporter
-from marimo._export.file import (
-    export_html,
-    export_ipynb,
-    export_markdown,
-    export_pdf,
-    export_script,
-    export_wasm,
-    notebook_uses_slides_layout,
-)
 from marimo._export.local_modules import (
     LocalWheelError,
     UVNotFoundError,
@@ -302,7 +292,8 @@ def html(
     args: tuple[str],
 ) -> None:
     """Run a notebook and export it as an HTML file."""
-    # Set default, if not provided
+    from marimo._export.file import export_html
+
     if sandbox is None:
         sandbox = maybe_prompt_run_in_sandbox(name)
 
@@ -389,6 +380,8 @@ def script(
     """
     Export a marimo notebook as a flat script, in topological order.
     """
+    from marimo._export.file import export_script
+
     if sandbox:
         sys.exit(run_in_sandbox(sys.argv[1:], name=name))
 
@@ -471,6 +464,8 @@ def md(
     """
     Export a marimo notebook as a code fenced markdown document.
     """
+    from marimo._export.file import export_markdown
+
     if sandbox:
         sys.exit(run_in_sandbox(sys.argv[1:], name=name))
 
@@ -573,6 +568,8 @@ def ipynb(
     """
     Export a marimo notebook as a Jupyter notebook in topological order.
     """
+    from marimo._export.file import export_ipynb
+
     if include_outputs:
         # Set default, if not provided
         if sandbox is None:
@@ -748,6 +745,8 @@ def pdf(
     args: tuple[str],
 ) -> None:
     """Run a notebook and export it as a PDF file."""
+    from marimo._export.file import export_pdf, notebook_uses_slides_layout
+
     if not include_outputs:
         rasterize_source = ctx.get_parameter_source("rasterize_outputs")
         raster_scale_source = ctx.get_parameter_source("raster_scale")
@@ -1057,6 +1056,9 @@ def html_wasm(
     args: tuple[str, ...],
 ) -> None:
     """Export a notebook as a WASM-powered standalone HTML file."""
+    from marimo._export.exporter import Exporter
+    from marimo._export.file import export_wasm
+
     if single_file and offline:
         raise click.UsageError(
             "--single-file and --offline cannot be used together."
