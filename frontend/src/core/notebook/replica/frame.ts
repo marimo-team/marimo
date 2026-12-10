@@ -1,6 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { atom, type createStore, type Setter } from "jotai/vanilla";
+import { atom, type createStore } from "jotai/vanilla";
 import type { NotebookReplica } from "./replica";
 import { oncePerFrame } from "./once-per-frame";
 
@@ -27,14 +27,7 @@ export interface ReplicaFrame extends FrameSource {
 export function createReplicaFrame(
   store: ReturnType<typeof createStore>,
   replica: FrameSource,
-  {
-    signal,
-    onPublish,
-  }: {
-    signal: AbortSignal;
-    /** Publish session-owned views in the same atom write. */
-    onPublish?: (set: Setter) => void;
-  },
+  { signal }: { signal: AbortSignal },
 ): ReplicaFrame {
   const currentAtom = atom((get) => ({
     notebook: get(replica.notebookAtom),
@@ -48,11 +41,10 @@ export function createReplicaFrame(
     configuration: get(replica.configurationAtom),
   }));
   const frameAtom = atom(store.get(currentAtom));
-  const publishFrame = atom(null, (get, set) => {
-    set(frameAtom, get(currentAtom));
-    onPublish?.(set);
-  });
-  const publish = oncePerFrame(() => store.set(publishFrame), { signal });
+  const publish = oncePerFrame(
+    () => store.set(frameAtom, store.get(currentAtom)),
+    { signal },
+  );
   if (!signal.aborted) {
     const unsubscribe = store.sub(currentAtom, publish);
     signal.addEventListener("abort", unsubscribe, { once: true });

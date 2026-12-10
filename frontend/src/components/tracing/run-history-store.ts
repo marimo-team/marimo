@@ -1,13 +1,13 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import type * as Protocol from "@marimo-team/client/protocol";
-import { type Atom, atom, type createStore, type Setter } from "jotai/vanilla";
+import { type Atom, atom, type createStore } from "jotai/vanilla";
 import {
   completedAt,
   type Document,
-  type Execution,
   type Executions,
   type NotebookReplica,
+  oncePerFrame,
   sourceForCell,
   startedAt,
 } from "@/core/notebook/replica";
@@ -16,7 +16,7 @@ import {
 const MAX_RETAINED_RUNS = 200;
 
 /** An execution's last record, with the source it ran. */
-export interface RetainedExecution {
+interface RetainedExecution {
   readonly record: Protocol.ExecutionOutput;
   /** Undefined unless the confirmed cell had the execution's fingerprint while it was reported. */
   readonly source: string | undefined;
@@ -54,25 +54,16 @@ type DraftMembers = WeakMap<
   Map<Protocol.ExecutionId, RetainedExecution>
 >;
 
-/** The records the history reads from the stream's executions. */
-type Reported = Pick<Executions, "runs"> & {
-  readonly executions: ReadonlyMap<
-    Protocol.ExecutionId,
-    Pick<Execution, "record">
-  >;
-};
-
 function milliseconds(createdAt: string | null): number {
   return createdAt === null ? Number.NEGATIVE_INFINITY : Date.parse(createdAt);
 }
 
 /** Capture the reported records. Only unpublished member maps can be reused. */
-export function retainRuns(
+function retainRuns(
   history: RunHistory,
-  { runs, executions }: Reported,
+  { runs, executions }: Executions,
   document: Document | null,
-  limit: number,
-  drafts: DraftMembers = new WeakMap(),
+  drafts: DraftMembers,
 ): RunHistory {
   let next: Map<Protocol.RunId, RetainedRun> | undefined;
   const put = (run: RetainedRun) => {
@@ -82,7 +73,7 @@ export function retainRuns(
   // The stream can still report a run that was evicted, which is older than
   // every run kept.
   const oldest =
-    history.size < limit
+    history.size < MAX_RETAINED_RUNS
       ? Number.NEGATIVE_INFINITY
       : milliseconds([...history.values()].at(-1)?.createdAt ?? null);
   for (const { record } of executions.values()) {
@@ -134,33 +125,28 @@ export function retainRuns(
   return new Map(
     [...next.values()]
       .toSorted((a, b) => milliseconds(b.createdAt) - milliseconds(a.createdAt))
-      .slice(0, limit)
+      .slice(0, MAX_RETAINED_RUNS)
       .map((run) => [run.id, run]),
   );
 }
 
-/**
- * Retain executions as they arrive and publish them with the editor frame.
- *
- * The history reads the replica itself. A frame can miss an execution that
- * arrives and leaves between two of its publications.
- */
+/** Capture even executions retired before the panel renders its next frame. */
 export function followRunHistory(
   store: ReturnType<typeof createStore>,
-  replica: Pick<
-    NotebookReplica,
-    "notebookAtom" | "executionsAtom" | "shownDocumentAtom"
-  >,
-  {
-    signal,
-    limit = MAX_RETAINED_RUNS,
-  }: { signal: AbortSignal; limit?: number },
-): (set: Setter) => void {
-  if (signal.aborted) {
-    return () => undefined;
-  }
+  replica: NotebookReplica,
+  signal: AbortSignal,
+): Atom<RunHistory> {
   let history = EMPTY;
   let drafts: DraftMembers = new WeakMap();
+  const historyAtom = atom(history);
+  const publish = oncePerFrame(
+    () => {
+      // Published member maps must stay immutable.
+      drafts = new WeakMap();
+      store.set(historyAtom, history);
+    },
+    { signal },
+  );
   // Read together, so a reset never pairs one notebook's id with another's runs.
   const reportedAtom = atom((get) => ({
     notebookId: get(replica.notebookAtom)?.id ?? null,
@@ -170,34 +156,23 @@ export function followRunHistory(
   let followed: Protocol.NotebookId | null = null;
 
   function retain() {
+    const previous = history;
     const { notebookId, executions, document } = store.get(reportedAtom);
     // The id is null while disconnected or resetting, which keeps the history.
     if (notebookId !== null && notebookId !== followed) {
       history = followed === null ? history : EMPTY;
       followed = notebookId;
     }
-    history = retainRuns(history, executions, document, limit, drafts);
-  }
-
-  function snapshot() {
-    // Future updates must copy any member maps a reader can already see.
-    drafts = new WeakMap();
-    return history;
+    history = retainRuns(history, executions, document, drafts);
+    if (history !== previous) {
+      publish();
+    }
   }
 
   retain();
-  const historyAtom = atom(snapshot());
-  const unsubscribe = store.sub(reportedAtom, retain);
-  store.set(activeRunHistoryAtom, historyAtom);
-  signal.addEventListener(
-    "abort",
-    () => {
-      unsubscribe();
-      if (store.get(activeRunHistoryAtom) === historyAtom) {
-        store.set(activeRunHistoryAtom, null);
-      }
-    },
-    { once: true },
-  );
-  return (set) => set(historyAtom, snapshot());
+  publish.flush();
+  signal.addEventListener("abort", store.sub(reportedAtom, retain), {
+    once: true,
+  });
+  return historyAtom;
 }
