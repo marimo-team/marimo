@@ -1,30 +1,14 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import React from "react";
-import { Spinner } from "@/components/icons/spinner";
+import { ActivityIcon } from "lucide-react";
+import { PanelEmptyState } from "./empty-state";
 
-const LazyTracing = React.lazy(() =>
-  import("@/components/tracing/tracing").then((module) => {
-    return {
-      default: module.Tracing,
-    };
-  }),
-);
-
-const TracingPanel: React.FC = () => {
+export default function TracingPanel() {
   return (
-    <React.Suspense fallback={<Loading />}>
-      <LazyTracing />
-    </React.Suspense>
+    <PanelEmptyState
+      title="No traces"
+      description="Cell executions will appear here."
+      icon={<ActivityIcon />}
+    />
   );
-};
-
-export default TracingPanel;
-
-const Loading = () => {
-  return (
-    <div className="flex flex-col items-center justify-center h-full">
-      <Spinner />
-    </div>
-  );
-};
+}
