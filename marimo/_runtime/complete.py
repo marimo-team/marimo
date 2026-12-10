@@ -115,66 +115,50 @@ def _build_docstring_cached(
     param_types: tuple[tuple[str, str], ...] = (),
 ) -> str:
     """Builds the docstring that includes signatures and body."""
-    if not signature_strings:
-        # handle modules, keywords, etc.
-        if completion_type == "module":
-            signature_text = "module " + completion_name
-        elif completion_type == "keyword":
-            signature_text = "keyword " + completion_name
-        else:
-            signature_text = ""
-    else:
-        prefix = {"function": "def ", "class": "class "}.get(
-            completion_type, ""
-        )
-        signatures = [format_signature(prefix, s) for s in signature_strings]
-        signature_text = _render_signatures(
-            signatures, prefix + completion_name
-        )
-
-    body_converted = (
+    signature = _render_signatures(
+        completion_type, completion_name, signature_strings
+    )
+    body = (
         _convert_docstring_to_markdown(raw_body, dict(param_types))
         if raw_body
         else ""
     )
 
-    if signature_text and body_converted:
-        docstring = signature_text + "\n\n" + body_converted
-    else:
-        docstring = signature_text + body_converted
-
-    if init_docstring:
-        docstring += "\n\n" + init_docstring
-
-    return docstring
+    return "\n\n".join(filter(None, (signature, body, init_docstring)))
 
 
-def _render_signatures(signatures: list[str], name: str) -> str:
+def _render_signatures(
+    kind: str, name: str, signatures: tuple[str, ...]
+) -> str:
+    if not signatures:
+        return f"{kind} {name}" if kind in ("module", "keyword") else ""
+
     def highlight(code: str) -> str:
         return _md(f"```python3\n{code}\n```", apply_markdown_class=False).text
 
-    code = "\n\n".join(signatures)
-    if len(code.splitlines()) <= _SIGNATURE_PREVIEW_LINES:
+    prefix = {"function": "def ", "class": "class "}.get(kind, "")
+    formatted = [format_signature(prefix, s) for s in signatures]
+    code = "\n\n".join(formatted)
+    if code.count("\n") < _SIGNATURE_PREVIEW_LINES:
         return highlight(code)
 
-    if len(signatures[0].splitlines()) > _SIGNATURE_PREVIEW_LINES:
-        preview = f"{name}(…)"
-        remaining = code
+    preview = formatted[0]
+    if preview.count("\n") >= _SIGNATURE_PREVIEW_LINES:
+        preview = f"{prefix}{name}(…)"
         label = (
             "Show full signature"
             if len(signatures) == 1
             else f"Show all {len(signatures)} signatures"
         )
     else:
-        preview = signatures[0]
-        remaining = "\n\n".join(signatures[1:])
-        count = len(signatures) - 1
+        code = "\n\n".join(formatted[1:])
+        count = len(formatted) - 1
         label = "1 more overload" if count == 1 else f"{count} more overloads"
 
     return (
         highlight(preview)
         + f'<details class="signature-overflow"><summary>{label}</summary>'
-        + highlight(remaining)
+        + highlight(code)
         + "</details>"
     )
 
