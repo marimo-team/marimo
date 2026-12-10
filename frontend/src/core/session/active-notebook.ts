@@ -25,6 +25,11 @@ export const notebookAnalysisAtom = atom((get) => {
 /** The document model owned by the mounted notebook session. */
 export const activeDocumentModelAtom = atom<DocumentModel | null>(null);
 
+export const editableDocumentAtom = atom((get) => {
+  const model = get(activeDocumentModelAtom);
+  return model && get(model.documentAtom);
+});
+
 /** The backend of the connected notebook, or null while none is. */
 export const activeNotebookBackendAtom = atom((get) => {
   const replica = get(activeNotebookReplicaAtom);

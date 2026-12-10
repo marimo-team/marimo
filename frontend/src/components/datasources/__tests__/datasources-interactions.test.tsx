@@ -268,9 +268,9 @@ it("adds a catalog table as a Python string literal", async () => {
     }),
   );
   await waitFor(() => {
-    expect(
-      Object.values(notebook().cellData).map((cell) => cell.code),
-    ).toContain(String.raw`my_catalog.load_table("db.s.t \"a\" \\b")`);
+    expect([...notebook().cells.values()].map((cell) => cell.code)).toContain(
+      String.raw`my_catalog.load_table("db.s.t \"a\" \\b")`,
+    );
   });
 });
 
@@ -318,7 +318,7 @@ it.each([
       await screen.findByRole("button", { name: "Add SQL cell" }),
     );
     await waitFor(() => {
-      const codes = Object.values(notebook().cellData).map((cell) => cell.code);
+      const codes = [...notebook().cells.values()].map((cell) => cell.code);
       expect(codes).toEqual(
         expect.arrayContaining([
           sqlCode({

@@ -11,47 +11,46 @@ import {
 } from "@/core/executions";
 import type { Executions } from "@/core/notebook/replica";
 import { isErrorMime } from "../mime";
-import type { NotebookState } from "./cells";
+import type { HistoryEntry, NotebookState } from "./cells";
 import type { CellId } from "./ids";
-import type { CellData } from "./types";
 
-export function notebookCells(state: NotebookState) {
-  return state.cellIds.map((cellId) => state.cellData[cellId]);
+export function notebookCells(state: Pick<NotebookState, "cells" | "cellIds">) {
+  return state.cellIds.flatMap((cellId) => state.cells.get(cellId) ?? []);
 }
 
-export function disabledCellIds(state: NotebookState) {
-  const { cellIds, cellData } = state;
+export function disabledCellIds(
+  state: Pick<NotebookState, "cells" | "cellIds">,
+) {
+  const { cellIds, cells } = state;
   const disabledCells: CellId[] = [];
   for (const cellId of cellIds) {
-    const cell = cellData[cellId];
-    if (cell.config.disabled) {
+    const cell = cells.get(cellId);
+    if (cell?.config.disabled) {
       disabledCells.push(cellId);
     }
   }
   return disabledCells;
 }
 
-export function enabledCellIds(state: NotebookState) {
-  const { cellIds, cellData } = state;
+export function enabledCellIds(
+  state: Pick<NotebookState, "cells" | "cellIds">,
+) {
+  const { cellIds, cells } = state;
   const enabledCells: CellId[] = [];
   for (const cellId of cellIds) {
-    const cell = cellData[cellId];
-    if (!cell.config.disabled) {
+    const cell = cells.get(cellId);
+    if (cell && !cell.config.disabled) {
       enabledCells.push(cellId);
     }
   }
   return enabledCells;
 }
 
-export function canUndoDeletes(state: NotebookState) {
-  return state.history.length > 0;
-}
-
 /**
  * Label for the undo action based on the last history entry type.
  */
-export function getUndoLabel(state: NotebookState): string {
-  const last = state.history[state.history.length - 1];
+export function getUndoLabel(history: readonly HistoryEntry[]): string {
+  const last = history.at(-1);
   if (!last) {
     return "Undo cell deletion";
   }
@@ -88,12 +87,12 @@ type RunReason = "not-run" | "source" | "inputs" | "interrupted";
 export function cellRunReason(
   execution: Pick<CellExecutionView, "status" | "live" | "outcome" | "blocked">,
   freshness: CellFreshness,
-  cell: Pick<CellData, "code" | "config">,
+  cell: { code: string | null; config: { disabled?: boolean } },
 ): RunReason | null {
   if (execution.status !== "idle") {
     return null;
   }
-  if (isUninstantiated(execution) && cell.code.trim()) {
+  if (isUninstantiated(execution) && cell.code?.trim()) {
     return "not-run";
   }
   if (freshness.sourceChanged) {
@@ -108,14 +107,18 @@ export function cellRunReason(
 }
 
 function* cellsNeedingRun(
-  state: NotebookState,
+  state: Pick<NotebookState, "cells" | "cellIds">,
   executions: CellExecutionInputs,
   freshness: CellFreshnessLookup,
 ): Generator<[CellId, RunReason]> {
   for (const id of state.cellIds) {
     const view = cellExecutionView(executions, id);
     const changes = freshness(id);
-    const reason = cellRunReason(view, changes, state.cellData[id]);
+    const cell = state.cells.get(id);
+    if (!cell) {
+      continue;
+    }
+    const reason = cellRunReason(view, changes, cell);
     if (reason !== null) {
       yield [id, reason];
     } else if (changes.sourceChanged && inFlight(executions.executions, id)) {
@@ -126,7 +129,7 @@ function* cellsNeedingRun(
 }
 
 export function staleCellIds(
-  state: NotebookState,
+  state: Pick<NotebookState, "cells" | "cellIds">,
   executions: CellExecutionInputs,
   freshness: CellFreshnessLookup,
 ) {
@@ -137,7 +140,7 @@ export function staleCellIds(
 }
 
 export function notebookRunReason(
-  state: NotebookState,
+  state: Pick<NotebookState, "cells" | "cellIds">,
   executions: CellExecutionInputs,
   freshness: CellFreshnessLookup,
 ): RunReason | null {

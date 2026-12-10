@@ -1,11 +1,12 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { seedEditor } from "@/__mocks__/editor";
 
 import { createStore } from "jotai";
 import { describe, expect, it } from "vitest";
 import { MockExecutions } from "@/__mocks__/executions";
 import { MockNotebook } from "@/__mocks__/notebook";
 import { cellId } from "@/__tests__/branded";
-import { notebookAtom } from "@/core/cells/cells";
+
 import {
   cell,
   document as documentOf,
@@ -41,10 +42,10 @@ describe("getCellErrorEntries", () => {
   it("pairs an error with the source that raised it, not a later draft", () => {
     const id = cellId("c1");
     const store = createStore();
-    store.set(
-      notebookAtom,
+    seedEditor(
+      store,
       MockNotebook.notebookState({
-        cellData: { [id]: { code: "print('fixed')" } },
+        cells: { [id]: { code: "print('fixed')" } },
       }),
     );
     MockExecutions.seed(

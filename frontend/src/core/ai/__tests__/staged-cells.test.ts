@@ -20,10 +20,6 @@ const { createActions, reducer, initialState } = visibleForTesting;
 const mockDeleteCellCallback = vi.fn();
 const { writeCellCode } = vi.hoisted(() => ({ writeCellCode: vi.fn() }));
 
-vi.mock("../../cells/cells", async () => {
-  const { atom } = await import("jotai");
-  return { notebookAtom: atom({ cellData: {}, cellIds: [] }) };
-});
 vi.mock("../../codemirror/cell-documents", () => ({ writeCellCode }));
 
 vi.mock("@/components/editor/cell/useDeleteCell", () => ({

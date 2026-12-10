@@ -1,11 +1,12 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { seedEditor } from "@/__mocks__/editor";
 
 import { createStore } from "jotai";
 import { beforeEach, describe, expect, it } from "vitest";
 import { MockNotebook } from "@/__mocks__/notebook";
 import { cellId } from "@/__tests__/branded";
 import type { CellHandle } from "@/components/editor/notebook-cell";
-import { notebookAtom } from "../cells";
+
 import type { CellFocusState } from "../focus";
 import { exportedForTesting, lastFocusedCellAtom } from "../focus";
 
@@ -284,7 +285,7 @@ describe("lastFocusedCellAtom", () => {
     const unmountedEditorHandle: CellHandle = { editorView: null };
 
     const notebook = MockNotebook.notebookState({
-      cellData: {
+      cells: {
         [markdownCellId]: {
           config: { hide_code: true },
         },
@@ -294,7 +295,7 @@ describe("lastFocusedCellAtom", () => {
       current: unmountedEditorHandle,
     };
 
-    store.set(notebookAtom, notebook);
+    seedEditor(store, notebook);
     store.set(cellFocusAtom, {
       focusedCellId: markdownCellId,
       lastFocusedCellId: markdownCellId,

@@ -1,4 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { seedEditor } from "@/__mocks__/editor";
 
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { createStore, Provider, useAtomValue } from "jotai";
@@ -8,7 +9,7 @@ import { mockIntersectionObservers } from "@/__mocks__/intersection-observer";
 import { MockNotebook } from "@/__mocks__/notebook";
 import { cellId } from "@/__tests__/branded";
 import { OutputArea } from "@/components/editor/Output";
-import { cellIdsAtom, notebookAtom, notebookOutline } from "@/core/cells/cells";
+import { cellIdsAtom, notebookOutline } from "@/core/cells/cells";
 import type { CellId } from "@/core/cells/ids";
 import { cellOutlineAtom, cellOutputAtom } from "@/core/executions";
 import { useCellOutput } from "@/core/executions/hooks";
@@ -65,9 +66,9 @@ function mountOutline(
   options: { showPanel?: boolean; folded?: CellId } = {},
 ) {
   const store = createStore();
-  store.set(
-    notebookAtom,
-    MockNotebook.notebookState({ cellData: { [first]: {}, [second]: {} } }),
+  seedEditor(
+    store,
+    MockNotebook.notebookState({ cells: { [first]: {}, [second]: {} } }),
   );
   const executions = (a: string, b: string, elapsedMs = 1500) => {
     const execution = MockExecutions.took(first, elapsedMs);
@@ -106,7 +107,7 @@ function mountOutline(
     },
     async moveSecondBeforeFirst() {
       await act(() => {
-        store.set(notebookAtom, (state) => ({
+        seedEditor(store, (state) => ({
           ...state,
           cellIds: [second, first],
         }));

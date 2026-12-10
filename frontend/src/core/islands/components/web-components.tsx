@@ -1,11 +1,12 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import { RedactedCode } from "@/components/editor/code/redacted-code";
 import { Provider } from "jotai";
 import { isValidElement, type JSX } from "react";
 import ReactDOM, { type Root } from "react-dom/client";
 import { ErrorBoundary } from "@/components/editor/boundary/ErrorBoundary";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { cellIdsAtom, notebookAtom } from "@/core/cells/cells";
+import { cellIdsAtom, useDocumentCell } from "@/core/cells/cells";
 import { OBJECT_ID_ATTR } from "@/core/dom/ui-element-constants";
 import { UI_ELEMENT_REGISTRY } from "@/core/dom/uiregistry";
 import { LocaleProvider } from "@/core/i18n/locale-provider";
@@ -30,6 +31,17 @@ export interface IslandRenderConfig {
   html: string;
   codeCallback: () => string;
   editor: JSX.Element | null;
+}
+
+function IslandEditor({
+  cellId,
+  editor,
+}: {
+  cellId: CellId;
+  editor: JSX.Element;
+}) {
+  const cell = useDocumentCell(cellId);
+  return cell?.code === null ? <RedactedCode /> : editor;
 }
 
 /**
@@ -105,7 +117,7 @@ export class MarimoIslandElement extends HTMLElement {
    * Looks up a cell ID from the notebook state by index
    */
   private getCellIdFromIndex(idx: number): CellId | undefined {
-    const { cellIds } = store.get(notebookAtom);
+    const cellIds = store.get(cellIdsAtom);
     return cellIds.at(idx);
   }
 
@@ -254,7 +266,7 @@ export class MarimoIslandElement extends HTMLElement {
               >
                 {initialHtml}
               </MarimoOutputWrapper>
-              {editor}
+              {editor && <IslandEditor cellId={cellId} editor={editor} />}
             </TooltipProvider>
           </LocaleProvider>
         </Provider>

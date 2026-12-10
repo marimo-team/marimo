@@ -1,4 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { seedEditor } from "@/__mocks__/editor";
 
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { createStore, Provider } from "jotai";
@@ -6,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setNotebookAnalysis } from "@/__tests__/notebook-analysis";
 import { MockExecutions } from "@/__mocks__/executions";
 import { MockNotebook } from "@/__mocks__/notebook";
-import { notebookAtom } from "@/core/cells/cells";
+
 import { CellId } from "@/core/cells/ids";
 import {
   usePendingDelete,
@@ -78,10 +79,10 @@ describe("pending-delete-service", () => {
     const first = CellId.create();
     const second = CellId.create();
     const unrelated = CellId.create();
-    store.set(
-      notebookAtom,
+    seedEditor(
+      store,
       MockNotebook.notebookState({
-        cellData: {
+        cells: {
           [first]: { code: "expensive1()" },
           [second]: { code: "expensive2()" },
         },
@@ -141,14 +142,14 @@ describe("pending-delete-service", () => {
 
     const cellId = CellId.create();
     const notebook = MockNotebook.notebookState({
-      cellData: {
+      cells: {
         [cellId]: { code: "print('hello')" },
       },
     });
 
     MockExecutions.seed(store, [MockExecutions.took(cellId, 1)]);
 
-    store.set(notebookAtom, notebook);
+    seedEditor(store, notebook);
 
     const { result } = renderHook(
       () => {
@@ -174,14 +175,14 @@ describe("pending-delete-service", () => {
 
     const cellId = CellId.create();
     const notebook = MockNotebook.notebookState({
-      cellData: {
+      cells: {
         [cellId]: { code: "expensive_computation()" },
       },
     });
 
     MockExecutions.seed(store, [MockExecutions.took(cellId, 100_000)]);
 
-    store.set(notebookAtom, notebook);
+    seedEditor(store, notebook);
 
     const { result: serviceResult } = renderHook(
       () => usePendingDeleteService(),
@@ -216,7 +217,7 @@ describe("pending-delete-service", () => {
     const cell2Id = CellId.create();
 
     const notebook = MockNotebook.notebookState({
-      cellData: {
+      cells: {
         [cell1Id]: { code: "x = 1" },
         [cell2Id]: { code: "y = x + 1" },
       },
@@ -228,7 +229,7 @@ describe("pending-delete-service", () => {
       MockExecutions.took(cell2Id, 50),
     ]);
 
-    store.set(notebookAtom, notebook);
+    seedEditor(store, notebook);
     setNotebookAnalysis(store, {
       [cell1Id]: { defs: ["x"] },
       [cell2Id]: { refs: ["x"] },
@@ -255,7 +256,7 @@ describe("pending-delete-service", () => {
     const cell1Id = CellId.create();
     const cell2Id = CellId.create();
     const notebook = MockNotebook.notebookState({
-      cellData: {
+      cells: {
         [cell1Id]: { code: "expensive1()" },
         [cell2Id]: { code: "expensive2()" },
       },
@@ -266,7 +267,7 @@ describe("pending-delete-service", () => {
       MockExecutions.took(cell2Id, 4000),
     ]);
 
-    store.set(notebookAtom, notebook);
+    seedEditor(store, notebook);
 
     const { result: serviceResult } = renderHook(
       () => usePendingDeleteService(),

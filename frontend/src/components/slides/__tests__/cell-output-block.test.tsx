@@ -5,7 +5,8 @@ import { describe, expect, it } from "vitest";
 import { cellId } from "@/__tests__/branded";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { CellOutputId } from "@/core/cells/ids";
-import { createCell } from "@/core/cells/types";
+import { createCell } from "@/__mocks__/editor";
+
 import { CellOutputBlock } from "../reveal-component";
 
 describe("CellOutputBlock", () => {

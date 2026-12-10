@@ -1,4 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { seedEditor, initialEditorFixture } from "@/__mocks__/editor";
 
 import { EditorView } from "@codemirror/view";
 import {
@@ -9,8 +10,9 @@ import {
 } from "@marimo-team/codemirror-languageserver";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cellId } from "@/__tests__/branded";
-import { initialNotebookState, notebookAtom } from "@/core/cells/cells";
-import { createCell } from "@/core/cells/types";
+
+import { createCell } from "@/__mocks__/editor";
+
 import { defaultUserConfig } from "@/core/config/config-schema";
 import { API } from "@/core/network/api";
 import { store } from "@/core/state/jotai";
@@ -142,13 +144,13 @@ describe("Copilot editor integration", () => {
     const activeId = cellId("active");
     const upstreamId = cellId("upstream");
     upstreamView = new EditorView({ doc: "import math\n" });
-    store.set(notebookAtom, {
-      ...initialNotebookState(),
+    seedEditor(store, {
+      ...initialEditorFixture(),
       cellIds: [activeId, upstreamId],
-      cellData: {
-        [activeId]: createCell({ id: activeId, code: "pri" }),
-        [upstreamId]: createCell({ id: upstreamId, code: "import math\n" }),
-      },
+      cells: new Map([
+        [activeId, createCell({ id: activeId, code: "pri" })],
+        [upstreamId, createCell({ id: upstreamId, code: "import math\n" })],
+      ]),
       cellHandles: {
         [activeId]: { current: { editorView: view } },
         [upstreamId]: { current: { editorView: upstreamView } },
@@ -161,7 +163,7 @@ describe("Copilot editor integration", () => {
   afterEach(() => {
     view.destroy();
     upstreamView.destroy();
-    store.set(notebookAtom, initialNotebookState());
+    seedEditor(store, initialEditorFixture());
     client.close();
     fixture.client = undefined;
     vi.useRealTimers();

@@ -5,6 +5,7 @@ import { CopyIcon, PlayIcon } from "lucide-react";
 import type { JSX } from "react";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
+import { useDocumentCell } from "@/core/cells/cells";
 import type { CellId } from "@/core/cells/ids";
 import { runCells } from "@/core/executions";
 import { activeDocumentModelAtom } from "@/core/session/active-notebook";
@@ -70,6 +71,11 @@ export const IslandControls: React.FC<IslandControlsProps> = ({
 }) => {
   const store = useStore();
   const model = useAtomValue(activeDocumentModelAtom);
+
+  const cell = useDocumentCell(cellId);
+  if (cell?.code === null) {
+    return null;
+  }
 
   const handleCopy = () => {
     copyToClipboard(codeCallback());

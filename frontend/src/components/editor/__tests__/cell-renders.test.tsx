@@ -1,4 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { editorFixtureAtom } from "@/__mocks__/editor";
 import { Chat, useChat } from "@ai-sdk/react";
 import { EditorView } from "@codemirror/view";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
@@ -8,12 +9,16 @@ import { DocumentWrapper } from "@/__mocks__/document";
 import { MockExecutions } from "@/__mocks__/executions";
 import { MockRequestClient } from "@/__mocks__/requests";
 import { createRenderTracker } from "@/__tests__/render-tracker";
-import { cell } from "@/core/notebook/document/__tests__/fixtures";
+import {
+  cell,
+  document as documentFixture,
+  withCells,
+} from "@/core/notebook/document/__tests__/fixtures";
 import { cellId } from "@/__tests__/branded";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { stagedAICellsAtom } from "@/core/ai/staged-cells";
 import { aiCompletionCellAtom } from "@/core/ai/state";
-import { notebookAtom } from "@/core/cells/cells";
+
 import { HTMLCellId } from "@/core/cells/ids";
 import * as notebookCode from "@/core/codemirror/copilot/getCodes";
 import { editorMountScheduler } from "@/core/codemirror/editor-mount-scheduler";
@@ -77,7 +82,8 @@ async function setup(count: number) {
 }
 
 function editor(store: Awaited<ReturnType<typeof setup>>["store"], id: string) {
-  return store.get(notebookAtom).cellHandles[cellId(id)].current?.editorView;
+  return store.get(editorFixtureAtom).cellHandles[cellId(id)].current
+    ?.editorView;
 }
 
 function prompt() {
@@ -101,6 +107,33 @@ function completionResponse(code: string) {
     headers: streamHeaders,
   });
 }
+
+it("unmounts the editor when source is withheld and allows editing a revealed empty cell", async () => {
+  const { host, store, container } = await setup(2);
+  const id = cellId("c1");
+  const node = container.querySelector<HTMLElement>(
+    `#${HTMLCellId.create(id)}`,
+  );
+  invariant(node, "Expected the first cell");
+  act(() => {
+    host(withCells(documentFixture(), { c1: cell("c1", "", { code: null }) }));
+  });
+  expect(within(node).getByLabelText("Source withheld")).toHaveTextContent(
+    "<redacted>",
+  );
+  expect(editor(store, id)).toBeFalsy();
+  act(() => {
+    host(withCells(documentFixture(), { c1: cell("c1", "") }));
+  });
+  expect(within(node).queryByLabelText("Source withheld")).toBeNull();
+  act(() => {
+    editorMountScheduler.promote(id);
+  });
+  const view = editor(store, id);
+  invariant(view, "Expected an editable cell");
+  act(() => view.dispatch({ changes: { from: 0, insert: "x = 1" } }));
+  expect(store.get(editorFixtureAtom).cells.get(id)?.code).toBe("x = 1");
+});
 
 it("shares the tooltip hover delay across cells", async () => {
   await setup(2);
@@ -171,7 +204,8 @@ describe.each([2, 25])("cell render isolation with %i cells", (count) => {
       await vi.runOnlyPendingTimersAsync();
     });
     const view =
-      store.get(notebookAtom).cellHandles[cellId("c1")].current?.editorView;
+      store.get(editorFixtureAtom).cellHandles[cellId("c1")].current
+        ?.editorView;
     invariant(view, "The cell editor must be mounted");
     renders.reset();
     await act(async () => {

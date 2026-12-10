@@ -759,7 +759,7 @@ export class NotebookLanguageServerClient implements ILanguageServerClient {
       // Only update if it has changed
       const code = ev
         ? getEditorCodeAsPython(ev)
-        : getNotebook().cellData[currentCellId]?.code;
+        : getNotebook().cells.get(currentCellId)?.code;
       if (code !== newCode) {
         writeCellCode(currentCellId, newCode);
         updatedCount++;

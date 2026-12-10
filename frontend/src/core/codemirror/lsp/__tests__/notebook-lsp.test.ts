@@ -1,4 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { seedEditor, initialEditorFixture } from "@/__mocks__/editor";
 import { EditorView } from "@codemirror/view";
 import {
   type LanguageServerClient,
@@ -8,8 +9,9 @@ import { beforeEach, describe, expect, it, type Mocked, vi } from "vitest";
 import * as LSP from "vscode-languageserver-protocol";
 import { cellId } from "@/__tests__/branded";
 import type { CellId } from "@/core/cells/ids";
-import { initialNotebookState, notebookAtom } from "@/core/cells/cells";
-import { createCell } from "@/core/cells/types";
+
+import { createCell } from "@/__mocks__/editor";
+
 import { store } from "@/core/state/jotai";
 import { topologicalCodesAtom } from "../../copilot/getCodes";
 import { lspWorkspaceAtom } from "@/core/saving/file-state";
@@ -37,20 +39,7 @@ type TestLanguageServerClient = ILanguageServerClient & {
 
 type GetNotebookEditors = () => Record<CellId, EditorView | null | undefined>;
 
-// The notebook the mocked store reports, so writes find the same editors.
-let mountedEditors: ReturnType<GetNotebookEditors> = {};
-
-function notebookWithMountedEditors() {
-  return {
-    ...initialNotebookState(),
-    cellHandles: Object.fromEntries(
-      Object.entries(mountedEditors).map(([cellId, view]) => [
-        cellId,
-        { current: { editorView: view } },
-      ]),
-    ),
-  };
-}
+const readStore = store.get.bind(store);
 
 function replaceNotebookEditors(
   client: NotebookLanguageServerClient,
@@ -60,7 +49,21 @@ function replaceNotebookEditors(
     getNotebookEditors: GetNotebookEditors;
   };
   mutableClient.getNotebookEditors = getNotebookEditors;
-  mountedEditors = getNotebookEditors();
+  const views = getNotebookEditors();
+  const ids = Object.keys(views) as CellId[];
+  seedEditor(store, {
+    ...initialEditorFixture(),
+    cellIds: ids,
+    cells: new Map(
+      ids.map((id) => [
+        id,
+        createCell({ id, code: views[id]?.state.doc.toString() ?? "" }),
+      ]),
+    ),
+    cellHandles: Object.fromEntries(
+      ids.map((id) => [id, { current: { editorView: views[id] ?? null } }]),
+    ),
+  });
 }
 
 function isPublishDiagnosticsNotification(
@@ -82,16 +85,19 @@ function isPublishDiagnosticsNotification(
 
 describe("merged document with unmounted editors", () => {
   it("should include the code of cells whose editors are not mounted", () => {
-    store.set(notebookAtom, {
-      ...initialNotebookState(),
+    seedEditor(store, {
+      ...initialEditorFixture(),
       cellIds: [Cells.cell1, Cells.cell2],
-      cellData: {
-        [Cells.cell1]: createCell({ id: Cells.cell1, code: "import math" }),
-        [Cells.cell2]: createCell({
-          id: Cells.cell2,
-          code: "print(math.sqrt(4))",
-        }),
-      },
+      cells: new Map([
+        [Cells.cell1, createCell({ id: Cells.cell1, code: "import math" })],
+        [
+          Cells.cell2,
+          createCell({
+            id: Cells.cell2,
+            code: "print(math.sqrt(4))",
+          }),
+        ],
+      ]),
     });
 
     const { cellIds, codes } = store.get(topologicalCodesAtom);
@@ -355,9 +361,6 @@ describe("NotebookLanguageServerClient", () => {
 
     // Mock the atom instead of the instance method
     vi.spyOn(store, "get").mockImplementation((atom) => {
-      if (atom === notebookAtom) {
-        return notebookWithMountedEditors();
-      }
       if (atom === topologicalCodesAtom) {
         return {
           cellIds: [Cells.cell1, Cells.cell2, Cells.cell3],
@@ -374,7 +377,7 @@ describe("NotebookLanguageServerClient", () => {
           documentUri: "file:///project/__marimo_notebook__.py",
         };
       }
-      return undefined;
+      return readStore(atom);
     });
 
     notebookClient = new NotebookLanguageServerClient(
@@ -1389,9 +1392,6 @@ describe("NotebookLanguageServerClient", () => {
 
       // Update the mock to return the correct codes
       vi.spyOn(store, "get").mockImplementation((atom) => {
-        if (atom === notebookAtom) {
-          return notebookWithMountedEditors();
-        }
         if (atom === topologicalCodesAtom) {
           return {
             cellIds: [Cells.cell1, Cells.cell2, Cells.cell3],
@@ -1402,7 +1402,7 @@ describe("NotebookLanguageServerClient", () => {
             },
           };
         }
-        return undefined;
+        return readStore(atom);
       });
 
       // Setup rename params - renaming variable 'a' in cell3
@@ -1503,9 +1503,6 @@ describe("NotebookLanguageServerClient", () => {
 
       // Update the mock to return the correct codes
       vi.spyOn(store, "get").mockImplementation((atom) => {
-        if (atom === notebookAtom) {
-          return notebookWithMountedEditors();
-        }
         if (atom === topologicalCodesAtom) {
           return {
             cellIds: [Cells.cell1, Cells.cell2],
@@ -1515,7 +1512,7 @@ describe("NotebookLanguageServerClient", () => {
             },
           };
         }
-        return undefined;
+        return readStore(atom);
       });
 
       // Setup rename params - renaming _x in cell1

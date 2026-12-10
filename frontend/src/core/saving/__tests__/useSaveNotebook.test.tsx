@@ -1,4 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { seedEditor } from "@/__mocks__/editor";
 
 import { renderHook } from "@testing-library/react";
 import { Provider } from "jotai";
@@ -7,7 +8,7 @@ import { expect, it, vi } from "vitest";
 import { MockExecutions } from "@/__mocks__/executions";
 import { MockNotebook } from "@/__mocks__/notebook";
 import { MockRequestClient } from "@/__mocks__/requests";
-import { notebookAtom } from "@/core/cells/cells";
+
 import { CellId } from "@/core/cells/ids";
 import { initialLayoutState, layoutStateAtom } from "@/core/layout/state";
 import { connectionAtom } from "@/core/network/connection";
@@ -29,9 +30,9 @@ function setup() {
     ...MockExecutions.notebook(),
     operations: ["notebook.edit", "notebook.save"],
   });
-  store.set(
-    notebookAtom,
-    MockNotebook.notebookState({ cellData: { [CellId.create()]: {} } }),
+  seedEditor(
+    store,
+    MockNotebook.notebookState({ cells: { [CellId.create()]: {} } }),
   );
   store.set(connectionAtom, { state: ConnectionState.OPEN });
   const requests = MockRequestClient.create();

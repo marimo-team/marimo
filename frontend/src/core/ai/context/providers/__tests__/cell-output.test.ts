@@ -2,6 +2,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Mocks } from "@/__mocks__/common";
+import type { NotebookState } from "@/core/cells/cells";
+import { seedEditor } from "@/__mocks__/editor";
 import { cellId } from "@/__tests__/branded";
 
 // Mock the external dependencies
@@ -15,7 +17,7 @@ vi.mock("@/utils/Logger", () => ({
 
 import { createStore } from "jotai";
 import { MockExecutions } from "@/__mocks__/executions";
-import { type NotebookState, notebookAtom } from "@/core/cells/cells";
+
 import type { CellOutput } from "@/core/executions";
 import type { OutputMessage } from "@/core/kernel/messages";
 import type { JotaiStore } from "@/core/state/jotai";
@@ -37,7 +39,7 @@ function outputOf(
 /** A store holding the fixture, with each cell's output as a host result. */
 function createMockStore(notebook: NotebookFixture): JotaiStore {
   const store = createStore();
-  store.set(notebookAtom, notebook);
+  seedEditor(store, notebook);
   MockExecutions.seed(
     store,
     notebook.cellIds.flatMap((cellId) => {
@@ -64,23 +66,32 @@ describe("CellOutputContextProvider", () => {
     // Create a basic mock notebook state
     mockNotebook = {
       cellIds: ["cell1", "cell2", "cell3"],
-      cellData: {
-        cell1: {
-          id: "cell1",
-          name: "My Cell",
-          code: "print('hello world')",
-        },
-        cell2: {
-          id: "cell2",
-          name: "",
-          code: "import matplotlib.pyplot as plt\nplt.plot([1,2,3])",
-        },
-        cell3: {
-          id: "cell3",
-          name: "Empty Cell",
-          code: "# no output",
-        },
-      },
+      cells: new Map([
+        [
+          "cell1",
+          {
+            id: "cell1",
+            name: "My Cell",
+            code: "print('hello world')",
+          },
+        ],
+        [
+          "cell2",
+          {
+            id: "cell2",
+            name: "",
+            code: "import matplotlib.pyplot as plt\nplt.plot([1,2,3])",
+          },
+        ],
+        [
+          "cell3",
+          {
+            id: "cell3",
+            name: "Empty Cell",
+            code: "# no output",
+          },
+        ],
+      ]),
       cellRuntime: {
         cell1: {
           output: {
@@ -235,7 +246,7 @@ describe("Cell output utility functions", () => {
     beforeEach(() => {
       const mockNotebook = {
         cellIds: [],
-        cellData: {},
+        cells: new Map([]),
         cellRuntime: {},
       } as unknown as NotebookFixture;
 
@@ -254,9 +265,7 @@ describe("Cell output utility functions", () => {
       for (const testCase of testCases) {
         mockStore = createMockStore({
           cellIds: ["test"],
-          cellData: {
-            test: { id: "test", name: "", code: "" },
-          },
+          cells: new Map([["test", { id: "test", name: "", code: "" }]]),
           cellRuntime: {
             test: {
               output: {
@@ -289,9 +298,7 @@ describe("Cell output utility functions", () => {
       for (const testCase of testCases) {
         mockStore = createMockStore({
           cellIds: ["test"],
-          cellData: {
-            test: { id: "test", name: "", code: "" },
-          },
+          cells: new Map([["test", { id: "test", name: "", code: "" }]]),
           cellRuntime: {
             test: {
               output: {
@@ -323,9 +330,7 @@ describe("Cell output utility functions", () => {
       for (const testCase of testCases) {
         mockStore = createMockStore({
           cellIds: ["test"],
-          cellData: {
-            test: { id: "test", name: "", code: "" },
-          },
+          cells: new Map([["test", { id: "test", name: "", code: "" }]]),
           cellRuntime: {
             test: {
               output: {
@@ -366,7 +371,7 @@ describe("Cell output utility functions", () => {
 
       const mockNotebook = {
         cellIds: [],
-        cellData: {},
+        cells: new Map([]),
         cellRuntime: {},
       } as unknown as NotebookFixture;
 
@@ -397,9 +402,7 @@ describe("Cell output utility functions", () => {
 
       mockStore = createMockStore({
         cellIds: ["test"],
-        cellData: {
-          test: { id: "test", name: "", code: "" },
-        },
+        cells: new Map([["test", { id: "test", name: "", code: "" }]]),
         cellRuntime: {
           test: {
             output: {
@@ -423,18 +426,24 @@ describe("Cell output utility functions", () => {
     beforeEach(() => {
       mockNotebook = {
         cellIds: ["cell1", "cell2"],
-        cellData: {
-          cell1: {
-            id: "cell1",
-            name: "My Named Cell",
-            code: "x = 42",
-          },
-          cell2: {
-            id: "cell2",
-            name: "",
-            code: "y = x * 2",
-          },
-        },
+        cells: new Map([
+          [
+            "cell1",
+            {
+              id: "cell1",
+              name: "My Named Cell",
+              code: "x = 42",
+            },
+          ],
+          [
+            "cell2",
+            {
+              id: "cell2",
+              name: "",
+              code: "y = x * 2",
+            },
+          ],
+        ]),
         cellRuntime: {
           cell1: {
             output: {

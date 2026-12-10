@@ -1,10 +1,11 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { editorFixtureAtom } from "@/__mocks__/editor";
 
 import type { NotebookTransport } from "@marimo-team/client";
 import { createStore } from "jotai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cellId } from "@/__tests__/branded";
-import { notebookAtom } from "@/core/cells/cells";
+
 import {
   fakeBackend,
   fixtureMessages,
@@ -46,12 +47,12 @@ describe("initializeIslands document", () => {
       handlers?.message(message);
     }
 
-    const notebook = store.get(notebookAtom);
+    const notebook = store.get(editorFixtureAtom);
     expect(notebook.cellIds).toEqual(["c1", "c3", "k7f2"]);
-    expect(notebook.cellData[cellId("c3")].code).toBe("x = 21");
+    expect(notebook.cells.get(cellId("c3"))?.code).toBe("x = 21");
     expect(notebook.cellRuntime[cellId("c3")]).toBeDefined();
 
     handlers?.message({ event: "reset", data: {} });
-    expect(store.get(notebookAtom).cellIds).toEqual(["c1", "c3", "k7f2"]);
+    expect(store.get(editorFixtureAtom).cellIds).toEqual(["c1", "c3", "k7f2"]);
   });
 });

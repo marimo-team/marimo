@@ -1,4 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { seedEditor, initialEditorFixture } from "@/__mocks__/editor";
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { PropsWithChildren, ReactNode } from "react";
@@ -7,7 +8,7 @@ import { MockRequestClient } from "@/__mocks__/requests";
 import { ModalProvider } from "@/components/modal/ImperativeModal";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { clearToasts } from "@/components/ui/use-toast";
-import { initialNotebookState, notebookAtom } from "@/core/cells/cells";
+
 import { viewStateAtom } from "@/core/mode";
 import { connectionAtom } from "@/core/network/connection";
 import { requestClientAtom } from "@/core/network/requests";
@@ -145,7 +146,7 @@ function resetSharedState() {
   localStorage.clear();
   clearToasts();
   store.set(requestClientAtom, null);
-  store.set(notebookAtom, initialNotebookState());
+  seedEditor(store, initialEditorFixture());
   store.set(viewStateAtom, { mode: "edit", cellAnchor: null });
   store.set(connectionAtom, { state: ConnectionState.OPEN });
   store.set(filenameAtom, "/project/example.py");

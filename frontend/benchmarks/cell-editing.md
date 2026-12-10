@@ -21,7 +21,7 @@ pnpm exec vitest bench benchmarks/cell-editing.bench.ts benchmarks/cell-analysis
 
 For comparisons, save each revision to a separate file and compare the per-test `benchmarks` results in the JSON reports.
 
-- `cell-editing.bench.ts`: reducer, document conversion, and Jotai subscriptions at 10, 25, 100, and 1,000 cells.
+- `cell-editing.bench.ts` measures a single-cell document update with and without Jotai subscribers at 10, 25, 100, and 1,000 cells.
 - `cell-analysis.bench.ts`: Python transactions and analyzers at 20, 200, and 2,000 lines, with 1,000 known variables.
 
 These benchmarks exclude React, DOM layout, and network work.

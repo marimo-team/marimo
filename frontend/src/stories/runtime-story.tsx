@@ -1,4 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { editorFixtureAtom, seedEditor } from "@/__mocks__/editor";
 import type { Meta } from "@storybook/react-vite";
 import { createStore, Provider, useAtomValue, useStore } from "jotai";
 import { createRef, useEffect, useRef, useState } from "react";
@@ -13,9 +14,10 @@ import { Cell } from "@/components/editor/notebook-cell";
 import { VerticalLayoutWrapper } from "@/components/editor/renderers/vertical-layout/vertical-layout-wrapper";
 import { alertAtom } from "@/core/alerts/state";
 import type { EnvironmentOperation } from "@/core/alerts/environment";
-import { notebookAtom } from "@/core/cells/cells";
+
 import { CellId } from "@/core/cells/ids";
-import { createCell, createCellRuntimeState } from "@/core/cells/types";
+import { createCell } from "@/__mocks__/editor";
+import { createCellRuntimeState } from "@/core/cells/types";
 import { userConfigAtom } from "@/core/config/config";
 import {
   type AppConfig,
@@ -87,7 +89,7 @@ function RuntimePreview({
   reconnect: () => Promise<void>;
 }) {
   const chrome = useAtomValue(chromeAtom);
-  const notebook = useAtomValue(notebookAtom);
+  const notebook = useAtomValue(editorFixtureAtom);
   const userConfig = useAtomValue(userConfigAtom);
   const showPackages = props.surface === "packages" || chrome.isSidebarOpen;
   return (
@@ -348,16 +350,19 @@ export function RuntimeStory(props: Props) {
     });
     if (props.existingCells) {
       const cellId = CellId.create();
-      state.set(notebookAtom, (value) => ({
+      seedEditor(state, (value) => ({
         ...value,
         cellIds: [cellId],
-        cellData: {
-          ...value.cellData,
-          [cellId]: createCell({
-            id: cellId,
-            code: 'import polars as pl\n\ntrips = pl.read_csv("bike_trips.csv")\ntrips.head()',
-          }),
-        },
+        cells: new Map([
+          ...value.cells,
+          [
+            cellId,
+            createCell({
+              id: cellId,
+              code: 'import polars as pl\n\ntrips = pl.read_csv("bike_trips.csv")\ntrips.head()',
+            }),
+          ],
+        ]),
         cellRuntime: {
           ...value.cellRuntime,
           [cellId]: createCellRuntimeState(),

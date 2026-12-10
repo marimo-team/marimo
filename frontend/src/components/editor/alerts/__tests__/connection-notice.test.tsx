@@ -1,11 +1,12 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { seedEditor } from "@/__mocks__/editor";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { createStore, Provider } from "jotai";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MockNotebook } from "@/__mocks__/notebook";
 import type { EnvironmentOperation } from "@/core/alerts/environment";
 import { alertAtom, getPackageAlert } from "@/core/alerts/state";
-import { notebookAtom } from "@/core/cells/cells";
+
 import { CellId } from "@/core/cells/ids";
 import { AppConfigSchema } from "@/core/config/config-schema";
 import { kernelStartupErrorAtom } from "@/core/errors/state";
@@ -35,10 +36,10 @@ function mount({
     phase: "preparing-environment",
   });
   if (existingCells) {
-    store.set(
-      notebookAtom,
+    seedEditor(
+      store,
       MockNotebook.notebookState({
-        cellData: { [CellId.create()]: { code: "1 + 1" } },
+        cells: { [CellId.create()]: { code: "1 + 1" } },
       }),
     );
   }

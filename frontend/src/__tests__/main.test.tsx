@@ -1,4 +1,9 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import {
+  editorFixtureAtom,
+  seedEditor,
+  initialEditorFixture,
+} from "@/__mocks__/editor";
 // @vitest-environment jsdom
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,7 +18,7 @@ import {
   pageAppConfigAtom,
   userConfigAtom,
 } from "../core/config/config";
-import { exportedForTesting, notebookAtom } from "../core/cells/cells";
+
 import { SCRATCH_CELL_ID } from "../core/cells/ids";
 import { marimoVersionAtom, showCodeInRunModeAtom } from "../core/meta/state";
 import { type AppMode, viewStateAtom } from "../core/mode";
@@ -43,7 +48,7 @@ describe("main", () => {
     store.set(filenameAtom, null);
     store.set(showCodeInRunModeAtom, false);
     store.set(marimoVersionAtom, "unknown");
-    store.set(notebookAtom, exportedForTesting.initialNotebookState());
+    seedEditor(store, initialEditorFixture());
     store.set(pageAppConfigAtom, {});
     store.set(userConfigAtom, defaultUserConfig());
     store.set(configOverridesAtom, {});
@@ -117,7 +122,7 @@ describe("main", () => {
       el,
     );
     expect(error).toBeUndefined();
-    const { cellRuntime } = store.get(notebookAtom);
+    const { cellRuntime } = store.get(editorFixtureAtom);
     expect(cellRuntime["cell-1" as never]).toBeDefined();
     expect(cellRuntime[SCRATCH_CELL_ID]).toBeDefined();
   });

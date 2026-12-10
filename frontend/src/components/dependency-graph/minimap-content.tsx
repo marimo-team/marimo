@@ -7,7 +7,7 @@ import {
   cellGraphsAtom,
   isVariableAffectedBySelectedCell,
 } from "@/components/editor/chrome/wrapper/minimap-state";
-import { useCellData } from "@/core/cells/cells";
+import { useDocumentCell } from "@/core/cells/cells";
 import { useCellActions } from "@/core/cells/actions";
 import { cellFocusAtom, useCellFocusActions } from "@/core/cells/focus";
 import type { CellId } from "@/core/cells/ids";
@@ -32,7 +32,7 @@ const MinimapCell: React.FC<MinimapCellProps> = (props) => {
   const cell = {
     id: props.cellId,
     graph: graphs[props.cellId],
-    code: useCellData(props.cellId).code,
+    code: useDocumentCell(props.cellId)?.code ?? "",
     hasError: useCellExecution(props.cellId).outcome === "failed",
   };
 

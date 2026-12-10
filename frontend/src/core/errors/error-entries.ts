@@ -1,6 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { cellRuntimeAtom, notebookAtom } from "@/core/cells/cells";
+import { cellRuntimeAtom, readNotebook } from "@/core/cells/cells";
 import type { CellId } from "@/core/cells/ids";
 import { displayCellName } from "@/core/cells/names";
 import {
@@ -82,7 +82,7 @@ function resolveTracebackHtml(
 }
 
 export function getCellErrorEntries(store: JotaiStore): CellErrorEntry[] {
-  const { cellIds, cellData } = store.get(notebookAtom);
+  const { cellIds, cells } = readNotebook(store.get);
   const entries: CellErrorEntry[] = [];
 
   for (const [cellIndex, cellId] of cellIds.entries()) {
@@ -96,9 +96,13 @@ export function getCellErrorEntries(store: JotaiStore): CellErrorEntry[] {
       continue;
     }
 
-    const cellName = displayCellName(cellData[cellId].name, cellIndex);
+    const cell = cells.get(cellId);
+    if (!cell) {
+      continue;
+    }
+    const cellName = displayCellName(cell.name, cellIndex);
     // The source that raised, while the host still has it.
-    const cellCode = output.code ?? cellData[cellId].code;
+    const cellCode = output.code ?? cell.code ?? "";
 
     entries.push({
       cellId,

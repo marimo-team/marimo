@@ -3,7 +3,7 @@
 import type { EditorView } from "@codemirror/view";
 import { z } from "zod";
 import { scrollAndHighlightCell } from "@/components/editor/links/cell-link";
-import { type NotebookState, notebookAtom } from "@/core/cells/cells";
+import { type NotebookState, readNotebook } from "@/core/cells/cells";
 import type { CreateCellOptions } from "@/core/cells/actions";
 import { CellId } from "@/core/cells/ids";
 import { editorMountScheduler } from "@/core/codemirror/editor-mount-scheduler";
@@ -113,8 +113,14 @@ export class EditNotebookTool implements AiTool<
           });
         }
 
-        const notebook = store.get(notebookAtom);
+        const notebook = readNotebook(store.get);
         this.validateCellIdExists(cellId, notebook);
+        if (notebook.cells.get(cellId)?.code === null) {
+          throw new ToolExecutionError("Cell source is withheld", {
+            code: "SOURCE_UNAVAILABLE",
+            isRetryable: false,
+          });
+        }
         const editorView = this.getCellEditorView(cellId, notebook);
 
         scrollAndHighlightCell(cellId);
@@ -163,7 +169,7 @@ export class EditNotebookTool implements AiTool<
 
         let placement: CreateCellOptions = {};
         const newCellId = CellId.create();
-        const notebook = store.get(notebookAtom);
+        const notebook = readNotebook(store.get);
 
         switch (position.type) {
           case "relative": {
@@ -245,9 +251,15 @@ export class EditNotebookTool implements AiTool<
           });
         }
 
-        const notebook = store.get(notebookAtom);
+        const notebook = readNotebook(store.get);
         this.validateCellIdExists(cellId, notebook);
 
+        if (notebook.cells.get(cellId)?.code === null) {
+          throw new ToolExecutionError("Cell source is withheld", {
+            code: "SOURCE_UNAVAILABLE",
+            isRetryable: false,
+          });
+        }
         const currentCellCode = getCellPythonCode(cellId, notebook);
 
         // Add to staged AICells - don't actually delete the cell yet

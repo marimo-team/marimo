@@ -1,4 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import type { NotebookState } from "@/core/cells/cells";
+import { seedEditor } from "@/__mocks__/editor";
 
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { createStore, Provider } from "jotai";
@@ -11,7 +13,7 @@ import {
   document as documentOf,
   withCells,
 } from "@/core/notebook/document/__tests__/fixtures";
-import { type NotebookState, notebookAtom } from "@/core/cells/cells";
+
 import { createCellRuntimeState } from "@/core/cells/types";
 import { defaultUserConfig } from "@/core/config/config-schema";
 import type { CellOutput } from "@/core/executions";
@@ -91,18 +93,22 @@ const Cell: React.FC<{
 }> = ({ overrides = EMPTY_OVERRIDES }) => {
   const cid = cellId("1");
   const notebook: NotebookState = {
-    cellData: {
-      [cid]: {
-        id: cid,
-        name: "cell_1",
-        code: "import marimo as mo",
-        config: {
-          hide_code: overrides.config?.hide_code ?? false,
-          disabled: overrides.config?.disabled ?? false,
-          column: null,
+    cells: new Map([
+      [
+        cid,
+        {
+          id: cid,
+          name: "cell_1",
+          code: "import marimo as mo",
+          config: {
+            hide_code: overrides.config?.hide_code ?? false,
+            disabled: overrides.config?.disabled ?? false,
+            expand_output: false,
+            column: null,
+          },
         },
-      },
-    },
+      ],
+    ]),
     cellIds: [cid],
     cellRuntime: {
       [cid]: createCellRuntimeState(),
@@ -116,7 +122,7 @@ const Cell: React.FC<{
   };
 
   const store = createStore();
-  store.set(notebookAtom, notebook);
+  seedEditor(store, notebook);
   seedResult(store, cid, overrides.output ?? null, overrides.freshness);
   store.set(connectionAtom, { state: ConnectionState.OPEN });
   store.set(requestClientAtom, resolveRequestClient());

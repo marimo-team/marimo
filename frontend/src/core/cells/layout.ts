@@ -7,7 +7,7 @@ import { atom, useAtomValue } from "jotai";
 import { selectAtom } from "jotai/vanilla/utils";
 import type { EditableDocument } from "@/core/notebook/document";
 import { findCollapseRange } from "../dom/outline";
-import { activeDocumentModelAtom } from "../session/active-notebook";
+import { editableDocumentAtom } from "../session/active-notebook";
 import { cellOutlinesAtom } from "./cells";
 import { groupByColumn } from "./columns";
 import { CellId } from "./ids";
@@ -67,10 +67,7 @@ export const followColumnsAtom = atom(
 
 /** Only changes when cells move within or between columns, appear, or disappear. */
 const documentColumnsAtom = selectAtom(
-  atom((get) => {
-    const model = get(activeDocumentModelAtom);
-    return model === null ? null : get(model.documentAtom);
-  }),
+  editableDocumentAtom,
   (document) => (document === null ? [[]] : groupByColumn(document)),
   dequal,
 );

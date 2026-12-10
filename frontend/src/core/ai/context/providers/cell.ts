@@ -1,6 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { notebookAtom } from "@/core/cells/cells";
+import { readNotebook } from "@/core/cells/cells";
 import { displayCellName } from "@/core/cells/names";
 import type { JotaiStore } from "@/core/state/jotai";
 import { AIContextProvider, type AIContextItem } from "../registry";
@@ -24,9 +24,12 @@ export class CellContextProvider extends AIContextProvider<CellContextItem> {
   }
 
   public getItems(): CellContextItem[] {
-    const notebook = this.store.get(notebookAtom);
-    return notebook.cellIds.map((cellId, index) => {
-      const cell = notebook.cellData[cellId];
+    const notebook = readNotebook(this.store.get);
+    return notebook.cellIds.flatMap((cellId, index) => {
+      const cell = notebook.cells.get(cellId);
+      if (cell?.code == null) {
+        return [];
+      }
       return {
         uri: this.asURI(cellId),
         name: displayCellName(cell.name, index),

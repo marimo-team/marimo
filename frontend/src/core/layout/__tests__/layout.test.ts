@@ -1,9 +1,10 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { seedEditor } from "@/__mocks__/editor";
 
 import { beforeEach, describe, expect, it } from "vitest";
 import { MockNotebook } from "@/__mocks__/notebook";
 import { cellId } from "@/__tests__/branded";
-import { notebookAtom } from "@/core/cells/cells";
+
 import { store } from "@/core/state/jotai";
 import { getSerializedLayout } from "../layout";
 import {
@@ -54,10 +55,10 @@ describe("layout state", () => {
 describe("getSerializedLayout", () => {
   beforeEach(() => {
     store.set(layoutStateAtom, initialLayoutState());
-    store.set(
-      notebookAtom,
+    seedEditor(
+      store,
       MockNotebook.notebookState({
-        cellData: {
+        cells: {
           [cellId("cell-1")]: { code: "first = 1" },
           [cellId("cell-2")]: { code: "second = 2" },
         },

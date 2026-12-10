@@ -1,4 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { resetEditorAtom } from "@/core/cells/cells";
+import { editorFixtureAtom } from "@/__mocks__/editor";
 
 import type { components } from "@marimo-team/marimo-api";
 import { Deferred } from "@/utils/Deferred";
@@ -6,7 +8,7 @@ import { createStore } from "jotai";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MockExecutions } from "@/__mocks__/executions";
 import { requestId, uiElementId, widgetModelId } from "@/__tests__/branded";
-import { notebookAtom } from "@/core/cells/cells";
+
 import { islandsPendingSessionsAtom } from "@/core/islands/state";
 
 type Base64String = components["schemas"]["Base64String"];
@@ -467,7 +469,7 @@ describe("IslandsPyodideBridge", () => {
       expect(handlers.message.mock.calls).toEqual([[managed]]);
       expect(
         store
-          .get(notebookAtom)
+          .get(editorFixtureAtom)
           .cellLogs.flat()
           .map(({ level, message, source }) => [level, message, source]),
       ).toEqual([
@@ -597,7 +599,7 @@ describe("IslandsPyodideBridge", () => {
         islandsPendingSessionsAtom,
         null,
       ]);
-      expect(mockStoreSet.mock.calls[1]?.[0]).toBe(notebookAtom);
+      expect(mockStoreSet.mock.calls[1]?.[0]).toBe(resetEditorAtom);
 
       mockBridge.mockClear();
       const control = sendSlider();

@@ -1,4 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { seedEditor } from "@/__mocks__/editor";
 
 import { act } from "react";
 import {
@@ -15,7 +16,7 @@ import { cellId } from "@/__tests__/branded";
 import { MockExecutions } from "@/__mocks__/executions";
 import { MockNotebook } from "@/__mocks__/notebook";
 import { MockRequestClient } from "@/__mocks__/requests";
-import { notebookAtom } from "@/core/cells/cells";
+
 import {
   ISLAND_DATA_ATTRIBUTES,
   ISLAND_TAG_NAMES,
@@ -40,7 +41,7 @@ afterAll(() => {
 });
 
 beforeEach(() => {
-  store.set(notebookAtom, MockNotebook.notebookState({ cellData: {} }));
+  seedEditor(store, MockNotebook.notebookState({ cells: {} }));
   store.set(islandsPendingSessionsAtom, new Set());
   store.set(requestClientAtom, MockRequestClient.create());
 });
@@ -248,9 +249,9 @@ function createThemeIsland(reactive: boolean) {
 
 function setNotebook(id: string, output?: string): void {
   const runtimeCellId = cellId(id);
-  store.set(
-    notebookAtom,
-    MockNotebook.notebookState({ cellData: { [runtimeCellId]: {} } }),
+  seedEditor(
+    store,
+    MockNotebook.notebookState({ cells: { [runtimeCellId]: {} } }),
   );
   MockExecutions.seed(
     store,

@@ -4,7 +4,7 @@ import { runCells } from "../executions";
 import { store } from "../state/jotai";
 import { variablesAtom } from "../variables/state";
 import type { VariableName } from "../variables/types";
-import { notebookAtom } from "./cells";
+import { readNotebook } from "./cells";
 import type { CreateCell, CreateCellOptions } from "./actions";
 import { CellId } from "./ids";
 
@@ -30,13 +30,13 @@ export function maybeAddMissingImport({
   }
 
   // Check if the import statement already exists in the notebook.
-  const { cellData, cellIds } = appStore.get(notebookAtom);
+  const { cells, cellIds } = readNotebook(appStore.get);
   const regex = new RegExp(
     `import[ \t]+${moduleName}[ \t]+as[ \t]+${variableName}`,
     "g",
   );
   for (const cell of cellIds) {
-    if (regex.test(cellData[cell].code)) {
+    if (regex.test(cells.get(cell)?.code ?? "")) {
       return false;
     }
   }
