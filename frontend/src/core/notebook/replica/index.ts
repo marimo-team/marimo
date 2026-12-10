@@ -35,4 +35,3 @@ export {
   shown,
   startedAt,
 } from "./execution-state";
-export { oncePerFrame } from "./once-per-frame";

@@ -227,11 +227,11 @@ it("publishes views once per frame while delivering notifications immediately", 
   expect(store.get(result.current.executionsAtom)).not.toBe(
     store.get(frame.executionsAtom),
   );
-  act(advanceFrame);
-  expect(changed).toHaveBeenCalledTimes(1);
   expect(
     store.get(runHistoryAtom).get(runId("run-cells"))?.run?.state.status,
   ).toBe("completed");
+  act(advanceFrame);
+  expect(changed).toHaveBeenCalledTimes(1);
   expect(options.onNotification).toHaveBeenCalledExactlyOnceWith({
     data: { op: "reload" },
   });
