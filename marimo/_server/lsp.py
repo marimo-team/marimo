@@ -12,7 +12,7 @@ import time
 from abc import ABC, abstractmethod
 from functools import cached_property
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from msgspec import UNSET
 
@@ -35,6 +35,9 @@ from marimo._utils.asyncio_utils import supervised_task
 from marimo._utils.net import find_free_port
 from marimo._utils.paths import marimo_package_path
 from marimo._utils.platform import is_windows
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 LOGGER = _loggers.marimo_logger()
 
@@ -81,8 +84,11 @@ class LspServer(ABC):
 class BaseLspServer(LspServer):
     log_file_name: str | None = None
 
-    def __init__(self, port: int | None) -> None:
-        self.port = port
+    def __init__(self, port: int | Callable[[], int] | None) -> None:
+        """`port` is either fixed or allocated on each start."""
+        self._allocate_port = port if callable(port) else None
+        self.port = None if callable(port) else port
+        self._port_error: str | None = None
         self.process: subprocess.Popen[str] | None = None
         self._health_check_task: asyncio.Task[None] | None = None
         self._startup_failed = False
@@ -117,6 +123,15 @@ class BaseLspServer(LspServer):
             )
             return self.missing_binary_alert()
         self._last_validation_error = None
+
+        port_error = self._assign_port()
+        if port_error is not None:
+            if port_error == self._port_error:
+                return None
+            self._port_error = port_error
+            LOGGER.error(port_error)
+            return self._startup_failed_alert(port_error)
+        self._port_error = None
 
         cmd = None
         try:
@@ -216,6 +231,18 @@ class BaseLspServer(LspServer):
 
         return None
 
+    def _assign_port(self) -> str | None:
+        """Returns an error message if no port could be allocated."""
+        if self._allocate_port is None:
+            return None
+        # Release the previous port so the allocator may hand it out again.
+        self.port = None
+        try:
+            self.port = self._allocate_port()
+        except (RuntimeError, OSError) as exc:
+            return f"Could not allocate a loopback port for {self.id}: {exc}"
+        return None
+
     @property
     def assigned_port(self) -> int:
         if self.port is None:
@@ -261,10 +288,14 @@ class BaseLspServer(LspServer):
 
     def has_failed(self) -> bool:
         """Check if the LSP server has failed to start or crashed."""
-        return self._startup_failed or (
-            self.process is not None
-            and self.process.returncode is not None
-            and self.process.returncode != 0
+        return (
+            self._startup_failed
+            or self._port_error is not None
+            or (
+                self.process is not None
+                and self.process.returncode is not None
+                and self.process.returncode != 0
+            )
         )
 
     async def ping(
@@ -305,6 +336,7 @@ class BaseLspServer(LspServer):
     async def restart_server(self) -> AlertNotification | None:
         """Stop and restart this LSP server."""
         self._last_validation_error = None
+        self._port_error = None
         self._startup_failed = False
         self._started_at = None
         self.stop()
@@ -342,6 +374,7 @@ class BaseLspServer(LspServer):
             port=self.port,
             last_ping_ms=last_ping_ms,
             started_at=self._started_at,
+            error=self._port_error,
         )
 
     async def get_health(self) -> LspHealthResponse:
@@ -869,26 +902,29 @@ class CompositeLspServer(LspServer):
     ) -> None:
         self.config_reader = config_reader
         self.min_port = min_port
-        # The editor binds its port only after these probes run.
-        reserved_ports = {editor_port} if editor_port is not None else set()
-
-        # Probing all interfaces can trigger the Windows firewall prompt.
-        last_free_port = find_free_port(
-            min_port, addr="127.0.0.1", exclude=reserved_ports
-        )
+        self._editor_port = editor_port
 
         # NOTE: we construct all servers up front regardless of whether they are enabled
-        # in order to properly mount them as Starlette routes with their own ports
-        # With 2 servers, this is OK, but if we want to support more, we should
-        # lazily construct servers, routes, and ports.
-        # We still lazily start servers as they are enabled.
-        # We also need to ensure that the ports are unique
-        self.servers: dict[str, BaseLspServer] = {}
-        for server_name, server_constructor in self.LANGUAGE_SERVERS.items():
-            last_free_port = find_free_port(
-                last_free_port + 1, addr="127.0.0.1", exclude=reserved_ports
+        # in order to properly mount them as Starlette routes.
+        # Ports are allocated only when a server starts.
+        self.servers: dict[str, BaseLspServer] = {
+            server_name: server_constructor(self._allocate_port)
+            for server_name, server_constructor in self.LANGUAGE_SERVERS.items()
+        }
+
+    def _allocate_port(self) -> int:
+        reserved_ports = {
+            port
+            for port in (
+                self._editor_port,
+                *(s.port for s in self.servers.values()),
             )
-            self.servers[server_name] = server_constructor(last_free_port)
+            if port is not None
+        }
+        # Probing all interfaces can trigger the Windows firewall prompt.
+        return find_free_port(
+            self.min_port, addr="127.0.0.1", exclude=reserved_ports
+        )
 
     def _is_enabled(self, config: MarimoConfig, server_name: str) -> bool:
         if server_name == "copilot":
