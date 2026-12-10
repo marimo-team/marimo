@@ -12,7 +12,7 @@ import {
 } from "@/core/notebook/replica";
 
 /** The most runs kept. Past it, the oldest leave first. */
-const MAX_RETAINED_RUNS = 200;
+const MAX_RETAINED_RUNS = 50;
 
 /** An execution's last record, with the source it ran. */
 interface RetainedExecution {

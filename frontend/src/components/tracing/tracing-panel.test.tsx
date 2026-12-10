@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { ExecutionOutput } from "@marimo-team/client/protocol";
 import { activeRunHistoryAtom, type RetainedRun } from "./run-history-store";
-import { listedRuns, MAX_RUNS } from "./run-history";
+import { listedRuns } from "./run-history";
 import { Tracing } from "./tracing";
 
 vi.mock("react-vega", () => ({ useVegaEmbed: () => undefined }));
@@ -127,9 +127,6 @@ it("keeps a dismissed run hidden while the host updates it and clears the rest",
 it("lists the latest runs in which a cell other than pure markdown executed", () => {
   const markdown = 'mo.md("""hello""")';
   const cell = () => MockExecutions.completed("cell");
-  const runs = Array.from({ length: MAX_RUNS + 1 }, (_, i) =>
-    retained(`run-${i}`, [cell()]),
-  );
   const mixed = retained("mixed", [cell()], markdown);
   const code = { record: cell(), source: "x = 1" };
   const history = historyOf(
@@ -139,11 +136,11 @@ it("lists the latest runs in which a cell other than pure markdown executed", ()
       ...mixed,
       executions: new Map([...mixed.executions, [code.record.id, code]]),
     },
-    ...runs,
+    run,
   );
   expect(listedRuns(history, new Set()).map((run) => run.id)).toEqual([
     "mixed",
-    ...runs.slice(0, MAX_RUNS - 1).map((run) => run.id),
+    run.id,
   ]);
-  expect(listedRuns(history, new Set([runId("mixed")]))[0].id).toBe("run-0");
+  expect(listedRuns(history, new Set([runId("mixed")]))).toEqual([run]);
 });

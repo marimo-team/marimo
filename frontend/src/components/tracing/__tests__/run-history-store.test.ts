@@ -78,9 +78,9 @@ it("keeps the original source across edits and reruns", () => {
   ]);
 });
 
-it("keeps the newest 200 runs when the stream still reports older executions", () => {
+it("keeps the newest 50 runs when the stream still reports older executions", () => {
   const { report, read } = setup();
-  const records = Array.from({ length: 201 }, (_, i) => ({
+  const records = Array.from({ length: 51 }, (_, i) => ({
     ...MockExecutions.completed(`c${i}`),
     run_id: runId(String(i)),
     created_at: new Date(i * 1000).toISOString(),

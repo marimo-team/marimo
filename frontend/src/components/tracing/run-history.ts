@@ -8,7 +8,6 @@ import {
   runHistoryAtom,
 } from "./run-history-store";
 
-export const MAX_RUNS = 50;
 export const MAX_PREVIEW_LENGTH = 200;
 
 /** Dismissed runs stay hidden while the host keeps updating them. */
@@ -50,9 +49,9 @@ export function listedRuns(
   history: RunHistory,
   dismissed: ReadonlySet<RunId>,
 ): readonly RetainedRun[] {
-  return [...history.values()]
-    .filter((run) => !dismissed.has(run.id) && isListed(run))
-    .slice(0, MAX_RUNS);
+  return [...history.values()].filter(
+    (run) => !dismissed.has(run.id) && isListed(run),
+  );
 }
 
 /** The listed runs and a function that dismisses one of them, or all. */
