@@ -113,14 +113,9 @@ class UIElement(Html, Generic[S, T]):
     _value_frontend: S
     _value: T
 
-    # We want this to be fully random in production,
-    # otherwise cached session state could use incorrect object-ids.
-    # And changing object-ids are a way to force a re-render.
-    #
-    # This does mean that snapshotting exports in CI will produce
-    # different object-ids. If this is a problem, we can allow a
-    # fixed seed via an environment variable.
-    _random_seed = random.Random()
+    # A fresh seed keeps new widget IDs distinct from IDs in cached output.
+    # Seed on first use so imports can run without access to entropy.
+    _random_seed: random.Random | None = None
 
     def __init__(
         self,
@@ -205,11 +200,11 @@ class UIElement(Html, Generic[S, T]):
         # element will trigger a re-render and reset it to its initial value.
         # We need this to ensure that the element on the page is synchronized
         # with the element in the kernel.
-        # We use a fixed seed so that we can reproduce the same random ids
-        # across multiple runs (useful when exporting as html or in tests)
-        self._random_id = str(
-            uuid.UUID(int=self._random_seed.getrandbits(128))
-        )
+        random_seed = self._random_seed
+        if random_seed is None:
+            random_seed = random.Random()
+            UIElement._random_seed = random_seed
+        self._random_id = str(uuid.UUID(int=random_seed.getrandbits(128)))
 
         # Stable ID
         #

@@ -36,7 +36,7 @@ import { useNotebookDocumentEdit } from "@/core/notebook/document";
 import type { CellId } from "@/core/cells/ids";
 import { usePendingDeleteService } from "@/core/cells/pending-delete-service";
 import { formatCells } from "@/core/codemirror/format";
-import { userConfigAtom } from "@/core/config/config";
+import { resolvedMarimoConfigAtom } from "@/core/config/config";
 import type { HotkeyAction } from "@/core/hotkeys/hotkeys";
 import type { CellConfig } from "@/core/network/types";
 import { store } from "@/core/state/jotai";
@@ -116,7 +116,7 @@ export function useMultiCellActionButtons(cellIds: CellId[]) {
   const selectionActions = useCellSelectionActions();
   const runCells = useRunCells();
   const pendingDeleteService = usePendingDeleteService();
-  const userConfig = useAtomValue(userConfigAtom);
+  const userConfig = useAtomValue(resolvedMarimoConfigAtom);
 
   const selectedCount = cellIds.length;
 

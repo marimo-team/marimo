@@ -24,7 +24,6 @@ import { Logger } from "@/utils/Logger";
 import { reloadSafe } from "@/utils/reload-safe";
 import { useAlertActions } from "../alerts/state";
 import { cacheInfoAtom } from "../cache/requests";
-import { useRunsActions } from "../cells/runs";
 import { focusAndScrollCellOutputIntoView } from "../cells/scrollCellIntoView";
 import {
   pendingPdbInputAtom,
@@ -55,7 +54,6 @@ import {
 } from "../kernel/session";
 import { cellError } from "../executions/output";
 import { getCellLogsForMessage } from "../cells/logs";
-import { initialRunCompletedAtom } from "../kernel/state";
 import { useLayoutActions } from "../layout/state";
 import { kioskModeAtom } from "../mode";
 import { connectionAtom, startupProgressAtom } from "../network/connection";
@@ -71,12 +69,8 @@ import {
 } from "../storage/request-registry";
 import { useStorageActions } from "../storage/state";
 import { variableBindingsAtom } from "../variables/state";
-import {
-  activeDocumentModelAtom,
-  confirmedDocumentAtom,
-} from "./active-notebook";
+import { activeDocumentModelAtom } from "./active-notebook";
 import { completedAt, startedAt } from "@/core/notebook/replica";
-import { executionSource } from "@/core/executions";
 import { embeddedSnapshotAtom } from "./embedded";
 import { WebSocketClosedReason, ConnectionState } from "./types";
 
@@ -93,8 +87,6 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
     resetCellRuntimes,
   } = useReducerActions();
   const { reconcileStagedCells } = useStagedAICellsActions();
-  const { addExecution } = useRunsActions();
-  const setInitialRunCompleted = useSetAtom(initialRunCompletedAtom);
   const { addColumnPreview, addDatasets, removeDatasetsForVariables } =
     useDatasetsActions();
   const { addDataSourceConnection, removeConnectionsForVariables } =
@@ -137,7 +129,6 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
         return;
       }
       case "kernel-ready": {
-        setInitialRunCompleted(msg.data.resumed);
         const layout = handleKernelReady(msg.data, {
           cells: notebookCells(store.get(notebookAtom)),
           resetCellRuntimes,
@@ -163,10 +154,6 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
         );
         return;
       }
-
-      case "completed-run":
-        setInitialRunCompleted(true);
-        return;
 
       case "kernel-startup-error":
         // Full error received via message before websocket close
@@ -381,11 +368,6 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
           },
         });
       }
-      addExecution({
-        record,
-        code: executionSource(record, store.get(confirmedDocumentAtom)?.cells),
-        receivedAt: timestamp,
-      });
     },
     onNotification: (notification) => {
       try {

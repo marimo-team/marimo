@@ -6,6 +6,7 @@ import {
   render,
   renderHook,
   screen,
+  waitFor,
 } from "@testing-library/react";
 import { createStore, Provider } from "jotai";
 import { expect, it, vi } from "vitest";
@@ -16,7 +17,10 @@ import {
   defaultUserConfig,
   type PackageManagerName,
 } from "@/core/config/config-schema";
-import { userConfigAtom } from "@/core/config/config";
+import {
+  configurationRecord,
+  seedConfiguration,
+} from "@/__mocks__/configuration";
 import { requestClientAtom } from "@/core/network/requests";
 import { sandboxAtom } from "@/core/packages/sandbox-state";
 import { Deferred } from "@/utils/Deferred";
@@ -44,7 +48,7 @@ function mountPackageAlert({
   const store = createStore();
   const client = MockRequestClient.create();
   const config = defaultUserConfig();
-  store.set(userConfigAtom, {
+  const replica = seedConfiguration(store, {
     ...config,
     package_management: { manager: configuredManager },
   });
@@ -76,7 +80,7 @@ function mountPackageAlert({
       </TooltipProvider>
     </Provider>,
   );
-  return { client, store };
+  return { client, store, replica };
 }
 
 it("keeps a server requirement visible until its installation finishes", async () => {
@@ -219,4 +223,68 @@ it("uses the configured package manager for a server installation", () => {
     versions: { polars: "" },
     source: "server",
   });
+});
+
+it("accepts remote manager updates after a successful save", async () => {
+  const { client, store, replica } = mountPackageAlert({
+    configuredManager: "pip",
+    sandboxBackend: null,
+  });
+  const saved = Promise.withResolvers<null>();
+  client.saveUserConfig.mockReturnValueOnce(saved.promise);
+  fireEvent.change(screen.getByTestId("install-package-manager-select"), {
+    target: { value: "uv" },
+  });
+  await waitFor(() =>
+    expect(client.saveUserConfig).toHaveBeenCalledExactlyOnceWith([
+      { path: ["package_management", "manager"], value: "uv" },
+    ]),
+  );
+  const confirmed = defaultUserConfig();
+  confirmed.package_management.manager = "uv";
+  act(() =>
+    store.set(replica.configurationAtom, configurationRecord(confirmed)),
+  );
+  await act(async () => saved.resolve(null));
+  confirmed.package_management.manager = "pip";
+  act(() =>
+    store.set(replica.configurationAtom, configurationRecord(confirmed)),
+  );
+  expect(screen.getByTestId("install-package-manager-select")).toHaveValue(
+    "pip",
+  );
+  fireEvent.click(screen.getByTestId("install-packages-button"));
+  expect(client.sendInstallMissingPackages).toHaveBeenCalledWith(
+    expect.objectContaining({ manager: "pip" }),
+  );
+});
+
+it("keeps a newer manager draft when an earlier save succeeds", async () => {
+  const { client, store, replica } = mountPackageAlert({
+    configuredManager: "pip",
+    sandboxBackend: null,
+  });
+  const first = Promise.withResolvers<null>();
+  const second = Promise.withResolvers<null>();
+  client.saveUserConfig
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise);
+  fireEvent.change(screen.getByTestId("install-package-manager-select"), {
+    target: { value: "uv" },
+  });
+  await waitFor(() => expect(client.saveUserConfig).toHaveBeenCalledTimes(1));
+  fireEvent.change(screen.getByTestId("install-package-manager-select"), {
+    target: { value: "pixi" },
+  });
+  await waitFor(() => expect(client.saveUserConfig).toHaveBeenCalledTimes(2));
+  await act(async () => first.resolve(null));
+  const confirmed = defaultUserConfig();
+  confirmed.package_management.manager = "uv";
+  act(() =>
+    store.set(replica.configurationAtom, configurationRecord(confirmed)),
+  );
+  expect(screen.getByTestId("install-package-manager-select")).toHaveValue(
+    "pixi",
+  );
+  await act(async () => second.resolve(null));
 });

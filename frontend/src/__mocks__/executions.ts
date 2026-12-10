@@ -17,6 +17,7 @@ import {
   type NotebookReplica,
   type Results,
   type Result,
+  type RunHistory,
 } from "@/core/notebook/replica";
 import { shown } from "@/core/notebook/replica";
 import {
@@ -316,6 +317,7 @@ export const MockExecutions = {
       notebookAtom: atom<Protocol.Notebook | null>(MockExecutions.notebook()),
       analysisAtom: atom(null),
       breakpointsAtom: atom<Protocol.BreakpointsOutput | null>(null),
+      configurationAtom: atom<Protocol.ConfigurationOutput | null>(null),
       documentAtom,
       shownDocumentAtom: documentAtom,
       runtimeAtom: atom(runtime),
@@ -324,7 +326,12 @@ export const MockExecutions = {
     } satisfies NotebookReplica;
     store.set(activeNotebookReplicaAtom, replica);
     // Selector tests share current inputs; frame scheduling is tested separately.
-    store.set(activeNotebookFrameAtom, { ...replica, flush: () => undefined });
-    return replica;
+    const frame = {
+      ...replica,
+      flush: () => undefined,
+      runHistoryAtom: atom<RunHistory>(new Map()),
+    };
+    store.set(activeNotebookFrameAtom, frame);
+    return frame;
   },
 };

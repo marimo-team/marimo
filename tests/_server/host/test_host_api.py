@@ -22,7 +22,7 @@ from marimo._core.notebook import Notebook
 from marimo._core.protocol import ProjectMessage
 from marimo._core.run_log import RetentionPolicy
 from marimo._core.stream import RoutedEvent, event_name
-from marimo._messaging.notification import CompletedRunNotification
+from marimo._messaging.notification import FocusCellNotification
 from marimo._server.host import (
     HOST_API_PATH,
     api as api_module,
@@ -2297,7 +2297,7 @@ async def test_marimo_notifications_use_their_own_sse_kind(
     )
     try:
         await wait_for(response, until_ready)
-        payload = MarimoMessage(CompletedRunNotification(run_id="r1"))
+        payload = MarimoMessage(FocusCellNotification(cell_id="r1"))
         published = notebook.sink.append(
             RoutedEvent(MarimoEvent(payload), notebook_id=notebook.id)
         )
@@ -2308,10 +2308,8 @@ async def test_marimo_notifications_use_their_own_sse_kind(
                 "event": "marimo",
                 "data": {
                     "marimo": {
-                        "op": "completed-run",
-                        "run_id": "r1",
-                        "outcome": "succeeded",
-                        "error": None,
+                        "op": "focus-cell",
+                        "cell_id": "r1",
                     }
                 },
             }
@@ -2333,7 +2331,7 @@ def test_websocket_delivers_live_events(harness: Harness, query: str) -> None:
             harness.host.notebook, harness.notebook_id
         )
         client.portal.call(analyzed, notebook)
-        payload = MarimoMessage(CompletedRunNotification(run_id="r1"))
+        payload = MarimoMessage(FocusCellNotification(cell_id="r1"))
         event = RoutedEvent(
             MarimoEvent(payload), notebook_id=notebook.id, run_id="r1"
         )
@@ -2368,10 +2366,8 @@ def test_websocket_delivers_live_events(harness: Harness, query: str) -> None:
                 "event": "marimo",
                 "data": {
                     "marimo": {
-                        "op": "completed-run",
-                        "run_id": "r1",
-                        "outcome": "succeeded",
-                        "error": None,
+                        "op": "focus-cell",
+                        "cell_id": "r1",
                     }
                 },
             }
@@ -2522,7 +2518,7 @@ def test_editor_authentication_is_limited_to_notebook_events_and_operations(
             f"ws://{authority}{path}/events/ws{query}{separator}kinds=marimo"
         ) as websocket:
             socket_snapshot(websocket)
-            payload = MarimoMessage(CompletedRunNotification(run_id="r1"))
+            payload = MarimoMessage(FocusCellNotification(cell_id="r1"))
             published = client.portal.call(
                 notebook.sink.append,
                 RoutedEvent(MarimoEvent(payload), notebook_id=notebook.id),
@@ -2532,10 +2528,8 @@ def test_editor_authentication_is_limited_to_notebook_events_and_operations(
                 "event": "marimo",
                 "data": {
                     "marimo": {
-                        "op": "completed-run",
-                        "run_id": "r1",
-                        "outcome": "succeeded",
-                        "error": None,
+                        "op": "focus-cell",
+                        "cell_id": "r1",
                     }
                 },
             }

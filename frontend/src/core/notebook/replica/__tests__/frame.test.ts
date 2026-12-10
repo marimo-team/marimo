@@ -5,8 +5,9 @@ import type { NotebookTransport } from "@marimo-team/client";
 import { atom, createStore, type Getter } from "jotai/vanilla";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { mockAnimationFrames } from "@/__mocks__/animation-frames";
+import { configurationRecord } from "@/__mocks__/configuration";
 import { MockExecutions } from "@/__mocks__/executions";
-import { cellId } from "@/__tests__/branded";
+import { cellId, runId } from "@/__tests__/branded";
 import {
   cellExecutionAtom,
   cellOutputAtom,
@@ -99,6 +100,28 @@ it("updates commands and observers immediately, publishing a coherent display on
   expect(changed).toHaveBeenCalledOnce();
 });
 
+it("keeps a published run's executions stable across later frames", async () => {
+  const { store, frame, receive, advanceFrame } = await setup();
+  const [run, first, second, ...updates] = fixtureMessages("run-cells.sse");
+  receive(run);
+  receive(first);
+  advanceFrame();
+
+  const published = store.get(frame.runHistoryAtom);
+  const id = runId("run-cells");
+  const members = published.get(id)!.executions;
+  receive(second);
+  updates.forEach(receive);
+  expect(store.get(frame.runHistoryAtom)).toBe(published);
+  advanceFrame();
+
+  const latest = store.get(frame.runHistoryAtom).get(id)!;
+  expect([...members.keys()]).toEqual(["e12"]);
+  expect(members.get("e12")?.record.state.status).toBe("queued");
+  expect([...latest.executions.keys()]).toEqual(["e12", "e13"]);
+  expect(latest.executions.get("e12")?.record.state.status).toBe("completed");
+});
+
 it.each([false, true])(
   "retains an intermediate matching analysis (previous analysis: %s)",
   async (hasPrevious) => {
@@ -162,7 +185,7 @@ it("unsubscribes and cancels publication on abort, while the replica keeps recei
 });
 
 it.each([5, 500])(
-  "shares one subscription across %s cell views and does no display work between frames",
+  "shares the frame's subscriptions across %s cell views and does no display work between frames",
   (count) => {
     const advanceFrame = mockAnimationFrames();
     const store = createStore();
@@ -173,7 +196,8 @@ it.each([5, 500])(
     const frame = createReplicaFrame(store, replica, {
       signal: lifetime.signal,
     });
-    expect(subscribe).toHaveBeenCalledOnce();
+    // One for the display atoms and one for the run history.
+    expect(subscribe).toHaveBeenCalledTimes(2);
     store.set(activeNotebookFrameAtom, frame);
     const changed = vi.fn();
     for (let i = 0; i < count; i++) {
@@ -204,3 +228,19 @@ it.each([5, 500])(
     expect(changed).toHaveBeenCalledOnce();
   },
 );
+
+it("publishes configuration with the display frame while commands can read it immediately", async () => {
+  const { store, replica, frame, receive, advanceFrame } = await setup();
+  const record = configurationRecord();
+  record.effective_config.display = { theme: "dark" };
+  const before = store.get(frame.configurationAtom);
+  receive({
+    event: "marimo.configuration",
+    id: "100",
+    data: { "marimo.configuration": record },
+  });
+  expect(store.get(replica.configurationAtom)).toEqual(record);
+  expect(store.get(frame.configurationAtom)).toBe(before);
+  advanceFrame();
+  expect(store.get(frame.configurationAtom)).toEqual(record);
+});
