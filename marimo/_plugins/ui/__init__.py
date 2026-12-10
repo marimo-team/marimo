@@ -4,10 +4,8 @@
 This module contains a library of interactive UI elements.
 """
 
-from __future__ import annotations
-
-from importlib import import_module
-from typing import TYPE_CHECKING, Any
+import typing as _typing
+from importlib import import_module as _import_module
 
 __all__ = [
     "altair_chart",
@@ -75,7 +73,7 @@ _MODULES = {
 }
 
 
-if TYPE_CHECKING:
+if _typing.TYPE_CHECKING:
     from marimo._plugins.ui._impl.altair_chart import altair_chart
     from marimo._plugins.ui._impl.array import array
     from marimo._plugins.ui._impl.batch import batch
@@ -121,12 +119,12 @@ if TYPE_CHECKING:
     from marimo._plugins.ui._impl.tabs import tabs
 else:
 
-    def __getattr__(name: str) -> Any:
+    def __getattr__(name: str) -> _typing.Any:
         if name not in __all__:
             raise AttributeError(
                 f"module {__name__!r} has no attribute {name!r}"
             )
-        module = import_module(f"{__name__}._impl.{_MODULES.get(name, name)}")
+        module = _import_module(f"{__name__}._impl.{_MODULES.get(name, name)}")
         value = getattr(module, name)
         globals()[name] = value
         return value
