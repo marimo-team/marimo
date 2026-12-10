@@ -40,7 +40,7 @@ LOGGER = _loggers.marimo_logger()
 
 
 class LspServer(ABC):
-    port: int
+    port: int | None
     id: str
 
     @cached_property
@@ -51,7 +51,9 @@ class LspServer(ABC):
     @property
     def url(self) -> str | None:
         """`None` until a port is assigned."""
-        return f"http://127.0.0.1:{self.port}" if self.port else None
+        return (
+            f"http://127.0.0.1:{self.port}" if self.port is not None else None
+        )
 
     @abstractmethod
     async def start(self) -> AlertNotification | None:
@@ -79,7 +81,7 @@ class LspServer(ABC):
 class BaseLspServer(LspServer):
     log_file_name: str | None = None
 
-    def __init__(self, port: int) -> None:
+    def __init__(self, port: int | None) -> None:
         self.port = port
         self.process: subprocess.Popen[str] | None = None
         self._health_check_task: asyncio.Task[None] | None = None
@@ -214,6 +216,12 @@ class BaseLspServer(LspServer):
 
         return None
 
+    @property
+    def assigned_port(self) -> int:
+        if self.port is None:
+            raise RuntimeError(f"No port is assigned to {self.id}")
+        return self.port
+
     def _startup_failed_alert(self, description: str) -> AlertNotification:
         return AlertNotification(
             title=f"{self.id} LSP server failed to start",
@@ -288,7 +296,7 @@ class BaseLspServer(LspServer):
         try:
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             sock.settimeout(timeout_ms / 1000)
-            result = sock.connect_ex(("127.0.0.1", self.port))
+            result = sock.connect_ex(("127.0.0.1", self.assigned_port))
             sock.close()
             return result == 0
         except Exception:
@@ -584,7 +592,7 @@ class CopilotLspServer(BaseLspServer):
             "node",
             str(lsp_bin),
             "--port",
-            str(self.port),
+            str(self.assigned_port),
             "--lsp",
             copilot_command,
             "--log-file",
@@ -656,7 +664,7 @@ class PyLspServer(BaseLspServer):
             "-m",
             "marimo._server._pylsp",
             "--port",
-            str(self.port),
+            str(self.assigned_port),
             "--log-file",
             str(self.log_file),
         ]
@@ -700,7 +708,7 @@ class BasedpyrightServer(BaseLspServer):
             "node",
             str(lsp_bin),
             "--port",
-            str(self.port),
+            str(self.assigned_port),
             "--lsp",
             "basedpyright:basedpyright-langserver",
             "--log-file",
@@ -759,7 +767,7 @@ class TyServer(BaseLspServer):
             "node",
             str(lsp_bin),
             "--port",
-            str(self.port),
+            str(self.assigned_port),
             "--lsp",
             ty_command,
             "--log-file",
@@ -805,7 +813,7 @@ class PyreflyServer(BaseLspServer):
             "node",
             str(lsp_bin),
             "--port",
-            str(self.port),
+            str(self.assigned_port),
             "--lsp",
             pyrefly_command,
             "--log-file",
@@ -821,7 +829,7 @@ class PyreflyServer(BaseLspServer):
 
 
 class NoopLspServer(LspServer):
-    port: int = 0
+    port: int | None = None
     id: str = "noop"
 
     async def start(self) -> None:
