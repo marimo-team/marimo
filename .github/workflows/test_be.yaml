@@ -252,6 +252,8 @@ jobs:
           cp frontend/public/favicon.ico marimo/_static/favicon.ico
 
       - name: Test with optional dependencies
+        env:
+          MARIMO_CI_PYTEST_SHUTDOWN_DUMP: "1"
         run: |
           uv run --group test-optional pytest \
             -v \
