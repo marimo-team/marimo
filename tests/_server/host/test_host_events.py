@@ -17,6 +17,7 @@ from marimo._messaging.notification import (
     CellNotification,
     CompletedRunNotification,
     ExecutionNotification,
+    FocusCellNotification,
     InterruptedNotification,
     NotebookDocumentTransactionNotification,
     NotificationMessage,
@@ -94,16 +95,14 @@ def test_execution_clear_removes_only_command_transcripts_the_editor_received() 
         (
             notification_event(
                 protocol.NotebookId("n1"),
-                CompletedRunNotification(run_id="r1"),
+                FocusCellNotification(cell_id="r1"),
             ),
             {
                 "event": "marimo",
                 "data": {
                     "marimo": {
-                        "op": "completed-run",
-                        "run_id": "r1",
-                        "outcome": "succeeded",
-                        "error": None,
+                        "op": "focus-cell",
+                        "cell_id": "r1",
                     }
                 },
             },
@@ -123,7 +122,7 @@ def test_transports_encode_the_same_envelope(
 def test_extension_routing_and_control_filters() -> None:
     notebook_id = protocol.NotebookId("n1")
     event = notification_event(
-        notebook_id, CompletedRunNotification(run_id="r1")
+        notebook_id, FocusCellNotification(cell_id="r1")
     )
     assert event is not None
     assert [event.visible_in(scope) for scope in (None, "n1", "n2")] == [
@@ -131,14 +130,14 @@ def test_extension_routing_and_control_filters() -> None:
         True,
         False,
     ]
-    assert event.wanted({"marimo"}, "r1")
+    assert event.wanted({"marimo"}, None)
     assert not event.wanted({"cell"}, "r1")
     assert not event.wanted({"marimo"}, "r2")
 
     stream = Stream()
     recorded = stream.append(event)
     assert recorded.event == MarimoEvent(
-        data=MarimoMessage(CompletedRunNotification(run_id="r1")),
+        data=MarimoMessage(FocusCellNotification(cell_id="r1")),
         id=stream.cursor_at(1),
     )
     assert stream.since(0) == [recorded]
@@ -159,6 +158,7 @@ def test_extension_routing_and_control_filters() -> None:
             transaction=Transaction(changes=(), source="code-mode")
         ),
         InterruptedNotification(run_id="run"),
+        CompletedRunNotification(run_id="run"),
         VariablesNotification(variables=[]),
         VariableValuesNotification(variables=[]),
     ],

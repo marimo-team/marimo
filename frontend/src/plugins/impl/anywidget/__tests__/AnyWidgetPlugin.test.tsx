@@ -11,7 +11,7 @@ import {
   type MockInstance,
   vi,
 } from "vitest";
-import { islandsPendingInitialRunsAtom } from "@/core/islands/state";
+import { islandsPendingSessionsAtom } from "@/core/islands/state";
 import type { IPluginProps } from "@/plugins/types";
 import { visibleForTesting } from "../AnyWidgetPlugin";
 import { Model } from "../model";
@@ -92,7 +92,7 @@ describe("AnyWidgetSlot", () => {
 
   it("waits for islands hydration before resolving the model", async () => {
     const islandsStore = createStore();
-    islandsStore.set(islandsPendingInitialRunsAtom, new Set([1]));
+    islandsStore.set(islandsPendingSessionsAtom, new Set([1]));
     const createViewSpy = vi.spyOn(WIDGET_REGISTRY, "createView");
 
     render(
@@ -104,7 +104,7 @@ describe("AnyWidgetSlot", () => {
     expect(createViewSpy).not.toHaveBeenCalled();
 
     act(() => {
-      islandsStore.set(islandsPendingInitialRunsAtom, new Set());
+      islandsStore.set(islandsPendingSessionsAtom, new Set());
     });
 
     await waitFor(() => {

@@ -10,12 +10,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from marimo._session.session import SessionImpl
-from marimo._types.ids import SessionId
-from tests._server.api.endpoints.ws_helpers import (
-    receive_notification,
-    receive_until,
-)
-from tests._server.mocks import get_session_manager
+from tests._server.api.endpoints.ws_helpers import receive_notification
 
 if TYPE_CHECKING:
     from starlette.testclient import TestClient
@@ -31,7 +26,7 @@ class TestAutoInstantiateEditMode:
     """Tests for auto-instantiate in edit mode."""
 
     @pytest.mark.parametrize("auto_instantiate", [True, False])
-    def test_a_new_session_runs_the_notebook_when_autorun_is_on(
+    def test_instantiate_uses_configured_autorun_only_on_first_connection(
         self,
         client: TestClient,
         user_config_manager: UserConfigStore,
@@ -40,25 +35,7 @@ class TestAutoInstantiateEditMode:
         Path(user_config_manager.get_config_path()).write_text(
             f"[runtime]\nauto_instantiate = {str(auto_instantiate).lower()}\n"
         )
-        session_id = "test-edit-startup"
-
-        with client.websocket_connect(_create_ws_url(session_id)) as websocket:
-            assert receive_notification(websocket)["op"] == "kernel-ready"
-            receive_until("completed-run", websocket)
-
-            session = get_session_manager(client).get_session(
-                SessionId(session_id)
-            )
-            assert session is not None
-            (cell_id,) = session.app_file_manager.app.cell_manager.cell_ids()
-            ran = cell_id in session.session_view.last_execution_time
-            assert ran is auto_instantiate
-
-    def test_reconnecting_does_not_instantiate_again(
-        self, client: TestClient
-    ) -> None:
-        ws_url = _create_ws_url("test-edit-reconnect")
-
+        ws_url = _create_ws_url("test-edit-startup")
         with patch.object(
             SessionImpl,
             "instantiate",
@@ -67,11 +44,11 @@ class TestAutoInstantiateEditMode:
         ) as instantiate:
             with client.websocket_connect(ws_url) as websocket:
                 assert receive_notification(websocket)["op"] == "kernel-ready"
-                receive_until("completed-run", websocket)
             with client.websocket_connect(ws_url) as websocket:
                 assert receive_notification(websocket)["op"] == "alert"
 
-        assert instantiate.call_count == 1
+        instantiate.assert_called_once()
+        assert instantiate.call_args.args[1].auto_run is auto_instantiate
 
 
 class TestAutoInstantiateHTTPRequest:

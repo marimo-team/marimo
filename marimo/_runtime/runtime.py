@@ -3363,7 +3363,7 @@ def launch_kernel(
             # primitives elsewhere in the runtime unless there is a very
             # good reason.
             coro = listen_messages(
-                kernel,
+                kernel.handle_message,
                 control_queue,
                 set_ui_element_queue,
                 threaded_queue_reader,

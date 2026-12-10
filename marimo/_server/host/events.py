@@ -140,11 +140,9 @@ def notification_event(
         ),
     ):
         return None
-    run_id = getattr(notification, "run_id", None)
     return RoutedEvent(
         MarimoEvent(MarimoMessage(notification)),
         notebook_id=notebook_id,
-        run_id=protocol.RunId(run_id) if run_id is not None else None,
     )
 
 
