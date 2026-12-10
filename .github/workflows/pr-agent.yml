@@ -1,6 +1,6 @@
 name: "🤖 PR Agent"
 
-# A maintainer comments `/review`, `/describe`, `/improve` or `/ask <question>` on a PR.
+# Someone with write access comments `/review`, `/describe` or `/ask <question>` on a PR.
 on:
   issue_comment:
     types: [created]
@@ -9,7 +9,9 @@ permissions: {}
 
 jobs:
   pr-agent:
-    uses: marimo-team/.github/.github/workflows/pr-agent.yml@ce5739a4e8e1ab082c5c5f2c441e9a4817be7e3e
+    # Skips the run for comments that aren't commands.
+    if: github.event.issue.pull_request && startsWith(github.event.comment.body, '/')
+    uses: marimo-team/.github/.github/workflows/pr-agent.yml@bc3f1821b745e2c3df43a643bbcff86aaf1baff7
     permissions:
       contents: read
       issues: write
