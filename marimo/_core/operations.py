@@ -17,6 +17,7 @@ from marimo._core.errors import (
     DecisionRequired,
     Forbidden,
     Invalid,
+    MarimoBugError,
     PreconditionFailed,
     Unsupported,
 )
@@ -208,7 +209,8 @@ class Mutations:
                 updated, notebook_id=notebook_id, kinds={"run"}
             )
         elif operation in {"runtime.start", "runtime.stop", "runtime.restart"}:
-            assert notebook_id is not None
+            if notebook_id is None:
+                raise MarimoBugError("Notebook ID is required")
             lifecycle_accepted, unsubscribe = _watch_lifecycle(
                 self,
                 mutation,

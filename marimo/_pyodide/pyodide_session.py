@@ -15,6 +15,7 @@ from marimo._config.manager import MarimoConfigManager, ScriptConfigReader
 from marimo._config.resolver import config_paths
 from marimo._config.schema_utils import config_leaf_types
 from marimo._config.store import MemoryConfigStore
+from marimo._core.errors import MarimoBugError
 from marimo._export.exporter import Exporter, export_markdown, export_script
 from marimo._export.requests import (
     HTMLExportRequest,
@@ -320,9 +321,10 @@ class PyodideBridge:
         ):
             return
         notification = deserialize_kernel_message(message)
-        assert isinstance(
+        if not isinstance(
             notification, NotebookDocumentTransactionNotification
-        )
+        ):
+            raise MarimoBugError("Expected a notebook document transaction")
         transaction = notification.transaction
         if transaction.source == "host":
             return

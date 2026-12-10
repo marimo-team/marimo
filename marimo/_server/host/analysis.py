@@ -13,6 +13,7 @@ from marimo._ast.definition_range import find_definition_range
 from marimo._ast.names import SETUP_CELL_NAME
 from marimo._ast.toplevel import TopLevelExtraction, TopLevelStatus
 from marimo._core import protocol
+from marimo._core.errors import MarimoBugError
 from marimo._lint.validate_graph import (
     check_for_cycles,
     check_for_multiple_definitions,
@@ -57,7 +58,8 @@ class _CachedCell:
     def definition_range(self, name: str) -> protocol.Range | None:
         """Where the cell binds `name`."""
         if name not in self._ranges:
-            assert isinstance(self.result, CellImpl)
+            if not isinstance(self.result, CellImpl):
+                raise MarimoBugError("Expected a compiled cell for analysis")
             self._ranges[name] = _locate_definition(self.result, name)
         return self._ranges[name]
 
