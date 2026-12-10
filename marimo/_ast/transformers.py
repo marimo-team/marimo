@@ -65,28 +65,17 @@ def clean_to_modules(
     >>> </block>
     """
     assert len(block.items) == 1, "Unexpected with block structure."
-    (with_block,) = block.items
-    initializer: ast.AST = with_block.context_expr
-    if with_block.optional_vars:
-        initializer = ast.Assign(
-            targets=[with_block.optional_vars],
-            value=cast(ast.expr, initializer),
-        )
-    else:
-        # Edgecase with no "as" clause.
-        initializer = ast.Expr(value=cast(ast.expr, initializer))
-    initializer.lineno = len(pre_block) + 1
-    initializer.col_offset = 0
-    pre_block.append(initializer)
-    return (compiled_ast(pre_block), compiled_ast(block.body))
+    return (
+        compiled_ast([*pre_block, *_header_statements(block)]),
+        compiled_ast(block.body),
+    )
 
 
 def _header_statements(block: object) -> list[ast.stmt]:
     """The statements a containing block's header runs before its body.
 
     `if test:` becomes `test`, and `with fn() as x, other():` becomes
-    `x = fn()` and `other()`, as `clean_to_modules` does for the extracted
-    block.
+    `x = fn()` and `other()`.
     """
     if isinstance(block, ast.If):
         return [ast.copy_location(ast.Expr(value=block.test), block.test)]
