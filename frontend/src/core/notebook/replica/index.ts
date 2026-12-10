@@ -35,4 +35,3 @@ export {
   shown,
   startedAt,
 } from "./execution-state";
-export type { RetainedRun, RunHistory } from "./run-history";
