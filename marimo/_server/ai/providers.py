@@ -26,13 +26,14 @@ from marimo._ai._pydantic_ai_utils import (
     generate_id,
     profile_get,
 )
-from marimo._dependencies.dependencies import Dependency, DependencyManager
+from marimo._dependencies.dependencies import DependencyManager
 from marimo._dependencies.errors import ManyModulesNotFoundError
 from marimo._plugins.ui._impl.chat.chat import (
     AI_SDK_VERSION,
 )
 from marimo._server.ai.config import AnyProviderConfig
 from marimo._server.ai.constants import ANTHROPIC_DEFAULT_MAX_TOKENS
+from marimo._server.ai.dependencies import get_missing_ai_requirement
 from marimo._server.ai.ids import AiModelId, AiProviderId
 from marimo._server.ai.openai_client import create_openai_client
 from marimo._server.ai.tools.tool_manager import get_tool_manager
@@ -132,27 +133,7 @@ def _structured_completion_finish_reason(
 
 
 class PydanticProvider(ABC, Generic[ProviderT_co]):
-    def __init__(
-        self,
-        model: str,
-        config: AnyProviderConfig,
-        deps: list[Dependency] | None = None,
-    ):
-        """
-        Initialize a Pydantic provider.
-
-        Args:
-            model: The model name.
-            config: The provider config.
-            deps: The dependencies to require.
-        """
-        DependencyManager.require_many(
-            "for AI assistance",
-            DependencyManager.pydantic_ai,
-            *(deps or []),
-            source="server",
-        )
-
+    def __init__(self, model: str, config: AnyProviderConfig):
         self.model: str = model
         self.config: AnyProviderConfig = config
         self.provider: ProviderT_co = self.create_provider(config)
@@ -829,33 +810,8 @@ def _infer_provider_name_from_base_url(base_url: str | None) -> str | None:
     return _known_provider_base_urls().get(normalized)
 
 
-GITHUB_COPILOT_PACKAGE = "pydantic-ai-slim[openai]>=2.42.0"
-GITHUB_COPILOT_DEPENDENCY = Dependency(
-    "pydantic_ai",
-    min_version="2.42.0",
-    pkg_name_to_install=GITHUB_COPILOT_PACKAGE,
-)
-
-
-def _require_github_copilot_dependency() -> None:
-    if GITHUB_COPILOT_DEPENDENCY.has_required_version(
-        quiet=True
-    ) and DependencyManager.openai.has(quiet=True):
-        return
-
-    raise ManyModulesNotFoundError(
-        [GITHUB_COPILOT_PACKAGE],
-        f"GitHub Copilot requires {GITHUB_COPILOT_PACKAGE}.",
-        source="server",
-    )
-
-
 class GitHubCopilotProvider(PydanticProvider["Provider"]):
     """Use Pydantic AI's GitHub Copilot provider and chat model."""
-
-    def __init__(self, model: str, config: AnyProviderConfig):
-        _require_github_copilot_dependency()
-        super().__init__(model, config, [DependencyManager.openai])
 
     @override
     def create_provider(self, config: AnyProviderConfig) -> Provider:
@@ -902,7 +858,6 @@ class CustomProvider(OpenAIClientMixin, PydanticProvider["Provider"]):
         self,
         model_id: AiModelId,
         config: AnyProviderConfig,
-        deps: list[Dependency] | None = None,
     ):
         self._provider_name: AiProviderId = model_id.provider
         if _try_infer_provider_class(self._provider_name) is None:
@@ -917,7 +872,7 @@ class CustomProvider(OpenAIClientMixin, PydanticProvider["Provider"]):
         self._responses_compatible, self._chat_compatible = (
             _openai_compatible_provider_names()
         )
-        super().__init__(model_id.model, config, deps)
+        super().__init__(model_id.model, config)
 
     def _is_openai_compatible(self) -> bool:
         """Check if the provider uses an OpenAI-compatible API."""
@@ -942,13 +897,13 @@ class CustomProvider(OpenAIClientMixin, PydanticProvider["Provider"]):
 
         Reference: https://ai.pydantic.dev/models/openai/#openai-compatible-models
         """
-        from pydantic_ai.providers.openai import (
-            OpenAIProvider as PydanticOpenAI,
-        )
-
         # Try to infer the provider class
         provider_class = _try_infer_provider_class(self._provider_name)
         if provider_class is None:
+            from pydantic_ai.providers.openai import (
+                OpenAIProvider as PydanticOpenAI,
+            )
+
             # Unknown provider, fall back to OpenAI-compatible
             LOGGER.debug(
                 f"Unknown provider: {self._provider_name}. Falling back to OpenAIProvider."
@@ -1012,12 +967,13 @@ class CustomProvider(OpenAIClientMixin, PydanticProvider["Provider"]):
         """
         from pydantic_ai import UserError
         from pydantic_ai.models import infer_model
-        from pydantic_ai.models.openai import OpenAIChatModel
 
         if (
             self._provider_name == "deepseek"
             and self.model == "deepseek-flash"
         ):
+            from pydantic_ai.models.openai import OpenAIChatModel
+
             # Remove once pydantic/pydantic-ai#8353 fixes this model's profile.
             return OpenAIChatModel(
                 model_name=self.model,
@@ -1040,6 +996,8 @@ class CustomProvider(OpenAIClientMixin, PydanticProvider["Provider"]):
             LOGGER.error(
                 f"Error creating model: {e}. Falling back to OpenAIChatModel."
             )
+
+        from pydantic_ai.models.openai import OpenAIChatModel
 
         return OpenAIChatModel(model_name=self.model, provider=self.provider)
 
@@ -1170,10 +1128,72 @@ class BedrockProvider(PydanticProvider["PydanticBedrock"]):
         return settings
 
 
+@dataclass(frozen=True)
+class _CompletionProviderRoute:
+    extra: str
+    provider_type: type[PydanticProvider[Provider]] | None = None
+    minimum_sdk_version: str | None = None
+
+
+_GOOGLE_SDK_ROUTE = _CompletionProviderRoute("google")
+_DEFAULT_COMPLETION_ROUTE = _CompletionProviderRoute("openai")
+_COMPLETION_PROVIDER_ROUTES = {
+    "anthropic": _CompletionProviderRoute("anthropic", AnthropicProvider),
+    "azure": _CompletionProviderRoute("openai", AzureOpenAIProvider),
+    "bedrock": _CompletionProviderRoute("bedrock", BedrockProvider),
+    "github": _CompletionProviderRoute(
+        "openai", GitHubCopilotProvider, minimum_sdk_version="2.42.0"
+    ),
+    "google": replace(_GOOGLE_SDK_ROUTE, provider_type=GoogleProvider),
+    # These model IDs share [google] and use Pydantic AI's own routing.
+    "google-cloud": _GOOGLE_SDK_ROUTE,
+    "google-decisions": _GOOGLE_SDK_ROUTE,
+    "google-interactions": _GOOGLE_SDK_ROUTE,
+    "openai": _CompletionProviderRoute("openai", OpenAIProvider),
+    # Pydantic AI routes these providers and names their extras after them.
+    **{
+        name: _CompletionProviderRoute(name)
+        for name in (
+            "bedrock-mantle",
+            "cerebras",
+            "cohere",
+            "crusoe",
+            "groq",
+            "huggingface",
+            "mistral",
+            "openrouter",
+            "sentence-transformers",
+            "snowflake",
+            "typesafe",
+            "voyageai",
+            "xai",
+            "zai",
+        )
+    },
+}
+
+
+def completion_provider_extras() -> set[str]:
+    return {route.extra for route in _COMPLETION_PROVIDER_ROUTES.values()} | {
+        _DEFAULT_COMPLETION_ROUTE.extra
+    }
+
+
 def get_completion_provider(
     config: AnyProviderConfig, model: str, *, session_id: str | None = None
 ) -> PydanticProvider[Provider]:
     model_id = AiModelId.from_model(model)
+    route = _COMPLETION_PROVIDER_ROUTES.get(
+        model_id.provider, _DEFAULT_COMPLETION_ROUTE
+    )
+    if requirement := get_missing_ai_requirement(
+        route.extra, minimum_version=route.minimum_sdk_version
+    ):
+        raise ManyModulesNotFoundError(
+            [requirement],
+            f"AI assistance requires {requirement}.",
+            source="server",
+        )
 
     if model_id.provider == "opencode-go":
         headers = {
@@ -1191,25 +1211,6 @@ def get_completion_provider(
             headers[header_names.get(name.lower(), name)] = value
         config = replace(config, extra_headers=headers)
 
-    if model_id.provider == "anthropic":
-        return AnthropicProvider(
-            model_id.model, config, [DependencyManager.anthropic]
-        )
-    elif model_id.provider == "google":
-        return GoogleProvider(
-            model_id.model, config, [DependencyManager.google_ai]
-        )
-    elif model_id.provider == "bedrock":
-        return BedrockProvider(
-            model_id.model, config, [DependencyManager.boto3]
-        )
-    elif model_id.provider == "azure":
-        return AzureOpenAIProvider(model_id.model, config)
-    elif model_id.provider == "openai":
-        return OpenAIProvider(
-            model_id.model, config, [DependencyManager.openai]
-        )
-    elif model_id.provider == "github":
-        return GitHubCopilotProvider(model_id.model, config)
-    else:
-        return CustomProvider(model_id, config, [DependencyManager.openai])
+    if route.provider_type is not None:
+        return route.provider_type(model_id.model, config)
+    return CustomProvider(model_id, config)

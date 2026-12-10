@@ -1,11 +1,19 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING
 
 from starlette.authentication import requires
 
-from marimo._messaging.notification import FocusCellNotification
+from marimo._messaging.notification import (
+    AlertNotification,
+    FocusCellNotification,
+)
+from marimo._server.ai.dependencies import (
+    loaded_versions_before_ai_install,
+    loaded_versions_changed,
+)
 from marimo._server.api.deps import AppState
 from marimo._server.api.utils import (
     dispatch_control_request,
@@ -24,6 +32,8 @@ from marimo._server.models.models import (
     SuccessResponse,
 )
 from marimo._server.router import APIRouter
+from marimo._session.utils import send_message_to_consumer
+from marimo._types.ids import ConsumerId
 from marimo._utils.formatter import DefaultFormatter
 
 if TYPE_CHECKING:
@@ -169,7 +179,30 @@ async def install_missing_packages(request: Request) -> BaseResponse:
         app_state = AppState(request)
         enforce_consumer_capability(app_state, cmd)
         if cmd.versions:
-            await install_packages_on_server(cmd.versions)
+            before = await asyncio.to_thread(
+                loaded_versions_before_ai_install, cmd.versions
+            )
+            try:
+                await install_packages_on_server(cmd.versions)
+            finally:
+                restart_required = bool(before) and await asyncio.to_thread(
+                    loaded_versions_changed, before
+                )
+                if (
+                    restart_required
+                    and (session := app_state.get_current_session())
+                    is not None
+                    and (session_id := app_state.get_current_session_id())
+                    is not None
+                ):
+                    send_message_to_consumer(
+                        session=session,
+                        operation=AlertNotification(
+                            title="Restart marimo",
+                            description="Restart the marimo server to use the updated AI dependencies.",
+                        ),
+                        consumer_id=ConsumerId(session_id),
+                    )
         return SuccessResponse()
 
     # Default ("kernel"): dispatch to kernel via ZeroMQ control queue.

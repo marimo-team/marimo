@@ -10,6 +10,7 @@ from starlette.exceptions import HTTPException
 
 from marimo._config.config_schema import MarimoConfig
 from marimo._config.types import CopilotMode
+from marimo._messaging.notification import MissingPackageAlertNotification
 from marimo._server.ai.completion_output import (
     CELL_COMPLETION_DATA_TYPE,
     NOTEBOOK_CELLS_COMPLETION_DATA_TYPE,
@@ -183,6 +184,51 @@ def _assert_completion_prompt_in_messages(
     assert len(messages) == 1
     assert messages[0]["role"] == "user"
     assert messages[0]["parts"][0]["text"] == prompt
+
+
+@with_session(SESSION_ID)
+def test_completion_offers_to_install_missing_provider_dependencies(
+    client: TestClient,
+) -> None:
+    requirement = "pydantic-ai-slim[google]>=2.34.0,<3.0.0"
+    config = MarimoConfig.from_dict(
+        {"ai": {"models": {"edit_model": "google/gemini-2.5-flash"}}}
+    )
+    with (
+        patch.object(
+            get_session_config_manager(client),
+            "get_config",
+            return_value=config,
+        ),
+        patch(
+            "marimo._server.ai.providers.get_missing_ai_requirement",
+            return_value=requirement,
+        ) as check,
+        patch("marimo._server.errors.send_message_to_consumer") as notify,
+    ):
+        response = client.post(
+            "/api/ai/completion",
+            headers=HEADERS,
+            json={
+                "prompt": "Create a dataframe",
+                "code": "",
+                "includeOtherCode": "",
+                "language": "python",
+            },
+        )
+
+    assert response.status_code == 500, response.text
+    assert response.json() == {
+        "detail": f"AI assistance requires {requirement}."
+    }
+    check.assert_called_once_with("google", minimum_version=None)
+    notify.assert_called_once()
+    assert notify.call_args.kwargs["consumer_id"] == SESSION_ID
+    assert notify.call_args.kwargs[
+        "operation"
+    ] == MissingPackageAlertNotification(
+        packages=[requirement], isolated=True, source="server"
+    )
 
 
 @pytest.mark.requires("openai", "pydantic_ai")
