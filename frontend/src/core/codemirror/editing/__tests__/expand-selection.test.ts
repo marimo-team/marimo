@@ -90,6 +90,26 @@ describe("expandSelection / shrinkSelection", () => {
     expect(shrinkSelection(view)).toBe(false);
   });
 
+  it("keeps the history forgotten after a failed shrink", () => {
+    const { view, selected } = setup("f(x) + y", { anchor: 2 });
+    expandSelection(view);
+    view.dispatch({ selection: { anchor: 7 } });
+    expect(shrinkSelection(view)).toBe(false);
+
+    view.dispatch({ selection: { anchor: 2, head: 3 } });
+    expect(shrinkSelection(view)).toBe(false);
+    expect(selected()).toEqual(["x"]);
+  });
+
+  it("keeps the history forgotten after returning to the same selection", () => {
+    const { view, selected } = setup("f(x) + y", { anchor: 2 });
+    expandSelection(view);
+    view.dispatch({ selection: { anchor: 7 } });
+    view.dispatch({ selection: { anchor: 2, head: 3 } });
+    expect(shrinkSelection(view)).toBe(false);
+    expect(selected()).toEqual(["x"]);
+  });
+
   it("forgets the history when the document changes", () => {
     const { view } = setup("f(x)", { anchor: 2 });
     expandSelection(view);
