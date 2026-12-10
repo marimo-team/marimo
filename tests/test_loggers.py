@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import os
+import shutil
 from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -11,6 +12,7 @@ import pytest
 
 from marimo import _loggers
 from marimo._loggers import (
+    MarimoRotatingFileHandler,
     WindowsSafeRotatingFileHandler,
     get_log_directory,
     get_logger,
@@ -201,6 +203,49 @@ def test_windows_safe_handler(tmp_path: Path):
         logger.removeHandler(handler)
 
 
+@pytest.fixture
+def closed_file_handler(
+    tmp_path: Path,
+) -> Iterator[tuple[logging.Logger, Path]]:
+    log_file = tmp_path / "logs" / "marimo.log"
+    log_file.parent.mkdir()
+    handler = MarimoRotatingFileHandler(log_file, when="D", encoding="utf-8")
+    logger = logging.getLogger("test_file_handler")
+    logger.addHandler(handler)
+    # uvicorn's `dictConfig` closes every handler while marimo's stays attached
+    handler.close()
+    try:
+        yield logger, log_file
+    finally:
+        handler.close()
+
+
+def test_file_handler_recreates_a_removed_log_directory(
+    closed_file_handler: tuple[logging.Logger, Path],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    logger, log_file = closed_file_handler
+    shutil.rmtree(log_file.parent)
+
+    logger.warning("after server start")
+
+    assert "Logging error" not in capsys.readouterr().err
+    assert "after server start" in log_file.read_text(encoding="utf-8")
+
+
+def test_file_handler_drops_records_it_cannot_write(
+    closed_file_handler: tuple[logging.Logger, Path],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    logger, log_file = closed_file_handler
+    log_file.unlink()
+    log_file.mkdir()
+
+    logger.warning("unwritable log file")
+
+    assert "Logging error" not in capsys.readouterr().err
+
+
 def test_file_handler_uses_windows_safe_on_windows(tmp_path: Path):
     """Test that _file_handler uses WindowsSafeRotatingFileHandler on Windows."""
     from marimo._loggers import _file_handler
@@ -216,7 +261,7 @@ def test_file_handler_uses_windows_safe_on_windows(tmp_path: Path):
     with patch("sys.platform", "linux"):
         with patch("marimo._loggers.get_log_directory", return_value=tmp_path):
             handler = _file_handler()
-            assert isinstance(handler, TimedRotatingFileHandler)
+            assert isinstance(handler, MarimoRotatingFileHandler)
             # Should not be the Windows-safe subclass on non-Windows
             assert not isinstance(handler, WindowsSafeRotatingFileHandler)
             handler.close()
