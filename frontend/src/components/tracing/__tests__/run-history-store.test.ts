@@ -8,11 +8,25 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { mockAnimationFrames } from "@/__mocks__/animation-frames";
 import { MockExecutions } from "@/__mocks__/executions";
 import { runId } from "@/__tests__/branded";
-import { cell, document, withCells } from "../../document/__tests__/fixtures";
-import { createReplicaFrame } from "../frame";
-import { createNotebookReplica } from "../replica";
-import { MAX_RETAINED_RUNS, type RunHistory, retainRuns } from "../run-history";
-import { fakeBackend, fixtureMessages } from "./fixtures";
+import {
+  cell,
+  document,
+  withCells,
+} from "@/core/notebook/document/__tests__/fixtures";
+import {
+  createReplicaFrame,
+  createNotebookReplica,
+} from "@/core/notebook/replica";
+import {
+  followRunHistory,
+  runHistoryAtom,
+  type RunHistory,
+  retainRuns,
+} from "../run-history-store";
+import {
+  fakeBackend,
+  fixtureMessages,
+} from "@/core/notebook/replica/__tests__/fixtures";
 
 const EMPTY: RunHistory = new Map();
 
@@ -26,13 +40,17 @@ function reported(
   };
 }
 
-it("keeps a run the host removes between frames, through a reset, until another notebook replaces it", async () => {
+async function setup() {
   const advanceFrame = mockAnimationFrames();
   const store = createStore();
   const replica = createNotebookReplica(store);
   const lifetime = new AbortController();
   onTestFinished(() => lifetime.abort());
-  const frame = createReplicaFrame(store, replica, { signal: lifetime.signal });
+  const { signal } = lifetime;
+  createReplicaFrame(store, replica, {
+    signal,
+    onPublish: followRunHistory(store, replica, { signal }),
+  });
   let receive!: Parameters<NotebookTransport>[1]["message"];
   onTestFinished(
     replica.connect(
@@ -51,7 +69,11 @@ it("keeps a run the host removes between frames, through a reset, until another 
   const snapshot = fixtureMessages("notebook-events.sse");
   snapshot.forEach(receive);
   advanceFrame();
+  return { advanceFrame, store, receive, replica, snapshot };
+}
 
+it("keeps a run the host removes between frames, through a reset, until another notebook replaces it", async () => {
+  const { advanceFrame, store, receive, replica, snapshot } = await setup();
   fixtureMessages("run-cells.sse").forEach(receive);
   const records = store.get(replica.executionsAtom);
   const record = records.executions.get("e12")!.record;
@@ -62,9 +84,9 @@ it("keeps a run the host removes between frames, through a reset, until another 
   expect(store.get(replica.executionsAtom).executions.has(record.id)).toBe(
     false,
   );
-  expect(store.get(frame.runHistoryAtom).has(run.id)).toBe(false);
+  expect(store.get(runHistoryAtom).has(run.id)).toBe(false);
   advanceFrame();
-  const retained = store.get(frame.runHistoryAtom).get(run.id)!;
+  const retained = store.get(runHistoryAtom).get(run.id)!;
   expect(retained.run).toBe(run);
   expect(retained.executions.get(record.id)).toEqual({
     record,
@@ -74,7 +96,7 @@ it("keeps a run the host removes between frames, through a reset, until another 
   receive({ event: "reset", data: {} });
   snapshot.forEach(receive);
   advanceFrame();
-  expect(store.get(frame.runHistoryAtom).get(run.id)).toBe(retained);
+  expect(store.get(runHistoryAtom).get(run.id)).toBe(retained);
 
   receive({ event: "reset", data: {} });
   receive({
@@ -92,7 +114,29 @@ it("keeps a run the host removes between frames, through a reset, until another 
   });
   receive({ event: "ready", id: "200", data: {} });
   advanceFrame();
-  expect(store.get(frame.runHistoryAtom).size).toBe(0);
+  expect(store.get(runHistoryAtom).size).toBe(0);
+});
+
+it("keeps a published run's executions stable across later frames", async () => {
+  const { store, receive, advanceFrame } = await setup();
+  const [run, first, second, ...updates] = fixtureMessages("run-cells.sse");
+  receive(run);
+  receive(first);
+  advanceFrame();
+
+  const published = store.get(runHistoryAtom);
+  const id = runId("run-cells");
+  const members = published.get(id)!.executions;
+  receive(second);
+  updates.forEach(receive);
+  expect(store.get(runHistoryAtom)).toBe(published);
+  advanceFrame();
+
+  const latest = store.get(runHistoryAtom).get(id)!;
+  expect([...members.keys()]).toEqual(["e12"]);
+  expect(members.get("e12")?.record.state.status).toBe("queued");
+  expect([...latest.executions.keys()]).toEqual(["e12", "e13"]);
+  expect(latest.executions.get("e12")?.record.state.status).toBe("completed");
 });
 
 it("replaces an execution's record and keeps the source it ran across edits and reruns", () => {
@@ -109,10 +153,10 @@ it("replaces an execution's record and keeps the source it ran across edits and 
   const unowned = { ...MockExecutions.completed("c2"), run_id: null };
 
   // A snapshot reports executions before it confirms the document.
-  let history = retainRuns(EMPTY, reported([queued, unowned]), null);
-  history = retainRuns(history, reported([queued]), doc);
-  history = retainRuns(history, reported([done]), edited);
-  history = retainRuns(history, reported([rerun]), edited);
+  let history = retainRuns(EMPTY, reported([queued, unowned]), null, 2);
+  history = retainRuns(history, reported([queued]), doc, 2);
+  history = retainRuns(history, reported([done]), edited, 2);
+  history = retainRuns(history, reported([rerun]), edited, 2);
   expect([...history.keys()]).toEqual([queued.run_id]);
   const run = history.get(queued.run_id!)!;
   expect(run.createdAt).toBe(queued.created_at);
@@ -120,23 +164,19 @@ it("replaces an execution's record and keeps the source it ran across edits and 
     [queued.id, { record: done, source: "x = 1" }],
     [rerun.id, { record: rerun, source: "x = 2" }],
   ]);
-  expect(retainRuns(history, reported([rerun]), edited)).toBe(history);
+  expect(retainRuns(history, reported([rerun]), edited, 2)).toBe(history);
 });
 
 it("keeps the newest runs in order and ignores an evicted run the stream still reports", () => {
   const sample = MockExecutions.completed("cell");
-  const records = Array.from({ length: MAX_RETAINED_RUNS + 1 }, (_, i) => ({
+  const records = Array.from({ length: 4 }, (_, i) => ({
     ...sample,
     id: `e${i}`,
     run_id: runId(String(i)),
     created_at: new Date(i * 1000).toISOString(),
   }));
   // A snapshot can report old executions before newer ones.
-  const history = retainRuns(EMPTY, reported(records), null);
-  expect([...history.keys()]).toEqual(
-    Array.from({ length: MAX_RETAINED_RUNS }, (_, i) =>
-      String(MAX_RETAINED_RUNS - i),
-    ),
-  );
-  expect(retainRuns(history, reported(records), null)).toBe(history);
+  const history = retainRuns(EMPTY, reported(records), null, 3);
+  expect([...history.keys()]).toEqual(["3", "2", "1"]);
+  expect(retainRuns(history, reported(records), null, 3)).toBe(history);
 });

@@ -3,6 +3,7 @@
 /** The editor session's replica, following its backend while mounted. */
 
 import type { ExecutionOutput as Execution } from "@marimo-team/client/protocol";
+import { followRunHistory } from "@/components/tracing/run-history-store";
 import { consoleObservers } from "../cells/execution-console";
 import { useReducerActions } from "../cells/cells";
 import { useStore } from "jotai";
@@ -67,8 +68,10 @@ export function useNotebookReplica(options: Options): NotebookReplica {
 
   useEffect(() => {
     const lifetime = new AbortController();
+    const { signal } = lifetime;
     const frame = createReplicaFrame(store, replica, {
-      signal: lifetime.signal,
+      signal,
+      onPublish: followRunHistory(store, replica, { signal }),
     });
     store.set(activeNotebookFrameAtom, frame);
     store.set(activeNotebookReplicaAtom, replica);

@@ -3,11 +3,11 @@
 import { MockExecutions } from "@/__mocks__/executions";
 import { runId } from "@/__tests__/branded";
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { createStore, Provider } from "jotai";
+import { atom, createStore, Provider } from "jotai";
 import { describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { ExecutionOutput } from "@marimo-team/client/protocol";
-import type { RetainedRun } from "@/core/notebook/replica";
+import { activeRunHistoryAtom, type RetainedRun } from "./run-history-store";
 import { listedRuns, MAX_RUNS } from "./run-history";
 import { Tracing } from "./tracing";
 
@@ -43,8 +43,9 @@ const run = retained("run-1", [MockExecutions.completed("cell")], "print(1)");
 
 function renderTracing(runs: RetainedRun[] = [run]) {
   const store = createStore();
-  const { runHistoryAtom } = MockExecutions.seed(store, []);
-  store.set(runHistoryAtom, historyOf(...runs));
+  MockExecutions.seed(store, []);
+  const runHistoryAtom = atom(historyOf(...runs));
+  store.set(activeRunHistoryAtom, runHistoryAtom);
   render(
     <Provider store={store}>
       <TooltipProvider>
@@ -144,5 +145,7 @@ it("lists the latest runs in which a cell other than pure markdown executed", ()
     "mixed",
     ...runs.slice(0, MAX_RUNS - 1).map((run) => run.id),
   ]);
-  expect(listedRuns(history, new Set([runId("mixed")]))[0].id).toBe("run-0");
+  expect(
+    listedRuns(history, new Set([runId("mixed")]), 1).map((run) => run.id),
+  ).toEqual(["run-0"]);
 });

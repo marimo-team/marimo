@@ -2,7 +2,9 @@
 // @vitest-environment jsdom
 
 import { act, renderHook } from "@testing-library/react";
-import { createStore, Provider } from "jotai";
+import { atom, createStore, Provider } from "jotai";
+import { runId } from "@/__tests__/branded";
+import { runHistoryAtom } from "@/components/tracing/run-history-store";
 import type { PropsWithChildren } from "react";
 import { beforeEach, describe, expect, it, vi, onTestFinished } from "vitest";
 import type { NotebookTransport } from "@marimo-team/client";
@@ -214,20 +216,32 @@ it("publishes views once per frame while delivering notifications immediately", 
   act(advanceFrame);
   const changed = vi.fn();
   const frame = store.get(activeNotebookFrameAtom)!;
-  onTestFinished(store.sub(frame.executionsAtom, changed));
+  const view = atom((get) => ({
+    executions: get(frame.executionsAtom),
+    history: get(runHistoryAtom),
+  }));
+  onTestFinished(store.sub(view, changed));
+  const before = store.get(view);
   options.onNotification.mockClear();
   act(() => {
     fixtureMessages("run-cells.sse").forEach(connection.receive);
     connection.receive(notification);
   });
   expect(changed).not.toHaveBeenCalled();
+  expect(store.get(view)).toBe(before);
   expect(options.onNotification).toHaveBeenCalledOnce();
   expect(store.get(result.current.executionsAtom)).not.toBe(
     store.get(frame.executionsAtom),
   );
   act(advanceFrame);
   expect(changed).toHaveBeenCalledTimes(1);
+  const { executions, history } = store.get(view);
+  expect(history.get(runId("run-cells"))?.executions.get("e12")?.record).toBe(
+    executions.executions.get("e12")!.record,
+  );
   expect(options.onNotification).toHaveBeenCalledExactlyOnceWith({
     data: { op: "reload" },
   });
+  unmount();
+  expect(store.get(runHistoryAtom).size).toBe(0);
 });

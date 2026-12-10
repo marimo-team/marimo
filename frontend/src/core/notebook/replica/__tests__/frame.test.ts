@@ -7,7 +7,7 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { mockAnimationFrames } from "@/__mocks__/animation-frames";
 import { configurationRecord } from "@/__mocks__/configuration";
 import { MockExecutions } from "@/__mocks__/executions";
-import { cellId, runId } from "@/__tests__/branded";
+import { cellId } from "@/__tests__/branded";
 import {
   cellExecutionAtom,
   cellOutputAtom,
@@ -100,28 +100,6 @@ it("updates commands and observers immediately, publishing a coherent display on
   expect(changed).toHaveBeenCalledOnce();
 });
 
-it("keeps a published run's executions stable across later frames", async () => {
-  const { store, frame, receive, advanceFrame } = await setup();
-  const [run, first, second, ...updates] = fixtureMessages("run-cells.sse");
-  receive(run);
-  receive(first);
-  advanceFrame();
-
-  const published = store.get(frame.runHistoryAtom);
-  const id = runId("run-cells");
-  const members = published.get(id)!.executions;
-  receive(second);
-  updates.forEach(receive);
-  expect(store.get(frame.runHistoryAtom)).toBe(published);
-  advanceFrame();
-
-  const latest = store.get(frame.runHistoryAtom).get(id)!;
-  expect([...members.keys()]).toEqual(["e12"]);
-  expect(members.get("e12")?.record.state.status).toBe("queued");
-  expect([...latest.executions.keys()]).toEqual(["e12", "e13"]);
-  expect(latest.executions.get("e12")?.record.state.status).toBe("completed");
-});
-
 it.each([false, true])(
   "retains an intermediate matching analysis (previous analysis: %s)",
   async (hasPrevious) => {
@@ -196,8 +174,7 @@ it.each([5, 500])(
     const frame = createReplicaFrame(store, replica, {
       signal: lifetime.signal,
     });
-    // One for the display atoms and one for the run history.
-    expect(subscribe).toHaveBeenCalledTimes(2);
+    expect(subscribe).toHaveBeenCalledOnce();
     store.set(activeNotebookFrameAtom, frame);
     const changed = vi.fn();
     for (let i = 0; i < count; i++) {

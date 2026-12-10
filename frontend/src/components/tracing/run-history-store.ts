@@ -1,14 +1,19 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import type * as Protocol from "@marimo-team/client/protocol";
-import { atom, type createStore } from "jotai/vanilla";
-import { completedAt, sourceForCell, startedAt } from "./execution-state";
-import type { NotebookReplica } from "./replica";
-import type { Document } from "./resources/document";
-import type { Execution, Executions } from "./resources/executions";
+import { type Atom, atom, type createStore, type Setter } from "jotai/vanilla";
+import {
+  completedAt,
+  type Document,
+  type Execution,
+  type Executions,
+  type NotebookReplica,
+  sourceForCell,
+  startedAt,
+} from "@/core/notebook/replica";
 
 /** The most runs kept. Past it, the oldest leave first. */
-export const MAX_RETAINED_RUNS = 200;
+const MAX_RETAINED_RUNS = 200;
 
 /** An execution's last record, with the source it ran. */
 export interface RetainedExecution {
@@ -36,6 +41,14 @@ export type RunHistory = ReadonlyMap<Protocol.RunId, RetainedRun>;
 
 const EMPTY: RunHistory = new Map();
 
+export const activeRunHistoryAtom = atom<Atom<RunHistory> | null>(null);
+
+/** Run history published by the mounted editor session. */
+export const runHistoryAtom = atom((get) => {
+  const active = get(activeRunHistoryAtom);
+  return active === null ? EMPTY : get(active);
+});
+
 type DraftMembers = WeakMap<
   RetainedRun["executions"],
   Map<Protocol.ExecutionId, RetainedExecution>
@@ -58,6 +71,7 @@ export function retainRuns(
   history: RunHistory,
   { runs, executions }: Reported,
   document: Document | null,
+  limit: number,
   drafts: DraftMembers = new WeakMap(),
 ): RunHistory {
   let next: Map<Protocol.RunId, RetainedRun> | undefined;
@@ -68,7 +82,7 @@ export function retainRuns(
   // The stream can still report a run that was evicted, which is older than
   // every run kept.
   const oldest =
-    history.size < MAX_RETAINED_RUNS
+    history.size < limit
       ? Number.NEGATIVE_INFINITY
       : milliseconds([...history.values()].at(-1)?.createdAt ?? null);
   for (const { record } of executions.values()) {
@@ -120,25 +134,31 @@ export function retainRuns(
   return new Map(
     [...next.values()]
       .toSorted((a, b) => milliseconds(b.createdAt) - milliseconds(a.createdAt))
-      .slice(0, MAX_RETAINED_RUNS)
+      .slice(0, limit)
       .map((run) => [run.id, run]),
   );
 }
 
 /**
- * Keep the runs a replica reports and return a function that snapshots them.
+ * Retain executions as they arrive and publish them with the editor frame.
  *
  * The history reads the replica itself. A frame can miss an execution that
  * arrives and leaves between two of its publications.
  */
-export function createRunHistory(
+export function followRunHistory(
   store: ReturnType<typeof createStore>,
   replica: Pick<
     NotebookReplica,
     "notebookAtom" | "executionsAtom" | "shownDocumentAtom"
   >,
-  { signal }: { signal: AbortSignal },
-): () => RunHistory {
+  {
+    signal,
+    limit = MAX_RETAINED_RUNS,
+  }: { signal: AbortSignal; limit?: number },
+): (set: Setter) => void {
+  if (signal.aborted) {
+    return () => undefined;
+  }
   let history = EMPTY;
   let drafts: DraftMembers = new WeakMap();
   // Read together, so a reset never pairs one notebook's id with another's runs.
@@ -156,18 +176,28 @@ export function createRunHistory(
       history = followed === null ? history : EMPTY;
       followed = notebookId;
     }
-    history = retainRuns(history, executions, document, drafts);
+    history = retainRuns(history, executions, document, limit, drafts);
   }
 
-  if (!signal.aborted) {
-    retain();
-    signal.addEventListener("abort", store.sub(reportedAtom, retain), {
-      once: true,
-    });
-  }
-  return () => {
-    // Once a frame can read these maps, future updates must copy them.
+  function snapshot() {
+    // Future updates must copy any member maps a reader can already see.
     drafts = new WeakMap();
     return history;
-  };
+  }
+
+  retain();
+  const historyAtom = atom(snapshot());
+  const unsubscribe = store.sub(reportedAtom, retain);
+  store.set(activeRunHistoryAtom, historyAtom);
+  signal.addEventListener(
+    "abort",
+    () => {
+      unsubscribe();
+      if (store.get(activeRunHistoryAtom) === historyAtom) {
+        store.set(activeRunHistoryAtom, null);
+      }
+    },
+    { once: true },
+  );
+  return (set) => set(historyAtom, snapshot());
 }
