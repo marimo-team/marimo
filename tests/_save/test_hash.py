@@ -211,6 +211,77 @@ class TestHash:
         assert defs["cache"]._cache.hash != defs2["cache"]._cache.hash
 
     @staticmethod
+    @pytest.mark.parametrize(
+        "block",
+        [
+            pytest.param(
+                """
+                _values = [chosen, object()]
+                if True:
+                    _inner = _values
+                    with persistent_cache(name="test", _loader=MockLoader()) as cache:
+                        Y = _inner[0]
+                """,
+                id="if",
+            ),
+            pytest.param(
+                """
+                _values = [chosen, object()]
+                with contextlib.nullcontext():
+                    _inner = _values
+                    with persistent_cache(name="test", _loader=MockLoader()) as cache:
+                        Y = _inner[0]
+                """,
+                id="with",
+            ),
+            pytest.param(
+                """
+                _values = [chosen, object()]
+                if True:
+                    with persistent_cache(name="test", _loader=MockLoader()) as cache:
+                        Y = _values[0]
+                """,
+                id="if-outer-value",
+            ),
+            pytest.param(
+                """
+                with contextlib.nullcontext([chosen, object()]) as _values:
+                    with persistent_cache(name="test", _loader=MockLoader()) as cache:
+                        Y = _values[0]
+                """,
+                id="with-as",
+            ),
+        ],
+    )
+    async def test_nested_context_execution_hash_tracks_cell_inputs(
+        k: Kernel, exec_req: ExecReqProvider, block: str
+    ) -> None:
+        chosen = exec_req.get("chosen = 1")
+        await k.run(
+            [
+                exec_req.get("""
+                import contextlib
+                from marimo._save.save import persistent_cache
+                from tests._save.loaders.mocks import MockLoader
+                """),
+                chosen,
+                exec_req.get(block),
+            ]
+        )
+        assert not k.errors
+        assert not k.stderr.messages, k.stderr
+        first = k.globals["cache"]._cache
+
+        await k.run([exec_req.get_with_id(chosen.cell_id, "chosen = 2")])
+        assert not k.errors
+        assert not k.stderr.messages, k.stderr
+        second = k.globals["cache"]._cache
+
+        assert first.cache_type == second.cache_type == "ContextExecutionPath"
+        assert k.globals["Y"] == 2
+        assert first.hash != second.hash
+
+    @staticmethod
     @pytest.mark.skipif(
         "sys.version_info < (3, 12) or sys.version_info >= (3, 13)"
     )

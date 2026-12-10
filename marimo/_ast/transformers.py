@@ -81,6 +81,30 @@ def clean_to_modules(
     return (compiled_ast(pre_block), compiled_ast(block.body))
 
 
+def _header_statements(block: object) -> list[ast.stmt]:
+    """The statements a containing block's header runs before its body.
+
+    `if test:` becomes `test`, and `with fn() as x, other():` becomes
+    `x = fn()` and `other()`, as `clean_to_modules` does for the extracted
+    block.
+    """
+    if isinstance(block, ast.If):
+        return [ast.copy_location(ast.Expr(value=block.test), block.test)]
+    if isinstance(block, ast.With):
+        return [
+            ast.copy_location(
+                ast.Assign(
+                    targets=[item.optional_vars], value=item.context_expr
+                )
+                if item.optional_vars
+                else ast.Expr(value=item.context_expr),
+                item.context_expr,
+            )
+            for item in block.items
+        ]
+    return []
+
+
 def _get_decorator_name(node: ast.expr) -> str | None:
     """Extract the name from a decorator node."""
     if isinstance(node, ast.Call):
@@ -269,7 +293,7 @@ class ExtractWithBlock(ast.NodeTransformer):
                         # line.
                         # NB. the "extracted" With block is the one that
                         # invoked this call
-                        return ExtractWithBlock(
+                        inner_pre_block, with_block = ExtractWithBlock(
                             self.target_line,
                             self.allowed_types,
                             name=self.name,
@@ -277,7 +301,19 @@ class ExtractWithBlock(ast.NodeTransformer):
                             body  # type: ignore[arg-type]
                         )
                     except BlockException:
-                        pass
+                        continue
+                    # The code before the containing block and its header
+                    # run before the extracted block too.
+                    return (
+                        compiled_ast(
+                            [
+                                *pre_block[:-1],
+                                *_header_statements(previous),
+                                *inner_pre_block.body,
+                            ]
+                        ),
+                        with_block,
+                    )
 
             else:
                 raise BlockException(
