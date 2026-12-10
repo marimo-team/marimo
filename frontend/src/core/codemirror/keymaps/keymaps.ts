@@ -132,11 +132,24 @@ const overrideKeymap = (keymap: HotkeyProvider): readonly KeyBinding[] => {
   ];
 };
 
-// Placed before the default keymap: on Windows/Linux these keys would
-// otherwise hit selectSyntaxLeft/Right.
+// Placed before the default keymap and always consumed, even when the
+// command is a no-op: on Windows/Linux these keys would otherwise hit
+// selectSyntaxLeft/Right and change the selection outside the shrink history.
 const selectionKeymap = (keymap: HotkeyProvider): readonly KeyBinding[] => [
-  { key: keymap.getHotkey("cell.expandSelection").key, run: expandSelection },
-  { key: keymap.getHotkey("cell.shrinkSelection").key, run: shrinkSelection },
+  {
+    key: keymap.getHotkey("cell.expandSelection").key,
+    run: (view) => {
+      expandSelection(view);
+      return true;
+    },
+  },
+  {
+    key: keymap.getHotkey("cell.shrinkSelection").key,
+    run: (view) => {
+      shrinkSelection(view);
+      return true;
+    },
+  },
 ];
 
 const defaultVimKeymap = once(() => {
