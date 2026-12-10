@@ -9,7 +9,7 @@ permissions: {}
 
 jobs:
   pr-agent:
-    uses: marimo-team/.github/.github/workflows/pr-agent.yml@d688a3013ae3391d1290818167ae2d65d307cca6
+    uses: marimo-team/.github/.github/workflows/pr-agent.yml@ce5739a4e8e1ab082c5c5f2c441e9a4817be7e3e
     permissions:
       contents: read
       issues: write
