@@ -9,7 +9,12 @@ import pytest
 from marimo._ast.cell import CellImpl
 from marimo._config.config_schema import MarimoConfig
 from marimo._dependencies.dependencies import DependencyManager
-from marimo._messaging.errors import MarimoSQLError
+from marimo._messaging.cell_output import CellChannel
+from marimo._messaging.errors import (
+    MarimoAncestorStoppedError,
+    MarimoExceptionRaisedError,
+    MarimoSQLError,
+)
 from marimo._messaging.notification import (
     CellNotification,
     InterruptedNotification,
@@ -359,6 +364,87 @@ async def test_sibling_cells_of_stopped_ancestor_both_cancelled(
     assert "y" not in k.globals
     assert k.graph.cells["s1"].run_result_status == "cancelled"
     assert k.graph.cells["s2"].run_result_status == "cancelled"
+
+
+def _only_marimo_error(mocked_kernel: MockedKernel, cell_id: str) -> object:
+    (notification,) = [
+        n
+        for n in mocked_kernel.stream.cell_notifications
+        if n.cell_id == cell_id
+        and n.output is not None
+        and n.output.channel == CellChannel.MARIMO_ERROR
+    ]
+    assert notification.output is not None
+    errors = notification.output.data
+    assert isinstance(errors, list)
+    (error,) = errors
+    return error
+
+
+async def test_cell_reading_cancelled_def_blames_stopped_ancestor(
+    mocked_kernel: MockedKernel, exec_req: ExecReqProvider
+) -> None:
+    k = mocked_kernel.k
+    await k.run(
+        [
+            exec_req.get("import marimo as mo"),
+            exec_req.get_with_id("status", "status = 'connecting'"),
+            exec_req.get_with_id(
+                "stopper", "mo.stop(status == 'connecting'); gate = True"
+            ),
+            exec_req.get_with_id("summary", "summary = gate and 1"),
+            exec_req.get_with_id("other", "other = 2"),
+        ]
+    )
+    assert k.graph.cells["summary"].run_result_status == "cancelled"
+
+    await k.run([exec_req.get_with_id("res", "result = (summary, other)")])
+
+    assert "result" not in k.globals
+    assert k.graph.cells["res"].run_result_status == "cancelled"
+    error = _only_marimo_error(mocked_kernel, "res")
+    assert isinstance(error, MarimoAncestorStoppedError)
+    assert error.raising_cell == "stopper"
+
+    await k.run([exec_req.get_with_id("status", "status = 'ready'")])
+
+    assert k.globals["result"] == (1, 2)
+
+
+@pytest.mark.parametrize(
+    ("root_code", "error_type"),
+    [
+        ("gate = True; mo.stop(True)", MarimoAncestorStoppedError),
+        ("gate = True; raise ValueError", MarimoExceptionRaisedError),
+    ],
+)
+async def test_cancelled_chain_blocks_even_with_partial_root_defs(
+    mocked_kernel: MockedKernel,
+    exec_req: ExecReqProvider,
+    root_code: str,
+    error_type: type[MarimoAncestorStoppedError | MarimoExceptionRaisedError],
+) -> None:
+    k = mocked_kernel.k
+    await k.run(
+        [
+            exec_req.get("import marimo as mo"),
+            exec_req.get_with_id("root", root_code),
+            exec_req.get_with_id("mid", "x = gate"),
+            exec_req.get_with_id("leaf", "y = x"),
+        ]
+    )
+    assert "gate" in k.globals
+    assert k.graph.cells["leaf"].run_result_status == "cancelled"
+
+    await k.run([exec_req.get_with_id("res", "result = y")])
+
+    assert k.graph.cells["res"].run_result_status == "cancelled"
+    error = _only_marimo_error(mocked_kernel, "res")
+    assert isinstance(
+        error, (MarimoAncestorStoppedError, MarimoExceptionRaisedError)
+    )
+    assert type(error) is error_type
+    assert error.raising_cell == "root"
 
 
 async def test_converging_runs_when_all_branches_trigger(

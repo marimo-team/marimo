@@ -782,9 +782,33 @@ class Runner:
                 if defining_cell_id in self._run_position:
                     # The defining cell is part of this run
                     continue
-                defining_cell = self.graph.cells[defining_cell_id]
-                if defining_cell.run_result_status == "exception":
+                status = self.graph.cells[defining_cell_id].run_result_status
+                if status == "exception":
                     return defining_cell_id
+                if status == "cancelled":
+                    blocking = self._find_blocking_ancestor(defining_cell_id)
+                    if blocking is not None:
+                        return blocking
+        return None
+
+    def _find_blocking_ancestor(self, cell_id: CellId_t) -> CellId_t | None:
+        """Trace a cancelled cell back to the out-of-run cell that blocked it.
+
+        Ancestors are walked regardless of what is in globals: a cell that
+        assigned some names before stopping still blocks its descendants.
+        """
+        visited = {cell_id}
+        stack = [cell_id]
+        while stack:
+            for parent_id in self.graph.parents.get(stack.pop(), ()):
+                if parent_id in visited or parent_id in self._run_position:
+                    continue
+                visited.add(parent_id)
+                status = self.graph.cells[parent_id].run_result_status
+                if status == "exception":
+                    return parent_id
+                if status == "cancelled":
+                    stack.append(parent_id)
         return None
 
     def _run_post_execution_hooks(
