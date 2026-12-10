@@ -147,7 +147,7 @@ export function describeError(error: CellError): string {
     return error.msg;
   }
   if (error.type === "interruption") {
-    return "This cell was interrupted and needs to be re-run";
+    return error.label ?? "This cell was interrupted and needs to be re-run";
   }
   if (error.type === "syntax") {
     return error.msg;
