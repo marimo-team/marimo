@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import uvicorn
@@ -232,22 +232,6 @@ class TestCompositeLspServer:
     """Test CompositeLspServer aggregation logic."""
 
     @pytest.fixture
-    def mock_ports(self):
-        """Mock find_free_port to return incrementing ports."""
-        port = [8000]
-
-        def side_effect(_: int, *, addr: str, exclude: set[int]) -> int:
-            assert addr == "127.0.0.1"
-            del exclude
-            port[0] += 1
-            return port[0]
-
-        with patch(
-            "marimo._server.lsp.find_free_port", side_effect=side_effect
-        ):
-            yield
-
-    @pytest.fixture
     def config_reader(self) -> MagicMock:
         reader = MagicMock()
         reader.get_config.return_value = MarimoConfig.from_dict(
@@ -260,9 +244,8 @@ class TestCompositeLspServer:
 
     @pytest.mark.asyncio
     async def test_health_no_servers_enabled(
-        self, mock_ports: None, config_reader: MagicMock
+        self, config_reader: MagicMock
     ) -> None:
-        del mock_ports
         config_reader.get_config.return_value = MarimoConfig.from_dict(
             {
                 "completion": {"copilot": False},
@@ -276,9 +259,8 @@ class TestCompositeLspServer:
 
     @pytest.mark.asyncio
     async def test_restart_unknown_server(
-        self, mock_ports: None, config_reader: MagicMock
+        self, config_reader: MagicMock
     ) -> None:
-        del mock_ports
         server = CompositeLspServer(config_reader, min_port=8000)
         result = await server.restart(server_ids=["unknown-server"])
         assert result.success is False
@@ -295,13 +277,11 @@ class TestCompositeLspServer:
     )
     def test_is_enabled(
         self,
-        mock_ports: None,
         config_reader: MagicMock,
         copilot_value: Any,
         server_name: str,
         expected: bool,
     ) -> None:
-        del mock_ports
         config_reader.get_config.return_value = MarimoConfig.from_dict(
             {
                 "completion": {"copilot": copilot_value},
