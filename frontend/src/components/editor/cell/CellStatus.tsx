@@ -28,8 +28,7 @@ export interface CellStatusComponentProps {
   /** Whether the cell's result is current. */
   freshness: CellFreshness;
   status: CellRunStatus;
-  /** Whether the cell's last run was interrupted. */
-  interrupted: boolean;
+  cancellationLabel: CellExecutionView["cancellationLabel"];
   /** How long the last run took, once it has ended. */
   elapsedTime: Milliseconds | null;
   /** When the current run started, or the last one, since the epoch. */
@@ -43,7 +42,7 @@ export const CellStatusComponent: React.FC<CellStatusComponentProps> = ({
   disabled,
   blocked,
   freshness,
-  interrupted,
+  cancellationLabel,
   elapsedTime,
   startedAt,
   uninstantiated,
@@ -197,25 +196,26 @@ export const CellStatusComponent: React.FC<CellStatusComponentProps> = ({
   }
 
   // outdated: cell needs to be re-run
-  if (edited || interrupted || staleInputs || uninstantiated) {
+  if (edited || cancellationLabel || staleInputs || uninstantiated) {
     const elapsedTimeStr = formatElapsedTime(elapsedTime);
-    const elapsedTimeComponent = elapsedTime ? (
-      <ElapsedTime elapsedTime={elapsedTimeStr} />
-    ) : null;
+    const elapsedTimeComponent =
+      elapsedTime !== null ? (
+        <ElapsedTime elapsedTime={elapsedTimeStr} />
+      ) : null;
 
     // Customize tooltips based on why the cell needs to be re-run
     let title = "";
     let timerTitle: React.ReactNode = "";
 
-    if (uninstantiated) {
-      title = "This cell has not yet been run";
-    } else if (interrupted) {
-      title = "This cell was interrupted when it was last run";
+    if (cancellationLabel) {
+      title = cancellationLabel;
       timerTitle = (
         <span>
           This cell ran for {elapsedTimeComponent} before being interrupted
         </span>
       );
+    } else if (uninstantiated) {
+      title = "This cell has not yet been run";
     } else if (edited) {
       title = "This cell has been modified since it was last run";
       timerTitle = <span>This cell took {elapsedTimeComponent} to run</span>;
@@ -236,7 +236,7 @@ export const CellStatusComponent: React.FC<CellStatusComponentProps> = ({
             <RefreshCwIcon className="h-5 w-5" strokeWidth={1.5} />
           </div>
         </Tooltip>
-        {elapsedTime && (
+        {elapsedTime !== null && (
           <Tooltip
             content={
               <div className="flex flex-col gap-1">

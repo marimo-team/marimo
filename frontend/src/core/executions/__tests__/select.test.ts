@@ -164,6 +164,7 @@ describe("cellExecutionView", () => {
       blocked: false,
       shownBlock: null,
       outcome: null,
+      cancellationLabel: null,
       startedAt: null,
       duration: null,
       live: true,
@@ -194,6 +195,7 @@ describe("cellExecutionView", () => {
       blocked: false,
       shownBlock: null,
       outcome: null,
+      cancellationLabel: null,
       startedAt: Date.parse(T2),
       duration: null,
       live: true,
@@ -248,6 +250,7 @@ describe("cellExecutionView", () => {
       blocked: false,
       shownBlock: null,
       outcome: "succeeded",
+      cancellationLabel: null,
       startedAt: Date.parse(T0),
       duration: 1500,
       live: true,
@@ -274,6 +277,31 @@ describe("cellExecutionView", () => {
     };
     expect(ended(skipped).outcome).toBe("skipped");
     expect(ended({ kind: "cancelled" }).outcome).toBe("cancelled");
+  });
+
+  it("keeps the previous cell result when a run is cancelled before planning", () => {
+    const state = inputs({
+      runs: [
+        {
+          ...run(["c1", "c2"], "queued", "run-2"),
+          state: {
+            status: "completed",
+            started_at: null,
+            completed_at: T1,
+            outcome: { kind: "cancelled" },
+          },
+        },
+      ],
+      results: new Map([[C1, execution({ id: "previous" })]]),
+    });
+    expect(cellExecutionView(state, C1)).toMatchObject({
+      outcome: "succeeded",
+      cancellationLabel: null,
+    });
+    expect(cellExecutionView(state, C2)).toMatchObject({
+      outcome: null,
+      cancellationLabel: null,
+    });
   });
 
   it("reads as queued from a request the stream has not shown a run for", () => {

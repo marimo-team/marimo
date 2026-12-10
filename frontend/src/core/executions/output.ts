@@ -19,6 +19,7 @@ import {
   sourceForCell,
   startedAt,
 } from "@/core/notebook/replica";
+import { cancellationLabel } from "./select";
 
 /** A host error shown as its message and the cells involved. */
 export interface HostDiagnostic {
@@ -32,7 +33,12 @@ export interface HostDiagnostic {
 }
 
 /** An error the output area renders: a kernel shape or a host diagnostic. */
-export type CellError = MarimoError | HostDiagnostic;
+export type CellError =
+  | Exclude<MarimoError, { type: "interruption" }>
+  | (Extract<MarimoError, { type: "interruption" }> & {
+      label?: ReturnType<typeof cancellationLabel>;
+    })
+  | HostDiagnostic;
 
 /** An output message whose error data may carry host diagnostics. */
 export type CellOutput = Omit<OutputMessage, "data"> & {
@@ -213,7 +219,9 @@ function resultDisplay(result: Result): CellOutput | null {
     case "failed":
       return errorOutput(record, [cellError(showing.error)]);
     case "cancelled":
-      return errorOutput(record, [{ type: "interruption" }]);
+      return errorOutput(record, [
+        { type: "interruption", label: cancellationLabel(record) },
+      ]);
     case "skipped":
       return skippedOutput(record, showing);
   }
