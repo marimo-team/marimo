@@ -43,12 +43,17 @@ import {
 } from "./arrange";
 import {
   type DeletedCell,
-  getNotebookActionsForStore,
-  notebookReducer,
-  notebookAtom,
+  startCellConsoleAtom,
+  showCommandOutputAtom,
+  hideConsoleInputsAtom,
+  clearDebuggerOutputAtom,
+  addLogsAtom,
+  setStdinResponseAtom,
   resetCellRuntimesAtom,
   foldAllAtom,
   unfoldAllAtom,
+  clearLogsAtom,
+  clearCellConsoleAtom,
   handlesAtom,
   cellIdsAtom,
   historyAtom,
@@ -279,12 +284,7 @@ export const clearCellConsoleOutputAtom = atom(
           .map((item) => item.id),
       ),
     };
-    set(notebookAtom, (state) =>
-      notebookReducer(state, {
-        type: "clearCellConsole",
-        payload: { cellId, clearedConsole },
-      }),
-    );
+    set(clearCellConsoleAtom, { cellId, clearedConsole });
   },
 );
 
@@ -655,11 +655,18 @@ function bindCellActions(store: JotaiStore) {
       store.set(atom, ...args);
 
   return {
-    ...getNotebookActionsForStore(store),
+    startCellConsole: bind(startCellConsoleAtom),
+    showCommandOutput: bind(showCommandOutputAtom),
+    hideConsoleInputs: bind(hideConsoleInputsAtom),
+    clearDebuggerOutput: bind(clearDebuggerOutputAtom),
+    addLogs: bind(addLogsAtom),
+    setStdinResponse: bind(setStdinResponseAtom),
     resetCellRuntimes: bind(resetCellRuntimesAtom),
     scrollToTarget: bind(scrollToTargetAtom),
     foldAll: bind(foldAllAtom),
     unfoldAll: bind(unfoldAllAtom),
+    clearLogs: bind(clearLogsAtom),
+    clearCellConsole: bind(clearCellConsoleAtom),
     createCell: bind(createCellAtom),
     moveToNextCell: bind(moveToNextCellAtom),
     addSetupCell: bind(addSetupCellAtom),

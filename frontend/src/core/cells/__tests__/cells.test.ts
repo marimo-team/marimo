@@ -1,11 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 import { getCellActions } from "../actions";
-import {
-  notebookAtom,
-  logsAtom,
-  resetCellRuntimesAtom,
-  runtimesAtom,
-} from "../cells";
+import { logsAtom, resetCellRuntimesAtom, runtimesAtom } from "../cells";
 import { seedEditor } from "@/__mocks__/editor";
 
 import { createStore } from "jotai";
@@ -100,19 +95,16 @@ it("keeps layout cells stable when only a notebook log changes", () => {
   const cells = store.get(renderedNotebookCellsAtom);
   expect(cells.map((cell) => cell.id)).toEqual([id]);
 
-  store.set(notebookAtom, (state) => ({
-    ...state,
-    cellLogs: [
-      [
-        {
-          level: "stderr",
-          message: "log",
-          timestamp: 0,
-          source: { type: "cell", cellId: id },
-        },
-      ],
+  store.set(logsAtom, [
+    [
+      {
+        level: "stderr",
+        message: "log",
+        timestamp: 0,
+        source: { type: "cell", cellId: id },
+      },
     ],
-  }));
+  ]);
   expect(store.get(renderedNotebookCellsAtom)).toBe(cells);
 });
 
