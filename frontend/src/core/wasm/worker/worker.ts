@@ -354,7 +354,8 @@ const requestHandler = createRPCRequestHandler({
     if (
       functionName === "export_markdown" ||
       functionName === "export_script" ||
-      functionName === "export_notebook_source"
+      functionName === "export_notebook_source" ||
+      functionName === "export_notebook_workspace"
     ) {
       await self.pyodide.runPythonAsync(`
         import micropip

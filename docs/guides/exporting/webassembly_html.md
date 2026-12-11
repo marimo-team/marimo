@@ -32,6 +32,8 @@ Options:
 
 - `--mode`: Choose between `run` (read-only) or `edit` (allows editing)
 - `--source-export-parent-origin` authorizes one iframe parent origin to export live notebook source in `edit` mode
+- `--workspace-export` lets the authorized parent request a ZIP of the live notebook and its workspace
+- `--workspace-export-exclude PATH` skips a file or directory relative to the notebook for workspace exports
 - `--output`: Directory to save the HTML and required assets
 - `--single-file`: Write one HTML file that loads assets from a CDN and opens directly in a browser
 - `--show-code/--no-show-code`: Whether to initially show or hide the code in the notebook

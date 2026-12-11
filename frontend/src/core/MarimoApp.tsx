@@ -19,6 +19,7 @@ import { Toaster } from "../components/ui/toaster";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { LocaleProvider } from "./i18n/locale-provider";
 import { slotsController } from "./slots/slots";
+import type { WorkspaceExportOptions } from "./wasm/notebook-source-export";
 
 // Force tailwind classnames
 // tailwind only creates css for classnames that exist the FE files
@@ -60,7 +61,8 @@ export function preloadPage(mode: string) {
  */
 export const MarimoApp: React.FC<{
   sourceExportParentOrigin?: string | null;
-}> = memo(({ sourceExportParentOrigin }) => {
+  workspaceExport?: WorkspaceExportOptions | null;
+}> = memo(({ sourceExportParentOrigin, workspaceExport }) => {
   useFullScreenClass();
   const [userConfig] = useResolvedMarimoConfig();
   const appConfig = useAppConfig();
@@ -82,6 +84,7 @@ export const MarimoApp: React.FC<{
         userConfig={userConfig}
         appConfig={appConfig}
         sourceExportParentOrigin={sourceExportParentOrigin}
+        workspaceExport={workspaceExport}
       />
     );
   };

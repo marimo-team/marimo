@@ -6,7 +6,7 @@ import { createRPCRequestHandler } from "rpc-anywhere";
 import { toast } from "@/components/ui/use-toast";
 import { saveConfiguration } from "@/core/config/configuration";
 import { userConfigAtom } from "@/core/config/config";
-import { serializeBlob } from "@/utils/blob";
+import { fileDetailsToBlob, serializeBlob } from "@/utils/blob";
 import { Deferred } from "@/utils/Deferred";
 import { throwNotImplemented } from "@/utils/functions";
 import { Logger } from "@/utils/Logger";
@@ -483,6 +483,33 @@ export class PyodideBridge implements RunRequests, EditRequests {
       throw new Error("Invalid notebook source from the WASM worker");
     }
     return { filename: response.filename, contents: response.contents };
+  }
+
+  public async exportNotebookWorkspace(
+    notebookId: NotebookId,
+    exclude: string[],
+  ) {
+    const response = await this.rpc.proxy.request.bridge({
+      functionName: "export_notebook_workspace",
+      payload: { notebookId, exclude },
+    });
+    if (
+      !isRecord(response) ||
+      typeof response.filename !== "string" ||
+      typeof response.notebookPath !== "string" ||
+      typeof response.contents !== "string"
+    ) {
+      throw new Error("Invalid notebook workspace from the WASM worker");
+    }
+    return {
+      filename: response.filename,
+      notebookPath: response.notebookPath,
+      archive: fileDetailsToBlob({
+        contents: response.contents,
+        mimeType: "application/zip",
+        isBase64: true,
+      }),
+    };
   }
 
   public readSnippets: EditRequests["readSnippets"] = async () => {

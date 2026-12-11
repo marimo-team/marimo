@@ -2,7 +2,11 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import io
 import json
+import sys
+import zipfile
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -425,6 +429,86 @@ async def test_export_source_round_trips_an_unrun_edit(bridge):
     )
     notebook = await bridge.notebook.host.notebook(bridge.notebook.id)
     assert notebook.document.etag != notebook.saved_etag
+
+
+async def test_export_workspace_includes_unrun_edits_and_new_files(
+    bridge: PyodideBridge, tmp_path: Path
+) -> None:
+    events = await snapshot(bridge)
+    reply = await send(bridge, edit(events, 'x = "edited before running"'))
+    assert reply["status"] == 200
+
+    def add_files() -> None:
+        for directory in (
+            "data",
+            ".venv",
+            ".cache",
+            "node_modules",
+            "__pycache__",
+            ".git",
+            "scratch",
+        ):
+            (tmp_path / directory).mkdir()
+            (tmp_path / directory / "new.bin").write_bytes(b"\x00\xff\x80")
+        (tmp_path / ".gitignore").write_text("/scratch/\n", encoding="utf-8")
+        if sys.platform != "win32":
+            (tmp_path / "link").symlink_to(
+                tmp_path.parent, target_is_directory=True
+            )
+
+    await asyncio.to_thread(add_files)
+    persist = AsyncMock()
+    bridge.notebook.set_persistence(persist)
+    reply = json.loads(
+        await bridge.export_notebook_workspace(
+            json.dumps(
+                {
+                    "notebookId": bridge.notebook.id,
+                    "exclude": ["scratch"],
+                }
+            )
+        )
+    )
+    assert reply["filename"] == "notebook.zip"
+    assert reply["notebookPath"] == "notebook.py"
+    with zipfile.ZipFile(
+        io.BytesIO(base64.b64decode(reply["contents"]))
+    ) as archive:
+        assert set(archive.namelist()) == {
+            "notebook.py",
+            "data/new.bin",
+            ".gitignore",
+        }
+        assert archive.read("data/new.bin") == b"\x00\xff\x80"
+        assert archive.read(".gitignore") == b"/scratch/\n"
+        parsed = parse_notebook(
+            archive.read("notebook.py").decode(), filepath="notebook.py"
+        )
+        assert parsed is not None
+        assert [cell.code for cell in parsed.cells] == [
+            'x = "edited before running"'
+        ]
+
+    assert not bridge.session.instantiated
+    persist.assert_not_awaited()
+    notebook = await bridge.notebook.host.notebook(bridge.notebook.id)
+    assert notebook.document.etag != notebook.saved_etag
+
+
+async def test_export_workspace_rejects_oversized_files(
+    bridge: PyodideBridge, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("marimo._pyodide.workspace_export._MAX_BYTES", 1024)
+    await asyncio.to_thread((tmp_path / "large.bin").write_bytes, b"a" * 1024)
+    with pytest.raises(ValueError, match="exceeds the size limit"):
+        await bridge.export_notebook_workspace(
+            json.dumps(
+                {
+                    "notebookId": bridge.notebook.id,
+                    "exclude": [],
+                }
+            )
+        )
 
 
 async def test_save_keeps_newer_edits_and_kernel_updates(bridge):

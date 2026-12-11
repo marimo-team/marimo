@@ -595,6 +595,16 @@ class PyodideBridge:
     async def export_notebook_source(self, notebook_id: str) -> str:
         return self._dump(await self.notebook.export_source(notebook_id))
 
+    async def export_notebook_workspace(self, request: str) -> str:
+        from marimo._pyodide.workspace_export import WorkspaceExportRequest
+
+        parsed = self._parse(request, WorkspaceExportRequest)
+        return self._dump(
+            await self.notebook.export_workspace(
+                parsed.notebook_id, parsed.exclude
+            )
+        )
+
     def _parse(self, request: str, cls: type[T]) -> T:
         return parse_raw(request, cls)
 

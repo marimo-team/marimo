@@ -85,6 +85,7 @@ if TYPE_CHECKING:
     from marimo._messaging.notification import NotificationMessage
     from marimo._messaging.types import KernelMessage
     from marimo._pyodide.pyodide_session import PyodideSession
+    from marimo._pyodide.workspace_export import WorkspaceArchive
     from marimo._runtime.commands import CommandMessage
     from marimo._runtime.runner.scheduler import Scheduler
     from marimo._schemas.serialization import NotebookSerializationV1
@@ -418,6 +419,8 @@ class PyodideNotebook:
 
     def __init__(self, session: PyodideSession) -> None:
         self._session = session
+        path = session.app_manager.path
+        self._workspace_root = Path(path).parent.resolve() if path else None
         self._subscriptions: dict[str, Callable[[], None]] = {}
         self._closed = False
         self._save_lock = asyncio.Lock()
@@ -727,15 +730,46 @@ class PyodideNotebook:
     async def export_source(self, notebook_id: str) -> ExportedFile:
         notebook = await self.host.notebook(notebook_id)
         path = Path(self._session.app_manager.filename or "notebook.py")
+        return self._export_source(notebook.document, path)
+
+    def _export_source(self, document: Document, path: Path) -> ExportedFile:
         return ExportedFile(
             contents=NotebookWriter().write_ir(
                 path,
-                notebook=self._source_ir(notebook.document),
+                notebook=self._source_ir(document),
                 persist=False,
                 serialize_as=PythonNotebookSerializer(),
             ),
             filename=path.with_suffix(".py").name,
             media_type="text/x-python; charset=utf-8",
+        )
+
+    async def export_workspace(
+        self, notebook_id: str, exclude: list[str]
+    ) -> WorkspaceArchive:
+        from marimo._pyodide.workspace_export import bundle_workspace
+
+        notebook = await self.host.notebook(notebook_id)
+        root = self._workspace_root
+        path = self._session.app_manager.path
+        if (
+            root is None
+            or path is None
+            or root.resolve() != root
+            or not root.is_dir()
+        ):
+            raise ValueError("The notebook workspace is unavailable")
+        source_file = Path(path)
+        source_file = source_file.parent.resolve() / source_file.name
+        if not source_file.resolve().is_relative_to(root):
+            raise ValueError(
+                "The notebook moved outside its original workspace"
+            )
+        return bundle_workspace(
+            root,
+            source_file.relative_to(root),
+            self._export_source(notebook.document, source_file),
+            exclude,
         )
 
     async def save(
