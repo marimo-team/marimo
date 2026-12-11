@@ -243,7 +243,7 @@ class AppHost:
     ) -> None:
         """Send a command to a kernel in the app host."""
         conn = self._conn
-        if conn is None or self._closed.is_set():
+        if conn is None or self._closed.is_set() or not self.is_alive():
             return
         try:
             conn.cmd.send_multipart(
@@ -329,12 +329,17 @@ class AppHost:
             raise
 
     def stop_kernel(self, session_id: str) -> None:
+        import zmq
+
         conn = self._conn
-        if conn is None or self._closed.is_set():
+        if conn is None or self._closed.is_set() or not self.is_alive():
             return
+        # Never block: this runs on the server's event loop, and a PUSH
+        # send with no connected peer would wait forever.
         try:
             conn.mgmt.send(
-                encode_mgmt_command(StopKernelCmd(session_id=session_id))
+                encode_mgmt_command(StopKernelCmd(session_id=session_id)),
+                flags=zmq.NOBLOCK,
             )
         except Exception:
             pass
@@ -376,7 +381,10 @@ class AppHost:
         conn = self._conn
         if conn is not None:
             try:
-                conn.mgmt.send(encode_mgmt_command(ShutdownAppHostCmd()))
+                conn.mgmt.send(
+                    encode_mgmt_command(ShutdownAppHostCmd()),
+                    flags=zmq.NOBLOCK,
+                )
             except zmq.ZMQError:
                 pass
 

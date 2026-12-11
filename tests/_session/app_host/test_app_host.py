@@ -343,6 +343,33 @@ class TestAppHost:
             time.sleep(0.05)
         assert not app_host.is_alive()
 
+    def test_stop_and_shutdown_do_not_block_after_host_dies(self) -> None:
+        """A dead host that is not yet closed must not block its callers."""
+        import threading
+        import time
+
+        from marimo._session.app_host.host import AppHost
+
+        app_host = AppHost("/tmp/test_app.py")
+        app_host.start()
+        assert app_host._process is not None
+        app_host._process.kill()
+        deadline = time.monotonic() + 5.0
+        while app_host.is_alive() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not app_host.is_alive()
+        assert not app_host._closed.is_set()
+
+        done = threading.Event()
+
+        def stop_then_shutdown() -> None:
+            app_host.stop_kernel("s_dead")
+            app_host.shutdown()
+            done.set()
+
+        threading.Thread(target=stop_then_shutdown, daemon=True).start()
+        assert done.wait(timeout=5.0)
+
     def test_start_and_shutdown_over_curve_tcp(self) -> None:
         import time
         from unittest.mock import patch
