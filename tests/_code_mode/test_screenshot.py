@@ -17,6 +17,8 @@ from marimo._code_mode._context import (
 )
 from marimo._code_mode.screenshot import (
     ScreenshotError,
+    _raise_browser_missing,
+    _require_playwright,
     _ScreenshotSession,
     _to_data_url,
 )
@@ -455,3 +457,38 @@ async def test_close_stops_playwright_even_if_browser_close_fails(
         assert session._playwright is None
         await session.close()
         playwright_mock.stop.assert_awaited_once()
+
+
+def test_missing_playwright_hint_uses_package_manager() -> None:
+    with (
+        patch(
+            "marimo._dependencies.dependencies.DependencyManager.playwright.has",
+            return_value=False,
+        ),
+        patch(
+            "marimo._cli.install_hints.infer_package_manager",
+            return_value="uv",
+        ),
+        patch(
+            "marimo._cli.install_hints._is_uv_project_context",
+            return_value=True,
+        ),
+        pytest.raises(ScreenshotError) as exc_info,
+    ):
+        _require_playwright()
+    message = str(exc_info.value)
+    assert "1. uv add playwright" in message
+    assert "2. uv run playwright install chromium" in message
+
+
+def test_missing_chromium_hint_uses_package_manager() -> None:
+    with (
+        patch(
+            "marimo._cli.install_hints.infer_package_manager",
+            return_value="pip",
+        ),
+        pytest.raises(
+            ScreenshotError, match="Fix: python -m playwright install chromium"
+        ),
+    ):
+        _raise_browser_missing(RuntimeError("executable doesn't exist"))
