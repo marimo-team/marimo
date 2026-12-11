@@ -6,8 +6,8 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
+import { canEditConfigurationAtom } from "@/core/config/configuration";
 import { hotkeysAtom, useResolvedMarimoConfig } from "@/core/config/config";
-import type { UserConfig } from "@/core/config/config-schema";
 import {
   getDefaultHotkey,
   type HotkeyAction,
@@ -36,8 +36,9 @@ export const KeyboardShortcuts: React.FC = () => {
     null,
   );
   const [newShortcut, setNewShortcut] = useState<string[]>([]);
-  const [config, setConfig] = useResolvedMarimoConfig();
+  const [config] = useResolvedMarimoConfig();
   const hotkeys = useAtomValue(hotkeysAtom);
+  const canEdit = useAtomValue(canEditConfigurationAtom);
   const { saveUserConfig } = useRequestClient();
   const { duplicates, hasDuplicate, getDuplicatesFor } = useDuplicateShortcuts(
     hotkeys,
@@ -46,56 +47,32 @@ export const KeyboardShortcuts: React.FC = () => {
 
   useHotkey("global.showHelp", () => setIsOpen((v) => !v));
 
-  const saveConfigOptimistic = async (newConfig: Partial<UserConfig>) => {
-    const prevConfig = { ...config };
-    setConfig((prev) => ({ ...prev, ...newConfig }));
-    await saveUserConfig({ config: newConfig }).catch((error) => {
-      setConfig(prevConfig);
-      throw error;
-    });
-  };
-
   const handleNewShortcut = async (shortcut: string[]) => {
     if (!editingShortcut) {
       return;
     }
 
     const shortcutString = shortcut.join("-");
-    const newConfig = {
-      keymap: {
-        ...config.keymap,
-        overrides: {
-          ...config.keymap.overrides,
-          [editingShortcut]: shortcutString,
-        },
-      },
+    const overrides = {
+      ...config.keymap.overrides,
+      [editingShortcut]: shortcutString,
     };
 
     setEditingShortcut(null);
     setNewShortcut([]);
-    await saveConfigOptimistic(newConfig);
+    await saveUserConfig([{ path: ["keymap", "overrides"], value: overrides }]);
   };
 
   const handleResetShortcut = async () => {
     if (!editingShortcut) {
       return;
     }
-
-    const newConfig = {
-      keymap: {
-        ...config.keymap,
-        overrides: {
-          ...config.keymap.overrides,
-        },
-      },
-    };
-
+    const overrides = { ...config.keymap.overrides };
     // oxlint-disable-next-line typescript/no-dynamic-delete
-    delete newConfig.keymap.overrides[editingShortcut];
-
+    delete overrides[editingShortcut];
     setEditingShortcut(null);
     setNewShortcut([]);
-    await saveConfigOptimistic(newConfig);
+    await saveUserConfig([{ path: ["keymap", "overrides"], value: overrides }]);
   };
 
   const handleResetAllShortcuts = async () => {
@@ -107,16 +84,9 @@ export const KeyboardShortcuts: React.FC = () => {
       return;
     }
 
-    const newConfig: Partial<UserConfig> = {
-      keymap: {
-        ...config.keymap,
-        overrides: {},
-      },
-    };
-
     setEditingShortcut(null);
     setNewShortcut([]);
-    await saveConfigOptimistic(newConfig);
+    await saveUserConfig([{ path: ["keymap", "overrides"], value: {} }]);
   };
 
   if (!isOpen) {
@@ -232,7 +202,7 @@ export const KeyboardShortcuts: React.FC = () => {
         key={action}
         className="grid grid-cols-[auto_2fr_3fr] gap-2 items-center"
       >
-        {hotkeys.isEditable(action) ? (
+        {canEdit && hotkeys.isEditable(action) ? (
           <button
             type="button"
             aria-label={`Edit shortcut: ${hotkey.name}`}
@@ -327,6 +297,7 @@ export const KeyboardShortcuts: React.FC = () => {
                 variant="outline"
                 size="xs"
                 onClick={handleResetAllShortcuts}
+                disabled={!canEdit}
                 tabIndex={-1}
               >
                 <span className="text-destructive">Reset all to default</span>

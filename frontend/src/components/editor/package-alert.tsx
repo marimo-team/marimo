@@ -1,6 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { zodResolver } from "@hookform/resolvers/zod";
 import { useAtomValue } from "jotai";
 import {
   BoxIcon,
@@ -17,7 +16,6 @@ import {
 import type React from "react";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
-import type { z } from "zod";
 import {
   Form,
   FormControl,
@@ -33,6 +31,7 @@ import {
   useAlerts,
 } from "@/core/alerts/state";
 import { useResolvedMarimoConfig } from "@/core/config/config";
+import { canEditConfigurationAtom } from "@/core/config/configuration";
 import type { PackageOperationStatus } from "@/core/kernel/messages";
 import { useRequestClient } from "@/core/network/requests";
 import { sandboxAtom } from "@/core/packages/sandbox-state";
@@ -47,9 +46,7 @@ import {
   type PackageManagerName,
   PackageManagerNames,
   type UserConfig,
-  UserConfigSchema,
 } from "../../core/config/config-schema";
-import { getDirtyValues } from "../app-config/get-dirty-values";
 import { Button } from "../ui/button";
 import {
   DropdownMenu,
@@ -466,28 +463,36 @@ const InstallPackagesButton = ({
 const PackageManagerForm: React.FC<{
   fixedManager?: PackageManagerName;
 }> = ({ fixedManager }) => {
-  const [config, setConfig] = useResolvedMarimoConfig();
+  const [config] = useResolvedMarimoConfig();
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const canEdit = useAtomValue(canEditConfigurationAtom);
   const { saveUserConfig } = useRequestClient();
 
   // Create form
-  const form = useForm({
-    resolver: zodResolver(
-      UserConfigSchema as unknown as z.ZodType<unknown, UserConfig>,
-    ),
+  const form = useForm<UserConfig>({
     defaultValues: config,
+    values: config,
+    resetOptions: { keepDirtyValues: true },
   });
 
   const onSubmit = async (values: UserConfig) => {
-    // Only send values that were actually changed to avoid
-    // overwriting backend values the form doesn't manage
-    const dirtyValues = getDirtyValues(values, form.formState.dirtyFields);
-    if (Object.keys(dirtyValues).length === 0) {
-      return; // Nothing changed
+    if (!canEdit || !form.getFieldState("package_management.manager").isDirty) {
+      return;
     }
-    await saveUserConfig({ config: dirtyValues }).then(() => {
-      // Update local state with form values
-      setConfig((prev) => ({ ...prev, ...values }));
-    });
+    const manager = values.package_management.manager;
+    try {
+      await saveUserConfig([
+        { path: ["package_management", "manager"], value: manager },
+      ]);
+      setSaveError(null);
+      if (form.getValues("package_management.manager") === manager) {
+        form.resetField("package_management.manager", {
+          defaultValue: manager,
+        });
+      }
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : String(error));
+    }
   };
 
   return (
@@ -496,6 +501,11 @@ const PackageManagerForm: React.FC<{
         onChange={form.handleSubmit(onSubmit)}
         className="flex flex-col gap-5"
       >
+        {saveError && (
+          <Banner kind="danger">
+            <div role="alert">{saveError}</div>
+          </Banner>
+        )}
         <div className="flex flex-col gap-3">
           <FormField
             control={form.control}
@@ -507,7 +517,9 @@ const PackageManagerForm: React.FC<{
                     data-testid="install-package-manager-select"
                     onChange={(e) => field.onChange(e.target.value)}
                     value={fixedManager ?? field.value}
-                    disabled={fixedManager !== undefined || field.disabled}
+                    disabled={
+                      !canEdit || fixedManager !== undefined || field.disabled
+                    }
                     className="inline-flex mr-2"
                   >
                     {PackageManagerNames.map((option) => (

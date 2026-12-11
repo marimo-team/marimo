@@ -16,6 +16,7 @@ export type FrameSource = Pick<
   | "executionsAtom"
   | "resultsAtom"
   | "runtimeAtom"
+  | "configurationAtom"
 >;
 
 export interface ReplicaFrame extends FrameSource {
@@ -41,6 +42,7 @@ export function createReplicaFrame(
     executions: get(replica.executionsAtom),
     results: get(replica.resultsAtom),
     runtime: get(replica.runtimeAtom),
+    configuration: get(replica.configurationAtom),
   }));
   const snapshot = () => ({
     ...store.get(currentAtom),
@@ -64,6 +66,7 @@ export function createReplicaFrame(
     executionsAtom: atom((get) => get(frameAtom).executions),
     resultsAtom: atom((get) => get(frameAtom).results),
     runtimeAtom: atom((get) => get(frameAtom).runtime),
+    configurationAtom: atom((get) => get(frameAtom).configuration),
     runHistoryAtom: atom((get) => get(frameAtom).runHistory),
   };
 }

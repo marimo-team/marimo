@@ -85,6 +85,44 @@ def records(events):
     ]
 
 
+@pytest.mark.parametrize("destructive_delete", [None, True, False])
+async def test_editor_compatibility_in_resolved_view(
+    configured, destructive_delete
+):
+    bridge, path = configured
+    contents = "[completion]\ncopilot = true\n"
+    if destructive_delete is not None:
+        contents += (
+            "[keymap]\ndestructive_delete = "
+            f"{str(destructive_delete).lower()}\n"
+        )
+    path.write_text(contents)
+    notebook_id = next(iter(bridge.host.notebooks))
+    extension = await bridge.extensions(notebook_id)
+    assert extension._configuration is not None
+    record = extension._configuration.snapshot()
+    assert record.effective_config["completion"]["copilot"] == "github"
+    assert record.effective_config["keymap"]["destructive_delete"] is (
+        True if destructive_delete is None else destructive_delete
+    )
+    assert record.source_values["user"] == {
+        "completion": {"copilot": True},
+        **(
+            {"keymap": {"destructive_delete": destructive_delete}}
+            if destructive_delete is not None
+            else {}
+        ),
+    }
+    origins = {
+        tuple(origin.path): origin.source_id for origin in record.provenance
+    }
+    assert origins[("completion", "copilot")] == "user"
+    assert origins[("keymap", "destructive_delete")] == (
+        "default" if destructive_delete is None else "user"
+    )
+    assert path.read_text() == contents
+
+
 async def test_configuration_snapshots_propagation_replay_and_runtime_lifetime(
     configured,
 ):

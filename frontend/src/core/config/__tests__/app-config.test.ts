@@ -2,15 +2,20 @@
 
 import { atom, createStore } from "jotai";
 import { describe, expect, it } from "vitest";
+import { configurationRecord } from "@/__mocks__/configuration";
+import type { ReplicaFrame } from "@/core/notebook/replica/frame";
+import type { ConfigurationOutput } from "@marimo-team/client/protocol";
 import { partial } from "@/__mocks__/partial";
 import type { Document, NotebookReplica } from "@/core/notebook/replica";
-import { activeNotebookReplicaAtom } from "@/core/session/active-notebook";
+import {
+  activeNotebookReplicaAtom,
+  activeNotebookFrameAtom,
+} from "@/core/session/active-notebook";
 import {
   appConfigAtom,
   pageAppConfigAtom,
   userConfigAtom,
   configOverridesAtom,
-  notebookConfigAtom,
   pageNotebookConfigAtom,
 } from "../config";
 import { defaultUserConfig } from "../config-schema";
@@ -72,11 +77,17 @@ describe("appConfigAtom", () => {
     expect(store.get(appConfigAtom).width).toBe("full");
     const live = defaultUserConfig();
     live.display.notebook_width = "compact";
-    store.set(notebookConfigAtom, live);
+    const configuration = atom<ConfigurationOutput | null>(
+      configurationRecord(live),
+    );
+    store.set(
+      activeNotebookFrameAtom,
+      partial<ReplicaFrame>({ configurationAtom: configuration }, "frame"),
+    );
     connect(store, document({ app_title: "Live notebook", width: "columns" }));
     expect(store.get(appConfigAtom).width).toBe("compact");
     expect(store.get(appConfigAtom).app_title).toBe("Live notebook");
-    store.set(notebookConfigAtom, null);
+    store.set(configuration, null);
     expect(store.get(appConfigAtom).width).toBe("full");
   });
 

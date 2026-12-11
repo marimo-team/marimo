@@ -16,7 +16,8 @@ import {
 } from "../../notebook/replica/__tests__/fixtures";
 import { mockAnimationFrames } from "@/__mocks__/animation-frames";
 import { useNotebookAttachments } from "@/core/notebook";
-import { notebookConfigAtom, appConfigAtom } from "@/core/config/config";
+import { appConfigAtom } from "@/core/config/config";
+import { configurationAtom } from "@/core/config/configuration";
 import {
   activeNotebookReplicaAtom,
   activeNotebookFrameAtom,
@@ -234,6 +235,7 @@ it("publishes views once per frame while delivering notifications immediately", 
 });
 
 it("updates notebook config from its hierarchy snapshot and clears it on unmount", async () => {
+  const advanceFrame = mockAnimationFrames();
   const fake = makeTransport();
   vi.mocked(createEditorBackend).mockReturnValue(
     fakeBackend({ transport: fake.transport }),
@@ -259,9 +261,10 @@ it("updates notebook config from its hierarchy snapshot and clears it on unmount
       },
     });
   });
+  act(advanceFrame);
   expect(store.get(appConfigAtom).width).toBe("full");
   expect(store.get(appConfigAtom).sql_output).toBe("native");
-  expect(store.get(notebookConfigAtom)).not.toBeNull();
+  expect(store.get(configurationAtom)).not.toBeNull();
   unmount();
-  expect(store.get(notebookConfigAtom)).toBeNull();
+  expect(store.get(configurationAtom)).toBeNull();
 });

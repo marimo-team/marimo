@@ -1,8 +1,12 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 import { dequal } from "dequal";
-import { atom, useAtom, useAtomValue, useSetAtom } from "jotai";
+import { atom, useAtomValue } from "jotai";
 import { selectAtom } from "jotai/vanilla/utils";
 import { cloneDeep, get, has, isPlainObject, mergeWith, set } from "lodash-es";
+import {
+  displayedConfigurationAtom,
+  effectiveConfiguration,
+} from "./configuration";
 import { OverridingHotkeyProvider } from "../hotkeys/hotkeys";
 import { type Platform, resolvePlatform } from "../hotkeys/shortcuts";
 import { confirmedDocumentAtom } from "../session/active-notebook";
@@ -59,20 +63,23 @@ export function mergeConfig<T extends object>(...sources: object[]): T {
 }
 
 /**
- * Atom for storing the user config.
+ * Bootstrap configuration for pages without a notebook stream.
  */
 export const userConfigAtom = atom<UserConfig>(defaultUserConfig());
 
 export const configOverridesAtom = atom<{}>({});
 
-/** Canonical config from the current notebook stream and initial page. */
-export const notebookConfigAtom = atom<UserConfig | null>(null);
+/** Canonical config supplied by the initial page, including static exports. */
 export const pageNotebookConfigAtom = atom<UserConfig | null>(null);
 
 export const resolvedMarimoConfigAtom = atom<UserConfig>((get) => {
-  const resolved = get(notebookConfigAtom) ?? get(pageNotebookConfigAtom);
-  if (resolved !== null) {
-    return resolved;
+  const record = get(displayedConfigurationAtom);
+  if (record) {
+    return effectiveConfiguration(record);
+  }
+  const page = get(pageNotebookConfigAtom);
+  if (page !== null) {
+    return page;
   }
   const overrides = get(configOverridesAtom);
   const userConfig = get(userConfigAtom);
@@ -129,15 +136,10 @@ export const keymapPresetAtom = atom((get) => {
  * Returns the user config.
  */
 export function useUserConfig() {
-  return useAtom(userConfigAtom);
+  return [useAtomValue(resolvedMarimoConfigAtom)] as const;
 }
 
-export function useResolvedMarimoConfig() {
-  return [
-    useAtomValue(resolvedMarimoConfigAtom),
-    useSetAtom(userConfigAtom),
-  ] as const;
-}
+export const useResolvedMarimoConfig = useUserConfig;
 
 export function getResolvedMarimoConfig() {
   return store.get(resolvedMarimoConfigAtom);

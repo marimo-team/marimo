@@ -7,9 +7,6 @@ import { consoleObservers } from "../cells/execution-console";
 import { useReducerActions } from "../cells/cells";
 import { useStore } from "jotai";
 import { useEffect, useMemo } from "react";
-import { z } from "zod";
-import { notebookConfigAtom } from "../config/config";
-import { parseUserConfig } from "../config/config-schema";
 import useEvent from "react-use-event-hook";
 import type {
   NotificationMessage,
@@ -25,10 +22,6 @@ import {
   activeNotebookFrameAtom,
 } from "./active-notebook";
 import { createEditorBackend, type EditorBackendOptions } from "./backend";
-
-const ConfigurationMessage = z.object({
-  "marimo.configuration": z.object({ effective_config: z.unknown() }),
-});
 
 type Options = EditorBackendOptions & {
   onExecution: (execution: Execution) => void;
@@ -81,24 +74,6 @@ export function useNotebookReplica(options: Options): NotebookReplica {
     store.set(activeNotebookReplicaAtom, replica);
     const disconnect = replica.connect(backend, {
       ...consoleObservers({ addLogs, startCellConsole }, onExecution),
-      onConfiguration: (message) => {
-        if (store.get(activeNotebookReplicaAtom) !== replica) {
-          return;
-        }
-        if (message === null) {
-          store.set(notebookConfigAtom, null);
-          return;
-        }
-        const parsed = ConfigurationMessage.safeParse(message);
-        if (parsed.success) {
-          store.set(
-            notebookConfigAtom,
-            parseUserConfig(
-              parsed.data["marimo.configuration"].effective_config,
-            ),
-          );
-        }
-      },
       // The host validates the envelope, not the native notification contents.
       onNotification: (notification) => {
         const data = notification as NotificationMessage;

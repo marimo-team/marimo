@@ -13,6 +13,7 @@ import type {
   AnalysisOutput as Analysis,
   Attachment,
   BreakpointsOutput,
+  ConfigurationOutput,
   ExecutionOutput as HostExecution,
   Output as HostOutput,
   NotebookOutput,
@@ -28,6 +29,7 @@ import {
 } from "./connection";
 import { analysis } from "./resources/analysis";
 import { breakpoints } from "./resources/breakpoints";
+import { configuration } from "./resources/configuration";
 import { attachments } from "./resources/attachments";
 import { type Document, document } from "./resources/document";
 import {
@@ -126,6 +128,7 @@ export interface NotebookReplica {
   readonly backendAtom: Atom<NotebookBackend | null>;
   /** Breakpoints requested for the notebook. */
   readonly breakpointsAtom: Atom<BreakpointsOutput | null>;
+  readonly configurationAtom: Atom<ConfigurationOutput | null>;
   /** Live attachments, empty until the stream is ready or while disconnected. */
   readonly attachmentsAtom: Atom<readonly Attachment[]>;
   /** The notebook's runtime, null while it has none or the stream is not ready. */
@@ -155,8 +158,6 @@ export interface NotebookReplica {
     options: {
       /** Handle a native marimo notification. Its payload has not been validated. */
       onNotification: (notification: unknown) => void;
-      /** Canonical configuration snapshots, cleared when the stream resets. */
-      onConfiguration?: (configuration: unknown | null) => void;
       /** Observe an item for live logs and virtual files in an export. */
       onItem?: (record: HostExecution, item: Item, live: boolean) => void;
       /** Observe restored executions and live status changes for execution history. */
@@ -216,6 +217,7 @@ export function createNotebookReplica(
     analysis,
     attachments,
     breakpoints,
+    configuration,
     runtime,
     executions,
   });
@@ -343,6 +345,7 @@ export function createNotebookReplica(
     backendAtom,
     attachmentsAtom,
     breakpointsAtom: atom((get) => get(shownAtom).resources.breakpoints),
+    configurationAtom: atom((get) => get(shownAtom).resources.configuration),
     runtimeAtom,
     executionsAtom,
     resultsAtom,
@@ -354,7 +357,6 @@ export function createNotebookReplica(
     connected: NotebookBackend,
     {
       onNotification,
-      onConfiguration,
       onExecution,
       onItem,
       onOutput,
@@ -435,10 +437,6 @@ export function createNotebookReplica(
     }
 
     function apply(source: NotebookEvents<string>, event: EditorEvent) {
-      if (event.event === "marimo.configuration") {
-        onConfiguration?.(event.data);
-        return;
-      }
       if (event.event === "marimo") {
         const message = MarimoMessage.safeParse(event.data);
         if (message.success) {
@@ -455,7 +453,6 @@ export function createNotebookReplica(
         return;
       }
       if (event.event === "reset" || event.event === "notebook.removed") {
-        onConfiguration?.(null);
         pendingNotifications = [];
       }
       const before = store.get(streamAtom);
@@ -594,7 +591,6 @@ export function createNotebookReplica(
           current = undefined;
           store.set(backendAtom, null);
         }
-        onConfiguration?.(null);
         clear({ state: ConnectionState.NOT_STARTED });
       },
       reconnect,
