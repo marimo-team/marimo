@@ -1667,6 +1667,51 @@ export const CustomEvent = zod
 export type CustomEvent = zod.input<typeof CustomEvent>;
 export type CustomEventOutput = zod.output<typeof CustomEvent>;
 
+export const RuntimeInterruptRequested = zod.object({
+  runtime_id: RuntimeId,
+});
+
+export type RuntimeInterruptRequested = zod.input<
+  typeof RuntimeInterruptRequested
+>;
+export type RuntimeInterruptRequestedOutput = zod.output<
+  typeof RuntimeInterruptRequested
+>;
+
+export const RuntimeInterruptRequestedMessage = zod.object({
+  request: RuntimeInterruptRequested,
+  request_id: zod.string(),
+  time: Timestamp,
+});
+
+export type RuntimeInterruptRequestedMessage = zod.input<
+  typeof RuntimeInterruptRequestedMessage
+>;
+export type RuntimeInterruptRequestedMessageOutput = zod.output<
+  typeof RuntimeInterruptRequestedMessage
+>;
+
+export const RuntimeInterruptRequestedEvent = zod
+  .object({
+    event: zod.enum(["runtime.interrupt.requested"]),
+    id: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe("The resume cursor. Omitted on snapshot and reset events."),
+    data: RuntimeInterruptRequestedMessage,
+  })
+  .describe(
+    "The host accepted an interrupt for this runtime. Emitted when host event tracing is enabled.",
+  );
+
+export type RuntimeInterruptRequestedEvent = zod.input<
+  typeof RuntimeInterruptRequestedEvent
+>;
+export type RuntimeInterruptRequestedEventOutput = zod.output<
+  typeof RuntimeInterruptRequestedEvent
+>;
+
 export const ProjectRemovedMessage = zod
   .object({
     request_id: zod
@@ -2060,6 +2105,7 @@ export const Event = zod
     MarimoBreakpointsEvent,
     MarimoConfigurationEvent,
     CustomEvent,
+    RuntimeInterruptRequestedEvent,
     ProjectRemovedEvent,
     NotebookRemovedEvent,
     CellRemovedEvent,
@@ -2115,6 +2161,7 @@ export const NotebookStreamEvent = zod
     MarimoBreakpointsEvent,
     MarimoConfigurationEvent,
     CustomEvent,
+    RuntimeInterruptRequestedEvent,
     NotebookRemovedEvent,
     CellRemovedEvent,
     RuntimeRemovedEvent,
@@ -2776,6 +2823,9 @@ export type CreateNotebookRequest = zod.input<typeof CreateNotebookRequest>;
 export type CreateNotebookRequestOutput = zod.output<
   typeof CreateNotebookRequest
 >;
+
+/** Subscription kinds for events explicitly grouped by their feature. */
+export const eventKinds = { "runtime.interrupt.requested": "runtime" } as const;
 
 /** The shared removal payload used by earlier clients. */
 export const RemovedMessage = ProjectRemovedMessage.extend({

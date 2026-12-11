@@ -106,6 +106,7 @@ def run_in_container(
     port: int | None,
     container_engine: str,
     debug: bool = False,
+    trace_host_events: bool = False,
     execute_opengraph_generators: bool = False,
 ) -> None:
     host = "0.0.0.0"
@@ -115,6 +116,8 @@ def run_in_container(
     command = ["uvx", "marimo"]
     if debug:
         command.append("-d")
+    if trace_host_events:
+        command.append("--trace-host-events")
     command.extend(
         [mode, "--sandbox", "--no-token", "-p", str(port), "--host", host]
     )

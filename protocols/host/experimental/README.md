@@ -1,7 +1,8 @@
 # Experimental host protocol features
 
 Use the experimental entrypoint to build a host or client with features such as
-[document analysis](analysis/spec.md) and [custom event publication](emit/spec.md).
+[document analysis](analysis/spec.md), [custom event publication](emit/spec.md),
+and [host request traces](tracing/spec.md).
 These features may change between releases.
 
 ```ts
@@ -30,6 +31,13 @@ host-wide routes.
 For a feature that publishes objects, follow [analysis.ts](../../../packages/host-protocol/src/experimental/features/analysis.ts).
 The object definition also supplies its stream event. Expose schemas that
 consumers need to construct or decode through [Schemas.ts](../../../packages/host-protocol/src/experimental/Schemas.ts).
+
+For a request trace, declare the event in `notebook.events`. Set `kind`
+to the existing subscription group and add `debug: true` to the Effect
+declaration. For example, the interrupt trace uses `kind: "runtime"`.
+At the producer, check `sink.event_enabled(EventType)` before building the
+payload. With tracing off, the host skips that work and the request proceeds
+as usual. See [the interrupt trace declaration](../../../packages/host-protocol/src/experimental/features/interruptTrace.ts).
 
 Keep the spec, fixtures, and conformance tests under
 `protocols/host/experimental/<feature>/`, then [regenerate and check the bindings](../README.md#change-a-contract).

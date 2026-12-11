@@ -50,6 +50,7 @@ class _NotebookSink(Sink):
     """A notebook's sink: the run log sees each event, then the stream."""
 
     def __init__(self, stream: Stream, log: RunLog) -> None:
+        super().__init__(trace_host_events=stream.trace_host_events)
         self._stream = stream
         self._log = log
         # Publish initial state only after the host accepts the notebook.
@@ -72,7 +73,8 @@ class _NotebookSink(Sink):
 def _identity(event: RoutedEvent) -> tuple[type[Body], str]:
     assert isinstance(event.event, protocol.events.RecordEvent)
     body = event.event.record
-    assert not isinstance(body, (protocol.Host, protocol.Custom))
+    assert isinstance(body, protocol.events.SnapshotBody)
+    assert not isinstance(body, protocol.Host)
     if isinstance(body, (protocol.Document, protocol.Analysis)):
         return type(body), body.notebook_id
     return type(body), body.id
@@ -86,13 +88,16 @@ class Host:
         *,
         operations: Sequence[str],
         history: int = 1000,
+        trace_host_events: bool = False,
         retention: RetentionPolicy | None = None,
         clock: Callable[[], float] = monotonic,
     ) -> None:
         self.retention = retention or RetentionPolicy()
         self.clock = clock
         self._host = protocol.Host(operations=tuple(operations))
-        self._stream = Stream(history=history)
+        self._stream = Stream(
+            history=history, trace_host_events=trace_host_events
+        )
         # Lookups accept wire strings; stored objects carry branded IDs.
         self._projects: dict[str, protocol.Project] = {}
         self._records: dict[str, protocol.Notebook] = {}

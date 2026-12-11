@@ -1,6 +1,7 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import type * as Protocol from "../protocol.ts";
+import type { NotebookStreamEvent } from "../notebook/events.ts";
 import type { NotebookKind } from "../kinds.ts";
 import {
   composeResources,
@@ -18,14 +19,11 @@ type ControlName = "reset" | "notebook" | "notebook.removed";
 /**
  * The events a resource may handle for some kinds.
  *
- * Each kind contributes its record and removal events. `ready` marks the end
+ * Each kind contributes its records, removals, and grouped events. `ready` marks the end
  * of the snapshot and belongs to every kind.
  */
 export type NotebookResourceEvent<K extends NotebookKind = NotebookKind> =
-  Extract<
-    Exclude<Protocol.NotebookStreamEventOutput, { event: ControlName }>,
-    { event: K | `${K}.removed` | "ready" }
-  >;
+  Exclude<NotebookStreamEvent<K>, { event: ControlName }>;
 
 /**
  * One kind of object assembled from its events.

@@ -1,13 +1,14 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { type CatalogKind, catalogKinds } from "../kinds.ts";
+import { type CatalogKind, catalogEventNames } from "../kinds.ts";
+import type * as Protocol from "../protocol.ts";
 import { Events, type EventsOptions } from "../transport/events.ts";
 import type { Transport } from "../transport/frame.ts";
 import type { StreamEvent } from "../transport/stream.ts";
 
 /** An event delivered for the requested catalog kinds, plus ready and reset. */
 export type CatalogStreamEvent<K extends CatalogKind = CatalogKind> =
-  StreamEvent<K>;
+  StreamEvent<K, Protocol.CatalogStreamEventOutput>;
 
 /** How a catalog stream reaches its host and what it follows. */
 export interface CatalogEventsOptions<
@@ -23,11 +24,11 @@ export interface CatalogEventsOptions<
  */
 export class CatalogEvents<
   const K extends CatalogKind = CatalogKind,
-> extends Events<K> {
+> extends Events<K, Protocol.CatalogStreamEventOutput> {
   public constructor(
     source: string | URL | Transport,
     init: CatalogEventsOptions<K> = {},
   ) {
-    super(source, init, catalogKinds);
+    super(source, init, catalogEventNames);
   }
 }

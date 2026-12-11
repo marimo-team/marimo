@@ -6,6 +6,7 @@ export {
   Create,
   group,
   HostToken,
+  openApiOptions,
   RequestValidation,
   referencePolicy,
 } from "../Host.ts";

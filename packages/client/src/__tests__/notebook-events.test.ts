@@ -150,6 +150,35 @@ function unanswered() {
 }
 
 describe("NotebookEvents", () => {
+  it.each([
+    { kinds: undefined, expected: 1 },
+    { kinds: ["runtime"], expected: 1 },
+    { kinds: ["cell"], expected: 0 },
+  ])(
+    "filters interrupt traces by kind ($kinds)",
+    async ({ kinds, expected }) => {
+      const stream = body();
+      const events = new NotebookEvents(url, {
+        kinds,
+        fetch: answering(stream.response).fetch,
+      });
+      const received = collect(events);
+      stream.push(
+        'id: 1\nevent: runtime.interrupt.requested\ndata: {"request":{"runtime_id":"r1"},"request_id":"k1","time":"2026-12-10T09:00:00Z"}\n\n',
+      );
+      await vi.waitFor(() => expect(events.cursor).toBe("1"));
+      events.close();
+      expect(received).toHaveLength(expected);
+      expectTypeOf<NotebookStreamEvent<"runtime">["event"]>().toEqualTypeOf<
+        | "runtime"
+        | "runtime.removed"
+        | "runtime.interrupt.requested"
+        | "ready"
+        | "reset"
+      >();
+    },
+  );
+
   it("follows one run", async () => {
     const { fetch, sent } = answering();
     const events = new NotebookEvents(url, { runId: "r1", fetch });

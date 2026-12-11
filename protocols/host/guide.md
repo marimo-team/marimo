@@ -217,9 +217,7 @@ clients and server interfaces in other languages.
 import { Host } from "@marimo-team/host-protocol";
 import { OpenApi } from "effect/http-api";
 
-const document = OpenApi.fromApi(Host.Api, {
-  referencePolicy: Host.referencePolicy,
-});
+const document = OpenApi.fromApi(Host.Api, Host.openApiOptions);
 console.log(JSON.stringify(document, null, 2));
 ```
 

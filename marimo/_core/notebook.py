@@ -632,6 +632,13 @@ class Notebook:
         with self.sink.deferred():
             self._apply(self.executions.cancel_inputs(), request_id=request_id)
             self.backend.interrupt()
+            if request_id is not None and self.sink.event_enabled(
+                protocol.RuntimeInterruptRequestedEvent
+            ):
+                self._publish(
+                    protocol.RuntimeInterruptRequested(runtime_id=runtime.id),
+                    request_id,
+                )
         return Ok(runtime)
 
     def cancel(

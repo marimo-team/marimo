@@ -9,14 +9,53 @@ import * as Host from "../Host.ts";
 import * as P from "../api/Parameters.ts";
 import * as S from "../Schemas.ts";
 import { makeHostContract } from "../contract.ts";
+import { event } from "../internal/events.ts";
 import { defineFeature } from "../experimental/defineFeature.ts";
+import interruptTrace from "../experimental/features/interruptTrace.ts";
 import { defineHostExtension } from "../marimo/defineHostExtension.ts";
 import { notebookTags } from "./notebook-tags.ts";
 
 const { referencePolicy } = Host;
 const stable = OpenApi.fromApi(Host.Api, { referencePolicy });
-const experimental = OpenApi.fromApi(ExperimentalHost.Api, { referencePolicy });
+const experimental = OpenApi.fromApi(ExperimentalHost.Api, Host.openApiOptions);
 const schemas = stable.components.schemas;
+
+it("publishes the interrupt trace's filter and production metadata", () => {
+  expect(
+    experimental.components.schemas.RuntimeInterruptRequestedEvent,
+  ).toMatchObject({
+    "x-marimo-event-kind": "runtime",
+    "x-marimo-debug": true,
+  });
+  expect(schemas.RuntimeEvent).not.toHaveProperty("x-marimo-debug");
+});
+
+it("requires a trace to select an existing notebook kind", () => {
+  const [trace] = interruptTrace.notebookEvents;
+  const feature = defineFeature({
+    notebook: {
+      events: [trace.annotate({ "x-marimo-event-kind": "project" })],
+    },
+  });
+  expect(() => makeHostContract([feature])).toThrow(
+    "Unknown notebook event kind: project",
+  );
+});
+
+it("can group an ordinary occurrence without making it a debug trace", () => {
+  const [trace] = interruptTrace.notebookEvents;
+  const reported = event("runtime.reported", trace.fields.data, {
+    id: trace.fields.id,
+    kind: "runtime",
+  }).annotate({ identifier: "RuntimeReportedEvent" });
+  const { Api } = makeHostContract([
+    defineFeature({ notebook: { events: [reported] } }),
+  ]);
+  const schema = OpenApi.fromApi(Api, Host.openApiOptions).components.schemas
+    .RuntimeReportedEvent;
+  expect(schema).toHaveProperty("x-marimo-event-kind", "runtime");
+  expect(schema).not.toHaveProperty("x-marimo-debug");
+});
 
 it("closes request bodies and keeps other objects open", () => {
   const closed = Object.entries(schemas)

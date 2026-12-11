@@ -24,3 +24,10 @@ export type StreamEvent = typeof StreamEvent.Type;
 export const referencePolicy: SchemaRepresentation.ReferencePolicy = ({
   identifier,
 }) => identifier?.replace(/Encoded$/, "");
+
+/** Preserve host event metadata in the contract used by binding generators. */
+export const openApiOptions = {
+  referencePolicy,
+  includeAnnotationKey: (key: string) =>
+    key === "x-marimo-debug" || key === "x-marimo-event-kind",
+};

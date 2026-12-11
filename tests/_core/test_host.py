@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from typing import TYPE_CHECKING
+from unittest.mock import patch
 
 import pytest
 from msgspec import UNSET
@@ -130,6 +131,45 @@ def test_superseded_attempts_preserve_the_result_until_the_replacement_completes
     assert snapshots == []
     finish(notebook, successor)
     assert snapshots == [{("run", replacement.id), ("execution", "new")}]
+
+
+@pytest.mark.parametrize("trace_host_events", [False, True])
+async def test_interrupt_trace_on_the_notebook_stream(
+    trace_host_events: bool, backend: ScriptedBackend
+) -> None:
+    host = Host(operations=[], trace_host_events=trace_host_events)
+    host.update_project(project())
+    notebook = await add_notebook(host, record(), backend)
+    notebook.start()
+    runtime_id = runtime_id_of(notebook)
+    notebook.observe(be.Running(runtime_id))
+    cursor = host.events(notebook_id=notebook.id)[-1].event.id
+    assert isinstance(cursor, str)
+
+    live: list[RoutedEvent] = []
+    host.subscribe(live.append, notebook_id=notebook.id, kinds={"runtime"})
+    if trace_host_events:
+        notebook.interrupt(request_id="stop-1").unwrap()
+    else:
+        with patch.object(protocol, "RuntimeInterruptRequested") as payload:
+            notebook.interrupt(request_id="stop-1").unwrap()
+            payload.assert_not_called()
+    assert backend.calls[-1] == ("interrupt",)
+    assert names(live) == (
+        ["runtime.interrupt.requested"] if trace_host_events else []
+    )
+    for kinds in (None, {"runtime"}, {"cell"}):
+        resumed = host.events(cursor, notebook_id=notebook.id, kinds=kinds)
+        assert resumed[:-1] == ([] if kinds == {"cell"} else live)
+    assert "runtime.interrupt.requested" not in names(
+        host.events(notebook_id=notebook.id)
+    )
+    if trace_host_events:
+        trace = live[0].event
+        assert isinstance(trace, protocol.RuntimeInterruptRequestedEvent)
+        assert trace.data.request.runtime_id == runtime_id
+        assert trace.data.request_id == "stop-1"
+        assert trace.data.time is not UNSET
 
 
 async def test_catalog_snapshot_and_replay_exclude_runs(host: Host) -> None:

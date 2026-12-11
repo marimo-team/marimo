@@ -8,7 +8,7 @@ import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import { HttpApi, OpenApi } from "effect/http-api";
 import { Api as ExperimentalApi } from "../src/experimental/Host.ts";
-import { Api as StableApi, referencePolicy } from "../src/Host.ts";
+import { Api as StableApi, openApiOptions } from "../src/Host.ts";
 
 import { extensions } from "../src/marimo.ts";
 import { extensionModule, type NotebookExtension } from "./python/extension.ts";
@@ -33,11 +33,11 @@ const args = NodeUtil.parseArgs({
 // Operations need the groups and names that the OpenAPI document drops.
 const [document, api] = args.values.experimental
   ? [
-      OpenApi.fromApi(ExperimentalApi, { referencePolicy }),
+      OpenApi.fromApi(ExperimentalApi, openApiOptions),
       calls((visit) => HttpApi.reflect(ExperimentalApi, visit), options),
     ]
   : [
-      OpenApi.fromApi(StableApi, { referencePolicy }),
+      OpenApi.fromApi(StableApi, openApiOptions),
       calls((visit) => HttpApi.reflect(StableApi, visit), options),
     ];
 

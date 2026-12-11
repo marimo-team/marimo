@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from marimo import _loggers
 from marimo._config.manager import MarimoConfigManager, ScriptConfigReader
+from marimo._config.settings import GLOBAL_SETTINGS
 from marimo._core import protocol
 from marimo._core.document import Document, DocumentCell
 from marimo._core.errors import (
@@ -132,7 +133,8 @@ class SessionBridge(SessionEventListener):
         # app config, for the edit that caused it. Ends with the mirror.
         self._mirrored: dict[protocol.NotebookId, protocol.EditResponse] = {}
         self.host: Host = Host(
-            operations=OPERATIONS if manager.mode is SessionMode.EDIT else ()
+            operations=OPERATIONS if manager.mode is SessionMode.EDIT else (),
+            trace_host_events=GLOBAL_SETTINGS.TRACE_HOST_EVENTS,
         )
         self._extensions: dict[protocol.NotebookId, NotebookExtensions] = {}
         self._closed = False

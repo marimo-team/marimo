@@ -42,10 +42,10 @@ it.each(["stable", "catalog feature"] as const)(
         import { makeHostContract } from "./src/contract.ts";
         import { defineFeature } from "./src/experimental/defineFeature.ts";
         import { features } from "./src/experimental/index.ts";
-        import { referencePolicy } from "./src/Host.ts";
+        import { openApiOptions } from "./src/Host.ts";
         const badge = Schema.Struct({ label: Schema.String }).annotate({ identifier: "Badge" });
         const feature = defineFeature({ objects: [{ kind: "badge", schema: badge, streams: ["catalog"], removable: false }] });
-        console.log(JSON.stringify(OpenApi.fromApi(makeHostContract([...features, feature]).Api, { referencePolicy })));
+        console.log(JSON.stringify(OpenApi.fromApi(makeHostContract([...features, feature]).Api, openApiOptions)));
       `,
               ],
               { cwd: host },
@@ -91,11 +91,11 @@ it.each(["stable", "catalog feature"] as const)(
       import { EventStream } from ${JSON.stringify(stream)};
       assert.equal("Analysis" in Protocol, ${selection === "catalog feature"});
       assert.equal(Protocol.ObjectKind.options.includes("analysis"), ${selection === "catalog feature"});
-      const { catalogKinds, notebookKinds } = await import(${JSON.stringify(kinds)});
-      const catalog = new EventStream({}, catalogKinds);
+      const { catalogEventNames, notebookEventNames } = await import(${JSON.stringify(kinds)});
+      const catalog = new EventStream({}, catalogEventNames);
       const catalogEvents = [];
       catalog.subscribe(event => catalogEvents.push(event.event));
-      const stream = new EventStream({}, notebookKinds);
+      const stream = new EventStream({}, notebookEventNames);
       const received = [];
       stream.subscribe(event => received.push(event));
       const badge = { event: "badge", data: { badge: { label: "new" } } };

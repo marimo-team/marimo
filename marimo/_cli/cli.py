@@ -215,13 +215,23 @@ except Exception:
     default=False,
     help="Run in development mode; enables debug logs and server autoreload.",
 )
+@click.option(
+    "--trace-host-events",
+    is_flag=True,
+    help="Publish debug events on notebook host protocol streams.",
+)
 def main(
-    log_level: str, quiet: bool, yes: bool, development_mode: bool
+    log_level: str,
+    quiet: bool,
+    yes: bool,
+    development_mode: bool,
+    trace_host_events: bool,
 ) -> None:
     log_level = "DEBUG" if development_mode else log_level
     _loggers.set_level(log_level)
 
     GLOBAL_SETTINGS.DEVELOPMENT_MODE = development_mode
+    GLOBAL_SETTINGS.TRACE_HOST_EVENTS = trace_host_events
     GLOBAL_SETTINGS.QUIET = quiet
     GLOBAL_SETTINGS.YES = yes
     GLOBAL_SETTINGS.LOG_LEVEL = _loggers.log_level_string_to_int(log_level)
@@ -526,6 +536,7 @@ def edit(
             port=server_config.port,
             container_engine=container_engine,
             debug=GLOBAL_SETTINGS.DEVELOPMENT_MODE,
+            trace_host_events=GLOBAL_SETTINGS.TRACE_HOST_EVENTS,
         )
         return
 
@@ -1097,6 +1108,7 @@ def run(
             port=config_manager.get_config().server.port,
             container_engine=container_engine,
             debug=GLOBAL_SETTINGS.DEVELOPMENT_MODE,
+            trace_host_events=GLOBAL_SETTINGS.TRACE_HOST_EVENTS,
             execute_opengraph_generators=execute_opengraph_generators,
         )
         return

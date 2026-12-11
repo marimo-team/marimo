@@ -30,6 +30,7 @@ Body: TypeAlias = (
     | protocol.Project
     | protocol.Run
     | protocol.Runtime
+    | protocol.RuntimeInterruptRequested
     | protocol.Variable
 )
 SnapshotBody: TypeAlias = (
@@ -63,6 +64,7 @@ RecordEvent: TypeAlias = (
     | protocol.ProjectEvent
     | protocol.RunEvent
     | protocol.RuntimeEvent
+    | protocol.RuntimeInterruptRequestedEvent
     | protocol.VariableEvent
 )
 RemovableBody: TypeAlias = (
@@ -86,6 +88,15 @@ RemovalEvent: TypeAlias = (
     | protocol.RunRemovedEvent
     | protocol.RuntimeRemovedEvent
     | protocol.VariableRemovedEvent
+)
+
+EVENT_KINDS: dict[type[object], str] = {
+    protocol.RuntimeInterruptRequestedEvent: "runtime",
+}
+DEBUG_EVENTS: frozenset[type[object]] = frozenset(
+    [
+        protocol.RuntimeInterruptRequestedEvent,
+    ]
 )
 
 
@@ -181,6 +192,20 @@ def record(
             return protocol.RuntimeEvent(
                 protocol.RuntimeMessage(
                     runtime=value, request_id=request_id, time=time
+                )
+            )
+        case protocol.RuntimeInterruptRequested():
+            if isinstance(time, UnsetType):
+                raise ValueError(
+                    "RuntimeInterruptRequestedEvent requires an emission time"
+                )
+            if isinstance(request_id, UnsetType):
+                raise ValueError(
+                    "RuntimeInterruptRequestedEvent requires a request ID"
+                )
+            return protocol.RuntimeInterruptRequestedEvent(
+                protocol.RuntimeInterruptRequestedMessage(
+                    request=value, request_id=request_id, time=time
                 )
             )
         case protocol.Variable():

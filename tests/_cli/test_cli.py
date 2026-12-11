@@ -343,6 +343,39 @@ def test_cli_help_exit_code() -> None:
     assert p.returncode == 0
 
 
+@pytest.mark.parametrize(
+    ("mode", "options", "enabled"),
+    [
+        ("edit", [], False),
+        ("edit", ["--trace-host-events"], True),
+        ("run", ["--trace-host-events"], True),
+        ("edit", ["--log-level", "DEBUG"], False),
+        ("edit", ["--development-mode"], False),
+    ],
+)
+def test_cli_trace_host_events(
+    mode: str, options: list[str], enabled: bool
+) -> None:
+    from marimo._config.settings import GlobalSettings
+
+    settings = GlobalSettings()
+    with (
+        patch("marimo._cli.cli.GLOBAL_SETTINGS", settings),
+        patch("marimo._loggers.set_level"),
+        patch("marimo._cli.containers.launcher._run_request") as launch,
+    ):
+        result = CliRunner().invoke(
+            cli_main,
+            [*options, mode, "https://example.com/notebook.py", "--untrusted"],
+        )
+    assert result.exit_code == 0, result.output
+    assert settings.TRACE_HOST_EVENTS is enabled
+    child_argv = launch.call_args.args[0].argv
+    assert (
+        "--trace-host-events" in child_argv[: child_argv.index(mode)]
+    ) is enabled
+
+
 def test_cli_help_colored_output() -> None:
     """Test that help output renders correctly with colored classes."""
     from click.testing import CliRunner
