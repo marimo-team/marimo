@@ -221,8 +221,8 @@ def test_custom_events_are_on_the_notebook_stream_only(
     assert event.data.custom.data == {"hello": 1}
 
 
-def test_every_body_has_a_kind_a_stream_and_a_typed_event() -> None:
-    for body_type in get_args(protocol.events.Body):
+def test_every_snapshot_body_has_a_kind_a_stream_and_a_typed_event() -> None:
+    for body_type in get_args(protocol.events.SnapshotBody):
         kind = body_type.__name__.lower()
         event = Stream().publish(
             _blank(body_type),

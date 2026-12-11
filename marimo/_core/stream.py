@@ -137,7 +137,9 @@ class RoutedEvent:
         if isinstance(self.event, (protocol.ReadyEvent, protocol.ResetEvent)):
             return True
         if kinds is not None:
-            kind = event_name(self.event)
+            kind = protocol.events.EVENT_KINDS.get(type(self.event))
+            if kind is None:
+                kind = event_name(self.event)
             if isinstance(self.event, protocol.events.RemovalEvent):
                 kind = kind.removesuffix(".removed")
             if kind not in kinds:
@@ -154,6 +156,16 @@ class Sink(ABC):
     A `Stream` is a sink. A host can give a notebook one that observes
     each event before the stream records it.
     """
+
+    def __init__(self, *, trace_host_events: bool = False) -> None:
+        self.trace_host_events: bool = trace_host_events
+
+    def event_enabled(self, event_type: type[protocol.Event]) -> bool:
+        """Check before building a payload for a conditional event."""
+        return (
+            self.trace_host_events
+            or event_type not in protocol.events.DEBUG_EVENTS
+        )
 
     def append(self, event: RoutedEvent) -> RoutedEvent:
         """Record an event without requiring a public protocol type."""
@@ -216,7 +228,10 @@ class Stream(Sink):
     is published.
     """
 
-    def __init__(self, *, history: int = 1000) -> None:
+    def __init__(
+        self, *, history: int = 1000, trace_host_events: bool = False
+    ) -> None:
+        super().__init__(trace_host_events=trace_host_events)
         # Cursors name the stream that issued them, so a cursor from before
         # a restart resets instead of replaying another history.
         self._epoch = secrets.token_hex(4)

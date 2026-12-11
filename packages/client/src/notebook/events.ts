@@ -1,14 +1,16 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { type NotebookKind, notebookKinds } from "../kinds.ts";
+import { type NotebookKind, notebookEventNames } from "../kinds.ts";
 import type * as Protocol from "../protocol.ts";
 import { Events, type EventsOptions } from "../transport/events.ts";
 import type { NotebookTransport } from "../transport/frame.ts";
 import type { StreamEvent } from "../transport/stream.ts";
 
 /** An event delivered for the requested notebook kinds, plus ready and reset. */
-export type NotebookStreamEvent<K extends string = NotebookKind> =
-  StreamEvent<K>;
+export type NotebookStreamEvent<K extends string = NotebookKind> = StreamEvent<
+  K,
+  Protocol.NotebookStreamEventOutput
+>;
 
 /** How a notebook stream reaches its host and what it follows. */
 export interface NotebookEventsOptions<
@@ -27,7 +29,7 @@ export interface NotebookEventsOptions<
  */
 export class NotebookEvents<
   const K extends string = NotebookKind,
-> extends Events<K> {
+> extends Events<K, Protocol.NotebookStreamEventOutput> {
   public constructor(
     source: string | URL | NotebookTransport,
     init: NotebookEventsOptions<K> = {},
@@ -36,6 +38,6 @@ export class NotebookEvents<
       source = new URL(source);
       source.searchParams.set("run_id", init.runId);
     }
-    super(source, init, notebookKinds);
+    super(source, init, notebookEventNames);
   }
 }

@@ -1675,6 +1675,27 @@ else:
     )
 
 
+class RuntimeInterruptRequested(Struct, frozen=True):
+    runtime_id: RuntimeId
+
+
+class RuntimeInterruptRequestedMessage(Struct, frozen=True):
+    request: RuntimeInterruptRequested
+    request_id: str
+    time: Timestamp
+
+
+class RuntimeInterruptRequestedEvent(
+    Envelope[RuntimeInterruptRequestedMessage],
+    frozen=True,
+    tag_field="event",
+    tag="runtime.interrupt.requested",
+):
+    @property
+    def record(self) -> RuntimeInterruptRequested:
+        return self.data.request
+
+
 class RuntimeMessage(Struct, frozen=True):
     runtime: Runtime
     request_id: _RequestId | UnsetType = UNSET
@@ -1996,6 +2017,7 @@ Event: TypeAlias = Annotated[
     | VariableEvent
     | AnalysisEvent
     | CustomEvent
+    | RuntimeInterruptRequestedEvent
     | ProjectRemovedEvent
     | NotebookRemovedEvent
     | CellRemovedEvent
@@ -2027,6 +2049,7 @@ NotebookStreamEvent: TypeAlias = Annotated[
     | VariableEvent
     | AnalysisEvent
     | CustomEvent
+    | RuntimeInterruptRequestedEvent
     | NotebookRemovedEvent
     | CellRemovedEvent
     | RuntimeRemovedEvent

@@ -183,9 +183,11 @@ function events<
 }
 
 /** Derive the stream schemas from the published objects. */
-export function derive<const Objects extends ReadonlyArray<ObjectDefinition>>(
-  objects: Objects,
-) {
+export function derive<
+  const Objects extends ReadonlyArray<ObjectDefinition>,
+  const NotebookEvents extends ReadonlyArray<Schema.Constraint>,
+>(objects: Objects, notebookEvents: NotebookEvents) {
+  const occurrences = [CustomEvent, ...notebookEvents] as const;
   const kinds = (stream: StreamName) =>
     carriedBy(objects, stream).map((object) => object.kind);
   return {
@@ -193,13 +195,14 @@ export function derive<const Objects extends ReadonlyArray<ObjectDefinition>>(
       description: "Any event the catalog stream carries.",
       identifier: "CatalogStreamEvent",
     }),
-    NotebookStreamEvent: events(carriedBy(objects, "notebook"), [
-      CustomEvent,
-    ]).annotate({
+    NotebookStreamEvent: events(
+      carriedBy(objects, "notebook"),
+      occurrences,
+    ).annotate({
       description: "Any event a notebook stream carries.",
       identifier: "NotebookStreamEvent",
     }),
-    Event: events(objects, [CustomEvent]).annotate({
+    Event: events(objects, occurrences).annotate({
       description:
         "A record, removal, or control message from a host stream. The data is decoded JSON. Snapshot records and reset events omit the cursor, and ready and live events carry it. Unknown event names belong to later versions or host extensions.",
       identifier: "Event",

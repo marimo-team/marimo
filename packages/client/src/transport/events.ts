@@ -72,7 +72,8 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
  */
 export class Events<
   const K extends string = Protocol.ObjectKindOutput,
-> implements AsyncIterable<StreamEvent<K>> {
+  WireEvent = Protocol.EventOutput,
+> implements AsyncIterable<StreamEvent<K, WireEvent>> {
   /**
    * Settles when the stream closes.
    *
@@ -80,7 +81,7 @@ export class Events<
    * the host refuses the stream, sends an invalid event, or cannot be reached.
    */
   public readonly closed: Promise<void>;
-  readonly #stream: EventStream<K>;
+  readonly #stream: EventStream<K, WireEvent>;
   #status: Status = "connecting";
   readonly #controller = new AbortController();
   readonly #onStatus: ((status: Status) => void) | undefined;
@@ -91,7 +92,7 @@ export class Events<
   public constructor(
     source: string | URL | Transport,
     init: EventsOptions<K>,
-    kinds: readonly string[],
+    eventNames: readonly string[],
   ) {
     let transport: Transport;
     if (typeof source === "function") {
@@ -103,12 +104,12 @@ export class Events<
       }
       transport = sse(url, init);
     }
-    this.#stream = new EventStream<K>(
+    this.#stream = new EventStream<K, WireEvent>(
       {
         kinds: init.kinds,
         cursor: init.cursor,
       },
-      kinds,
+      eventNames,
     );
     this.#onStatus = init.onStatus;
     this.closed = new Promise((resolve, reject) => {
@@ -152,7 +153,7 @@ export class Events<
    * interrupt the stream.
    */
   public subscribe(
-    onEvent: (event: StreamEvent<K>) => void,
+    onEvent: (event: StreamEvent<K, WireEvent>) => void,
     onError?: (error: unknown) => void,
   ): () => void {
     let active = true;
@@ -186,8 +187,8 @@ export class Events<
    *
    * Leaving the loop early closes the stream.
    */
-  public [Symbol.asyncIterator](): AsyncIterator<StreamEvent<K>> {
-    const queue: StreamEvent<K>[] = [];
+  public [Symbol.asyncIterator](): AsyncIterator<StreamEvent<K, WireEvent>> {
+    const queue: StreamEvent<K, WireEvent>[] = [];
     const waiting: (() => void)[] = [];
     const wake = () => waiting.splice(0).forEach((resolve) => resolve());
     let ended: { error?: unknown } | undefined;

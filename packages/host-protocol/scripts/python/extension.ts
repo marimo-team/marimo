@@ -2,7 +2,7 @@
 
 /** Python bindings owned by one marimo notebook extension. */
 import { HttpApi, OpenApi } from "effect/http-api";
-import { referencePolicy } from "../../src/Host.ts";
+import { openApiOptions } from "../../src/Host.ts";
 import { makeHostContract } from "../../src/contract.ts";
 import { features } from "../../src/experimental/index.ts";
 import type { Feature } from "../../src/experimental/defineFeature.ts";
@@ -18,7 +18,7 @@ export function extensionModule(
   command: string,
 ) {
   const { Api } = makeHostContract([...features, extension]);
-  const doc = OpenApi.fromApi(Api, { referencePolicy });
+  const doc = OpenApi.fromApi(Api, openApiOptions);
   const record = carried(doc).records.find((r) => r.field === extension.name);
   if (!record) {
     throw new Error(`Missing retained record for ${extension.name}`);

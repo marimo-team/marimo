@@ -175,6 +175,15 @@ describe("CatalogEvents", () => {
     ).find((event) => event.event === "cell")!;
     const { transport } = scripted([
       ...snapshot,
+      {
+        event: "runtime.interrupt.requested",
+        id: "45",
+        data: {
+          request: { runtime_id: "r1" },
+          request_id: "k1",
+          time: "2026-12-10T09:00:00Z",
+        },
+      },
       { ...cell, id: "46" },
       { event: "host.removed", id: "47", data: {} },
     ]);
@@ -183,6 +192,9 @@ describe("CatalogEvents", () => {
     events.subscribe((event) => received.push(event));
     await vi.waitFor(() => expect(events.cursor).toBe("47"));
     expect(received).toEqual(snapshot);
+    expectTypeOf<CatalogStreamEvent<"runtime">["event"]>().toEqualTypeOf<
+      "runtime" | "runtime.removed" | "ready" | "reset"
+    >();
     events.close();
   });
 

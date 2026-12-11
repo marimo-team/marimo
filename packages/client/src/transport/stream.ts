@@ -9,17 +9,26 @@ type ExtensionEvent<Name extends string> = Name extends unknown
   ? { readonly event: Name; readonly data: unknown; readonly id?: string }
   : never;
 
+type GroupedEventName<K extends string> = {
+  [
+    Name in keyof typeof Protocol.eventKinds
+  ]: (typeof Protocol.eventKinds)[Name] extends K ? Name : never;
+}[keyof typeof Protocol.eventKinds];
+
 /**
  * An event a host stream delivers for the requested kinds.
  *
- * Selecting a kind includes its record and any removal event defined for it.
+ * Selecting a kind includes its records, removals, and grouped events.
  * `ready` and `reset` arrive for every stream. A kind the protocol does not
  * define arrives with its data unvalidated.
  */
-export type StreamEvent<K extends string = Protocol.ObjectKindOutput> =
+export type StreamEvent<
+  K extends string = Protocol.ObjectKindOutput,
+  WireEvent = Protocol.EventOutput,
+> =
   | Extract<
-      Protocol.EventOutput,
-      { event: K | `${K}.removed` | "ready" | "reset" }
+      WireEvent,
+      { event: K | GroupedEventName<K> | `${K}.removed` | "ready" | "reset" }
     >
   | ExtensionEvent<Exclude<K, Protocol.ObjectKindOutput>>;
 
@@ -52,6 +61,10 @@ const PROTOCOL_EVENTS = new Set<string>(
   Protocol.Event.options.flatMap((schema) => schema.shape.event.options),
 );
 
+const EVENT_KINDS = new Map<string, string>(
+  Object.entries(Protocol.eventKinds),
+);
+
 /** The envelope every stream event has, before its data is validated. */
 const Envelope = z.object({
   event: z.string().min(1),
@@ -81,22 +94,32 @@ export function report(error: unknown): void {
  * - Kinds that were not requested keep their place in the stream without
  *   being delivered.
  */
-export class EventStream<const K extends string = Protocol.ObjectKindOutput> {
+export class EventStream<
+  const K extends string = Protocol.ObjectKindOutput,
+  WireEvent = Protocol.EventOutput,
+> {
   #cursor: string | null;
   /** Whether events since the last reset have no cursor to resume from. */
   #rebuilding = false;
   readonly #wanted: ReadonlySet<string>;
-  readonly #listeners = new Set<(event: StreamEvent<K>) => void>();
+  readonly #listeners = new Set<(event: StreamEvent<K, WireEvent>) => void>();
 
-  public constructor(init: EventStreamOptions<K>, kinds: readonly string[]) {
+  public constructor(init: EventStreamOptions<K>, names: readonly string[]) {
     this.#cursor = init.cursor ?? null;
+    const kinds = new Set<string>(init.kinds);
+    const selected =
+      init.kinds === undefined
+        ? names
+        : names.filter((name) => {
+            const kind =
+              EVENT_KINDS.get(name) ?? name.replace(/\.removed$/, "");
+            return kinds.has(kind);
+          });
     this.#wanted = new Set([
       "ready",
       "reset",
-      ...(init.kinds ?? kinds).flatMap((kind) => {
-        const removed = `${kind}.removed`;
-        return PROTOCOL_EVENTS.has(removed) ? [kind, removed] : [kind];
-      }),
+      ...selected,
+      ...[...kinds].filter((kind) => !PROTOCOL_EVENTS.has(kind)),
     ]);
   }
 
@@ -115,7 +138,9 @@ export class EventStream<const K extends string = Protocol.ObjectKindOutput> {
    * Returns a function that stops calling it. A listener that throws does not
    * interrupt the stream.
    */
-  public subscribe(listener: (event: StreamEvent<K>) => void): () => void {
+  public subscribe(
+    listener: (event: StreamEvent<K, WireEvent>) => void,
+  ): () => void {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
   }
@@ -177,7 +202,7 @@ export class EventStream<const K extends string = Protocol.ObjectKindOutput> {
     }
     for (const listener of this.#listeners) {
       try {
-        listener(event as StreamEvent<K>);
+        listener(event as StreamEvent<K, WireEvent>);
       } catch (error) {
         report(error);
       }

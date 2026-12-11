@@ -18,6 +18,9 @@ export interface RecordEvent {
   readonly field: string;
   /** Whether the event describes an occurrence, which has a time. */
   readonly timed: boolean;
+  readonly requiresRequestId: boolean;
+  readonly kind: string | undefined;
+  readonly debug: boolean;
 }
 
 export interface Removal extends RecordEvent {
@@ -80,6 +83,7 @@ export function carried(document: unknown): {
   }
 
   const records = new Map<string, RecordEvent>();
+  const bodyOwners = new Map<string, string>();
   const removed: Array<
     readonly [kind: string, event: string, message: string]
   > = [];
@@ -108,11 +112,20 @@ export function carried(document: unknown): {
       throw new Error(`${message} must contain one required record`);
     }
     const [[field, body]] = fields;
+    const owner = bodyOwners.get(body);
+    if (owner !== undefined) {
+      throw new Error(`${owner} and ${tag} share the same record type ${body}`);
+    }
+    bodyOwners.set(body, tag);
     const others = Object.keys(properties(message)).filter(
       (key) => key !== field,
     );
     if (others.toSorted().join() !== "request_id,time") {
       throw new Error(`Unsupported event metadata in ${message}`);
+    }
+    const kind = schema(event)["x-marimo-event-kind"];
+    if (kind !== undefined && typeof kind !== "string") {
+      throw new Error(`Invalid subscription kind for ${event}`);
     }
     records.set(tag, {
       event,
@@ -120,6 +133,9 @@ export function carried(document: unknown): {
       body,
       field,
       timed: required(message).includes("time"),
+      requiresRequestId: required(message).includes("request_id"),
+      kind,
+      debug: schema(event)["x-marimo-debug"] === true,
     });
   }
 
@@ -184,6 +200,19 @@ RecordEvent: TypeAlias = ${union(all.map((record) => record.event))}
 RemovableBody: TypeAlias = ${union(removals.map((removal) => removal.body))}
 RemovalEvent: TypeAlias = ${union(removals.map((removal) => removal.event))}
 
+EVENT_KINDS: dict[type[object], str] = {
+${all
+  .filter((r) => r.kind !== undefined)
+  .map((r) => `    protocol.${r.event}: ${JSON.stringify(r.kind)},`)
+  .join("\n")}
+}
+DEBUG_EVENTS: frozenset[type[object]] = frozenset([
+${all
+  .filter((r) => r.debug)
+  .map((r) => `    protocol.${r.event},`)
+  .join("\n")}
+])
+
 def record(
     value: Body, *,
     request_id: str | UnsetType = UNSET,
@@ -198,6 +227,12 @@ ${all
         ? `
             if isinstance(time, UnsetType):
                 raise ValueError("${record.event} requires an emission time")`
+        : ""
+    }${
+      record.requiresRequestId
+        ? `
+            if isinstance(request_id, UnsetType):
+                raise ValueError("${record.event} requires a request ID")`
         : ""
     }
             return protocol.${record.event}(

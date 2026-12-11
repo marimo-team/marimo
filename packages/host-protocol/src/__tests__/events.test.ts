@@ -20,6 +20,27 @@ const analysis: unknown = JSON.parse(
 const analysisEvent = { event: "analysis", data: { analysis } };
 
 describe("scoped events", () => {
+  it("decodes interrupt traces on experimental notebook streams", () => {
+    const trace = {
+      event: "runtime.interrupt.requested",
+      id: "cursor-1",
+      data: {
+        request: { runtime_id: "r1" },
+        request_id: "interrupt-1",
+        time: "2026-01-01T00:00:00Z",
+      },
+    };
+    expect(Schema.is(ExperimentalNotebook.StreamEvent)(trace)).toBe(true);
+    expect(Schema.is(Notebook.StreamEvent)(trace)).toBe(false);
+    expect(Schema.is(Host.StreamEvent)(trace)).toBe(false);
+    expect(
+      Schema.is(ExperimentalNotebook.StreamEvent)({
+        ...trace,
+        data: { ...trace.data, request_id: undefined },
+      }),
+    ).toBe(false);
+  });
+
   it.each([
     [{ event: "host", data: { host: { operations: [] } } }, true, false],
     [{ event: "project.removed", data: { id: "p" } }, true, false],

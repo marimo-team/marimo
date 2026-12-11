@@ -219,7 +219,22 @@ try {
       `$1.brand("${id}");\ntype ${id} = zod.output<typeof ${id}>;\nexport type { ${id} };`,
     );
   }
+  const eventKinds: Record<string, string> = {};
   for (const [name, schema] of Object.entries(schemas)) {
+    if (typeof schema === "object" && "x-marimo-event-kind" in schema) {
+      const kind = schema["x-marimo-event-kind"];
+      const tag = "properties" in schema ? schema.properties?.event : undefined;
+      if (
+        typeof kind !== "string" ||
+        typeof tag !== "object" ||
+        !("enum" in tag) ||
+        tag.enum?.length !== 1 ||
+        typeof tag.enum[0] !== "string"
+      ) {
+        throw new Error(`Invalid subscription kind for ${name}`);
+      }
+      eventKinds[tag.enum[0]] = kind;
+    }
     // Orval emits every dictionary key as a string, even when OpenAPI
     // specifies the CellId schema in propertyNames.
     if (typeof schema === "object" && "properties" in schema) {
@@ -253,6 +268,10 @@ try {
       generated = generated.replace(declaration, "$1strictObject(");
     }
   }
+  generated += `
+/** Subscription kinds for events explicitly grouped by their feature. */
+export const eventKinds = ${JSON.stringify(eventKinds)} as const;
+`;
   if ("ProjectRemovedMessage" in schemas && !("RemovedMessage" in schemas)) {
     generated += `
 /** The shared removal payload used by earlier clients. */

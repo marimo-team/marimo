@@ -11,6 +11,7 @@ from marimo._utils.env import is_env_true
 @dataclass
 class GlobalSettings:
     DEVELOPMENT_MODE: bool = False
+    TRACE_HOST_EVENTS: bool = False
     QUIET: bool = False
     YES: bool = False
     CHECK_STATUS_UPDATE: bool = False

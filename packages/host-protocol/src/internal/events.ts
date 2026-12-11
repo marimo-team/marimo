@@ -33,6 +33,23 @@ export function event<
   const Name extends string,
   Data extends Schema.Constraint,
   Id extends Schema.Constraint,
->(name: Name, data: Data, options: { readonly id: Id }) {
-  return Schema.Struct({ event: Schema.Literal(name), id: options.id, data });
+>(
+  name: Name,
+  data: Data,
+  options: { readonly id: Id } & (
+    | { readonly kind: string; readonly debug?: true }
+    | { readonly kind?: never; readonly debug?: never }
+  ),
+) {
+  const envelope = Schema.Struct({
+    event: Schema.Literal(name),
+    id: options.id,
+    data,
+  });
+  return options.kind !== undefined
+    ? envelope.annotate({
+        "x-marimo-event-kind": options.kind,
+        "x-marimo-debug": options.debug,
+      })
+    : envelope;
 }
