@@ -79,12 +79,24 @@ describe("deferred notebook preview", () => {
     async (change) => {
       const { preview, ready, live, liveCell } = example();
       const first = preview.runCell("a");
-      if (change === "deleted") live.cells.delete(liveCell.id);
-      if (change === "changed") liveCell.code = "2 + 2";
-      if (change === "hidden source") liveCell.code = null;
-      if (change === "other notebook") live.notebookKey = "other";
+      if (change === "deleted") {
+        live.cells.delete(liveCell.id);
+      }
+      if (change === "changed") {
+        liveCell.code = "2 + 2";
+      }
+      if (change === "hidden source") {
+        liveCell.code = null;
+      }
+      if (change === "other notebook") {
+        live.notebookKey = "other";
+      }
       ready.resolve(live);
-      await expect(first).rejects.toThrow();
+      await expect(first).rejects.toThrow(
+        change === "other notebook"
+          ? "active notebook changed"
+          : "saved cell has changed",
+      );
       expect(live.client.run).not.toHaveBeenCalled();
     },
   );
@@ -95,7 +107,7 @@ describe("deferred notebook preview", () => {
     await Promise.resolve();
     controller.abort();
     ready.resolve(live);
-    await expect(first).rejects.toThrow();
+    await expect(first).rejects.toMatchObject({ name: "AbortError" });
     expect(live.client.run).not.toHaveBeenCalled();
   });
 

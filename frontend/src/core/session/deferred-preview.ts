@@ -83,10 +83,13 @@ export function createDeferredPreview(
     async runCell(id: string) {
       host.signal.throwIfAborted();
       const pending = runs.get(id);
-      if (pending) return pending;
+      if (pending) {
+        return pending;
+      }
       const saved = snapshot.cells.find((cell) => cell.id === id);
-      if (!saved || saved.code === null || saved.config.disabled)
+      if (!saved || saved.code === null || saved.config.disabled) {
         throw new Error("This preview cell cannot run.");
+      }
       const run = runSavedCell(saved).finally(() => runs.delete(id));
       runs.set(id, run);
       return run;
