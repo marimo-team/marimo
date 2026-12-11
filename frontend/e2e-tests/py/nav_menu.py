@@ -33,5 +33,35 @@ def _(mo):
     return
 
 
+@app.cell
+def _(mo):
+    mo.sidebar(
+        [
+            mo.nav_menu(
+                {
+                    "#section1": "First page",
+                    "Pages": {"#section2": "Second page"},
+                    "https://marimo.io": "External page",
+                },
+                orientation="vertical",
+            ),
+            mo.ui.text(label="Filter"),
+        ]
+    )
+    return
+
+
+@app.cell
+def _(mo):
+    mo.routes(
+        {
+            "#section1": lambda: mo.md("First page content"),
+            "#section2": lambda: mo.md("Second page content"),
+            mo.routes.CATCH_ALL: lambda: mo.md("Choose a page"),
+        }
+    )
+    return
+
+
 if __name__ == "__main__":
     app.run()
