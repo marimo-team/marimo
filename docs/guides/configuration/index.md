@@ -22,7 +22,7 @@ To view the configuration values being used:
 marimo config show
 ```
 
-Pass a notebook path to include its project settings and script metadata:
+Pass a notebook path to include its project settings and notebook metadata:
 
 ```bash
 marimo config show notebook.py
@@ -64,19 +64,24 @@ The configuration sources are listed below **in order, from lowest to highest pr
 
     For a file-browser configuration example, see [additional file browser roots](../editor_features/panels.md#additional-file-browser-roots).
 
-3. <a id="script-metadata-configuration"></a>**Script metadata configuration in notebook**
+3. <a id="script-metadata-configuration"></a>**Notebook metadata configuration**
 
-    Put configuration in a [PEP 723](https://peps.python.org/pep-0723/) script block
-    at the top of a notebook to override project and user settings for that notebook:
+    Put configuration in a marimo-owned block at the top of a notebook to override
+    project and user settings for that notebook:
 
     ```python
-    # /// script
-    # [tool.marimo.display]
+    # /// marimo
+    # [display]
     # theme = "dark"
     # ///
     ```
 
-    Changes require a server restart. Script metadata supports a subset of options:
+    This block does not opt the notebook into an isolated script environment.
+    Existing `[tool.marimo]` settings in PEP 723 `script` blocks remain supported;
+    settings in a `marimo` block take precedence. The editor writes settings to
+    the `marimo` block, including the SQL output setting saved at notebook creation.
+
+    Changes require a server restart. Notebook metadata supports a subset of options:
     settings that access credentials or external services, such as the `ai`, `mcp`,
     `completion`, `secrets`, and `server` sections, are ignored. It also ignores
     `runtime.auto_instantiate` and `experimental.isolate_apps`.

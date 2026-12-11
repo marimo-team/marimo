@@ -11,8 +11,8 @@ To include a custom HTML head file, set `display.html_head_file` to its relative
 This will be reflected in your notebook file:
 
 ```python
-# /// script
-# [tool.marimo.display]
+# /// marimo
+# [display]
 # html_head_file = "head.html"
 # ///
 ```

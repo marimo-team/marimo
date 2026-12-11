@@ -18,7 +18,6 @@ from marimo._config.manager import (
 from marimo._config.notebook import read_notebook_config
 from marimo._config.notebook_store import NotebookConfigStore
 from marimo._config.store import MemoryConfigStore
-from marimo._environments import script_metadata
 from marimo._session.notebook import AppFileManager
 
 
@@ -176,9 +175,7 @@ def test_unnamed_store_edits_survive_first_save_and_keep_store_identity(
     assert store is manager.config_store
     assert store.source == tmp_path / "notebook.py"
     assert (
-        script_metadata.loads((tmp_path / "notebook.py").read_text())["tool"][
-            "marimo"
-        ]
+        read_notebook_config((tmp_path / "notebook.py").read_text())
         == store.read()
     )
 

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Annotated, Any, get_args, get_origin
 from msgspec import Meta
 from msgspec.structs import fields
 
+from marimo._config.config import merge_config_dict
 from marimo._config.config_schema import MarimoConfig
 from marimo._config.deprecations import CONFIG_ALIASES, legacy_app_settings
 from marimo._config.resolver import config_paths
@@ -36,6 +37,55 @@ def creation_config(config: MarimoConfig) -> dict[str, Any]:
     return collect(config)
 
 
+def _remove_paths(
+    config: MutableMapping[str, Any], paths: tuple[ConfigPath, ...]
+) -> None:
+    for path in paths:
+        target = config
+        parents = []
+        for key in path[:-1]:
+            parents.append((target, key))
+            nested = target.get(key)
+            if not isinstance(nested, MutableMapping):
+                break
+            target = nested
+        else:
+            target.pop(path[-1], None)
+            if len(path) == 2:
+                for old, new in CONFIG_ALIASES.get(path[0], {}).items():
+                    if new == path[1]:
+                        target.pop(old, None)
+            for parent, key in reversed(parents):
+                if parent.get(key) == {}:
+                    parent.pop(key, None)
+
+
+def _remove_legacy_settings(header: str, paths: tuple[ConfigPath, ...]) -> str:
+    import tomlkit
+
+    match, text = script_metadata._manifest_text(header)
+    if match is None or not paths:
+        return header
+    document = tomlkit.parse(text)
+    tool = document.get("tool", {})
+    if not isinstance(tool, MutableMapping):
+        return header
+    marimo = tool.get("marimo")
+    if not isinstance(marimo, MutableMapping):
+        return header
+    _remove_paths(marimo, paths)
+    if not marimo:
+        tool.pop("marimo", None)
+        if not tool:
+            document.pop("tool", None)
+    updated = tomlkit.dumps(document)
+    if updated == text:
+        return header
+    # The presence of a script block selects its execution environment.
+    block = script_metadata.wrap_block(updated)
+    return script_metadata.replace_block(header, block)
+
+
 def update_config_header(
     header: str,
     patch: dict[str, Any],
@@ -45,6 +95,7 @@ def update_config_header(
 ) -> str:
     import tomlkit
 
+    paths = (*config_paths(patch), *unset)
     if markdown:
         from marimo._utils import yaml
         from marimo._utils.inline_script_metadata import (
@@ -55,55 +106,52 @@ def update_config_header(
         if not isinstance(frontmatter, dict):
             frontmatter = {"header": header}
         headers = get_headers_from_frontmatter(frontmatter)
-        current = headers["pyproject"] or headers["header"]
-        updated = update_config_header(current, patch, unset=unset)
+        updated = update_config_header(headers["header"], patch, unset=unset)
         if updated:
-            if headers["pyproject"] or not headers["header"]:
-                frontmatter["pyproject"] = script_metadata._manifest_text(
-                    updated
-                )[1]
-            else:
-                frontmatter["header"] = updated
-        for name in legacy_app_settings((*config_paths(patch), *unset)):
+            frontmatter["header"] = updated
+        else:
+            frontmatter.pop("header", None)
+        if headers["pyproject"]:
+            legacy = _remove_legacy_settings(headers["pyproject"], paths)
+            if legacy != headers["pyproject"]:
+                text = script_metadata._manifest_text(legacy)[1]
+                frontmatter["pyproject"] = (
+                    legacy
+                    if str(frontmatter["pyproject"]).startswith("# /// script")
+                    or not text.strip()
+                    else text
+                )
+        for name in legacy_app_settings(paths):
             frontmatter.pop(name, None)
         return yaml.dump(frontmatter, sort_keys=False)
 
-    match, text = script_metadata._manifest_text(header)
+    header = _remove_legacy_settings(header, paths)
+    match, text = script_metadata._manifest_text(header, block_type="marimo")
     if match is None and not patch:
         return header
     document = tomlkit.parse(text)
-    tool = (
-        document.setdefault("tool", {}) if patch else document.get("tool", {})
-    )
-    marimo = tool.setdefault("marimo", {}) if patch else tool.get("marimo", {})
-    for path in unset:
-        target: Any = marimo
-        parents = []
-        for key in path[:-1]:
-            parents.append((target, key))
-            target = target.get(key, {})
-            if not isinstance(target, MutableMapping):
-                break
-        else:
-            target.pop(path[-1], None)
-            if len(path) == 2:
-                for old, new in CONFIG_ALIASES.get(path[0], {}).items():
-                    if new == path[1]:
-                        target.pop(old, None)
-            for parent, key in reversed(parents):
-                if parent.get(key) == {}:
-                    parent.pop(key, None)
-    if not patch and not marimo:
-        tool.pop("marimo", None)
-        if not tool:
-            document.pop("tool", None)
+    _remove_paths(document, unset)
     for section, values in patch.items():
-        table = marimo.setdefault(section, {})
+        table = document.setdefault(section, {})
         for key, value in values.items():
+            for old, new in CONFIG_ALIASES.get(section, {}).items():
+                if new == key:
+                    table.pop(old, None)
             table[key] = value
-    block = script_metadata.wrap_block(tomlkit.dumps(document))
+    block = (
+        script_metadata.wrap_block(
+            tomlkit.dumps(document), block_type="marimo"
+        )
+        if document
+        else ""
+    )
     if match is not None:
-        return script_metadata.replace_block(header, block)
+        return script_metadata.replace_block(
+            header, block, block_type="marimo"
+        )
+    if header.startswith("#!"):
+        shebang, _, rest = header.partition("\n")
+        return f"{shebang}\n{block}\n{rest}"
     return block + "\n" + header
 
 
@@ -112,6 +160,7 @@ def read_notebook_config(
 ) -> dict[str, Any]:
     from marimo._config.reader import sanitize_script_metadata_config
 
+    legacy_header = header
     if markdown:
         from marimo._utils import yaml
         from marimo._utils.inline_script_metadata import (
@@ -121,7 +170,18 @@ def read_notebook_config(
         frontmatter = yaml.load(header) if header else {}
         if isinstance(frontmatter, dict):
             headers = get_headers_from_frontmatter(frontmatter)
-            header = headers["pyproject"] or headers["header"]
-    return sanitize_script_metadata_config(
-        script_metadata.loads(header) or {}, location=location
+            legacy_header = headers["pyproject"] or headers["header"]
+            header = headers["header"]
+    legacy = sanitize_script_metadata_config(
+        script_metadata.loads(legacy_header) or {}, location=location
     )
+    owned = sanitize_script_metadata_config(
+        {
+            "tool": {
+                "marimo": script_metadata.loads(header, block_type="marimo")
+                or {}
+            }
+        },
+        location=location,
+    )
+    return merge_config_dict(legacy, owned)

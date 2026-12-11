@@ -665,3 +665,102 @@ def test_manifest_replacement_preserves_crlf_notebook_code(
         path.read_bytes()
         == b'# /// script\r\n# [tool.custom]\r\n# value = 1\r\n# ///\r\nprint("keep")\r\n'
     )
+
+
+@pytest.mark.parametrize("owned_first", [True, False])
+def test_script_edits_preserve_marimo_block(
+    tmp_path: Path, owned_first: bool
+) -> None:
+    owned = script_metadata.wrap_block(
+        '[display]\nnotebook_width = "full"', block_type="marimo"
+    )
+    dependency = script_metadata.dumps({"dependencies": ["marimo"]})
+    blocks = [owned, dependency] if owned_first else [dependency, owned]
+    code = "\n".join(blocks) + "\nprint('hello')\n"
+    path = tmp_path / "notebook.py"
+    path.write_text(code)
+    manifest = script_metadata.read_manifest(str(path))
+    script_metadata.write_manifest(
+        str(path), 'dependencies = ["marimo", "numpy"]', previous=manifest
+    )
+    updated = path.read_text()
+    assert owned in updated
+    assert script_metadata.loads(updated)["dependencies"] == [
+        "marimo",
+        "numpy",
+    ]
+    assert "print('hello')" in updated
+    replaced = script_metadata.replace_block(
+        code, script_metadata.dumps({"dependencies": []})
+    )
+    assert owned in replaced
+    assert script_metadata.loads(replaced) == {"dependencies": []}
+    assert script_metadata._metadata_block(str(path)).startswith(
+        "# /// script\n"
+    )
+
+
+def test_copy_metadata_copies_script_block_only(tmp_path: Path) -> None:
+    owned = script_metadata.wrap_block(
+        '[runtime]\nsql_output = "native"', block_type="marimo"
+    )
+    source = tmp_path / "source.py"
+    target = tmp_path / "target.py"
+    source.write_text(
+        owned + "\n" + script_metadata.dumps({"dependencies": ["marimo"]})
+    )
+    target.write_text(
+        owned + "\n" + script_metadata.dumps({"dependencies": []})
+    )
+    script_metadata.copy_metadata(str(source), str(target))
+    assert target.read_text().count("# /// marimo") == 1
+    assert script_metadata.loads(target.read_text()) == {
+        "dependencies": ["marimo"]
+    }
+    assert owned in target.read_text()
+
+
+def test_sandbox_initialization_preserves_owned_block(tmp_path: Path) -> None:
+    owned = script_metadata.wrap_block(
+        '[runtime]\nsql_output = "native"', block_type="marimo"
+    )
+    path = tmp_path / "notebook.py"
+    path.write_text(owned + "\nimport marimo\n")
+    script_metadata.ensure_metadata_block(str(path))
+    assert owned in path.read_text()
+    assert script_metadata.loads(path.read_text()) == {"dependencies": []}
+
+
+def test_dependency_rollback_preserves_newer_notebook_settings(
+    tmp_path: Path,
+) -> None:
+    owned = script_metadata.wrap_block(
+        '[display]\nnotebook_width = "full"', block_type="marimo"
+    )
+    path = tmp_path / "notebook.py"
+    path.write_text(
+        owned + "\n" + script_metadata.dumps({"dependencies": ["marimo"]})
+    )
+
+    def fail_to_resolve() -> None:
+        with script_metadata.metadata_transaction(str(path)):
+            changed = script_metadata.replace_block(
+                path.read_text(),
+                script_metadata.dumps({"dependencies": ["numpy"]}),
+            )
+            changed = script_metadata.replace_block(
+                changed,
+                owned.replace('"full"', '"compact"'),
+                block_type="marimo",
+            )
+            path.write_text(changed)
+            raise RuntimeError("Failed to resolve")
+
+    with pytest.raises(RuntimeError, match="Failed to resolve"):
+        fail_to_resolve()
+    assert script_metadata.loads(path.read_text()) == {
+        "dependencies": ["marimo"]
+    }
+    assert script_metadata.loads(path.read_text(), block_type="marimo") == {
+        "display": {"notebook_width": "compact"}
+    }
