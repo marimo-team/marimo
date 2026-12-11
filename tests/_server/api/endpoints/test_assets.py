@@ -32,6 +32,7 @@ from marimo._server.workspace import (
     SingleFileWorkspace,
 )
 from marimo._session.model import SessionMode
+from marimo._session.virtual_files import SessionVirtualFiles
 from marimo._utils.http import HTTPException
 from marimo._utils.marimo_path import MarimoPath
 from tests._server.conftest import get_user_config_manager
@@ -48,8 +49,6 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from starlette.testclient import WebSocketTestSession
-
-    from marimo._session import Session
 
 
 def test_index(client: TestClient) -> None:
@@ -516,7 +515,7 @@ def test_vfile_auth_enabled_rejects_unauthenticated(
 
 
 @pytest.fixture
-def file_session(client: TestClient) -> Iterator[Session]:
+def session_files(client: TestClient) -> Iterator[SessionVirtualFiles]:
     from marimo._types.ids import SessionId
     from tests._server.api.endpoints.ws_helpers import receive_until
 
@@ -526,11 +525,13 @@ def file_session(client: TestClient) -> Iterator[Session]:
         receive_until("kernel-ready", websocket)
         session = get_session_manager(client).get_session(SessionId("files"))
         assert session is not None
-        yield session
+        files = session.extensions.get(SessionVirtualFiles)
+        assert files is not None
+        yield files
 
 
 def test_vfile_large_streaming(
-    client: TestClient, file_session: Session
+    client: TestClient, session_files: SessionVirtualFiles
 ) -> None:
     """Regression test: large virtual files must stream without
     Content-Length mismatch (h11 LocalProtocolError).
@@ -552,9 +553,7 @@ def test_vfile_large_streaming(
         data = b"x" * (2 * 1024 * 1024)
         filename = "test-large.js"
         storage.store(filename, data)
-        file_session.virtual_files.apply(
-            FileRegistration(filename, len(data), False)
-        )
+        session_files.apply(FileRegistration(filename, len(data), False))
         byte_length = len(data)
 
         response = client.get(
@@ -575,7 +574,7 @@ def test_vfile_large_streaming(
 
 
 def test_vfile_range_requests(
-    client: TestClient, file_session: Session
+    client: TestClient, session_files: SessionVirtualFiles
 ) -> None:
     """Virtual files must support HTTP Range requests so that Safari can
     play media (audio/video) — Safari's <audio> element refuses to load
@@ -598,9 +597,7 @@ def test_vfile_range_requests(
         data = bytes(range(256)) * 8  # 2048 bytes of deterministic content
         filename = "test-audio.wav"
         storage.store(filename, data)
-        file_session.virtual_files.apply(
-            FileRegistration(filename, len(data), False)
-        )
+        session_files.apply(FileRegistration(filename, len(data), False))
         byte_length = len(data)
         url = f"/@file/{byte_length}-{filename}"
 
@@ -673,7 +670,7 @@ def test_vfile_range_requests(
 
 def test_vfile_download_query_param_sets_content_disposition(
     client: TestClient,
-    file_session: Session,
+    session_files: SessionVirtualFiles,
 ) -> None:
     """`?download=1` forces Content-Disposition: attachment so the browser
     saves the response instead of rendering it inline. This covers iframed
@@ -692,9 +689,7 @@ def test_vfile_download_query_param_sets_content_disposition(
         data = b'[{"a": 1}]'
         filename = "data.json"
         storage.store(filename, data)
-        file_session.virtual_files.apply(
-            FileRegistration(filename, len(data), False)
-        )
+        session_files.apply(FileRegistration(filename, len(data), False))
         byte_length = len(data)
 
         # Without ?download=1 — no Content-Disposition.
@@ -731,7 +726,7 @@ def test_vfile_download_query_param_sets_content_disposition(
 
 
 def test_vfile_registered_reads(
-    client: TestClient, file_session: Session
+    client: TestClient, session_files: SessionVirtualFiles
 ) -> None:
     from starlette.testclient import TestClient as Browser
 
@@ -746,7 +741,7 @@ def test_vfile_registered_reads(
     url = f"/@file/5-{filename}"
     try:
         assert client.get(url, headers=token_header()).status_code == 404
-        file_session.virtual_files.apply(FileRegistration(filename, 5, True))
+        session_files.apply(FileRegistration(filename, 5, True))
         assert client.get(url, headers=token_header()).content == b"hello"
         assert (
             client.get(

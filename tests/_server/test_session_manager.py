@@ -61,7 +61,6 @@ def mock_session_consumer():
 @pytest.fixture
 def mock_session():
     session = Mock(spec=Session)
-    session.virtual_files = SessionVirtualFiles()
     session.initialization_id = "test_init_id"
     session.session_cache_manager = None
     session.room = Room()
@@ -1188,7 +1187,6 @@ async def test_closed_startup_cannot_be_attached(
         assert not session_manager.sessions
 
         replacement = Mock(spec=Session)
-        replacement.virtual_files = SessionVirtualFiles()
         replacement.room = Room()
         replacement.connect_consumer.side_effect = (
             replacement.room.add_consumer
@@ -1218,39 +1216,64 @@ async def test_closed_startup_cannot_be_attached(
         await session_manager.shutdown()
 
 
-async def test_virtual_files_follow_session_membership(
+async def test_startup_preserves_session_that_claimed_id(
+    session_manager: SessionManager,
+    mock_session: Session,
+    mock_session_consumer: SessionConsumer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from marimo._session.managers.ipc import KernelStartupError
+    from marimo._session.session import SessionImpl
+
+    new_session = Mock(spec=Session)
+
+    async def create(**_kwargs: object) -> Session:
+        add_session(session_manager, session_id, mock_session)
+        return new_session
+
+    monkeypatch.setattr(SessionImpl, "create", create)
+    with pytest.raises(KernelStartupError, match="Session ID already in use"):
+        await session_manager.create_session(
+            session_id, mock_session_consumer, {}, NEW_FILE, False, main=True
+        )
+    assert session_manager.get_session(session_id) is mock_session
+    new_session.close.assert_called_once()
+    mock_session.close.assert_not_called()
+
+
+def test_virtual_files_follow_extension_lifetime(
     session_manager: SessionManager, mock_session: Session
 ) -> None:
     from marimo._runtime.virtual_file.storage import FileRegistration
+    from marimo._session.events import SessionEventBus
 
-    repo = session_manager._repository
-    original, replacement = SessionId("original"), SessionId("replacement")
-    other = Mock(spec=Session)
-    other.virtual_files = SessionVirtualFiles()
+    owner, other = (
+        SessionVirtualFiles(session_manager._virtual_files) for _ in range(2)
+    )
+    events = SessionEventBus()
+    owner.on_attach(mock_session, events)
+    other.on_attach(Mock(spec=Session), events)
     plot = FileRegistration("plot.png", 9, False)
-    text = FileRegistration("notes.txt", 17, False)
-
-    # Files can arrive before the repository sees the session.
-    mock_session.virtual_files.apply(plot)
-    await repo.add(original, mock_session)
-    await repo.add(replacement, other)
+    revoke = FileRegistration(plot.filename, None, False)
+    owner.apply(plot)
     assert session_manager.get_virtual_file(plot.filename) == plot
 
-    # Colliding registrations and revocations cannot displace the owner.
-    other.virtual_files.apply(FileRegistration(plot.filename, 10, True))
-    other.virtual_files.apply(FileRegistration(plot.filename, None, True))
-    assert plot.filename not in other.virtual_files.records
+    other.apply(FileRegistration(plot.filename, 10, True))
+    other.apply(revoke)
+    with pytest.raises(KeyError):
+        other.read(plot.filename, 9)
+    with pytest.raises(KeyError):
+        owner.read(plot.filename, 8)
     assert session_manager.get_virtual_file(plot.filename) == plot
 
-    other.virtual_files.apply(text)
-    assert await repo.update_session_id(original, replacement)
-    assert session_manager.get_virtual_file(text.filename) is None
-    assert session_manager.get_virtual_file(plot.filename) == plot
-
-    await repo.clear()
+    owner.on_detach()
     assert session_manager.get_virtual_file(plot.filename) is None
-    await repo.add(original, mock_session)
-    mock_session.virtual_files.close()
-    mock_session.virtual_files.apply(plot)
-    assert not mock_session.virtual_files.records
+    other.apply(plot)
+    owner.apply(revoke)
+    owner.on_detach()
+    with pytest.raises(KeyError):
+        owner.read(plot.filename, 9)
+    assert session_manager.get_virtual_file(plot.filename) == plot
+    other.on_detach()
+    owner.apply(plot)
     assert session_manager.get_virtual_file(plot.filename) is None

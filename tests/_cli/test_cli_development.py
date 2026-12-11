@@ -26,7 +26,7 @@ def _normalize_union_order(schema: Any) -> Any:
     return schema
 
 
-def test_print_routes_includes_wrapped_mounts() -> None:
+def test_print_routes_includes_export_routes() -> None:
     from click.testing import CliRunner
 
     from marimo._cli.development.commands import print_routes

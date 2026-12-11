@@ -3,57 +3,48 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    from collections.abc import Mapping
+from marimo._runtime.virtual_file.storage import FileRegistration
 
-    from marimo._runtime.virtual_file.storage import FileRegistration
+if TYPE_CHECKING:
+    from marimo._session.events import SessionEventBus
+    from marimo._session.types import Session
 
 
 class SessionVirtualFiles:
-    """Live kernel registrations for exports and the app's file endpoint."""
+    """Own a session's entries in the manager's live-file index."""
 
-    def __init__(self) -> None:
-        self._closed = False
-        self._records: dict[str, FileRegistration] = {}
-        self._index: dict[str, SessionVirtualFiles] | None = None
-
-    @property
-    def records(self) -> Mapping[str, FileRegistration]:
-        return self._records
-
-    def attach(self, index: dict[str, SessionVirtualFiles]) -> None:
-        self.detach()
+    def __init__(self, index: VirtualFileIndex) -> None:
         self._index = index
-        for record in list(self._records.values()):
-            self.apply(record)
+        self._names: set[str] = set()
+        self._attached = False
 
-    def detach(self) -> None:
-        if self._index is not None:
-            for filename in self._records:
-                del self._index[filename]
-            self._index = None
+    def on_attach(self, session: Session, event_bus: SessionEventBus) -> None:
+        del session, event_bus
+        self._attached = True
 
-    def close(self) -> None:
-        self._closed = True
-        self.detach()
-        self._records.clear()
+    def on_detach(self) -> None:
+        self._attached = False
+        for name in self._names:
+            del self._index[name]
+        self._names.clear()
 
     def apply(self, record: FileRegistration) -> None:
-        if self._closed:
+        if not self._attached:
             return
         name = record.filename
         if record.size is None:
-            if (
-                self._records.pop(name, None) is not None
-                and self._index is not None
-            ):
+            if name in self._names:
                 del self._index[name]
-            return
-        if self._index is not None:
-            indexed = self._index.get(name)
-            if indexed is not None and indexed is not self:
-                # A different session already owns this live name.
-                self._records.pop(name, None)
-                return
-            self._index[name] = self
-        self._records[name] = record
+                self._names.remove(name)
+        elif name not in self._index or name in self._names:
+            self._index[name] = (self, record)
+            self._names.add(name)
+
+    def read(self, filename: str, size: int) -> bytes:
+        owner, record = self._index[filename]
+        if owner is not self or record.size != size:
+            raise KeyError(filename)
+        return record.storage().read(filename, size)
+
+
+VirtualFileIndex = dict[str, tuple[SessionVirtualFiles, FileRegistration]]

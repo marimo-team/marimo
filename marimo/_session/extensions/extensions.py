@@ -44,6 +44,7 @@ from marimo._session.types import (
     KernelState,
     QueueManager,
 )
+from marimo._session.virtual_files import SessionVirtualFiles
 from marimo._utils.distributor import (
     ConnectionDistributor,
     Distributor,
@@ -308,7 +309,9 @@ class NotificationListenerExtension(SessionExtension):
             except msgspec.DecodeError:
                 LOGGER.warning("Ignoring invalid virtual file registration")
                 return
-            session.virtual_files.apply(registration)
+            files = session.extensions.get(SessionVirtualFiles)
+            if files is not None:
+                files.apply(registration)
             return
         if name == NotebookDocumentTransactionNotification.name:
             try:

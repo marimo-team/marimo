@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import base64
 from typing import TYPE_CHECKING
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -35,13 +35,11 @@ def test_pdf_assets_skip_oversized_files_without_reading(
         '<img src="public/large.png">'
         f'<video src="./@file/{size}-large.mp4"></video>'
     )
-    with (
-        patch("pathlib.Path.read_bytes") as read_public,
-        patch(
-            "marimo._convert.common.dom_traversal.read_virtual_file"
-        ) as read_virtual,
-    ):
-        result = inline_pdf_assets(html, str(tmp_path / "notebook.py"))
+    read_virtual = Mock()
+    with patch("pathlib.Path.read_bytes") as read_public:
+        result = inline_pdf_assets(
+            html, str(tmp_path / "notebook.py"), file_reader=read_virtual
+        )
 
     read_public.assert_not_called()
     read_virtual.assert_not_called()
@@ -163,8 +161,10 @@ async def test_webpdf_inlines_images_relative_to_notebook(
 
 
 @pytest.mark.requires("nbformat", "nbconvert")
+@pytest.mark.parametrize("session_scoped", [False, True])
 def test_webpdf_resolves_virtual_images(
     monkeypatch: pytest.MonkeyPatch,
+    session_scoped: bool,
 ) -> None:
     import nbformat
 
@@ -192,8 +192,20 @@ def test_webpdf_resolves_virtual_images(
     with patch(
         "marimo._export._nbconvert._print_webpdf", return_value=b"pdf"
     ) as print_pdf:
-        assert _render_webpdf(notebook, include_inputs=False) == b"pdf"
+        if session_scoped:
+            reader = Mock(side_effect=KeyError("image.svg"))
+            assert (
+                _render_webpdf(
+                    notebook, include_inputs=False, file_reader=reader
+                )
+                == b"pdf"
+            )
+            reader.assert_called_once_with("image.svg", 6)
+        else:
+            assert _render_webpdf(notebook, include_inputs=False) == b"pdf"
 
     html = print_pdf.call_args.args[0]
-    assert 'src="data:image/svg+xml;base64,PHN2Zy8+"' in html
-    assert "./@file/" not in html
+    assert ('src="data:image/svg+xml;base64,PHN2Zy8+"' in html) == (
+        not session_scoped
+    )
+    assert ("./@file/6-image.svg" in html) == session_scoped
