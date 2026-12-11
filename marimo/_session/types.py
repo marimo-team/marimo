@@ -27,7 +27,10 @@ if TYPE_CHECKING:
     from marimo._messaging.types import KernelMessage
     from marimo._runtime import commands
     from marimo._session.consumer import SessionConsumer
-    from marimo._session.extensions.types import SessionExtension
+    from marimo._session.extensions.types import (
+        ExtensionRegistry,
+        SessionExtension,
+    )
     from marimo._session.model import (
         ConnectionState,
         SessionMode,
@@ -36,7 +39,6 @@ if TYPE_CHECKING:
     from marimo._session.queue import ProcessLike, QueueType
     from marimo._session.room import Room
     from marimo._session.state.session_view import SessionView
-    from marimo._session.virtual_files import SessionVirtualFiles
     from marimo._types.ids import ConsumerId, StableSessionId
     from marimo._utils.typed_connection import TypedConnection
 
@@ -134,7 +136,7 @@ class Session(Protocol):
     """Protocol for session management."""
 
     initialization_id: str
-    virtual_files: SessionVirtualFiles
+    extensions: ExtensionRegistry
     app_file_manager: AppFileManager
     config_manager: MarimoConfigManager
     session_view: SessionView

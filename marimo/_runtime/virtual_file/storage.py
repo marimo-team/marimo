@@ -4,7 +4,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import sys
-from contextvars import ContextVar
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Literal, Protocol
 
 import msgspec
@@ -12,12 +12,13 @@ import msgspec
 from marimo._utils.platform import is_pyodide
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator, Mapping
+    from collections.abc import Iterable, Iterator
 
     from marimo._messaging.types import Stream
 
 DEFAULT_CHUNK_SIZE = 256 * 1024  # 256KB
 
+VirtualFileReader = Callable[[str, int], bytes]
 VirtualFileStorageType = Literal["in_memory", "shared_memory"]
 
 if not is_pyodide():
@@ -290,12 +291,6 @@ class VirtualFileStorageManager:
         self._storage = value
 
     def read(self, filename: str, byte_length: int) -> bytes:
-        files = active_virtual_files.get()
-        if files is not None:
-            record = files[filename]
-            if byte_length != record.size:
-                raise KeyError(filename)
-            return record.storage().read(filename, byte_length)
         storage = self.storage
         if storage is None or not storage.has(filename):
             raise KeyError(filename)
@@ -308,22 +303,9 @@ class VirtualFileStorageManager:
         chunk_size: int = DEFAULT_CHUNK_SIZE,
         start: int = 0,
     ) -> Iterator[bytes]:
-        storage: VirtualFileStorage | None
-        files = active_virtual_files.get()
-        if files is not None:
-            record = files[filename]
-            if (
-                record.size is None
-                or start < 0
-                or byte_length < 0
-                or start + byte_length > record.size
-            ):
-                raise KeyError(filename)
-            storage = record.storage()
-        else:
-            storage = self.storage
-            if storage is None or not storage.has(filename):
-                raise KeyError(filename)
+        storage = self.storage
+        if storage is None or not storage.has(filename):
+            raise KeyError(filename)
         yield from storage.read_chunked(
             filename, byte_length, chunk_size, start
         )
@@ -348,8 +330,3 @@ class FileRegistration(msgspec.Struct, tag="virtual-file", tag_field="op"):
         if not isinstance(storage, InMemoryStorage):
             raise KeyError(self.filename)
         return storage
-
-
-active_virtual_files: ContextVar[Mapping[str, FileRegistration] | None] = (
-    ContextVar("active_virtual_files", default=None)
-)

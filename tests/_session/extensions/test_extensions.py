@@ -215,7 +215,11 @@ class TestNotificationListenerExtension:
         listener = NotificationListenerExtension(kernel_manager, queue_manager)
         from marimo._session.virtual_files import SessionVirtualFiles
 
-        mock_session.virtual_files = SessionVirtualFiles()
+        index = {}
+        files = SessionVirtualFiles(index)
+        files.on_attach(mock_session, SessionEventBus())
+        mock_session.extensions = ExtensionRegistry()
+        mock_session.extensions.add(files)
         record = FileRegistration("plot.png", 42, False)
         listener._on_kernel_message(
             mock_session, KernelMessage(msgspec.json.encode(record))
@@ -226,14 +230,14 @@ class TestNotificationListenerExtension:
                 b'{"op":"virtual-file","filename":"plot.png","shared":false}'
             ),
         )
-        assert mock_session.virtual_files.records == {"plot.png": record}
+        assert index == {"plot.png": (files, record)}
 
         revoked = KernelMessage(
             msgspec.json.encode(FileRegistration("plot.png", None, False))
         )
         listener._on_kernel_message(mock_session, revoked)
         listener._on_kernel_message(mock_session, revoked)
-        assert mock_session.virtual_files.records == {}
+        assert index == {}
         mock_session.notify.assert_not_called()
 
     @pytest.fixture

@@ -3,9 +3,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from starlette.middleware import Middleware
-from starlette.routing import Mount
-
 from marimo._server.api.endpoints.ai import router as ai_router
 from marimo._server.api.endpoints.assets import router as assets_router
 from marimo._server.api.endpoints.cache import router as cache_router
@@ -18,10 +15,7 @@ from marimo._server.api.endpoints.documentation import (
 )
 from marimo._server.api.endpoints.editing import router as editing_router
 from marimo._server.api.endpoints.execution import router as execution_router
-from marimo._server.api.endpoints.export import (
-    ExportFileScope,
-    router as export_router,
-)
+from marimo._server.api.endpoints.export import router as export_router
 from marimo._server.api.endpoints.file_explorer import (
     router as file_explorer_router,
 )
@@ -78,13 +72,8 @@ def build_routes(base_url: str = "") -> list[BaseRoute]:
     app_router.include_router(pair_router, prefix="/api/pair", name="pair")
     app_router.include_router(home_router, prefix="/api/home", name="home")
     app_router.include_router(login_router, prefix="/auth", name="auth")
-    app_router.routes.append(
-        Mount(
-            base_url + "/api/export",
-            app=export_router,
-            name="export",
-            middleware=[Middleware(ExportFileScope)],
-        )
+    app_router.include_router(
+        export_router, prefix="/api/export", name="export"
     )
     app_router.include_router(
         terminal_router, prefix="/terminal", name="terminal"

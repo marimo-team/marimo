@@ -67,7 +67,6 @@ from marimo._session.types import (
     QueueManager,
     Session,
 )
-from marimo._session.virtual_files import SessionVirtualFiles
 from marimo._types.ids import ConsumerId, StableSessionId
 from marimo._utils.repr import format_repr
 
@@ -250,7 +249,6 @@ class SessionImpl(Session):
         """Initialize kernel and client connection to it."""
         # The notebook's creation key is used to find resumable sessions.
         self.initialization_id = initialization_id
-        self.virtual_files = SessionVirtualFiles()
         self._stable_id = (
             mint(StableSessionId, "sess") if stable_id is None else stable_id
         )
@@ -525,7 +523,6 @@ class SessionImpl(Session):
             return
 
         self._closed = True
-        self.virtual_files.close()
 
         # Close extensions
         self._detach_extensions()
