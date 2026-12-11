@@ -235,6 +235,7 @@ class AppFileManager:
             from marimo._config.notebook import creation_config
 
             self._pending_config = creation_config(self.notebook_config())
+        self.config_store.changed()
 
         return transaction, changed_cell_ids
 

@@ -964,3 +964,62 @@ def test_app_config():
 
     html = generator.render_html()
     assert "<title> Test App </title>" in html
+
+
+@pytest.mark.parametrize("from_file", [False, True])
+@pytest.mark.parametrize(
+    ("level", "max_width"),
+    [
+        ("user", "740px"),
+        ("project", "1110px"),
+        ("notebook", "none"),
+        ("environment", "740px"),
+    ],
+)
+def test_islands_resolve_notebook_width(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    from_file: bool,
+    level: str,
+    max_width: str,
+) -> None:
+    from marimo._ast.load import read_notebook
+    from marimo._config.utils import get_user_config_path
+
+    home = tmp_path / "home"
+    project = home / "project"
+    project.mkdir(parents=True)
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.delenv("MARIMO_DISPLAY_NOTEBOOK_WIDTH", raising=False)
+    (home / ".marimo.toml").write_text(
+        '[display]\nnotebook_width = "compact"\n'
+    )
+    if level != "user":
+        (project / "pyproject.toml").write_text(
+            '[tool.marimo.display]\nnotebook_width = "medium"\n'
+        )
+    header = (
+        '# /// marimo\n# [display]\n# notebook_width = "full"\n# ///\n'
+        if level in ("notebook", "environment")
+        else ""
+    )
+    path = project / "notebook.py"
+    path.write_text(header + "import marimo\napp = marimo.App()\n")
+    if level == "environment":
+        monkeypatch.setenv("MARIMO_DISPLAY_NOTEBOOK_WIDTH", "compact")
+    get_user_config_path.cache_clear()
+    try:
+        if from_file:
+            generator = MarimoIslandGenerator.from_file(str(path))
+        else:
+            notebook = read_notebook(str(path))
+            assert notebook is not None
+            generator = MarimoIslandGenerator._from_ir(notebook)
+        assert f"max-width: {max_width};" in generator.render_body(
+            include_init_island=False
+        )
+    finally:
+        get_user_config_path.cache_clear()

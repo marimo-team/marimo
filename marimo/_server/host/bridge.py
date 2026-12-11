@@ -977,6 +977,8 @@ class SessionBridge(SessionEventListener):
         if notebook_id is None:
             return
         if isinstance(event.event, protocol.NotebookRemovedEvent):
+            if store := self._notebook_configs.pop(notebook_id, None):
+                store.bind(None)
             if extensions := self._extensions.pop(notebook_id, None):
                 extensions.close()
             self._backends.pop(notebook_id, None)

@@ -15,6 +15,7 @@ interface WorkerRequests {
     code: string;
     filename: string;
     userConfig: ReturnType<typeof defaultUserConfig>;
+    configOverrides?: Record<string, unknown>;
   }): Promise<void>;
   notebookSubscribe(opts: { id: string; cursor: string | null }): Promise<void>;
   notebookUnsubscribe(id: string): Promise<void>;
@@ -63,7 +64,10 @@ afterEach(() => {
   vi.resetModules();
 });
 
-async function startWorker(subscribing = Promise.resolve()) {
+async function startWorker(
+  subscribing = Promise.resolve(),
+  configOverrides?: Record<string, unknown>,
+) {
   const subscribers = new Map<string, (event: string) => void>();
   const event = JSON.stringify({
     event: "marimo",
@@ -118,6 +122,7 @@ async function startWorker(subscribing = Promise.resolve()) {
     filename: "notebook.py",
     queryParameters: {},
     userConfig: defaultUserConfig(),
+    configOverrides,
   });
   return { controller, init, notebook, event, pyodide };
 }
@@ -185,6 +190,16 @@ it("waits for a successful subscription after an opening failure", async () => {
 
     await handlers.requests.notebookSubscribe({ id: "active", cursor: null });
     await vi.waitFor(() => expect(init).toHaveBeenCalledOnce());
+  } finally {
+    await controller.stopSession();
+  }
+});
+
+it("passes explicit export settings to the Python bootstrap", async () => {
+  const overrides = { runtime: { sql_output: "native" } };
+  const { controller } = await startWorker(Promise.resolve(), overrides);
+  try {
+    expect(self.config_overrides).toEqual(overrides);
   } finally {
     await controller.stopSession();
   }

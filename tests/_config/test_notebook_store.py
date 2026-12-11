@@ -265,3 +265,26 @@ def test_store_cache_is_invalidated_when_switching_sources(
     assert store.read()["display"]["notebook_width"] == "compact"
     store.bind(None)
     assert store.read()["display"]["notebook_width"] == "columns"
+
+
+@pytest.mark.parametrize("metadata", [False, True])
+def test_file_watch_publishes_reloaded_notebook_settings(
+    tmp_path: Path, metadata: bool
+) -> None:
+    path = tmp_path / "notebook.py"
+    path.write_text('import marimo\napp = marimo.App(width="compact")\n')
+    manager = AppFileManager(path)
+    notifications = []
+    manager.config_store.subscribe(
+        lambda _request, _paths: notifications.append(
+            manager.config_store.read()
+        )
+    )
+    path.write_text(
+        '# /// marimo\n# [display]\n# notebook_width = "full"\n# ///\n'
+        "import marimo\napp = marimo.App()\n"
+        if metadata
+        else 'import marimo\napp = marimo.App(width="full")\n'
+    )
+    manager.reload()
+    assert notifications == [{"display": {"notebook_width": "full"}}]

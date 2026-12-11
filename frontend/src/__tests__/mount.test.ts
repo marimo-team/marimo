@@ -1,6 +1,12 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  pageNotebookConfigAtom,
+  resolvedMarimoConfigAtom,
+  userConfigAtom,
+} from "@/core/config/config";
+import { wasmConfigOverridesAtom } from "@/core/wasm/state";
 import { getSerializedLayout } from "@/core/layout/layout";
 import { initialLayoutState, layoutStateAtom } from "@/core/layout/state";
 import { kioskModeAtom } from "@/core/mode";
@@ -97,6 +103,38 @@ describe("mount", () => {
 
     expect(error).toBeUndefined();
     expect(store.get(pairConfigAtom)).toBeUndefined();
+  });
+
+  it.each(["home", "gallery"])("keeps %s settings reactive", (mode) => {
+    const error = mountRead({
+      mode,
+      resolvedConfig: { display: { theme: "dark" } },
+    });
+    expect(error).toBeUndefined();
+    expect(store.get(pageNotebookConfigAtom)).toBeNull();
+    const user = store.get(userConfigAtom);
+    store.set(userConfigAtom, {
+      ...user,
+      display: { ...user.display, theme: "light" },
+    });
+    expect(store.get(resolvedMarimoConfigAtom).display.theme).toBe("light");
+  });
+
+  it("hydrates and clears explicit WASM export settings", () => {
+    const configOverrides = { runtime: { sql_output: "native" } };
+    mountRead({ wasmConfigOverrides: configOverrides });
+    expect(store.get(wasmConfigOverridesAtom)).toEqual(configOverrides);
+  });
+
+  it("clears omitted WASM export settings", () => {
+    store.set(wasmConfigOverridesAtom, { runtime: { sql_output: "native" } });
+    mountRead();
+    expect(store.get(wasmConfigOverridesAtom)).toEqual({});
+  });
+
+  it("preserves resolved notebook settings at mount", () => {
+    mountRead({ resolvedConfig: { display: { theme: "dark" } } });
+    expect(store.get(resolvedMarimoConfigAtom).display.theme).toBe("dark");
   });
 
   it("starts looking for the page's runtime", () => {

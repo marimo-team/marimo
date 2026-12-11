@@ -47,7 +47,7 @@ import { PyodideRouter } from "./router";
 import { getWorkerRPC, type PersistNotebookRequest } from "./rpc";
 import { getWasmRuntimeConfig } from "./runtime-config";
 import { createShareableLink } from "./share";
-import { wasmInitStateAtom } from "./state";
+import { wasmConfigOverridesAtom, wasmInitStateAtom } from "./state";
 import { fallbackFileStore, notebookFileStore } from "./store";
 import { isWasm } from "./utils";
 import saveWorkerUrl from "./worker/save-worker.ts?worker&url";
@@ -200,6 +200,7 @@ export class PyodideBridge implements RunRequests, EditRequests {
     }
 
     await this.rpc.proxy.request.startSession({
+      configOverrides: store.get(wasmConfigOverridesAtom),
       queryParameters: queryParameters,
       code: code || fallbackCode || "",
       filename,

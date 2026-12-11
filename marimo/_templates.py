@@ -128,6 +128,7 @@ def _render_page_config(
     notebook_snapshot: NotebookV1 | None = None,
     runtime_config: list[dict[str, Any]] | None = None,
     layout: LayoutConfig | None = None,
+    wasm_config_overrides: PartialMarimoConfig | None = None,
 ) -> str:
     """
     Render the page configuration and legacy template placeholders.
@@ -183,7 +184,7 @@ def _render_page_config(
             "version": {version},
             "serverToken": {server_token},
             "config": {user_config},
-            "configOverrides": {config_overrides},
+            "configOverrides": {config_overrides},{wasm_config_entry}
             "resolvedConfig": {resolved_config},
             "appConfig": {app_config},
             "layout": {layout},
@@ -196,6 +197,13 @@ def _render_page_config(
 """.format(
         **{k: json_script(v) for k, v in options.items()},
         pair_config=pair_config,
+        wasm_config_entry=(
+            '\n            "wasmConfigOverrides": '
+            + json_script(wasm_config_overrides)
+            + ","
+            if wasm_config_overrides
+            else ""
+        ),
     ).strip()
 
     title = (
@@ -506,6 +514,7 @@ def wasm_notebook_template(
     user_config: MarimoConfig | PartialMarimoConfig,
     config_overrides: PartialMarimoConfig,
     app_config: _AppConfig,
+    wasm_config_overrides: PartialMarimoConfig | None = None,
     mode: Literal["edit", "run"],
     code: str,
     show_code: bool,
@@ -531,6 +540,7 @@ def wasm_notebook_template(
         config=config,
         user_config=user_config,
         config_overrides=config_overrides,
+        wasm_config_overrides=wasm_config_overrides,
         app_config=app_config,
         version=version,
         show_app_code=show_code,

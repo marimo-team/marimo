@@ -651,8 +651,10 @@ class ScriptConfigReader(ConfigReader):
                 get_notebook_serializer,
             )
 
-            serializer = get_notebook_serializer(filepath)
             script_content = filepath.read_text(encoding="utf-8")
+            serializer = get_notebook_serializer(
+                filepath, contents=script_content, default=".py"
+            )
             from marimo._ast.parse import MarimoFileError
 
             try:

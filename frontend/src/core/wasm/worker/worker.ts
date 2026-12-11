@@ -169,6 +169,7 @@ const requestHandler = createRPCRequestHandler({
     code: string;
     filename: string | null;
     userConfig: UserConfig;
+    configOverrides?: Record<string, unknown>;
   }) => {
     await pyodideReadyPromise; // Make sure loading is done
 
@@ -195,6 +196,7 @@ const requestHandler = createRPCRequestHandler({
         filename: opts.filename,
         queryParameters: opts.queryParameters,
         userConfig: opts.userConfig,
+        configOverrides: opts.configOverrides,
       });
       const notebook = session.bridge.notebook;
       try {

@@ -13,6 +13,7 @@ const {
   mockSetNotebookLayout,
   parentRequests,
   mockBootstrap,
+  mockStartSession,
   rpcListeners,
   mockNotebookSubscribe,
   mockNotebookUnsubscribe,
@@ -31,6 +32,7 @@ const {
     }) => Promise<void>;
   },
   mockBootstrap: vi.fn(),
+  mockStartSession: vi.fn(),
   rpcListeners: {} as Record<
     string,
     (message?: { id: string; event: string }) => void
@@ -68,7 +70,7 @@ vi.mock("@/core/wasm/rpc", () => ({
       proxy: {
         request: {
           bridge: mockBridge,
-          startSession: vi.fn(),
+          startSession: mockStartSession,
           readFile: vi.fn(),
           readNotebook: mockReadNotebook,
           writeNotebook: mockWriteNotebook,
@@ -106,6 +108,7 @@ vi.mock("@/core/wasm/store", () => ({
 
 // Import after all mocks are set up
 import { store } from "@/core/state/jotai";
+import { wasmConfigOverridesAtom } from "../state";
 import { initialModeAtom } from "@/core/mode";
 import {
   createNotebookReplica,
@@ -630,5 +633,25 @@ it("saves configuration through the WASM notebook command instead of the legacy 
   } finally {
     store.set(activeNotebookReplicaAtom, null);
     store.set(initialModeAtom, undefined);
+  }
+});
+
+it("forwards explicit export settings when starting the execution worker", async () => {
+  const overrides = { runtime: { sql_output: "native" } };
+  store.set(wasmConfigOverridesAtom, overrides);
+  const previousMode = store.get(initialModeAtom);
+  store.set(initialModeAtom, "read");
+  mockNotebookReadFile.mockResolvedValue("import marimo\napp = marimo.App()\n");
+  try {
+    void PyodideBridge.INSTANCE;
+    rpcListeners.ready();
+    await vi.waitFor(() =>
+      expect(mockStartSession).toHaveBeenCalledWith(
+        expect.objectContaining({ configOverrides: overrides }),
+      ),
+    );
+  } finally {
+    store.set(wasmConfigOverridesAtom, {});
+    store.set(initialModeAtom, previousMode);
   }
 });

@@ -557,3 +557,24 @@ def test_migrating_last_legacy_setting_preserves_existing_script_block(
     if markdown:
         updated = get_headers_from_frontmatter(yaml.load(updated))["pyproject"]
     assert script_metadata.loads(updated) == {}
+
+
+@pytest.mark.parametrize("suffix", [".py", ""])
+@pytest.mark.parametrize("metadata", [False, True])
+def test_script_reader_supports_extensionless_notebooks(
+    tmp_path: Path, suffix: str, metadata: bool
+) -> None:
+    path = tmp_path / ("slurm_script" + suffix)
+    header = (
+        '# /// marimo\n# [runtime]\n# sql_output = "pandas"\n# ///\n'
+        if metadata
+        else ""
+    )
+    path.write_text(
+        header
+        + 'import marimo\napp = marimo.App(width="full", sql_output="native")\n'
+    )
+    assert ScriptConfigReader(str(path)).read() == {
+        "display": {"notebook_width": "full"},
+        "runtime": {"sql_output": "pandas" if metadata else "native"},
+    }

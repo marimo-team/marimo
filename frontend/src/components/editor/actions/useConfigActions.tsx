@@ -12,7 +12,7 @@ export function useConfigActions() {
   const { saveAppConfig, saveUserConfig } = useRequestClient();
 
   // The host document carries the saved config back.
-  const handleAppConfig = async (values: AppConfig) => {
+  const handleAppConfig = async (values: Partial<AppConfig>) => {
     await saveAppConfig({ config: values });
   };
 
@@ -23,7 +23,6 @@ export function useConfigActions() {
         label: `App config > Set width=${width}`,
         handle: () => {
           handleAppConfig({
-            ...appConfig,
             width: width,
           });
         },

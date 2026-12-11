@@ -747,3 +747,25 @@ async def test_compatibility_settings_refresh_registered_notebook_store(
     assert (await bridge.host.notebook(notebook_id)).saved_etag == (
         await bridge.host.notebook(notebook_id)
     ).document.etag
+
+
+async def test_file_watch_refreshes_configuration_snapshot(configured):
+    from marimo._session.notebook import AppFileManager
+
+    bridge, _ = configured
+    await bridge.open()
+    notebook_id = next(
+        record.id
+        for record in bridge.host.notebooks.values()
+        if record.path == "a.py"
+    )
+    path = bridge.index.file_of(notebook_id)
+    handlers = (await bridge.extensions(notebook_id))._configuration
+    file_manager = AppFileManager(path)
+    store = bridge._notebook_configs[notebook_id]
+    store.bind(file_manager)
+    path.write_text('import marimo\napp = marimo.App(width="full")\n')
+    file_manager.reload()
+    assert handlers.snapshot().source_values["notebook"] == {
+        "display": {"notebook_width": "full"}
+    }

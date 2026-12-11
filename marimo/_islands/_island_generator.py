@@ -36,6 +36,7 @@ if sys.platform == "win32":  # handling for windows
 
 if TYPE_CHECKING:
     from marimo._ast.models import CellData
+    from marimo._config.types import WidthType
     from marimo._session.state.session_view import SessionView
 
 LOGGER = _loggers.marimo_logger()
@@ -317,6 +318,7 @@ class MarimoIslandGenerator:
         self._app = InternalApp(App())
         self._stubs: list[MarimoIslandStub] = []
         self._config = _AppConfig()
+        self._notebook_width: WidthType | None = None
         self._dependencies: list[str] = []
         # When constructed via `from_file`, this records the notebook
         # source path so cells see `__file__` / `mo.notebook_dir()`
@@ -360,6 +362,9 @@ class MarimoIslandGenerator:
 
         generator._stubs = stubs
         generator._config = file_manager.app.config
+        generator._notebook_width = (
+            file_manager.notebook_config().display.notebook_width
+        )
         generator._dependencies = _notebook_dependencies(
             file_manager.app.to_ir()
         )
@@ -395,6 +400,11 @@ class MarimoIslandGenerator:
         internal_app = InternalApp(app)
         generator._app = internal_app
         generator._config = internal_app.config
+        generator._notebook_width = (
+            AppFileManager.from_app(internal_app, filename=source_filename)
+            .notebook_config()
+            .display.notebook_width
+        )
         cells = list(generator._app.cell_manager.cell_data())
         disabled_cell_ids = _disabled_cell_ids(cells)
         generator._stubs = [
@@ -655,7 +665,7 @@ class MarimoIslandGenerator:
         if margin is None:
             margin = "auto"
         if max_width is None:
-            width = self._config.width
+            width = self._notebook_width or self._config.width
             if width == "compact" or width == "normal":
                 max_width = "740px"
             elif width == "medium":

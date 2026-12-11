@@ -1,4 +1,4 @@
-<div style="margin: auto; max-width: 740px;">
+<div style="margin: auto; max-width: 1110px;">
                   <marimo-island
     data-app-id="main"
     data-cell-id="Hbol"

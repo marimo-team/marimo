@@ -14,6 +14,7 @@ from marimo._session.model import SessionMode
 from marimo._session.notebook import AppFileManager
 
 if TYPE_CHECKING:
+    from marimo._config.config import PartialMarimoConfig
     from marimo._config.config_schema import MarimoConfig
     from marimo._pyodide.pyodide_session import PyodideBridge, PyodideSession
 
@@ -33,6 +34,8 @@ def create_session(
     filename: str,
     query_params: SerializedQueryParams,
     user_config: MarimoConfig,
+    *,
+    config_overrides: PartialMarimoConfig | None = None,
 ) -> tuple[PyodideSession, PyodideBridge]:
     """
     Create a session with the given filename and query parameters.
@@ -41,6 +44,7 @@ def create_session(
         filename: The filename of the app.
         query_params: The query parameters from the URL.
         user_config: The user configuration.
+        config_overrides: Explicit settings retained by an exported notebook.
 
     Returns:
         A tuple of (session, bridge)
@@ -51,7 +55,11 @@ def create_session(
 
     # Lazy import to decrease startup time
     from marimo._config.config_schema import MarimoConfig
-    from marimo._config.manager import MarimoConfigManager, ScriptConfigReader
+    from marimo._config.manager import (
+        MarimoConfigManager,
+        OverrideConfigReader,
+        ScriptConfigReader,
+    )
     from marimo._config.store import MemoryConfigStore
 
     config_manager = MarimoConfigManager(
@@ -63,6 +71,7 @@ def create_session(
             label="User configuration",
         ),
         ScriptConfigReader(filename),
+        OverrideConfigReader(config_overrides or {}),
     )
     user_config = config_manager.get_config(hide_secrets=False)
 

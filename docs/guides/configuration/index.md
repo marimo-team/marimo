@@ -66,7 +66,7 @@ The configuration sources are listed below **in order, from lowest to highest pr
 
 3. <a id="script-metadata-configuration"></a>**Notebook metadata configuration**
 
-    Put configuration in a marimo-owned block at the top of a notebook to override
+    Put configuration in a marimo block at the top of a notebook to override
     project and user settings for that notebook:
 
     ```python
@@ -75,11 +75,6 @@ The configuration sources are listed below **in order, from lowest to highest pr
     # theme = "dark"
     # ///
     ```
-
-    This block does not opt the notebook into an isolated script environment.
-    Existing `[tool.marimo]` settings in PEP 723 `script` blocks remain supported;
-    settings in a `marimo` block take precedence. The editor writes settings to
-    the `marimo` block, including the SQL output setting saved at notebook creation.
 
     Changes require a server restart. Notebook metadata supports a subset of options:
     settings that access credentials or external services, such as the `ai`, `mcp`,

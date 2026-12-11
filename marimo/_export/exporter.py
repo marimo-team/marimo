@@ -10,6 +10,14 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 from marimo import _loggers
 from marimo._ast.names import DEFAULT_CELL_NAME
+from marimo._config.config import merge_config_dict
+from marimo._config.config_schema import MarimoConfig
+from marimo._config.deprecations import (
+    app_config_patch,
+    normalize_deprecated_config,
+)
+from marimo._config.notebook import read_notebook_config
+from marimo._config.schema_utils import config_leaf_types
 from marimo._config.settings import GLOBAL_SETTINGS
 from marimo._convert.common.dom_traversal import (
     replace_public_files_with_data_uris,
@@ -106,6 +114,45 @@ def export_markdown(request: MarkdownExportRequest) -> ExportResult:
         download_filename=markdown_output_filename(export_filename, flavor),
         did_error=False,
     )
+
+
+def _wasm_config_overrides(
+    request: WASMExportRequest, config: MarimoConfig
+) -> dict[str, Any]:
+    # Pin only values that would change when source settings are read again.
+    try:
+        metadata = read_notebook_config(request.code)
+    except (ValueError, TypeError):
+        metadata = {}
+    source = normalize_deprecated_config(
+        merge_config_dict(
+            app_config_patch(request.app_config.explicit_dict()), metadata
+        )
+    )
+    leaves = config_leaf_types(MarimoConfig)
+
+    def conflicts(
+        source: dict[str, Any],
+        resolved: dict[str, Any],
+        path: tuple[str, ...] = (),
+    ) -> dict[str, Any]:
+        overrides = {}
+        for key, value in source.items():
+            if key not in resolved or value == resolved[key]:
+                continue
+            if (
+                isinstance(value, dict)
+                and isinstance(resolved[key], dict)
+                and (*path, key) not in leaves
+            ):
+                nested = conflicts(value, resolved[key], (*path, key))
+                if nested:
+                    overrides[key] = nested
+            else:
+                overrides[key] = resolved[key]
+        return overrides
+
+    return conflicts(source, config.to_dict())
 
 
 class Exporter:
@@ -425,6 +472,7 @@ class Exporter:
         # Remove autosave
         config.save.autosave = "off"
 
+        overrides = _wasm_config_overrides(request, config)
         html = wasm_notebook_template(
             html=index_html,
             version=__version__,
@@ -432,7 +480,8 @@ class Exporter:
             mode=request.options.mode,
             user_config=config,
             config=config,
-            config_overrides={},
+            config_overrides=overrides,
+            wasm_config_overrides=overrides,
             app_config=request.app_config,
             code=request.code,
             asset_url=request.options.asset_url,

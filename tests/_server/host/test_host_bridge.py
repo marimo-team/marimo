@@ -1596,3 +1596,26 @@ async def test_bridge_supplies_metadata_for_the_current_session(
     session.broadcast(CompletedRunNotification(run_id=run.id))
     await task
     bridge.close()
+
+
+async def test_deleting_notebook_removes_and_unbinds_config_store(
+    manager: FakeManager, tmp_path: Path
+) -> None:
+    from marimo._session.notebook import AppFileManager
+
+    prepare(manager, tmp_path, "a.py")
+    path = tmp_path / "a.py"
+    path.write_text(NOTEBOOK)
+    bridge = SessionBridge(manager)  # type: ignore[arg-type]
+    await bridge.open()
+    try:
+        record = bridge.index.notebook_for(str(path))
+        assert record is not None
+        await bridge.host.notebook(record.id)
+        store = bridge._notebook_configs[record.id]
+        store.bind(AppFileManager(path))
+        await bridge.delete(record.id, request_id="delete")
+        assert record.id not in bridge._notebook_configs
+        assert store._file_manager is None
+    finally:
+        bridge.close()

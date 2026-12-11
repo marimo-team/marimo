@@ -3240,3 +3240,68 @@ def test_exports_use_resolved_hierarchy_without_reinterpreting_legacy_args(
     assert mounted["resolvedConfig"]["runtime"]["auto_download"] == ["html"]
     assert mounted["appConfig"] == {"app_title": "Notebook"}
     assert config == original
+
+
+@pytest.mark.parametrize("mode", ["edit", "run"])
+@pytest.mark.parametrize("source", ["app", "script", "marimo"])
+async def test_wasm_export_choices_survive_runtime_bootstrap(
+    tmp_path: Path, mode: str, source: str
+) -> None:
+    from marimo._config.config import parse_config
+    from marimo._config.config_schema import DisplayConfig, RuntimeConfig
+    from marimo._pyodide.bootstrap import create_session
+    from tests._server.templates.utils import parse_mount_config
+
+    header = ""
+    options = (
+        'width="full", sql_output="lazy-polars"' if source == "app" else ""
+    )
+    if source != "app":
+        prefix = "tool.marimo." if source == "script" else ""
+        header = (
+            f'# /// {source}\n# [{prefix}runtime]\n# sql_output = "lazy-polars"\n'
+            f'# [{prefix}display]\n# notebook_width = "full"\n'
+            f'# [{prefix}save]\n# autosave = "after_delay"\n# ///\n'
+        )
+    code = header + f"import marimo\napp = marimo.App({options})\n"
+    path = tmp_path / "notebook.py"
+    path.write_text(code)
+    app = load_app(path)
+    assert app is not None
+    request = WASMExportRequest(
+        filename=str(path),
+        app_config=InternalApp(app).config,
+        config=MarimoConfig(
+            display=DisplayConfig(notebook_width="full"),
+            runtime=RuntimeConfig(sql_output="native"),
+        ),
+        code=code,
+        options=WASMExportOptions(mode=mode, show_code=True),
+    )
+    html, _ = Exporter().export_as_wasm(request)
+    mounted = parse_mount_config(html)
+    expected_overrides = {"runtime": {"sql_output": "native"}}
+    if source != "app":
+        expected_overrides["save"] = {"autosave": "off"}
+    assert mounted["wasmConfigOverrides"] == expected_overrides
+    session, bridge = create_session(
+        str(path),
+        {},
+        parse_config(mounted["config"]),
+        config_overrides=mounted["wasmConfigOverrides"],
+    )
+    try:
+        assert session._initial_user_config.runtime.sql_output == "native"
+        assert session._initial_user_config.save.autosave == "off"
+        store = session.app_manager.config_store
+        store.edit(
+            lambda values: values["display"].update(notebook_width="medium"),
+            paths=(("display", "notebook_width"),),
+        )
+        resolved = session.config_manager.get_config()
+        assert (
+            resolved.runtime.sql_output,
+            resolved.display.notebook_width,
+        ) == ("native", "medium")
+    finally:
+        bridge.close()

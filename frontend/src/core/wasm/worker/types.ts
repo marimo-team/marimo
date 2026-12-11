@@ -59,6 +59,7 @@ export interface WasmController {
     code: string;
     filename: string | null;
     userConfig: UserConfig;
+    configOverrides?: Record<string, unknown>;
   }): Promise<WasmSession>;
 }
 
