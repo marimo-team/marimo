@@ -27,6 +27,7 @@ function example(saved: Partial<CellOutput> = {}) {
     version: 1,
     ...saved,
   };
+  const other = { ...cell, id: cellId("b"), etag: "embedded:b" };
   const liveCell = {
     ...cell,
     config: { ...cell.config },
@@ -35,7 +36,10 @@ function example(saved: Partial<CellOutput> = {}) {
   };
   const live = {
     notebookKey: "book",
-    cells: new Map([[cell.id, liveCell]]),
+    cells: new Map([
+      [cell.id, liveCell],
+      [other.id, { ...liveCell, id: other.id, etag: "live-b" }],
+    ]),
     client: {
       run: vi.fn<NotebookClient["run"]>().mockResolvedValue({
         ok: true,
@@ -57,8 +61,8 @@ function example(saved: Partial<CellOutput> = {}) {
   const preview = createDeferredPreview(
     {
       ...snapshot,
-      cells: [cell],
-      document: { ...snapshot.document, order: [cell.id] },
+      cells: [cell, other],
+      document: { ...snapshot.document, order: [cell.id, other.id] },
     },
     { notebookKey: "book", signal: controller.signal, open },
   );
@@ -160,13 +164,22 @@ describe("deferred notebook preview", () => {
     expect(live.client.run).not.toHaveBeenCalled();
   });
 
-  it("prevents replay when the host response was lost", async () => {
-    const { preview, ready, live } = example();
-    ready.resolve(live);
+  it("shares admission across cells and isolates a lost Run response", async () => {
+    const { preview, ready, live, open } = example();
     live.client.run.mockRejectedValueOnce(new TypeError("Connection lost"));
-    await expect(preview.runCell("a")).rejects.toThrow("Connection lost");
+    const first = preview.runCell("a");
+    const second = preview.runCell("b");
+    ready.resolve(live);
+    await expect(first).rejects.toThrow("Connection lost");
+    await expect(second).resolves.toMatchObject({ ok: true });
     await expect(preview.runCell("a")).rejects.toThrow("Check the live editor");
-    expect(live.client.run).toHaveBeenCalledOnce();
+    expect(open).toHaveBeenCalledOnce();
+    expect(
+      live.client.run.mock.calls.map(([request]) => request.cells),
+    ).toEqual([
+      [{ id: cellId("a"), etag: "live-etag" }],
+      [{ id: cellId("b"), etag: "live-b" }],
+    ]);
   });
 
   it.each([408, 504])("prevents replay after a %s timeout", async (status) => {
