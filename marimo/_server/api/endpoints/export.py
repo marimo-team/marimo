@@ -104,7 +104,7 @@ class ExportFileScope:
         request = Request(scope)
         session = AppState(request).get_current_session()
         token = active_virtual_files.set(
-            session.virtual_files if session else {}
+            session.virtual_files.records if session else {}
         )
         try:
             await self.app(scope, receive, send)

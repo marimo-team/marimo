@@ -25,6 +25,7 @@ from marimo._session.consumer import SessionConsumer
 from marimo._session.model import ConnectionState, SessionMode
 from marimo._session.notebook import AppFileManager
 from marimo._session.room import Room
+from marimo._session.virtual_files import SessionVirtualFiles
 from marimo._types.ids import SessionId
 from tests.performance import assert_call_budget, assert_no_cell_compilation
 
@@ -60,6 +61,7 @@ def mock_session_consumer():
 @pytest.fixture
 def mock_session():
     session = Mock(spec=Session)
+    session.virtual_files = SessionVirtualFiles()
     session.initialization_id = "test_init_id"
     session.session_cache_manager = None
     session.room = Room()
@@ -1186,6 +1188,7 @@ async def test_closed_startup_cannot_be_attached(
         assert not session_manager.sessions
 
         replacement = Mock(spec=Session)
+        replacement.virtual_files = SessionVirtualFiles()
         replacement.room = Room()
         replacement.connect_consumer.side_effect = (
             replacement.room.add_consumer
@@ -1213,3 +1216,41 @@ async def test_closed_startup_cannot_be_attached(
     finally:
         release.set()
         await session_manager.shutdown()
+
+
+async def test_virtual_files_follow_session_membership(
+    session_manager: SessionManager, mock_session: Session
+) -> None:
+    from marimo._runtime.virtual_file.storage import FileRegistration
+
+    repo = session_manager._repository
+    original, replacement = SessionId("original"), SessionId("replacement")
+    other = Mock(spec=Session)
+    other.virtual_files = SessionVirtualFiles()
+    plot = FileRegistration("plot.png", 9, False)
+    text = FileRegistration("notes.txt", 17, False)
+
+    # Files can arrive before the repository sees the session.
+    mock_session.virtual_files.apply(plot)
+    await repo.add(original, mock_session)
+    await repo.add(replacement, other)
+    assert session_manager.get_virtual_file(plot.filename) == plot
+
+    # Colliding registrations and revocations cannot displace the owner.
+    other.virtual_files.apply(FileRegistration(plot.filename, 10, True))
+    other.virtual_files.apply(FileRegistration(plot.filename, None, True))
+    assert plot.filename not in other.virtual_files.records
+    assert session_manager.get_virtual_file(plot.filename) == plot
+
+    other.virtual_files.apply(text)
+    assert await repo.update_session_id(original, replacement)
+    assert session_manager.get_virtual_file(text.filename) is None
+    assert session_manager.get_virtual_file(plot.filename) == plot
+
+    await repo.clear()
+    assert session_manager.get_virtual_file(plot.filename) is None
+    await repo.add(original, mock_session)
+    mock_session.virtual_files.close()
+    mock_session.virtual_files.apply(plot)
+    assert not mock_session.virtual_files.records
+    assert session_manager.get_virtual_file(plot.filename) is None

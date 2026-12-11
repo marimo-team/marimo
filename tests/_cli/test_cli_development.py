@@ -26,6 +26,16 @@ def _normalize_union_order(schema: Any) -> Any:
     return schema
 
 
+def test_print_routes_includes_wrapped_mounts() -> None:
+    from click.testing import CliRunner
+
+    from marimo._cli.development.commands import print_routes
+
+    result = CliRunner().invoke(print_routes)
+    assert result.exit_code == 0, result.output
+    assert "POST /api/export/html" in result.output.splitlines()
+
+
 def test_cli_development_openapi() -> None:
     p = subprocess.run(
         ["marimo", "development", "openapi"],

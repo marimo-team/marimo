@@ -174,7 +174,8 @@ class _SyncWebSocket:
         )
 
 
-def _get_mpl_css() -> str:
+@functools.cache
+def _get_mpl_css() -> bytes:
     """Collect safe matplotlib WebAgg CSS files and our custom CSS.
 
     We skip boilerplate.css and page.css because they contain global
@@ -202,7 +203,7 @@ def _get_mpl_css() -> str:
     # Our own overrides
     parts.append(css_content)
     raw_css = "\n".join(parts)
-    return _scope_css(raw_css, _MPL_SCOPE)
+    return _scope_css(raw_css, _MPL_SCOPE).encode("utf-8")
 
 
 def _scope_css(css: str, scope: str) -> str:
@@ -220,14 +221,6 @@ def _scope_css(css: str, scope: str) -> str:
 
 
 @functools.lru_cache(maxsize=1)
-def _get_mpl_css_vfile() -> VirtualFile:
-    """Get or create a cached virtual file for the combined CSS."""
-    return VirtualFile.create_and_register(
-        _get_mpl_css().encode("utf-8"), "css"
-    )
-
-
-@functools.lru_cache(maxsize=1)
 def _get_toolbar_images() -> dict[str, str]:
     """Return a dict of {filename: data-URI} for all toolbar PNGs."""
     import matplotlib as mpl
@@ -240,7 +233,8 @@ def _get_toolbar_images() -> dict[str, str]:
     return images
 
 
-def _get_patched_mpl_js() -> str:
+@functools.cache
+def _get_patched_mpl_js() -> bytes:
     """Get the mpl.js source with focus-stealing patches applied."""
     from matplotlib.backends.backend_webagg_core import (
         FigureManagerWebAgg,
@@ -248,15 +242,7 @@ def _get_patched_mpl_js() -> str:
 
     return patch_javascript(
         FigureManagerWebAgg.get_javascript()  # type: ignore[no-untyped-call]
-    )
-
-
-@functools.lru_cache(maxsize=1)
-def _get_mpl_js_vfile() -> VirtualFile:
-    """Get or create a cached virtual file for the patched mpl.js."""
-    return VirtualFile.create_and_register(
-        _get_patched_mpl_js().encode("utf-8"), "js"
-    )
+    ).encode("utf-8")
 
 
 class ModelIdRef(dict):  # type: ignore[type-arg]
@@ -338,8 +324,12 @@ class mpl_interactive(UIElement[ModelIdRef, dict[str, Any]]):
             initial_value=ModelIdRef(model_id=model_id),
             label=None,
             args={
-                "mpl-js-url": _get_mpl_js_vfile().url,
-                "css-url": _get_mpl_css_vfile().url,
+                "mpl-js-url": VirtualFile.create_and_register(
+                    _get_patched_mpl_js(), "js", cache=True
+                ).url,
+                "css-url": VirtualFile.create_and_register(
+                    _get_mpl_css(), "css", cache=True
+                ).url,
                 "toolbar-images": _get_toolbar_images(),
                 "width": css_w,
                 "height": css_h,

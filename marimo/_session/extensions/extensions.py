@@ -308,10 +308,7 @@ class NotificationListenerExtension(SessionExtension):
             except msgspec.DecodeError:
                 LOGGER.warning("Ignoring invalid virtual file registration")
                 return
-            if registration.size is None:
-                session.virtual_files.pop(registration.filename, None)
-            else:
-                session.virtual_files[registration.filename] = registration
+            session.virtual_files.apply(registration)
             return
         if name == NotebookDocumentTransactionNotification.name:
             try:
