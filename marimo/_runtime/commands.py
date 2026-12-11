@@ -30,6 +30,7 @@ from marimo._messaging.notebook.outputs import CellOutputs
 from marimo._runtime.agent_messaging import AgentConnection
 from marimo._types.encodable import Encodable
 from marimo._types.ids import CellId_t, RequestId, UIElementId, WidgetModelId
+from marimo._utils.http import FILE_VIEWER_COOKIE_PREFIX
 
 LOGGER = _loggers.marimo_logger()
 
@@ -192,13 +193,28 @@ class HTTPRequest(Mapping[str, Any]):
             if not k.startswith(("marimo", "x-marimo"))
         }
 
+        cookies = {
+            k: v
+            for k, v in request.cookies.items()
+            if not k.startswith(FILE_VIEWER_COOKIE_PREFIX)
+        }
+        if len(cookies) != len(request.cookies):
+            # Avoid exposing the browser credential when displaying mo.app_meta().request.
+            header = "; ".join(
+                part.strip()
+                for part in headers.pop("cookie", "").split(";")
+                if part.strip()
+                and not part.lstrip().startswith(FILE_VIEWER_COOKIE_PREFIX)
+            )
+            if header:
+                headers["cookie"] = header
         return HTTPRequest(
             url=url_dict,
             base_url=base_url_dict,
             headers=headers,
             query_params=query_params,
             path_params=request.path_params,
-            cookies=request.cookies,
+            cookies=cookies,
             user=_user_to_dict(request.get("user")),
             meta=_meta_to_dict(request.get("meta")),
             # Left out for now. This may contain information that the app author
@@ -550,6 +566,7 @@ class AppMetadata(msgspec.Struct, rename="camel"):
     filename: str | None = None
     docstring: str | None = None
     agent_connection: AgentConnection | None = None
+    publish_virtual_files: bool = False
 
 
 # TODO(MO-8007): Replace with graph reconciliation against the revision.

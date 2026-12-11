@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from itertools import chain
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict
 from urllib.parse import urlencode
@@ -22,10 +23,7 @@ from marimo._config.manager import get_default_config_manager
 from marimo._config.reader import find_nearest_pyproject_toml
 from marimo._config.settings import GLOBAL_SETTINGS
 from marimo._output.utils import uri_decode_component, uri_encode_component
-from marimo._runtime.virtual_file import (
-    EMPTY_VIRTUAL_FILE,
-    read_virtual_file_chunked,
-)
+from marimo._runtime.virtual_file import EMPTY_VIRTUAL_FILE
 from marimo._server.api.auth import TOKEN_QUERY_PARAM
 from marimo._server.api.deps import AppState
 from marimo._server.files.path_validator import PathValidator
@@ -48,7 +46,11 @@ from marimo._utils.paths import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from starlette.requests import Request
+
+    from marimo._session import Session
 
 
 LOGGER = _loggers.marimo_logger()
@@ -453,7 +455,9 @@ async def index(request: Request) -> Response:
         # Inject service worker registration with the notebook ID
         html = _inject_service_worker(html, file_key)
 
-    return _html_response(request, html)
+    response = _html_response(request, html)
+    request.app.state.file_viewer_cookie.initialize(request, response)
+    return response
 
 
 DEFAULT_NOTEBOOK_NAME = "__marimo_notebook__.py"
@@ -564,7 +568,7 @@ def virtual_file(
     filename_and_length = request.path_params["filename_and_length"]
 
     LOGGER.debug("Getting virtual file: %s", filename_and_length)
-    if filename_and_length == EMPTY_VIRTUAL_FILE.filename:
+    if filename_and_length in (EMPTY_VIRTUAL_FILE.filename, "0-empty.txt"):
         return Response(content=b"", media_type="application/octet-stream")
     if "-" not in filename_and_length:
         raise HTTPException(
@@ -573,16 +577,31 @@ def virtual_file(
         )
 
     byte_length_str, filename = filename_and_length.split("-", 1)
-    if not byte_length_str.isdigit():
+    if not re.fullmatch(r"[0-9]{1,19}", byte_length_str):
         raise HTTPException(
             status_code=404,
             detail="Invalid byte length in virtual file request",
         )
+    state = AppState(request)
+    viewer = request.app.state.file_viewer_cookie.viewer(request)
     total_size = int(byte_length_str)
+    candidates: Iterable[Session]
+    if state.get_current_session_id() is None:
+        candidates = state.session_manager.sessions.values()
+    else:
+        current = state.get_current_session()
+        candidates = (current,) if current else ()
+    for session in candidates:
+        if viewer in session.file_viewers:
+            record = session.virtual_files.get(filename)
+            if record is not None and record.size == total_size:
+                break
+    else:
+        raise HTTPException(status_code=404, detail="File not found")
 
     mimetype = guess_mime_type(filename)
     headers = {
-        "Cache-Control": "max-age=86400",
+        "Cache-Control": "private, no-store",
         # Advertise range support so Safari (which requires it for media
         # playback) will load <audio>/<video> sources. See #9460.
         "Accept-Ranges": "bytes",
@@ -597,6 +616,9 @@ def virtual_file(
         headers.update(make_download_headers(download_filename))
 
     range_header = request.headers.get("range")
+    start = 0
+    length = total_size
+    status = 200
     if range_header is not None:
         parsed = _parse_range_header(range_header, total_size)
         if parsed is None:
@@ -606,32 +628,30 @@ def virtual_file(
             )
         start, end = parsed
         length = end - start + 1
-        chunks = read_virtual_file_chunked(filename, length, start=start)
-        partial_headers = {
-            **headers,
-            "Content-Range": f"bytes {start}-{end}/{total_size}",
-            "Content-Length": str(length),
-        }
-        return StreamingResponse(
-            content=chunks,
-            status_code=206,
-            media_type=mimetype,
-            headers=partial_headers,
+        status = 206
+        headers.update(
+            {
+                "Content-Range": f"bytes {start}-{end}/{total_size}",
+                "Content-Length": str(length),
+            }
         )
 
-    # Do NOT set Content-Length on full responses. StreamingResponse with an
-    # explicit Content-Length causes h11 LocalProtocolError ("Too little data
-    # for declared Content-Length") for large files. Omitting it lets h11 use
-    # chunked transfer encoding instead. See #8917.
-    chunks = read_virtual_file_chunked(filename, total_size)
+    # Open before sending response headers. Disposal can race registration
+    # delivery, and a missing buffer must still produce a normal 404.
+    try:
+        chunks = record.storage().read_chunked(filename, length, start=start)
+        first = next(chunks)
+    except (KeyError, StopIteration):
+        raise HTTPException(status_code=404, detail="File not found") from None
     return StreamingResponse(
-        content=chunks,
+        content=chain((first,), chunks),
+        status_code=status,
         media_type=mimetype,
         headers=headers,
     )
 
 
-_RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$", re.IGNORECASE)
+_RANGE_RE = re.compile(r"^bytes=([0-9]{0,19})-([0-9]{0,19})$", re.IGNORECASE)
 
 
 def _parse_range_header(

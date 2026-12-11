@@ -64,6 +64,12 @@ session cookie. To authenticate in a separate kernel tab, open the URL with its
 access token. If a browser blocks all cookies, use a client that sends an explicit
 token with each request.
 
+Images, media, and downloads served from `/@file/` use a separate HTTP-only
+viewer cookie, including in apps with login disabled. A programmatic client
+must load the notebook page first and retain its cookies for both the session
+connection and subsequent file requests. The partitioned-cookie setting also
+applies to the viewer cookie.
+
 Because these cookies support cross-site requests, marimo checks the origin of
 cookie-authenticated WebSocket connections and state-changing HTTP requests.
 With partitioned cookies enabled, these browser requests must come from the
