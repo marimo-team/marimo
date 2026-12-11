@@ -670,6 +670,69 @@ def test_reload_matches_cells_on_compiled_code(tmp_path: Path) -> None:
     assert next(iter(afm.app.cell_manager.cell_ids())) == before
 
 
+def test_reload_keeps_setup_cell_when_a_cell_is_added(tmp_path: Path) -> None:
+    test_file = tmp_path / "test.py"
+    test_file.write_text(
+        dedent(
+            """\
+            import marimo
+            app = marimo.App()
+
+            with app.setup:
+                # Shared names.
+                import marimo as mo
+
+                GREETING = "hello"
+
+            @app.cell
+            def _():
+                first = 1
+                return (first,)
+
+            @app.cell
+            def _(first):
+                mo.md(f"last cell sees {first}")
+                return
+            """
+        )
+    )
+    afm = AppFileManager(filename=str(test_file))
+    test_file.write_text(
+        dedent(
+            """\
+            import marimo
+            app = marimo.App()
+
+            with app.setup:
+                # Names every cell reads.
+                import marimo as mo
+
+                GREETING = "hi"
+
+            @app.cell
+            def _():
+                first = 1
+                return (first,)
+
+            @app.cell
+            def _(first):
+                mo.md(f"new cell sees {first}")
+                return
+
+            @app.cell
+            def _(first):
+                mo.md(f"last cell sees {first}")
+                return
+            """
+        )
+    )
+    afm.reload()
+
+    codes = afm.app.cell_manager.code_lookup()
+    assert codes[CellId_t("setup")].startswith("# Names every cell reads.")
+    assert list(codes.values())[2] == 'mo.md(f"new cell sees {first}")'
+
+
 async def test_file_change_coordinator_preserves_document_identity(
     tmp_path: Path, mock_session: MagicMock
 ) -> None:
