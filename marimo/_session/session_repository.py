@@ -13,7 +13,9 @@ from marimo._types.ids import ConsumerId, SessionId
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from marimo._runtime.virtual_file.storage import FileRegistration
     from marimo._server.workspace import MarimoFileKey
+    from marimo._session.virtual_files import SessionVirtualFiles
 
 
 class SessionRepository:
@@ -21,20 +23,29 @@ class SessionRepository:
 
     def __init__(self) -> None:
         self._sessions: dict[SessionId, Session] = {}
-        # Reverse mapping from session to session ID
-        self._session_to_id: dict[Session, SessionId] = {}
+        self._session_ids: dict[Session, list[SessionId]] = {}
+        self._virtual_files: dict[str, SessionVirtualFiles] = {}
         self._lock = asyncio.Lock()
+
+    def get_virtual_file(self, filename: str) -> FileRegistration | None:
+        owner = self._virtual_files.get(filename)
+        return owner.records.get(filename) if owner is not None else None
 
     async def add(self, session_id: SessionId, session: Session) -> None:
         """Add a session to the repository."""
         async with self._lock:
-            self._sessions[session_id] = session
-            self._session_to_id[session] = session_id
+            self.add_sync(session_id, session)
 
     def add_sync(self, session_id: SessionId, session: Session) -> None:
         """Add a session synchronously (use when not in async context)."""
+        if self._sessions.get(session_id) is session:
+            return
+        self.remove_sync(session_id)
+        if session not in self._session_ids:
+            session.virtual_files.attach(self._virtual_files)
+            self._session_ids[session] = []
         self._sessions[session_id] = session
-        self._session_to_id[session] = session_id
+        self._session_ids[session].append(session_id)
 
     async def get(self, session_id: SessionId) -> Session | None:
         """Get a session by its ID."""
@@ -115,39 +126,30 @@ class SessionRepository:
     async def remove(self, session_id: SessionId) -> Session | None:
         """Remove and return a session."""
         async with self._lock:
-            session = self._sessions.pop(session_id, None)
-            if session and session in self._session_to_id:
-                del self._session_to_id[session]
-            return session
+            return self.remove_sync(session_id)
 
     def remove_sync(self, session_id: SessionId) -> Session | None:
         """Remove a session synchronously."""
         session = self._sessions.pop(session_id, None)
-        if session and session in self._session_to_id:
-            del self._session_to_id[session]
+        if session is not None:
+            ids = self._session_ids[session]
+            ids.remove(session_id)
+            if not ids:
+                session.virtual_files.detach()
+                del self._session_ids[session]
         return session
 
     def get_session_id(self, session: Session) -> SessionId | None:
         """Get the session ID for a session object."""
-        return self._session_to_id.get(session)
+        ids = self._session_ids.get(session)
+        return ids[-1] if ids else None
 
     async def update_session_id(
         self, old_id: SessionId, new_id: SessionId
     ) -> bool:
         """Update a session's ID (for resume operations)."""
         async with self._lock:
-            if old_id not in self._sessions:
-                return False
-
-            session = self._sessions[old_id]
-            self._sessions[new_id] = session
-            self._session_to_id[session] = new_id
-
-            # Only delete if IDs are different
-            if new_id != old_id:
-                del self._sessions[old_id]
-
-            return True
+            return self.update_session_id_sync(old_id, new_id)
 
     def update_session_id_sync(
         self, old_id: SessionId, new_id: SessionId
@@ -156,26 +158,27 @@ class SessionRepository:
         if old_id not in self._sessions:
             return False
 
-        session = self._sessions[old_id]
-        self._sessions[new_id] = session
-        self._session_to_id[session] = new_id
-
-        # Only delete if IDs are different
         if new_id != old_id:
-            del self._sessions[old_id]
+            self.remove_sync(new_id)
+            session = self._sessions.pop(old_id)
+            self._sessions[new_id] = session
+            ids = self._session_ids[session]
+            ids.remove(old_id)
+            ids.append(new_id)
 
         return True
 
     async def clear(self) -> None:
         """Clear all sessions."""
         async with self._lock:
-            self._sessions.clear()
-            self._session_to_id.clear()
+            self.clear_sync()
 
     def clear_sync(self) -> None:
         """Clear all sessions synchronously."""
+        for session in self._session_ids:
+            session.virtual_files.detach()
         self._sessions.clear()
-        self._session_to_id.clear()
+        self._session_ids.clear()
 
     def __len__(self) -> int:
         """Get the number of sessions."""

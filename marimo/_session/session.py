@@ -67,6 +67,7 @@ from marimo._session.types import (
     QueueManager,
     Session,
 )
+from marimo._session.virtual_files import SessionVirtualFiles
 from marimo._types.ids import ConsumerId, StableSessionId
 from marimo._utils.repr import format_repr
 
@@ -75,7 +76,6 @@ if TYPE_CHECKING:
 
     from marimo._environments.sandbox import NotebookSandbox
     from marimo._runtime.virtual_file import VirtualFileStorageType
-    from marimo._runtime.virtual_file.storage import FileRegistration
     from marimo._session.app_host import AppHostContext
     from marimo._session.requests import InstantiateNotebookRequest
 
@@ -250,7 +250,7 @@ class SessionImpl(Session):
         """Initialize kernel and client connection to it."""
         # The notebook's creation key is used to find resumable sessions.
         self.initialization_id = initialization_id
-        self.virtual_files: dict[str, FileRegistration] = {}
+        self.virtual_files = SessionVirtualFiles()
         self._stable_id = (
             mint(StableSessionId, "sess") if stable_id is None else stable_id
         )
@@ -525,7 +525,7 @@ class SessionImpl(Session):
             return
 
         self._closed = True
-        self.virtual_files.clear()
+        self.virtual_files.close()
 
         # Close extensions
         self._detach_extensions()

@@ -74,11 +74,14 @@ class VirtualFile:
         )
 
     @staticmethod
-    def create_and_register(buffer: bytes, ext: str) -> VirtualFile:
+    def create_and_register(
+        buffer: bytes, ext: str, *, cache: bool = False
+    ) -> VirtualFile:
         """Create a virtual file and register it in the current context.
 
         Falls back to a data URL if no runtime context is available,
-        virtual files aren't supported, or the buffer is empty.
+        virtual files aren't supported, or the buffer is empty. Set `cache`
+        to reuse a static asset for the lifetime of this registry.
         """
         from marimo._runtime.context import get_context
 
@@ -88,6 +91,8 @@ class VirtualFile:
             ctx = None
         if not buffer or ctx is None or not ctx.virtual_files_supported:
             return VirtualFile(random_filename(ext), buffer, as_data_url=True)
+        if cache:
+            return ctx.virtual_file_registry.create_cached(ext, buffer, ctx)
         return ctx.virtual_file_registry.create(ext, buffer, ctx)
 
 
@@ -162,6 +167,7 @@ class VirtualFileLifecycleItem(CellLifecycleItem):
 class VirtualFileRegistryItem:
     # number of HTML objects that are referencing this virtual file
     refcount: int
+    cache_key: tuple[str, bytes] | None = None
 
 
 @dataclasses.dataclass
@@ -182,6 +188,10 @@ class VirtualFileRegistry:
     )
     publisher: Stream | None = None
     shutting_down: bool = False
+
+    _cached: dict[tuple[str, bytes], VirtualFile] = dataclasses.field(
+        default_factory=dict, init=False, repr=False
+    )
 
     def __post_init__(self) -> None:
         # Set singleton reference for read_virtual_file()
@@ -221,6 +231,23 @@ class VirtualFileRegistry:
         if filename in self.registry:
             return self.registry[filename].refcount
         return 0
+
+    def create_cached(
+        self, ext: str, buffer: bytes, context: RuntimeContext
+    ) -> VirtualFile:
+        key = (ext, buffer)
+        file = self._cached.get(key)
+        if file is not None:
+            return file
+
+        file = self.create(ext, buffer, context)
+        cached = self._cached.setdefault(key, file)
+        if cached is file:
+            self.registry[file.filename].cache_key = key
+        else:
+            # Another thread registered the same asset while we published it.
+            self.remove(file)
+        return cached
 
     def create(
         self, ext: str, buffer: bytes, context: RuntimeContext
@@ -272,7 +299,9 @@ class VirtualFileRegistry:
         key = virtual_file.filename
         if key in self.registry:
             self.storage.remove(key)
-            del self.registry[key]
+            item = self.registry.pop(key)
+            if item.cache_key is not None:
+                del self._cached[item.cache_key]
             self._publish(key, None)
 
     def shutdown(self) -> None:
@@ -291,6 +320,7 @@ class VirtualFileRegistry:
                         self._publish(key, None)
             finally:
                 self.registry.clear()
+                self._cached.clear()
         finally:
             self.shutting_down = False
 

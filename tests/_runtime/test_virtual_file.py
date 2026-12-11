@@ -686,3 +686,57 @@ def test_virtual_file_publication_failure(
         VirtualFile.create_and_register(b"content", "txt")
     assert not registry.has("unpublished.txt")
     assert not registry.storage.has("unpublished.txt")
+
+
+@pytest.mark.usefixtures("execution_kernel")
+def test_cached_assets_follow_registry_lifetime() -> None:
+    registry = get_context().virtual_file_registry
+
+    def asset() -> VirtualFile:
+        return VirtualFile.create_and_register(b"asset", "txt", cache=True)
+
+    first = asset()
+    assert asset() is first
+    uncached = VirtualFile.create_and_register(b"asset", "txt")
+    assert uncached.url != first.url
+    registry.remove(uncached)
+    assert asset() is first
+
+    registry.remove(first)
+    second = asset()
+    assert second.url != first.url
+    registry.shutdown()
+    assert asset().url != second.url
+
+
+@pytest.mark.usefixtures("execution_kernel")
+def test_concurrent_static_asset_registration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from threading import Barrier
+
+    from marimo._runtime.context import RuntimeContext
+
+    ctx = get_context()
+    registry = ctx.virtual_file_registry
+    create = registry.create
+    created = Barrier(2)
+
+    def create_together(
+        ext: str, buffer: bytes, context: RuntimeContext
+    ) -> VirtualFile:
+        file = create(ext, buffer, context)
+        created.wait(timeout=5)
+        return file
+
+    monkeypatch.setattr(registry, "create", create_together)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        calls = [
+            pool.submit(registry.create_cached, "js", b"shared", ctx)
+            for _ in range(2)
+        ]
+        first, second = (call.result() for call in calls)
+    assert first is second
+    assert list(registry.filenames()) == [first.filename]
+    registry.remove(first)
+    assert not registry.storage.has(first.filename)

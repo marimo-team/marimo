@@ -578,11 +578,8 @@ def virtual_file(
         )
     state = AppState(request)
     total_size = int(byte_length_str)
-    for session in state.session_manager.sessions.values():
-        record = session.virtual_files.get(filename)
-        if record is not None and record.size == total_size:
-            break
-    else:
+    record = state.session_manager.get_virtual_file(filename)
+    if record is None or record.size != total_size:
         raise HTTPException(status_code=404, detail="File not found")
 
     mimetype = guess_mime_type(filename)

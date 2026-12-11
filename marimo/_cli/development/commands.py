@@ -6,7 +6,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import click
 
@@ -209,29 +209,26 @@ def inline_packages(name: Path) -> None:
 
 @click.command(cls=ColoredCommand, help="Print all routes")
 def print_routes() -> None:
-    from starlette.applications import Starlette
-    from starlette.routing import Mount, Route, Router
+    from starlette.routing import BaseRoute, Mount, Route
 
     from marimo._server.main import create_starlette_app
 
     app = create_starlette_app(base_url="")
 
-    def print_all_routes(app: Any, base_path: str = "") -> None:
-        if not isinstance(app, (Starlette, Router)):
-            return
-        for route in app.routes:
+    def print_all_routes(routes: list[BaseRoute], base_path: str = "") -> None:
+        for route in routes:
             if isinstance(route, Route) and route.methods is not None:
                 full_path = base_path + route.path
                 for method in route.methods:
                     if method == "HEAD":
                         continue
                     click.echo(f"{method} {full_path}")
-            elif isinstance(route, Mount) and route.app is not None:
+            elif isinstance(route, Mount):
                 # Recursively append base path for mounted apps
                 new_base_path = base_path + route.path
-                print_all_routes(route.app, new_base_path)
+                print_all_routes(route.routes, new_base_path)
 
-    print_all_routes(app)
+    print_all_routes(app.routes)
 
 
 @click.command(cls=ColoredCommand, help="Preview a marimo file as static HTML")

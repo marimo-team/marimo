@@ -12,7 +12,7 @@ import msgspec
 from marimo._utils.platform import is_pyodide
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator
+    from collections.abc import Iterable, Iterator, Mapping
 
     from marimo._messaging.types import Stream
 
@@ -350,6 +350,6 @@ class FileRegistration(msgspec.Struct, tag="virtual-file", tag_field="op"):
         return storage
 
 
-active_virtual_files: ContextVar[dict[str, FileRegistration] | None] = (
+active_virtual_files: ContextVar[Mapping[str, FileRegistration] | None] = (
     ContextVar("active_virtual_files", default=None)
 )

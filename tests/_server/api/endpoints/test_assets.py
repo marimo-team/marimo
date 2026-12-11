@@ -549,8 +549,8 @@ def test_vfile_large_streaming(
         data = b"x" * (2 * 1024 * 1024)
         filename = "test-large.js"
         storage.store(filename, data)
-        file_session.virtual_files[filename] = FileRegistration(
-            filename, len(data), False
+        file_session.virtual_files.apply(
+            FileRegistration(filename, len(data), False)
         )
         byte_length = len(data)
 
@@ -595,8 +595,8 @@ def test_vfile_range_requests(
         data = bytes(range(256)) * 8  # 2048 bytes of deterministic content
         filename = "test-audio.wav"
         storage.store(filename, data)
-        file_session.virtual_files[filename] = FileRegistration(
-            filename, len(data), False
+        file_session.virtual_files.apply(
+            FileRegistration(filename, len(data), False)
         )
         byte_length = len(data)
         url = f"/@file/{byte_length}-{filename}"
@@ -689,8 +689,8 @@ def test_vfile_download_query_param_sets_content_disposition(
         data = b'[{"a": 1}]'
         filename = "data.json"
         storage.store(filename, data)
-        file_session.virtual_files[filename] = FileRegistration(
-            filename, len(data), False
+        file_session.virtual_files.apply(
+            FileRegistration(filename, len(data), False)
         )
         byte_length = len(data)
 
@@ -743,9 +743,7 @@ def test_vfile_registered_reads(
     url = f"/@file/5-{filename}"
     try:
         assert client.get(url, headers=token_header()).status_code == 404
-        file_session.virtual_files[filename] = FileRegistration(
-            filename, 5, True
-        )
+        file_session.virtual_files.apply(FileRegistration(filename, 5, True))
         assert client.get(url, headers=token_header()).content == b"hello"
         assert (
             client.get(
@@ -1297,3 +1295,85 @@ def test_run_app_virtual_file_lifetime(
             assert owner.portal is not None
             owner.portal.call(join_kernel_thread_tasks, manager)
         assert owner.get(url).status_code == 404
+
+
+@pytest.mark.requires("matplotlib")
+@pytest.mark.timeout(45)
+def test_mpl_assets_across_threaded_app_mounts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import base64
+    import re
+
+    from starlette.applications import Starlette
+    from starlette.routing import Mount
+    from starlette.testclient import TestClient as Browser
+
+    from marimo._server.asgi import create_asgi_app
+    from tests._server.conftest import join_kernel_thread_tasks
+
+    monkeypatch.setenv("MARIMO_EXPERIMENTAL_ISOLATE_APPS", "false")
+    notebook = tmp_path / "plot.py"
+    notebook.write_text(
+        "import marimo\napp = marimo.App()\n"
+        "@app.cell\ndef _():\n    import marimo as mo\n"
+        "    from matplotlib.figure import Figure\n"
+        "    mo.mpl.interactive(Figure())\n    return\n"
+    )
+    builder = create_asgi_app()
+    apps = {
+        path: builder._create_app_for_file(path, str(notebook))
+        for path in ("/first", "/second")
+    }
+    app = Starlette(routes=[Mount(path, app) for path, app in apps.items()])
+    with Browser(app) as client:
+        seen: set[str] = set()
+        try:
+            for path, session in (
+                ("/first", "alice"),
+                ("/first", "bob"),
+                ("/second", "carol"),
+            ):
+                with client.websocket_connect(
+                    f"{path}/ws?session_id={session}"
+                ) as socket:
+                    urls: set[str] = set()
+                    while len(urls) < 2:
+                        message = socket.receive_text()
+                        urls.update(
+                            re.findall(
+                                r"/@file/\d+-[\w-]+\.(?:css|js)", message
+                            )
+                        )
+                        if '"completed-run"' in message:
+                            break
+                    assert len(urls) == 2
+                    assert urls.isdisjoint(seen)
+                    seen.update(urls)
+                    assets = []
+                    for url in urls:
+                        response = client.get(f"{path}{url}")
+                        response.raise_for_status()
+                        assert response.content
+                        assets.append(
+                            base64.b64encode(response.content).decode()
+                        )
+                        other = "/second" if path == "/first" else "/first"
+                        assert client.get(f"{other}{url}").status_code == 404
+                    exported = client.post(
+                        f"{path}/api/export/html",
+                        headers={"Marimo-Session-Id": session},
+                        json={
+                            "download": False,
+                            "includeCode": False,
+                            "files": sorted(urls),
+                        },
+                    )
+                    exported.raise_for_status()
+                    assert all(asset in exported.text for asset in assets)
+        finally:
+            assert client.portal is not None
+            for mounted in apps.values():
+                client.portal.call(
+                    join_kernel_thread_tasks, mounted.state.session_manager
+                )

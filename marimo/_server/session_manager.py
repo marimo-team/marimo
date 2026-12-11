@@ -62,6 +62,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from marimo._ast.app_config import _AppConfig
+    from marimo._runtime.virtual_file.storage import FileRegistration
     from marimo._session.notebook import AppFileManager
 
 LOGGER = _loggers.marimo_logger()
@@ -197,6 +198,9 @@ class SessionManager:
     def sessions(self) -> Mapping[SessionId, Session]:
         """Get all sessions as a dict."""
         return self._repository.sessions
+
+    def get_virtual_file(self, filename: str) -> FileRegistration | None:
+        return self._repository.get_virtual_file(filename)
 
     def notebook_path(self, key: MarimoFileKey) -> str | None:
         """The file that `key` names, or `None` for a notebook without one.
