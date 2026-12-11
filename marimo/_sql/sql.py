@@ -11,7 +11,7 @@ if TYPE_CHECKING:
 from marimo._config.manager import (
     EnvVarReader,
     MarimoConfigManager,
-    PyprojectConfigReader,
+    ProjectConfigReader,
     UserConfigStore,
 )
 from marimo._config.resolver import merge_config_patches
@@ -46,7 +46,7 @@ def _standalone_sql_limit(directory: str) -> int | None:
     # Standalone queries share file settings without creating a config file.
     manager = MarimoConfigManager(
         UserConfigStore(),
-        PyprojectConfigReader(directory),
+        ProjectConfigReader(directory),
     )
     return default_if_unset(
         manager.get_config().runtime.sql_default_limit, None
