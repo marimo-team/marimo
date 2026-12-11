@@ -344,10 +344,11 @@ export class PythonLanguageAdapter implements LanguageAdapter<{}> {
         : defaultMatchCompletion;
 
       if (clients.length > 0) {
+        const cellUri = CellDocumentUri.of(cellId);
         const client =
           clients.length === 1
             ? (clients[0] as NotebookLanguageServerClient)
-            : new FederatedLanguageServerClient(clients);
+            : new FederatedLanguageServerClient(clients, cellUri);
         const openExternalLocation = (result: { uri: string }) => {
           Logger.debug("openExternalLocation", result);
           // Neither the merged document nor a cell is a file on disk. The
@@ -391,7 +392,7 @@ export class PythonLanguageAdapter implements LanguageAdapter<{}> {
             onGoToDefinition: openExternalLocation,
             onShowLocation: openExternalLocation,
           }),
-          documentUri.of(CellDocumentUri.of(cellId)),
+          documentUri.of(cellUri),
         ];
       }
 
