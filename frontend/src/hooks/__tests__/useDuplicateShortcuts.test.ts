@@ -4,6 +4,7 @@ import {
   type Hotkey,
   type HotkeyAction,
   HotkeyProvider,
+  OverridingHotkeyProvider,
 } from "@/core/hotkeys/hotkeys";
 import {
   findDuplicateShortcuts,
@@ -444,6 +445,99 @@ describe("findDuplicateShortcuts", () => {
       expect(result.hasDuplicate("cell.hideCode")).toBe(false);
       expect(result.hasDuplicate("markdown.bold")).toBe(false);
       expect(result.hasDuplicate("markdown.italic")).toBe(false);
+    });
+  });
+
+  describe("completion scope and default keymap", () => {
+    it("should report no duplicate shortcuts in the default keymap on any platform", () => {
+      for (const platform of ["mac", "windows", "linux"] as const) {
+        const provider = HotkeyProvider.create(platform);
+        const result = findDuplicateShortcuts(provider, "Markdown");
+        expect(result.duplicates).toEqual([]);
+      }
+    });
+
+    it("should not report completion actions as duplicating global actions", () => {
+      const hotkeys = createHotkeys({
+        "completion.moveDown": {
+          name: "Move completion selection down",
+          group: "Editing",
+          key: "Ctrl-j",
+        },
+        "completion.moveUp": {
+          name: "Move completion selection up",
+          group: "Editing",
+          key: "Ctrl-k",
+        },
+        "global.togglePanel": {
+          name: "Toggle developer panel",
+          group: "Other",
+          key: "Mod-j",
+        },
+        "global.commandPalette": {
+          name: "Show command palette",
+          group: "Other",
+          key: "Mod-k",
+        },
+      });
+
+      for (const platform of ["linux", "windows"] as const) {
+        const provider = new HotkeyProvider(hotkeys, { platform });
+        const result = findDuplicateShortcuts(provider);
+
+        expect(result.duplicates).toHaveLength(0);
+        expect(result.hasDuplicate("completion.moveDown")).toBe(false);
+        expect(result.hasDuplicate("completion.moveUp")).toBe(false);
+        expect(result.hasDuplicate("global.togglePanel")).toBe(false);
+        expect(result.hasDuplicate("global.commandPalette")).toBe(false);
+        expect(result.getDuplicatesFor("completion.moveUp")).toEqual([]);
+        expect(result.getDuplicatesFor("global.commandPalette")).toEqual([]);
+      }
+    });
+
+    it("should report a conflict when completion.moveUp is rebound to cell.format on Linux", () => {
+      const provider = new OverridingHotkeyProvider(
+        { "completion.moveUp": "Ctrl-b" },
+        { platform: "linux" },
+      );
+      const result = findDuplicateShortcuts(provider, "Markdown");
+
+      expect(result.duplicates).toHaveLength(1);
+      expect(result.duplicates[0].key).toBe("ctrl-b");
+      expect(result.hasDuplicate("completion.moveUp")).toBe(true);
+      expect(result.hasDuplicate("cell.format")).toBe(true);
+      expect(result.getDuplicatesFor("completion.moveUp")).toEqual([
+        "cell.format",
+      ]);
+      expect(result.getDuplicatesFor("cell.format")).toEqual([
+        "completion.moveUp",
+      ]);
+    });
+
+    it("should detect conflicts when completion.moveUp is rebound to Ctrl-j without falsely pairing completion.moveDown and global.togglePanel", () => {
+      const provider = new OverridingHotkeyProvider(
+        { "completion.moveUp": "Ctrl-j" },
+        { platform: "linux" },
+      );
+      const result = findDuplicateShortcuts(provider, "Markdown");
+
+      expect(result.duplicates).toHaveLength(1);
+      expect(result.duplicates[0].key).toBe("ctrl-j");
+      expect(result.hasDuplicate("completion.moveUp")).toBe(true);
+      expect(result.hasDuplicate("completion.moveDown")).toBe(true);
+      expect(result.hasDuplicate("global.togglePanel")).toBe(true);
+
+      const duplicatesForMoveUp = result.getDuplicatesFor("completion.moveUp");
+      expect(duplicatesForMoveUp).toHaveLength(2);
+      expect(duplicatesForMoveUp).toContain("completion.moveDown");
+      expect(duplicatesForMoveUp).toContain("global.togglePanel");
+
+      expect(result.getDuplicatesFor("completion.moveDown")).toEqual([
+        "completion.moveUp",
+      ]);
+      expect(result.getDuplicatesFor("global.togglePanel")).toEqual([
+        "completion.moveUp",
+      ]);
     });
   });
 });

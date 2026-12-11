@@ -147,6 +147,7 @@ const DEFAULT_HOT_KEY = {
     group: "Editing",
     key: {
       windows: "Alt-Shift-l",
+      linux: "Alt-Shift-l",
       main: "Mod-Shift-l",
     },
   },
@@ -189,6 +190,7 @@ const DEFAULT_HOT_KEY = {
     key: {
       main: "Mod-Alt-[",
       windows: "Mod-Shift-[",
+      linux: "Mod-Shift-[",
     },
   },
   "cell.unfold": {
@@ -197,6 +199,7 @@ const DEFAULT_HOT_KEY = {
     key: {
       main: "Mod-Alt-]",
       windows: "Mod-Shift-]",
+      linux: "Mod-Shift-]",
     },
   },
   "cell.foldAll": {
@@ -313,6 +316,7 @@ const DEFAULT_HOT_KEY = {
     key: {
       main: "Ctrl-Cmd-l",
       windows: "Mod-Shift-l",
+      linux: "Mod-Shift-l",
     },
   },
   "global.unfoldCode": {
@@ -321,6 +325,7 @@ const DEFAULT_HOT_KEY = {
     key: {
       main: "Ctrl-Cmd-;",
       windows: "Mod-Shift-:",
+      linux: "Alt-Shift-u",
     },
   },
   "global.showHelp": {

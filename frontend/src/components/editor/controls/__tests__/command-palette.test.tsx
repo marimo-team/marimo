@@ -51,3 +51,67 @@ it("builds current actions only while open and keeps the opening shortcut active
   await waitFor(() => expect(nextAction).toHaveBeenCalledOnce());
   expect(firstAction).toHaveBeenCalledOnce();
 });
+
+it("ignores keydown events that are already defaultPrevented", async () => {
+  HTMLElement.prototype.scrollIntoView = vi.fn();
+  vi.mocked(useNotebookActions).mockClear().mockReturnValue([]);
+  render(
+    <Provider store={createStore()}>
+      <CommandPalette />
+    </Provider>,
+  );
+
+  const prevented = new KeyboardEvent("keydown", {
+    key: "k",
+    ctrlKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  prevented.preventDefault();
+  fireEvent(document, prevented);
+
+  expect(screen.queryByPlaceholderText("Type to search...")).toBeNull();
+  expect(useNotebookActions).not.toHaveBeenCalled();
+
+  const active = new KeyboardEvent("keydown", {
+    key: "k",
+    ctrlKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  fireEvent(document, active);
+  expect(active.defaultPrevented).toBe(true);
+  await screen.findByPlaceholderText("Type to search...");
+});
+
+it("closes the palette when pressing Ctrl+K inside the search input", async () => {
+  HTMLElement.prototype.scrollIntoView = vi.fn();
+  vi.mocked(useNotebookActions)
+    .mockClear()
+    .mockReturnValue([
+      { label: "First action", handle: vi.fn() },
+      { label: "Second action", handle: vi.fn() },
+    ]);
+  render(
+    <Provider store={createStore()}>
+      <CommandPalette />
+    </Provider>,
+  );
+
+  fireEvent.keyDown(document, { key: "k", ctrlKey: true });
+  const searchInput = await screen.findByPlaceholderText("Type to search...");
+  searchInput.focus();
+
+  const closeEvent = new KeyboardEvent("keydown", {
+    key: "k",
+    ctrlKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  fireEvent(searchInput, closeEvent);
+
+  expect(closeEvent.defaultPrevented).toBe(true);
+  await waitFor(() =>
+    expect(screen.queryByPlaceholderText("Type to search...")).toBeNull(),
+  );
+});
