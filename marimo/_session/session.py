@@ -251,7 +251,6 @@ class SessionImpl(Session):
         # The notebook's creation key is used to find resumable sessions.
         self.initialization_id = initialization_id
         self.virtual_files: dict[str, FileRegistration] = {}
-        self.file_viewers: set[str] = set()
         self._stable_id = (
             mint(StableSessionId, "sess") if stable_id is None else stable_id
         )
@@ -527,7 +526,6 @@ class SessionImpl(Session):
 
         self._closed = True
         self.virtual_files.clear()
-        self.file_viewers.clear()
 
         # Close extensions
         self._detach_extensions()

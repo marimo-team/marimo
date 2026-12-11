@@ -82,7 +82,7 @@ def test_from_request():
         url="http://localhost:8000/test?param1=value1&param2=value2",
         headers={
             "Content-Type": "application/json",
-            "Cookie": "session=abc123; marimo_file_viewer_test=private",
+            "Cookie": "session=abc123",
         },
         path_params={"id": "123"},
     )

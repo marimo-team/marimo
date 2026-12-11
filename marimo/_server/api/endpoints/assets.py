@@ -46,11 +46,7 @@ from marimo._utils.paths import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
-
     from starlette.requests import Request
-
-    from marimo._session import Session
 
 
 LOGGER = _loggers.marimo_logger()
@@ -455,9 +451,7 @@ async def index(request: Request) -> Response:
         # Inject service worker registration with the notebook ID
         html = _inject_service_worker(html, file_key)
 
-    response = _html_response(request, html)
-    request.app.state.file_viewer_cookie.initialize(request, response)
-    return response
+    return _html_response(request, html)
 
 
 DEFAULT_NOTEBOOK_NAME = "__marimo_notebook__.py"
@@ -583,19 +577,11 @@ def virtual_file(
             detail="Invalid byte length in virtual file request",
         )
     state = AppState(request)
-    viewer = request.app.state.file_viewer_cookie.viewer(request)
     total_size = int(byte_length_str)
-    candidates: Iterable[Session]
-    if state.get_current_session_id() is None:
-        candidates = state.session_manager.sessions.values()
-    else:
-        current = state.get_current_session()
-        candidates = (current,) if current else ()
-    for session in candidates:
-        if viewer in session.file_viewers:
-            record = session.virtual_files.get(filename)
-            if record is not None and record.size == total_size:
-                break
+    for session in state.session_manager.sessions.values():
+        record = session.virtual_files.get(filename)
+        if record is not None and record.size == total_size:
+            break
     else:
         raise HTTPException(status_code=404, detail="File not found")
 
