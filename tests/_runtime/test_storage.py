@@ -7,6 +7,7 @@ from marimo._runtime.virtual_file.storage import (
     DEFAULT_CHUNK_SIZE,
     InMemoryStorage,
     SharedMemoryStorage,
+    VirtualFileStorage,
     VirtualFileStorageManager,
 )
 
@@ -317,6 +318,26 @@ class TestSharedMemoryStorage:
             assert regular == chunked == data
         finally:
             storage.shutdown()
+
+
+@pytest.mark.parametrize("backend", [InMemoryStorage, SharedMemoryStorage])
+def test_disposal_during_chunked_read(
+    backend: type[VirtualFileStorage],
+) -> None:
+    from marimo._runtime.virtual_file import random_filename
+
+    storage = backend()
+    key = random_filename("bin")
+    storage.store(key, b"abcdef")
+    chunks = storage.read_chunked(key, 6, chunk_size=2)
+    try:
+        assert next(chunks) == b"ab"
+        storage.remove(key)
+        assert list(chunks) == [b"cd", b"ef"]
+        with pytest.raises(KeyError):
+            next(storage.read_chunked(key, 6))
+    finally:
+        storage.shutdown()
 
 
 class TestVirtualFileStorageManager:

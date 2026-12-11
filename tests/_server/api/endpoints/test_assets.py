@@ -44,7 +44,7 @@ from tests.performance import assert_no_cell_compilation
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-    from starlette.testclient import TestClient
+    from starlette.testclient import TestClient, WebSocketTestSession
 
     from marimo._session import Session
 
@@ -1216,9 +1216,17 @@ def test_run_app_virtual_file_lifetime(
 
     from marimo._server.asgi import create_asgi_app
     from marimo._server.main import create_starlette_app
-    from tests._server.api.endpoints.ws_helpers import receive_until
+    from marimo._types.ids import SessionId
     from tests._server.conftest import join_kernel_thread_tasks
     from tests._server.mocks import get_starlette_server_state_init
+
+    def emitted_file(socket: WebSocketTestSession) -> str:
+        while True:
+            match = re.search(
+                r"@file/[0-9]+-[A-Za-z0-9_-]+\.png", socket.receive_text()
+            )
+            if match:
+                return "/" + match[0]
 
     monkeypatch.setenv(
         "MARIMO_EXPERIMENTAL_ISOLATE_APPS", str(isolated).lower()
@@ -1241,14 +1249,7 @@ def test_run_app_virtual_file_lifetime(
             page.raise_for_status()
             assert "set-cookie" not in page.headers
             with owner.websocket_connect("/ws?session_id=owner") as websocket:
-                while True:
-                    message = websocket.receive_text()
-                    match = re.search(
-                        r"@file/11-[A-Za-z0-9_-]+\.[A-Za-z0-9]+", message
-                    )
-                    if match:
-                        break
-                url = "/" + match[0]
+                url = emitted_file(websocket)
                 assert owner.get(url).content == b"owner image"
                 payload = {
                     "download": False,
@@ -1266,14 +1267,27 @@ def test_run_app_virtual_file_lifetime(
                     with other.websocket_connect(
                         "/ws?session_id=other&query_params=label%3Dsecond"
                     ) as second:
-                        receive_until("kernel-ready", second)
+                        second_url = emitted_file(second)
+                        assert other.get(second_url).content == b"second"
                         own_export = other.post(
                             "/api/export/html",
                             headers={**headers, "Marimo-Session-Id": "other"},
                             json=payload,
                         )
                         own_export.raise_for_status()
+                        assert "c2Vjb25k" in own_export.text
                         assert "b3duZXIgaW1hZ2U=" not in own_export.text
+                    assert owner.portal is not None
+                    assert owner.portal.call(
+                        manager.close_session, SessionId("other")
+                    )
+                    assert (
+                        other.get(
+                            second_url, headers={"Range": "bytes=0-0"}
+                        ).status_code
+                        == 404
+                    )
+                    assert other.get(url).content == b"owner image"
                 exported = owner.post(
                     "/api/export/html", headers=headers, json=payload
                 )
