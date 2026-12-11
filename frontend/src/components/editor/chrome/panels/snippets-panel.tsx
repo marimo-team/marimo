@@ -1,7 +1,12 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import { CommandList } from "cmdk";
-import { BetweenHorizontalStartIcon, PlusIcon, XIcon } from "lucide-react";
+import {
+  BetweenHorizontalStartIcon,
+  ChevronDownIcon,
+  PlusIcon,
+  XIcon,
+} from "lucide-react";
 import React from "react";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import {
@@ -15,12 +20,23 @@ import { useAsyncData } from "@/hooks/useAsyncData";
 import { renderHTML } from "@/plugins/core/RenderHTML";
 import { ErrorBanner } from "@/plugins/impl/common/error-banner";
 import { PanelEmptyState } from "./empty-state";
+import {
+  getSnippetCellsToInsert,
+  insertSnippetCells,
+  type SnippetCell,
+} from "./snippet-sections";
 
 import "./snippets-panel.css";
 import { EditorView } from "@codemirror/view";
 import { Suspense } from "react";
 import { Spinner } from "@/components/icons/spinner";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useCellActions } from "@/core/cells/actions";
 import { useLastFocusedCellId } from "@/core/cells/focus";
@@ -128,17 +144,15 @@ const SnippetViewer: React.FC<{ snippet: Snippet; onClose: () => void }> = ({
   const { createCell } = useCellActions();
   const lastFocusedCellId = useLastFocusedCellId();
 
-  const handleInsertSnippet = () => {
-    // Add below last focused cell in reverse order
-    for (const section of snippet.sections.toReversed()) {
-      if (section.code) {
-        createCell({
-          after: lastFocusedCellId,
-          code: section.code,
-          skipIfCodeExists: true,
-        });
-      }
-    }
+  const codeCells = getSnippetCellsToInsert(snippet, {
+    includeMarkdown: false,
+  });
+  const allCells = getSnippetCellsToInsert(snippet, { includeMarkdown: true });
+
+  const hasMarkdownToInsert = allCells.length > codeCells.length;
+
+  const handleInsertCells = (cells: SnippetCell[]) => {
+    insertSnippetCells({ cells, after: lastFocusedCellId, createCell });
   };
 
   const handleInsertCode = (code: string) => {
@@ -161,15 +175,40 @@ const SnippetViewer: React.FC<{ snippet: Snippet; onClose: () => void }> = ({
       <div className="px-2 py-2 space-y-4 overflow-auto flex-1">
         <div className="flex justify-end">
           <HideInKioskMode>
-            <Button
-              className="float-right"
-              size="xs"
-              variant="outline"
-              onClick={handleInsertSnippet}
-            >
-              Insert snippet
-              <BetweenHorizontalStartIcon className="ml-2 h-4 w-4" />
-            </Button>
+            <div className="flex">
+              <Button
+                size="xs"
+                variant="outline"
+                className={cn(
+                  hasMarkdownToInsert && "rounded-r-none border-r-0",
+                )}
+                onClick={() => handleInsertCells(codeCells)}
+              >
+                Insert code
+                <BetweenHorizontalStartIcon className="ml-2 h-4 w-4" />
+              </Button>
+              {hasMarkdownToInsert && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild={true}>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      className="rounded-l-none px-2"
+                      aria-label="More insert options"
+                    >
+                      <ChevronDownIcon className="h-3 w-3" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem
+                      onClick={() => handleInsertCells(allCells)}
+                    >
+                      Insert snippet
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+            </div>
           </HideInKioskMode>
         </div>
         {snippet.sections.map((section) => {

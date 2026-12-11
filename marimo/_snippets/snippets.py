@@ -57,7 +57,9 @@ async def read_snippets(config: MarimoConfig) -> Snippets:
                 else:
                     output, _defs = ret
                 sections.append(
-                    SnippetSection(html=output.text, id=cell._cell.cell_id)
+                    SnippetSection(
+                        html=output.text, code=code, id=cell._cell.cell_id
+                    )
                 )
             else:
                 sections.append(
