@@ -1059,3 +1059,81 @@ class TestSuperreload:
 
         # Instance should now use updated method
         assert instance.method() == 2
+
+
+def test_reload_enum_keeps_identity_across_dependent_modules(
+    tmp_path: pathlib.Path, py_modname: str
+):
+    """Reloading a module with an Enum must not break equality in dependents.
+
+    Enum members compare by identity, so if the reloaded module ends up
+    holding a new Enum class while a dependent module still holds the old
+    one, `fruit == Fruits.ORANGE` starts returning False (see #9808).
+    """
+    sys.path.append(str(tmp_path))
+    enums_name = f"{py_modname}_enums"
+    utils_name = f"{py_modname}_utils"
+    enums_file = tmp_path / f"{enums_name}.py"
+    utils_file = tmp_path / f"{utils_name}.py"
+
+    enums_file.write_text(
+        textwrap.dedent(
+            """
+            from enum import Enum
+
+            class Fruits(Enum):
+                APPLE = "apple"
+                BANANA = "banana"
+                ORANGE = "orange"
+
+            class A:
+                a = "A"
+            """
+        )
+    )
+    utils_file.write_text(
+        textwrap.dedent(
+            f"""
+            from {enums_name} import Fruits
+
+            def is_orange(fruit: Fruits):
+                return fruit == Fruits.ORANGE
+            """
+        )
+    )
+
+    enums_mod = importlib.import_module(enums_name)
+    utils_mod = importlib.import_module(utils_name)
+    reloader = ModuleReloader()
+    reloader.check(sys.modules, reload=False)
+
+    assert utils_mod.is_orange(enums_mod.Fruits.ORANGE) is True
+
+    # Edit an unrelated class; the Enum itself is untouched.
+    update_file(
+        enums_file,
+        """
+        from enum import Enum
+
+        class Fruits(Enum):
+            APPLE = "apple"
+            BANANA = "banana"
+            ORANGE = "orange"
+
+        class A:
+            a = "B"
+        """,
+    )
+    reloader.check(sys.modules, reload=True)
+
+    # The dependent module and the reloaded module share one Enum class.
+    assert utils_mod.Fruits is enums_mod.Fruits
+    assert utils_mod.is_orange(enums_mod.Fruits.ORANGE) is True
+    # The unrelated edit still lands.
+    assert enums_mod.A.a == "B"
+    # The kept class stays internally consistent: members are still
+    # instances of it, and attribute access agrees with value lookup.
+    member = enums_mod.Fruits.ORANGE
+    assert isinstance(member, enums_mod.Fruits)
+    assert enums_mod.Fruits("orange") is member
+    assert enums_mod.Fruits._member_map_["ORANGE"] is member

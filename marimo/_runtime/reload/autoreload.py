@@ -9,6 +9,7 @@ Based on the autoreload extension from the IPython project (BSD-3 Clause).
 
 from __future__ import annotations
 
+import enum
 import functools
 import gc
 import io
@@ -506,9 +507,21 @@ def update_instances(old: object, new: object) -> None:
             object.__setattr__(ref, "__class__", new)
 
 
+# Attributes managed by enum.EnumType that map names/values to members.
+# Replacing them on an old enum class would point value lookups at the
+# new class's members while attribute access still returns the old ones.
+_ENUM_INTERNAL_ATTRS = frozenset({"_member_map_", "_value2member_map_"})
+
+
 def update_class(old: object, new: object) -> None:
     """Replace stuff in the __dict__ of a class, and upgrade
     method code objects, and add new methods, if any"""
+    # Enum classes compare members by identity, so their internal
+    # member mappings must keep pointing at the old members; replacing
+    # them with the new class's mappings would leave the class
+    # internally inconsistent (attribute access returning old members
+    # while value lookup returns new ones).
+    is_enum = isinstance(old, enum.EnumMeta)
     for key in list(old.__dict__.keys()):
         old_obj = getattr(old, key)
         new_obj: object | None = None
@@ -533,6 +546,9 @@ def update_class(old: object, new: object) -> None:
         if new_obj is None or update_generic(old_obj, new_obj):
             continue
 
+        if is_enum and key in _ENUM_INTERNAL_ATTRS:
+            continue
+
         try:
             setattr(old, key, getattr(new, key))
         except (AttributeError, TypeError):
@@ -546,8 +562,12 @@ def update_class(old: object, new: object) -> None:
             except (AttributeError, TypeError):
                 pass  # skip non-writable attributes
 
-    # update all instances of class
-    update_instances(old, new)
+    # Update all instances of the class to point at the new class, except
+    # for enum members: repointing their __class__ would make them
+    # instances of the new class while the old class still holds them as
+    # members (and `isinstance(member, old_class)` would break).
+    if not is_enum:
+        update_instances(old, new)
 
 
 def update_property(old: object, new: object) -> None:
@@ -671,12 +691,23 @@ def superreload(
             continue
 
         new_refs = []
+        kept_old_obj = None
         for old_ref in old_objects[key]:
             old_obj = old_ref()
             if old_obj is None:
                 continue
             new_refs.append(old_ref)
             update_generic(old_obj, new_obj)
+            kept_old_obj = old_obj
+
+        # Enum members compare by identity, so a reloaded module must not
+        # leave dependents holding the old class while the module holds
+        # the new one: equality between the two breaks (see #9808).
+        # Keep the updated old enum class as the canonical one.
+        if kept_old_obj is not None and isinstance(
+            kept_old_obj, enum.EnumMeta
+        ):
+            module.__dict__[name] = kept_old_obj
 
         if new_refs:
             old_objects[key] = new_refs
