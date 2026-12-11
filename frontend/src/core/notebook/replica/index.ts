@@ -29,6 +29,7 @@ export {
 export type { Result, Results } from "./resources/results";
 export {
   completedAt,
+  sourceForCell,
   dependsOn,
   type Shown,
   shown,

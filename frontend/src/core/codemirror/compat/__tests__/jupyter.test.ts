@@ -90,10 +90,10 @@ describe("jupyterHelpExtension", () => {
       selection: { anchor: "%autoreload 2".length },
     });
 
-    // Verify only the partial config is sent, not the full config
-    expect(mockRequestClient.saveUserConfig).toHaveBeenCalledWith({
-      config: { runtime: { auto_reload: "autorun" } },
-    });
+    // Send the explicit configuration field.
+    expect(mockRequestClient.saveUserConfig).toHaveBeenCalledWith([
+      { path: ["runtime", "auto_reload"], value: "autorun" },
+    ]);
 
     // Test lazy mode
     view.dispatch({
@@ -101,10 +101,10 @@ describe("jupyterHelpExtension", () => {
       selection: { anchor: "%autoreload 1".length },
     });
 
-    // Verify only the partial config is sent
-    expect(mockRequestClient.saveUserConfig).toHaveBeenCalledWith({
-      config: { runtime: { auto_reload: "lazy" } },
-    });
+    // Send the explicit configuration field.
+    expect(mockRequestClient.saveUserConfig).toHaveBeenCalledWith([
+      { path: ["runtime", "auto_reload"], value: "lazy" },
+    ]);
 
     // Test off mode
     view.dispatch({
@@ -112,10 +112,10 @@ describe("jupyterHelpExtension", () => {
       selection: { anchor: "%autoreload 0".length },
     });
 
-    // Verify only the partial config is sent
-    expect(mockRequestClient.saveUserConfig).toHaveBeenCalledWith({
-      config: { runtime: { auto_reload: "off" } },
-    });
+    // Send the explicit configuration field.
+    expect(mockRequestClient.saveUserConfig).toHaveBeenCalledWith([
+      { path: ["runtime", "auto_reload"], value: "off" },
+    ]);
   });
 
   it("handles ls command with warning", () => {

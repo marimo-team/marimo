@@ -335,18 +335,16 @@ import asyncio
 
 # Collect the notifications the session sends on its notebook stream
 messages = []
+startup_runs = []
 
 def receive(raw):
     event = json.loads(raw)
     if event["event"] == "marimo":
         messages.append(event["data"]["marimo"])
+    elif event["event"] == "run":
+        startup_runs.append(event["data"]["run"])
 
-# Import and create session
-from marimo._pyodide.bootstrap import create_session, instantiate
-
-def init(auto_instantiate=True):
-    instantiate(session, auto_instantiate)
-    asyncio.create_task(session.start())
+from marimo._pyodide.bootstrap import create_session
 
 session, bridge = create_session(
     filename="/home/pyodide/test_notebook.py",
@@ -358,7 +356,8 @@ bridge.notebook.allow_input()
 await bridge.notebook.subscribe("messages", None, receive)
 
 # Run the session
-init(session)
+startup_finished = session.instantiate(auto_run=False)
+asyncio.create_task(session.start())
 
 # Verify session was created
 assert session is not None, "Session should not be None"
@@ -400,9 +399,10 @@ for method in expected_methods:
 if missing_methods:
     raise AssertionError(f"Bridge missing methods: {missing_methods}")
 
-# Wait for the startup run to end, so the host stream below is quiet.
-while not any(msg["op"] == "completed-run" for msg in messages):
-    await asyncio.sleep(0.1)
+# Let startup finish before testing subsequent host operations.
+await asyncio.wait_for(startup_finished, 30)
+assert not startup_runs, startup_runs
+assert all(msg["op"] != "completed-run" for msg in messages)
 message_ops = [msg["op"] for msg in messages]
 
 print("Messages received:", message_ops);

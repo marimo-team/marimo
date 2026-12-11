@@ -6,7 +6,7 @@ import re
 import uuid
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import TYPE_CHECKING, Any, get_args
+from typing import TYPE_CHECKING, Any, Final, Literal, get_args
 
 from marimo import _loggers
 from marimo._messaging.msgspec_encoder import asdict
@@ -16,6 +16,9 @@ from marimo._utils.data_uri import from_data_uri
 
 if TYPE_CHECKING:
     from pydantic_ai import ModelProfile
+
+AI_SDK_VERSION: Final[Literal[5, 6, 7]] = 7
+DONE_CHUNK: Final[str] = "[DONE]"
 
 LOGGER = _loggers.marimo_logger()
 _BINARY_CONTROL_CHARACTERS = re.compile(r"[\x00-\x08\x0b\x0e-\x1f]")

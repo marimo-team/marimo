@@ -13,7 +13,13 @@ import type * as Protocol from "@marimo-team/client/protocol";
 import type { CellId } from "@/core/cells/ids";
 import type { MarimoError, OutputMessage } from "@/core/kernel/messages";
 import type { Executions, Result, Results } from "@/core/notebook/replica";
-import { completedAt, shown, startedAt } from "@/core/notebook/replica";
+import {
+  completedAt,
+  shown,
+  sourceForCell,
+  startedAt,
+} from "@/core/notebook/replica";
+import { cancellationLabel } from "./select";
 
 /** A host error shown as its message and the cells involved. */
 export interface HostDiagnostic {
@@ -27,7 +33,12 @@ export interface HostDiagnostic {
 }
 
 /** An error the output area renders: a kernel shape or a host diagnostic. */
-export type CellError = MarimoError | HostDiagnostic;
+export type CellError =
+  | Exclude<MarimoError, { type: "interruption" }>
+  | (Extract<MarimoError, { type: "interruption" }> & {
+      label?: ReturnType<typeof cancellationLabel>;
+    })
+  | HostDiagnostic;
 
 /** An output message whose error data may carry host diagnostics. */
 export type CellOutput = Omit<OutputMessage, "data"> & {
@@ -48,8 +59,6 @@ export interface CellOutputInputs {
   /** The confirmed document's cells, for the source an execution ran. */
   readonly cells: ReadonlyMap<Protocol.CellId, Protocol.Cell>;
 }
-
-const NO_CELLS: ReadonlyMap<Protocol.CellId, Protocol.Cell> = new Map();
 
 const ERROR_MIMETYPE = "application/vnd.marimo+error";
 
@@ -172,32 +181,14 @@ function skippedOutput(
   ]);
 }
 
-/**
- * The source an execution ran, while the confirmed cell still has it.
- *
- * Fingerprints are opaque, so the editor cannot take one of its draft. The
- * confirmed cell's fingerprint names the source the host holds, which is
- * the execution's own until an edit is confirmed.
- */
 export function executionSource(
   record: Protocol.ExecutionOutput,
-  cells: ReadonlyMap<Protocol.CellId, Protocol.Cell> = NO_CELLS,
+  cells?: ReadonlyMap<Protocol.CellId, Protocol.Cell>,
 ): string | undefined {
   return sourceForCell(
     record,
-    record.cell_id === null ? undefined : cells.get(record.cell_id),
+    record.cell_id === null ? undefined : cells?.get(record.cell_id),
   );
-}
-
-function sourceForCell(
-  record: Protocol.ExecutionOutput,
-  cell: Protocol.Cell | undefined,
-): string | undefined {
-  return cell !== undefined &&
-    cell.code !== null &&
-    cell.code_fingerprint === record.code_fingerprint
-    ? cell.code
-    : undefined;
 }
 
 /**
@@ -228,7 +219,9 @@ function resultDisplay(result: Result): CellOutput | null {
     case "failed":
       return errorOutput(record, [cellError(showing.error)]);
     case "cancelled":
-      return errorOutput(record, [{ type: "interruption" }]);
+      return errorOutput(record, [
+        { type: "interruption", label: cancellationLabel(record) },
+      ]);
     case "skipped":
       return skippedOutput(record, showing);
   }

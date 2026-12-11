@@ -1,6 +1,9 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { atom, useAtomValue, useSetAtom } from "jotai";
+import type {
+  ExecutionId,
+  ExecutionOutput,
+} from "@marimo-team/client/protocol";
 import {
   ActivityIcon,
   ChevronDown,
@@ -11,6 +14,7 @@ import {
   CirclePlayIcon,
   CircleStop,
   CircleX,
+  XIcon,
 } from "lucide-react";
 import React, { type JSX, Suspense, useEffect, useRef, useState } from "react";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
@@ -21,13 +25,9 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { useCellIds } from "@/core/cells/cells";
 import type { CellId } from "@/core/cells/ids";
 import { formatLogTimestamp } from "@/core/cells/logs";
-import {
-  type CellRun,
-  type Run,
-  type RunId,
-  runsAtom,
-  useRunsActions,
-} from "@/core/cells/runs";
+import type { RetainedRun } from "./run-history-store";
+import { completedAt, startedAt } from "@/core/notebook/replica";
+import { MAX_PREVIEW_LENGTH, useRunHistory } from "./run-history";
 import { type ResolvedTheme, useTheme } from "@/theme/useTheme";
 import { cn } from "@/utils/cn";
 import { formatElapsedTime } from "@/utils/time";
@@ -45,12 +45,8 @@ import {
 } from "./tracing-spec";
 import { formatChartTime } from "./utils";
 
-const expandedRunsAtom = atom<Map<RunId, boolean>>(new Map<RunId, boolean>());
-
 export const Tracing: React.FC = () => {
-  const { runIds: newestToOldestRunIds, runMap } = useAtomValue(runsAtom);
-  const expandedRuns = useAtomValue(expandedRunsAtom);
-  const { clearRuns } = useRunsActions();
+  const { runs, remove } = useRunHistory();
 
   const { theme } = useTheme();
   const [chartPosition, setChartPosition] = useState<ChartPosition>("above");
@@ -65,11 +61,11 @@ export const Tracing: React.FC = () => {
     }
   };
 
-  if (newestToOldestRunIds.length === 0) {
+  if (runs.length === 0) {
     return (
       <PanelEmptyState
         title="No traces"
-        description={<span>Cells that have ran will appear here.</span>}
+        description={<span>Cell executions will appear here.</span>}
         icon={<ActivityIcon />}
       />
     );
@@ -93,26 +89,23 @@ export const Tracing: React.FC = () => {
           />
         </div>
 
-        <ClearButton dataTestId="clear-traces-button" onClick={clearRuns} />
+        <ClearButton
+          dataTestId="clear-traces-button"
+          onClick={() => remove()}
+        />
       </div>
 
       <div className="flex flex-col gap-3">
-        {newestToOldestRunIds.map((runId: RunId, index: number) => {
-          const run = runMap.get(runId);
-          if (run) {
-            return (
-              <TraceBlock
-                key={run.runId}
-                run={run}
-                isExpanded={expandedRuns.get(run.runId)}
-                isMostRecentRun={index === 0}
-                chartPosition={chartPosition}
-                theme={theme}
-              />
-            );
-          }
-          return null;
-        })}
+        {runs.map((run, index) => (
+          <TraceBlock
+            key={run.id}
+            run={run}
+            isMostRecentRun={index === 0}
+            chartPosition={chartPosition}
+            theme={theme}
+            onDismiss={() => remove(run.id)}
+          />
+        ))}
       </div>
     </div>
   );
@@ -135,34 +128,15 @@ export const Tracing: React.FC = () => {
   );
 };
 
-interface VegaHoverCellSignal {
-  cell: string[];
-  vlPoint: unknown;
-}
-
 const TraceBlock: React.FC<{
-  run: Run;
-  /**
-   * undefined means the user hasn't clicked on this run yet
-   */
-  isExpanded: boolean | undefined;
+  run: RetainedRun;
   isMostRecentRun: boolean;
   chartPosition: ChartPosition;
   theme: ResolvedTheme;
-}> = ({ run, isMostRecentRun, chartPosition, isExpanded: expanded, theme }) => {
-  const setExpandedRuns = useSetAtom(expandedRunsAtom);
-  // We prefer the user's last click, but if they haven't clicked on this run,
-  // we expand the most recent run by default, otherwise we collapse it.
+  onDismiss: () => void;
+}> = ({ run, isMostRecentRun, chartPosition, theme, onDismiss }) => {
+  const [expanded, setExpanded] = useState<boolean>();
   const isExpanded = expanded ?? isMostRecentRun;
-
-  const onToggleExpanded = () => {
-    setExpandedRuns((prev) => {
-      const newMap = new Map(prev);
-      newMap.set(run.runId, !isExpanded);
-      return newMap;
-    });
-  };
-
   const Icon = isExpanded ? ChevronDown : ChevronRight;
   const chevron = <Icon height={16} className="inline" />;
 
@@ -171,9 +145,12 @@ const TraceBlock: React.FC<{
       type="button"
       aria-expanded={isExpanded}
       className="text-sm cursor-pointer"
-      onClick={onToggleExpanded}
+      onClick={() => setExpanded(!isExpanded)}
     >
-      Run - {formatLogTimestamp(run.runStartTime)}
+      Run -{" "}
+      {run.createdAt === null
+        ? "Unknown time"
+        : formatLogTimestamp(Date.parse(run.createdAt) / 1000)}
       {chevron}
     </button>
   );
@@ -184,10 +161,21 @@ const TraceBlock: React.FC<{
         "grid grid-cols-1",
         isExpanded &&
           chartPosition === "sideBySide" &&
-          "grid-cols-[auto_minmax(0,1fr)] grid-rows-[auto_1fr]",
+          "grid-cols-[minmax(0,3fr)_minmax(0,2fr)] grid-rows-[auto_1fr]",
       )}
     >
-      <pre className="font-mono font-semibold">{traceTitle}</pre>
+      <div className="group flex items-center gap-1 font-mono font-semibold">
+        {traceTitle}
+        <button
+          type="button"
+          aria-label="Dismiss run"
+          title="Dismiss run"
+          onClick={onDismiss}
+          className="rounded p-1 text-muted-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+        >
+          <XIcon size={12} />
+        </button>
+      </div>
       {isExpanded && (
         <TraceBlockBody run={run} chartPosition={chartPosition} theme={theme} />
       )}
@@ -196,31 +184,58 @@ const TraceBlock: React.FC<{
 };
 
 const TraceBlockBody: React.FC<{
-  run: Run;
+  run: RetainedRun;
   chartPosition: ChartPosition;
   theme: ResolvedTheme;
 }> = ({ run, chartPosition, theme }) => {
-  const [hoveredCellId, setHoveredCellId] = useState<CellId | null>();
+  const [hoveredExecutionId, setHoveredExecutionId] =
+    useState<ExecutionId | null>(null);
   const vegaRef = useRef<HTMLDivElement>(null);
   const { ref, width = 300 } = useResizeObserver<HTMLDivElement>();
 
   const cellIds = useCellIds();
 
-  const chartValues: ChartValues[] = [...run.cellRuns.values()].map(
-    (cellRun) => {
-      const elapsedTime = cellRun.elapsedTime ?? 0;
-      return {
-        cell: cellRun.cellId,
-        cellNum: cellIds.indexOf(cellRun.cellId),
-        startTimestamp: formatChartTime(cellRun.startTime),
-        endTimestamp: formatChartTime(cellRun.startTime + elapsedTime),
-        elapsedTime: formatElapsedTime(elapsedTime * 1000),
-        status: cellRun.status,
-      };
-    },
+  const rows = [...run.executions.values()].flatMap(({ record, source }) => {
+    if (record.cell_id === null) {
+      return [];
+    }
+    const start = startedAt(record);
+    const end = completedAt(record);
+    const timestamp = start ?? record.created_at ?? end;
+    return [
+      {
+        record,
+        cellId: record.cell_id,
+        codePreview: source?.slice(0, MAX_PREVIEW_LENGTH) ?? "",
+        timestamp: timestamp === null ? null : Date.parse(timestamp) / 1000,
+        duration:
+          start === null || end === null
+            ? null
+            : Date.parse(end) - Date.parse(start),
+        status:
+          record.state.status === "completed"
+            ? record.state.outcome.kind
+            : record.state.status,
+      },
+    ];
+  });
+  const chartValues: ChartValues[] = rows.flatMap((row) =>
+    row.timestamp === null
+      ? []
+      : [
+          {
+            executionId: row.record.id,
+            cellNum: cellIds.indexOf(row.cellId),
+            startTimestamp: formatChartTime(row.timestamp),
+            endTimestamp: formatChartTime(
+              row.timestamp + (row.duration ?? 0) / 1000,
+            ),
+            status: row.status,
+          },
+        ],
   );
 
-  const hiddenInputElementId = `hiddenInputElement-${run.runId}`;
+  const hiddenInputElementId = `hiddenInputElement-${run.id}`;
   const vegaSpec = compile(
     createGanttBaseSpec(
       chartValues,
@@ -249,11 +264,14 @@ const TraceBlockBody: React.FC<{
       {
         signalName: VEGA_HOVER_SIGNAL,
         handler: (_name: string, value: unknown) => {
-          const signalValue = value as VegaHoverCellSignal;
-          const hoveredCell = (signalValue.cell?.[0] ?? undefined) as
-            | CellId
-            | undefined;
-          setHoveredCellId(hoveredCell ?? null);
+          const id =
+            value &&
+            typeof value === "object" &&
+            "executionId" in value &&
+            Array.isArray(value.executionId)
+              ? value.executionId[0]
+              : null;
+          setHoveredExecutionId(typeof id === "string" ? id : null);
         },
       },
     ];
@@ -270,10 +288,11 @@ const TraceBlockBody: React.FC<{
   }, [embed]);
 
   const traceRows = (
-    <div className="font-mono font-semibold">
+    <div className="min-w-0 font-mono">
       <TraceRows
         run={run}
-        hoveredCellId={hoveredCellId}
+        rows={rows}
+        hoveredExecutionId={hoveredExecutionId}
         hiddenInputElementId={hiddenInputElementId}
       />
     </div>
@@ -311,19 +330,29 @@ const TraceBlockBody: React.FC<{
   );
 };
 
+interface TraceRowData {
+  record: ExecutionOutput;
+  cellId: CellId;
+  codePreview: string;
+  timestamp: number | null;
+  duration: number | null;
+  status: ChartValues["status"];
+}
+
 const TraceRows = (props: {
-  run: Run;
-  hoveredCellId: CellId | null | undefined;
+  rows: TraceRowData[];
+  run: RetainedRun;
+  hoveredExecutionId: ExecutionId | null;
   hiddenInputElementId: string;
 }) => {
-  const { run, hoveredCellId, hiddenInputElementId } = props;
+  const { run, rows, hoveredExecutionId, hiddenInputElementId } = props;
 
   // To send signals to Vega from React, we bind a hidden input element
   const hiddenInputRef = useRef<HTMLInputElement>(null);
-  const dispatchHoverEvent = (cellId: CellId | null) => {
+  const dispatchHoverEvent = (executionId: ExecutionId | null) => {
     // dispatch input event to trigger vega's param to update
     if (hiddenInputRef.current) {
-      hiddenInputRef.current.value = String(cellId);
+      hiddenInputRef.current.value = executionId ?? "";
       hiddenInputRef.current.dispatchEvent(
         new Event("input", { bubbles: true }),
       );
@@ -331,19 +360,24 @@ const TraceRows = (props: {
   };
 
   return (
-    <div className="text-xs mt-0.5 ml-3 flex flex-col gap-0.5">
+    <div className="mt-0.5 ml-3 grid grid-cols-[max-content_fit-content(40%)_minmax(0,1fr)_max-content] gap-x-2 gap-y-0.5 text-xs">
       <input
         type="text"
         id={hiddenInputElementId}
-        defaultValue={hoveredCellId || ""}
+        defaultValue=""
         hidden={true}
         ref={hiddenInputRef}
       />
-      {[...run.cellRuns.values()].map((cellRun) => (
+      {rows.map((row) => (
         <TraceRow
-          key={cellRun.cellId}
-          cellRun={cellRun}
-          hovered={cellRun.cellId === hoveredCellId}
+          key={row.record.id}
+          row={row}
+          causeCellId={
+            row.record.caused_by_id === null
+              ? undefined
+              : run.executions.get(row.record.caused_by_id)?.record.cell_id
+          }
+          hovered={row.record.id === hoveredExecutionId}
           dispatchHoverEvent={dispatchHoverEvent}
         />
       ))}
@@ -351,40 +385,64 @@ const TraceRows = (props: {
   );
 };
 
-const StatusIcons: Record<CellRun["status"], JSX.Element> = {
-  success: <CircleCheck color="green" size={14} />,
+const StatusIcons: Record<ChartValues["status"], JSX.Element> = {
+  succeeded: <CircleCheck color="green" size={14} />,
   running: <CirclePlayIcon color="var(--blue-10)" size={14} />,
-  error: <CircleX color="red" size={14} />,
+  failed: <CircleX color="red" size={14} />,
   skipped: <CircleMinus color="grey" size={14} />,
-  interrupted: <CircleStop color="var(--amber-10)" size={14} />,
+  cancelled: <CircleStop color="var(--amber-10)" size={14} />,
   queued: <CircleEllipsis color="grey" size={14} />,
 };
 
 interface TraceRowProps {
-  cellRun: CellRun;
+  row: TraceRowData;
+  causeCellId: CellId | null | undefined;
   hovered: boolean;
-  dispatchHoverEvent: (cellId: CellId | null) => void;
+  dispatchHoverEvent: (executionId: ExecutionId | null) => void;
 }
 
+const ExecutionCause = ({
+  id,
+  cellId,
+}: {
+  id: ExecutionId;
+  cellId: CellId | null | undefined;
+}) => {
+  let label: React.ReactNode = `execution ${id}`;
+  if (cellId === null) {
+    label = "scratch code";
+  } else if (cellId !== undefined) {
+    label = <CellLink cellId={cellId} />;
+  }
+  return (
+    <span
+      className="col-start-2 col-end-[-1] truncate text-muted-foreground"
+      title={`Caused by execution ${id}`}
+    >
+      Caused by {label}
+    </span>
+  );
+};
+
 const TraceRow: React.FC<TraceRowProps> = ({
-  cellRun,
+  row,
+  causeCellId,
   hovered,
   dispatchHoverEvent,
 }: TraceRowProps) => {
-  const elapsedTimeStr = cellRun.elapsedTime
-    ? formatElapsedTime(cellRun.elapsedTime * 1000)
-    : "-";
+  const elapsedTimeStr = formatElapsedTime(row.duration) || "–";
 
-  const elapsedTimeTooltip = cellRun.elapsedTime ? (
-    <span>
-      This cell took <ElapsedTime elapsedTime={elapsedTimeStr} /> to run
-    </span>
-  ) : (
-    <span>This cell has not been run</span>
-  );
+  const elapsedTimeTooltip =
+    row.duration !== null ? (
+      <span>
+        This cell took <ElapsedTime elapsedTime={elapsedTimeStr} /> to run
+      </span>
+    ) : (
+      <span>Duration unavailable</span>
+    );
 
   const handleMouseEnter = () => {
-    dispatchHoverEvent(cellRun.cellId);
+    dispatchHoverEvent(row.record.id);
   };
 
   const handleMouseLeave = () => {
@@ -394,31 +452,36 @@ const TraceRow: React.FC<TraceRowProps> = ({
   return (
     <div
       className={cn(
-        "flex flex-row gap-2 py-1 px-1 opacity-70 hover:bg-(--gray-3) hover:opacity-100",
-        hovered && "bg-(--gray-3) opacity-100",
+        "col-span-full grid grid-cols-subgrid items-center px-1 py-1 hover:bg-(--gray-3)",
+        hovered && "bg-(--gray-3)",
       )}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
     >
-      <span className="text-(--gray-10) dark:text-(--gray-11)">
-        [{formatLogTimestamp(cellRun.startTime)}]
+      <span
+        className="whitespace-nowrap text-muted-foreground tabular-nums"
+        title={`Execution ${row.record.id}`}
+      >
+        {row.timestamp === null ? "–" : formatLogTimestamp(row.timestamp)}
       </span>
-      <span className="text-(--gray-10) w-16 overflow-hidden">
-        (<CellLink cellId={cellRun.cellId} />)
+      <CellLink
+        cellId={row.cellId}
+        className="min-w-0 max-w-full justify-self-start truncate font-semibold"
+      />
+      <span className="truncate text-muted-foreground" title={row.codePreview}>
+        {row.codePreview}
       </span>
-      <span className="w-40 truncate -ml-1">{cellRun.code}</span>
 
-      <div className="flex flex-row gap-1 w-16 justify-end -ml-2">
+      <div className="flex items-center justify-end gap-1 whitespace-nowrap tabular-nums">
         <Tooltip content={elapsedTimeTooltip}>
-          <span className="text-(--gray-10) dark:text-(--gray-11)">
-            {elapsedTimeStr}
-          </span>
+          <span className="text-muted-foreground">{elapsedTimeStr}</span>
         </Tooltip>
 
-        <Tooltip content={cellRun.status}>
-          {StatusIcons[cellRun.status]}
-        </Tooltip>
+        <Tooltip content={row.status}>{StatusIcons[row.status]}</Tooltip>
       </div>
+      {row.record.caused_by_id !== null && (
+        <ExecutionCause id={row.record.caused_by_id} cellId={causeCellId} />
+      )}
     </div>
   );
 };

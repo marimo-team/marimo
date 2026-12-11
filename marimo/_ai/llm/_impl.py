@@ -9,8 +9,12 @@ from typing import TYPE_CHECKING, Any, cast
 from msgspec import UNSET
 
 from marimo import _loggers
-from marimo._ai._pydantic_ai_utils import generate_id, sanitize_part
-from marimo._plugins.ui._impl.chat.chat import AI_SDK_VERSION, DONE_CHUNK
+from marimo._ai._pydantic_ai_utils import (
+    AI_SDK_VERSION,
+    DONE_CHUNK,
+    generate_id,
+    sanitize_part,
+)
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable, Generator

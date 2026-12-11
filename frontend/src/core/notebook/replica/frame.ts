@@ -4,6 +4,7 @@ import { atom, type createStore } from "jotai/vanilla";
 import type { NotebookReplica } from "./replica";
 import { oncePerFrame } from "./once-per-frame";
 
+/** The replica atoms a frame republishes, which a replica and a frame both have. */
 export type FrameSource = Pick<
   NotebookReplica,
   | "notebookAtom"
@@ -14,6 +15,7 @@ export type FrameSource = Pick<
   | "executionsAtom"
   | "resultsAtom"
   | "runtimeAtom"
+  | "configurationAtom"
 >;
 
 export interface ReplicaFrame extends FrameSource {
@@ -36,6 +38,7 @@ export function createReplicaFrame(
     executions: get(replica.executionsAtom),
     results: get(replica.resultsAtom),
     runtime: get(replica.runtimeAtom),
+    configuration: get(replica.configurationAtom),
   }));
   const frameAtom = atom(store.get(currentAtom));
   const publish = oncePerFrame(
@@ -56,5 +59,6 @@ export function createReplicaFrame(
     executionsAtom: atom((get) => get(frameAtom).executions),
     resultsAtom: atom((get) => get(frameAtom).results),
     runtimeAtom: atom((get) => get(frameAtom).runtime),
+    configurationAtom: atom((get) => get(frameAtom).configuration),
   };
 }

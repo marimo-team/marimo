@@ -206,7 +206,7 @@ test-optional = [
     "pyiceberg>=0.9.0",
     "cloudpathlib>=0.23.0",
     # For testing clickhouse
-    "chdb>=3; platform_system != 'Windows'", # there is no suitable wheel for windows
+    "chdb>=3; platform_system != 'Windows' and platform_python_implementation == 'CPython'", # no wheels for Windows or PyPy
     "clickhouse-connect>=0.8.18",
     "redshift-connector[full]>=2.1.7",
     # For testing starrocks

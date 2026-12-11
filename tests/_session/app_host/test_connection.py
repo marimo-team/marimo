@@ -67,7 +67,17 @@ class TestAppHostConnectionSecurity:
 
         assert not os.path.exists(directory)
 
-    def test_tcp_fallback_authenticates_client_key(self) -> None:
+    @pytest.mark.parametrize(
+        ("authentication", "handshake"),
+        [
+            ("none", "EVENT_HANDSHAKE_FAILED_PROTOCOL"),
+            ("wrong-key", "EVENT_HANDSHAKE_FAILED_AUTH"),
+            ("authorized", "EVENT_HANDSHAKE_SUCCEEDED"),
+        ],
+    )
+    def test_tcp_fallback_authenticates_client_key(
+        self, authentication: str, handshake: str
+    ) -> None:
         import zmq
         from zmq.utils.monitor import recv_monitor_message
 
@@ -85,27 +95,24 @@ class TestAppHostConnectionSecurity:
             conn, args = AppHostConnection.create("/tmp/test.py")
 
         context = zmq.Context()
-        unauthenticated = context.socket(zmq.PUSH)
-        wrong_key = context.socket(zmq.PUSH)
-        authenticated = context.socket(zmq.PUSH)
+        client = context.socket(zmq.PUSH)
         try:
             assert args.curve_keys is not None
             for socket in (conn.mgmt, conn.response, conn.cmd, conn.stream):
                 assert socket.getsockopt(zmq.CURVE_SERVER) == 1
 
-            wrong_key.curve_serverkey = args.curve_keys.server_public
-            wrong_key.curve_publickey, wrong_key.curve_secretkey = (
-                zmq.curve_keypair()
-            )
-            authenticated.curve_serverkey = args.curve_keys.server_public
-            authenticated.curve_publickey = args.curve_keys.client_public
-            authenticated.curve_secretkey = args.curve_keys.client_secret
-            authenticated.sndtimeo = 3000
-            # One handshake per client keeps the events in order.
-            for client in (unauthenticated, wrong_key, authenticated):
-                client.reconnect_ivl = -1
-
-            handshake_events = (
+            if authentication != "none":
+                client.curve_serverkey = args.curve_keys.server_public
+                if authentication == "wrong-key":
+                    client.curve_publickey, client.curve_secretkey = (
+                        zmq.curve_keypair()
+                    )
+                else:
+                    client.curve_publickey = args.curve_keys.client_public
+                    client.curve_secretkey = args.curve_keys.client_secret
+            client.sndtimeo = 3000
+            client.reconnect_ivl = -1
+            events = (
                 zmq.EVENT_HANDSHAKE_FAILED_NO_DETAIL
                 | zmq.EVENT_HANDSHAKE_FAILED_PROTOCOL
                 | zmq.EVENT_HANDSHAKE_FAILED_AUTH
@@ -113,47 +120,41 @@ class TestAppHostConnectionSecurity:
             )
             with (
                 conn.stream.get_monitor_socket(
-                    events=handshake_events
-                ) as monitor,
-                unauthenticated.get_monitor_socket(
-                    events=handshake_events
-                ) as plaintext_monitor,
+                    events=events
+                ) as server_monitor,
+                client.get_monitor_socket(events=events) as client_monitor,
             ):
-                unauthenticated.connect(args.stream_addr)
-                assert monitor.poll(timeout=3000)
-                assert plaintext_monitor.poll(timeout=3000)
-                plaintext_events = (
-                    recv_monitor_message(monitor),
-                    recv_monitor_message(plaintext_monitor),
-                )
-                # Either peer can detect the mismatch and close the connection
-                # before the other finishes reading its greeting.
-                assert {event["event"] for event in plaintext_events} <= {
-                    zmq.EVENT_HANDSHAKE_FAILED_NO_DETAIL,
-                    zmq.EVENT_HANDSHAKE_FAILED_PROTOCOL,
-                }
-                assert any(
-                    event["event"] == zmq.EVENT_HANDSHAKE_FAILED_PROTOCOL
-                    and event["value"]
-                    == zmq.PROTOCOL_ERROR_ZMTP_MECHANISM_MISMATCH
-                    for event in plaintext_events
-                )
+                client.connect(args.stream_addr)
+                assert server_monitor.poll(timeout=3000)
+                server_event = recv_monitor_message(server_monitor)
+                expected = getattr(zmq, handshake)
+                if authentication == "none":
+                    # Either peer can detect the mismatch before the other sees EOF.
+                    assert client_monitor.poll(timeout=3000)
+                    observed = (
+                        server_event,
+                        recv_monitor_message(client_monitor),
+                    )
+                    assert all(
+                        event["event"]
+                        in (expected, zmq.EVENT_HANDSHAKE_FAILED_NO_DETAIL)
+                        for event in observed
+                    )
+                    assert any(
+                        event["event"] == expected
+                        and event["value"]
+                        == zmq.PROTOCOL_ERROR_ZMTP_MECHANISM_MISMATCH
+                        for event in observed
+                    )
+                else:
+                    assert server_event["event"] == expected
 
-                for client, expected in (
-                    (wrong_key, zmq.EVENT_HANDSHAKE_FAILED_AUTH),
-                    (authenticated, zmq.EVENT_HANDSHAKE_SUCCEEDED),
-                ):
-                    client.connect(args.stream_addr)
-                    assert monitor.poll(timeout=3000)
-                    assert recv_monitor_message(monitor)["event"] == expected
-
-            authenticated.send(b"authenticated")
-            assert conn.stream.poll(timeout=3000)
-            assert conn.stream.recv() == b"authenticated"
+                if authentication == "authorized":
+                    client.send(b"authenticated")
+                    assert conn.stream.poll(timeout=3000)
+                    assert conn.stream.recv() == b"authenticated"
         finally:
-            unauthenticated.close(linger=0)
-            wrong_key.close(linger=0)
-            authenticated.close(linger=0)
+            client.close(linger=0)
             context.destroy(linger=0)
             conn.close()
 

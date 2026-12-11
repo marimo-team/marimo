@@ -25,7 +25,7 @@ import type { EditRequests, RunRequests } from "../network/types";
 import { store as defaultStore } from "../state/jotai";
 import { getMarimoExportContext } from "../static/export-context";
 import { createMarimoFile, parseMarimoIslandApps } from "./parse";
-import { islandsInitializedAtom, islandsPendingInitialRunsAtom } from "./state";
+import { islandsInitializedAtom, islandsPendingSessionsAtom } from "./state";
 import type { WorkerSchema } from "./worker/worker";
 import type { WorkerFactory } from "./worker-factory";
 import { DefaultWorkerFactory } from "./worker-factory";
@@ -71,9 +71,7 @@ interface AppSession {
  */
 export class IslandsPyodideBridge implements RunRequests, EditRequests {
   private rpc: ReturnType<typeof getWorkerRPC<WorkerSchema>>;
-  private notificationConsumer:
-    | ((notification: NotificationMessage, sessionGeneration: number) => void)
-    | undefined;
+  private notificationConsumer?: (notification: NotificationMessage) => void;
   private readonly store: typeof defaultStore;
   private readonly root: Document | Element;
   private session: AppSession | undefined;
@@ -134,7 +132,8 @@ export class IslandsPyodideBridge implements RunRequests, EditRequests {
     try {
       const factory = config.workerFactory || new DefaultWorkerFactory();
       const worker = factory.create();
-      this.rpc = getWorkerRPC<WorkerSchema>(worker);
+      // An island can run Python for the lifetime of its startup request.
+      this.rpc = getWorkerRPC<WorkerSchema>(worker, undefined, Infinity);
       this.setupMessageListeners();
     } catch (error) {
       Logger.error("Failed to initialize IslandsPyodideBridge:", error);
@@ -179,7 +178,7 @@ export class IslandsPyodideBridge implements RunRequests, EditRequests {
           | { event: "marimo"; data: { marimo?: NotificationMessage } };
         if (frame.event === "marimo") {
           if (frame.data.marimo) {
-            this.notificationConsumer?.(frame.data.marimo, sessionGeneration);
+            this.notificationConsumer?.(frame.data.marimo);
           }
           return;
         }
@@ -282,7 +281,7 @@ export class IslandsPyodideBridge implements RunRequests, EditRequests {
     if (apps.length > 0) {
       this.activeSessions.clear();
       this.store.set(
-        islandsPendingInitialRunsAtom,
+        islandsPendingSessionsAtom,
         new Set(apps.map((_, index) => this.nextSessionGeneration + index + 1)),
       );
     }
@@ -316,6 +315,20 @@ export class IslandsPyodideBridge implements RunRequests, EditRequests {
         : this.startSession(request);
       try {
         await operation;
+        const { sessionGeneration } = request;
+        void this.rpc.proxy.request
+          .whenInitialized(sessionGeneration)
+          .then(() => {
+            this.store.set(islandsPendingSessionsAtom, (pending) => {
+              if (!pending?.has(sessionGeneration)) {
+                return pending;
+              }
+              const next = new Set(pending);
+              next.delete(sessionGeneration);
+              return next;
+            });
+          })
+          .catch(Logger.error);
         if (this.sessionReady.status === "pending" && this.session) {
           this.sessionReady.resolve(this.session);
         }
@@ -349,7 +362,7 @@ export class IslandsPyodideBridge implements RunRequests, EditRequests {
         appId: session.appId,
         sessionGeneration: session.sessionGeneration,
       });
-      this.store.set(islandsPendingInitialRunsAtom, null);
+      this.store.set(islandsPendingSessionsAtom, null);
       this.session = undefined;
       this.sessionReady = new Deferred<AppSession>();
       this.resetNotebookStream();
@@ -376,10 +389,7 @@ export class IslandsPyodideBridge implements RunRequests, EditRequests {
 
   /** Receive each running session's marimo notifications. */
   public consumeNotifications(
-    consumer: (
-      notification: NotificationMessage,
-      sessionGeneration: number,
-    ) => void,
+    consumer: (notification: NotificationMessage) => void,
   ): void {
     this.notificationConsumer = consumer;
   }

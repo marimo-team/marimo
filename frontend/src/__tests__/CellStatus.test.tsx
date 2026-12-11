@@ -1,6 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { render } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { CellFreshness } from "@/core/executions";
@@ -74,7 +74,7 @@ describe("CellStatusComponent", () => {
     disabled: false,
     freshness: { sourceChanged: false, inputsChanged: false } as CellFreshness,
     status: "idle" as const,
-    interrupted: false,
+    cancellationLabel: null,
     elapsedTime: null,
     startedAt: null,
     blocked: null,
@@ -196,10 +196,48 @@ describe("CellStatusComponent", () => {
     expect(container).toMatchSnapshot();
   });
 
+  test.each([
+    "Interrupted",
+    "Cancelled before execution",
+    "Cancelled",
+  ] as const)("shows %s in the status tooltip", async (label) => {
+    render(
+      <TooltipProvider>
+        <CellStatusComponent
+          {...baseProps}
+          cancellationLabel={label}
+          uninstantiated={label === "Cancelled"}
+        />
+      </TooltipProvider>,
+    );
+    fireEvent.focus(screen.getByTestId("cell-status"));
+    expect((await screen.findByRole("tooltip")).textContent).toBe(label);
+  });
+
+  test.each([
+    [null, "This cell took 0ms to run"],
+    ["Interrupted", "This cell ran for 0ms before being interrupted"],
+  ] as const)(
+    "shows a zero-duration run for cancellation label %s",
+    async (label, expected) => {
+      render(
+        <TooltipProvider>
+          <CellStatusComponent
+            {...baseProps}
+            cancellationLabel={label}
+            elapsedTime={0 as Milliseconds}
+          />
+        </TooltipProvider>,
+      );
+      fireEvent.focus(screen.getByText("0ms").parentElement!);
+      expect((await screen.findByRole("tooltip")).textContent).toBe(expected);
+    },
+  );
+
   test("renders interrupted state", () => {
     const props = {
       ...baseProps,
-      interrupted: true,
+      cancellationLabel: "Interrupted" as const,
       elapsedTime: 1500 as Milliseconds,
       startedAt: 1_704_096_000_000 as Milliseconds,
     };

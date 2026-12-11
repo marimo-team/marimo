@@ -9,7 +9,6 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal
 
 from marimo import _loggers
-from marimo._ast.compiler import code_key
 from marimo._ast.variables import is_mangled_local
 from marimo._runtime.dataflow import edges
 from marimo._runtime.dataflow.cycles import CycleTracker
@@ -18,6 +17,7 @@ from marimo._runtime.dataflow.topology import (
     GraphTopology,
     MutableGraphTopology,
 )
+from marimo._utils.code import code_key
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Set as AbstractSet

@@ -285,7 +285,7 @@ class Document:
         """
         staged: dict[protocol.CellId, DocumentCell] = dict(self._cells)
         order: list[protocol.CellId] = list(self._cells)
-        touched: dict[protocol.CellId, bool] = {}
+        touched: dict[protocol.CellId, DocumentCell | None] = {}
 
         def matches(base: str, cell_id: protocol.CellId) -> bool:
             if base == "*":
@@ -307,7 +307,7 @@ class Document:
                 ):
                     return Stale(index, cell.id)
                 staged[cell.id] = cell
-                touched[cell.id] = True
+                touched[cell.id] = cell
             elif isinstance(change, protocol.DeleteCell):
                 if change.id not in staged or not matches(
                     change.base_etag, change.id
@@ -315,13 +315,11 @@ class Document:
                     return Stale(index, change.id)
                 del staged[change.id]
                 order.remove(change.id)
-                touched[change.id] = False
+                touched[change.id] = None
             elif isinstance(change, protocol.SetOrder):
                 if change.base_etag not in ("*", self._order_etag):
                     return Stale(index, None)
-                if sorted(change.order) != sorted(order) or len(
-                    set(change.order)
-                ) != len(change.order):
+                if sorted(change.order) != sorted(order):
                     raise Invalid(
                         f"change {index} must name every cell exactly once"
                     )
@@ -332,11 +330,7 @@ class Document:
         document, changed = self.replace(
             [staged[cell_id] for cell_id in order], self._app_config
         )
-        cells = {
-            cell_id: document._cells[cell_id] if put else None
-            for cell_id, put in touched.items()
-        }
-        return document, Applied(changed, cells)
+        return document, Applied(changed, touched)
 
 
 def _cell(cell: protocol.CellInput) -> DocumentCell:
