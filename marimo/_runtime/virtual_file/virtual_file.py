@@ -3,9 +3,7 @@ from __future__ import annotations
 
 import base64
 import dataclasses
-import random
-import string
-import threading
+import secrets
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
@@ -16,6 +14,8 @@ from marimo._messaging.mimetypes import KnownMimeType
 from marimo._runtime.cell_lifecycle_item import CellLifecycleItem
 from marimo._runtime.context import ContextNotInitializedError
 from marimo._runtime.virtual_file.storage import (
+    FileRegistration,
+    SharedMemoryStorage,
     VirtualFileStorage,
     VirtualFileStorageManager,
 )
@@ -26,23 +26,14 @@ from marimo._utils.mime import guess_mime_type
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+    from marimo._messaging.types import Stream
     from marimo._runtime.context.types import RuntimeContext
 
 LOGGER = _loggers.marimo_logger()
 
-_ALPHABET = string.ascii_letters + string.digits
-
 
 def random_filename(ext: str) -> str:
-    # adapted from: https://stackoverflow.com/questions/13484726/safe-enough-8-character-short-unique-random-string
-    # TODO(akshayka): should callers redraw if they get a collision?
-    try:
-        tid = str(threading.get_native_id())
-    except AttributeError:
-        # get_native_id() not implemented in pyodide/WASM
-        tid = "0"
-    basename = tid + "-" + "".join(random.choices(_ALPHABET, k=8))
-    return f"{basename}.{ext}"
+    return f"{secrets.token_urlsafe(16)}.{ext}"
 
 
 @dataclasses.dataclass
@@ -91,29 +82,13 @@ class VirtualFile:
         """
         from marimo._runtime.context import get_context
 
-        vfile_name = random_filename(ext)
-
-        def return_data_url() -> VirtualFile:
-            return VirtualFile(
-                filename=vfile_name, buffer=buffer, as_data_url=True
-            )
-
-        # Empty buffers can't be served via the file registry, so use a
-        # data URL instead to ensure the URL is always resolvable.
-        if len(buffer) == 0:
-            return return_data_url()
-
         try:
             ctx = get_context()
         except ContextNotInitializedError:
-            return return_data_url()
-
-        if not ctx.virtual_files_supported:
-            return return_data_url()
-
-        vfile = VirtualFile(filename=vfile_name, buffer=buffer)
-        ctx.virtual_file_registry.add(vfile, ctx)
-        return vfile
+            ctx = None
+        if not buffer or ctx is None or not ctx.virtual_files_supported:
+            return VirtualFile(random_filename(ext), buffer, as_data_url=True)
+        return ctx.virtual_file_registry.create(ext, buffer, ctx)
 
 
 EMPTY_VIRTUAL_FILE = VirtualFile(
@@ -156,27 +131,18 @@ class VirtualFileLifecycleItem(CellLifecycleItem):
         Every virtual file gets a unique random name. Uniqueness is
         required for reference counting.
         """
-        filename = random_filename(self.ext)
-        if context is None or not context.virtual_files_supported:
+        if (
+            not self.buffer
+            or context is None
+            or not context.virtual_files_supported
+        ):
             self._virtual_file = VirtualFile(
-                filename=filename, buffer=self.buffer, as_data_url=True
+                random_filename(self.ext), self.buffer, as_data_url=True
             )
-            return
-
-        registry = context.virtual_file_registry
-        # create a unique filename for the virtual file
-        tries = 0
-        max_tries = 100
-        while registry.has(filename) and tries < max_tries:
-            filename = random_filename(self.ext)
-            tries += 1
-        if tries > max_tries:
-            raise RuntimeError(
-                "Failed to add virtual file to registry. "
-                "This is a bug in marimo. Please file an issue."
+        else:
+            self._virtual_file = context.virtual_file_registry.create(
+                self.ext, self.buffer, context
             )
-        self._virtual_file = VirtualFile(filename, self.buffer)
-        context.virtual_file_registry.add(self._virtual_file, context)
 
     def dispose(self, context: RuntimeContext, deletion: bool) -> bool:
         # Remove the file if the refcount is 0, or if the cell is being
@@ -214,6 +180,7 @@ class VirtualFileRegistry:
     registry: dict[str, VirtualFileRegistryItem] = dataclasses.field(
         default_factory=dict
     )
+    publisher: Stream | None = None
     shutting_down: bool = False
 
     def __post_init__(self) -> None:
@@ -255,15 +222,29 @@ class VirtualFileRegistry:
             return self.registry[filename].refcount
         return 0
 
+    def create(
+        self, ext: str, buffer: bytes, context: RuntimeContext
+    ) -> VirtualFile:
+        for _ in range(100):
+            filename = random_filename(ext)
+            if self.storage.has(filename):
+                continue
+            file = VirtualFile(filename, buffer)
+            try:
+                self.add(file, context)
+            except FileExistsError:
+                # Another process already owns this segment.
+                continue
+            return file
+        raise RuntimeError("Could not allocate a unique virtual filename")
+
     def add(self, virtual_file: VirtualFile, context: RuntimeContext) -> None:
         if not context.virtual_files_supported:
             return
 
         key = virtual_file.filename
         if key in self.registry:
-            LOGGER.debug(
-                "Virtual file (key=%s) already registered", virtual_file
-            )
+            LOGGER.debug("Virtual file (key=%s) already registered", key)
             return
 
         buffer = virtual_file.buffer
@@ -272,13 +253,27 @@ class VirtualFileRegistry:
             return
 
         self.storage.store(key, buffer)
+        try:
+            self._publish(key, len(buffer))
+        except BaseException:
+            self.storage.remove(key)
+            raise
         self.registry[key] = VirtualFileRegistryItem(refcount=0)
+
+    def _publish(self, key: str, size: int | None) -> None:
+        if self.publisher is not None:
+            FileRegistration(
+                filename=key,
+                size=size,
+                shared=isinstance(self.storage, SharedMemoryStorage),
+            ).send(self.publisher)
 
     def remove(self, virtual_file: VirtualFile) -> None:
         key = virtual_file.filename
         if key in self.registry:
             self.storage.remove(key)
             del self.registry[key]
+            self._publish(key, None)
 
     def shutdown(self) -> None:
         # Try to make this method re-entrant since it's called in the
@@ -290,7 +285,12 @@ class VirtualFileRegistry:
         try:
             self.shutting_down = True
             self.storage.shutdown(keys=self.registry.keys())
-            self.registry.clear()
+            try:
+                if self.publisher is not None:
+                    for key in self.registry:
+                        self._publish(key, None)
+            finally:
+                self.registry.clear()
         finally:
             self.shutting_down = False
 

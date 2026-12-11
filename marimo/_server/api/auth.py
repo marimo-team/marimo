@@ -18,10 +18,12 @@ from starlette.middleware.sessions import SessionMiddleware
 from starlette.responses import JSONResponse
 
 from marimo import _loggers
+from marimo._utils.http import FILE_VIEWER_COOKIE_PREFIX
 
 if TYPE_CHECKING:
     from starlette.authentication import AuthenticationError
     from starlette.requests import HTTPConnection
+    from starlette.responses import Response
     from starlette.types import ASGIApp, Receive, Scope, Send
 
 from marimo._server.api.deps import AppState
@@ -281,11 +283,61 @@ class CookieSession:
         self.session_state["username"] = username
 
 
+class FileViewerCookie:
+    """Browser credential for native file requests, including images and media."""
+
+    def __init__(self, *, secure: bool, partitioned: bool) -> None:
+        from itsdangerous import Signer
+
+        # Scope the credential to this running app. Sessions end on restart.
+        self.signer = Signer(secrets.token_bytes(32))
+        self.secure = secure or partitioned
+        self.partitioned = partitioned
+
+    @staticmethod
+    def _name(connection: HTTPConnection) -> str:
+        state = AppState.from_app(connection.app)
+        namespace = f"{state.maybe_port}:{state.base_url}".encode()
+        return (
+            FILE_VIEWER_COOKIE_PREFIX
+            + hashlib.sha256(namespace).hexdigest()[:16]
+        )
+
+    def viewer(self, connection: HTTPConnection) -> str | None:
+        from itsdangerous import BadSignature
+
+        cookie = connection.cookies.get(self._name(connection))
+        if cookie is None:
+            return None
+        try:
+            return self.signer.unsign(cookie).decode("ascii")
+        except (BadSignature, UnicodeError):
+            return None
+
+    def initialize(self, request: HTTPConnection, response: Response) -> None:
+        if self.viewer(request) is not None:
+            return
+        value = self.signer.sign(secrets.token_urlsafe(32)).decode("ascii")
+        response.set_cookie(
+            self._name(request),
+            value,
+            # The browser knows the external mount path, including proxy prefixes.
+            path=None,
+            httponly=True,
+            secure=self.secure or request.url.scheme == "https",
+            samesite="none" if self.partitioned else "lax",
+        )
+        if self.partitioned:
+            # Python versions before 3.14 lack the partitioned cookie flag.
+            key, header = response.raw_headers[-1]
+            response.raw_headers[-1] = (key, header + b"; Partitioned")
+
+
 class CustomSessionMiddleware(SessionMiddleware):
     """
     Wrapper around starlette's SessionMiddleware to:
      - customize the session cookie based on the port and base URL
-     - only run in Edit mode
+     - honor the configured partitioned-cookie attributes
     """
 
     def __init__(

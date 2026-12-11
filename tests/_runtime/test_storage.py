@@ -347,17 +347,16 @@ class TestVirtualFileStorageManager:
         finally:
             manager.storage = original_storage
 
-    def test_read_without_storage_falls_back_to_shared_memory(self) -> None:
+    def test_read_without_storage_requires_registration(self) -> None:
         manager = VirtualFileStorageManager()
         original_storage = manager.storage
         # Store data in shared memory directly
         shm_storage = SharedMemoryStorage()
         try:
             shm_storage.store("marimo_fallback_test", b"fallback data")
-            # Set manager storage to None to trigger fallback
             manager.storage = None
-            result = manager.read("marimo_fallback_test", 13)
-            assert result == b"fallback data"
+            with pytest.raises(KeyError):
+                manager.read("marimo_fallback_test", 13)
         finally:
             manager.storage = original_storage
             shm_storage.shutdown()
@@ -374,18 +373,15 @@ class TestVirtualFileStorageManager:
         finally:
             manager.storage = original_storage
 
-    def test_read_chunked_falls_back_to_shared_memory(self) -> None:
+    def test_read_chunked_without_storage_requires_registration(self) -> None:
         manager = VirtualFileStorageManager()
         original_storage = manager.storage
         shm_storage = SharedMemoryStorage()
         try:
             shm_storage.store("marimo_fb_chunk", b"fallback chunked")
             manager.storage = None
-            chunks = list(
-                manager.read_chunked("marimo_fb_chunk", 16, chunk_size=4)
-            )
-            assert b"".join(chunks) == b"fallback chunked"
-            assert len(chunks) == 4  # 16 / 4 = 4 chunks
+            with pytest.raises(KeyError):
+                list(manager.read_chunked("marimo_fb_chunk", 16, chunk_size=4))
         finally:
             manager.storage = original_storage
             shm_storage.shutdown()

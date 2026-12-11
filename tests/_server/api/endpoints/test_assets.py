@@ -14,6 +14,7 @@ import pytest
 
 from marimo._config.manager import OverrideConfigReader
 from marimo._convert.common.filename import parse_title
+from marimo._runtime.virtual_file.storage import FileRegistration
 from marimo._server.api.deps import AppState
 from marimo._server.api.endpoints.assets import (
     DEFAULT_NOTEBOOK_NAME,
@@ -32,6 +33,7 @@ from marimo._utils.http import HTTPException
 from marimo._utils.marimo_path import MarimoPath
 from tests._server.conftest import get_user_config_manager
 from tests._server.mocks import (
+    get_session_manager,
     token_header,
     with_workspace,
     workspace_scope,
@@ -40,7 +42,11 @@ from tests._server.templates.utils import parse_mount_config
 from tests.performance import assert_no_cell_compilation
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from starlette.testclient import TestClient
+
+    from marimo._session import Session
 
 
 def test_index(client: TestClient) -> None:
@@ -506,7 +512,24 @@ def test_vfile_auth_enabled_rejects_unauthenticated(
     assert response.status_code == 200, response.text
 
 
-def test_vfile_large_streaming(client: TestClient) -> None:
+@pytest.fixture
+def file_session(client: TestClient) -> Iterator[Session]:
+    from marimo._types.ids import SessionId
+    from tests._server.api.endpoints.ws_helpers import receive_until
+
+    client.get("/", headers=token_header()).raise_for_status()
+    with client.websocket_connect(
+        "/ws?session_id=files", headers=token_header()
+    ) as websocket:
+        receive_until("kernel-ready", websocket)
+        session = get_session_manager(client).get_session(SessionId("files"))
+        assert session is not None
+        yield session
+
+
+def test_vfile_large_streaming(
+    client: TestClient, file_session: Session
+) -> None:
     """Regression test: large virtual files must stream without
     Content-Length mismatch (h11 LocalProtocolError).
 
@@ -527,6 +550,9 @@ def test_vfile_large_streaming(client: TestClient) -> None:
         data = b"x" * (2 * 1024 * 1024)
         filename = "test-large.js"
         storage.store(filename, data)
+        file_session.virtual_files[filename] = FileRegistration(
+            filename, len(data), False
+        )
         byte_length = len(data)
 
         response = client.get(
@@ -546,7 +572,9 @@ def test_vfile_large_streaming(client: TestClient) -> None:
         manager.storage = original_storage
 
 
-def test_vfile_range_requests(client: TestClient) -> None:
+def test_vfile_range_requests(
+    client: TestClient, file_session: Session
+) -> None:
     """Virtual files must support HTTP Range requests so that Safari can
     play media (audio/video) — Safari's <audio> element refuses to load
     sources whose server doesn't return 206 Partial Content for range
@@ -568,6 +596,9 @@ def test_vfile_range_requests(client: TestClient) -> None:
         data = bytes(range(256)) * 8  # 2048 bytes of deterministic content
         filename = "test-audio.wav"
         storage.store(filename, data)
+        file_session.virtual_files[filename] = FileRegistration(
+            filename, len(data), False
+        )
         byte_length = len(data)
         url = f"/@file/{byte_length}-{filename}"
 
@@ -640,6 +671,7 @@ def test_vfile_range_requests(client: TestClient) -> None:
 
 def test_vfile_download_query_param_sets_content_disposition(
     client: TestClient,
+    file_session: Session,
 ) -> None:
     """`?download=1` forces Content-Disposition: attachment so the browser
     saves the response instead of rendering it inline. This covers iframed
@@ -658,6 +690,9 @@ def test_vfile_download_query_param_sets_content_disposition(
         data = b'[{"a": 1}]'
         filename = "data.json"
         storage.store(filename, data)
+        file_session.virtual_files[filename] = FileRegistration(
+            filename, len(data), False
+        )
         byte_length = len(data)
 
         # Without ?download=1 — no Content-Disposition.
@@ -691,6 +726,56 @@ def test_vfile_download_query_param_sets_content_disposition(
         assert "my-export.json" in cd
     finally:
         manager.storage = original_storage
+
+
+def test_vfile_registered_reads(
+    client: TestClient, file_session: Session
+) -> None:
+    from starlette.testclient import TestClient as Browser
+
+    from marimo._runtime.virtual_file import (
+        SharedMemoryStorage,
+        random_filename,
+    )
+
+    filename = random_filename("long-extension")
+    storage = SharedMemoryStorage()
+    storage.store(filename, b"hello")
+    url = f"/@file/5-{filename}"
+    try:
+        assert client.get(url).status_code == 404
+        file_session.virtual_files[filename] = FileRegistration(
+            filename, 5, True
+        )
+        assert client.get(url).content == b"hello"
+        assert client.get(f"/@file/4-{filename}").status_code == 404
+        assert (
+            client.get(url, headers={"Range": "bytes=-0"}).status_code == 416
+        )
+        assert (
+            client.get(
+                url, headers={"Range": "bytes=" + "9" * 5000 + "-"}
+            ).status_code
+            == 416
+        )
+        assert client.get("/@file/" + "9" * 5000 + "-a").status_code == 404
+        assert client.get(url).headers["cache-control"] == "private, no-store"
+        with Browser(client.app) as other:
+            assert other.get(url, headers=token_header()).status_code == 404
+            other.get("/", headers=token_header()).raise_for_status()
+            for headers in (
+                {},
+                {"Range": "bytes=0-1"},
+                {"Marimo-Session-Id": "files"},
+            ):
+                assert other.get(url, headers=headers).status_code == 404
+        storage.remove(filename)
+        assert client.get(url).status_code == 404
+        assert (
+            client.get(url, headers={"Range": "bytes=0-1"}).status_code == 404
+        )
+    finally:
+        storage.shutdown()
 
 
 def test_public_file_serving(client: TestClient) -> None:
@@ -1075,6 +1160,7 @@ def test_index_does_not_provision_a_notebook(
 )
 @pytest.mark.parametrize("encoding", ["gzip", "identity"])
 def test_asset_cache_and_compression(tmp_path, filename, immutable, encoding):
+
     from starlette.applications import Starlette
     from starlette.routing import Mount
     from starlette.testclient import TestClient
@@ -1114,3 +1200,88 @@ def test_asset_cache_and_compression(tmp_path, filename, immutable, encoding):
             "cache-control"
         )
         assert client.get("/assets/missing-Ab12_-Cd.js").status_code == 404
+
+
+@pytest.mark.timeout(30)
+@pytest.mark.parametrize(
+    "isolated", [False, pytest.param(True, marks=pytest.mark.requires("zmq"))]
+)
+def test_run_app_virtual_file_lifetime(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, isolated: bool
+) -> None:
+    import re
+
+    from starlette.testclient import TestClient as Browser
+
+    from marimo._server.asgi import create_asgi_app
+    from marimo._server.main import create_starlette_app
+    from tests._server.api.endpoints.ws_helpers import receive_until
+    from tests._server.conftest import join_kernel_thread_tasks
+    from tests._server.mocks import get_starlette_server_state_init
+
+    monkeypatch.setenv(
+        "MARIMO_EXPERIMENTAL_ISOLATE_APPS", str(isolated).lower()
+    )
+    notebook = tmp_path / "files.py"
+    notebook.write_text(
+        "import marimo\napp = marimo.App()\n"
+        "@app.cell\ndef _():\n    import marimo as mo\n"
+        '    mo.image(mo.query_params().get("label", "owner image").encode())\n    return\n'
+    )
+    configured = create_asgi_app()._create_app_for_file("", str(notebook))
+    manager = configured.state.session_manager
+    app = create_starlette_app(base_url="", enable_auth=False)
+    get_starlette_server_state_init(session_manager=manager).apply(app.state)
+    app.state.enable_auth = False
+    with Browser(app) as owner:
+        assert (manager._app_host_pool is not None) == isolated
+        try:
+            owner.get("/").raise_for_status()
+            with owner.websocket_connect("/ws?session_id=owner") as websocket:
+                while True:
+                    message = websocket.receive_text()
+                    match = re.search(
+                        r"@file/11-[A-Za-z0-9_-]+\.[A-Za-z0-9]+", message
+                    )
+                    if match:
+                        break
+                url = "/" + match[0]
+                assert owner.get(url).content == b"owner image"
+                payload = {
+                    "download": False,
+                    "files": [url],
+                    "includeCode": False,
+                }
+                headers = {
+                    "Marimo-Session-Id": "owner",
+                    "Marimo-Server-Token": str(manager.skew_protection_token),
+                }
+                with Browser(app) as other:
+                    other.get("/").raise_for_status()
+                    assert other.get(url).status_code == 404
+                    assert (
+                        other.post(
+                            "/api/export/html", headers=headers, json=payload
+                        ).status_code
+                        == 404
+                    )
+                    with other.websocket_connect(
+                        "/ws?session_id=other&query_params=label%3Dsecond"
+                    ) as second:
+                        receive_until("kernel-ready", second)
+                        own_export = other.post(
+                            "/api/export/html",
+                            headers={**headers, "Marimo-Session-Id": "other"},
+                            json=payload,
+                        )
+                        own_export.raise_for_status()
+                        assert "b3duZXIgaW1hZ2U=" not in own_export.text
+                exported = owner.post(
+                    "/api/export/html", headers=headers, json=payload
+                )
+                exported.raise_for_status()
+                assert "b3duZXIgaW1hZ2U=" in exported.text
+        finally:
+            assert owner.portal is not None
+            owner.portal.call(join_kernel_thread_tasks, manager)
+        assert owner.get(url).status_code == 404

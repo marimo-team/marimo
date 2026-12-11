@@ -193,6 +193,12 @@ def create_kernel_context(
         else InMemoryStorage()
     )
 
+    publisher = (
+        streams.stream if kernel.app_metadata.publish_virtual_files else None
+    )
+    if parent is not None:
+        publisher = parent.virtual_file_registry.publisher
+
     return KernelRuntimeContext(
         _kernel=kernel,
         _session_mode=mode,
@@ -232,7 +238,10 @@ def create_kernel_context(
             if parent is not None
             else AppKernelRunnerRegistry()
         ),
-        virtual_file_registry=VirtualFileRegistry(storage=storage),
+        virtual_file_registry=VirtualFileRegistry(
+            storage=storage,
+            publisher=publisher,
+        ),
         virtual_files_supported=virtual_file_storage is not None,
         stream=streams.stream,
         stdout=streams.stdout,

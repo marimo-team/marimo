@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from starlette.authentication import requires
 from starlette.background import BackgroundTask
 from starlette.exceptions import HTTPException
+from starlette.requests import Request
 from starlette.responses import (
     HTMLResponse,
     JSONResponse,
@@ -43,6 +44,7 @@ from marimo._export.requests import (
 from marimo._export.serialization import serialize_notebook_snapshot
 from marimo._messaging.msgspec_encoder import asdict
 from marimo._runtime.commands import InstallPackagesCommand
+from marimo._runtime.virtual_file.storage import active_virtual_files
 from marimo._schemas.export import (
     ExportAsHTMLRequest,
     ExportAsIPYNBRequest,
@@ -77,7 +79,7 @@ from marimo._server.router import APIRouter
 from marimo._utils.http import HTTPStatus
 
 if TYPE_CHECKING:
-    from starlette.requests import Request
+    from starlette.types import ASGIApp, Receive, Scope, Send
 
 LOGGER = _loggers.marimo_logger()
 
@@ -85,6 +87,39 @@ LOGGER = _loggers.marimo_logger()
 router = APIRouter()
 
 auto_exporter = AutoExporter()
+
+
+class ExportFileScope:
+    """Resolve embedded files in an export using its requesting session."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(
+        self, scope: Scope, receive: Receive, send: Send
+    ) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        request = Request(scope)
+        session = AppState(request).get_current_session()
+        viewer = request.app.state.file_viewer_cookie.viewer(request)
+        if (
+            session
+            and session.file_viewers
+            and viewer not in session.file_viewers
+        ):
+            raise HTTPException(status_code=404, detail="Session unavailable")
+        files = (
+            session.virtual_files
+            if session and viewer in session.file_viewers
+            else {}
+        )
+        token = active_virtual_files.set(files)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            active_virtual_files.reset(token)
 
 
 async def _get_export_format_availability(

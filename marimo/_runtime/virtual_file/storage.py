@@ -1,13 +1,20 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import base64
+import hashlib
 import sys
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Literal, Protocol
+
+import msgspec
 
 from marimo._utils.platform import is_pyodide
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
+
+    from marimo._messaging.types import Stream
 
 DEFAULT_CHUNK_SIZE = 256 * 1024  # 256KB
 
@@ -79,6 +86,20 @@ class VirtualFileStorage(Protocol):
         ...
 
 
+def _segment_name(key: str) -> str:
+    # Keep POSIX names under Darwin's limit regardless of the file extension.
+    digest = hashlib.sha256(key.encode()).digest()[:16]
+    return "mo_" + base64.urlsafe_b64encode(digest).decode().rstrip("=")
+
+
+def _open_segment(key: str) -> shared_memory.SharedMemory:
+    name = _segment_name(key)
+    if sys.version_info >= (3, 13):
+        # An independent app host owns the segment and its unlink lifetime.
+        return shared_memory.SharedMemory(name=name, track=False)
+    return shared_memory.SharedMemory(name=name)
+
+
 class SharedMemoryStorage(VirtualFileStorage):
     """Storage backend using multiprocessing shared memory.
 
@@ -98,20 +119,8 @@ class SharedMemoryStorage(VirtualFileStorage):
         if key in self._storage:
             return  # Already stored
 
-        # Immediately writes the contents of the file to an in-memory
-        # buffer; not lazy.
-        #
-        # To retrieve the buffer from another process, use:
-        #
-        # ```
-        # try:
-        #   shm = shared_memory.SharedMemory(name=key)
-        #   buffer_contents = bytes(shm.buf)
-        # except FileNotFoundError:
-        #   # virtual file was removed
-        # ```
         shm = shared_memory.SharedMemory(
-            name=key,
+            name=_segment_name(key),
             create=True,
             size=len(buffer),
         )
@@ -136,7 +145,7 @@ class SharedMemoryStorage(VirtualFileStorage):
         # Read from shared memory by name (works cross-process)
         shm = None
         try:
-            shm = shared_memory.SharedMemory(name=key)
+            shm = _open_segment(key)
             # Slice the memoryview first, then copy — avoids allocating
             # a bytes object for the entire buffer when only a prefix
             # is needed.
@@ -162,7 +171,7 @@ class SharedMemoryStorage(VirtualFileStorage):
         shm = None
         view = None
         try:
-            shm = shared_memory.SharedMemory(name=key)
+            shm = _open_segment(key)
             view = shm.buf[start : start + byte_length]
             # The slice is shorter than `byte_length` if it reaches the end
             # of the buffer.
@@ -281,17 +290,15 @@ class VirtualFileStorageManager:
         self._storage = value
 
     def read(self, filename: str, byte_length: int) -> bytes:
-        """Read from storage, with cross-process fallback for EDIT mode server.
-
-        Raises:
-            KeyError: If file not found
-            RuntimeError: When `SharedMemoryStorage` is used on the Pyodide platform.
-        """
+        files = active_virtual_files.get()
+        if files is not None:
+            record = files[filename]
+            if byte_length != record.size:
+                raise KeyError(filename)
+            return record.storage().read(filename, byte_length)
         storage = self.storage
-        if storage is None:
-            # Never initialized so in a separate thread from the kernel.
-            # Use SharedMemoryStorage to read by name across processes
-            return SharedMemoryStorage().read(filename, byte_length)
+        if storage is None or not storage.has(filename):
+            raise KeyError(filename)
         return storage.read(filename, byte_length)
 
     def read_chunked(
@@ -301,21 +308,48 @@ class VirtualFileStorageManager:
         chunk_size: int = DEFAULT_CHUNK_SIZE,
         start: int = 0,
     ) -> Iterator[bytes]:
-        """Read from storage in chunks, with cross-process fallback.
-
-        Yields chunks of bytes for streaming. Avoids holding the entire
-        file in memory as a single bytes object.
-
-        Raises:
-            KeyError: If file not found
-            RuntimeError: When `SharedMemoryStorage` is used on the Pyodide platform.
-        """
-        storage = self.storage
-        if storage is None:
-            yield from SharedMemoryStorage().read_chunked(
-                filename, byte_length, chunk_size, start
-            )
+        storage: VirtualFileStorage | None
+        files = active_virtual_files.get()
+        if files is not None:
+            record = files[filename]
+            if (
+                record.size is None
+                or start < 0
+                or byte_length < 0
+                or start + byte_length > record.size
+            ):
+                raise KeyError(filename)
+            storage = record.storage()
         else:
-            yield from storage.read_chunked(
-                filename, byte_length, chunk_size, start
-            )
+            storage = self.storage
+            if storage is None or not storage.has(filename):
+                raise KeyError(filename)
+        yield from storage.read_chunked(
+            filename, byte_length, chunk_size, start
+        )
+
+
+class FileRegistration(msgspec.Struct, tag="virtual-file", tag_field="op"):
+    """Private kernel-to-server registration, consumed before browser fanout."""
+
+    filename: str
+    size: int | None
+    shared: bool
+
+    def send(self, stream: Stream) -> None:
+        from marimo._messaging.types import KernelMessage
+
+        stream.write(KernelMessage(msgspec.json.encode(self)))
+
+    def storage(self) -> VirtualFileStorage:
+        if self.shared:
+            return SharedMemoryStorage()
+        storage = VirtualFileStorageManager().storage
+        if not isinstance(storage, InMemoryStorage):
+            raise KeyError(self.filename)
+        return storage
+
+
+active_virtual_files: ContextVar[dict[str, FileRegistration] | None] = (
+    ContextVar("active_virtual_files", default=None)
+)

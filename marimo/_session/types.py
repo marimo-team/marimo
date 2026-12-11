@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from marimo._messaging.notification import NotificationMessage
     from marimo._messaging.types import KernelMessage
     from marimo._runtime import commands
+    from marimo._runtime.virtual_file.storage import FileRegistration
     from marimo._session.consumer import SessionConsumer
     from marimo._session.extensions.types import SessionExtension
     from marimo._session.model import (
@@ -133,6 +134,8 @@ class Session(Protocol):
     """Protocol for session management."""
 
     initialization_id: str
+    virtual_files: dict[str, FileRegistration]
+    file_viewers: set[str]
     app_file_manager: AppFileManager
     config_manager: MarimoConfigManager
     session_view: SessionView

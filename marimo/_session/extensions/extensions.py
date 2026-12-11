@@ -29,6 +29,7 @@ from marimo._messaging.notification import (
 from marimo._messaging.serde import try_deserialize_kernel_notification_name
 from marimo._messaging.types import KernelMessage
 from marimo._runtime import commands
+from marimo._runtime.virtual_file.storage import FileRegistration
 from marimo._session.extensions.types import (
     EventAwareExtension,
     SessionExtension,
@@ -301,6 +302,17 @@ class NotificationListenerExtension(SessionExtension):
         applied_source: TransactionSource | None = None
 
         name = try_deserialize_kernel_notification_name(msg)
+        if name == FileRegistration.__struct_config__.tag:
+            try:
+                registration = msgspec.json.decode(msg, type=FileRegistration)
+            except msgspec.DecodeError:
+                LOGGER.warning("Ignoring invalid virtual file registration")
+                return
+            if registration.size is None:
+                session.virtual_files.pop(registration.filename, None)
+            else:
+                session.virtual_files[registration.filename] = registration
+            return
         if name == NotebookDocumentTransactionNotification.name:
             try:
                 decoded = msgspec.json.decode(

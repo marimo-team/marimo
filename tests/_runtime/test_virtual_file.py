@@ -623,3 +623,39 @@ def test_create_and_register_preserves_extension(
     for ext in ("pdf", "png", "csv"):
         vfile = VirtualFile.create_and_register(b"content", ext)
         assert vfile.filename.endswith(f".{ext}")
+
+
+def test_virtual_file_allocation_failure(
+    run_mode_kernel: MockedKernel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del run_mode_kernel
+    ctx = get_context()
+    existing = VirtualFile.create_and_register(b"original", "txt")
+    monkeypatch.setattr(
+        "marimo._runtime.virtual_file.virtual_file.random_filename",
+        lambda _: existing.filename,
+    )
+    with pytest.raises(RuntimeError, match="unique virtual filename"):
+        VirtualFile.create_and_register(b"replacement", "txt")
+    assert read_virtual_file(existing.filename, 8) == b"original"
+    assert list(ctx.virtual_file_registry.filenames()) == [existing.filename]
+
+
+def test_virtual_file_publication_failure(
+    run_mode_kernel: MockedKernel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import Mock
+
+    del run_mode_kernel
+    registry = get_context().virtual_file_registry
+    publisher = Mock()
+    publisher.write.side_effect = OSError("closed stream")
+    monkeypatch.setattr(registry, "publisher", publisher)
+    monkeypatch.setattr(
+        "marimo._runtime.virtual_file.virtual_file.random_filename",
+        lambda _: "unpublished.txt",
+    )
+    with pytest.raises(OSError, match="closed stream"):
+        VirtualFile.create_and_register(b"content", "txt")
+    assert not registry.has("unpublished.txt")
+    assert not registry.storage.has("unpublished.txt")
