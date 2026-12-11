@@ -4,12 +4,12 @@ import { NotebookEvents } from "@marimo-team/client";
 import type { NotebookClient } from "@marimo-team/client";
 import type { CellOutput } from "@marimo-team/client/protocol";
 import { describe, expect, it, vi } from "vitest";
-import { cellId } from "@/__tests__/branded";
+import { cellId, runId } from "@/__tests__/branded";
 import { Deferred } from "@/utils/Deferred";
 import { emptySnapshot } from "../../transports/static";
 import { createDeferredPreview } from "../deferred-preview";
 
-function example() {
+function example(saved: Partial<CellOutput> = {}) {
   const snapshot = emptySnapshot("embedded");
   const cell: CellOutput = {
     id: cellId("a"),
@@ -25,16 +25,31 @@ function example() {
     etag: "embedded:a",
     code_fingerprint: "fingerprint",
     version: 1,
+    ...saved,
   };
   const liveCell = {
     ...cell,
+    config: { ...cell.config },
     notebook_id: "runtime-notebook",
     etag: "live-etag",
   };
   const live = {
     notebookKey: "book",
     cells: new Map([[cell.id, liveCell]]),
-    client: { run: vi.fn<NotebookClient["run"]>() },
+    client: {
+      run: vi.fn<NotebookClient["run"]>().mockResolvedValue({
+        ok: true,
+        status: 202,
+        data: {
+          id: runId("run-1"),
+          notebook_id: "runtime-notebook",
+          runtime_id: "rt-1",
+          origin: { kind: "cells", cell_ids: [cell.id] },
+          created_at: "2026-10-01T09:20:00Z",
+          state: { status: "queued" },
+        },
+      }),
+    },
   };
   const ready = new Deferred<typeof live>();
   const open = vi.fn(() => ready.promise);
@@ -120,5 +135,66 @@ describe("deferred notebook preview", () => {
     await preview.runCell("a");
     expect(open).toHaveBeenCalledTimes(2);
     expect(live.client.run).toHaveBeenCalledOnce();
+  });
+  it("rejects unavailable saved cells before admission", async () => {
+    const { preview, open } = example({ code: null });
+    await expect(preview.runCell("a")).rejects.toThrow("cannot run");
+    await expect(preview.runCell("absent")).rejects.toThrow("cannot run");
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("cancels before an already queued admission can open a host", async () => {
+    const { preview, open, controller } = example();
+    const run = preview.runCell("a");
+    controller.abort();
+    await expect(run).rejects.toMatchObject({ name: "AbortError" });
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("refuses a cell disabled while admission was pending", async () => {
+    const { preview, ready, live, liveCell } = example();
+    const run = preview.runCell("a");
+    liveCell.config = { ...liveCell.config, disabled: true };
+    ready.resolve(live);
+    await expect(run).rejects.toThrow("saved cell has changed");
+    expect(live.client.run).not.toHaveBeenCalled();
+  });
+
+  it("prevents replay when the host response was lost", async () => {
+    const { preview, ready, live } = example();
+    ready.resolve(live);
+    live.client.run.mockRejectedValueOnce(new TypeError("Connection lost"));
+    await expect(preview.runCell("a")).rejects.toThrow("Connection lost");
+    await expect(preview.runCell("a")).rejects.toThrow("Check the live editor");
+    expect(live.client.run).toHaveBeenCalledOnce();
+  });
+
+  it.each([408, 504])("prevents replay after a %s timeout", async (status) => {
+    const { preview, ready, live } = example();
+    ready.resolve(live);
+    live.client.run.mockResolvedValueOnce({
+      ok: false,
+      status,
+      problem: {
+        type: "unknown",
+        uri: "urn:timeout",
+        status,
+        title: "Timeout",
+      },
+    });
+    await expect(preview.runCell("a")).resolves.toMatchObject({
+      ok: false,
+      status,
+    });
+    await expect(preview.runCell("a")).rejects.toThrow("Check the live editor");
+    expect(live.client.run).toHaveBeenCalledOnce();
+  });
+
+  it("accepts a new intentional click after the previous run is acknowledged", async () => {
+    const { preview, ready, live } = example();
+    ready.resolve(live);
+    await preview.runCell("a");
+    await preview.runCell("a");
+    expect(live.client.run).toHaveBeenCalledTimes(2);
   });
 });

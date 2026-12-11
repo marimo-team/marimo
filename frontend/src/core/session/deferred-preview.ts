@@ -26,6 +26,7 @@ export function createDeferredPreview(
   host: PreviewHost,
 ) {
   let opening: Promise<LiveNotebook> | undefined;
+  const unconfirmed = new Set<string>();
   const runs = new Map<string, ReturnType<NotebookClient["run"]>>();
 
   function activate() {
@@ -71,10 +72,16 @@ export function createDeferredPreview(
     }
     // The export's synthetic etag cannot guard a host mutation. The live etag also
     // catches a concurrent edit between comparing the two cells and dispatching Run.
-    return live.client.run({
+    // A lost reply can follow successful execution. A new Run would get a new request key.
+    unconfirmed.add(saved.id);
+    const reply = await live.client.run({
       cells: [{ id: cell.id, etag: cell.etag }],
       signal: host.signal,
     });
+    if (reply.ok || (reply.status < 500 && reply.status !== 408)) {
+      unconfirmed.delete(saved.id);
+    }
+    return reply;
   }
 
   return {
@@ -85,6 +92,11 @@ export function createDeferredPreview(
       const pending = runs.get(id);
       if (pending) {
         return pending;
+      }
+      if (unconfirmed.has(id)) {
+        throw new Error(
+          "The previous Run may have executed. Check the live editor before running it again.",
+        );
       }
       const saved = snapshot.cells.find((cell) => cell.id === id);
       if (!saved || saved.code === null || saved.config.disabled) {
