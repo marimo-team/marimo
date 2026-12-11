@@ -9,8 +9,9 @@ import {
 } from "../metadata.ts";
 import { Logger } from "../simple_logger.ts";
 
-export const ModelsDevModelSchema = z.object({
-  id: z.string(),
+const ModelIdSchema = z.object({ id: z.string() });
+
+export const ModelsDevModelSchema = ModelIdSchema.extend({
   name: z.string(),
   reasoning: z.boolean().optional(),
   reasoning_options: z.array(ReasoningOptionSchema).optional(),
@@ -33,6 +34,8 @@ export interface ModelsDevProvider {
   id: string;
   name?: string;
   models: Record<string, ModelsDevModel>;
+  /** A failed metadata parse cannot confirm deprecation. */
+  unverifiedModelIds?: ReadonlySet<string>;
 }
 
 export type ModelsDevApi = Record<string, ModelsDevProvider>;
@@ -75,6 +78,7 @@ export function parseModelsDev(raw: unknown): ModelsDevApi {
     }
 
     const models: Record<string, ModelsDevModel> = {};
+    const unverifiedModelIds = new Set<string>();
     for (const [modelId, modelRaw] of Object.entries(
       providerObj.models as Record<string, unknown>,
     )) {
@@ -82,6 +86,8 @@ export function parseModelsDev(raw: unknown): ModelsDevApi {
       if (parsed.success) {
         models[modelId] = parsed.data;
       } else {
+        const identity = ModelIdSchema.safeParse(modelRaw);
+        unverifiedModelIds.add(identity.success ? identity.data.id : modelId);
         skippedModels += 1;
         Logger.warn(
           `models.dev: skipping ${providerId}/${modelId} (${parsed.error.issues[0]?.message ?? "validation error"})`,
@@ -93,6 +99,7 @@ export function parseModelsDev(raw: unknown): ModelsDevApi {
       id: typeof providerObj.id === "string" ? providerObj.id : providerId,
       name: typeof providerObj.name === "string" ? providerObj.name : undefined,
       models,
+      ...(unverifiedModelIds.size > 0 && { unverifiedModelIds }),
     };
   }
 

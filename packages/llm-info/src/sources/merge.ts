@@ -11,6 +11,7 @@ import {
   deriveModelMetadata,
   type ModelsDevApi,
   type ModelsDevModel,
+  type ModelsDevProvider,
 } from "./models-dev.ts";
 
 /**
@@ -42,12 +43,7 @@ export const MAX_MODELS_PER_PROVIDER = 10;
 export const MAX_COST_INPUT = 30;
 export const MAX_COST_OUTPUT = 100;
 
-/**
- * Per-provider explicit denylist of model ids.
-
- * Note: this only blocks future appends. To remove a model that's already
- * in `models.yml`, delete the entry by hand.
- */
+/** Model IDs excluded from the bundled catalog, keyed by provider. */
 export const MODEL_DENYLIST: Readonly<Record<string, ReadonlySet<string>>> = {
   openai: new Set([
     // Surfaced inside ChatGPT only; not exposed via the OpenAI API.
@@ -68,11 +64,30 @@ export const MODEL_DENYLIST: Readonly<Record<string, ReadonlySet<string>>> = {
     "eu.anthropic.claude-opus-5",
     "jp.anthropic.claude-opus-5",
   ]),
+  ollama: new Set([
+    // Ollama retired these offerings from its library and cloud catalog.
+    "deepseek-v4-flash",
+    "deepseek-v4-flash:0731",
+    "minimax-m2.7",
+    "qwen3.5:397b",
+  ]),
+  wandb: new Set([
+    // Retired W&B IDs that return model-not-found errors.
+    "deepseek-ai/DeepSeek-V4-Pro",
+    "deepseek-ai/DeepSeek-V4-Flash",
+    "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-FP8",
+    "JetBrains/Mellum2-12B-A2.5B-Instruct",
+  ]),
   "opencode-go": new Set([
     // Older models intentionally omitted from marimo's curated catalog.
     "glm-5.1",
     "hy3",
     "minimax-m2.7",
+    // The provider's Go model endpoint no longer lists these IDs.
+    "deepseek-v4-flash",
+    "deepseek-v4-flash-vision-exp",
+    "qwen3.7-max",
+    "space-bunny-free",
   ]),
 };
 
@@ -93,8 +108,32 @@ export interface MergeSummary {
   /** New entries grouped by provider id, ready to merge into `models.yml`. */
   newEntries: ModelsByProvider;
   preservedCount: number;
+  retiredModels: string[];
+  unlistedModels: string[];
   /** `provider/model` ids skipped because they already exist locally. */
   skippedExisting: string[];
+}
+
+export function getModelsDevProviderIds(provider: string): string[] {
+  return Object.entries(PROVIDER_MAP)
+    .filter(([, target]) => target === provider)
+    .map(([source]) => source);
+}
+
+function getDeprecationStatuses(sources: ModelsDevProvider[]) {
+  const deprecatedById = new Map<string, boolean>();
+  for (const source of sources) {
+    for (const { id, status } of Object.values(source.models)) {
+      deprecatedById.set(
+        id,
+        status === "deprecated" && deprecatedById.get(id) !== false,
+      );
+    }
+    for (const id of source.unverifiedModelIds ?? []) {
+      deprecatedById.set(id, false);
+    }
+  }
+  return deprecatedById;
 }
 
 function deriveRoles(model: ModelsDevModel): Role[] {
@@ -267,8 +306,7 @@ export interface MergeOptions {
  *      gets appended.
  *
  * Consequences worth knowing:
- * - Existing entries (matched by `(provider, model)` id pair) are never
- *   modified — all human curation is preserved.
+ * - Existing entries are checked for explicit deprecation and exclusions.
  * - New entries are added with `description: ""` for the human to fill in.
  * - Idempotent: a second run with the same inputs produces no new entries.
  * - If every model in the top-N is already curated, this run adds zero —
@@ -282,6 +320,8 @@ export function mergeModels(
   const { maxPerProvider = MAX_MODELS_PER_PROVIDER, providers } = options;
   const providerFilter = providers ? new Set(providers) : null;
   const skippedExisting: string[] = [];
+  const retiredModels: string[] = [];
+  const unlistedModels: string[] = [];
   let preservedCount = 0;
 
   for (const [provider, entries] of Object.entries(existing)) {
@@ -289,6 +329,22 @@ export function mergeModels(
       continue;
     }
     preservedCount += entries.length;
+    const sources = getModelsDevProviderIds(provider).map(
+      (id) => modelsDev[id],
+    );
+    const deprecationStatuses =
+      sources.length > 0 && sources.every(Boolean)
+        ? getDeprecationStatuses(sources)
+        : undefined;
+    for (const { model } of entries) {
+      const id = `${provider}/${model}`;
+      const isDeprecated = deprecationStatuses?.get(model);
+      if (isDenylisted(provider, model) || isDeprecated) {
+        retiredModels.push(id);
+      } else if (deprecationStatuses && isDeprecated === undefined) {
+        unlistedModels.push(id);
+      }
+    }
   }
 
   // Multiple models.dev provider ids can map to the same marimo provider
@@ -349,5 +405,11 @@ export function mergeModels(
     }
   }
 
-  return { newEntries, preservedCount, skippedExisting };
+  return {
+    newEntries,
+    preservedCount,
+    retiredModels,
+    unlistedModels,
+    skippedExisting,
+  };
 }
