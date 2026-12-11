@@ -254,6 +254,7 @@ class DependencyManager:
     panel = Dependency("panel")
     holoviews = Dependency("holoviews")
     sqlalchemy = Dependency("sqlalchemy")
+    connectorx = Dependency("connectorx", min_version="0.4.6")
     pylsp = Dependency("pylsp")
     basedpyright = Dependency("basedpyright")
     ty = Dependency("ty")
