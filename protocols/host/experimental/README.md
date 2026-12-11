@@ -1,7 +1,8 @@
 # Experimental host protocol features
 
 Use the experimental entrypoint to build a host or client with features such as
-[document analysis](analysis/spec.md) and [custom event publication](emit/spec.md).
+[document analysis](analysis/spec.md), [custom event publication](emit/spec.md),
+and [widget models](model/spec.md).
 These features may change between releases.
 
 ```ts
@@ -30,6 +31,10 @@ host-wide routes.
 For a feature that publishes objects, follow [analysis.ts](../../../packages/host-protocol/src/experimental/features/analysis.ts).
 The object definition also supplies its stream event. Expose schemas that
 consumers need to construct or decode through [Schemas.ts](../../../packages/host-protocol/src/experimental/Schemas.ts).
+
+A feature can also contribute an occurrence through `notebook.events`.
+Each entry supplies its wire name and event schema. See the update outcome
+in [model.ts](../../../packages/host-protocol/src/experimental/features/model.ts).
 
 Keep the spec, fixtures, and conformance tests under
 `protocols/host/experimental/<feature>/`, then [regenerate and check the bindings](../README.md#change-a-contract).

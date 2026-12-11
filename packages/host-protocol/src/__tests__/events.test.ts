@@ -68,4 +68,52 @@ describe("scoped events", () => {
       }),
     ).toBe(false);
   });
+
+  it("opts into models without widening stable streams", () => {
+    const record = {
+      id: "Hbol-x7Qa",
+      contract: "marimo.ui.slider.v1",
+      config: {},
+      state: { value: 3 },
+    };
+    const update = { id: "Hbol-x7Qa", outcome: "applied", state: { value: 4 } };
+    const time = "2026-01-01T00:00:00Z";
+    const accepts = Schema.is(ExperimentalNotebook.StreamEvent);
+    const request = { id: record.id, state: { value: 4 } };
+    const events = [
+      { event: "model", data: { model: record } },
+      { event: "model.removed", data: { id: "Hbol-x7Qa" } },
+      {
+        event: "model.update.requested",
+        data: { request, request_id: "call", time },
+      },
+      { event: "model.update", data: { update, time } },
+    ];
+    for (const event of events) {
+      expect(Schema.is(Notebook.StreamEvent)(event)).toBe(false);
+      expect(Schema.is(Host.StreamEvent)(event)).toBe(false);
+      expect(accepts(event)).toBe(true);
+    }
+    const rejected = [
+      { event: "model.update.requested", data: { request, time } },
+      {
+        event: "model.update.requested",
+        data: { request, request_id: "call" },
+      },
+      // An occurrence has no snapshot form, so it always has a time.
+      { event: "model.update", data: { update } },
+      {
+        event: "model.update",
+        data: { update: { ...update, outcome: "merged" }, time },
+      },
+      {
+        event: "model.update",
+        data: { update: { id: "m", outcome: "failed" }, time },
+      },
+      { event: "model", data: { model: { ...record, id: "" } } },
+    ];
+    for (const event of rejected) {
+      expect(accepts(event)).toBe(false);
+    }
+  });
 });
