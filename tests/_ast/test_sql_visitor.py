@@ -93,6 +93,13 @@ def test_sql_with_variable() -> None:
     assert visitor.get_sqls() == []
 
 
+def test_sql_with_non_string_literals() -> None:
+    tree = ast.parse("db.execute(42); db.sql(b'bytes'); db.sql(None)")
+    visitor = SQLVisitor()
+    visitor.visit(tree)
+    assert visitor.get_sqls() == []
+
+
 def test_raw_sql_f_string_preserves_unicode() -> None:
     source_code = (
         "mo.sql(f\"\"\"SELECT 'café' as name, '🎉' as celebration, "

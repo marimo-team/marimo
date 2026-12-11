@@ -79,6 +79,13 @@ class VirtualFileStorage(Protocol):
         ...
 
 
+def _shared_memory_buffer(shm: shared_memory.SharedMemory) -> memoryview[int]:
+    buffer = shm.buf
+    if buffer is None:
+        raise RuntimeError(f"Shared memory buffer is unavailable: {shm.name}")
+    return buffer
+
+
 class SharedMemoryStorage(VirtualFileStorage):
     """Storage backend using multiprocessing shared memory.
 
@@ -115,7 +122,14 @@ class SharedMemoryStorage(VirtualFileStorage):
             create=True,
             size=len(buffer),
         )
-        shm.buf[: len(buffer)] = buffer
+        try:
+            _shared_memory_buffer(shm)[: len(buffer)] = buffer
+        except BaseException:
+            try:
+                shm.close()
+            finally:
+                shm.unlink()
+            raise
         # we can safely close this shm, since we don't need to access its
         # buffer; we do need to keep it around so we can unlink it later
         if sys.platform != "win32":
@@ -140,7 +154,7 @@ class SharedMemoryStorage(VirtualFileStorage):
             # Slice the memoryview first, then copy — avoids allocating
             # a bytes object for the entire buffer when only a prefix
             # is needed.
-            buffer_contents = bytes(shm.buf[:byte_length])
+            buffer_contents = bytes(_shared_memory_buffer(shm)[:byte_length])
         except FileNotFoundError as err:
             raise KeyError(f"Virtual file not found: {key}") from err
         finally:
@@ -163,7 +177,7 @@ class SharedMemoryStorage(VirtualFileStorage):
         view = None
         try:
             shm = shared_memory.SharedMemory(name=key)
-            view = shm.buf[start : start + byte_length]
+            view = _shared_memory_buffer(shm)[start : start + byte_length]
             # The slice is shorter than `byte_length` if it reaches the end
             # of the buffer.
             for i in range(0, len(view), chunk_size):

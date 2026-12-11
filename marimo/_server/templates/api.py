@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import functools
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, Literal
 
 from marimo._ast.app_config import _AppConfig
 from marimo._config.config import PartialMarimoConfig, parse_config
@@ -47,8 +47,8 @@ def _parse_partial_config(
 ) -> PartialMarimoConfig:
     """Parse config dict to PartialMarimoConfig."""
     if config is None:
-        return cast(PartialMarimoConfig, {})
-    return cast(PartialMarimoConfig, config)
+        return {}
+    return config
 
 
 def _convert_code_to_notebook(
@@ -62,7 +62,7 @@ def _convert_code_to_notebook(
         ir = MarimoConvert.from_non_marimo_python_script(code, aggressive=True)
 
     app_config = _AppConfig.from_untrusted_dict(ir.ir.app.options)
-    notebook = cast(NotebookV1, ir.to_notebook_v1())
+    notebook = ir.to_notebook_v1()
     return notebook, app_config
 
 

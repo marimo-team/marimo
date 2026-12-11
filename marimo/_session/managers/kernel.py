@@ -87,6 +87,8 @@ class KernelManagerImpl(KernelManager):
     run mode (lower memory overhead).
     """
 
+    _profile_path: str | None
+
     def __init__(
         self,
         *,
@@ -277,8 +279,6 @@ class KernelManagerImpl(KernelManager):
 
     @property
     def profile_path(self) -> str | None:
-        self._profile_path: str | None
-
         if hasattr(self, "_profile_path"):
             return self._profile_path
 

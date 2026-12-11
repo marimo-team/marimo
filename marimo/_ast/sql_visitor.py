@@ -50,7 +50,9 @@ class SQLVisitor(ast.NodeVisitor):
             if node.args:
                 first_arg = node.args[0]
                 sql: str | None = None
-                if isinstance(first_arg, ast.Constant):
+                if isinstance(first_arg, ast.Constant) and isinstance(
+                    first_arg.value, str
+                ):
                     sql = first_arg.value
                 elif isinstance(first_arg, ast.JoinedStr):
                     if self._raw:

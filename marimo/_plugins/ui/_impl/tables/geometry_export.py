@@ -369,7 +369,9 @@ def _duckdb_geometry_schema(
         arrow_field = arrow_storage_field(arrow_field)
         info = manager._geometry_columns.get(arrow_field.name)
         if info is not None and info.encoding == "wkb":
-            metadata = dict(arrow_field.metadata or {})
+            metadata: dict[bytes | str, bytes | str] = dict(
+                (arrow_field.metadata or {}).items()
+            )
             if b"ARROW:extension:name" not in metadata:
                 if info.external_type != "GEOMETRY":
                     raise GeometryExportError(

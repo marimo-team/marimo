@@ -1,14 +1,13 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from starlette.authentication import requires
 from starlette.background import BackgroundTask
 from starlette.responses import JSONResponse
 
 from marimo import _loggers
-from marimo._config.config import PartialMarimoConfig
 from marimo._config.config_schema import MarimoConfig
 from marimo._config.resolver import config_paths
 from marimo._config.schema_utils import config_leaf_types
@@ -81,11 +80,7 @@ async def save_user_config(
             UpdateUserConfigCommand(body.config),
         )
 
-    # TODO: we may want to validate deep-partial here, but validating with PartialMarimoConfig it too strict
-    # so we just cast to PartialMarimoConfig
-    app_state.config_manager.save_config(
-        cast(PartialMarimoConfig, body.config)
-    )
+    app_state.config_manager.save_config(body.config)
     config_manager = (
         session.config_manager
         if session is not None

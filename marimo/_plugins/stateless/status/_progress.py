@@ -416,7 +416,7 @@ class progress_bar(Generic[S]):
                     )
 
             elif isinstance(collection, range):
-                self.step = cast(range, collection).step
+                self.step = collection.step
 
         elif total is None:
             raise ValueError(

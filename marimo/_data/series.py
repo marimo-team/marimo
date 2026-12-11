@@ -171,8 +171,8 @@ def get_datetime_series_info(series: nw.Series[Any]) -> DateSeriesInfo:
             return value.strftime("%Y-%m-%dT%H:%M:%S")
         if isinstance(value, datetime.date):
             # Convert date to datetime
-            value = datetime.datetime(value.year, value.month, value.day)
-            return value.strftime("%Y-%m-%d")
+            dt = datetime.datetime(value.year, value.month, value.day)
+            return dt.strftime("%Y-%m-%d")
         if hasattr(value, "strftime"):
             return cast(str, value.strftime("%Y-%m-%d"))
         raise ValueError("Expected a datetime. Got: " + str(type(value)))

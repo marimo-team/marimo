@@ -13,7 +13,6 @@ from typing import (
     Optional,
     TypeVar,
     Union,
-    cast,
     get_args,
     get_origin,
     get_type_hints,
@@ -39,31 +38,31 @@ class _DataclassParser:
     def __init__(self, allow_unknown_keys: bool = False):
         self.allow_unknown_keys = allow_unknown_keys
 
-    def _build_value(self, value: Any, cls: type[T]) -> T:
+    def _build_value(self, value: Any, cls: type[object]) -> object:
         # Handle basic types
         if cls is float and isinstance(value, (int, float)):
-            return float(value)  # type: ignore[return-value]
+            return float(value)
         if cls is int and isinstance(value, int):
-            return int(value)  # type: ignore[return-value]
+            return int(value)
         if cls is str and isinstance(value, str):
-            return str(value)  # type: ignore[return-value]
+            return str(value)
         if cls is bool and isinstance(value, bool):
-            return bool(value)  # type: ignore[return-value]
+            return bool(value)
         if cls is bytes and isinstance(value, bytes):
-            return bytes(value)  # type: ignore[return-value]
+            return bytes(value)
 
         # Handle date and datetime types
         if cls is datetime.date and isinstance(value, str):
-            return datetime.datetime.fromisoformat(value).date()  # type: ignore[return-value]
+            return datetime.datetime.fromisoformat(value).date()
         if cls is datetime.datetime and isinstance(value, str):
-            return datetime.datetime.fromisoformat(value)  # type: ignore[return-value]
+            return datetime.datetime.fromisoformat(value)
 
         if cls is Any:  # type: ignore[comparison-overlap]
-            return value  # type: ignore[no-any-return]
+            return value
 
         # Already a dataclass
         if dataclasses.is_dataclass(value):
-            return value  # type: ignore[return-value]
+            return value
 
         # Handle container types
         # origin_cls is not None if cls is a container (such as list,
@@ -74,60 +73,52 @@ class _DataclassParser:
         if hasattr(cls, "__supertype__"):
             # NewType returns its argument at runtime, but we need to validate
             # against the supertype
-            supertype = cls.__supertype__  # type: ignore
-            return cls(self._build_value(value, supertype))  # type: ignore
+            supertype = cls.__supertype__
+            return cls(self._build_value(value, supertype))  # type: ignore[call-arg]
 
         # Handle NotRequired type
         if origin_cls is NotRequired:
             (arg_type,) = get_args(cls)
             if value is None:
-                return None  # type: ignore[return-value]
-            return self._build_value(value, arg_type)  # type: ignore[no-any-return]
+                return None
+            return self._build_value(value, arg_type)
 
         if origin_cls is Optional:
             (arg_type,) = get_args(cls)
             if value is None:
-                return None  # type: ignore[return-value]
-            else:
-                return self._build_value(value, arg_type)  # type: ignore
-        elif origin_cls in (list, set) and isinstance(
+                return None
+            return self._build_value(value, arg_type)
+        elif (origin_cls is list or origin_cls is set) and isinstance(
             value, (tuple, list, set)
         ):
             (arg_type,) = get_args(cls)
-            return origin_cls(self._build_value(v, arg_type) for v in value)  # type: ignore
+            return origin_cls(self._build_value(v, arg_type) for v in value)
         elif origin_cls is tuple and isinstance(value, (tuple, list)):
             arg_types = get_args(cls)
             if len(arg_types) == 2 and isinstance(
                 arg_types[1], type(Ellipsis)
             ):
-                return origin_cls(  # type: ignore
-                    self._build_value(v, arg_types[0]) for v in value
-                )
-            else:
-                return origin_cls(  # type: ignore
-                    self._build_value(v, t)
-                    for v, t in zip(value, arg_types, strict=False)
-                )
+                return tuple(self._build_value(v, arg_types[0]) for v in value)
+            return tuple(
+                self._build_value(v, t)
+                for v, t in zip(value, arg_types, strict=False)
+            )
         elif origin_cls is dict and isinstance(value, dict):
             key_type, value_type = get_args(cls)
-            return origin_cls(  # type: ignore[no-any-return]
-                **{
-                    self._build_value(k, key_type): self._build_value(
-                        v, value_type
-                    )
-                    for k, v in value.items()
-                }
-            )
+            return {
+                self._build_value(k, key_type): self._build_value(
+                    v, value_type
+                )
+                for k, v in value.items()
+            }
         elif origin_cls in _UNION_ORIGINS:
             arg_types = get_args(cls)
             for arg_type in arg_types:
                 try:
-                    return self._build_value(value, arg_type)  # type: ignore
+                    return self._build_value(value, arg_type)
                 # catch expected exceptions when conversion fails
                 except (TypeError, ValueError):
                     continue
-                except:
-                    raise
             raise ValueError(
                 f"Value '{value}' does not fit any type of the union"
             )
@@ -140,31 +131,31 @@ class _DataclassParser:
                 and isinstance(first_arg_type, Enum)
                 and first_arg_type.value == value
             ):
-                return first_arg_type  # type: ignore[return-value]
+                return first_arg_type
             if value not in arg_types:
                 raise ValueError(
                     f"Value '{value}' does not fit any type of the literal"
                 )
-            return value  # type: ignore[no-any-return]
+            return value
         elif isinstance(cls, type) and issubclass(cls, Enum):
-            return cls(value)  # type: ignore[return-value]
+            return cls(value)
         elif dataclasses.is_dataclass(cls):
-            return self.build_dataclass(value, cls)  # type: ignore[return-value]
+            return self.build_dataclass(value, cls)
 
         if isinstance(cls, type) and issubclass(cls, msgspec.Struct):
             return _parse_msgspec(
                 value, strict=not self.allow_unknown_keys, cls=cls
-            )  # type: ignore[return-value]
+            )
 
         try:
             if isinstance(value, cls):
-                return value  # type: ignore[no-any-return]
+                return value
         except TypeError:
             pass
 
         raise ValueError(f"Value '{value}' does not fit '{cls}'")
 
-    def build_dataclass(self, values: dict[Any, Any], cls: type[T]) -> T:
+    def build_dataclass(self, values: object, cls: type[T]) -> T:
         """Returns instance of dataclass [cls] instantiated from [values]."""
 
         if not isinstance(values, dict):
@@ -239,9 +230,6 @@ def parse_raw(
             json.loads(message) if not isinstance(message, dict) else message
         )
         parser = _DataclassParser(allow_unknown_keys)
-        return cast(
-            "T",
-            parser.build_dataclass(as_dict, cls),
-        )
+        return parser.build_dataclass(as_dict, cls)
 
     return _parse_msgspec(message, strict=not allow_unknown_keys, cls=cls)

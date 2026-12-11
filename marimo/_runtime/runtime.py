@@ -1705,11 +1705,10 @@ class Kernel:
                     cell_impl = self.graph.cells[cid]
                     if not self.graph.is_any_ancestor_errored(cid):
                         cell_impl.set_run_result_status("disabled")
-                        status = cast(
-                            RuntimeStateType,
+                        status: RuntimeStateType = (
                             "idle"
                             if cell_impl.config.disabled
-                            else "disabled-transitively",
+                            else "disabled-transitively"
                         )
                         cell_impl.set_runtime_state(status)
                         CellNotificationUtils.broadcast_empty_output(
@@ -2578,7 +2577,7 @@ class Kernel:
         # A settings update contains a full snapshot; only changed values are
         # new explicit overrides, not unchanged file/environment settings.
         previous_config = self.user_config.to_dict()
-        for path in config_paths(cast(dict[str, Any], request.config)):
+        for path in config_paths(request.config):
             before: Any = previous_config
             after: Any = request.config
             for key in path:

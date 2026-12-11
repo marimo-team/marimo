@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from marimo import _loggers
 from marimo._config.config import PartialMarimoConfig
@@ -38,7 +38,7 @@ class ConfigReader(ABC):
 
 def read_marimo_config(path: str) -> PartialMarimoConfig:
     """Read the marimo.toml configuration."""
-    return cast(PartialMarimoConfig, toml_reader.read(path))
+    return toml_reader.read(path)
 
 
 def read_pyproject_marimo_config(
@@ -197,9 +197,8 @@ def strip_untrusted_config(
     keys = (
         _UNTRUSTED_USER_LAYER_KEYS if is_user_layer else _UNTRUSTED_MARIMO_KEYS
     )
-    sanitized = cast(dict[str, Any], config)
     for key_path in keys:
-        if _pop_nested_key(sanitized, key_path):
+        if _pop_nested_key(config, key_path):
             LOGGER.warning(
                 "Ignored %s from a configuration file that travels with the "
                 "code. Set it in your user configuration instead.",
@@ -225,7 +224,7 @@ def get_marimo_config_from_pyproject_dict(
             extra={"omit_log_prefix": True},
         )
         return None
-    return cast(PartialMarimoConfig, marimo_tool_config)
+    return marimo_tool_config
 
 
 def find_nearest_pyproject_toml(

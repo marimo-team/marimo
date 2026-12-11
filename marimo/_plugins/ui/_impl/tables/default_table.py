@@ -293,16 +293,16 @@ class DefaultTableManager(TableManager[JsonTableData]):
     @functools.lru_cache(maxsize=5)  # noqa: B019
     def calculate_top_k_rows(
         self, column: ColumnName, k: int
-    ) -> list[tuple[Any, int]]:
+    ) -> list[tuple[object, int]]:
         column_names = self.get_column_names()
         if column not in column_names:
             raise ValueError(f"Column {column} not found in table.")
 
-        grouped: dict[str, int] = defaultdict(int)
+        grouped: dict[object, int] = defaultdict(int)
         if isinstance(self.data, dict):
-            if self.is_column_oriented:
+            if is_column_oriented(self.data):
                 # Handle column-oriented data
-                for value in cast(list[Any], self.data[column]):
+                for value in self.data[column]:
                     grouped[value] += 1
             else:
                 # In this case, the data is a dict of key-value pairs
@@ -319,11 +319,9 @@ class DefaultTableManager(TableManager[JsonTableData]):
                     grouped[row[column]] += 1
 
         sorted_grouped = sorted(
-            grouped.items(), key=lambda x: x[1], reverse=True
+            grouped.items(), key=lambda item: item[1], reverse=True
         )
-        top_k = sorted_grouped[:k]
-
-        return [(value, count) for value, count in top_k]
+        return sorted_grouped[:k]
 
     def get_field_type(
         self, column_name: str

@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from marimo import _loggers
-from marimo._config.config import PartialMarimoConfig
 from marimo._config.config_schema import MarimoConfig
 from marimo._config.manager import MarimoConfigManager, ScriptConfigReader
 from marimo._config.resolver import config_paths
@@ -383,9 +382,7 @@ class PyodideBridge:
 
     def save_user_config(self, request: str) -> None:
         parsed = self._parse(request, SaveUserConfigurationRequest)
-        self.session.config_manager.save_config(
-            cast(PartialMarimoConfig, parsed.config)
-        )
+        self.session.config_manager.save_config(parsed.config)
         config = self.session.config_manager.get_config(hide_secrets=False)
         self.session._initial_user_config = config
         self.session.put_control_request(

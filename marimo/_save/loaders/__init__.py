@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Literal
 
 from marimo import _loggers
 from marimo._entrypoints.registry import EntryPointRegistry
@@ -88,7 +88,7 @@ def get_persistent_loader(
     """
     registry = registry or _LOADER_REGISTRY
     if key in PERSISTENT_LOADERS:
-        return resolve_loader(PERSISTENT_LOADERS[cast("LoaderKey", key)])
+        return resolve_loader(PERSISTENT_LOADERS[key])
     try:
         loader = registry.get(key)
     except (KeyError, ValueError) as e:
