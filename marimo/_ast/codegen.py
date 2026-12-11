@@ -6,7 +6,6 @@ import io
 import os
 import re
 import sys
-import textwrap
 import tokenize
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Literal
@@ -19,6 +18,7 @@ from marimo._ast.compiler import (
     dedent_markdown,
     extract_markdown,
 )
+from marimo._ast.dedent import split_source_lines
 from marimo._ast.names import (
     DEFAULT_CELL_NAME,
     SETUP_CELL_NAME,
@@ -84,7 +84,10 @@ def pop_setup_cell(
 
 
 def indent_text(text: str) -> str:
-    return textwrap.indent(text, INDENT)
+    return "".join(
+        INDENT + line if line.strip() else line
+        for line in split_source_lines(text, keepends=True)
+    )
 
 
 def _format_arg(arg: Any) -> str:
@@ -262,7 +265,7 @@ def build_setup_section(setup_cell: CellImpl | None) -> str:
 
     has_only_comments = all(
         not line.strip() or line.strip().startswith("#")
-        for line in setup_cell.code.splitlines()
+        for line in split_source_lines(block)
     )
     # Fails otherwise
     if has_only_comments:

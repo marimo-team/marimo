@@ -2539,3 +2539,22 @@ def test_trailing_comment_on_final_expression_round_trips() -> None:
     )
     assert "    x  # Uses the default renderer\n" in source
     assert MarimoConvert.from_py(source).to_py() == source
+
+
+@pytest.mark.parametrize(
+    "separator",
+    ["\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"],
+)
+def test_save_preserves_separators_in_cell_source(separator: str) -> None:
+    from marimo._ast.parse import parse_notebook
+
+    code = f'if True:\n    s = "a{separator}b"  # before{separator}after'
+    notebook = parse_notebook(wrap_generate_filecontents([code]))
+    assert notebook is not None
+    assert notebook.cells[0].code == code
+
+
+def test_comment_only_setup_with_line_separator() -> None:
+    comment = "# before\u2028after"
+    source = wrap_generate_filecontents([comment], [SETUP_CELL_NAME])
+    assert f"with app.setup:\n    {comment}\n    pass\n" in source
