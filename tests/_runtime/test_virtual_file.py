@@ -20,6 +20,7 @@ from marimo._runtime.virtual_file.virtual_file import (
     VirtualFile,
     VirtualFileLifecycleItem,
     VirtualFileRegistry,
+    random_filename,
     read_virtual_file,
 )
 from tests.conftest import ExecReqProvider, MockedKernel
@@ -639,6 +640,32 @@ def test_virtual_file_allocation_failure(
         VirtualFile.create_and_register(b"replacement", "txt")
     assert read_virtual_file(existing.filename, 8) == b"original"
     assert list(ctx.virtual_file_registry.filenames()) == [existing.filename]
+
+
+def test_virtual_file_retries_shared_memory_collision(
+    run_mode_kernel: MockedKernel,  # noqa: ARG001
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    registry = get_context().virtual_file_registry
+    storage = SharedMemoryStorage()
+    monkeypatch.setattr(registry, "storage", storage)
+    occupied, available = random_filename("txt"), random_filename("txt")
+    names = iter((occupied, available))
+    monkeypatch.setattr(
+        "marimo._runtime.virtual_file.virtual_file.random_filename",
+        lambda _: next(names),
+    )
+    other = SharedMemoryStorage()
+    try:
+        other.store(occupied, b"first")
+        result = VirtualFile.create_and_register(b"second", "txt")
+        assert result.filename == available
+        assert set(registry.filenames()) == {available}
+        assert storage.read(available, 6) == b"second"
+        assert other.read(occupied, 5) == b"first"
+    finally:
+        registry.shutdown()
+        other.shutdown()
 
 
 def test_virtual_file_publication_failure(
