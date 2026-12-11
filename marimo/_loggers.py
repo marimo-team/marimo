@@ -5,13 +5,13 @@ import io
 import logging
 from contextlib import contextmanager
 from logging.handlers import TimedRotatingFileHandler
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from marimo._utils.log_formatter import LogFormatter
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator
-    from pathlib import Path
 
 # This file manages and creates loggers used throughout marimo.
 #
@@ -42,7 +42,26 @@ _LOG_FORMATTER = LogFormatter(
 _LOGGERS: dict[str, logging.Logger] = {}
 
 
-class WindowsSafeRotatingFileHandler(TimedRotatingFileHandler):
+class MarimoRotatingFileHandler(TimedRotatingFileHandler):
+    """
+    The rotating file handler behind marimo's log file.
+
+    Its file can be closed behind marimo's back (uvicorn's `dictConfig` closes
+    every handler) and its folder removed (by a temp-file cleaner), so it
+    recreates the folder when it reopens the file. A record it cannot write is
+    dropped instead of printing a traceback for every record: the stream
+    handler still shows it.
+    """
+
+    def _open(self) -> io.TextIOWrapper:
+        Path(self.baseFilename).parent.mkdir(parents=True, exist_ok=True)
+        return super()._open()
+
+    def handleError(self, record: logging.LogRecord) -> None:
+        del record
+
+
+class WindowsSafeRotatingFileHandler(MarimoRotatingFileHandler):
     """
     A Windows-compatible rotating file handler that closes the file
     before rotation to avoid PermissionError on Windows.
@@ -196,7 +215,7 @@ def _file_handler() -> logging.FileHandler:
     handler_class = (
         WindowsSafeRotatingFileHandler
         if is_windows()
-        else TimedRotatingFileHandler
+        else MarimoRotatingFileHandler
     )
 
     # We log to the same file daily, and keep the last 7 days of logs
