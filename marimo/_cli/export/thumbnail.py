@@ -29,7 +29,6 @@ from marimo._dependencies.dependencies import DependencyManager
 from marimo._environments.backends import launch_isolated
 from marimo._environments.overlay import runtime_overlay
 from marimo._export._html_asset_server import HtmlAssetServer
-from marimo._export.file import export_html
 from marimo._export.requests import (
     HTMLFileExportRequest,
     NotebookExecutionOptions,
@@ -65,6 +64,8 @@ async def _render_html(
     asset_url: str | None = None,
     sandbox: Backend | None = None,
 ) -> str:
+    from marimo._export.file import export_html
+
     if not execute:
         result = await export_html(
             HTMLFileExportRequest(

@@ -446,7 +446,7 @@ class TestExportHTML:
                 "marimo._cli.export.commands.get_playwright_chromium_setup_commands",
                 return_value=["python -m playwright install chromium"],
             ),
-            mock.patch("marimo._cli.export.commands.export_wasm") as export,
+            mock.patch("marimo._export.file.export_wasm") as export,
         ):
             result = _run_export(
                 "html-wasm",
@@ -479,7 +479,7 @@ class TestExportHTML:
         previous.parent.mkdir(parents=True)
         previous.write_bytes(b"previous wheel")
         with mock.patch(
-            "marimo._cli.export.commands.export_wasm",
+            "marimo._export.file.export_wasm",
             side_effect=RuntimeError("export failed"),
         ):
             result = _run_export(
@@ -1641,7 +1641,7 @@ class TestExportIpynb:
             return fake_result
 
         with mock.patch(
-            "marimo._cli.export.commands.export_ipynb",
+            "marimo._export.file.export_ipynb",
             side_effect=fake_export,
         ) as mock_export:
             p = _run_export(
@@ -1848,7 +1848,7 @@ class TestExportPDF:
                 "marimo._cli.export.commands.DependencyManager.require_many"
             ),
             patch(
-                "marimo._cli.export.commands.export_pdf",
+                "marimo._export.file.export_pdf",
                 mock_run_app,
             ),
         ):
@@ -1899,7 +1899,7 @@ class TestExportPDF:
                 "marimo._cli.export.commands.DependencyManager.playwright.require"
             ),
             patch(
-                "marimo._cli.export.commands.export_pdf",
+                "marimo._export.file.export_pdf",
                 mock_run_app,
             ),
         ):
@@ -1949,7 +1949,7 @@ class TestExportPDF:
                 "marimo._cli.export.commands.DependencyManager.playwright.require"
             ),
             patch(
-                "marimo._cli.export.commands.export_pdf",
+                "marimo._export.file.export_pdf",
                 mock_export,
             ),
             patch(
@@ -1987,7 +1987,7 @@ class TestExportPDF:
                 "marimo._cli.export.commands.DependencyManager.require_many"
             ),
             patch(
-                "marimo._cli.export.commands.export_pdf",
+                "marimo._export.file.export_pdf",
                 AsyncMock(return_value=None),
             ),
         ):
@@ -2033,11 +2033,11 @@ class TestExportPDF:
                 "marimo._cli.export.commands.DependencyManager.require_many"
             ),
             patch(
-                "marimo._cli.export.commands.notebook_uses_slides_layout",
+                "marimo._export.file.notebook_uses_slides_layout",
                 return_value=True,
             ),
             patch(
-                "marimo._cli.export.commands.export_pdf",
+                "marimo._export.file.export_pdf",
                 mock_run_app,
             ),
         ):
@@ -2124,7 +2124,7 @@ class TestExportPDF:
                 "marimo._cli.export.commands.DependencyManager.playwright.require"
             ),
             patch(
-                "marimo._cli.export.commands.export_pdf",
+                "marimo._export.file.export_pdf",
                 mock_run_app,
             ),
         ):

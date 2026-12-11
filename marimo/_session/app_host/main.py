@@ -20,7 +20,6 @@ import msgspec
 from marimo import _loggers
 from marimo._config.config import parse_config
 from marimo._messaging.thread_local_streams import install_thread_local_proxies
-from marimo._output.formatters.formatters import register_formatters
 from marimo._runtime import runtime
 from marimo._runtime.commands import StopKernelCommand
 from marimo._runtime.parent_poller import start_parent_poller
@@ -259,6 +258,8 @@ def app_host_main(args: AppHostArgs) -> None:
     ZMQ connections.
     """
     import zmq
+
+    from marimo._output.formatters.formatters import register_formatters
 
     # Ignore SIGINT in app host processes. The main process handles Ctrl-C
     # and sends ShutdownAppHostCmd via the management channel.
