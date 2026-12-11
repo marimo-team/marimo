@@ -111,8 +111,10 @@ class TestAppHostConnectionSecurity:
                     client.curve_publickey = args.curve_keys.client_public
                     client.curve_secretkey = args.curve_keys.client_secret
             client.sndtimeo = 3000
+            client.reconnect_ivl = -1
             events = (
-                zmq.EVENT_HANDSHAKE_FAILED_PROTOCOL
+                zmq.EVENT_HANDSHAKE_FAILED_NO_DETAIL
+                | zmq.EVENT_HANDSHAKE_FAILED_PROTOCOL
                 | zmq.EVENT_HANDSHAKE_FAILED_AUTH
                 | zmq.EVENT_HANDSHAKE_SUCCEEDED
             )
@@ -122,17 +124,30 @@ class TestAppHostConnectionSecurity:
                 ) as server_monitor,
                 client.get_monitor_socket(events=events) as client_monitor,
             ):
-                # Either peer can detect a mismatch before the other sees EOF.
-                poller = zmq.Poller()
-                poller.register(server_monitor, zmq.POLLIN)
-                poller.register(client_monitor, zmq.POLLIN)
                 client.connect(args.stream_addr)
-                ready = poller.poll(timeout=3000)
-                assert ready
-                for monitor, _ in ready:
-                    assert recv_monitor_message(monitor)["event"] == getattr(
-                        zmq, handshake
+                assert server_monitor.poll(timeout=3000)
+                server_event = recv_monitor_message(server_monitor)
+                expected = getattr(zmq, handshake)
+                if authentication == "none":
+                    # Either peer can detect the mismatch before the other sees EOF.
+                    assert client_monitor.poll(timeout=3000)
+                    observed = (
+                        server_event,
+                        recv_monitor_message(client_monitor),
                     )
+                    assert all(
+                        event["event"]
+                        in (expected, zmq.EVENT_HANDSHAKE_FAILED_NO_DETAIL)
+                        for event in observed
+                    )
+                    assert any(
+                        event["event"] == expected
+                        and event["value"]
+                        == zmq.PROTOCOL_ERROR_ZMTP_MECHANISM_MISMATCH
+                        for event in observed
+                    )
+                else:
+                    assert server_event["event"] == expected
 
                 if authentication == "authorized":
                     client.send(b"authenticated")
