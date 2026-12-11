@@ -254,7 +254,11 @@ def test_invalid_project_discovery(tmp_path: Path, content: str) -> None:
 
 @pytest.mark.parametrize("method", ["is_dir", "is_file"])
 def test_project_discovery_permission_error(
-    tmp_path: Path, method: str
+    tmp_path: Path, method: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    with patch.object(Path, method, side_effect=PermissionError("denied")):
+    with patch.object(
+        Path, method, side_effect=PermissionError("private-config-value")
+    ):
         assert find_project_config(tmp_path) is None
+    assert str(tmp_path) in caplog.text
+    assert "private-config-value" not in caplog.text

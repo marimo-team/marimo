@@ -265,11 +265,10 @@ def find_project_config(start_path: str | Path) -> Path | None:
                     return pyproject
                 if config_dict is not None:
                     return pyproject
-    except OSError as error:
+    except OSError:
         LOGGER.error(
-            'Could not discover project configuration from %s: "%s"',
+            "Could not discover project configuration from %s due to a filesystem error.",
             start_path,
-            error,
             extra={"omit_log_prefix": True},
         )
     return None
