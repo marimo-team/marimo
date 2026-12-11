@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 
     from marimo._ast.type_inference import TypeInferenceMode
     from marimo._messaging.notebook.document import NotebookCell
+    from marimo._session.notebook.serializer import NotebookSerializer
 
 LOGGER = _loggers.marimo_logger()
 
@@ -84,6 +85,7 @@ class NotebookWriter:
         notebook: NotebookSerializationV1,
         persist: bool,
         previous_path: Path | None = None,
+        serialize_as: NotebookSerializer | None = None,
         infer_types: TypeInferenceMode = "off",
         line_length: int = 79,
     ) -> str:
@@ -91,7 +93,8 @@ class NotebookWriter:
 
         The file's header is kept, read from `previous_path` when the file
         is being renamed. Returns the text written, or the text already on
-        disk when the serialization matches the last write.
+        disk when the serialization matches the last write. `serialize_as`
+        can select a different output format while retaining the source header.
         """
         LOGGER.debug("Saving notebook to %s", path)
 
@@ -134,7 +137,7 @@ class NotebookWriter:
                 valid=notebook.valid,
                 filename=str(path),
             )
-            contents = handler.serialize(
+            contents = (serialize_as or handler).serialize(
                 notebook, infer_types=infer_types, line_length=line_length
             )
 

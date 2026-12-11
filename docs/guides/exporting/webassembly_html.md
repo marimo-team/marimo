@@ -21,6 +21,8 @@ settings. Python runs in the browser, so notebook controls remain interactive.
 
 `--mode edit` opens the notebook editor instead of the slides layout. Speaker
 view is not available in WebAssembly HTML exports.
+If you embed the editor in an iframe, your host page can
+[export the current notebook source](../publishing/embedding.md#export-the-current-notebook-source-from-a-wasm-editor).
 
 Speaker notes are embedded in the HTML file and readable by anyone who receives it.
 
@@ -29,6 +31,7 @@ Users can interact with the exported notebook without needing Python or marimo i
 Options:
 
 - `--mode`: Choose between `run` (read-only) or `edit` (allows editing)
+- `--source-export-parent-origin` authorizes one iframe parent origin to export live notebook source in `edit` mode
 - `--output`: Directory to save the HTML and required assets
 - `--single-file`: Write one HTML file that loads assets from a CDN and opens directly in a browser
 - `--show-code/--no-show-code`: Whether to initially show or hide the code in the notebook

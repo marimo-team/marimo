@@ -592,6 +592,9 @@ class PyodideBridge:
             )
         )
 
+    async def export_notebook_source(self, notebook_id: str) -> str:
+        return self._dump(await self.notebook.export_source(notebook_id))
+
     def _parse(self, request: str, cls: type[T]) -> T:
         return parse_raw(request, cls)
 
