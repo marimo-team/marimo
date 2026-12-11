@@ -25,6 +25,7 @@ from marimo._session.consumer import SessionConsumer
 from marimo._session.model import ConnectionState, SessionMode
 from marimo._session.notebook import AppFileManager
 from marimo._session.room import Room
+from marimo._session.virtual_files import SessionVirtualFiles
 from marimo._types.ids import SessionId
 from tests.performance import assert_call_budget, assert_no_cell_compilation
 
@@ -1213,3 +1214,66 @@ async def test_closed_startup_cannot_be_attached(
     finally:
         release.set()
         await session_manager.shutdown()
+
+
+async def test_startup_preserves_session_that_claimed_id(
+    session_manager: SessionManager,
+    mock_session: Session,
+    mock_session_consumer: SessionConsumer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from marimo._session.managers.ipc import KernelStartupError
+    from marimo._session.session import SessionImpl
+
+    new_session = Mock(spec=Session)
+
+    async def create(**_kwargs: object) -> Session:
+        add_session(session_manager, session_id, mock_session)
+        return new_session
+
+    monkeypatch.setattr(SessionImpl, "create", create)
+    with pytest.raises(KernelStartupError, match="Session ID already in use"):
+        await session_manager.create_session(
+            session_id, mock_session_consumer, {}, NEW_FILE, False, main=True
+        )
+    assert session_manager.get_session(session_id) is mock_session
+    new_session.close.assert_called_once()
+    mock_session.close.assert_not_called()
+
+
+def test_virtual_files_follow_extension_lifetime(
+    session_manager: SessionManager, mock_session: Session
+) -> None:
+    from marimo._runtime.virtual_file.storage import FileRegistration
+    from marimo._session.events import SessionEventBus
+
+    owner, other = (
+        SessionVirtualFiles(session_manager._virtual_files) for _ in range(2)
+    )
+    events = SessionEventBus()
+    owner.on_attach(mock_session, events)
+    other.on_attach(Mock(spec=Session), events)
+    plot = FileRegistration("plot.png", 9, False)
+    revoke = FileRegistration(plot.filename, None, False)
+    owner.apply(plot)
+    assert session_manager.get_virtual_file(plot.filename) == plot
+
+    other.apply(FileRegistration(plot.filename, 10, True))
+    other.apply(revoke)
+    with pytest.raises(KeyError):
+        other.read(plot.filename, 9)
+    with pytest.raises(KeyError):
+        owner.read(plot.filename, 8)
+    assert session_manager.get_virtual_file(plot.filename) == plot
+
+    owner.on_detach()
+    assert session_manager.get_virtual_file(plot.filename) is None
+    other.apply(plot)
+    owner.apply(revoke)
+    owner.on_detach()
+    with pytest.raises(KeyError):
+        owner.read(plot.filename, 9)
+    assert session_manager.get_virtual_file(plot.filename) == plot
+    other.on_detach()
+    owner.apply(plot)
+    assert session_manager.get_virtual_file(plot.filename) is None

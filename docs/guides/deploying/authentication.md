@@ -37,6 +37,13 @@ To authenticate using the `Authorization` header, you must pass the token as a p
 
 This is not necessary when using a browser, as the marimo server will redirect you to a minimal login page where you can enter the token.
 
+### Virtual file URLs
+
+Images, media, and downloads served from `/@file/` use random URLs.
+Anyone with the URL and read access to the app can fetch the file while it is
+registered. Closing the session expires its file URLs. Embedded media uses
+the app's usual authentication and requires no separate viewer cookie.
+
 ### Cross-site session cookies
 
 When you embed marimo in an iframe on another site, authentication can fail inside

@@ -27,7 +27,10 @@ if TYPE_CHECKING:
     from marimo._messaging.types import KernelMessage
     from marimo._runtime import commands
     from marimo._session.consumer import SessionConsumer
-    from marimo._session.extensions.types import SessionExtension
+    from marimo._session.extensions.types import (
+        ExtensionRegistry,
+        SessionExtension,
+    )
     from marimo._session.model import (
         ConnectionState,
         SessionMode,
@@ -133,6 +136,7 @@ class Session(Protocol):
     """Protocol for session management."""
 
     initialization_id: str
+    extensions: ExtensionRegistry
     app_file_manager: AppFileManager
     config_manager: MarimoConfigManager
     session_view: SessionView

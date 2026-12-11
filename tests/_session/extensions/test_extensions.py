@@ -6,10 +6,13 @@ from __future__ import annotations
 import asyncio
 from unittest.mock import Mock, patch
 
+import msgspec
 import pytest
 
 from marimo._messaging.notification import BannerNotification
 from marimo._messaging.serde import serialize_kernel_message
+from marimo._messaging.types import KernelMessage
+from marimo._runtime.virtual_file.storage import FileRegistration
 from marimo._session.events import SessionEventBus
 from marimo._session.extensions.extensions import (
     CacheMode,
@@ -205,6 +208,37 @@ class TestCachingExtension:
 
 class TestNotificationListenerExtension:
     """Tests for NotificationListenerExtension."""
+
+    def test_invalid_registration_and_repeated_revocation(
+        self, mock_session, kernel_manager, queue_manager
+    ) -> None:
+        listener = NotificationListenerExtension(kernel_manager, queue_manager)
+        from marimo._session.virtual_files import SessionVirtualFiles
+
+        index = {}
+        files = SessionVirtualFiles(index)
+        files.on_attach(mock_session, SessionEventBus())
+        mock_session.extensions = ExtensionRegistry()
+        mock_session.extensions.add(files)
+        record = FileRegistration("plot.png", 42, False)
+        listener._on_kernel_message(
+            mock_session, KernelMessage(msgspec.json.encode(record))
+        )
+        listener._on_kernel_message(
+            mock_session,
+            KernelMessage(
+                b'{"op":"virtual-file","filename":"plot.png","shared":false}'
+            ),
+        )
+        assert index == {"plot.png": (files, record)}
+
+        revoked = KernelMessage(
+            msgspec.json.encode(FileRegistration("plot.png", None, False))
+        )
+        listener._on_kernel_message(mock_session, revoked)
+        listener._on_kernel_message(mock_session, revoked)
+        assert index == {}
+        mock_session.notify.assert_not_called()
 
     @pytest.fixture
     def kernel_manager(self):

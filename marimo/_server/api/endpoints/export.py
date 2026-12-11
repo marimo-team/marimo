@@ -74,10 +74,14 @@ from marimo._server.api.utils import (
 )
 from marimo._server.models.models import SuccessResponse
 from marimo._server.router import APIRouter
+from marimo._session.virtual_files import SessionVirtualFiles
 from marimo._utils.http import HTTPStatus
 
 if TYPE_CHECKING:
     from starlette.requests import Request
+
+    from marimo._runtime.virtual_file import VirtualFileReader
+    from marimo._session.types import Session
 
 LOGGER = _loggers.marimo_logger()
 
@@ -85,6 +89,12 @@ LOGGER = _loggers.marimo_logger()
 router = APIRouter()
 
 auto_exporter = AutoExporter()
+
+
+def _file_reader(session: Session) -> VirtualFileReader:
+    files = session.extensions.get(SessionVirtualFiles)
+    assert files is not None, "Server sessions require a virtual file index"
+    return files.read
 
 
 async def _get_export_format_availability(
@@ -245,7 +255,9 @@ async def export_as_html(
         body,
         fallback=session.app_file_manager.read_layout_config,
     )
-    html, filename = Exporter().export_as_html(
+    html, filename = Exporter(
+        file_reader=_file_reader(session)
+    ).export_as_html(
         HTMLExportRequest(
             filename=session.app_file_manager.filename,
             app_code=app.to_py(),
@@ -331,10 +343,11 @@ async def auto_export_as_html(
     filename = session.app_file_manager.filename
     generation = session_view.auto_export_generation
     revision = auto_exporter.reserve_revision(filename, "html")
+    exporter = Exporter(file_reader=_file_reader(session))
 
     async def _background_export() -> None:
         app = session.app_file_manager.app
-        html, _filename = Exporter().export_as_html(
+        html, _filename = exporter.export_as_html(
             HTMLExportRequest(
                 filename=filename,
                 app_code=app.to_py(),
@@ -757,7 +770,9 @@ async def export_as_pdf(*, request: Request) -> Response:
         session_view=session.session_view if body.include_outputs else None,
         options=to_pdf_export_options(body),
     )
-    pdf_data = await render_pdf(export_request)
+    pdf_data = await render_pdf(
+        export_request, file_reader=_file_reader(session)
+    )
     if pdf_data is None:
         raise HTTPException(
             status_code=HTTPStatus.SERVER_ERROR, detail="Failed to export PDF"

@@ -14,6 +14,7 @@ from marimo._convert.common.dom_traversal import (
 from marimo._convert.ipynb.from_ir import NBCONVERT_REMOVE_INPUT_TAG
 from marimo._dependencies.dependencies import DependencyManager
 from marimo._export._limits import MAX_VIRTUAL_FILE_INLINE_BYTES
+from marimo._runtime.virtual_file import VirtualFileReader, read_virtual_file
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Coroutine
@@ -23,10 +24,16 @@ if TYPE_CHECKING:
 T = TypeVar("T")
 
 
-def inline_pdf_assets(html: str, filename: str | None) -> str:
+def inline_pdf_assets(
+    html: str,
+    filename: str | None,
+    *,
+    file_reader: VirtualFileReader = read_virtual_file,
+) -> str:
     """Resolve notebook assets before Chromium opens HTML in a temp directory."""
     html, _ = replace_virtual_files_with_data_uris(
         html,
+        file_reader=file_reader,
         allowed_tags={"img", "audio", "video", "source"},
         allowed_attributes={"src"},
         max_inline_bytes=MAX_VIRTUAL_FILE_INLINE_BYTES,
@@ -105,7 +112,11 @@ def _inline_code_wrap_css(nb: Any, resources: Any) -> tuple[Any, Any]:
 
 
 def _render_webpdf_html(
-    notebook: Any, include_inputs: bool, filename: str | None
+    notebook: Any,
+    include_inputs: bool,
+    filename: str | None,
+    *,
+    file_reader: VirtualFileReader = read_virtual_file,
 ) -> str:
     from nbconvert import HTMLExporter  # type: ignore[import-not-found]
 
@@ -119,7 +130,7 @@ def _render_webpdf_html(
         _inline_code_wrap_css, enabled=True
     )
     html, _resources = html_exporter.from_notebook_node(notebook)  # type: ignore[no-untyped-call]
-    return inline_pdf_assets(html, filename)
+    return inline_pdf_assets(html, filename, file_reader=file_reader)
 
 
 async def print_pdf(page: Any, **options: Any) -> bytes:
@@ -200,11 +211,17 @@ def _print_webpdf(html: str) -> bytes:
 
 
 def _render_webpdf(
-    notebook: Any, include_inputs: bool, filename: str | None = None
+    notebook: Any,
+    include_inputs: bool,
+    filename: str | None = None,
+    *,
+    file_reader: VirtualFileReader = read_virtual_file,
 ) -> bytes:
     from concurrent.futures import ThreadPoolExecutor
 
-    html = _render_webpdf_html(notebook, include_inputs, filename)
+    html = _render_webpdf_html(
+        notebook, include_inputs, filename, file_reader=file_reader
+    )
     # Playwright runs its own event loop, which cannot share a thread with the
     # caller's running loop.
     with ThreadPoolExecutor(max_workers=1) as pool:
