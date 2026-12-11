@@ -60,6 +60,10 @@ import {
   isStaticNotebook,
 } from "./core/static/static-state";
 import { maybeRegisterVSCodeBindings } from "./core/vscode/vscode-bindings";
+import {
+  wasmWorkspaceDirectoryAtom,
+  workspaceDirectoryForPage,
+} from "./core/wasm/runtime-config";
 import type { FileStore } from "./core/wasm/store";
 import { notebookFileStore } from "./core/wasm/store";
 import { embeddedSnapshotAtom } from "./core/session/embedded";
@@ -323,6 +327,14 @@ function initStore(options: unknown) {
   }
 
   // Configure networking layer
+  store.set(
+    wasmWorkspaceDirectoryAtom,
+    mode === "edit" &&
+      parsedOptions.data.workspaceExport &&
+      parsedOptions.data.sourceExportParentOrigin
+      ? workspaceDirectoryForPage(window.location.pathname)
+      : undefined,
+  );
   store.set(requestClientAtom, resolveRequestClient());
 
   // Files

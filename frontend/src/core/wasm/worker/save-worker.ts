@@ -47,6 +47,7 @@ async function loadPyodideAndPackages() {
     await controller.mountFilesystem?.({
       code: "",
       filename: null,
+      workspaceDirectory: config.workspaceDirectory,
     });
 
     rpc.send.initialized({});
@@ -67,7 +68,11 @@ const requestHandler = createRPCRequestHandler({
   },
   readNotebook: async () => {
     await pyodideReadyPromise; // Make sure loading is done
-    return WasmFileSystem.readNotebook(self.pyodide);
+    const { workspaceDirectory } = await runtimeConfig.promise;
+    if (workspaceDirectory) {
+      await WasmFileSystem.populateFilesToMemory(self.pyodide);
+    }
+    return WasmFileSystem.readNotebook(self.pyodide, workspaceDirectory);
   },
   writeNotebook: async ({ filename, contents }: PersistNotebookRequest) => {
     await pyodideReadyPromise;

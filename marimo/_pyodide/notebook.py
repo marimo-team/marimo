@@ -745,7 +745,7 @@ class PyodideNotebook:
         )
 
     async def export_workspace(
-        self, notebook_id: str, exclude: list[str]
+        self, notebook_id: str, exclude: list[str], workspace_directory: str
     ) -> WorkspaceArchive:
         from marimo._pyodide.workspace_export import bundle_workspace
 
@@ -755,6 +755,7 @@ class PyodideNotebook:
         if (
             root is None
             or path is None
+            or root != Path(workspace_directory)
             or root.resolve() != root
             or not root.is_dir()
         ):

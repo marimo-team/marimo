@@ -119,20 +119,20 @@ export class DefaultWasmController implements WasmController {
     }
   }
 
-  public async mountFilesystem(opts: {
-    code: string;
-    filename: string | null;
-  }) {
+  public async mountFilesystem(
+    opts: Parameters<WasmController["mountFilesystem"]>[0],
+  ) {
     const span = t.startSpan("mountFilesystem");
     // Set up the filesystem
-    WasmFileSystem.createHomeDir(this.requirePyodide);
-    WasmFileSystem.mountFS(this.requirePyodide);
+    WasmFileSystem.createHomeDir(this.requirePyodide, opts.workspaceDirectory);
+    WasmFileSystem.mountFS(this.requirePyodide, opts.workspaceDirectory);
     await WasmFileSystem.populateFilesToMemory(this.requirePyodide);
     span.end("ok");
     return WasmFileSystem.initNotebookCode({
       pyodide: this.requirePyodide,
       code: opts.code,
       filename: opts.filename,
+      workspaceDirectory: opts.workspaceDirectory,
     });
   }
 

@@ -52,6 +52,7 @@ export interface WasmController {
   mountFilesystem(opts: {
     code: string;
     filename: string | null;
+    workspaceDirectory?: string;
   }): Promise<{ code: string; filename: string }>;
   /** Prepare a session and load its dependencies without executing cells. */
   prepareSession(opts: {
@@ -106,6 +107,7 @@ export interface RawBridge {
   export_notebook_workspace(request: {
     notebookId: string;
     exclude: string[];
+    workspaceDirectory: string;
   }): Promise<{ filename: string; notebookPath: string; contents: string }>;
 }
 

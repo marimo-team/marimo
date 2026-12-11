@@ -175,10 +175,16 @@ The ZIP contains the live notebook source and files from the notebook's
 original directory in the WASM filesystem. Added and modified files are
 included with their relative paths. The editor skips symbolic links and entries
 named `.venv`, `.cache`, `node_modules`, `__pycache__`, or `.git` anywhere in the
-workspace. Repeat `--workspace-export-exclude` for additional files or directories.
+workspace, along with marimo's cache and saved source mirror. Repeat
+`--workspace-export-exclude` for additional files or directories.
+
+Workspace-enabled exports use a new browser storage area for each notebook page
+path. Serve each notebook at a distinct path. Files from the older shared
+browser workspace need to be copied into the new workspace separately.
 For a custom WASM editor deployment, set `workspaceExport: { exclude: [] }`
 in the editor's mount configuration. Use paths relative to the notebook's
-original directory in `exclude`.
+original directory in `exclude`. Custom WASM controllers must mount the
+`workspaceDirectory` passed to `mountFilesystem` in both workers.
 
 Use the same `postMessage` flow and reply checks as for source export. Send
 `marimo:export-notebook-workspace` as the request type and expect
@@ -204,7 +210,7 @@ type NotebookWorkspaceExportResponse = {
 On success, use `archive` as an `application/zip` Blob. `notebookPath` gives
 the editable notebook's relative path inside the ZIP. The editor returns
 `export-failed` if an export exceeds 32 MiB before compression or visits more
-than 2,048 entries after exclusions. An editor configured for source export
+than 2,048 workspace entries. An editor configured for source export
 alone ignores workspace requests.
 
 ## Iframe sandbox configuration

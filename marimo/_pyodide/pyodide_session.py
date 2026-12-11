@@ -401,7 +401,7 @@ class PyodideBridge:
         )
 
     def rename_file(self, filename: str) -> None:
-        self.session.app_manager.rename(filename)
+        self.session.app_manager.rename(Path(filename).expanduser().absolute())
 
     def list_files(
         self,
@@ -601,7 +601,7 @@ class PyodideBridge:
         parsed = self._parse(request, WorkspaceExportRequest)
         return self._dump(
             await self.notebook.export_workspace(
-                parsed.notebook_id, parsed.exclude
+                parsed.notebook_id, parsed.exclude, parsed.workspace_directory
             )
         )
 

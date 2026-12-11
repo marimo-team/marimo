@@ -3,16 +3,16 @@ from __future__ import annotations
 
 import base64
 import io
-import stat
+import os
 import zipfile
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
 import msgspec
 
-if TYPE_CHECKING:
-    from pathlib import Path
+from marimo._utils.paths import MARIMO_DIR_NAME
 
+if TYPE_CHECKING:
     from marimo._schemas.export import ExportedFile
 
 _EXCLUDED_NAMES = frozenset(
@@ -25,6 +25,7 @@ _MAX_ENTRIES = 2048
 class WorkspaceExportRequest(msgspec.Struct, rename="camel"):
     notebook_id: str
     exclude: list[str]
+    workspace_directory: str
 
 
 class WorkspaceArchive(msgspec.Struct, rename="camel"):
@@ -52,6 +53,8 @@ def bundle_workspace(
     exclude: list[str],
 ) -> WorkspaceArchive:
     excluded = {normalize_workspace_path(path) for path in exclude}
+    # The save worker reads this mirror independently of the execution worker.
+    excluded.add(".marimo-saved-notebook.py")
     notebook_path = normalize_workspace_path(
         notebook_file.with_name(source.filename).as_posix()
     )
@@ -68,37 +71,42 @@ def bundle_workspace(
         directories = [root]
         entries = 0
         while directories:
-            for path in directories.pop().iterdir():
-                relative = path.relative_to(root)
-                name = relative.as_posix()
-                if (
-                    relative == notebook_file
-                    or path.name in _EXCLUDED_NAMES
-                    or name in excluded
-                ):
-                    continue
-                entries += 1
-                if entries > _MAX_ENTRIES:
-                    raise ValueError(
-                        "Workspace export contains too many entries"
-                    )
-                mode = path.lstat().st_mode
-                if stat.S_ISDIR(mode):
-                    directories.append(path)
-                elif stat.S_ISREG(mode):
-                    if name == notebook_path:
+            with os.scandir(directories.pop()) as children:
+                for entry in children:
+                    entries += 1
+                    if entries > _MAX_ENTRIES:
                         raise ValueError(
-                            "Workspace file conflicts with notebook source"
+                            "Workspace export contains too many entries"
                         )
-                    normalize_workspace_path(name)
-                    with path.open("rb") as file:
-                        data = file.read(remaining + 1)
-                    remaining -= len(data)
-                    if remaining < 0:
-                        raise ValueError(
-                            "Workspace export exceeds the size limit"
+                    path = Path(entry.path)
+                    relative = path.relative_to(root)
+                    name = relative.as_posix()
+                    if (
+                        relative == notebook_file
+                        or entry.name in _EXCLUDED_NAMES
+                        or name in excluded
+                        or (
+                            entry.name == "cache"
+                            and path.parent.name == MARIMO_DIR_NAME
                         )
-                    archive.writestr(name, data)
+                    ):
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        directories.append(path)
+                    elif entry.is_file(follow_symlinks=False):
+                        if name == notebook_path:
+                            raise ValueError(
+                                "Workspace file conflicts with notebook source"
+                            )
+                        normalize_workspace_path(name)
+                        with path.open("rb") as file:
+                            data = file.read(remaining + 1)
+                        remaining -= len(data)
+                        if remaining < 0:
+                            raise ValueError(
+                                "Workspace export exceeds the size limit"
+                            )
+                        archive.writestr(name, data)
 
     return WorkspaceArchive(
         filename=PurePosixPath(source.filename).with_suffix(".zip").name,

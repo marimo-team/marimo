@@ -179,9 +179,11 @@ const requestHandler = createRPCRequestHandler({
     started = true;
     try {
       invariant(self.controller, "Controller not loaded");
-      await self.controller.mountFilesystem?.({
+      const { workspaceDirectory } = await runtimeConfig.promise;
+      const mounted = await self.controller.mountFilesystem?.({
         code: opts.code,
         filename: opts.filename,
+        workspaceDirectory,
       });
       const prepareSession = t.wrapAsync(
         self.controller.prepareSession.bind(self.controller),
@@ -190,8 +192,10 @@ const requestHandler = createRPCRequestHandler({
         message: "Loading notebook and dependencies...",
       });
       const session = await prepareSession({
-        code: opts.code,
-        filename: opts.filename,
+        code: workspaceDirectory ? (mounted?.code ?? opts.code) : opts.code,
+        filename: workspaceDirectory
+          ? (mounted?.filename ?? opts.filename)
+          : opts.filename,
         queryParameters: opts.queryParameters,
         userConfig: opts.userConfig,
       });
@@ -200,7 +204,16 @@ const requestHandler = createRPCRequestHandler({
         notebook.set_persistence(async (contents, filename) => {
           // Keep file operations in the execution worker from syncing stale source.
           self.pyodide.FS.writeFile(filename, contents);
-          self.pyodide.FS.writeFile(WasmFileSystem.NOTEBOOK_FILENAME, contents);
+          self.pyodide.FS.writeFile(
+            workspaceDirectory
+              ? WasmFileSystem.notebookMirrorPath(workspaceDirectory)
+              : WasmFileSystem.NOTEBOOK_FILENAME,
+            contents,
+          );
+          if (workspaceDirectory) {
+            // The execution worker owns the workspace tree, including files created after startup.
+            await WasmFileSystem.persistFilesToRemote(self.pyodide);
+          }
           await rpc.proxy.request.persistNotebook({ filename, contents });
         });
         // Host runs name cells, so the worker loads their imports itself.

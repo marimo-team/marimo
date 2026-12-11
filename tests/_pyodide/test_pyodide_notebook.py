@@ -441,6 +441,7 @@ async def test_export_workspace_includes_unrun_edits_and_new_files(
     def add_files() -> None:
         for directory in (
             "data",
+            "__marimo__/cache",
             ".venv",
             ".cache",
             "node_modules",
@@ -448,9 +449,12 @@ async def test_export_workspace_includes_unrun_edits_and_new_files(
             ".git",
             "scratch",
         ):
-            (tmp_path / directory).mkdir()
+            (tmp_path / directory).mkdir(parents=True)
             (tmp_path / directory / "new.bin").write_bytes(b"\x00\xff\x80")
         (tmp_path / ".gitignore").write_text("/scratch/\n", encoding="utf-8")
+        (tmp_path / ".marimo-saved-notebook.py").write_text(
+            "stale code", encoding="utf-8"
+        )
         if sys.platform != "win32":
             (tmp_path / "link").symlink_to(
                 tmp_path.parent, target_is_directory=True
@@ -465,6 +469,9 @@ async def test_export_workspace_includes_unrun_edits_and_new_files(
                 {
                     "notebookId": bridge.notebook.id,
                     "exclude": ["scratch"],
+                    "workspaceDirectory": str(
+                        await asyncio.to_thread(tmp_path.resolve)
+                    ),
                 }
             )
         )
@@ -506,6 +513,24 @@ async def test_export_workspace_rejects_oversized_files(
                 {
                     "notebookId": bridge.notebook.id,
                     "exclude": [],
+                    "workspaceDirectory": str(
+                        await asyncio.to_thread(tmp_path.resolve)
+                    ),
+                }
+            )
+        )
+
+
+async def test_export_workspace_rejects_a_different_storage_directory(
+    bridge: PyodideBridge, tmp_path: Path
+) -> None:
+    with pytest.raises(ValueError, match="workspace is unavailable"):
+        await bridge.export_notebook_workspace(
+            json.dumps(
+                {
+                    "notebookId": bridge.notebook.id,
+                    "exclude": [],
+                    "workspaceDirectory": str(tmp_path.parent),
                 }
             )
         )

@@ -64,6 +64,22 @@ async def test_create_session_with_default_config(
     assert session.mode == SessionMode.EDIT
 
 
+def test_wasm_notebook_path_stays_anchored_after_working_directory_changes(
+    mock_app_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(mock_app_file.parent)
+    session, bridge = create_session(
+        filename=mock_app_file.name,
+        query_params={},
+        user_config=DEFAULT_CONFIG,
+    )
+    try:
+        monkeypatch.chdir(mock_app_file.parent.parent)
+        assert session.app_manager.path == str(mock_app_file)
+    finally:
+        bridge.close()
+
+
 async def test_create_session_with_script_config(
     mock_app_file_with_script_config: Path,
 ) -> None:
