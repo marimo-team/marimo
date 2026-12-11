@@ -1,16 +1,22 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import { useAtomValue } from "jotai";
+import { useEffect } from "react";
 import type { AppConfig, UserConfig } from "@/core/config/config-schema";
 import { KnownQueryParams } from "@/core/constants";
 import { EditApp } from "@/core/edit-app";
 import { getSessionId } from "@/core/kernel/session";
 import { DocumentProvider } from "@/core/notebook/document";
+import { runtimeAdapterAtom } from "@/core/runtime/adapter";
 import { useNotebookSession } from "@/core/session/useNotebookSession";
+import { PyodideBridge } from "@/core/wasm/bridge";
+import { registerNotebookSourceExport } from "@/core/wasm/notebook-source-export";
 import { AppChrome } from "../editor/chrome/wrapper/app-chrome";
 
 interface Props {
   userConfig: UserConfig;
   appConfig: AppConfig;
+  sourceExportParentOrigin?: string | null;
 }
 
 const hideChrome = (() => {
@@ -19,10 +25,22 @@ const hideChrome = (() => {
 })();
 
 /** Own the notebook session and provide its document model to the editor and its chrome. */
-const EditPage = (props: Props) => {
+const EditPage = ({ sourceExportParentOrigin, ...props }: Props) => {
   const { connection, reconnect, documentModel } = useNotebookSession({
     sessionId: getSessionId(),
   });
+  const { kind } = useAtomValue(runtimeAdapterAtom);
+  useEffect(() => {
+    if (kind === "wasm") {
+      return registerNotebookSourceExport({
+        frame: window,
+        allowedOrigin: sourceExportParentOrigin,
+        flush: documentModel.flush,
+        exportSource: (id) => PyodideBridge.INSTANCE.exportNotebookSource(id),
+      });
+    }
+  }, [kind, documentModel, sourceExportParentOrigin]);
+
   const app = (
     <EditApp
       {...props}

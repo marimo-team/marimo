@@ -55,6 +55,111 @@ If you need to self-host, you can also embed notebooks by:
   and iframing the published notebook.
 * Using [marimo islands](../exporting/webassembly_html.md#embed-marimo-outputs-in-html-using-islands) to embed individual cell outputs directly in your HTML pages.
 
+## Export the current notebook source from a WASM editor
+
+To give your host page the current Python notebook source, authorize the
+page's origin when you publish the editable WASM notebook.
+
+```bash
+marimo export html-wasm notebook.py --mode edit -o my-notebook \
+  --source-export-parent-origin https://host.example.org
+```
+
+Use the value of `window.location.origin` from the host page, including any
+nondefault port. For a custom WASM editor deployment, set
+`sourceExportParentOrigin` in the editor's mount configuration. Serve the
+export over HTTP(S). If you sandbox the iframe, include `allow-scripts` and
+`allow-same-origin`.
+
+After the editor is ready, send a request to the iframe's window with
+`postMessage`. Use the iframe's origin as the target origin. Check the origin,
+source window, message type, version, and request ID on the reply. The editor
+accepts requests only from its direct parent at the configured origin.
+
+```javascript
+const notebookUrl = new URL("https://notebooks.example.org/my-notebook/index.html");
+
+const iframe = document.createElement("iframe");
+iframe.src = notebookUrl.href;
+iframe.title = "Notebook editor";
+document.body.append(iframe);
+
+let nextRequestId = 0;
+
+// Call from a host action after the editor is ready.
+function exportNotebookSource() {
+  const editor = iframe.contentWindow;
+  if (!editor) {
+    return Promise.reject(new Error("The notebook iframe is unavailable"));
+  }
+  const requestId = String(++nextRequestId);
+  const listener = new AbortController();
+
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      listener.abort();
+      reject(new Error("The notebook editor did not reply"));
+    }, 30_000);
+
+    window.addEventListener("message", (event) => {
+      const reply = event.data;
+      if (
+        event.origin !== notebookUrl.origin ||
+        event.source !== editor ||
+        reply?.type !== "marimo:export-notebook-source:response" ||
+        reply.version !== 1 ||
+        reply.requestId !== requestId
+      ) {
+        return;
+      }
+      clearTimeout(timeout);
+      listener.abort();
+      if (reply.ok) {
+        resolve({ filename: reply.filename, contents: reply.contents });
+      } else {
+        reject(new Error(reply.error));
+      }
+    }, { signal: listener.signal });
+
+    editor.postMessage({
+      type: "marimo:export-notebook-source",
+      version: 1,
+      requestId,
+    }, notebookUrl.origin);
+  });
+}
+```
+
+Version 1 uses these message shapes.
+
+```typescript
+type NotebookSourceExportRequest = {
+  type: "marimo:export-notebook-source";
+  version: 1;
+  requestId: string; // Nonempty and unique among pending requests.
+};
+
+type NotebookSourceExportResponse = {
+  type: "marimo:export-notebook-source:response";
+  version: 1;
+  requestId: string;
+} & (
+  | { ok: true; filename: string; contents: string }
+  | { ok: false; error: "export-failed" }
+);
+```
+
+The reply contains editable `.py` notebook source, including pending edits to
+cells that have never run. You can write `contents` to a new file and open it
+with `marimo edit`. An export leaves the original file and its save state
+intact. Layout changes enter the notebook source when the editor saves them.
+Copy any companion files separately.
+
+The editor ignores unauthorized and malformed requests. A request sent before
+the editor is ready may time out or return `export-failed`. A busy WASM worker
+can delay the reply. Read-only WASM exports and server-backed editors leave this
+API disabled.
+
 ## Iframe sandbox configuration
 
 When embedding marimo notebooks in sandboxed iframes, proper configuration is essential for full functionality. marimo is designed to gracefully degrade when certain features are restricted, but understanding these requirements will help you provide the best experience.

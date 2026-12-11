@@ -53,6 +53,7 @@ class WASMExportOptions:
     mode: WASMMode
     show_code: bool
     asset_url: str | None = None
+    source_export_parent_origin: str | None = None
     runtime: WASMRuntimeConfig = field(default_factory=WASMRuntimeConfig)
 
 

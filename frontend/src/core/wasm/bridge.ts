@@ -1,7 +1,7 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 /* oxlint-disable typescript/no-explicit-any */
 
-import type { RunOutput } from "@marimo-team/client/protocol";
+import type { NotebookId, RunOutput } from "@marimo-team/client/protocol";
 import { createRPCRequestHandler } from "rpc-anywhere";
 import { toast } from "@/components/ui/use-toast";
 import { saveConfiguration } from "@/core/config/configuration";
@@ -12,6 +12,7 @@ import { throwNotImplemented } from "@/utils/functions";
 import { Logger } from "@/utils/Logger";
 import { reloadSafe } from "@/utils/reload-safe";
 import { once } from "@/utils/once";
+import { isRecord } from "@/utils/records";
 import { generateUUID } from "@/utils/uuid";
 import { createModuleWorker } from "@/utils/worker";
 import { notebookIsRunningAtom } from "../executions";
@@ -468,6 +469,21 @@ export class PyodideBridge implements RunRequests, EditRequests {
     const contents = await this.saveRpc.readNotebook();
     return { contents };
   };
+
+  public async exportNotebookSource(notebookId: NotebookId) {
+    const response = await this.rpc.proxy.request.bridge({
+      functionName: "export_notebook_source",
+      payload: notebookId,
+    });
+    if (
+      !isRecord(response) ||
+      typeof response.filename !== "string" ||
+      typeof response.contents !== "string"
+    ) {
+      throw new Error("Invalid notebook source from the WASM worker");
+    }
+    return { filename: response.filename, contents: response.contents };
+  }
 
   public readSnippets: EditRequests["readSnippets"] = async () => {
     const response = await this.rpc.proxy.request.bridge({

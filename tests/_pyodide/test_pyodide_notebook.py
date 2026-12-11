@@ -3,17 +3,15 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import TYPE_CHECKING
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import msgspec
 import pytest
 
-if TYPE_CHECKING:
-    from pathlib import Path
-
 from marimo._ast.app_config import _AppConfig
 from marimo._ast.cell import CellConfig
+from marimo._ast.parse import parse_notebook
 from marimo._config.config import DEFAULT_CONFIG
 from marimo._core import protocol
 from marimo._core.handlers import (
@@ -392,6 +390,41 @@ def save_call(bridge, key="save-1", if_match=None):
         "headers": headers,
         "body": {},
     }
+
+
+async def test_export_source_round_trips_an_unrun_edit(bridge):
+    events = await snapshot(bridge)
+    filename = bridge.session.app_manager.path
+    assert filename is not None
+    path = Path(filename)
+    code = await asyncio.to_thread(path.read_text, encoding="utf-8")
+    original = '# /// script\n# dependencies = ["marimo"]\n# ///\n\n' + code
+    await asyncio.to_thread(path.write_text, original, encoding="utf-8")
+    persist = AsyncMock()
+    bridge.notebook.set_persistence(persist)
+    reply = await send(bridge, edit(events, 'x = "edited before running"'))
+    assert reply["status"] == 200
+
+    exported = json.loads(
+        await bridge.export_notebook_source(bridge.notebook.id)
+    )
+    parsed = parse_notebook(
+        exported["contents"], filepath=exported["filename"]
+    )
+    assert parsed is not None
+    assert parsed.header is not None
+    assert 'dependencies = ["marimo"]' in parsed.header.value
+    assert [cell.code for cell in parsed.cells] == [
+        'x = "edited before running"'
+    ]
+    assert exported["filename"] == "notebook.py"
+    assert not bridge.session.instantiated
+    persist.assert_not_awaited()
+    assert (
+        await asyncio.to_thread(path.read_text, encoding="utf-8") == original
+    )
+    notebook = await bridge.notebook.host.notebook(bridge.notebook.id)
+    assert notebook.document.etag != notebook.saved_etag
 
 
 async def test_save_keeps_newer_edits_and_kernel_updates(bridge):
