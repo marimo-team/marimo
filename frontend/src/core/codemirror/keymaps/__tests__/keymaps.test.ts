@@ -5,6 +5,7 @@ import {
   copyLineUp,
   defaultKeymap as originalDefaultKeymap,
 } from "@codemirror/commands";
+import { python } from "@codemirror/lang-python";
 import { EditorView, hoverTooltip } from "@codemirror/view";
 import { describe, expect, it, onTestFinished } from "vitest";
 import {
@@ -86,6 +87,90 @@ describe("keymaps", () => {
     press("i");
     expect(press("K").defaultPrevented).toBe(false);
     expect(activeHover()).toEqual([]);
+  });
+
+  it("expands into Vim visual mode, so d deletes the bracket contents", async () => {
+    const view = new EditorView({
+      doc: "f(a, b)",
+      selection: { anchor: 2 },
+      extensions: [
+        python(),
+        keymapBundle({ preset: "vim", overrides: {} }, HotkeyProvider.create()),
+      ],
+      parent: document.body,
+    });
+    onTestFinished(() => view.destroy());
+    await new Promise(requestAnimationFrame);
+    const press = (init: KeyboardEventInit) =>
+      view.contentDOM.dispatchEvent(
+        new KeyboardEvent("keydown", { bubbles: true, ...init }),
+      );
+
+    press({ key: "ArrowRight", altKey: true, shiftKey: true });
+    press({ key: "ArrowRight", altKey: true, shiftKey: true });
+    press({ key: "d" });
+    expect(view.state.doc.toString()).toBe("f()");
+  });
+
+  describe("expand/shrink selection keys at their boundaries", () => {
+    // jsdom is neither mac nor windows, so these are the Linux keys, which
+    // CodeMirror also binds to selectSyntaxLeft/Right.
+    const rangeOf = (view: EditorView) =>
+      [view.state.selection.main.from, view.state.selection.main.to] as const;
+    function setupSelectionKeys(doc: string, anchor: number) {
+      const view = new EditorView({
+        doc,
+        selection: { anchor },
+        extensions: [
+          python(),
+          keymapBundle(
+            { preset: "default", overrides: {} },
+            HotkeyProvider.create(),
+          ),
+        ],
+        parent: document.body,
+      });
+      onTestFinished(() => view.destroy());
+      const press = (key: "ArrowLeft" | "ArrowRight") => {
+        const event = new KeyboardEvent("keydown", {
+          key,
+          altKey: true,
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        });
+        view.contentDOM.dispatchEvent(event);
+        return event;
+      };
+      const selected = () => view.state.sliceDoc(...rangeOf(view));
+      return { view, press, selected };
+    }
+
+    it("shrink with no history leaves the selection alone", () => {
+      const { view, press } = setupSelectionKeys("f(a, b) + c", 2);
+
+      expect(press("ArrowLeft").defaultPrevented).toBe(true);
+      expect(rangeOf(view)).toEqual([2, 2]);
+    });
+
+    it("expand at the outermost node leaves the selection and history alone", () => {
+      const doc = "b = f(x)\na = 1";
+      const { view, press, selected } = setupSelectionKeys(doc, 6);
+      const chain = ["x", "(x)", "f(x)", "b = f(x)"];
+
+      for (const expected of chain) {
+        press("ArrowRight");
+        expect(selected()).toBe(expected);
+      }
+      expect(press("ArrowRight").defaultPrevented).toBe(true);
+      expect(selected()).toBe("b = f(x)");
+
+      for (const expected of [...chain.slice(0, -1).toReversed(), ""]) {
+        press("ArrowLeft");
+        expect(selected()).toBe(expected);
+      }
+      expect(rangeOf(view)).toEqual([6, 6]);
+    });
   });
 
   it("overrideKeymap should have the same size as OVERRIDDEN_COMMANDS", () => {

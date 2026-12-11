@@ -263,6 +263,16 @@ const DEFAULT_HOT_KEY = {
     group: "Editing",
     key: "Alt-Shift-ArrowDown",
   },
+  "cell.expandSelection": {
+    name: "Expand selection",
+    group: "Editing",
+    key: { main: "Alt-Shift-ArrowRight", mac: "Ctrl-Shift-Cmd-ArrowRight" },
+  },
+  "cell.shrinkSelection": {
+    name: "Shrink selection",
+    group: "Editing",
+    key: { main: "Alt-Shift-ArrowLeft", mac: "Ctrl-Shift-Cmd-ArrowLeft" },
+  },
 
   // Markdown
   "markdown.bold": {
