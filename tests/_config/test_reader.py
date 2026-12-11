@@ -10,6 +10,7 @@ import pytest
 from marimo._config.reader import (
     _get_tool_dict,
     find_nearest_pyproject_toml,
+    find_project_config,
     read_marimo_config,
     read_pyproject_marimo_config,
     sanitize_pyproject_dict,
@@ -186,3 +187,74 @@ def test_sanitize_pyproject_dict_strips_multiple_key_paths():
 
     assert "isolate_apps" not in result["tool"]["marimo"]["experimental"]
     assert result["tool"]["marimo"]["experimental"] == {"markdown": True}
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        ({}, None),
+        ({"marimo.toml": ""}, "marimo.toml"),
+        ({"pyproject.toml": "[tool.marimo]"}, "pyproject.toml"),
+        ({"pyproject.toml": "[project]"}, None),
+        (
+            {
+                "pyproject.toml": "[tool.marimo]",
+                "nested/pyproject.toml": "[project]",
+            },
+            "pyproject.toml",
+        ),
+        (
+            {"marimo.toml": "", "nested/pyproject.toml": "[tool.marimo]"},
+            "nested/pyproject.toml",
+        ),
+        (
+            {"pyproject.toml": "[tool.marimo]", "nested/marimo.toml": ""},
+            "nested/marimo.toml",
+        ),
+        (
+            {"marimo.toml": "", "pyproject.toml": "[tool.marimo]"},
+            "marimo.toml",
+        ),
+        ({".marimo.toml": ""}, None),
+    ],
+)
+def test_find_project_config(
+    tmp_path: Path, files: dict[str, str], expected: str | None
+) -> None:
+    nested = tmp_path / "nested"
+    nested.mkdir()
+    for name, content in files.items():
+        (tmp_path / name).write_text(content)
+    assert find_project_config(nested) == (
+        tmp_path / expected if expected is not None else None
+    )
+
+
+def test_project_discovery_continues_past_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    nested = home / "project"
+    nested.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    (tmp_path / "marimo.toml").touch()
+    assert find_project_config(nested) == tmp_path / "marimo.toml"
+
+
+@pytest.mark.parametrize(
+    "content", ['[tool]\nmarimo = "invalid"', "[tool.marimo"]
+)
+def test_invalid_project_discovery(tmp_path: Path, content: str) -> None:
+    path = tmp_path / "pyproject.toml"
+    path.write_text(content)
+    assert find_project_config(tmp_path) == (
+        path if content == "[tool.marimo" else None
+    )
+
+
+@pytest.mark.parametrize("method", ["is_dir", "is_file"])
+def test_project_discovery_permission_error(
+    tmp_path: Path, method: str
+) -> None:
+    with patch.object(Path, method, side_effect=PermissionError("denied")):
+        assert find_project_config(tmp_path) is None

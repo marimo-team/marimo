@@ -244,3 +244,32 @@ def find_nearest_pyproject_toml(
     except OSError:
         return None
     return path.joinpath("pyproject.toml")
+
+
+def find_project_config(start_path: str | Path) -> Path | None:
+    """Find the nearest `marimo.toml` or pyproject with a marimo table."""
+    try:
+        path = Path(start_path).absolute()
+        if not path.is_dir():
+            path = path.parent
+        for directory in (path, *path.parents):
+            config = directory / "marimo.toml"
+            if config.is_file():
+                return config
+            pyproject = directory / "pyproject.toml"
+            if pyproject.is_file():
+                try:
+                    config_dict = read_pyproject_marimo_config(pyproject)
+                except (OSError, ValueError):
+                    # Keep the failing file as the source for read diagnostics.
+                    return pyproject
+                if config_dict is not None:
+                    return pyproject
+    except OSError as error:
+        LOGGER.error(
+            'Could not discover project configuration from %s: "%s"',
+            start_path,
+            error,
+            extra={"omit_log_prefix": True},
+        )
+    return None
