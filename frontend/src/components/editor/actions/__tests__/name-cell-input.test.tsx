@@ -3,7 +3,7 @@
 
 import { fireEvent, render, screen } from "@testing-library/react";
 import { atom, createStore, Provider } from "jotai";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cellId } from "@/__tests__/branded";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
@@ -16,7 +16,7 @@ import {
   withCells,
 } from "@/core/notebook/document/__tests__/fixtures";
 import { fakeBackend } from "@/core/notebook/replica/__tests__/fixtures";
-import { NameCellContentEditable } from "../name-cell-input";
+import { NameCellContentEditable, NameCellInput } from "../name-cell-input";
 
 const controllers: AbortController[] = [];
 
@@ -24,6 +24,25 @@ afterEach(() => {
   for (const controller of controllers.splice(0)) {
     controller.abort();
   }
+});
+
+describe("NameCellInput", () => {
+  it("commits the name before Enter dismisses the input", () => {
+    const onChange = vi.fn();
+    const onEnterKey = vi.fn();
+    render(
+      <NameCellInput value="_" onChange={onChange} onEnterKey={onEnterKey} />,
+    );
+
+    const field = screen.getByRole("textbox");
+    field.focus();
+    fireEvent.change(field, { target: { value: "New Name" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+
+    expect(onChange).toHaveBeenCalledExactlyOnceWith("new_name");
+    expect(onEnterKey).toHaveBeenCalledOnce();
+    expect(onChange).toHaveBeenCalledBefore(onEnterKey);
+  });
 });
 
 describe("NameCellContentEditable", () => {
