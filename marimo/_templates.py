@@ -124,6 +124,7 @@ def _render_page_config(
     runtime_config: list[dict[str, Any]] | None = None,
     layout: LayoutConfig | None = None,
     source_export_parent_origin: str | None = None,
+    workspace_export_excludes: tuple[str, ...] | None = None,
 ) -> str:
     """
     Render the page configuration and legacy template placeholders.
@@ -165,11 +166,18 @@ def _render_page_config(
             "hostEnabled": mode == "edit",
         }
     )
-    source_export_config = (
-        ',\n            "sourceExportParentOrigin": '
-        + json_script(source_export_parent_origin)
-        if source_export_parent_origin is not None
-        else ""
+    embedding_export_config = "".join(
+        f',\n            "{key}": {json_script(value)}'
+        for key, value in (
+            ("sourceExportParentOrigin", source_export_parent_origin),
+            (
+                "workspaceExport",
+                {"exclude": workspace_export_excludes}
+                if workspace_export_excludes is not None
+                else None,
+            ),
+        )
+        if value is not None
     )
     mount_config = """{{
             "filename": {filename},
@@ -186,12 +194,12 @@ def _render_page_config(
             "notebook": {notebook},
             "session": {session},
             "runtimeConfig": {runtime_config},
-            "pairConfig": {pair_config}{source_export_config}
+            "pairConfig": {pair_config}{embedding_export_config}
         }}
 """.format(
         **{k: json_script(v) for k, v in options.items()},
         pair_config=pair_config,
-        source_export_config=source_export_config,
+        embedding_export_config=embedding_export_config,
     ).strip()
 
     title = (
@@ -540,6 +548,7 @@ def wasm_notebook_template(
     code: str,
     show_code: bool,
     source_export_parent_origin: str | None = None,
+    workspace_export_excludes: tuple[str, ...] | None = None,
     pyodide_index_url: str | None = None,
     pyodide_lockfile_url: str | None = None,
     pypi_index_url: str | None = None,
@@ -567,6 +576,9 @@ def wasm_notebook_template(
         runtime_config=None,
         source_export_parent_origin=source_export_parent_origin
         if mode == "edit"
+        else None,
+        workspace_export_excludes=workspace_export_excludes
+        if mode == "edit" and source_export_parent_origin is not None
         else None,
         session_snapshot=session_snapshot,
         notebook_snapshot=notebook_snapshot,

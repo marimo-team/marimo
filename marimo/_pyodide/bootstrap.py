@@ -2,6 +2,7 @@
 # ruff: noqa: E402
 from __future__ import annotations
 
+import os
 from typing import TYPE_CHECKING
 
 from marimo._runtime._wasm import ensure_wasm_runtime_bootstrapped
@@ -49,6 +50,7 @@ def create_session(
     This function is called by the WebAssembly frontend.
     """
     ensure_wasm_runtime_bootstrapped()
+    filename = os.path.abspath(filename)
 
     # Lazy import to decrease startup time
     from marimo._config.config_schema import MarimoConfig

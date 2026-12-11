@@ -7,6 +7,7 @@ import { assertExists } from "@/utils/assertExists";
 import {
   registerNotebookSourceExport,
   type NotebookSourceExportRequest,
+  type NotebookWorkspaceExportRequest,
 } from "../notebook-source-export";
 
 const parentOrigin = "https://host.example";
@@ -14,6 +15,11 @@ const request: NotebookSourceExportRequest = {
   type: "marimo:export-notebook-source",
   version: 1,
   requestId: "copy-1",
+};
+const workspaceRequest: NotebookWorkspaceExportRequest = {
+  type: "marimo:export-notebook-workspace",
+  version: 1,
+  requestId: "workspace-1",
 };
 
 function embed() {
@@ -139,6 +145,75 @@ describe("WASM notebook source export", () => {
 
     sendRequest(frame, parentOrigin, otherFrame);
     sendRequest(frame, parentOrigin, frame.parent, { ...request, version: 2 });
+    await Promise.resolve();
+    expect(flush).not.toHaveBeenCalled();
+    expect(exportSource).not.toHaveBeenCalled();
+    expect(postMessage).not.toHaveBeenCalled();
+    cleanup?.();
+  });
+
+  test("returns a workspace ZIP only to the authorized parent", async ({
+    expect,
+    session: { host },
+  }) => {
+    const { frame, postMessage } = embed();
+    const revision = host.document().revision;
+    const flush = vi.fn(async () => revision);
+    const exportSource = vi.fn();
+    const archive = new Blob(["archive"], { type: "application/zip" });
+    const exportWorkspace = vi.fn(async () => ({
+      archive,
+      filename: "notebook.zip",
+      notebookPath: "notebook.py",
+    }));
+    const cleanup = registerNotebookSourceExport({
+      frame,
+      allowedOrigin: parentOrigin,
+      flush,
+      exportSource,
+      exportWorkspace,
+    });
+
+    sendRequest(frame, "https://other.example", frame.parent, workspaceRequest);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(flush).not.toHaveBeenCalled();
+    expect(postMessage).not.toHaveBeenCalled();
+
+    sendRequest(frame, parentOrigin, frame.parent, workspaceRequest);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(flush).toHaveBeenCalledOnce();
+    expect(exportWorkspace).toHaveBeenCalledExactlyOnceWith(
+      revision.notebook_id,
+    );
+    expect(exportSource).not.toHaveBeenCalled();
+    expect(postMessage).toHaveBeenCalledExactlyOnceWith(
+      {
+        type: "marimo:export-notebook-workspace:response",
+        version: 1,
+        requestId: "workspace-1",
+        ok: true,
+        archive,
+        filename: "notebook.zip",
+        notebookPath: "notebook.py",
+      },
+      parentOrigin,
+    );
+    cleanup?.();
+  });
+
+  test("source export opt-in alone does not authorize workspace exports", async ({
+    expect,
+  }) => {
+    const { frame, postMessage } = embed();
+    const flush = vi.fn();
+    const exportSource = vi.fn();
+    const cleanup = registerNotebookSourceExport({
+      frame,
+      allowedOrigin: parentOrigin,
+      flush,
+      exportSource,
+    });
+    sendRequest(frame, parentOrigin, frame.parent, workspaceRequest);
     await Promise.resolve();
     expect(flush).not.toHaveBeenCalled();
     expect(exportSource).not.toHaveBeenCalled();
