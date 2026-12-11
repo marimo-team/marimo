@@ -259,7 +259,6 @@ class SessionManager:
         auto_instantiate: bool,
         *,
         main: bool,
-        file_viewer: str | None = None,
     ) -> Session:
         """Return a ready session, retaining ownership during startup.
 
@@ -286,7 +285,6 @@ class SessionManager:
                 file_key,
                 auto_instantiate,
                 main=main,
-                file_viewer=file_viewer,
             )
         if pending is None:
             startup = SessionStartup()
@@ -296,7 +294,6 @@ class SessionManager:
                     query_params,
                     file_key,
                     auto_instantiate,
-                    file_viewer,
                     startup,
                 ),
                 name=f"session.start.{session_id}",
@@ -392,7 +389,6 @@ class SessionManager:
         query_params: SerializedQueryParams,
         file_key: MarimoFileKey,
         auto_instantiate: bool,
-        file_viewer: str | None,
         startup: SessionStartup,
     ) -> Session:
         """Create a new session."""
@@ -468,9 +464,6 @@ class SessionManager:
             if self._app_host_pool
             else None,
         )
-
-        if file_viewer is not None:
-            session.file_viewers.add(file_viewer)
 
         # Add to repository
         self._repository.add_sync(session_id, session)

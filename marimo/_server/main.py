@@ -16,7 +16,6 @@ from marimo._server.api.auth import (
     SESSION_SECRET,
     CustomAuthenticationMiddleware,
     CustomSessionMiddleware,
-    FileViewerCookie,
     on_auth_error,
 )
 from marimo._server.api.middleware import (
@@ -149,10 +148,6 @@ def create_starlette_app(
             app_state=app.state,
             timeout_duration_minutes=timeout,
         )
-    app.state.file_viewer_cookie = FileViewerCookie(
-        secure=server_config.session_cookie_secure,
-        partitioned=server_config.session_cookie_partitioned,
-    )
     app.state.session_secret = session_secret
     return app
 

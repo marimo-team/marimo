@@ -135,7 +135,6 @@ class Session(Protocol):
 
     initialization_id: str
     virtual_files: dict[str, FileRegistration]
-    file_viewers: set[str]
     app_file_manager: AppFileManager
     config_manager: MarimoConfigManager
     session_view: SessionView

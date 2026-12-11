@@ -103,19 +103,9 @@ class ExportFileScope:
             return
         request = Request(scope)
         session = AppState(request).get_current_session()
-        viewer = request.app.state.file_viewer_cookie.viewer(request)
-        if (
-            session
-            and session.file_viewers
-            and viewer not in session.file_viewers
-        ):
-            raise HTTPException(status_code=404, detail="Session unavailable")
-        files = (
-            session.virtual_files
-            if session and viewer in session.file_viewers
-            else {}
+        token = active_virtual_files.set(
+            session.virtual_files if session else {}
         )
-        token = active_virtual_files.set(files)
         try:
             await self.app(scope, receive, send)
         finally:

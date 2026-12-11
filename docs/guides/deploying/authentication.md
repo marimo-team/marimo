@@ -37,6 +37,13 @@ To authenticate using the `Authorization` header, you must pass the token as a p
 
 This is not necessary when using a browser, as the marimo server will redirect you to a minimal login page where you can enter the token.
 
+### Virtual file URLs
+
+Images, media, and downloads served from `/@file/` use random URLs.
+Anyone with the URL and read access to the app can fetch the file while it is
+registered. Closing the session expires its file URLs. Embedded media uses
+the app's usual authentication and requires no separate viewer cookie.
+
 ### Cross-site session cookies
 
 When you embed marimo in an iframe on another site, authentication can fail inside
@@ -63,12 +70,6 @@ With partitioned cookies enabled, marimo sets and deletes the session cookie wit
 session cookie. To authenticate in a separate kernel tab, open the URL with its
 access token. If a browser blocks all cookies, use a client that sends an explicit
 token with each request.
-
-Images, media, and downloads served from `/@file/` use a separate HTTP-only
-viewer cookie, including in apps with login disabled. A programmatic client
-must load the notebook page first and retain its cookies for both the session
-connection and subsequent file requests. The partitioned-cookie setting also
-applies to the viewer cookie.
 
 Because these cookies support cross-site requests, marimo checks the origin of
 cookie-authenticated WebSocket connections and state-changing HTTP requests.

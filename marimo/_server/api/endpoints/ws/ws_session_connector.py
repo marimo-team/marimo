@@ -43,15 +43,6 @@ class SessionConnector:
         self.params = params
         self.connection = connection
 
-    @property
-    def file_viewer(self) -> str | None:
-        app = self.connection.scope.get("app")
-        return (
-            app.state.file_viewer_cookie.viewer(self.connection)
-            if app
-            else None
-        )
-
     async def connect(self) -> None:
         """Establish a session connection.
 
@@ -79,7 +70,7 @@ class SessionConnector:
         # 2. Reconnect to existing session with same ID
         existing_by_id = self.manager.get_session(self.params.session_id)
         if existing_by_id is not None:
-            await self._prepare_session(existing_by_id)
+            await self.handler._prepare_session(existing_by_id)
             self._reconnect_session(existing_by_id)
             return
 
@@ -101,25 +92,12 @@ class SessionConnector:
             self.params.session_id, self.params.file_key
         )
         if resumable is not None:
-            await self._prepare_session(resumable)
+            await self.handler._prepare_session(resumable)
             self._resume_session(resumable)
             return
 
         # 5. Create new session
         await self._create_new_session()
-
-    async def _prepare_session(self, session: Session) -> None:
-        viewer = self.file_viewer
-        if self._is_run_mode:
-            expected_viewers = {viewer} if viewer is not None else set()
-            if session.file_viewers != expected_viewers:
-                raise WebSocketDisconnect(
-                    WebSocketCodes.FORBIDDEN, "Session unavailable"
-                )
-        elif viewer:
-            # Edit and kiosk connections can intentionally share a notebook.
-            session.file_viewers.add(viewer)
-        await self.handler._prepare_session(session)
 
     async def _connect_kiosk(self) -> None:
         """Connect to kiosk session.
@@ -157,7 +135,7 @@ class SessionConnector:
             )
 
         LOGGER.debug("Connecting to kiosk session")
-        await self._prepare_session(kiosk_session)
+        await self.handler._prepare_session(kiosk_session)
         self.handler._connect_kiosk(kiosk_session)
 
     def _reconnect_session(self, session: Session) -> None:
@@ -201,10 +179,9 @@ class SessionConnector:
             file_key=self.params.file_key,
             auto_instantiate=self.params.auto_instantiate,
             main=True,
-            file_viewer=self.file_viewer,
         )
 
-        await self._prepare_session(new_session)
+        await self.handler._prepare_session(new_session)
         self._notify_kernel_ready(new_session)
         self._instantiate(new_session)
 

@@ -3,8 +3,6 @@ from __future__ import annotations
 
 from enum import IntEnum
 
-FILE_VIEWER_COOKIE_PREFIX = "marimo_file_viewer_"
-
 
 class HTTPStatus(IntEnum):
     OK = 200

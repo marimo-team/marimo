@@ -517,7 +517,6 @@ def file_session(client: TestClient) -> Iterator[Session]:
     from marimo._types.ids import SessionId
     from tests._server.api.endpoints.ws_helpers import receive_until
 
-    client.get("/", headers=token_header()).raise_for_status()
     with client.websocket_connect(
         "/ws?session_id=files", headers=token_header()
     ) as websocket:
@@ -743,12 +742,17 @@ def test_vfile_registered_reads(
     storage.store(filename, b"hello")
     url = f"/@file/5-{filename}"
     try:
-        assert client.get(url).status_code == 404
+        assert client.get(url, headers=token_header()).status_code == 404
         file_session.virtual_files[filename] = FileRegistration(
             filename, 5, True
         )
-        assert client.get(url).content == b"hello"
-        assert client.get(f"/@file/4-{filename}").status_code == 404
+        assert client.get(url, headers=token_header()).content == b"hello"
+        assert (
+            client.get(
+                f"/@file/4-{filename}", headers=token_header()
+            ).status_code
+            == 404
+        )
         assert (
             client.get(url, headers={"Range": "bytes=-0"}).status_code == 416
         )
@@ -759,16 +763,13 @@ def test_vfile_registered_reads(
             == 416
         )
         assert client.get("/@file/" + "9" * 5000 + "-a").status_code == 404
-        assert client.get(url).headers["cache-control"] == "private, no-store"
+        assert (
+            client.get(url, headers=token_header()).headers["cache-control"]
+            == "private, no-store"
+        )
         with Browser(client.app) as other:
-            assert other.get(url, headers=token_header()).status_code == 404
-            other.get("/", headers=token_header()).raise_for_status()
-            for headers in (
-                {},
-                {"Range": "bytes=0-1"},
-                {"Marimo-Session-Id": "files"},
-            ):
-                assert other.get(url, headers=headers).status_code == 404
+            assert other.get(url).status_code == 401
+            assert other.get(url, headers=token_header()).content == b"hello"
         storage.remove(filename)
         assert client.get(url).status_code == 404
         assert (
@@ -1236,7 +1237,9 @@ def test_run_app_virtual_file_lifetime(
     with Browser(app) as owner:
         assert (manager._app_host_pool is not None) == isolated
         try:
-            owner.get("/").raise_for_status()
+            page = owner.get("/")
+            page.raise_for_status()
+            assert "set-cookie" not in page.headers
             with owner.websocket_connect("/ws?session_id=owner") as websocket:
                 while True:
                     message = websocket.receive_text()
@@ -1257,14 +1260,9 @@ def test_run_app_virtual_file_lifetime(
                     "Marimo-Server-Token": str(manager.skew_protection_token),
                 }
                 with Browser(app) as other:
-                    other.get("/").raise_for_status()
-                    assert other.get(url).status_code == 404
-                    assert (
-                        other.post(
-                            "/api/export/html", headers=headers, json=payload
-                        ).status_code
-                        == 404
-                    )
+                    response = other.get(url, headers={"Range": "bytes=0-4"})
+                    assert response.status_code == 206
+                    assert response.content == b"owner"
                     with other.websocket_connect(
                         "/ws?session_id=other&query_params=label%3Dsecond"
                     ) as second:
