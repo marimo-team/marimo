@@ -8,8 +8,6 @@ import {
   runHistoryAtom,
 } from "./run-history-store";
 
-export const MAX_PREVIEW_LENGTH = 200;
-
 /** Dismissed runs stay hidden while the host keeps updating them. */
 const dismissedAtom = atom<ReadonlySet<RunId>>(new Set<RunId>());
 
@@ -17,7 +15,7 @@ const listedRunsAtom = atom((get) =>
   listedRuns(get(runHistoryAtom), get(dismissedAtom)),
 );
 
-/** Dismiss one run, or every run without an id. */
+/** Dismiss one run, or all retained runs when the caller omits the ID. */
 const dismissRunsAtom = atom(null, (get, set, id?: RunId) => {
   const history = get(runHistoryAtom);
   const dismissed = new Set<RunId>(id === undefined ? history.keys() : [id]);
@@ -54,10 +52,13 @@ export function listedRuns(
   );
 }
 
-/** The listed runs and a function that dismisses one of them, or all. */
+/**
+ * Read visible runs, newest first. Call `dismissRuns(id)` to hide one run or
+ * `dismissRuns()` to hide all retained runs, including any still in progress.
+ */
 export function useRunHistory() {
   return {
     runs: useAtomValue(listedRunsAtom),
-    remove: useSetAtom(dismissRunsAtom),
+    dismissRuns: useSetAtom(dismissRunsAtom),
   };
 }
