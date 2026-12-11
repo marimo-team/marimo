@@ -1,4 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { seedEditor } from "@/__mocks__/editor";
 // @vitest-environment jsdom
 
 import {
@@ -18,7 +19,7 @@ import { PAIR_CONFIG } from "@/__tests__/fixtures/pair-config";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { toast } from "@/components/ui/use-toast";
 import type { Attachment } from "@/core/notebook/attachments";
-import { notebookAtom } from "@/core/cells/cells";
+
 import {
   type CellOutputMessage,
   type ErrorMessageOutput,
@@ -411,10 +412,10 @@ describe("SendErrorReportButton", () => {
         />
       ),
     });
-    store.set(
-      notebookAtom,
+    seedEditor(
+      store,
       MockNotebook.notebookState({
-        cellData: { [CELL_ID]: { code: "later edit" } },
+        cells: { [CELL_ID]: { code: "later edit" } },
       }),
     );
     seed(store, [
@@ -631,10 +632,10 @@ describe("SendErrorReportButton", () => {
         <MarimoErrorOutput cellId={CELL_ID} code="x + 1" errors={cancelled} />
       ),
     });
-    store.set(
-      notebookAtom,
+    seedEditor(
+      store,
       MockNotebook.notebookState({
-        cellData: {
+        cells: {
           [CELL_ID]: { code: "unrelated edit" },
         },
         cellRuntime: {

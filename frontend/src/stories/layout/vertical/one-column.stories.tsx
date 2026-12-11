@@ -1,12 +1,13 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import type { NotebookState } from "@/core/cells/cells";
+import { seedEditor } from "@/__mocks__/editor";
 
 import type { Meta } from "@storybook/react-vite";
 import { createStore, Provider } from "jotai";
 import { createRef } from "react";
-import { mockDocumentModel } from "@/__mocks__/document";
 import { MockExecutions } from "@/__mocks__/executions";
 import { cellId } from "@/__tests__/branded";
-import { type NotebookState, notebookAtom } from "@/core/cells/cells";
+
 import { createCellRuntimeState } from "@/core/cells/types";
 import { defaultUserConfig, parseAppConfig } from "@/core/config/config-schema";
 import { showCodeInRunModeAtom } from "@/core/meta/state";
@@ -50,11 +51,13 @@ const createLongReprNotebook = (
   cellId: CellId,
   hideCode = false,
 ): NotebookState => ({
-  cellData: {
-    [cellId]: {
-      id: cellId,
-      name: "_",
-      code: `class LongReprA:
+  cells: new Map([
+    [
+      cellId,
+      {
+        id: cellId,
+        name: "_",
+        code: `class LongReprA:
     def __repr__(self):
         return "<dlt.Relation(dataset='" + ("jaffle_ingest_dataset_" * 80) + \\
             "', destination='<dlt.destinations.duckdb(destination_type=\\'duckdb\\'," + \\
@@ -62,13 +65,15 @@ const createLongReprNotebook = (
 
 print('hello')
 LongReprA()`,
-      config: {
-        hide_code: hideCode,
-        disabled: false,
-        column: null,
+        config: {
+          hide_code: hideCode,
+          disabled: false,
+          expand_output: false,
+          column: null,
+        },
       },
-    },
-  },
+    ],
+  ]),
   cellIds: [cellId],
   cellRuntime: {
     [cellId]: createCellRuntimeState(),
@@ -89,110 +94,47 @@ export default {
 
 type W = Window & { __MARIMO_STATIC__?: { files: Record<string, unknown> } };
 
-const EditModeCodeShown = () => {
+function LongReprNotebook({
+  mode,
+  hideCode = false,
+}: {
+  mode: "edit" | "read";
+  hideCode?: boolean;
+}) {
   const cid = cellId("Hbol");
-  const notebook = createLongReprNotebook(cid);
-
   const store = createStore();
-  store.set(notebookAtom, notebook);
+  const model = seedEditor(store, createLongReprNotebook(cid, hideCode));
   seedLongRepr(store, cid);
   store.set(connectionAtom, { state: ConnectionState.OPEN });
   store.set(requestClientAtom, resolveRequestClient());
   store.set(showCodeInRunModeAtom, true);
-  const { model } = mockDocumentModel(store, null);
+  const appConfig = parseAppConfig({});
 
   return (
     <Provider store={store}>
       <DocumentProvider model={model}>
         <TooltipProvider>
-          <CellsRenderer appConfig={parseAppConfig({})} mode="edit">
-            <CellArray
-              mode="edit"
-              userConfig={defaultUserConfig()}
-              appConfig={parseAppConfig({})}
-            />
+          <CellsRenderer appConfig={appConfig} mode={mode}>
+            {mode === "edit" && (
+              <CellArray
+                mode={mode}
+                userConfig={defaultUserConfig()}
+                appConfig={appConfig}
+              />
+            )}
           </CellsRenderer>
         </TooltipProvider>
       </DocumentProvider>
     </Provider>
   );
-};
-
-const EditModeCodeHidden = () => {
-  const cid = cellId("Hbol");
-  const notebook = createLongReprNotebook(cid, true);
-
-  const store = createStore();
-  store.set(notebookAtom, notebook);
-  seedLongRepr(store, cid);
-  store.set(connectionAtom, { state: ConnectionState.OPEN });
-  store.set(requestClientAtom, resolveRequestClient());
-  store.set(showCodeInRunModeAtom, true);
-  const { model } = mockDocumentModel(store, null);
-
-  return (
-    <Provider store={store}>
-      <DocumentProvider model={model}>
-        <TooltipProvider>
-          <CellsRenderer appConfig={parseAppConfig({})} mode="edit">
-            <CellArray
-              mode="edit"
-              userConfig={defaultUserConfig()}
-              appConfig={parseAppConfig({})}
-            />
-          </CellsRenderer>
-        </TooltipProvider>
-      </DocumentProvider>
-    </Provider>
-  );
-};
-
-const ReadModeCodeShown = () => {
-  const cid = cellId("Hbol");
-  const notebook = createLongReprNotebook(cid);
-
-  const store = createStore();
-  store.set(notebookAtom, notebook);
-  seedLongRepr(store, cid);
-  store.set(connectionAtom, { state: ConnectionState.OPEN });
-  store.set(requestClientAtom, resolveRequestClient());
-  store.set(showCodeInRunModeAtom, true);
-
-  return (
-    <Provider store={store}>
-      <TooltipProvider>
-        <CellsRenderer appConfig={parseAppConfig({})} mode="read" />
-      </TooltipProvider>
-    </Provider>
-  );
-};
-
-const ReadModeCodeHidden = () => {
-  const cid = cellId("Hbol");
-  const notebook = createLongReprNotebook(cid);
-
-  const store = createStore();
-  store.set(notebookAtom, notebook);
-  seedLongRepr(store, cid);
-  store.set(connectionAtom, { state: ConnectionState.OPEN });
-  store.set(requestClientAtom, resolveRequestClient());
-  store.set(showCodeInRunModeAtom, true);
-
-  return (
-    <Provider store={store}>
-      <TooltipProvider>
-        <CellsRenderer appConfig={parseAppConfig({})} mode="read" />
-      </TooltipProvider>
-    </Provider>
-  );
-};
+}
 
 export const EditModeCodeShownStory = {
-  render: () => <EditModeCodeShown />,
+  render: () => <LongReprNotebook mode="edit" />,
   name: "Edit Mode - Code Shown",
 };
 export const EditModeCodeHiddenStory = {
-  render: () => <EditModeCodeHidden />,
+  render: () => <LongReprNotebook mode="edit" hideCode={true} />,
   name: "Edit Mode - Code Hidden",
 };
 export const ReadModeCodeShownStory = {
@@ -201,7 +143,7 @@ export const ReadModeCodeShownStory = {
       (window as W).__MARIMO_STATIC__ = { files: {} };
     }
 
-    return <ReadModeCodeShown />;
+    return <LongReprNotebook mode="read" />;
   },
   name: "Read Mode - Code Shown",
 };
@@ -210,7 +152,7 @@ export const ReadModeCodeHiddenStory = {
     if (typeof window !== "undefined") {
       delete (window as W).__MARIMO_STATIC__;
     }
-    return <ReadModeCodeHidden />;
+    return <LongReprNotebook mode="read" />;
   },
   name: "Read Mode - Code Hidden",
 };

@@ -8,7 +8,7 @@ import {
   followRunHistory,
 } from "@/components/tracing/run-history-store";
 import { consoleObservers } from "../cells/execution-console";
-import { useReducerActions } from "../cells/cells";
+import { useCellActions } from "../cells/actions";
 import { useStore } from "jotai";
 import { useEffect, useMemo } from "react";
 import useEvent from "react-use-event-hook";
@@ -34,7 +34,7 @@ type Options = EditorBackendOptions & {
 
 export function useNotebookReplica(options: Options): NotebookReplica {
   const store = useStore();
-  const { addLogs, startCellConsole } = useReducerActions();
+  const { addLogs, startCellConsole } = useCellActions();
   const { static: isStatic, snapshot, transportType } = options;
   const replica = useMemo(() => createNotebookReplica(store), [store]);
   const url = useEvent(options.url);

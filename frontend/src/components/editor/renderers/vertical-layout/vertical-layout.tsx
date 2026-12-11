@@ -1,5 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import { RedactedCode } from "@/components/editor/code/redacted-code";
 import { useAtomValue } from "jotai";
 import {
   Check,
@@ -304,7 +305,7 @@ interface VerticalCellProps extends Pick<CellRuntimeView, "consoleOutputs"> {
   cellOutputArea: "above" | "below";
   cellId: CellId;
   config: CellConfig;
-  code: string;
+  code: string | null;
   mode: AppMode;
   showCode: boolean;
   name: string;
@@ -337,7 +338,9 @@ const VerticalCell = memo(
     // Kiosk and not presenting
     const kioskFull = kiosk && mode !== "present";
 
-    const isPureMarkdown = new MarkdownLanguageAdapter().isSupported(code);
+    const isPureMarkdown = new MarkdownLanguageAdapter().isSupported(
+      code ?? "",
+    );
     const published = !showCode && !kioskFull;
     const className = cn(
       "marimo-cell",
@@ -365,7 +368,7 @@ const VerticalCell = memo(
       );
 
       // Hide the code if it's pure markdown and there's an output, or if the code is empty
-      const hideCode = shouldHideCode(code, output);
+      const hideCode = code === null || shouldHideCode(code, output);
       // Only unwrap SQL when the code will actually be rendered.
       const display = hideCode ? null : getReadonlyCodeDisplay(code);
 
@@ -377,6 +380,7 @@ const VerticalCell = memo(
           {...cellDomProps(cellId, name)}
         >
           {cellOutputArea === "above" && outputArea}
+          {code === null && !config.hide_code && <RedactedCode />}
           {display && (
             <div className="tray">
               <ReadonlyCode

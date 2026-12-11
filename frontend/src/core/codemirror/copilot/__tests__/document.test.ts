@@ -1,16 +1,18 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { seedEditor, initialEditorFixture } from "@/__mocks__/editor";
 import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cellId } from "@/__tests__/branded";
-import { initialNotebookState, notebookAtom } from "@/core/cells/cells";
-import { createCell } from "@/core/cells/types";
+
+import { createCell } from "@/__mocks__/editor";
+
 import { store } from "@/core/state/jotai";
 import { CopilotDocument } from "../document";
 import * as notebookCodes from "../getCodes";
 
 describe("CopilotDocument", () => {
   afterEach(() => {
-    store.set(notebookAtom, initialNotebookState());
+    seedEditor(store, initialEditorFixture());
     vi.restoreAllMocks();
   });
 
@@ -21,17 +23,17 @@ describe("CopilotDocument", () => {
     const empty = cellId("empty");
     const math = cellId("math");
     const random = cellId("random");
-    store.set(notebookAtom, {
-      ...initialNotebookState(),
+    seedEditor(store, {
+      ...initialEditorFixture(),
       cellIds: [first, second, duplicate, empty, math, random],
-      cellData: {
-        [first]: createCell({ id: first, code: "first = 1" }),
-        [second]: createCell({ id: second, code: "second = 2" }),
-        [duplicate]: createCell({ id: duplicate, code: "first = 1" }),
-        [empty]: createCell({ id: empty, code: "" }),
-        [math]: createCell({ id: math, code: "import math" }),
-        [random]: createCell({ id: random, code: "import random" }),
-      },
+      cells: new Map([
+        [first, createCell({ id: first, code: "first = 1" })],
+        [second, createCell({ id: second, code: "second = 2" })],
+        [duplicate, createCell({ id: duplicate, code: "first = 1" })],
+        [empty, createCell({ id: empty, code: "" })],
+        [math, createCell({ id: math, code: "import math" })],
+        [random, createCell({ id: random, code: "import random" })],
+      ]),
     });
     const document = new CopilotDocument();
     expect(document.assemble("first = 1")).toBe(
@@ -40,14 +42,14 @@ describe("CopilotDocument", () => {
     expect(document.assemble("second = 2")).toBe(
       "import math\nimport random\nfirst = 1\nfirst = 1\nsecond = 2",
     );
-    store.set(notebookAtom, (notebook) => ({
+    seedEditor(store, (notebook) => ({
       ...notebook,
       cellIds: [second, first, duplicate, empty, random, math],
     }));
     expect(document.assemble("second = 2")).toBe(
       "import random\nimport math\nfirst = 1\nfirst = 1\nsecond = 2",
     );
-    store.set(notebookAtom, (notebook) => ({
+    seedEditor(store, (notebook) => ({
       ...notebook,
       cellIds: [second, first, empty, math],
     }));
@@ -62,13 +64,13 @@ describe("CopilotDocument", () => {
     const active = new EditorView({ doc: "pri" });
     const upstream = new EditorView({ doc: "import math" });
     try {
-      store.set(notebookAtom, {
-        ...initialNotebookState(),
+      seedEditor(store, {
+        ...initialEditorFixture(),
         cellIds: [activeId, upstreamId],
-        cellData: {
-          [activeId]: createCell({ id: activeId, code: "pri" }),
-          [upstreamId]: createCell({ id: upstreamId, code: "import math" }),
-        },
+        cells: new Map([
+          [activeId, createCell({ id: activeId, code: "pri" })],
+          [upstreamId, createCell({ id: upstreamId, code: "import math" })],
+        ]),
         cellHandles: {
           [activeId]: { current: { editorView: active } },
           [upstreamId]: { current: { editorView: upstream } },

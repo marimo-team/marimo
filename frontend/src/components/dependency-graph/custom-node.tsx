@@ -30,10 +30,14 @@ const EQUALITY_CHECK = (
 export const CustomNode = memo((props: CustomNodeProps) => {
   const { data, selected } = props; // must match the equality check
   const cell = useAtomValue(data.atom);
-  const cellIndex = useCellIds().indexOf(cell.id);
+  const ids = useCellIds();
   const handleColor = selected ? "var(--gray-9)" : "var(--gray-3)";
   const edgeMarkers = use(EdgeMarkerContext);
 
+  if (!cell) {
+    return null;
+  }
+  const cellIndex = ids.indexOf(cell.id);
   const { width, height } = nodeDimensions(data);
   const isNamed = !isInternalCellName(cell.name);
   const name = displayCellName(cell.name, cellIndex);
@@ -41,7 +45,7 @@ export const CustomNode = memo((props: CustomNodeProps) => {
   // otherwise, since it scales with notebook size.
   const preview =
     !data.expanded && data.defs.length === 0
-      ? extractCellPreview(cell.code).text
+      ? extractCellPreview(cell.code ?? "").text
       : undefined;
 
   return (
@@ -80,7 +84,7 @@ export const CustomNode = memo((props: CustomNodeProps) => {
           </span>
         </div>
         {data.expanded ? (
-          <TinyCode code={cell.code} />
+          <TinyCode code={cell.code ?? "<redacted>"} />
         ) : (
           <div className="flex-1 min-h-0 flex flex-col justify-center px-2 py-1 font-mono text-xs leading-4">
             {data.defs.length > 0 ? (

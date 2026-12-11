@@ -2,7 +2,7 @@
 
 import type { ExecutionOutput as Execution } from "@marimo-team/client/protocol";
 import type { Getter } from "jotai";
-import type { ReducerCellActions } from "./cells";
+import type { CellActions } from "./actions";
 import {
   itemsInOrder,
   startedAt,
@@ -75,7 +75,7 @@ function consoleEntry(
 
 /** Side effects of notebook events shared by the editor and islands. */
 export function consoleObservers(
-  actions: Pick<ReducerCellActions, "addLogs" | "startCellConsole">,
+  actions: Pick<CellActions, "addLogs" | "startCellConsole">,
   onExecution?: (record: Execution) => void,
 ): Pick<
   Parameters<NotebookReplica["connect"]>[1],

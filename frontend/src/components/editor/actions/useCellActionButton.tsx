@@ -43,7 +43,6 @@ import { useCellActions } from "@/core/cells/actions";
 import { showHiddenCodeAtom } from "@/core/cells/editor";
 import { type CellId, SETUP_CELL_ID } from "@/core/cells/ids";
 import { useNotebookDocumentEdit } from "@/core/notebook/document";
-import type { CellData } from "@/core/cells/types";
 import { formatCells } from "@/core/codemirror/format";
 import {
   getCurrentLanguageAdapter,
@@ -70,10 +69,9 @@ import { useSplitCellCallback } from "../cell/useSplitCell";
 import { NameCellInput } from "./name-cell-input";
 import type { ActionButton } from "./types";
 
-export interface CellActionButtonProps extends Pick<
-  CellData,
-  "name" | "config"
-> {
+export interface CellActionButtonProps {
+  name: string;
+  config: CellConfig;
   cellId: CellId;
   status: CellRunStatus;
   /** Whether a cell it depends on is disabled. */

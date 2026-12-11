@@ -1,7 +1,11 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import { atom } from "jotai";
-import { notebookAtom } from "@/core/cells/cells";
+import {
+  readDocumentCells,
+  handlesAtom,
+  cellIdsAtom,
+} from "@/core/cells/cells";
 import type { CellId } from "@/core/cells/ids";
 import { store } from "@/core/state/jotai";
 import { variablesAtom } from "@/core/variables/state";
@@ -10,9 +14,11 @@ import { Objects } from "@/utils/objects";
 import { getCellPythonCode } from "../cell-documents";
 
 export const notebookCellCodes = atom((get) => {
-  const notebook = get(notebookAtom);
+  const notebook = { ...readDocumentCells(get), cellHandles: get(handlesAtom) };
   return Objects.fromEntries(
-    notebook.cellIds.map((id) => [id, getCellPythonCode(id, notebook)]),
+    notebook.cellIds
+      .filter((id) => notebook.cells.get(id)?.code != null)
+      .map((id) => [id, getCellPythonCode(id, notebook)]),
   );
 });
 
@@ -36,12 +42,8 @@ export function sortImportsFirst(codes: string[]) {
   );
 }
 
-const inOrderCellIdsAtom = atom((get) => {
-  const notebook = get(notebookAtom);
-  return notebook.cellIds;
-});
 const topologicalCellIdsAtom = atom((get) => {
-  const cellIds = get(inOrderCellIdsAtom);
+  const cellIds = get(cellIdsAtom);
   const variables = get(variablesAtom);
   return getTopologicalCellIds(cellIds, variables);
 });
@@ -49,7 +51,10 @@ const topologicalCellIdsAtom = atom((get) => {
 export const topologicalCodesAtom = atom((get) => {
   const sortedCellIds = get(topologicalCellIdsAtom);
   const codes = get(notebookCellCodes);
-  return { cellIds: sortedCellIds, codes };
+  return {
+    cellIds: sortedCellIds.filter((id) => Object.hasOwn(codes, id)),
+    codes,
+  };
 });
 
 export function getTopologicalCellIds(cellIds: CellId[], variables: Variables) {

@@ -4,9 +4,10 @@ import { invalidatePackageData } from "@/core/packages/package-data";
 import { atom, useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
 import { useEffect, useLayoutEffect, useMemo } from "react";
 import { toast } from "@/components/ui/use-toast";
-import { notebookAtom, useReducerActions } from "@/core/cells/cells";
+import { readNotebook } from "@/core/cells/cells";
+import { useCellActions } from "@/core/cells/actions";
 import { useStagedAICellsActions } from "@/core/ai/staged-cells";
-import { followDocument } from "@/core/cells/document";
+import { watchEditorDocument } from "@/core/cells/document";
 import { SCRATCH_CELL_ID } from "@/core/cells/ids";
 import { AUTOCOMPLETER } from "@/core/codemirror/completion/Autocompleter";
 import { createDocumentModel } from "@/core/notebook/document";
@@ -83,9 +84,8 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
     showCommandOutput,
     hideConsoleInputs,
     clearDebuggerOutput,
-    reconcileDocument,
     resetCellRuntimes,
-  } = useReducerActions();
+  } = useCellActions();
   const { reconcileStagedCells } = useStagedAICellsActions();
   const { addColumnPreview, addDatasets, removeDatasetsForVariables } =
     useDatasetsActions();
@@ -130,7 +130,7 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
       }
       case "kernel-ready": {
         const layout = handleKernelReady(msg.data, {
-          cells: notebookCells(store.get(notebookAtom)),
+          cells: notebookCells(readNotebook(store.get)),
           resetCellRuntimes,
           setLayoutData,
           setCapabilities,
@@ -426,13 +426,10 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
     const controller = new AbortController();
     documentModel.start({ signal: controller.signal });
     store.set(activeDocumentModelAtom, documentModel);
-    followDocument({
+    watchEditorDocument({
       store,
       model: documentModel,
-      reconcile: (document) => {
-        reconcileDocument(document);
-        reconcileStagedCells(document.order);
-      },
+      onOrderChange: reconcileStagedCells,
       signal: controller.signal,
     });
     return () => {
@@ -441,7 +438,7 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
         store.set(activeDocumentModelAtom, null);
       }
     };
-  }, [documentModel, store, reconcileDocument, reconcileStagedCells]);
+  }, [documentModel, store, reconcileStagedCells]);
 
   // Subscribe before passive connection setup: static/WASM transports can emit synchronously.
   useLayoutEffect(() => {

@@ -1,4 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { editorFixtureAtom } from "@/__mocks__/editor";
 
 import { cellId } from "@/__tests__/branded";
 import { defaultUserConfig } from "@/core/config/config-schema";
@@ -20,8 +21,8 @@ import {
   withCells,
 } from "@/core/notebook/document/__tests__/fixtures";
 import type { Document } from "@/core/notebook/replica";
-import { exportedForTesting, notebookAtom, notebookReducer } from "../cells";
-import { followDocument } from "../document";
+
+import { watchEditorDocument } from "../document";
 import { layoutAtom } from "../layout";
 
 export function setupNotebook(
@@ -29,7 +30,6 @@ export function setupNotebook(
   cells?: Record<string, Protocol.CellOutput | null>,
 ) {
   const store = createStore();
-  store.set(notebookAtom, exportedForTesting.initialNotebookState());
   const { model, documentAtom, stop } = mockDocumentModel(
     store,
     cells ? withCells(documentOf(), cells) : documentOf(),
@@ -41,16 +41,9 @@ export function setupNotebook(
     string,
     readonly [Protocol.ExecutionOutput, Protocol.Output]
   >();
-  followDocument({
+  watchEditorDocument({
     store,
     model,
-    reconcile: (document) =>
-      store.set(notebookAtom, (state) =>
-        notebookReducer(state, {
-          type: "reconcileDocument",
-          payload: document,
-        }),
-      ),
     signal: controller.signal,
   });
   return {
@@ -58,12 +51,12 @@ export function setupNotebook(
     model,
     /** Deliver a document from the host. Edits pending here stay on top. */
     host: (document: Document) => store.set(documentAtom, document),
-    order: () => store.get(notebookAtom).cellIds,
+    order: () => store.get(editorFixtureAtom).cellIds,
     /** The cells of each column, as the page lays them out. */
     columns: () => store.get(layoutAtom).columns.map((column) => column.ids),
     /** The columns' ids, as the page keys them. */
     columnIds: () => store.get(layoutAtom).columns.map((column) => column.id),
-    notebook: () => store.get(notebookAtom),
+    notebook: () => store.get(editorFixtureAtom),
     cellIn: (id: string) =>
       store.get(model.documentAtom)?.cells.get(cellId(id)),
     /** Give a cell an editor, as mounting it would, with a cell's language setup. */
@@ -90,7 +83,7 @@ export function setupNotebook(
           ],
         }),
       });
-      store.get(notebookAtom).cellHandles[id].current = {
+      store.get(editorFixtureAtom).cellHandles[id].current = {
         editorView: view,
       };
       return view;
@@ -107,8 +100,5 @@ export function setupNotebook(
       MockExecutions.seed(store, [...results.values()]);
     },
     visible: () => store.get(layoutAtom).columns[0].visible,
-    /** Apply a reducer action, as `useReducerActions()` does. */
-    dispatch: (action: Parameters<typeof notebookReducer>[1]) =>
-      store.set(notebookAtom, (state) => notebookReducer(state, action)),
   };
 }

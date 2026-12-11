@@ -346,6 +346,9 @@ function editDocument(
 
   function updateCell(id: Protocol.CellId, patch: CellEdit) {
     requireCell(id);
+    if (patch.code !== undefined && confirmed.cells.get(id)?.code === null) {
+      throw new Error("Cannot edit a cell with withheld source");
+    }
     next = editCell(confirmed, next, id, patch);
   }
 

@@ -1,4 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { seedEditor } from "@/__mocks__/editor";
 
 import { createStore } from "jotai";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,7 +14,6 @@ import {
   maybeAddMarimoImport,
   maybeAddMissingImport,
 } from "../add-missing-import";
-import { notebookAtom } from "../cells";
 
 // Mock the getRequestClient function
 const mockRequestClient = MockRequestClient.create();
@@ -26,7 +26,7 @@ const Cell2 = cellId("2");
 
 describe("maybeAddMissingImport", () => {
   beforeEach(() => {
-    store.set(notebookAtom, MockNotebook.notebookState({ cellData: {} }));
+    seedEditor(store, MockNotebook.notebookState({ cells: {} }));
   });
 
   it("skips the import when a cell declares the name", () => {
@@ -52,10 +52,10 @@ describe("maybeAddMissingImport", () => {
     (code) => {
       const appStore = createStore();
 
-      appStore.set(
-        notebookAtom,
+      seedEditor(
+        appStore,
         MockNotebook.notebookState({
-          cellData: {
+          cells: {
             [Cell1]: { code: code },
           },
         }),
@@ -81,10 +81,10 @@ describe("maybeAddMissingImport", () => {
     ]);
     setNotebookAnalysis(appStore, { [Cell1]: { refs: ["mo"] } });
 
-    appStore.set(
-      notebookAtom,
+    seedEditor(
+      appStore,
       MockNotebook.notebookState({
-        cellData: {
+        cells: {
           [Cell1]: { code: "mo.md('hello')" },
         },
       }),
@@ -102,10 +102,10 @@ describe("maybeAddMissingImport", () => {
   it("should not create a new cell if import already exists due to skipIfCodeExists", () => {
     const addImports = [maybeAddMarimoImport, maybeAddAltairImport];
     for (const addImport of addImports) {
-      store.set(
-        notebookAtom,
+      seedEditor(
+        store,
         MockNotebook.notebookState({
-          cellData: {
+          cells: {
             [Cell1]: { code: "import marimo as mo" },
             [Cell2]: { code: "import altair as alt" },
           },

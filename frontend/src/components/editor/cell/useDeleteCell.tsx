@@ -4,7 +4,7 @@ import useEvent from "react-use-event-hook";
 import { UndoButton } from "@/components/buttons/undo-button";
 import { toast } from "@/components/ui/use-toast";
 import { useCellActions } from "@/core/cells/actions";
-import { notebookAtom } from "@/core/cells/cells";
+import { readNotebook } from "@/core/cells/cells";
 import type { CellId } from "@/core/cells/ids";
 import { store } from "@/core/state/jotai";
 
@@ -13,8 +13,8 @@ export function useDeleteCellCallback() {
 
   return useEvent((opts: { cellId: CellId }) => {
     const { cellId } = opts;
-    const notebook = store.get(notebookAtom);
-    const isEmptyCell = (notebook.cellData[cellId]?.code ?? "").trim() === "";
+    const notebook = readNotebook(store.get);
+    const isEmptyCell = (notebook.cells.get(cellId)?.code ?? "").trim() === "";
 
     if (!deleteCells({ cellIds: [cellId] })) {
       return;

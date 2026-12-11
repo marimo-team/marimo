@@ -1,8 +1,13 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import {
+  editorFixtureAtom,
+  seedEditor,
+  initialEditorFixture,
+} from "@/__mocks__/editor";
 
 import type { JSONRPCMessage } from "@marimo-team/codemirror-languageserver";
 import { beforeEach, describe, expect, it } from "vitest";
-import { initialNotebookState, notebookAtom } from "@/core/cells/cells";
+
 import { store } from "@/core/state/jotai";
 import { handleLogMessage } from "../log-messages";
 
@@ -16,7 +21,7 @@ function logMessage(type: number, message: string): JSONRPCMessage {
 
 describe("handleLogMessage", () => {
   beforeEach(() => {
-    store.set(notebookAtom, initialNotebookState());
+    seedEditor(store, initialEditorFixture());
   });
 
   it("adds a log for each message, erroring on Error and Warning", () => {
@@ -24,7 +29,7 @@ describe("handleLogMessage", () => {
     handleLogMessage("pylsp", logMessage(2, "plugin not installed"));
     handleLogMessage("pylsp", logMessage(3, "indexing"));
 
-    expect(store.get(notebookAtom).cellLogs.flat()).toMatchObject([
+    expect(store.get(editorFixtureAtom).cellLogs.flat()).toMatchObject([
       { level: "stderr", message: "failed to start" },
       { level: "stderr", message: "plugin not installed" },
       {
@@ -48,6 +53,6 @@ describe("handleLogMessage", () => {
       params: { type: 1 },
     } as JSONRPCMessage);
 
-    expect(store.get(notebookAtom).cellLogs).toEqual([]);
+    expect(store.get(editorFixtureAtom).cellLogs).toEqual([]);
   });
 });

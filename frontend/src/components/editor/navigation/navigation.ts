@@ -13,7 +13,7 @@ import { mergeProps, useFocusWithin, useKeyboard } from "react-aria";
 import { DATA_FOR_CELL_ID } from "@/components/data-table/cell-utils";
 import { aiCompletionCellAtom } from "@/core/ai/state";
 import { maybeAddMarimoImport } from "@/core/cells/add-missing-import";
-import { notebookAtom } from "@/core/cells/cells";
+import { readNotebook } from "@/core/cells/cells";
 import { hideShownCodeAtom, showHiddenCodeAtom } from "@/core/cells/editor";
 import {
   columnOf,
@@ -453,7 +453,9 @@ export function useCellNavigationProps(
         "cell.hideCode": addSingleHandler((cellIds) => {
           // Get the cell configs
           const cellConfigs = cellIds.map((cellId) => {
-            const cellConfig = store.get(notebookAtom).cellData[cellId]?.config;
+            const cellConfig = readNotebook(store.get).cells.get(
+              cellId,
+            )?.config;
             if (!cellConfig) {
               return null;
             }

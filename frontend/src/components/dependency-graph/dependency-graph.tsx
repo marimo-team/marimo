@@ -5,7 +5,7 @@ import { type Atom, atom, useAtom } from "jotai";
 import React from "react";
 import { ReactFlowProvider } from "reactflow";
 import type { CellId } from "@/core/cells/ids";
-import type { CellData } from "@/core/cells/types";
+import type { EditableCell } from "@/core/notebook/document";
 import type { Variables } from "@/core/variables/types";
 import { DependencyGraphTree } from "./dependency-graph-tree";
 import { GraphToolbar } from "./panels";
@@ -17,7 +17,7 @@ import "./dependency-graph.css";
 interface Props {
   cellIds: CellId[];
   variables: Variables;
-  cellAtoms: Atom<CellData>[];
+  cellAtoms: Atom<EditableCell | undefined>[];
   children?: React.ReactNode;
 }
 

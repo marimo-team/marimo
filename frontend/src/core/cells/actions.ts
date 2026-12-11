@@ -18,7 +18,6 @@ import {
   runningCellIds,
 } from "@/core/executions";
 import type { EditableDocument } from "@/core/notebook/document";
-import { Logger } from "@/utils/Logger";
 import { clamp } from "@/utils/math";
 import { prepareCellCodeUpdate } from "../codemirror/language/cell-code";
 import { splitEditor } from "../codemirror/language/utils";
@@ -45,9 +44,16 @@ import {
 import {
   type DeletedCell,
   getNotebookActionsForStore,
-  notebookAtom,
   notebookReducer,
-  releaseCellAtoms,
+  notebookAtom,
+  resetCellRuntimesAtom,
+  foldAllAtom,
+  unfoldAllAtom,
+  handlesAtom,
+  cellIdsAtom,
+  historyAtom,
+  scrollKeyAtom,
+  documentCellAtom,
 } from "./cells";
 import { resolveColumns } from "./columns";
 import { consoleExecution } from "./execution-console";
@@ -178,7 +184,7 @@ export const createCellAtom = atom(
 export const setCellCodeAtom = atom(
   null,
   (get, set, { cellId, code }: { cellId: CellId; code: string }): void => {
-    if (!documentOf(get).cells.has(cellId)) {
+    if (documentOf(get).cells.get(cellId)?.code == null) {
       return;
     }
     set(modelOf(get).editAtom, (tx) => tx.setCode(cellId, code));
@@ -193,8 +199,8 @@ export const setCellCodeAtom = atom(
 export const splitCellAtom = atom(
   null,
   (get, set, { cellId }: { cellId: CellId }): CellId | null => {
-    const view = get(notebookAtom).cellHandles[cellId]?.current?.editorView;
-    if (!view) {
+    const view = get(handlesAtom)[cellId]?.current?.editorView;
+    if (!view || documentOf(get).cells.get(cellId)?.code == null) {
       return null;
     }
     const { beforeCursorCode, afterCursorCode } = splitEditor(view);
@@ -207,7 +213,7 @@ export const splitCellAtom = atom(
       tx.setCode(cellId, beforeCursorCode);
       tx.createCell({ id, code: afterCursorCode }, { after: cellId });
     });
-    clearOutput(get, set, cellId);
+    set(clearCellOutputAtom, { cellId });
     focusWhenMounted(set, id);
     return id;
   },
@@ -225,7 +231,10 @@ export const undoSplitCellAtom = atom(
       snapshot,
     }: { cellId: CellId; newCellId: CellId; snapshot: string },
   ): void => {
-    const view = get(notebookAtom).cellHandles[cellId]?.current?.editorView;
+    if (documentOf(get).cells.get(cellId)?.code == null) {
+      return;
+    }
+    const view = get(handlesAtom)[cellId]?.current?.editorView;
     const update = view && prepareCellCodeUpdate(view.state, snapshot);
     if (view && update) {
       view.dispatch(update);
@@ -237,15 +246,9 @@ export const undoSplitCellAtom = atom(
         tx.deleteCell(newCellId);
       }
     });
-    releaseCellAtoms(newCellId);
-    clearOutput(get, set, cellId);
+    set(clearCellOutputAtom, { cellId });
   },
 );
-
-/** The output belonged to the code before the change; neither version has run. */
-function clearOutput(get: Getter, set: Setter, cellId: CellId): void {
-  clearOutputs({ get, set }, [cellId]);
-}
 
 /**
  * Hide what `cellIds` show, in the output area and the console.
@@ -295,7 +298,7 @@ export const clearCellOutputAtom = atom(
 
 /** Clear every cell's output. */
 export const clearAllCellOutputsAtom = atom(null, (get, set): void => {
-  clearOutputs({ get, set }, get(notebookAtom).cellIds);
+  clearOutputs({ get, set }, get(cellIdsAtom));
 });
 
 /**
@@ -333,14 +336,13 @@ export const moveToNextCellAtom = atom(
 function focusOnPage(
   get: Getter,
   cellId: CellId,
-  codeFocus: "top" | "bottom" | undefined,
+  codeFocus?: "top" | "bottom",
 ): void {
-  const notebook = get(notebookAtom);
   focusAndScrollCellIntoView({
     cellId,
-    cell: notebook.cellHandles[cellId],
+    cell: get(handlesAtom)[cellId],
     isCodeHidden: isCodeHidden(
-      notebook.cellData[cellId]?.config.hide_code,
+      get(documentCellAtom(cellId))?.config.hide_code,
       get(shownHiddenCodeAtom),
       cellId,
     ),
@@ -348,6 +350,14 @@ function focusOnPage(
     variableName: undefined,
   });
 }
+
+const scrollToTargetAtom = atom(null, (get, set) => {
+  const id = get(scrollKeyAtom);
+  if (id !== null) {
+    focusOnPage(get, id);
+    set(scrollKeyAtom, null);
+  }
+});
 
 /** Focus the visible cell before, after, or at `cellId` within its column. */
 export const focusCellAtom = atom(
@@ -374,7 +384,7 @@ export const focusTopCellAtom = atom(null, (get): void => {
   if (first === undefined) {
     return;
   }
-  focusOnPage(get, first, undefined);
+  focusOnPage(get, first);
   scrollToTop();
 });
 
@@ -384,7 +394,7 @@ export const focusBottomCellAtom = atom(null, (get): void => {
   if (last === undefined) {
     return;
   }
-  focusOnPage(get, last, undefined);
+  focusOnPage(get, last);
   scrollToBottom();
 });
 
@@ -432,7 +442,7 @@ export const collapseAllCellsAtom = atom(null, (get, set): void => {
   set(
     collapsedAtom,
     new Set(
-      get(notebookAtom).cellIds.filter((id) =>
+      get(cellIdsAtom).filter((id) =>
         canCollapseOutline(get(cellOutlineAtom(id))),
       ),
     ),
@@ -456,7 +466,7 @@ export const showCellIfHiddenAtom = atom(
 export const addSetupCellAtom = atom(
   null,
   (get, set, { code }: { code?: string } = {}): void => {
-    const { cellIds } = get(notebookAtom);
+    const cellIds = get(cellIdsAtom);
     if (cellIds.includes(SETUP_CELL_ID)) {
       focusWhenMounted(set, SETUP_CELL_ID);
       return;
@@ -485,9 +495,10 @@ export const addOrAppendSetupCellAtom = atom(
       set(addSetupCellAtom, { code });
       return;
     }
-    // Withheld source keeps the code this client has.
-    const existing =
-      setup.code ?? get(notebookAtom).cellData[SETUP_CELL_ID]?.code ?? "";
+    const existing = setup.code;
+    if (existing === null) {
+      return;
+    }
     set(setCellCodeAtom, {
       cellId: SETUP_CELL_ID,
       code: existing.trim() ? `${existing.trimEnd()}\n\n${code}` : code,
@@ -503,14 +514,8 @@ export const deleteCellsAtom = atom(
   null,
   (get, set, { cellIds }: { cellIds: CellId[] }): boolean => {
     const document = documentOf(get);
-    const notebook = get(notebookAtom);
+    const handles = get(handlesAtom);
     const requested = new Set(cellIds);
-    for (const id of cellIds) {
-      if (!document.cells.has(id)) {
-        // Expected for kernel-only cells or a cell another client removed.
-        Logger.warn("Skipping delete for missing cellId", { cellId: id });
-      }
-    }
     const order = document.order;
     const deleting = order.flatMap((id) => {
       const cell = document.cells.get(id);
@@ -525,25 +530,27 @@ export const deleteCellsAtom = atom(
     const gone = new Set(deleting.map((cell) => cell.id));
     const firstSurvivor = order.find((id) => !gone.has(id));
 
-    const cells: DeletedCell[] = deleting.map((cell) => {
-      const id = cell.id;
+    const cells: DeletedCell[] = [];
+    for (const { id, code, name, config } of deleting) {
+      if (code === null) {
+        return false;
+      }
       const index = order.indexOf(id);
-      const code = cell.code ?? notebook.cellData[id]?.code ?? "";
-      const editorView = notebook.cellHandles[id]?.current?.editorView;
+      const editorView = handles[id]?.current?.editorView;
       const serializedEditorState: SerializedEditorState | null =
         editorView?.state.toJSON({ history: historyField }) ?? null;
       if (serializedEditorState) {
         serializedEditorState.doc = code;
       }
-      return {
-        cell: { id, code, name: cell.name, config: cell.config },
+      cells.push({
+        cell: { id, code, name, config },
         // Anchor to the cell before it, which undo restores first if it is
         // also being deleted. The first cell anchors to the next survivor.
         placement:
           index > 0 ? { after: order[index - 1] } : { before: firstSurvivor },
         serializedEditorState,
-      };
-    });
+      });
+    }
 
     // Focus the nearest visible survivor in the column, looking up before down.
     const first = deleting[0].id;
@@ -581,9 +588,6 @@ export const deleteCellsAtom = atom(
         tx.deleteCell(id);
       }
     });
-    for (const id of gone) {
-      releaseCellAtoms(id);
-    }
     set(shownHiddenCodeAtom, (cells) =>
       cells.size === 0
         ? cells
@@ -594,26 +598,20 @@ export const deleteCellsAtom = atom(
         ? new Map([...states].filter(([id]) => !gone.has(id)))
         : states,
     );
-    set(notebookAtom, (state) => ({
-      ...state,
-      history: [...state.history, { type: "delete", cells }],
-      scrollKey,
-    }));
+    set(historyAtom, (history) => [...history, { type: "delete", cells }]);
+    set(scrollKeyAtom, scrollKey);
     return true;
   },
 );
 
 /** Undo the last deletion or move. */
 export const undoDeleteCellAtom = atom(null, (get, set): void => {
-  const last = get(notebookAtom).history.at(-1);
+  const last = get(historyAtom).at(-1);
   if (last === undefined) {
     return;
   }
   if (last.type === "move") {
-    set(notebookAtom, (state) => ({
-      ...state,
-      history: state.history.slice(0, -1),
-    }));
+    set(historyAtom, (history) => history.slice(0, -1));
     placeCells(get, set, last.cellIds, last.placements);
     focusWhenMounted(set, last.cellIds[0]);
     return;
@@ -644,11 +642,8 @@ export const undoDeleteCellAtom = atom(null, (get, set): void => {
     }
     return next;
   });
-  set(notebookAtom, (state) => ({
-    ...state,
-    history: state.history.slice(0, -1),
-    scrollKey: last.cells[0].cell.id,
-  }));
+  set(historyAtom, (history) => history.slice(0, -1));
+  set(scrollKeyAtom, last.cells[0].cell.id);
 });
 
 function bindCellActions(store: JotaiStore) {
@@ -659,15 +654,12 @@ function bindCellActions(store: JotaiStore) {
     (...args: Args) =>
       store.set(atom, ...args);
 
-  const {
-    addLogs: _addLogs,
-    reconcileDocument: _reconcileDocument,
-    resetCellRuntimes: _resetCellRuntimes,
-    ...operations
-  } = getNotebookActionsForStore(store);
-
   return {
-    ...operations,
+    ...getNotebookActionsForStore(store),
+    resetCellRuntimes: bind(resetCellRuntimesAtom),
+    scrollToTarget: bind(scrollToTargetAtom),
+    foldAll: bind(foldAllAtom),
+    unfoldAll: bind(unfoldAllAtom),
     createCell: bind(createCellAtom),
     moveToNextCell: bind(moveToNextCellAtom),
     addSetupCell: bind(addSetupCellAtom),
@@ -709,7 +701,10 @@ const actionsByStore = new WeakMap<JotaiStore, CellActions>();
 
 /** Notebook operations shared by components using the same store. */
 export function useCellActions(): CellActions {
-  const store = useStore();
+  return getCellActions(useStore());
+}
+
+export function getCellActions(store: JotaiStore): CellActions {
   let actions = actionsByStore.get(store);
   if (!actions) {
     actions = bindCellActions(store);
@@ -723,7 +718,7 @@ export function notebookScrollToRunning() {
   const running = new Set(
     runningCellIds(store.get(cellExecutionInputsAtom).executions),
   );
-  const cellId = store.get(notebookAtom).cellIds.find((id) => running.has(id));
+  const cellId = store.get(cellIdsAtom).find((id) => running.has(id));
   if (!cellId) {
     return;
   }

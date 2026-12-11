@@ -53,7 +53,7 @@ function parsedCodeOf(cellId: CellId, code: string): ParsedCode {
 
 /** The documents of cells on the page, in notebook order. */
 export function getCellDocuments(): CellDocument[] {
-  const { cellIds, cellData, cellHandles } = getNotebook();
+  const { cellIds, cells, cellHandles } = getNotebook();
   const present = new Set(cellIds);
   for (const cellId of parsedByCell.keys()) {
     if (!present.has(cellId)) {
@@ -70,7 +70,10 @@ export function getCellDocuments(): CellDocument[] {
       continue;
     }
     const view = handle.editorView;
-    const source = cellData[cellId].code;
+    const source = cells.get(cellId)?.code;
+    if (source == null) {
+      continue;
+    }
     const { adapter, text, metadata } = parsedCodeOf(cellId, source);
     const state = view?.state ?? EditorState.create({ doc: text });
     documents.push({
@@ -95,12 +98,14 @@ export function getCellDocuments(): CellDocument[] {
 /** A mounted editor's code is ahead of the notebook store while the user types. */
 export function getCellPythonCode(
   cellId: CellId,
-  notebook: NotebookState = getNotebook(),
+  notebook: Pick<NotebookState, "cells" | "cellHandles"> = getNotebook(),
 ): string {
+  const source = notebook.cells.get(cellId)?.code;
+  if (source == null) {
+    return "";
+  }
   const view = notebook.cellHandles[cellId]?.current?.editorView;
-  return view
-    ? getCellCode(view.state)
-    : (notebook.cellData[cellId]?.code ?? "");
+  return view ? getCellCode(view.state) : source;
 }
 
 /**
@@ -118,9 +123,13 @@ export function writeCellCode(
   } = {},
 ): void {
   const { userEvent, effects, initialize } = options;
-  const view = getNotebook().cellHandles[cellId]?.current?.editorView;
+  const notebook = getNotebook();
+  if (notebook.cells.get(cellId)?.code == null) {
+    return;
+  }
+  const view = notebook.cellHandles[cellId]?.current?.editorView;
   if (!view) {
-    if (getNotebook().cellData[cellId]?.code !== code) {
+    if (notebook.cells.get(cellId)?.code !== code) {
       store.set(setCellCodeAtom, { cellId, code });
     }
     return;

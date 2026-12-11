@@ -11,7 +11,7 @@ import type { CellId } from "@marimo-team/client/protocol";
 import { atom, createStore } from "jotai/vanilla";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cellId as brandedCellId } from "@/__tests__/branded";
-import { createNotebookActions } from "@/core/cells/cells";
+import { getCellActions } from "@/core/cells/actions";
 import { OverridingHotkeyProvider } from "@/core/hotkeys/hotkeys";
 import { cellActionsState } from "../../../codemirror/cells/state";
 import { cellConfigExtension } from "../../../codemirror/config/extension";
@@ -65,7 +65,7 @@ function languages(id: CellId) {
   } as const;
   return [
     cellActionsState.of({
-      ...createNotebookActions(vi.fn()),
+      ...getCellActions(createStore()),
       toggleHideCode: () => false,
       askAiAboutCell: () => undefined,
       aiCellCompletion: () => false,

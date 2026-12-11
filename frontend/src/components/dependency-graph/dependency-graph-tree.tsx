@@ -27,7 +27,7 @@ import {
 } from "@/components/dependency-graph/custom-node";
 import { lastFocusedCellIdAtom } from "@/core/cells/focus";
 import type { CellId } from "@/core/cells/ids";
-import type { CellData } from "@/core/cells/types";
+import type { EditableCell } from "@/core/notebook/document";
 import { notebookAnalysisAtom } from "@/core/session/active-notebook";
 import { store } from "@/core/state/jotai";
 import type { Variables } from "@/core/variables/types";
@@ -49,7 +49,7 @@ import { useFitToViewOnDimensionChange } from "./utils/useFitToViewOnDimensionCh
 interface Props {
   cellIds: CellId[];
   variables: Variables;
-  cellAtoms: Atom<CellData>[];
+  cellAtoms: Atom<EditableCell | undefined>[];
   layoutDirection: LayoutDirection;
   settings: GraphSettings;
 }
@@ -159,7 +159,7 @@ export const DependencyGraphTree: React.FC<PropsWithChildren<Props>> = ({
         atom((get) =>
           cellIds
             .map((cellId, index) => {
-              const code = get(cellAtoms[index]).code;
+              const code = get(cellAtoms[index])?.code ?? "";
               if (expandedIds.has(cellId)) {
                 return `e${code.trim().split("\n").length}`;
               }

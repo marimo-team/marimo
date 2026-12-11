@@ -3,7 +3,7 @@
 import type { Completion } from "@codemirror/autocomplete";
 import { createRoot } from "react-dom/client";
 import { dbDisplayName } from "@/components/databases/display";
-import { cellDataAtom } from "@/core/cells/cells";
+import { documentCellAtom } from "@/core/cells/cells";
 import type { CellId } from "@/core/cells/ids";
 import { LanguageAdapters } from "@/core/codemirror/language/LanguageAdapters";
 import { renderDatasourceInfo } from "@/core/codemirror/language/languages/sql/renderers";
@@ -160,7 +160,7 @@ export function getDatasourceContext(
   cellId: CellId,
   store: JotaiStore,
 ): string | null {
-  const cellData = store.get(cellDataAtom(cellId));
+  const cellData = store.get(documentCellAtom(cellId));
   const code = cellData?.code;
   if (!code || code.trim() === "") {
     return null;

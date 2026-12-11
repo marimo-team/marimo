@@ -23,3 +23,5 @@ export {
   type EditableDocument,
 } from "./model";
 export type { Placement } from "./draft";
+
+export { selectCell, selectOrder } from "./select";

@@ -5,7 +5,7 @@
 import type { Getter, Setter } from "jotai";
 import type { DocumentModel, EditableDocument } from "@/core/notebook/document";
 import { activeDocumentModelAtom } from "../session/active-notebook";
-import { notebookAtom } from "./cells";
+import { scrollKeyAtom } from "./cells";
 import type { CellId } from "./ids";
 
 export function modelOf(get: Getter): DocumentModel {
@@ -26,5 +26,5 @@ export function documentOf(get: Getter): EditableDocument {
 
 /** Scroll to and focus the cell once it mounts. */
 export function focusWhenMounted(set: Setter, cellId: CellId): void {
-  set(notebookAtom, (state) => ({ ...state, scrollKey: cellId }));
+  set(scrollKeyAtom, cellId);
 }

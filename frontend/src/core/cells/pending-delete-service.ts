@@ -6,7 +6,7 @@ import {
   useDeleteCellCallback,
   useDeleteManyCellsCallback,
 } from "@/components/editor/cell/useDeleteCell";
-import { notebookAtom } from "@/core/cells/cells";
+import { readNotebook } from "@/core/cells/cells";
 import type { CellId } from "@/core/cells/ids";
 import { cellExecutionInputsAtom, cellExecutionView } from "@/core/executions";
 import { createKeyedSelectorHook } from "@/core/state/create-keyed-selector-hook";
@@ -50,12 +50,14 @@ const {
     },
   ) => {
     const { cellIds, deleteCell, deleteManyCells, store } = action;
-    const notebook = store.get(notebookAtom);
+    const notebook = readNotebook(store.get);
     const executions = store.get(cellExecutionInputsAtom);
     const variables = store.get(variablesAtom);
 
     const emptyCells = new Set(
-      notebook.cellIds.filter((id) => notebook.cellData[id].code.trim() === ""),
+      notebook.cellIds.filter(
+        (id) => notebook.cells.get(id)?.code?.trim() === "",
+      ),
     );
 
     const entries = new Map<CellId, PendingDeleteEntry>();

@@ -14,13 +14,13 @@ import { Objects } from "@/utils/objects";
  * The `expand_output` config changes needed to expand or clamp every output.
  */
 export function outputExpansionConfigs(
-  notebook: Pick<NotebookState, "cellIds" | "cellData">,
+  notebook: Pick<NotebookState, "cellIds" | "cells">,
   outputOf: (cellId: CellId) => CellOutput | null,
   expanded: boolean,
 ): Record<CellId, Partial<CellConfig>> {
   const configs: Record<CellId, Partial<CellConfig>> = {};
   for (const cellId of notebook.cellIds) {
-    const cell = notebook.cellData[cellId];
+    const cell = notebook.cells.get(cellId);
     if (
       cell === undefined ||
       (cell.config.expand_output ?? false) === expanded

@@ -29,7 +29,6 @@ import {
   useScratchOutput,
 } from "@/core/executions";
 import { useRequestClient } from "@/core/network/requests";
-import type { CellConfig } from "@/core/network/types";
 import { LazyAnyLanguageCodeMirror } from "@/plugins/impl/code/LazyAnyLanguageCodeMirror";
 import { useTheme } from "@/theme/useTheme";
 import { cn } from "@/utils/cn";
@@ -54,7 +53,9 @@ import {
 } from "./scratchpad-history";
 import { scratchpadCodeAtom } from "./state";
 
-const scratchpadCellConfig: CellConfig = {
+const scratchpadCellConfig = {
+  column: null,
+  expand_output: false,
   hide_code: false,
   disabled: false,
 };

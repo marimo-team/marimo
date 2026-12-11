@@ -21,7 +21,7 @@ import {
 import { menuItemVariants } from "@/components/ui/menu-items";
 import { toast } from "@/components/ui/use-toast";
 import { useRestoreFocus } from "@/components/ui/use-restore-focus";
-import { useCellData, useCellRuntime } from "@/core/cells/cells";
+import { useDocumentCell, useCellRuntime } from "@/core/cells/cells";
 import { CellOutputId } from "@/core/cells/ids";
 import { isOutputEmpty } from "@/core/cells/outputs";
 import { useCellExecution, useCellOutput } from "@/core/executions";
@@ -167,15 +167,15 @@ const CellMenuContent = ({
   restoreFocus: ReturnType<typeof useRestoreFocus>;
   onClosed: () => void;
 }) => {
-  const cellData = useCellData(cellId);
+  const cellData = useDocumentCell(cellId);
   const cellRuntime = useCellRuntime(cellId);
   const execution = useCellExecution(cellId);
   const output = useCellOutput(cellId);
   const actions = useCellActionButtons({
     cell: {
       cellId: cellId,
-      name: cellData.name,
-      config: cellData.config,
+      name: cellData?.name ?? "_",
+      config: cellData?.config ?? {},
       status: execution.status,
       blocked: execution.blocked,
       hasOutput: !isOutputEmpty(output),

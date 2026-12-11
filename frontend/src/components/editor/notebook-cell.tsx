@@ -1,4 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import type { EditableCell } from "@/core/notebook/document";
 import { closeCompletion, completionStatus } from "@codemirror/autocomplete";
 import type { EditorView } from "@codemirror/view";
 import clsx from "clsx";
@@ -52,7 +53,7 @@ import type { CellConfig } from "@/core/network/types";
 import { useResizeObserver } from "@/hooks/useResizeObserver";
 import { cn } from "@/utils/cn";
 import {
-  useCellData,
+  useDocumentCell,
   useCellHandle,
   useCellRuntime,
 } from "../../core/cells/cells";
@@ -266,6 +267,7 @@ const CellComponent = (props: CellProps) => {
 
   Logger.debug("Rendering Cell", cellId);
 
+  const cell = useDocumentCell(cellId);
   const editorView = useRef<EditorView | null>(null);
 
   // An imperative interface to the code editor
@@ -279,10 +281,14 @@ const CellComponent = (props: CellProps) => {
     [editorView],
   );
 
+  if (!cell) {
+    return null;
+  }
   if (cellId === SETUP_CELL_ID) {
     return (
       <SetupCellComponent
         {...props}
+        cell={cell}
         cellId={cellId}
         editorView={editorView}
         setEditorView={(ev) => {
@@ -298,6 +304,7 @@ const CellComponent = (props: CellProps) => {
     return (
       <EditableCellComponent
         {...props}
+        cell={cell}
         cellId={cellId}
         editorView={editorView}
         setEditorView={(ev) => {
@@ -307,13 +314,15 @@ const CellComponent = (props: CellProps) => {
     );
   }
 
-  return <ReadonlyCellComponent cellId={cellId} />;
+  return <ReadonlyCellComponent cellId={cellId} name={cell.name} />;
 };
 
 const ReadonlyCellComponent = forwardRef(
-  (props: { cellId: CellId }, ref: React.ForwardedRef<HTMLDivElement>) => {
+  (
+    props: { cellId: CellId; name: string },
+    ref: React.ForwardedRef<HTMLDivElement>,
+  ) => {
     const { cellId } = props;
-    const cellData = useCellData(cellId);
     const output = useCellOutput(cellId);
     const { execution, freshness } = useCellPresentation(cellId);
     const errored = execution.outcome === "failed";
@@ -342,7 +351,7 @@ const ReadonlyCellComponent = forwardRef(
         tabIndex={-1}
         ref={ref}
         className={className}
-        {...cellDomProps(cellId, cellData.name)}
+        {...cellDomProps(cellId, props.name)}
       >
         <OutputArea
           allowExpand={false}
@@ -361,6 +370,7 @@ ReadonlyCellComponent.displayName = "ReadonlyCellComponent";
 
 const EditableCellComponent = ({
   theme,
+  cell: cellData,
   showPlaceholder,
   cellId,
   mode,
@@ -372,11 +382,11 @@ const EditableCellComponent = ({
   editorView,
   setEditorView,
 }: CellProps & {
+  cell: EditableCell;
   editorView: React.RefObject<EditorView | null>;
   setEditorView: (view: EditorView) => void;
 }) => {
   const cellRef = useRef<HTMLDivElement>(null);
-  const cellData = useCellData(cellId);
   const cellRuntime = useCellRuntime(cellId);
   const reusable = useReusableDefinition(cellId);
   const output = useCellOutput(cellId);
@@ -401,7 +411,7 @@ const EditableCellComponent = ({
   const [editorLanguageAdapter, setLanguageAdapter] =
     useState<LanguageAdapterType>();
   const parsedCode = useMemo(
-    () => parseCellCode(cellData.code),
+    () => parseCellCode(cellData.code ?? ""),
     [cellData.code],
   );
   const languageAdapter = editorLanguageAdapter ?? parsedCode.adapter.type;
@@ -943,6 +953,7 @@ CellToolbar.displayName = "CellToolbar";
  */
 const SetupCellComponent = ({
   theme,
+  cell: cellData,
   showPlaceholder,
   cellId,
   mode,
@@ -952,11 +963,11 @@ const SetupCellComponent = ({
   editorView,
   setEditorView,
 }: CellProps & {
+  cell: EditableCell;
   editorView: React.RefObject<EditorView | null>;
   setEditorView: (view: EditorView) => void;
 }) => {
   const cellRef = useRef<HTMLDivElement>(null);
-  const cellData = useCellData(cellId);
   const cellRuntime = useCellRuntime(cellId);
   const output = useCellOutput(cellId);
   const { execution, freshness } = useCellPresentation(cellId);

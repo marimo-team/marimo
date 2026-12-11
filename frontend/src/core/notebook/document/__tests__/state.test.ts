@@ -89,6 +89,26 @@ describe("document model", () => {
     ]);
   });
 
+  it("rejects code edits to withheld cells and accepts edits to empty cells", () => {
+    const { edit, store, changesAtom } = setup(
+      withCells(document(), {
+        c1: cell("c1", "", { code: null }),
+        c2: cell("c2", ""),
+      }),
+    );
+    expect(() =>
+      edit((tx) => {
+        tx.setCode(C2, "partial");
+        tx.setCode(C1, "replacement");
+      }),
+    ).toThrow("withheld");
+    expect(store.get(changesAtom)).toEqual([]);
+    edit((tx) => tx.setCode(C2, "available"));
+    expect(store.get(changesAtom)).toMatchObject([
+      { cell: { id: C2, code: "available" } },
+    ]);
+  });
+
   it("rebases a local order onto the latest host order and its precondition", () => {
     const { store, source, orderAtom, changesAtom, edit } = setup();
     edit((tx) => tx.setOrder([C2, C1]));
