@@ -93,32 +93,32 @@ describe("deferred notebook preview", () => {
     }
   });
 
-  it.each(["changed", "deleted", "other notebook", "hidden source"] as const)(
-    "refuses a %s target",
-    async (change) => {
-      const { preview, ready, live, liveCell } = example();
-      const first = preview.runCell("a");
-      if (change === "deleted") {
-        live.cells.delete(liveCell.id);
-      }
-      if (change === "changed") {
-        liveCell.code = "2 + 2";
-      }
-      if (change === "hidden source") {
-        liveCell.code = null;
-      }
-      if (change === "other notebook") {
-        live.notebookKey = "other";
-      }
-      ready.resolve(live);
-      await expect(first).rejects.toThrow(
-        change === "other notebook"
-          ? "active notebook changed"
-          : "saved cell has changed",
-      );
-      expect(live.client.run).not.toHaveBeenCalled();
-    },
-  );
+  it.each([
+    ["changed", { code: "2 + 2" }],
+    ["deleted", null],
+    ["hidden source", { code: null }],
+    ["renamed", { name: "renamed" }],
+  ] as const)("refuses a %s cell after admission", async (_, change) => {
+    const { preview, ready, live, liveCell } = example();
+    const run = preview.runCell("a");
+    if (change === null) {
+      live.cells.delete(liveCell.id);
+    } else {
+      live.cells.set(liveCell.id, { ...liveCell, ...change });
+    }
+    ready.resolve(live);
+    await expect(run).rejects.toThrow("saved cell has changed");
+    expect(live.client.run).not.toHaveBeenCalled();
+  });
+
+  it("rejects admission to a different notebook", async () => {
+    const { preview, ready, live } = example();
+    ready.resolve({ ...live, notebookKey: "other" });
+    await expect(preview.runCell("a")).rejects.toThrow(
+      "active notebook changed",
+    );
+    expect(live.client.run).not.toHaveBeenCalled();
+  });
 
   it("drops the pending gesture when navigation aborts admission", async () => {
     const { preview, controller, ready, live } = example();
@@ -140,6 +140,7 @@ describe("deferred notebook preview", () => {
     expect(open).toHaveBeenCalledTimes(2);
     expect(live.client.run).toHaveBeenCalledOnce();
   });
+
   it("rejects unavailable saved cells before admission", async () => {
     const { preview, open } = example({ code: null });
     await expect(preview.runCell("a")).rejects.toThrow("cannot run");
@@ -155,10 +156,15 @@ describe("deferred notebook preview", () => {
     expect(open).not.toHaveBeenCalled();
   });
 
-  it("refuses a cell disabled while admission was pending", async () => {
+  it.each([
+    { disabled: true },
+    { hide_code: true },
+    { column: 1 },
+    { expand_output: true },
+  ])("refuses a cell reconfigured during admission (%o)", async (change) => {
     const { preview, ready, live, liveCell } = example();
     const run = preview.runCell("a");
-    liveCell.config = { ...liveCell.config, disabled: true };
+    liveCell.config = { ...liveCell.config, ...change };
     ready.resolve(live);
     await expect(run).rejects.toThrow("saved cell has changed");
     expect(live.client.run).not.toHaveBeenCalled();

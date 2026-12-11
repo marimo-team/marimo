@@ -2,6 +2,7 @@
 
 import type { NotebookClient } from "@marimo-team/client";
 import type { CellOutput } from "@marimo-team/client/protocol";
+import { dequal as isEqual } from "dequal";
 import {
   createStaticNotebookBackend,
   type StaticNotebookSnapshot,
@@ -25,26 +26,15 @@ export function createDeferredPreview(
   snapshot: StaticNotebookSnapshot,
   host: PreviewHost,
 ) {
+  const { signal } = host;
   let opening: Promise<LiveNotebook> | undefined;
   const unconfirmed = new Set<string>();
   const runs = new Map<string, ReturnType<NotebookClient["run"]>>();
 
   function activate() {
-    host.signal.throwIfAborted();
+    signal.throwIfAborted();
     opening ??= Promise.resolve()
-      .then(() => {
-        host.signal.throwIfAborted();
-        return host.open(host.signal);
-      })
-      .then((live) => {
-        host.signal.throwIfAborted();
-        if (live.notebookKey !== host.notebookKey) {
-          throw new Error(
-            "The active notebook changed. Open it again to run this cell.",
-          );
-        }
-        return live;
-      })
+      .then(openNotebook)
       .catch((error: unknown) => {
         opening = undefined;
         throw error;
@@ -52,31 +42,37 @@ export function createDeferredPreview(
     return opening;
   }
 
+  async function openNotebook() {
+    signal.throwIfAborted();
+    const live = await host.open(signal);
+    signal.throwIfAborted();
+    if (live.notebookKey !== host.notebookKey) {
+      throw new Error(
+        "The active notebook changed. Open it again to run this cell.",
+      );
+    }
+    return live;
+  }
+
   async function runSavedCell(saved: CellOutput) {
     const live = await activate();
-    host.signal.throwIfAborted();
+    signal.throwIfAborted();
     const cell = live.cells.get(saved.id);
     if (
       !cell ||
-      cell.code === null ||
       cell.code !== saved.code ||
       cell.name !== saved.name ||
-      cell.config.disabled ||
-      cell.config.hide_code !== saved.config.hide_code ||
-      cell.config.column !== saved.config.column ||
-      cell.config.expand_output !== saved.config.expand_output
+      !isEqual(cell.config, saved.config)
     ) {
       throw new Error(
         "The saved cell has changed. Review the live cell before running it.",
       );
     }
-    // The export's synthetic etag cannot guard a host mutation. The live etag also
-    // catches a concurrent edit between comparing the two cells and dispatching Run.
-    // A lost reply can follow successful execution. A new Run would get a new request key.
+    // A retry after a lost reply would send a new request key and could execute the cell twice.
     unconfirmed.add(saved.id);
     const reply = await live.client.run({
       cells: [{ id: cell.id, etag: cell.etag }],
-      signal: host.signal,
+      signal,
     });
     if (reply.ok || (reply.status < 500 && reply.status !== 408)) {
       unconfirmed.delete(saved.id);
@@ -88,7 +84,7 @@ export function createDeferredPreview(
     backend: createStaticNotebookBackend(snapshot),
     activate,
     async runCell(id: string) {
-      host.signal.throwIfAborted();
+      signal.throwIfAborted();
       const pending = runs.get(id);
       if (pending) {
         return pending;
