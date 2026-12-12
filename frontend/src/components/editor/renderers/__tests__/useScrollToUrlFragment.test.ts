@@ -101,10 +101,15 @@ describe("useScrollToUrlFragment", () => {
     expect(scrollIntoView).toHaveBeenCalledOnce();
   });
 
-  it("keeps the heading in place while outputs above it render", async () => {
+  it("keeps tracking layout shifts after its own scroll event", async () => {
+    const heading = addHeading("later-section", 400);
+    scrollIntoView.mockImplementationOnce(() => {
+      container.scrollTop = 400;
+      setTop(heading, 0);
+    });
     renderHook(() => useScrollToUrlFragment());
-    const heading = addHeading("later-section");
-    await settle();
+    expect(container.scrollTop).toBe(400);
+    container.dispatchEvent(new Event("scroll"));
 
     setTop(heading, 285);
     container.prepend(document.createElement("table"));
@@ -120,35 +125,17 @@ describe("useScrollToUrlFragment", () => {
     expect(scrollIntoView).not.toHaveBeenCalled();
   });
 
-  it("stops keeping the heading in place once the reader scrolls it away", async () => {
-    renderHook(() => useScrollToUrlFragment());
-    const heading = addHeading("later-section");
-    await settle();
-
-    // A scroll with no input event, as from find in page, moves a container
-    // and the heading with it.
-    Object.defineProperty(container, "scrollTop", { value: 500 });
-    setTop(heading, -500);
-    container.dispatchEvent(new Event("scroll"));
-    container.prepend(document.createElement("table"));
-    await settle();
-    expect(scrollIntoView).toHaveBeenCalledOnce();
-  });
-
   it("keeps the heading in place through the browser's scroll anchoring", async () => {
     renderHook(() => useScrollToUrlFragment());
     const heading = addHeading("later-section");
     await settle();
 
-    // Scroll anchoring scrolls a container to hold the heading where it is
-    // while an output renders above it.
-    Object.defineProperty(container, "scrollTop", { value: 250 });
+    container.scrollTop = 250;
     container.prepend(document.createElement("table"));
     container.dispatchEvent(new Event("scroll"));
     await settle();
     expect(scrollIntoView).toHaveBeenCalledOnce();
 
-    // A later reflow that anchoring does not correct moves the heading.
     setTop(heading, 301);
     container.prepend(document.createElement("table"));
     await settle();
@@ -160,10 +147,7 @@ describe("useScrollToUrlFragment", () => {
     const heading = addHeading("later-section");
     await settle();
 
-    // Outputs arriving together: one is held by anchoring, which scrolls the
-    // container by 250 px, and one moves the heading 301 px before the
-    // scroll event fires.
-    Object.defineProperty(container, "scrollTop", { value: 250 });
+    container.scrollTop = 250;
     setTop(heading, 301);
     container.prepend(document.createElement("table"));
     container.dispatchEvent(new Event("scroll"));
@@ -176,17 +160,12 @@ describe("useScrollToUrlFragment", () => {
     const heading = addHeading("later-section");
     await settle();
 
-    Object.defineProperty(container, "scrollTop", {
-      value: 250,
-      configurable: true,
-    });
+    container.scrollTop = 250;
     container.prepend(document.createElement("table"));
     container.dispatchEvent(new Event("scroll"));
     await settle();
 
-    // Find in page scrolls back up, and the heading moves down with the
-    // content.
-    Object.defineProperty(container, "scrollTop", { value: 0 });
+    container.scrollTop = 0;
     setTop(heading, 250);
     container.dispatchEvent(new Event("scroll"));
     container.prepend(document.createElement("table"));
@@ -199,27 +178,13 @@ describe("useScrollToUrlFragment", () => {
     const heading = addHeading("later-section");
     await settle();
 
-    // A hidden element has no boxes, and its top stays 0 however the page
-    // scrolls.
     heading.getClientRects = () => [] as unknown as DOMRectList;
-    Object.defineProperty(container, "scrollTop", { value: 500 });
+    container.scrollTop = 500;
     container.dispatchEvent(new Event("scroll"));
     setTop(heading, 300);
     container.prepend(document.createElement("table"));
     await settle();
     expect(scrollIntoView).toHaveBeenCalledOnce();
-  });
-
-  it("ignores the scroll event of its own scroll", async () => {
-    renderHook(() => useScrollToUrlFragment());
-    const heading = addHeading("later-section");
-    await settle();
-
-    container.dispatchEvent(new Event("scroll"));
-    setTop(heading, 285);
-    container.prepend(document.createElement("table"));
-    await settle();
-    expect(scrollIntoView).toHaveBeenCalledTimes(2);
   });
 
   it("stops once a scroll moves nested containers together", async () => {
@@ -230,11 +195,8 @@ describe("useScrollToUrlFragment", () => {
     const heading = addHeading("later-section");
     await settle();
 
-    // A script scrolls another element into view: the inner container
-    // scrolls down 165 px and the outer one up 100 px, so the heading moves
-    // up 65 px.
-    Object.defineProperty(container, "scrollTop", { value: 165 });
-    Object.defineProperty(outer, "scrollTop", { value: -100 });
+    container.scrollTop = 165;
+    outer.scrollTop = -100;
     setTop(heading, -65);
     container.dispatchEvent(new Event("scroll"));
     outer.dispatchEvent(new Event("scroll"));

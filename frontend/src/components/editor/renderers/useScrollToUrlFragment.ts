@@ -2,16 +2,11 @@
 
 import { useEffect } from "react";
 
-/** Input that means the reader has started to move through the page. */
 const READER_EVENTS = ["wheel", "touchmove", "keydown", "pointerdown"];
 
-/**
- * The element id a URL fragment names, or null when the fragment is not an
- * element id: `#scrollTo=<cell name>` (handled by useFocusFirstEditor), and
- * the `#/...` and `#code/...` routes of the slides layout, mo.routes and WASM.
- */
 export function fragmentTargetId(hash: string): string | null {
   const fragment = hash.startsWith("#") ? hash.slice(1) : hash;
+  // Cell links, slides, mo.routes, and WASM handle their own fragments.
   if (
     !fragment ||
     fragment.startsWith("/") ||
@@ -27,18 +22,7 @@ export function fragmentTargetId(hash: string): string | null {
   }
 }
 
-/**
- * Scroll to the element the URL fragment names, such as a markdown heading
- * (`?file=notebook.py#my-heading`), once it renders, and keep it there while
- * the rest of the notebook renders.
- *
- * Cell outputs render after the page loads, so the browser's own scroll to
- * the fragment finds nothing. Outputs above the element can also render after
- * it, as when a page reconnects to a running session, and the browser's
- * scroll anchoring does not hold the element in place then. So this scrolls
- * to the element when it appears and again whenever it moves, until the
- * reader scrolls, taps or types.
- */
+/** Keep the URL fragment target in view as notebook outputs render. */
 export function useScrollToUrlFragment() {
   useEffect(() => {
     const id = fragmentTargetId(window.location.hash);
@@ -46,21 +30,26 @@ export function useScrollToUrlFragment() {
       return;
     }
 
-    // Where the element sits after the last scroll to it; null until then.
     let pinnedTop: number | null = null;
-    // The element's ancestors, and how far each was scrolled by that scroll.
-    const ancestors: Element[] = [];
     const scrollPositions = new Map<Element, number>();
     let frame: number | null = null;
 
     const topOf = (element: Element) => element.getBoundingClientRect().top;
 
+    const updateScrollPositions = () => {
+      let scrollDelta = 0;
+      for (const [ancestor, previousTop] of scrollPositions) {
+        const currentTop = ancestor.scrollTop;
+        scrollDelta += currentTop - previousTop;
+        scrollPositions.set(ancestor, currentTop);
+      }
+      return scrollDelta;
+    };
+
     const pin = (target: HTMLElement) => {
       target.scrollIntoView({ block: "start" });
       pinnedTop = topOf(target);
-      for (const ancestor of ancestors) {
-        scrollPositions.set(ancestor, ancestor.scrollTop);
-      }
+      updateScrollPositions();
     };
 
     const check = () => {
@@ -70,21 +59,20 @@ export function useScrollToUrlFragment() {
         return;
       }
       if (pinnedTop === null) {
+        pin(target);
         for (
           let ancestor = target.parentElement;
           ancestor;
           ancestor = ancestor.parentElement
         ) {
-          ancestors.push(ancestor);
+          scrollPositions.set(ancestor, ancestor.scrollTop);
           resizeObserver.observe(ancestor);
         }
-        pin(target);
       } else if (Math.abs(topOf(target) - pinnedTop) > 1) {
         pin(target);
       }
     };
 
-    // Layout is read once a frame, however many changes arrive in it.
     const scheduleCheck = () => {
       frame ??= requestAnimationFrame(check);
     };
@@ -101,42 +89,33 @@ export function useScrollToUrlFragment() {
       window.removeEventListener("scroll", onScroll, { capture: true });
     };
 
-    // Input from the reader stops tracking before it scrolls anything, so a
-    // scroll that arrives here came without input: from the browser, or from
-    // find in page or a script. One of the latter moves the element with its
-    // containers, by as much as they scrolled together. Scroll anchoring
-    // instead moves a container to hold the element in place as content
-    // renders above it, and content that rendered in the same frame may have
-    // moved the element as well. A hidden element does not move, so any
-    // scroll counts as the reader's.
     const onScroll = (event: Event) => {
       const scrolled =
         event.target === document ? document.scrollingElement : event.target;
-      const target = document.getElementById(id);
-      if (!(scrolled instanceof Element) || !target || pinnedTop === null) {
+      if (!(scrolled instanceof Element) || pinnedTop === null) {
         return;
       }
       const position = scrollPositions.get(scrolled);
-      // Also the scroll event of this hook's own scrollIntoView.
       if (
         position === undefined ||
         Math.abs(scrolled.scrollTop - position) <= 1
       ) {
         return;
       }
-      let scrolledBy = 0;
-      for (const [ancestor, saved] of scrollPositions) {
-        scrolledBy += ancestor.scrollTop - saved;
-      }
-      if (
-        target.getClientRects().length === 0 ||
-        Math.abs(topOf(target) - pinnedTop + scrolledBy) <= 1
-      ) {
-        stop();
+      const target = document.getElementById(id);
+      if (!target) {
         return;
       }
-      for (const ancestor of ancestors) {
-        scrollPositions.set(ancestor, ancestor.scrollTop);
+
+      const scrollDelta = updateScrollPositions();
+      const targetDelta = topOf(target) - pinnedTop;
+      // Browser scroll anchoring also fires a scroll event, but it offsets a
+      // layout shift. A standalone scroll moves the heading with its containers.
+      if (
+        target.getClientRects().length === 0 ||
+        Math.abs(targetDelta + scrollDelta) <= 1
+      ) {
+        stop();
       }
     };
 
