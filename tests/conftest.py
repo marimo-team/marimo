@@ -98,11 +98,12 @@ def pytest_collection_modifyitems(
             item.add_marker(pytest.mark.skip(reason=reason))
 
 
-@pytest.hookimpl(trylast=True)
-def pytest_unconfigure() -> None:
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_unconfigure() -> Generator[None, None, None]:
     if os.environ.get("MARIMO_CI_PYTEST_SHUTDOWN_DUMP") == "1":
         # Leave the timer armed through interpreter shutdown.
         faulthandler.dump_traceback_later(30, file=sys.__stderr__)
+    yield
 
 
 # Captured at conftest import time (i.e. at worker startup, before any test
