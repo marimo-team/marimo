@@ -126,6 +126,53 @@ pythonpath = ["project/src"]
     See our guide on [notebooks in existing
     projects](../package_management/projects.md) for more details.
 
+## GUI event loop { #gui-event-loop }
+
+Desktop GUI libraries (Qt, and libraries built on it such as napari or
+MNE-Python) only repaint and respond to input while their own event loop runs.
+Since the marimo kernel runs an asyncio event loop, windows opened from a cell
+would otherwise freeze. Setting `gui_event_loop` makes the kernel's asyncio
+loop also drive the toolkit's event loop, keeping such windows responsive
+whenever the kernel is idle:
+
+```toml title="pyproject.toml"
+[tool.marimo.runtime]
+gui_event_loop = "qt"
+```
+
+Currently only `"qt"` is supported. It requires
+[`qasync`](https://github.com/CabbageDevelopment/qasync) and a Qt binding
+(for example PySide6) in the kernel's environment:
+
+```sh
+pip install qasync PySide6
+```
+
+The setting takes effect when the kernel starts, so restart the kernel after
+changing it.
+
+If several Qt bindings are installed, marimo uses the one named by the
+`QT_API` environment variable (for example `QT_API=pyside6`), or else the
+first of PyQt5, PyQt6, PySide2 and PySide6 that imports. Set `QT_API` if your
+GUI library expects a particular binding, so that only one is loaded.
+
+If the requirements are missing, or no display is available (for example
+over SSH without X forwarding), the kernel starts normally with the default
+event loop and logs an error.
+
+_This setting only applies when editing a notebook. When running as an app
+with `marimo run`, the kernel does not own the process's main thread, which
+GUI toolkits require, so the setting is ignored._
+
+!!! warning "Windows freeze while cells run"
+
+    The kernel can only service GUI events between cell runs. While a cell
+    (or a chain of reactive descendants) executes synchronous code, open GUI
+    windows will not repaint until execution finishes. If you interact with a
+    window to record results — marking data, annotating — gate the dependent
+    cells on a [`mo.ui.run_button`][marimo.ui.run_button] so they only run
+    when you are done.
+
 ## Environment variables
 
 ### .env files

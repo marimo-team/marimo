@@ -145,6 +145,7 @@ from marimo._runtime.context.utils import get_mode
 from marimo._runtime.control_flow import MarimoInterrupt
 from marimo._runtime.execution import ExecutionAttempt
 from marimo._runtime.executor import Executor, resolve_executor
+from marimo._runtime.gui_loop import maybe_gui_loop_factory
 from marimo._runtime.input_override import getpass_override
 from marimo._runtime.kernel_request_handlers import KernelRequestHandlers
 from marimo._runtime.packages.module_registry import ModuleRegistry
@@ -198,7 +199,13 @@ from marimo._utils.signals import restore_signals
 from marimo._utils.typed_connection import TypedConnection
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator, Sequence
+    from collections.abc import (
+        Callable,
+        Coroutine,
+        Iterable,
+        Iterator,
+        Sequence,
+    )
     from types import ModuleType
 
     from marimo._plugins.ui._core.ui_element import UIElement
@@ -3148,6 +3155,21 @@ def _bootstrap_subprocess(
     return None
 
 
+def _asyncio_run(
+    coro: Coroutine[None, None, None],
+    loop_factory: Callable[[], asyncio.AbstractEventLoop] | None,
+) -> None:
+    if loop_factory is None:
+        asyncio.run(coro)
+    elif sys.version_info >= (3, 12):
+        asyncio.run(coro, loop_factory=loop_factory)
+    else:
+        # asyncio.run() only grew loop_factory in 3.12; Runner has had it
+        # since 3.11 and is what asyncio.run() wraps.
+        with asyncio.Runner(loop_factory=loop_factory) as runner:
+            runner.run(coro)
+
+
 @contextlib.contextmanager
 def _maybe_profile(profile_path: str | None) -> Iterator[None]:
     if profile_path is None:
@@ -3316,6 +3338,11 @@ def launch_kernel(
     LOGGER.debug("Launching kernel")
     is_subprocess = is_edit_mode or is_ipc
     loop_factory = _bootstrap_subprocess(parent_pid, log_level, is_subprocess)
+    loop_factory = maybe_gui_loop_factory(
+        user_config.runtime.gui_event_loop,
+        owns_process=is_subprocess,
+        fallback=loop_factory,
+    )
 
     with _maybe_profile(profile_path):
         should_redirect_stdio = is_edit_mode or redirect_console_to_browser
@@ -3368,9 +3395,6 @@ def launch_kernel(
                 set_ui_element_queue,
                 threaded_queue_reader,
             )
-            if loop_factory is not None:
-                asyncio.run(coro, loop_factory=loop_factory)
-            else:
-                asyncio.run(coro)
+            _asyncio_run(coro, loop_factory)
 
         streams.close(use_fd_redirect)
