@@ -20,6 +20,8 @@ runs:
       with:
         python-version: ${{ inputs.python-version }}
         enable-cache: true
+        # PR caches are scoped to the PR and evict main's caches, so only save on push.
+        save-cache: ${{ github.event_name != 'pull_request' }}
 
     # This step is needed since some of our tests rely on the index.html file
     - name: Create assets directory, copy over index.html

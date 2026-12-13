@@ -162,6 +162,8 @@ jobs:
           python-version: ${{ matrix.python-version }}
           # TODO(https://github.com/astral-sh/setup-uv/issues/226): Remove this.
           prune-cache: ${{ matrix.os != 'windows-latest' }}
+          # PR caches are scoped to the PR and evict main's caches, so only save on push.
+          save-cache: ${{ github.event_name != 'pull_request' }}
 
       - name: Download wheel
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
