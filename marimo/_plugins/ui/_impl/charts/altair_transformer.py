@@ -73,7 +73,7 @@ def _to_marimo_arrow(data: Data, **kwargs: Any) -> _TransformResult:
     Convert data to arrow format, falls back to CSV if not possible.
     """
     del kwargs
-    data = _maybe_sanitize_dataframe(data)
+    data = _maybe_sanitize_dataframe(data, for_json=False)
     manager = get_table_manager(data)
     try:
         data_arrow = manager.to_arrow_ipc()
@@ -124,12 +124,37 @@ def _data_to_json_string(data: _DataType) -> str:
 
 def _data_to_csv_string(data: _DataType) -> str:
     """Return a CSV string representation of the input data"""
-    data = _maybe_sanitize_dataframe(data)
+    data = _maybe_sanitize_dataframe(data, for_json=False)
     return get_table_manager(data).to_csv_str()
 
 
-def _maybe_sanitize_dataframe(data: Any) -> Any:
-    """Sanitize a pandas or narwhals DataFrame for JSON serialization"""
+def _format_temporal_columns(
+    data: nw.DataFrame[Any] | nw.LazyFrame[Any],
+) -> nw.DataFrame[Any] | nw.LazyFrame[Any]:
+    schema = data.collect_schema()
+    # Keep native dtypes when Altair would reject the frame's durations.
+    if nw.Duration in schema.values():
+        return data
+
+    # Vega interprets date-only strings as UTC. Include a time for local dates.
+    iso_format = "%Y-%m-%dT%H:%M:%S"
+    columns = []
+    for name, dtype in schema.items():
+        if dtype == nw.Date:
+            column = nw.col(name)
+            if data.implementation.is_polars():
+                column = column.cast(nw.Datetime)
+            columns.append(column.dt.to_string(iso_format))
+        elif isinstance(dtype, nw.Datetime):
+            offset = "%z" if dtype.time_zone is not None else ""
+            columns.append(
+                nw.col(name).dt.to_string(f"{iso_format}%.f{offset}")
+            )
+    return data.with_columns(columns) if columns else data
+
+
+def _maybe_sanitize_dataframe(data: Any, *, for_json: bool = True) -> Any:
+    """Prepare a pandas or Narwhals DataFrame for serialization."""
     import altair as alt
 
     # First try to sanitize with sanitize_pandas_dataframe
@@ -141,7 +166,17 @@ def _maybe_sanitize_dataframe(data: Any) -> Any:
         if isinstance(
             data, pd.DataFrame
         ) and "sanitize_pandas_dataframe" in dir(alt.utils):
-            return alt.utils.sanitize_pandas_dataframe(data)  # type: ignore[attr-defined]
+            sanitized: pd.DataFrame = alt.utils.sanitize_pandas_dataframe(  # type: ignore[attr-defined]
+                data
+            )
+            if not for_json:
+                for name, column in data.items():
+                    if not pd.api.types.is_float_dtype(column.dtype):
+                        continue
+                    infinite = column.isin((float("inf"), float("-inf")))
+                    if infinite.any():
+                        sanitized.loc[infinite, str(name)] = column[infinite]
+            return sanitized
 
     # Then try to sanitize with sanitize_narwhals_dataframe
     if can_narwhalify(data) and "sanitize_narwhals_dataframe" in dir(
@@ -149,6 +184,10 @@ def _maybe_sanitize_dataframe(data: Any) -> Any:
     ):
         narwhals_data = nw.from_native(data)
         try:
+            # Arrow and CSV can represent infinities without the JSON sanitizer.
+            if not for_json:
+                return _format_temporal_columns(narwhals_data).to_native()
+
             import narwhals.stable.v1 as nw1
 
             res: nw1.DataFrame[Any] = alt.utils.sanitize_narwhals_dataframe(

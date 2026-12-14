@@ -405,6 +405,40 @@ def test_to_marimo_arrow_csv_fallback_preserves_infinities():
     )
 
 
+@pytest.mark.skipif(
+    not HAS_DEPS or not DependencyManager.pyarrow.has(),
+    reason="optional dependencies not installed",
+)
+@pytest.mark.parametrize(
+    "df",
+    create_dataframes(
+        {
+            "a.b": [1.0, float("inf"), float("-inf"), None],
+            "date": [datetime.date(2026, 12, 15)] * 4,
+        },
+        include=SUPPORTS_ARROW_IPC,
+    ),
+)
+def test_to_marimo_arrow_preserves_infinities_and_formats_dates(
+    df: IntoDataFrame,
+):
+    import pyarrow as pa
+
+    with patch(
+        "marimo._plugins.ui._impl.charts.altair_transformer.mo_data.arrow"
+    ) as export_arrow:
+        export_arrow.return_value.url = "test.arrow"
+        result = _to_marimo_arrow(df)
+
+    assert result == {"url": "test.arrow", "format": {"type": "arrow"}}
+    assert pa.ipc.open_file(
+        export_arrow.call_args.args[0]
+    ).read_all().to_pydict() == {
+        "a.b": [1.0, float("inf"), float("-inf"), None],
+        "date": ["2026-12-15T00:00:00"] * 4,
+    }
+
+
 @pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")
 @pytest.mark.parametrize(
     "df",
