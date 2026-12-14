@@ -1,4 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { parse, View } from "vega";
 import { describe, expect, it, vi } from "vitest";
 import { DATA_TYPES } from "@/core/kernel/messages";
 import {
@@ -31,6 +32,41 @@ describe("vega loader", () => {
       { value: null, label: null, id: 5 },
       { value: Number.NaN, label: "NaN", id: 6 },
     ]);
+  });
+
+  it("infers numeric chart data when a CSV column contains Infinity", async () => {
+    vi.spyOn(vegaLoader, "load").mockResolvedValue(
+      "value,label,amount\n1.0,001,2.50\nInfinity,inf,3.75\n2.0,NaN,4.25\n",
+    );
+
+    const values = await vegaLoadData("chart.csv", {
+      type: "csv",
+    });
+    const view = new View(
+      parse({
+        data: [
+          {
+            name: "rows",
+            values,
+            transform: [
+              {
+                type: "formula",
+                expr: "datum.value + datum.amount",
+                as: "result",
+              },
+            ],
+          },
+        ],
+      }),
+      { renderer: "none" },
+    ).run();
+
+    expect(view.data("rows")).toMatchObject([
+      { value: 1, label: "001", result: 3.5 },
+      { value: Infinity, label: "inf", result: Infinity },
+      { value: 2, label: "NaN", result: 6.25 },
+    ]);
+    view.finalize();
   });
 
   it("preserves the table's large integer and infinity handling", async () => {

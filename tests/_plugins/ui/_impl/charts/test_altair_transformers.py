@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import base64
+import csv
 import datetime
+import io
 import json
 import os
 import sys
+from decimal import Decimal
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
@@ -400,9 +403,92 @@ def test_to_marimo_arrow_csv_fallback_preserves_infinities():
     assert result == {"url": "test.csv", "format": {"type": "csv"}}
     export_csv.assert_called_once_with(
         os.linesep.join(
-            ("a.b,n", "1.0,1", "inf,2", "-inf,3", ",4", "")
+            ("a.b,n", "1.0,1", "Infinity,2", "-Infinity,3", ",4", "")
         ).encode()
     )
+
+
+@pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")
+@pytest.mark.parametrize(
+    "df",
+    create_dataframes(
+        {
+            "a.b": [1.25, float("inf"), float("nan")],
+            "label": ["001", "inf", "NaN"],
+        }
+    ),
+)
+def test_csv_normalizes_nonfinite_floats_without_changing_text(
+    df: IntoDataFrame,
+):
+    result = _to_marimo_inline_csv(df)
+    encoded = result["url"].split(",", 1)[1]
+    assert list(
+        csv.reader(io.StringIO(base64.b64decode(encoded).decode()))
+    ) == [
+        ["a.b", "label"],
+        ["1.25", "001"],
+        ["Infinity", "inf"],
+        ["", "NaN"],
+    ]
+
+
+@pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")
+def test_csv_preserves_index_and_decimal_values_beside_infinity():
+    import pandas as pd
+
+    df = pd.DataFrame(
+        {
+            "value": [float("inf"), 1.25],
+            "amount": [Decimal("2.50"), Decimal("3.75")],
+        },
+        index=pd.Index([1, 2], name="offset"),
+    )
+
+    assert list(csv.reader(io.StringIO(_data_to_csv_string(df)))) == [
+        ["offset", "value", "amount"],
+        ["1", "Infinity", "2.50"],
+        ["2", "1.25", "3.75"],
+    ]
+
+
+@pytest.mark.skipif(
+    not HAS_DEPS or not DependencyManager.pyarrow.has(),
+    reason="optional dependencies not installed",
+)
+@pytest.mark.parametrize("dtype", ["sparse", "arrow", "nullable"])
+def test_to_marimo_arrow_accepts_pandas_extension_floats(dtype):
+    import pandas as pd
+    import pyarrow as pa
+
+    if dtype == "sparse":
+        values = [1.0, float("inf"), None]
+        series = pd.Series(values, dtype=pd.SparseDtype("float64"))
+    elif dtype == "arrow":
+        values = [1.0, 2.0, None]
+        series = pd.Series(values, dtype=pd.ArrowDtype(pa.float16()))
+    else:
+        values = [1.0, float("inf"), None]
+        series = pd.Series(values, dtype="Float64")
+
+    df = pd.DataFrame({"value": series})
+    with patch(
+        "marimo._plugins.ui._impl.charts.altair_transformer.mo_data.arrow"
+    ) as export_arrow:
+        export_arrow.return_value.url = "test.arrow"
+        result = _to_marimo_arrow(df)
+
+    assert result == {"url": "test.arrow", "format": {"type": "arrow"}}
+    assert pa.ipc.open_file(
+        export_arrow.call_args.args[0]
+    ).read_all().to_pydict() == {"value": values}
+    rows = list(csv.reader(io.StringIO(_data_to_csv_string(df))))
+    assert rows == [
+        ["value"],
+        ["1.0"],
+        ["2.0" if dtype == "arrow" else "Infinity"],
+        [""],
+    ]
 
 
 @pytest.mark.skipif(

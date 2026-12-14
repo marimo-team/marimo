@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import base64
+import math
 from typing import Any, Literal, TypedDict, Union
 
 import narwhals.stable.v2 as nw
-from narwhals.typing import IntoDataFrame
+from narwhals.typing import IntoFrame
 
 import marimo._output.data.data as mo_data
 from marimo import _loggers
@@ -23,10 +24,9 @@ from marimo._utils.narwhals_utils import (
 LOGGER = _loggers.marimo_logger()
 
 # Use Union[] instead of X | Y for narwhals types — in older narwhals versions
-# (e.g. 2.6.0 shipped in Pyodide), IntoDataFrame is a string at runtime and
-# str does not support the | operator.
-Data = Union[dict[Any, Any], IntoDataFrame, nw.DataFrame[Any]]
-_DataType = Union[dict[Any, Any], IntoDataFrame, nw.DataFrame[Any]]
+# (e.g. 2.6.0 shipped in Pyodide), native frame types can be strings.
+Data = Union[dict[Any, Any], IntoFrame, nw.DataFrame[Any], nw.LazyFrame[Any]]
+_CSV_INFINITY = {math.inf: "Infinity", -math.inf: "-Infinity"}
 
 
 class _JsonFormatDict(TypedDict):
@@ -63,9 +63,7 @@ def _to_marimo_csv(data: Data, **kwargs: Any) -> _TransformResult:
     returns a VirtualFile URL instead of writing to disk.
     """
     del kwargs
-    data_csv = _data_to_csv_string(data)
-    virtual_file = mo_data.csv(data_csv.encode("utf-8"))
-    return {"url": virtual_file.url, "format": {"type": "csv"}}
+    return _export_csv(_data_to_csv_string(data))
 
 
 def _to_marimo_arrow(data: Data, **kwargs: Any) -> _TransformResult:
@@ -88,9 +86,9 @@ def _to_marimo_arrow(data: Data, **kwargs: Any) -> _TransformResult:
         return {"url": virtual_file.url, "format": {"type": "arrow"}}
 
     # Retrying sanitization on a native frame can raise for unsupported dtypes.
-    data_csv = manager.to_csv_str()
-    virtual_file = mo_data.csv(data_csv.encode("utf-8"))
-    return {"url": virtual_file.url, "format": {"type": "csv"}}
+    return _export_csv(
+        get_table_manager(_normalize_csv_floats(data)).to_csv_str()
+    )
 
 
 def _to_marimo_inline_csv(data: Data, **kwargs: Any) -> _TransformResult:
@@ -108,7 +106,7 @@ def _to_marimo_inline_csv(data: Data, **kwargs: Any) -> _TransformResult:
 
 
 # Copied from https://github.com/altair-viz/altair/blob/0ca83784e2455f2b84d0f6d789af2abbe8814348/altair/utils/data.py#L263C1-L288C10
-def _data_to_json_string(data: _DataType) -> str:
+def _data_to_json_string(data: Data) -> str:
     """Return a JSON string representation of the input data"""
     data = _maybe_sanitize_dataframe(data)
 
@@ -122,10 +120,68 @@ def _data_to_json_string(data: _DataType) -> str:
     )
 
 
-def _data_to_csv_string(data: _DataType) -> str:
+def _data_to_csv_string(data: Data) -> str:
     """Return a CSV string representation of the input data"""
     data = _maybe_sanitize_dataframe(data, for_json=False)
-    return get_table_manager(data).to_csv_str()
+    return get_table_manager(_normalize_csv_floats(data)).to_csv_str()
+
+
+def _export_csv(csv: str) -> _TransformResult:
+    virtual_file = mo_data.csv(csv.encode("utf-8"))
+    return {"url": virtual_file.url, "format": {"type": "csv"}}
+
+
+def _normalize_csv_floats(data: Data) -> Data:
+    # Vega infers Infinity as numeric, but treats inf and NaN as text.
+    if DependencyManager.pandas.imported():
+        import pandas as pd
+
+        if isinstance(data, pd.DataFrame):
+            result = data.copy(deep=False)
+            for name, column in data.items():
+                if pd.api.types.is_float_dtype(column.dtype):
+                    values = column.astype(object)
+                    nonfinite = values.isin(_CSV_INFINITY) | values.isna()
+                    if nonfinite.any():
+                        result[name] = values.where(
+                            ~nonfinite, values.map(_CSV_INFINITY)
+                        )
+            return result
+
+    if not can_narwhalify(data):
+        return data
+
+    frame = nw.from_native(data)
+    columns = []
+    for name, dtype in frame.collect_schema().items():
+        if not dtype.is_float():
+            continue
+        expr = nw.col(name)
+        if isinstance(dtype, getattr(nw, "Float16", ())):
+            expr = expr.cast(nw.Float32)
+        infinite_text = (
+            nw.when(expr == math.inf)
+            .then(nw.lit("Infinity"))
+            .otherwise(
+                nw.when(expr == -math.inf)
+                .then(nw.lit("-Infinity"))
+                .otherwise(None)
+            )
+        )
+        columns.append(
+            nw.when(expr.is_finite())
+            .then(expr.cast(nw.String))
+            .otherwise(infinite_text)
+        )
+    if not columns:
+        return data
+    if (
+        isinstance(frame, nw.LazyFrame)
+        and not frame.implementation.is_polars()
+    ):
+        # CSV requires materialization. Use eager expressions for SQL columns.
+        frame = frame.collect()
+    return frame.with_columns(columns).to_native()
 
 
 def _format_temporal_columns(
@@ -171,11 +227,8 @@ def _maybe_sanitize_dataframe(data: Any, *, for_json: bool = True) -> Any:
             )
             if not for_json:
                 for name, column in data.items():
-                    if not pd.api.types.is_float_dtype(column.dtype):
-                        continue
-                    infinite = column.isin((float("inf"), float("-inf")))
-                    if infinite.any():
-                        sanitized.loc[infinite, str(name)] = column[infinite]
+                    if pd.api.types.is_float_dtype(column.dtype):
+                        sanitized[str(name)] = column
             return sanitized
 
     # Then try to sanitize with sanitize_narwhals_dataframe
