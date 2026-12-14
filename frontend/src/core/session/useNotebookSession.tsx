@@ -2,7 +2,7 @@
 
 import { invalidatePackageData } from "@/core/packages/package-data";
 import { atom, useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
-import { useEffect, useLayoutEffect, useMemo } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { toast } from "@/components/ui/use-toast";
 import { notebookAtom, useReducerActions } from "@/core/cells/cells";
 import { useStagedAICellsActions } from "@/core/ai/staged-cells";
@@ -71,6 +71,7 @@ import { useStorageActions } from "../storage/state";
 import { variableBindingsAtom } from "../variables/state";
 import { activeDocumentModelAtom } from "./active-notebook";
 import { completedAt, startedAt } from "@/core/notebook/replica";
+import { firstRunAtom, runAfterAttach } from "./deferred-preview";
 import { embeddedSnapshotAtom } from "./embedded";
 import { WebSocketClosedReason, ConnectionState } from "./types";
 
@@ -330,14 +331,22 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
       variant: "danger",
     });
   };
+  // Keep the same stream identity on reconnect after the gesture is consumed.
+  const [deferred] = useState(() => store.get(firstRunAtom) !== null);
   const replica = useNotebookReplica({
     static: isStaticNotebook(),
     snapshot: useAtomValue(embeddedSnapshotAtom),
     transportType,
-    url: () =>
-      transportType === "sse"
-        ? runtimeManager.getSseURL(sessionId).toString()
-        : runtimeManager.getWsURL(sessionId).toString(),
+    url: () => {
+      const url =
+        transportType === "sse"
+          ? runtimeManager.getSseURL(sessionId)
+          : runtimeManager.getWsURL(sessionId);
+      if (deferred) {
+        url.searchParams.set("auto_instantiate", "false");
+      }
+      return url.toString();
+    },
     // SSE uses headers for auth. WebSockets carry the token in the URL.
     headers: () => runtimeManager.headers(),
     notebookUrl: (notebookId) => runtimeManager.getNotebookURL(notebookId),
@@ -378,6 +387,27 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
       }
     },
   });
+
+  useEffect(() => {
+    if (!store.get(firstRunAtom)) {
+      return;
+    }
+    const controller = new AbortController();
+    void runAfterAttach(
+      store,
+      AbortSignal.any([controller.signal, AbortSignal.timeout(60_000)]),
+    ).catch((error: unknown) => {
+      if (!controller.signal.aborted) {
+        store.set(firstRunAtom, null);
+        toast({
+          title: "Check the live editor before running again",
+          description: prettyError(error),
+          variant: "danger",
+        });
+      }
+    });
+    return () => controller.abort();
+  }, [store, replica]);
 
   // Discovery can precede a binding. Remove only resources whose binding disappeared.
   useLayoutEffect(() => {

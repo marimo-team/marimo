@@ -1,6 +1,7 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import type { NotebookId } from "@marimo-team/client/protocol";
+import { z } from "zod";
 import { Deferred } from "@/utils/Deferred";
 import { Logger } from "@/utils/Logger";
 import { KnownQueryParams } from "../constants";
@@ -298,6 +299,27 @@ export class RuntimeManager {
       base.setAttribute("href", uri);
       document.head.append(base);
     }
+  }
+
+  // Older servers ignore auto_instantiate=false and could run the whole
+  // notebook as soon as the transport connects.
+  public async initDeferred(signal: AbortSignal): Promise<void> {
+    const url = this.healthURL();
+    url.searchParams.set("deferred", "1");
+    const response = await fetch(url.toString(), {
+      signal,
+      cache: "no-store",
+      redirect: "error",
+    });
+    const capability = z.object({ deferred: z.literal(true) });
+    if (!response.ok || !capability.safeParse(await response.json()).success) {
+      throw new Error(
+        "This server cannot run a saved cell. Open the editor instead.",
+      );
+    }
+    signal.throwIfAborted();
+    this.setDOMBaseUri(this.config.url);
+    this.initialHealthyCheck.resolve();
   }
 
   public async init(options?: { disableRetryDelay?: boolean }) {

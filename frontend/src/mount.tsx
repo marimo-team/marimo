@@ -60,8 +60,13 @@ import {
   isStaticNotebook,
 } from "./core/static/static-state";
 import { maybeRegisterVSCodeBindings } from "./core/vscode/vscode-bindings";
+import { isWasm } from "./core/wasm/utils";
 import type { FileStore } from "./core/wasm/store";
 import { notebookFileStore } from "./core/wasm/store";
+import {
+  deferredPreviewAtom,
+  type PreviewHost,
+} from "./core/session/deferred-preview";
 import { embeddedSnapshotAtom } from "./core/session/embedded";
 import {
   handleWidgetMessage,
@@ -79,7 +84,11 @@ let hasMounted = false;
  *
  * Sets up the marimo app with a theme provider.
  */
-export function mount(options: unknown, el: Element): Error | undefined {
+export function mount(
+  options: unknown,
+  el: Element,
+  host?: PreviewHost,
+): Error | undefined {
   if (hasMounted) {
     Logger.warn("marimo app has already been mounted.");
     return new Error("marimo app has already been mounted.");
@@ -104,7 +113,7 @@ export function mount(options: unknown, el: Element): Error | undefined {
     }
 
     // Init store
-    initStore(options);
+    initStore(options, host);
 
     root.render(
       <Provider store={store}>
@@ -288,14 +297,17 @@ const mountOptionsSchema = z.object({
     .transform((val) => val ?? []),
 });
 
-function initStore(options: unknown) {
+function initStore(options: unknown, host?: PreviewHost) {
   const parsedOptions = mountOptionsSchema.safeParse(options);
   if (!parsedOptions.success) {
     Logger.error("Invalid marimo mount options", parsedOptions.error);
     throw new Error("Invalid marimo mount options");
   }
   const mode = parsedOptions.data.mode;
-  preloadPage(mode);
+
+  if (!host) {
+    preloadPage(mode);
+  }
 
   // Initialize file stores if provided
   if (
@@ -362,8 +374,9 @@ function initStore(options: unknown) {
       serverToken: parsedOptions.data.serverToken,
     });
   }
-  // The page's runtime is known from here on, so look for it now.
-  void getRuntimeManager().init();
+  if (!host) {
+    void getRuntimeManager().init();
+  }
 
   // The notebook the page was served with shows until the host answers.
   const { snapshot, cellRuntime } = readExport({
@@ -372,7 +385,15 @@ function initStore(options: unknown) {
     filename: parsedOptions.data.filename,
     appConfig,
   });
-  store.set(embeddedSnapshotAtom, snapshot);
+  if (
+    host &&
+    (!snapshot || mode !== "edit" || isStaticNotebook() || isWasm())
+  ) {
+    throw new Error("Deferred startup requires an editor with saved cells.");
+  }
+  store.set(deferredPreviewAtom, host && snapshot ? { host, snapshot } : null);
+  // A synthetic ready event would be mistaken for an attached runtime.
+  store.set(embeddedSnapshotAtom, host ? null : snapshot);
   store.set(layoutStateAtom, initialLayoutState(parsedOptions.data.layout));
   if (snapshot !== null) {
     // The scratch cell keeps its own runtime; the snapshot has none for it.

@@ -68,6 +68,8 @@ import { generateSessionId } from "../../kernel/session";
 import { RuntimeManager } from "../../runtime/runtime";
 import { WebSocketClosedReason, ConnectionState } from "../types";
 import { classifyCloseEvent } from "../../transports/connection-state";
+import { firstRunAtom } from "../deferred-preview";
+import { emptySnapshot } from "../../transports/static";
 import { createEditorBackend } from "../backend";
 import {
   fakeBackend,
@@ -222,6 +224,25 @@ describe("useNotebookSession.reconnect()", () => {
     });
     vi.mocked(useRuntimeManager).mockReturnValue(makeRuntimeManager(isHealthy));
   });
+
+  it.each([true, false])(
+    "suppresses autorun only for deferred sessions (%s)",
+    async (deferred) => {
+      if (deferred) {
+        store.set(firstRunAtom, {
+          id: C1,
+          snapshot: emptySnapshot("embedded"),
+        });
+      }
+      const { unmount } = renderConnectionHook(store);
+      await started();
+      const options = vi.mocked(createEditorBackend).mock.calls.at(-1)?.[0];
+      expect(new URL(options!.url()).searchParams.get("auto_instantiate")).toBe(
+        deferred ? "false" : null,
+      );
+      unmount();
+    },
+  );
 
   async function renderStopped() {
     const hook = renderConnectionHook(store);

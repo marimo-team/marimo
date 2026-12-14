@@ -25,6 +25,26 @@ describe("RuntimeManager", () => {
     url: "http://localhost:8080",
   };
 
+  it("refuses a healthy server that cannot suppress autorun", async () => {
+    const runtime = new RuntimeManager(mockConfig);
+    const fetch = vi
+      .fn()
+      .mockResolvedValue(Response.json({ status: "healthy" }));
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const { signal } = new AbortController();
+      await expect(runtime.initDeferred(signal)).rejects.toThrow(
+        /cannot run a saved cell/,
+      );
+      expect(fetch).toHaveBeenCalledWith(
+        "https://example.com/health?deferred=1",
+        expect.objectContaining({ signal }),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   describe("constructor", () => {
     it("should create instance with config", () => {
       const runtime = new RuntimeManager(mockConfig);
