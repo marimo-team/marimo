@@ -434,6 +434,61 @@ def test_csv_normalizes_nonfinite_floats_without_changing_text(
 
 
 @pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")
+def test_csv_preserves_narrow_floats_as_vega_numbers():
+    import pandas as pd
+
+    df = pd.DataFrame(
+        {
+            "half": pd.Series([65504, 0.1], dtype="float16"),
+            "single": pd.Series([100000008, 0.1], dtype="float32"),
+            "nullable": pd.Series([100000008, None], dtype="Float32"),
+        }
+    )
+    rows = csv.DictReader(io.StringIO(_data_to_csv_string(df)))
+    assert [
+        {key: float(value) if value else None for key, value in row.items()}
+        for row in rows
+    ] == [
+        {"half": 65504, "single": 100000008, "nullable": 100000008},
+        {
+            "half": float(df["half"][1]),
+            "single": float(df["single"][1]),
+            "nullable": None,
+        },
+    ]
+
+
+@pytest.mark.skipif(
+    not HAS_DEPS or not DependencyManager.pyarrow.has(),
+    reason="optional dependencies not installed",
+)
+def test_pandas_arrow_preserves_integers_outside_vega_number_range():
+    import pandas as pd
+    import pyarrow as pa
+
+    limit = 2**53 - 1
+    df = pd.DataFrame(
+        {
+            "safe": pd.array([-limit, limit, None], dtype="Int64"),
+            "unsigned": pd.array([2**63 + 1, 2**63 + 2, None], dtype="UInt64"),
+            "signed": pd.array([-(2**53 + 1), 1, None], dtype="Int64"),
+        }
+    )
+    with patch(
+        "marimo._plugins.ui._impl.charts.altair_transformer.mo_data.arrow"
+    ) as export_arrow:
+        _to_marimo_arrow(df)
+
+    assert pa.ipc.open_file(
+        export_arrow.call_args.args[0]
+    ).read_all().to_pydict() == {
+        "safe": [-limit, limit, None],
+        "unsigned": [str(2**63 + 1), str(2**63 + 2), None],
+        "signed": [str(-(2**53 + 1)), "1", None],
+    }
+
+
+@pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")
 def test_csv_preserves_index_and_object_columns_beside_infinity():
     import numpy as np
     import pandas as pd
@@ -564,8 +619,8 @@ def test_to_marimo_arrow_accepts_pandas_extension_floats(dtype):
     "df",
     create_dataframes(
         {
-            "a.b": [1.0, float("inf"), float("-inf"), None],
-            "date": [datetime.date(2026, 12, 15)] * 4,
+            "a.b": [1.0, float("inf"), float("-inf"), float("nan"), None],
+            "date": [datetime.date(2026, 12, 15)] * 5,
         },
         include=SUPPORTS_ARROW_IPC,
     ),
@@ -585,8 +640,8 @@ def test_to_marimo_arrow_preserves_infinities_and_formats_dates(
     assert pa.ipc.open_file(
         export_arrow.call_args.args[0]
     ).read_all().to_pydict() == {
-        "a.b": [1.0, float("inf"), float("-inf"), None],
-        "date": ["2026-12-15T00:00:00"] * 4,
+        "a.b": [1.0, float("inf"), float("-inf"), None, None],
+        "date": ["2026-12-15T00:00:00"] * 5,
     }
 
 

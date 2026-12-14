@@ -6,6 +6,7 @@ import math
 from typing import TYPE_CHECKING, Any, Literal, TypedDict, TypeGuard, Union
 
 import narwhals.stable.v2 as nw
+from narwhals.dependencies import is_polars_dataframe, is_polars_lazyframe
 from narwhals.typing import IntoFrame
 
 import marimo._output.data.data as mo_data
@@ -76,6 +77,9 @@ def _to_marimo_arrow(data: Data, **kwargs: Any) -> _TransformResult:
     """
     del kwargs
     data = _prepare_chart_data(data)
+    if is_polars_dataframe(data) or is_polars_lazyframe(data):
+        # Vega treats NaN and null differently in filters.
+        data = data.fill_nan(None)
     manager = get_table_manager(data)
     try:
         data_arrow = manager.to_arrow_ipc()
@@ -145,6 +149,11 @@ def _normalize_csv_floats(data: Data) -> Data:
         for name, column in data.items():
             if not pd.api.types.is_float_dtype(column.dtype):
                 continue
+            # Vega parses CSV numbers as doubles, so print enough digits
+            # to recover the exact value even for float16 and float32.
+            if getattr(column.dtype, "itemsize", 0) < 8:
+                column = column.astype("float64")
+                result[name] = column
             finite = np.isfinite(column)
             if not finite.all():
                 values = column.astype(object)
@@ -160,8 +169,8 @@ def _normalize_csv_floats(data: Data) -> Data:
         if not dtype.is_float():
             continue
         expr = nw.col(name)
-        if isinstance(dtype, getattr(nw, "Float16", ())):
-            expr = expr.cast(nw.Float32)
+        if dtype != nw.Float64:
+            expr = expr.cast(nw.Float64)
         infinite_text = (
             nw.when(expr == math.inf)
             .then(nw.lit("Infinity"))
@@ -232,6 +241,15 @@ def _prepare_pandas_chart_data(data: pd.DataFrame) -> pd.DataFrame:
         dtype = column.dtype
         if isinstance(dtype, pd.CategoricalDtype):
             result[name] = column.astype(object)
+        elif (
+            pd.api.types.is_integer_dtype(dtype)
+            and getattr(dtype, "itemsize", 0) == 8
+            and not column.between(
+                mo_data.MIN_SAFE_INTEGER, mo_data.MAX_SAFE_INTEGER
+            ).all()
+        ):
+            # Vega cannot read BigInts. Keep distinct IDs and nulls intact.
+            result[name] = column.astype("string")
         elif pd.api.types.is_object_dtype(dtype):
             result[name] = column.map(
                 lambda value: (
