@@ -11,7 +11,7 @@ jobs:
   pr-agent:
     # Skips the run for comments that aren't commands.
     if: github.event.issue.pull_request && startsWith(github.event.comment.body, '/')
-    uses: marimo-team/.github/.github/workflows/pr-agent.yml@main
+    uses: marimo-team/.github/.github/workflows/pr-agent.yml@b7e12ac59e7b1ef04d9cc45a7537a16b775de1e7 # main
     permissions:
       contents: read
       issues: write
