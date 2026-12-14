@@ -56,7 +56,7 @@ it.each([
       "y = 2",
       code,
     ]);
-    expect(run).toHaveBeenCalledExactlyOnceWith(store, [
+    expect(run).toHaveBeenCalledExactlyOnceWith(expect.anything(), [
       order()[setup ? 1 : 0],
     ]);
     expect(notebook().scrollKey).toBe(order().at(-1));

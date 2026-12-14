@@ -5,7 +5,7 @@ import {
   SortableContext,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
-import { useAtomValue, useStore } from "jotai";
+import { useAtomValue } from "jotai";
 import { DatabaseIcon, SquareCodeIcon, SquareMIcon } from "lucide-react";
 import { useEffect, useMemo } from "react";
 import { StartupLogsAlert } from "@/components/editor/alerts/startup-logs-alert";
@@ -256,7 +256,6 @@ export const AddCellButtons: React.FC<{
   columnId: CellColumnId;
   className?: string;
 }> = ({ columnId, className }) => {
-  const appStore = useStore();
   const { createCell } = useCellActions();
   const canInteractWithApp = useAtomValue(canInteractWithAppAtom);
 
@@ -289,11 +288,7 @@ export const AddCellButtons: React.FC<{
           size="sm"
           disabled={!canInteractWithApp}
           onClick={() => {
-            maybeAddMarimoImport({
-              appStore,
-              autoInstantiate: true,
-              createCell,
-            });
+            maybeAddMarimoImport({ autoInstantiate: true, createCell });
 
             createCell({
               endOf: columnId,
@@ -311,11 +306,7 @@ export const AddCellButtons: React.FC<{
           size="sm"
           disabled={!canInteractWithApp}
           onClick={() => {
-            maybeAddMarimoImport({
-              appStore,
-              autoInstantiate: true,
-              createCell,
-            });
+            maybeAddMarimoImport({ autoInstantiate: true, createCell });
 
             createCell({
               endOf: columnId,

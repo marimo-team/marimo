@@ -1,7 +1,7 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useAtomValue, useStore } from "jotai";
+import { useAtomValue } from "jotai";
 import React from "react";
 import { type DefaultValues, type FieldValues, useForm } from "react-hook-form";
 import type { z } from "zod";
@@ -112,7 +112,6 @@ export const ConnectionFormFooter = <L extends string>({
  * Returns a callback that inserts code into a new cell after the last focused cell.
  */
 export function useInsertCode() {
-  const appStore = useStore();
   const { createCell } = useCellActions();
   const lastFocusedCellId = useLastFocusedCellId();
   const autoInstantiate = useAtomValue(autoInstantiateAtom);
@@ -122,7 +121,7 @@ export function useInsertCode() {
 
     // Ensure `mo` is importable when the generated code references it
     if (/\bmo\./.test(code)) {
-      maybeAddMarimoImport({ appStore, autoInstantiate, createCell });
+      maybeAddMarimoImport({ autoInstantiate, createCell });
     }
   };
 }

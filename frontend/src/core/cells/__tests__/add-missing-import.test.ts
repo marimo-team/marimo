@@ -114,7 +114,6 @@ describe("maybeAddMissingImport", () => {
 
       const createCell = vi.fn();
       const result = addImport({
-        appStore: store,
         autoInstantiate: false,
         createCell,
       });

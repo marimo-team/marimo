@@ -1,7 +1,7 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import { EditorView } from "@codemirror/view";
-import { useAtomValue, useStore } from "jotai";
+import { useAtomValue } from "jotai";
 import { createContext, memo, Suspense, useContext, useState } from "react";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import {
@@ -72,7 +72,6 @@ function maybeTransform(
 }
 
 const InsertCodeBlockButton = ({ code, language }: CodeBlockProps) => {
-  const appStore = useStore();
   const { createCell } = useCellActions();
   const lastFocusedCellId = useLastFocusedCellId();
   const autoInstantiate = useAtomValue(autoInstantiateAtom);
@@ -82,7 +81,7 @@ const InsertCodeBlockButton = ({ code, language }: CodeBlockProps) => {
     createCell({ after: lastFocusedCellId, code: result.code });
 
     if (language === "sql") {
-      maybeAddMarimoImport({ appStore, autoInstantiate, createCell });
+      maybeAddMarimoImport({ autoInstantiate, createCell });
     }
   };
 

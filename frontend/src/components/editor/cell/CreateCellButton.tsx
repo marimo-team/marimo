@@ -1,5 +1,4 @@
 /* Copyright 2026 Marimo. All rights reserved. */
-import { useStore } from "jotai";
 import { DatabaseIcon, DiamondPlusIcon, PlusIcon } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { Button } from "@/components/editor/inputs/Inputs";
@@ -35,7 +34,6 @@ export const CreateCellButton = ({
   oneClickShortcut: "shift" | "mod";
 }) => {
   const { createCell, addSetupCell } = useCellActions();
-  const appStore = useStore();
   const shortcut = `${oneClickShortcut}-Click`;
   const menuId = useId();
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -70,12 +68,12 @@ export const CreateCellButton = ({
       code: LanguageAdapters.markdown.defaultCode,
       hideCode: MARKDOWN_INITIAL_HIDE_CODE,
     });
-    maybeAddMarimoImport({ appStore, autoInstantiate: true, createCell });
+    maybeAddMarimoImport({ autoInstantiate: true, createCell });
   };
 
   const addSQLCell = () => {
     onClick?.({ code: LanguageAdapters.sql.defaultCode });
-    maybeAddMarimoImport({ appStore, autoInstantiate: true, createCell });
+    maybeAddMarimoImport({ autoInstantiate: true, createCell });
   };
 
   const renderIcon = (icon: React.ReactNode) => {

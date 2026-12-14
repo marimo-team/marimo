@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useState } from "react";
 import type { EditorView } from "@codemirror/view";
-import { useAtomValue, useStore } from "jotai";
+import { useAtomValue } from "jotai";
 import useEvent from "react-use-event-hook";
 import { cellDomProps } from "@/components/editor/common";
 import { CellEditor } from "@/components/editor/cell/code/cell-editor";
@@ -42,7 +42,6 @@ export const SlideCellView = ({ cell }: { cell: RuntimeCell }) => {
   const runCell = useRunCell(cell.id);
   const connection = useAtomValue(connectionAtom);
   const { createCell } = useCellActions();
-  const appStore = useStore();
   const autoInstantiate = useAtomValue(autoInstantiateAtom);
   const editorViewRef = useRef<EditorView | null>(null);
   const editorViewParentRef = useRef<HTMLDivElement | null>(null);
@@ -52,7 +51,6 @@ export const SlideCellView = ({ cell }: { cell: RuntimeCell }) => {
 
   const afterToggleLanguage = useEvent(() => {
     maybeAddMarimoImport({
-      appStore,
       autoInstantiate,
       createCell,
     });

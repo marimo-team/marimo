@@ -2,7 +2,7 @@
 import { historyField } from "@codemirror/commands";
 import { EditorState, type Extension, StateEffect } from "@codemirror/state";
 import { EditorView, ViewPlugin } from "@codemirror/view";
-import { useAtomValue, useSetAtom, useStore } from "jotai";
+import { useAtomValue, useSetAtom } from "jotai";
 import React, { memo, useEffect, useMemo, useRef } from "react";
 import useEvent from "react-use-event-hook";
 import { aiCompletionCellAtom, useAiCompletionCell } from "@/core/ai/state";
@@ -134,7 +134,6 @@ const CellEditorInternal = ({
 
   const loading = status === "running" || status === "queued";
   const cellActions = useCellActions();
-  const appStore = useStore();
   const splitCell = useSplitCellCallback();
 
   const isMarkdown = languageAdapter === "markdown";
@@ -179,7 +178,6 @@ const CellEditorInternal = ({
   const acceptCompletionOnEnter = useAtomValue(acceptCompletionOnEnterAtom);
   const afterToggleMarkdown = useEvent(() => {
     maybeAddMarimoImport({
-      appStore,
       autoInstantiate,
       createCell: cellActions.createCell,
     });
@@ -194,7 +192,6 @@ const CellEditorInternal = ({
 
   const afterToggleSQL = useEvent(() => {
     maybeAddMarimoImport({
-      appStore,
       autoInstantiate,
       createCell: cellActions.createCell,
     });
