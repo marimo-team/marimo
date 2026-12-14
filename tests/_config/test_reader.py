@@ -260,5 +260,6 @@ def test_project_discovery_permission_error(
         Path, method, side_effect=PermissionError("private-config-value")
     ):
         assert find_project_config(tmp_path) is None
-    assert str(tmp_path) in caplog.text
+    assert "Could not discover project configuration" in caplog.text
+    assert str(tmp_path) not in caplog.text
     assert "private-config-value" not in caplog.text

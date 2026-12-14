@@ -267,8 +267,7 @@ def find_project_config(start_path: str | Path) -> Path | None:
                     return pyproject
     except OSError:
         LOGGER.error(
-            "Could not discover project configuration from %s due to a filesystem error.",
-            start_path,
+            "Could not discover project configuration due to a filesystem error.",
             extra={"omit_log_prefix": True},
         )
     return None
