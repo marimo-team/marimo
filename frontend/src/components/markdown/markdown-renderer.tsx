@@ -10,7 +10,6 @@ import {
   type StreamdownProps,
 } from "streamdown";
 import { Button, type ButtonProps } from "@/components/ui/button";
-import { maybeAddMarimoImport } from "@/core/cells/add-missing-import";
 import { useCellActions } from "@/core/cells/actions";
 import { useLastFocusedCellId } from "@/core/cells/focus";
 import { MarkdownLanguageAdapter } from "@/core/codemirror/language/languages/markdown";
@@ -72,7 +71,7 @@ function maybeTransform(
 }
 
 const InsertCodeBlockButton = ({ code, language }: CodeBlockProps) => {
-  const { createCell } = useCellActions();
+  const { createCell, maybeAddMarimoImport } = useCellActions();
   const lastFocusedCellId = useLastFocusedCellId();
   const autoInstantiate = useAtomValue(autoInstantiateAtom);
 
@@ -81,7 +80,7 @@ const InsertCodeBlockButton = ({ code, language }: CodeBlockProps) => {
     createCell({ after: lastFocusedCellId, code: result.code });
 
     if (language === "sql") {
-      maybeAddMarimoImport({ autoInstantiate, createCell });
+      maybeAddMarimoImport({ autoInstantiate });
     }
   };
 

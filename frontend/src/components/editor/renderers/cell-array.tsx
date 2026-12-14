@@ -13,7 +13,6 @@ import { Cell } from "@/components/editor/notebook-cell";
 import { PackageAlert } from "@/components/editor/package-alert";
 import { SortableCellsProvider } from "@/components/sort/SortableCellsProvider";
 import { Button } from "@/components/ui/button";
-import { maybeAddMarimoImport } from "@/core/cells/add-missing-import";
 import { SETUP_CELL_ID } from "@/core/cells/ids";
 import { LanguageAdapters } from "@/core/codemirror/language/LanguageAdapters";
 import { MARKDOWN_INITIAL_HIDE_CODE } from "@/core/codemirror/language/languages/markdown";
@@ -256,7 +255,7 @@ export const AddCellButtons: React.FC<{
   columnId: CellColumnId;
   className?: string;
 }> = ({ columnId, className }) => {
-  const { createCell } = useCellActions();
+  const { createCell, maybeAddMarimoImport } = useCellActions();
   const canInteractWithApp = useAtomValue(canInteractWithAppAtom);
 
   const buttonClass = cn(
@@ -288,7 +287,7 @@ export const AddCellButtons: React.FC<{
           size="sm"
           disabled={!canInteractWithApp}
           onClick={() => {
-            maybeAddMarimoImport({ autoInstantiate: true, createCell });
+            maybeAddMarimoImport({ autoInstantiate: true });
 
             createCell({
               endOf: columnId,
@@ -306,7 +305,7 @@ export const AddCellButtons: React.FC<{
           size="sm"
           disabled={!canInteractWithApp}
           onClick={() => {
-            maybeAddMarimoImport({ autoInstantiate: true, createCell });
+            maybeAddMarimoImport({ autoInstantiate: true });
 
             createCell({
               endOf: columnId,

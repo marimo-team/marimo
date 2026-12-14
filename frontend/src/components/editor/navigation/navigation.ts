@@ -12,7 +12,6 @@ import { useMemo } from "react";
 import { mergeProps, useFocusWithin, useKeyboard } from "react-aria";
 import { DATA_FOR_CELL_ID } from "@/components/data-table/cell-utils";
 import { aiCompletionCellAtom } from "@/core/ai/state";
-import { maybeAddMarimoImport } from "@/core/cells/add-missing-import";
 import { notebookAtom } from "@/core/cells/cells";
 import { hideShownCodeAtom, showHiddenCodeAtom } from "@/core/cells/editor";
 import {
@@ -565,7 +564,7 @@ export function useCellNavigationProps(
             after: cellId,
             code: LanguageAdapters.sql.defaultCode,
           });
-          maybeAddMarimoImport({ autoInstantiate: true, createCell });
+          actions.maybeAddMarimoImport({ autoInstantiate: true });
           return true;
         },
         "cell.delete": () => {

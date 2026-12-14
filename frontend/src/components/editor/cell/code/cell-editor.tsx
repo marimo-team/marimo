@@ -6,7 +6,6 @@ import { useAtomValue, useSetAtom } from "jotai";
 import React, { memo, useEffect, useMemo, useRef } from "react";
 import useEvent from "react-use-event-hook";
 import { aiCompletionCellAtom, useAiCompletionCell } from "@/core/ai/state";
-import { maybeAddMarimoImport } from "@/core/cells/add-missing-import";
 import { useCellActions } from "@/core/cells/actions";
 import {
   showHiddenCodeAtom,
@@ -177,10 +176,7 @@ const CellEditorInternal = ({
   const autoInstantiate = useAtomValue(autoInstantiateAtom);
   const acceptCompletionOnEnter = useAtomValue(acceptCompletionOnEnterAtom);
   const afterToggleMarkdown = useEvent(() => {
-    maybeAddMarimoImport({
-      autoInstantiate,
-      createCell: cellActions.createCell,
-    });
+    cellActions.maybeAddMarimoImport({ autoInstantiate });
     // Code stays visible until the user blurs the cell
     if (!cellConfig.hide_code && MARKDOWN_INITIAL_HIDE_CODE) {
       edit((tx) =>
@@ -191,10 +187,7 @@ const CellEditorInternal = ({
   });
 
   const afterToggleSQL = useEvent(() => {
-    maybeAddMarimoImport({
-      autoInstantiate,
-      createCell: cellActions.createCell,
-    });
+    cellActions.maybeAddMarimoImport({ autoInstantiate });
   });
 
   const aiFeaturesEnabled = isAiFeatureEnabled(userConfig);

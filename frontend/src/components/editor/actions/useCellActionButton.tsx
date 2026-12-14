@@ -37,7 +37,6 @@ import {
 import { Label } from "@/components/ui/label";
 import { toast } from "@/components/ui/use-toast";
 import { aiCompletionCellAtom } from "@/core/ai/state";
-import { maybeAddMarimoImport } from "@/core/cells/add-missing-import";
 import { hasOnlyOneCellAtom } from "@/core/cells/cells";
 import { useCellActions } from "@/core/cells/actions";
 import { showHiddenCodeAtom } from "@/core/cells/editor";
@@ -96,6 +95,7 @@ export function useCellActionButtons({ cell, closePopover }: Props) {
     addColumnBreakpoint,
     clearCellOutput,
     createCell,
+    maybeAddMarimoImport,
   } = useCellActions();
   const stagedActions = useStagedAICellActions(cell?.cellId);
   const showHiddenCode = useSetAtom(showHiddenCodeAtom);
@@ -220,7 +220,7 @@ export function useCellActionButtons({ cell, closePopover }: Props) {
           if (!editorView) {
             return;
           }
-          maybeAddMarimoImport({ autoInstantiate, createCell });
+          maybeAddMarimoImport({ autoInstantiate });
           switchLanguage(editorView, {
             language: "markdown",
             keepCodeAsIs: false,
@@ -261,10 +261,7 @@ export function useCellActionButtons({ cell, closePopover }: Props) {
               if (!editorView) {
                 return;
               }
-              maybeAddMarimoImport({
-                autoInstantiate,
-                createCell,
-              });
+              maybeAddMarimoImport({ autoInstantiate });
               switchLanguage(editorView, {
                 language: "sql",
                 keepCodeAsIs: false,

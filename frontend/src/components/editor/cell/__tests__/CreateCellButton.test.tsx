@@ -6,7 +6,10 @@ import { ConnectionState } from "@/core/session/types";
 import { CreateCellButton } from "../CreateCellButton";
 
 vi.mock("@/core/cells/actions", () => ({
-  useCellActions: () => ({ createCell: vi.fn(), addSetupCell: vi.fn() }),
+  useCellActions: () => ({
+    maybeAddMarimoImport: vi.fn(),
+    addSetupCell: vi.fn(),
+  }),
 }));
 
 it("mounts menus only on demand and restores keyboard focus to the same button", async () => {

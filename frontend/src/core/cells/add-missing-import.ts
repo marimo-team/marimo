@@ -1,12 +1,13 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import { runCells } from "../executions";
-import { store } from "../state/jotai";
+import { type JotaiStore, store } from "../state/jotai";
 import { variablesAtom } from "../variables/state";
 import type { VariableName } from "../variables/types";
 import { notebookAtom } from "./cells";
 import type { CreateCell, CreateCellOptions } from "./actions";
-import { CellId } from "./ids";
+import { CellId, SETUP_CELL_ID } from "./ids";
+import { layoutAtom } from "./layout";
 
 /**
  * Checks if any Python imports are missing from the current file and adds them if necessary.
@@ -47,27 +48,19 @@ export function maybeAddMissingImport({
   return true;
 }
 
-/**
- * Adds a missing marimo import at the top, below any setup cell.
- * @param autoInstantiate Whether to automatically run the cell.
- * @param createCell The command that creates a cell.
- *
- * Returns the ID of the new cell if added, otherwise null.
- */
-export function maybeAddMarimoImport({
-  autoInstantiate,
-  createCell,
-}: {
-  autoInstantiate: boolean;
-  createCell: CreateCell;
-}): CellId | null {
-  return addImport({
-    moduleName: "marimo",
-    variableName: "mo",
-    autoInstantiate,
-    createCell,
-    placement: { atTop: true },
-  });
+/** Bind the action that inserts a missing marimo import below any setup cell. */
+export function bindMarimoImport(store: JotaiStore, createCell: CreateCell) {
+  return ({ autoInstantiate }: { autoInstantiate: boolean }): CellId | null => {
+    const firstColumn = store.get(layoutAtom).columns[0];
+    const before = firstColumn.ids.find((id) => id !== SETUP_CELL_ID);
+    return addImport(store, {
+      moduleName: "marimo",
+      variableName: "mo",
+      autoInstantiate,
+      createCell,
+      placement: { before },
+    });
+  };
 }
 
 export function maybeAddAltairImport({
@@ -79,7 +72,7 @@ export function maybeAddAltairImport({
   createCell: CreateCell;
   fromCellId?: CellId | null;
 }): CellId | null {
-  return addImport({
+  return addImport(store, {
     moduleName: "altair",
     variableName: "alt",
     autoInstantiate,
@@ -89,21 +82,25 @@ export function maybeAddAltairImport({
 }
 
 /** Create the import cell, and run it when the notebook runs on its own. */
-function addImport({
-  moduleName,
-  variableName,
-  autoInstantiate,
-  createCell,
-  placement,
-}: {
-  moduleName: string;
-  variableName: string;
-  autoInstantiate: boolean;
-  createCell: CreateCell;
-  placement: Pick<CreateCellOptions, "after" | "atTop">;
-}): CellId | null {
+function addImport(
+  store: JotaiStore,
+  {
+    moduleName,
+    variableName,
+    autoInstantiate,
+    createCell,
+    placement,
+  }: {
+    moduleName: string;
+    variableName: string;
+    autoInstantiate: boolean;
+    createCell: CreateCell;
+    placement: Pick<CreateCellOptions, "after" | "before">;
+  },
+): CellId | null {
   let newCellId: CellId | null = null;
   maybeAddMissingImport({
+    appStore: store,
     moduleName,
     variableName,
     onAddImport: (importStatement) => {

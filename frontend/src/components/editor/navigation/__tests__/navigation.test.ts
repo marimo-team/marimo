@@ -15,10 +15,12 @@ import {
 } from "vitest";
 import { Mocks } from "@/__mocks__/common";
 
-const { mockCreateCell, mockMoveToNextCell } = vi.hoisted(() => ({
-  mockCreateCell: vi.fn(),
-  mockMoveToNextCell: vi.fn(),
-}));
+const { mockCreateCell, mockMaybeAddMarimoImport, mockMoveToNextCell } =
+  vi.hoisted(() => ({
+    mockCreateCell: vi.fn(),
+    mockMaybeAddMarimoImport: vi.fn(),
+    mockMoveToNextCell: vi.fn(),
+  }));
 
 import { DocumentWrapper, mockDocumentModel } from "@/__mocks__/document";
 import { MockNotebook } from "@/__mocks__/notebook";
@@ -156,6 +158,7 @@ const mockPasteCell = vi.fn();
 
 const mockCellActions = MockNotebook.cellActions({
   createCell: mockCreateCell,
+  maybeAddMarimoImport: mockMaybeAddMarimoImport,
   moveToNextCell: mockMoveToNextCell,
   focusCell: vi.fn(),
   focusTopCell: vi.fn(),
@@ -458,7 +461,7 @@ describe("useCellNavigationProps", () => {
       expect(mockCreateCell).toHaveBeenCalledWith({ after: mockCellId });
     });
 
-    it("adds SQL after the current cell and its import at the top on 'q'", () => {
+    it("adds SQL after the current cell and requests its import on 'q'", () => {
       const { result } = renderWithProvider(() =>
         useCellNavigationProps(cellId2, options),
       );
@@ -471,12 +474,9 @@ describe("useCellNavigationProps", () => {
         after: cellId2,
         code: LanguageAdapters.sql.defaultCode,
       });
-      expect(mockCreateCell).toHaveBeenCalledWith(
-        expect.objectContaining({
-          atTop: true,
-          code: "import marimo as mo",
-        }),
-      );
+      expect(mockMaybeAddMarimoImport).toHaveBeenCalledWith({
+        autoInstantiate: true,
+      });
     });
 
     it("should move to top cell when Cmd+ArrowUp is pressed (or Ctrl)", () => {

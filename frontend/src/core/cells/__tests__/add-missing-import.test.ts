@@ -9,8 +9,8 @@ import { MockRequestClient } from "@/__mocks__/requests";
 import { cellId } from "@/__tests__/branded";
 import { store } from "@/core/state/jotai";
 import {
+  bindMarimoImport,
   maybeAddAltairImport,
-  maybeAddMarimoImport,
   maybeAddMissingImport,
 } from "../add-missing-import";
 import { notebookAtom } from "../cells";
@@ -99,27 +99,31 @@ describe("maybeAddMissingImport", () => {
     expect(onAddImport).toHaveBeenCalledWith("import marimo as mo");
   });
 
-  it("skips imports that already exist", () => {
-    const addImports = [maybeAddMarimoImport, maybeAddAltairImport];
-    for (const addImport of addImports) {
-      store.set(
-        notebookAtom,
-        MockNotebook.notebookState({
-          cellData: {
-            [Cell1]: { code: "import marimo as mo" },
-            [Cell2]: { code: "import altair as alt" },
-          },
-        }),
-      );
+  it("skips a marimo import that already exists in the bound notebook", () => {
+    const appStore = createStore();
+    appStore.set(
+      notebookAtom,
+      MockNotebook.notebookState({
+        cellData: { [Cell1]: { code: "import marimo as mo" } },
+      }),
+    );
+    const createCell = vi.fn();
+    const maybeAddMarimoImport = bindMarimoImport(appStore, createCell);
+    expect(maybeAddMarimoImport({ autoInstantiate: false })).toBeNull();
+    expect(createCell).not.toHaveBeenCalled();
+  });
 
-      const createCell = vi.fn();
-      const result = addImport({
-        autoInstantiate: false,
-        createCell,
-      });
-
-      expect(createCell).not.toHaveBeenCalled();
-      expect(result).toBeNull();
-    }
+  it("skips an Altair import that already exists", () => {
+    store.set(
+      notebookAtom,
+      MockNotebook.notebookState({
+        cellData: { [Cell2]: { code: "import altair as alt" } },
+      }),
+    );
+    const createCell = vi.fn();
+    expect(
+      maybeAddAltairImport({ autoInstantiate: false, createCell }),
+    ).toBeNull();
+    expect(createCell).not.toHaveBeenCalled();
   });
 });

@@ -73,6 +73,7 @@ function languages(id: CellId) {
       addOrAppendSetupCell: vi.fn(),
       setCellCode: vi.fn(),
       createCell: vi.fn(),
+      maybeAddMarimoImport: vi.fn(),
       moveToNextCell: vi.fn(),
       addSetupCell: vi.fn(),
       deleteCells: vi.fn(),

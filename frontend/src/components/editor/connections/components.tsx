@@ -17,7 +17,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { maybeAddMarimoImport } from "@/core/cells/add-missing-import";
 import { useCellActions } from "@/core/cells/actions";
 import { useLastFocusedCellId } from "@/core/cells/focus";
 import { autoInstantiateAtom } from "@/core/config/config";
@@ -112,7 +111,7 @@ export const ConnectionFormFooter = <L extends string>({
  * Returns a callback that inserts code into a new cell after the last focused cell.
  */
 export function useInsertCode() {
-  const { createCell } = useCellActions();
+  const { createCell, maybeAddMarimoImport } = useCellActions();
   const lastFocusedCellId = useLastFocusedCellId();
   const autoInstantiate = useAtomValue(autoInstantiateAtom);
 
@@ -121,7 +120,7 @@ export function useInsertCode() {
 
     // Ensure `mo` is importable when the generated code references it
     if (/\bmo\./.test(code)) {
-      maybeAddMarimoImport({ autoInstantiate, createCell });
+      maybeAddMarimoImport({ autoInstantiate });
     }
   };
 }

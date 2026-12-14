@@ -9,7 +9,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { maybeAddMarimoImport } from "@/core/cells/add-missing-import";
 import { useCellActions } from "@/core/cells/actions";
 import { LanguageAdapters } from "@/core/codemirror/language/LanguageAdapters";
 import { MARKDOWN_INITIAL_HIDE_CODE } from "@/core/codemirror/language/languages/markdown";
@@ -33,7 +32,7 @@ export const CreateCellButton = ({
   onClick: ((opts: { code: string; hideCode?: boolean }) => void) | undefined;
   oneClickShortcut: "shift" | "mod";
 }) => {
-  const { createCell, addSetupCell } = useCellActions();
+  const { maybeAddMarimoImport, addSetupCell } = useCellActions();
   const shortcut = `${oneClickShortcut}-Click`;
   const menuId = useId();
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -68,12 +67,12 @@ export const CreateCellButton = ({
       code: LanguageAdapters.markdown.defaultCode,
       hideCode: MARKDOWN_INITIAL_HIDE_CODE,
     });
-    maybeAddMarimoImport({ autoInstantiate: true, createCell });
+    maybeAddMarimoImport({ autoInstantiate: true });
   };
 
   const addSQLCell = () => {
     onClick?.({ code: LanguageAdapters.sql.defaultCode });
-    maybeAddMarimoImport({ autoInstantiate: true, createCell });
+    maybeAddMarimoImport({ autoInstantiate: true });
   };
 
   const renderIcon = (icon: React.ReactNode) => {

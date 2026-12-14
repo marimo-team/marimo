@@ -16,7 +16,6 @@ import { CopyClipboardIcon } from "@/components/icons/copy-icon";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Command, CommandInput, CommandItem } from "@/components/ui/command";
 import { Tooltip } from "@/components/ui/tooltip";
-import { maybeAddMarimoImport } from "@/core/cells/add-missing-import";
 import { cellIdsAtom } from "@/core/cells/cells";
 import { useCellActions } from "@/core/cells/actions";
 import { autoInstantiateAtom } from "@/core/config/config";
@@ -846,7 +845,7 @@ const DatasetTableItem: React.FC<{
   }, [isExpanded, tableDetailsExist]);
 
   const autoInstantiate = useAtomValue(autoInstantiateAtom);
-  const { createCell } = useCellActions();
+  const { maybeAddMarimoImport } = useCellActions();
   const addCodeToNewCell = useAddCodeToNewCell();
 
   const handleAddTable = () => {
@@ -882,7 +881,7 @@ const DatasetTableItem: React.FC<{
     };
 
     addCodeToNewCell(getCode());
-    maybeAddMarimoImport({ autoInstantiate, createCell });
+    maybeAddMarimoImport({ autoInstantiate });
   };
 
   const renderRowsByColumns = () => {

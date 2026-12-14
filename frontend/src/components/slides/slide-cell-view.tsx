@@ -12,7 +12,6 @@ import { RunButton } from "@/components/editor/cell/RunButton";
 import { StopButton } from "@/components/editor/cell/StopButton";
 import { useRunCell } from "@/components/editor/cell/useRunCells";
 import { Slide as CellOutputSlide } from "@/components/slides/slide";
-import { maybeAddMarimoImport } from "@/core/cells/add-missing-import";
 import { outputIsStale } from "@/core/cells/cell";
 import { useCellActions } from "@/core/cells/actions";
 import { autoInstantiateAtom, useUserConfig } from "@/core/config/config";
@@ -41,7 +40,7 @@ export const SlideCellView = ({ cell }: { cell: RuntimeCell }) => {
   const { theme } = useTheme();
   const runCell = useRunCell(cell.id);
   const connection = useAtomValue(connectionAtom);
-  const { createCell } = useCellActions();
+  const { maybeAddMarimoImport } = useCellActions();
   const autoInstantiate = useAtomValue(autoInstantiateAtom);
   const editorViewRef = useRef<EditorView | null>(null);
   const editorViewParentRef = useRef<HTMLDivElement | null>(null);
@@ -50,10 +49,7 @@ export const SlideCellView = ({ cell }: { cell: RuntimeCell }) => {
   >();
 
   const afterToggleLanguage = useEvent(() => {
-    maybeAddMarimoImport({
-      autoInstantiate,
-      createCell,
-    });
+    maybeAddMarimoImport({ autoInstantiate });
   });
 
   // Must be a stable identity: it feeds the editor's `extensions` memo
