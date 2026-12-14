@@ -1,7 +1,7 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import { CommandList } from "cmdk";
-import { atom, useAtom, useAtomValue, useSetAtom } from "jotai";
+import { atom, useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
 import { atomWithStorage } from "jotai/utils";
 import { PlusSquareIcon, XIcon } from "lucide-react";
 import React from "react";
@@ -846,6 +846,7 @@ const DatasetTableItem: React.FC<{
   }, [isExpanded, tableDetailsExist]);
 
   const autoInstantiate = useAtomValue(autoInstantiateAtom);
+  const appStore = useStore();
   const { createCell } = useCellActions();
   const addCodeToNewCell = useAddCodeToNewCell();
 
@@ -882,7 +883,7 @@ const DatasetTableItem: React.FC<{
     };
 
     addCodeToNewCell(getCode());
-    maybeAddMarimoImport({ autoInstantiate, createCell });
+    maybeAddMarimoImport({ appStore, autoInstantiate, createCell });
   };
 
   const renderRowsByColumns = () => {

@@ -565,7 +565,11 @@ export function useCellNavigationProps(
             after: cellId,
             code: LanguageAdapters.sql.defaultCode,
           });
-          maybeAddMarimoImport({ autoInstantiate: true, createCell });
+          maybeAddMarimoImport({
+            appStore: store,
+            autoInstantiate: true,
+            createCell,
+          });
           return true;
         },
         "cell.delete": () => {

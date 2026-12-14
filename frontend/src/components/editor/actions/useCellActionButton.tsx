@@ -1,7 +1,7 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import type { EditorView } from "@codemirror/view";
-import { useAtomValue, useSetAtom } from "jotai";
+import { useAtomValue, useSetAtom, useStore } from "jotai";
 import {
   ChevronDownIcon,
   ChevronLeftIcon,
@@ -89,6 +89,7 @@ interface Props {
 }
 
 export function useCellActionButtons({ cell, closePopover }: Props) {
+  const appStore = useStore();
   const {
     moveCell,
     sendToTop,
@@ -220,7 +221,7 @@ export function useCellActionButtons({ cell, closePopover }: Props) {
           if (!editorView) {
             return;
           }
-          maybeAddMarimoImport({ autoInstantiate, createCell });
+          maybeAddMarimoImport({ appStore, autoInstantiate, createCell });
           switchLanguage(editorView, {
             language: "markdown",
             keepCodeAsIs: false,
@@ -262,6 +263,7 @@ export function useCellActionButtons({ cell, closePopover }: Props) {
                 return;
               }
               maybeAddMarimoImport({
+                appStore,
                 autoInstantiate,
                 createCell,
               });

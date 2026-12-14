@@ -1,12 +1,13 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import { runCells } from "../executions";
-import { store } from "../state/jotai";
+import { type JotaiStore, store } from "../state/jotai";
 import { variablesAtom } from "../variables/state";
 import type { VariableName } from "../variables/types";
 import { notebookAtom } from "./cells";
 import type { CreateCell, CreateCellOptions } from "./actions";
-import { CellId } from "./ids";
+import { CellId, SETUP_CELL_ID } from "./ids";
+import { layoutAtom } from "./layout";
 
 /**
  * Checks if any Python imports are missing from the current file and adds them if necessary.
@@ -55,18 +56,23 @@ export function maybeAddMissingImport({
  * Returns the ID of the new cell if added, otherwise null.
  */
 export function maybeAddMarimoImport({
+  appStore,
   autoInstantiate,
   createCell,
 }: {
+  appStore: JotaiStore;
   autoInstantiate: boolean;
   createCell: CreateCell;
 }): CellId | null {
+  const firstColumn = appStore.get(layoutAtom).columns[0];
+  const before = firstColumn.ids.find((id) => id !== SETUP_CELL_ID);
   return addImport({
+    appStore,
     moduleName: "marimo",
     variableName: "mo",
     autoInstantiate,
     createCell,
-    placement: { atTop: true },
+    placement: { before },
   });
 }
 
@@ -90,20 +96,23 @@ export function maybeAddAltairImport({
 
 /** Create the import cell, and run it when the notebook runs on its own. */
 function addImport({
+  appStore = store,
   moduleName,
   variableName,
   autoInstantiate,
   createCell,
   placement,
 }: {
+  appStore?: JotaiStore;
   moduleName: string;
   variableName: string;
   autoInstantiate: boolean;
   createCell: CreateCell;
-  placement: Pick<CreateCellOptions, "after" | "atTop">;
+  placement: Pick<CreateCellOptions, "after" | "before">;
 }): CellId | null {
   let newCellId: CellId | null = null;
   maybeAddMissingImport({
+    appStore,
     moduleName,
     variableName,
     onAddImport: (importStatement) => {
@@ -117,7 +126,7 @@ function addImport({
       });
       newCellId = created === null ? null : id;
       if (autoInstantiate && newCellId !== null) {
-        void runCells(store, [newCellId]);
+        void runCells(appStore, [newCellId]);
       }
     },
   });

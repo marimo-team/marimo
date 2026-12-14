@@ -79,8 +79,6 @@ export interface CreateCellOptions {
   after?: CellId | null;
   /** Place the cell before this one. */
   before?: CellId | null;
-  /** Place the cell first in the notebook, after any setup cell. */
-  atTop?: boolean;
   /** Without an anchor, the column to append to. The first by default. */
   endOf?: CellColumnId;
   /** The id to create with, for callers that refer to the cell before it exists. */
@@ -116,9 +114,6 @@ export const createCellAtom = atom(
       return null;
     }
     const layout = get(layoutAtom);
-    const before = options.atTop
-      ? layout.columns[0].ids.find((id) => id !== SETUP_CELL_ID)
-      : options.before;
 
     // The document knows cells and order. Columns come from each cell's
     // `column` config, which the cell before it provides unless it starts a
@@ -132,12 +127,12 @@ export const createCellAtom = atom(
       // the header goes after its fold.
       follows = foldOf(layout, options.after)?.at(-1) ?? options.after;
       placement = { after: follows };
-    } else if (before) {
-      const target = columnOf(layout, before);
+    } else if (options.before) {
+      const target = columnOf(layout, options.before);
       const index = layout.columns.indexOf(target);
-      placement = { before };
-      follows = target.ids[target.ids.indexOf(before) - 1];
-      if (index > 0 && target.ids[0] === before) {
+      placement = { before: options.before };
+      follows = target.ids[target.ids.indexOf(options.before) - 1];
+      if (index > 0 && target.ids[0] === options.before) {
         column = index;
       }
     } else {
@@ -157,8 +152,8 @@ export const createCellAtom = atom(
     set(modelOf(get).editAtom, (tx) => {
       tx.createCell({ id, code, name: options.name, config }, placement);
       // Only a column's first cell carries its index, as the file is written.
-      if (column !== null && before) {
-        tx.updateConfig(before, { column: null });
+      if (column !== null && options.before) {
+        tx.updateConfig(options.before, { column: null });
       }
     });
     if (focus) {
@@ -466,11 +461,15 @@ export const addSetupCellAtom = atom(
       focusWhenMounted(set, SETUP_CELL_ID);
       return;
     }
+    // The setup cell leads the first column, which may be empty.
+    const first = get(layoutAtom).columns[0];
     set(createCellAtom, {
       id: SETUP_CELL_ID,
       name: SETUP_CELL_ID,
       code: code ?? "",
-      atTop: true,
+      ...(first.ids.length > 0
+        ? { before: first.ids[0] }
+        : { endOf: first.id }),
     });
   },
 );

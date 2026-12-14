@@ -473,7 +473,7 @@ describe("useCellNavigationProps", () => {
       });
       expect(mockCreateCell).toHaveBeenCalledWith(
         expect.objectContaining({
-          atTop: true,
+          before: cellId1,
           code: "import marimo as mo",
         }),
       );
