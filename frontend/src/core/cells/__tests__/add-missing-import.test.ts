@@ -46,6 +46,8 @@ describe("maybeAddMissingImport", () => {
     "import marimo as mo",
     "import marimo as mo\nimport marimo as mo",
     "import   marimo    as   mo",
+    "import math, marimo as mo",
+    "from package import (marimo as mo)",
   ];
   it.each(VALID_IMPORTS)(
     "should not add an import if the import statement already exists in the notebook",
@@ -70,6 +72,27 @@ describe("maybeAddMissingImport", () => {
       expect(onAddImport).not.toHaveBeenCalled();
     },
   );
+
+  it.each([
+    "# import marimo as mo",
+    '"""\nimport marimo as mo\n"""',
+    "def local():\n    import marimo as mo",
+    "import marimo as more",
+  ])("adds the import when %j does not bind mo at notebook scope", (code) => {
+    const appStore = createStore();
+    appStore.set(
+      notebookAtom,
+      MockNotebook.notebookState({ cellData: { [Cell1]: { code } } }),
+    );
+    const onAddImport = vi.fn();
+    maybeAddMissingImport({
+      moduleName: "marimo",
+      variableName: "mo",
+      onAddImport,
+      appStore,
+    });
+    expect(onAddImport).toHaveBeenCalledExactlyOnceWith("import marimo as mo");
+  });
 
   it("adds a missing import even when the name is still bound in the kernel", () => {
     const appStore = createStore();

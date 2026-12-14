@@ -1,9 +1,39 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { Provider } from "jotai";
 import { describe, expect, it, vi } from "vitest";
+import { setupNotebook } from "@/core/cells/__tests__/harness";
+import { configOverridesAtom } from "@/core/config/config";
 import { MarkdownRenderer } from "../markdown-renderer";
 
 describe("MarkdownRenderer", () => {
+  it("adds the marimo import when the query contains import text", async () => {
+    const stops: Array<() => void> = [];
+    const { store, order, cellIn } = setupNotebook(stops);
+    store.set(configOverridesAtom, { runtime: { auto_instantiate: false } });
+    const query = "SELECT 'import marimo as mo' AS message";
+
+    try {
+      render(
+        <Provider store={store}>
+          <MarkdownRenderer content={["```sql", query, "```"].join("\n")} />
+        </Provider>,
+      );
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Add to Notebook" }),
+      );
+
+      expect(order().map((id) => cellIn(id)?.code)).toEqual([
+        "import marimo as mo",
+        "x = 1",
+        "y = 2",
+        expect.stringContaining(query),
+      ]);
+    } finally {
+      stops.forEach((stop) => stop());
+    }
+  });
+
   // Regression test for https://github.com/marimo-team/marimo/issues/9847
   it("preserves class names on raw HTML (e.g. marimo admonitions)", async () => {
     const { container } = render(
