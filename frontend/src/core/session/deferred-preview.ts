@@ -4,6 +4,8 @@ import type { CellId, CellOutput } from "@marimo-team/client/protocol";
 import { dequal as isEqual } from "dequal";
 import { atom, type createStore } from "jotai";
 import { waitForRuntimeRunning } from "../executions";
+import { serverTokenAtom } from "../meta/state";
+import { runtimeConfigAtom, runtimeManagerAtom } from "../runtime/config";
 import type { RuntimeConfig } from "../runtime/types";
 import type { StaticNotebookSnapshot } from "../transports/static";
 import { activeNotebookReplicaAtom } from "./active-notebook";
@@ -32,14 +34,19 @@ interface FirstRun {
 type FirstRunState = FirstRun | "consumed" | null;
 export const firstRunAtom = atom<FirstRunState>(null);
 
+export function canRunPreviewCell(cell: CellOutput | undefined) {
+  return cell?.code != null && !cell.config.disabled;
+}
+
 export async function admitPreview(
+  store: Store,
   { host, snapshot }: DeferredPreview,
   id: CellId,
   signal: AbortSignal,
 ) {
   signal.throwIfAborted();
   const saved = snapshot.cells.find((cell) => cell.id === id);
-  if (!saved || saved.code == null || saved.config.disabled) {
+  if (!canRunPreviewCell(saved)) {
     throw new Error("This preview cell cannot run.");
   }
   const { notebookKey, ...runtime } = await host.open(signal);
@@ -49,7 +56,12 @@ export async function admitPreview(
       "The active notebook changed. Open it again to run this cell.",
     );
   }
-  return runtime;
+  store.set(runtimeConfigAtom, runtime);
+  await store.get(runtimeManagerAtom).initDeferred(signal);
+  signal.throwIfAborted();
+  store.set(serverTokenAtom, runtime.serverToken ?? "");
+  store.set(firstRunAtom, { snapshot, id });
+  store.set(deferredPreviewAtom, null);
 }
 
 function matches(saved: CellOutput, live: CellOutput | undefined) {

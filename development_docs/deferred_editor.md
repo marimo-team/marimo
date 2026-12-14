@@ -1,11 +1,8 @@
 # Start an embedded editor on the first Run
 
-Use deferred startup when a trusted embedding page has a saved notebook and can
-start or join a marimo edit server on demand. Serve the frontend assets separately
-from the runtime. Render the page in edit mode with a NotebookV1 snapshot and,
-optionally, a matching SessionV1. Install the following object before loading
-the frontend module. An embedder that calls `mount` directly can pass the object
-as its third argument.
+Serve the frontend independently of the runtime. Mount in edit mode with a
+saved NotebookV1 and optional matching SessionV1. Pass the host as the third
+argument to `mount` or set it before loading the frontend module.
 
 ```ts
 window.__MARIMO_DEFERRED__ = {
@@ -21,21 +18,21 @@ window.__MARIMO_DEFERRED__ = {
 };
 ```
 
-The host implements `startOrJoinEditor`. Check permissions, handle concurrent
-editors and return the ready server's HTTP base URL. Bind the key to the notebook
-and revision the reader saw. Keep the page mounted during admission and respect
-the abort signal on navigation. Return credentials through the callback only.
-Keep user-provided HTML separate from this trusted page.
+The trusted host implements `startOrJoinEditor`. Check permissions, resolve
+concurrent edits and return the ready server’s HTTP base URL. Bind the key to
+the notebook and revision. Keep the frame mounted, honor cancellation and
+pass credentials only through the callback. Isolate user HTML from this page.
 
-The preview shows read-only source, plain text, sandboxed HTML and PNG or JPEG
-results. It opens no runtime connections. The Run button and configured cell
-Run shortcut share admission. Failed admission leaves the preview available.
-The frontend checks `/health?deferred=1` before connecting. An incompatible server
-or a server in app mode cannot receive a deferred Run.
+The preview shows read-only source and saved text, sandboxed HTML, PNG and
+JPEG outputs without contacting the runtime. **Run** or its keyboard shortcut
+calls `open`. A key mismatch, failed admission or failed capability check
+leaves the preview available for retry.
 
-The editor opens its session stream with `auto_instantiate=false` so a new kernel
-does not run the whole notebook on attach. The user's configuration and existing
-kernels are unchanged. Once the document and runtime are ready, the editor checks
-cell order, identities, code, names and configuration, then submits one Run with
-the selected cell's live ETag. Review the live notebook if the saved cells changed
-or the request outcome is unknown. Reconnecting never replays the gesture.
+The editor requires `deferred: true` from `GET /health?deferred=1` within
+10 seconds. It connects with `auto_instantiate=false` to skip startup execution
+on a new kernel. Existing kernels keep their state.
+
+Once the runtime is ready, marimo compares cell order, IDs, code, names and
+configuration. If they match, it submits the selected cell’s live ETag once.
+If cells changed or the reply was lost, review the live editor before running
+again. Reconnecting never replays the request.

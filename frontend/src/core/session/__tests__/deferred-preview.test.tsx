@@ -3,7 +3,7 @@
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createStore, Provider } from "jotai";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { cellId } from "@/__tests__/branded";
 import PreviewPage from "@/components/pages/deferred-preview";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -12,11 +12,9 @@ import { platformAtom } from "../../config/config";
 import { createNotebookReplica } from "../../notebook/replica";
 import {
   fakeBackend,
-  fixtureEvents,
   type FakeRun,
 } from "../../notebook/replica/__tests__/fixtures";
 import { RuntimeManager } from "../../runtime/runtime";
-import { emptySnapshot } from "../../transports/static";
 import { activeNotebookReplicaAtom } from "../active-notebook";
 import {
   admitPreview,
@@ -25,19 +23,9 @@ import {
   runAfterAttach,
   type PreviewHost,
 } from "../deferred-preview";
+import { events, liveCells, snapshot } from "./deferred-fixture";
 
-const events = fixtureEvents("notebook-events.sse");
-const cells = events.flatMap((e) =>
-  e.event === "cell" ? [{ ...e.data.cell, etag: "embedded" }] : [],
-);
-const snapshot = {
-  ...emptySnapshot("embedded"),
-  cells,
-  document: {
-    ...emptySnapshot("embedded").document,
-    order: cells.map((c) => c.id),
-  },
-};
+const { cells } = snapshot;
 const live = { notebookKey: "book", url: "http://localhost/" };
 
 function mountPreview() {
@@ -111,7 +99,12 @@ describe("deferred editor", () => {
       snapshot: { ...snapshot, cells: [{ ...cells[1], ...change }] },
     };
     await expect(
-      admitPreview(preview, cells[1].id, new AbortController().signal),
+      admitPreview(
+        createStore(),
+        preview,
+        cells[1].id,
+        new AbortController().signal,
+      ),
     ).rejects.toThrow("cannot run");
     expect(open).not.toHaveBeenCalled();
   });
@@ -139,11 +132,11 @@ describe("deferred editor", () => {
   });
 });
 
-function attach() {
+function attach(saved = snapshot) {
   const store = createStore();
   const replica = createNotebookReplica(store);
   store.set(activeNotebookReplicaAtom, replica);
-  store.set(firstRunAtom, { snapshot, id: cellId("c3") });
+  store.set(firstRunAtom, { snapshot: saved, id: cellId("c3") });
   const run = vi.fn<FakeRun>().mockRejectedValue(new Error("Lost reply"));
   const runtime = new Deferred<void>();
   const disconnect = replica.connect(
@@ -152,9 +145,6 @@ function attach() {
       transport: async ({ signal }, handlers) => {
         handlers.open();
         for (const event of events) {
-          if (event.event === "runtime") {
-            continue;
-          }
           if (["notebook", "cell", "document", "ready"].includes(event.event)) {
             handlers.message(event);
           }
@@ -174,91 +164,68 @@ function attach() {
     }),
     { onNotification: vi.fn() },
   );
+  onTestFinished(disconnect);
   const gesture = { current: store.get(firstRunAtom) };
-  return { store, replica, run, runtime, disconnect, gesture };
+  const controller = new AbortController();
+  const submit = () => runAfterAttach(store, gesture, controller.signal);
+  return { store, replica, run, runtime, controller, submit };
 }
 
 it("waits past document ready and never replays an uncertain Run", async () => {
-  const { store, replica, runtime, run, disconnect, gesture } = attach();
-  const { signal } = new AbortController();
-  try {
-    const first = runAfterAttach(store, gesture, signal);
-    const duplicate = runAfterAttach(store, gesture, signal);
-    await vi.waitFor(() =>
-      expect(store.get(replica.documentAtom)).not.toBeNull(),
-    );
-    expect(run).not.toHaveBeenCalled();
-    runtime.resolve();
-    await expect(first).rejects.toThrow("Lost reply");
-    await duplicate;
-    await runAfterAttach(store, gesture, signal);
-    expect(run).toHaveBeenCalledExactlyOnceWith("n1", {
-      cells: [
-        {
-          id: "c3",
-          etag: store.get(replica.documentAtom)?.cells.get(cellId("c3"))?.etag,
-        },
-      ],
-      signal,
-    });
-  } finally {
-    disconnect();
-  }
+  const { store, replica, runtime, run, controller, submit } = attach();
+  const first = submit();
+  const duplicate = submit();
+  await vi.waitFor(() =>
+    expect(store.get(replica.documentAtom)).not.toBeNull(),
+  );
+  expect(run).not.toHaveBeenCalled();
+  runtime.resolve();
+  await expect(first).rejects.toThrow("Lost reply");
+  await duplicate;
+  await submit();
+  expect(run).toHaveBeenCalledExactlyOnceWith("n1", {
+    cells: [
+      {
+        id: "c3",
+        etag: liveCells[1].etag,
+      },
+    ],
+    signal: controller.signal,
+  });
 });
+
+function changeDependency(change: Partial<(typeof cells)[number]>) {
+  return { cells: [{ ...cells[0], ...change }, ...cells.slice(1)] };
+}
 
 it.each([
-  { code: "pass" },
-  { name: "renamed" },
-  { code: null },
-  { config: { ...cells[0].config, disabled: true } },
-])("refuses changed dependencies (%o)", async (change) => {
-  const { store, runtime, run, disconnect, gesture } = attach();
-  gesture.current = {
-    id: cellId("c3"),
-    snapshot: {
-      ...snapshot,
-      cells: [{ ...cells[0], ...change }, ...cells.slice(1)],
-    },
-  };
-  try {
-    runtime.resolve();
-    await expect(
-      runAfterAttach(store, gesture, new AbortController().signal),
-    ).rejects.toThrow("has changed");
-    expect(run).not.toHaveBeenCalled();
-  } finally {
-    disconnect();
-  }
-});
-
-it("refuses changed cell order even when every cell matches", async () => {
-  const { store, runtime, run, disconnect, gesture } = attach();
-  gesture.current = {
-    id: cellId("c3"),
-    snapshot: {
-      ...snapshot,
+  ["edited dependency", changeDependency({ code: "pass" })],
+  ["renamed dependency", changeDependency({ name: "renamed" })],
+  ["missing source", changeDependency({ code: null })],
+  [
+    "disabled dependency",
+    changeDependency({ config: { ...cells[0].config, disabled: true } }),
+  ],
+  [
+    "reordered cells",
+    {
       document: {
         ...snapshot.document,
         order: snapshot.document.order.toReversed(),
       },
     },
-  };
-  try {
-    runtime.resolve();
-    await expect(
-      runAfterAttach(store, gesture, new AbortController().signal),
-    ).rejects.toThrow("has changed");
-    expect(run).not.toHaveBeenCalled();
-  } finally {
-    disconnect();
-  }
+  ],
+] as const)("refuses a changed notebook (%s)", async (_, change) => {
+  const { runtime, run, submit } = attach({ ...snapshot, ...change });
+  runtime.resolve();
+  await expect(submit()).rejects.toThrow("has changed");
+  expect(run).not.toHaveBeenCalled();
 });
 
 it.each([403, 412, 503])(
   "never resubmits a rejected run (%i)",
   async (status) => {
-    const { store, runtime, run, disconnect, gesture } = attach();
-    const { signal } = new AbortController();
+    const { runtime, run, submit } = attach();
     run.mockResolvedValue({
       ok: false,
       status,
@@ -269,29 +236,18 @@ it.each([403, 412, 503])(
         status,
       },
     });
-    try {
-      runtime.resolve();
-      await expect(runAfterAttach(store, gesture, signal)).rejects.toThrow(
-        "Run refused",
-      );
-      await runAfterAttach(store, gesture, signal);
-      expect(run).toHaveBeenCalledOnce();
-    } finally {
-      disconnect();
-    }
+    runtime.resolve();
+    await expect(submit()).rejects.toThrow("Run refused");
+    await submit();
+    expect(run).toHaveBeenCalledOnce();
   },
 );
 
 it("cancels a pending run before runtime readiness", async () => {
-  const { store, runtime, run, disconnect, gesture } = attach();
-  const controller = new AbortController();
-  try {
-    const first = runAfterAttach(store, gesture, controller.signal);
-    controller.abort();
-    runtime.resolve();
-    await expect(first).rejects.toMatchObject({ name: "AbortError" });
-    expect(run).not.toHaveBeenCalled();
-  } finally {
-    disconnect();
-  }
+  const { runtime, run, controller, submit } = attach();
+  const first = submit();
+  controller.abort();
+  runtime.resolve();
+  await expect(first).rejects.toMatchObject({ name: "AbortError" });
+  expect(run).not.toHaveBeenCalled();
 });

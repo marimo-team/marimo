@@ -5,13 +5,10 @@ import { useAtomValue, useStore } from "jotai";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { hotkeysAtom } from "@/core/config/config";
 import { parseShortcut } from "@/core/hotkeys/shortcuts";
-import { serverTokenAtom } from "@/core/meta/state";
-import { runtimeManagerAtom, runtimeConfigAtom } from "@/core/runtime/config";
 import { ConnectionState } from "@/core/session/types";
 import {
   admitPreview,
-  deferredPreviewAtom,
-  firstRunAtom,
+  canRunPreviewCell,
   type DeferredPreview,
 } from "@/core/session/deferred-preview";
 import { prettyError } from "@/utils/errors";
@@ -75,14 +72,7 @@ export default function PreviewPage({ preview }: { preview: DeferredPreview }) {
     setError(undefined);
     setStarting(true);
     try {
-      const runtime = await admitPreview(preview, id, controller.signal);
-      controller.signal.throwIfAborted();
-      store.set(runtimeConfigAtom, runtime);
-      await store.get(runtimeManagerAtom).initDeferred(controller.signal);
-      controller.signal.throwIfAborted();
-      store.set(serverTokenAtom, runtime.serverToken ?? "");
-      store.set(firstRunAtom, { snapshot: preview.snapshot, id });
-      store.set(deferredPreviewAtom, null);
+      await admitPreview(store, preview, id, controller.signal);
     } catch (err) {
       if (!controller.signal.aborted) {
         admission.current = null;
@@ -98,7 +88,7 @@ export default function PreviewPage({ preview }: { preview: DeferredPreview }) {
       {error && <div role="alert">{error}</div>}
       {preview.snapshot.cells.map((cell) => {
         const output = outputs.get(cell.id);
-        const runnable = cell.code != null && !cell.config.disabled;
+        const runnable = canRunPreviewCell(cell);
         return (
           <section
             key={cell.id}

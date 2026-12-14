@@ -69,7 +69,7 @@ import { RuntimeManager } from "../../runtime/runtime";
 import { WebSocketClosedReason, ConnectionState } from "../types";
 import { classifyCloseEvent } from "../../transports/connection-state";
 import { firstRunAtom } from "../deferred-preview";
-import { emptySnapshot } from "../../transports/static";
+import { liveCells, snapshot } from "./deferred-fixture";
 import { createEditorBackend } from "../backend";
 import {
   fakeBackend,
@@ -225,38 +225,29 @@ describe("useNotebookSession.reconnect()", () => {
     vi.mocked(useRuntimeManager).mockReturnValue(makeRuntimeManager(isHealthy));
   });
 
+  function autoInstantiate() {
+    const options = vi.mocked(createEditorBackend).mock.calls.at(-1)?.[0];
+    if (!options) {
+      throw new Error("No editor backend");
+    }
+    return new URL(options.url()).searchParams.get("auto_instantiate");
+  }
+
   it.each([true, false])(
     "suppresses autorun only for deferred sessions (%s)",
     async (deferred) => {
       if (deferred) {
-        store.set(firstRunAtom, {
-          id: C1,
-          snapshot: emptySnapshot("embedded"),
-        });
+        store.set(firstRunAtom, { id: C1, snapshot });
       }
       const { unmount } = renderConnectionHook(store);
       await started();
-      const options = vi.mocked(createEditorBackend).mock.calls.at(-1)?.[0];
-      expect(new URL(options!.url()).searchParams.get("auto_instantiate")).toBe(
-        deferred ? "false" : null,
-      );
+      expect(autoInstantiate()).toBe(deferred ? "false" : null);
       unmount();
     },
   );
 
   it("submits one deferred Run through Strict Mode effect replay", async () => {
-    const snapshot = emptySnapshot("embedded");
-    const cells = fixtureEvents("notebook-events.sse").flatMap((event) =>
-      event.event === "cell" ? [event.data.cell] : [],
-    );
-    store.set(firstRunAtom, {
-      id: C1,
-      snapshot: {
-        ...snapshot,
-        cells,
-        document: { ...snapshot.document, order: cells.map((cell) => cell.id) },
-      },
-    });
+    store.set(firstRunAtom, { id: C1, snapshot });
     const run = vi.fn().mockRejectedValue(new Error("Lost reply"));
     vi.mocked(createEditorBackend).mockImplementation(() =>
       fakeBackend({ transport: fake.transport, run }),
@@ -270,23 +261,20 @@ describe("useNotebookSession.reconnect()", () => {
     expect(run).toHaveBeenCalledExactlyOnceWith(
       "n1",
       expect.objectContaining({
-        cells: [{ id: C1, etag: cells[0].etag }],
+        cells: [{ id: C1, etag: liveCells[0].etag }],
       }),
     );
     unmount();
   });
 
   it("discards a pending gesture on unmount and keeps autorun off on remount", async () => {
-    store.set(firstRunAtom, { id: C1, snapshot: emptySnapshot("embedded") });
+    store.set(firstRunAtom, { id: C1, snapshot });
     const first = renderConnectionHook(store, { reactStrictMode: true });
     await started();
     first.unmount();
     const next = renderConnectionHook(store);
     await started();
-    const options = vi.mocked(createEditorBackend).mock.calls.at(-1)?.[0];
-    expect(new URL(options!.url()).searchParams.get("auto_instantiate")).toBe(
-      "false",
-    );
+    expect(autoInstantiate()).toBe("false");
     expect(store.get(firstRunAtom)).toBe("consumed");
     next.unmount();
   });
