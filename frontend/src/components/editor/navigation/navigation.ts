@@ -561,16 +561,11 @@ export function useCellNavigationProps(
           if (Events.hasModifier(evt)) {
             return false;
           }
-          maybeAddMarimoImport({
-            autoInstantiate: true,
-            createCell: createCell,
-            fromCellId: cellId,
-            before: true,
-          });
           createCell({
             after: cellId,
             code: LanguageAdapters.sql.defaultCode,
           });
+          maybeAddMarimoImport({ autoInstantiate: true, createCell });
           return true;
         },
         "cell.delete": () => {

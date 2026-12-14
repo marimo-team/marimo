@@ -78,15 +78,11 @@ const InsertCodeBlockButton = ({ code, language }: CodeBlockProps) => {
 
   const handleInsertCode = () => {
     const result = maybeTransform(language, code);
+    createCell({ after: lastFocusedCellId, code: result.code });
 
     if (language === "sql") {
-      maybeAddMarimoImport({
-        autoInstantiate,
-        createCell,
-        fromCellId: lastFocusedCellId,
-      });
+      maybeAddMarimoImport({ autoInstantiate, createCell });
     }
-    createCell({ after: lastFocusedCellId, code: result.code });
   };
 
   return (

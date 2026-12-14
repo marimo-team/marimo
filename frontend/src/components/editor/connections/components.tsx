@@ -117,16 +117,12 @@ export function useInsertCode() {
   const autoInstantiate = useAtomValue(autoInstantiateAtom);
 
   return (code: string) => {
+    createCell({ after: lastFocusedCellId, code, skipIfCodeExists: true });
+
     // Ensure `mo` is importable when the generated code references it
     if (/\bmo\./.test(code)) {
-      maybeAddMarimoImport({
-        autoInstantiate,
-        createCell,
-        fromCellId: lastFocusedCellId,
-      });
+      maybeAddMarimoImport({ autoInstantiate, createCell });
     }
-
-    createCell({ after: lastFocusedCellId, code, skipIfCodeExists: true });
   };
 }
 

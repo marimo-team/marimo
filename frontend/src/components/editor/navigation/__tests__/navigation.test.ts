@@ -458,26 +458,25 @@ describe("useCellNavigationProps", () => {
       expect(mockCreateCell).toHaveBeenCalledWith({ after: mockCellId });
     });
 
-    it("should add an import before and a SQL cell after when 'q' is pressed", () => {
+    it("adds SQL after the current cell and its import at the top on 'q'", () => {
       const { result } = renderWithProvider(() =>
-        useCellNavigationProps(mockCellId, options),
+        useCellNavigationProps(cellId2, options),
       );
 
       act(() => {
         result.current.onKeyDown?.(Mocks.keyboardEvent({ key: "q" }));
       });
 
-      expect(mockCreateCell).toHaveBeenNthCalledWith(
-        1,
+      expect(mockCreateCell).toHaveBeenCalledWith({
+        after: cellId2,
+        code: LanguageAdapters.sql.defaultCode,
+      });
+      expect(mockCreateCell).toHaveBeenCalledWith(
         expect.objectContaining({
-          before: mockCellId,
+          atTop: true,
           code: "import marimo as mo",
         }),
       );
-      expect(mockCreateCell).toHaveBeenNthCalledWith(2, {
-        after: mockCellId,
-        code: LanguageAdapters.sql.defaultCode,
-      });
     });
 
     it("should move to top cell when Cmd+ArrowUp is pressed (or Ctrl)", () => {

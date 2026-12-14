@@ -99,7 +99,7 @@ describe("maybeAddMissingImport", () => {
     expect(onAddImport).toHaveBeenCalledWith("import marimo as mo");
   });
 
-  it("should not create a new cell if import already exists due to skipIfCodeExists", () => {
+  it("skips imports that already exist", () => {
     const addImports = [maybeAddMarimoImport, maybeAddAltairImport];
     for (const addImport of addImports) {
       store.set(
@@ -116,32 +116,10 @@ describe("maybeAddMissingImport", () => {
       const result = addImport({
         autoInstantiate: false,
         createCell,
-        fromCellId: Cell1,
-        before: false,
       });
 
-      // Should not create a new cell since the import already exists
       expect(createCell).not.toHaveBeenCalled();
       expect(result).toBeNull();
     }
-  });
-
-  it("should create a marimo import before the source cell when requested", () => {
-    const createCell = vi.fn();
-
-    const result = maybeAddMarimoImport({
-      autoInstantiate: false,
-      createCell,
-      fromCellId: Cell2,
-      before: true,
-    });
-
-    expect(result).not.toBeNull();
-    expect(createCell).toHaveBeenCalledWith(
-      expect.objectContaining({
-        before: Cell2,
-        code: "import marimo as mo",
-      }),
-    );
   });
 });

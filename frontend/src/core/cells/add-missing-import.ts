@@ -48,31 +48,25 @@ export function maybeAddMissingImport({
 }
 
 /**
- * Adds a marimo import to the notebook if not already present.
+ * Adds a missing marimo import at the top, below any setup cell.
  * @param autoInstantiate Whether to automatically run the cell.
  * @param createCell The command that creates a cell.
- * @param fromCellId The cell to add the import next to.
- * @param before Whether to add the import before or after the cell.
  *
  * Returns the ID of the new cell if added, otherwise null.
  */
 export function maybeAddMarimoImport({
   autoInstantiate,
   createCell,
-  fromCellId,
-  before,
 }: {
   autoInstantiate: boolean;
   createCell: CreateCell;
-  fromCellId?: CellId | null;
-  before?: boolean;
 }): CellId | null {
   return addImport({
     moduleName: "marimo",
     variableName: "mo",
     autoInstantiate,
     createCell,
-    placement: before ? { before: fromCellId } : { after: fromCellId },
+    placement: { atTop: true },
   });
 }
 
@@ -106,7 +100,7 @@ function addImport({
   variableName: string;
   autoInstantiate: boolean;
   createCell: CreateCell;
-  placement: Pick<CreateCellOptions, "after" | "before">;
+  placement: Pick<CreateCellOptions, "after" | "atTop">;
 }): CellId | null {
   let newCellId: CellId | null = null;
   maybeAddMissingImport({

@@ -19,7 +19,6 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { maybeAddMarimoImport } from "@/core/cells/add-missing-import";
 import { cellIdsAtom } from "@/core/cells/cells";
 import { useCellActions } from "@/core/cells/actions";
-import { useLastFocusedCellId } from "@/core/cells/focus";
 import { autoInstantiateAtom } from "@/core/config/config";
 import {
   connectionsAtom,
@@ -847,16 +846,10 @@ const DatasetTableItem: React.FC<{
   }, [isExpanded, tableDetailsExist]);
 
   const autoInstantiate = useAtomValue(autoInstantiateAtom);
-  const lastFocusedCellId = useLastFocusedCellId();
   const { createCell } = useCellActions();
   const addCodeToNewCell = useAddCodeToNewCell();
 
   const handleAddTable = () => {
-    maybeAddMarimoImport({
-      autoInstantiate,
-      createCell,
-      fromCellId: lastFocusedCellId,
-    });
     const getCode = () => {
       if (table.source_type === "catalog") {
         // Build the fully-qualified, dotted name including any nested
@@ -889,6 +882,7 @@ const DatasetTableItem: React.FC<{
     };
 
     addCodeToNewCell(getCode());
+    maybeAddMarimoImport({ autoInstantiate, createCell });
   };
 
   const renderRowsByColumns = () => {
