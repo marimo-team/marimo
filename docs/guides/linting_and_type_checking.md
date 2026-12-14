@@ -1,7 +1,6 @@
-# Linting and type checking
+# Using Python linters and type checkers
 
-marimo's Python format works with Ruff and other Python linters and type
-checkers. This guide explains how to run these tools on saved notebooks, add
+marimo's Python format works with Python linters and type checkers such as Ruff, Ty, and mypy. This guide explains how to run these tools on saved notebooks, add
 type annotations, and configure your project for consistent formatting.
 
 ## Configure your project
