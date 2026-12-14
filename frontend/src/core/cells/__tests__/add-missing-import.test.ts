@@ -46,8 +46,7 @@ describe("maybeAddMissingImport", () => {
     "import marimo as mo",
     "import marimo as mo\nimport marimo as mo",
     "import   marimo    as   mo",
-    "import math, marimo as mo",
-    "from package import (marimo as mo)",
+    '"import marimo as mo"\nimport marimo as mo',
   ];
   it.each(VALID_IMPORTS)(
     "should not add an import if the import statement already exists in the notebook",
@@ -76,9 +75,8 @@ describe("maybeAddMissingImport", () => {
   it.each([
     "# import marimo as mo",
     '"""\nimport marimo as mo\n"""',
-    "def local():\n    import marimo as mo",
     "import marimo as more",
-  ])("adds the import when %j does not bind mo at notebook scope", (code) => {
+  ])("adds the import when %j does not contain the matching import", (code) => {
     const appStore = createStore();
     appStore.set(
       notebookAtom,

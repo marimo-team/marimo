@@ -1,12 +1,7 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import type { SyntaxNode } from "@lezer/common";
 import { parser } from "@lezer/python";
-import {
-  PyKeyword,
-  PyNode,
-  SCOPE_CREATING_NODES,
-} from "../codemirror/python-node-names";
+import { PyKeyword } from "../codemirror/python-node-names";
 import { runCells } from "../executions";
 import { type JotaiStore, store } from "../state/jotai";
 import { variablesAtom } from "../variables/state";
@@ -15,57 +10,6 @@ import { notebookAtom } from "./cells";
 import type { CreateCell, CreateCellOptions } from "./actions";
 import { CellId, SETUP_CELL_ID } from "./ids";
 import { layoutAtom } from "./layout";
-
-function matchesAliasedImport(
-  statement: SyntaxNode,
-  code: string,
-  moduleName: string,
-  variableName: string,
-): boolean {
-  let importedName = "";
-  for (
-    let token = statement.getChild(PyKeyword.Import)?.nextSibling;
-    token;
-    token = token.nextSibling
-  ) {
-    if (token.name === "," || token.name === "(") {
-      importedName = "";
-    } else if (token.name === PyKeyword.As) {
-      const alias = token.nextSibling;
-      if (
-        importedName === moduleName &&
-        alias?.name === PyNode.VariableName &&
-        code.slice(alias.from, alias.to) === variableName &&
-        !alias.nextSibling?.type.isError
-      ) {
-        return true;
-      }
-    } else {
-      importedName += code.slice(token.from, token.to);
-    }
-  }
-  return false;
-}
-
-function hasAliasedImport(
-  code: string,
-  moduleName: string,
-  variableName: string,
-): boolean {
-  if (!code.includes(PyKeyword.Import)) {
-    return false;
-  }
-  const cursor = parser.parse(code).cursor();
-  do {
-    if (
-      cursor.name === PyNode.ImportStatement &&
-      matchesAliasedImport(cursor.node, code, moduleName, variableName)
-    ) {
-      return true;
-    }
-  } while (cursor.next(!SCOPE_CREATING_NODES.has(cursor.name)));
-  return false;
-}
 
 /**
  * Checks if any Python imports are missing from the current file and adds them if necessary.
@@ -89,8 +33,22 @@ export function maybeAddMissingImport({
   }
 
   const { cellData, cellIds } = appStore.get(notebookAtom);
+  const importPattern = new RegExp(
+    `\\bimport[ \\t]+${moduleName}[ \\t]+as[ \\t]+${variableName}\\b`,
+    "g",
+  );
   for (const cell of cellIds) {
-    if (hasAliasedImport(cellData[cell].code, moduleName, variableName)) {
+    const { code } = cellData[cell];
+    const matches = [...code.matchAll(importPattern)];
+    if (matches.length === 0) {
+      continue;
+    }
+    const syntax = parser.parse(code);
+    if (
+      matches.some(
+        ({ index }) => syntax.resolveInner(index, 1).name === PyKeyword.Import,
+      )
+    ) {
       return false;
     }
   }
