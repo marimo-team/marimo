@@ -14,13 +14,11 @@ import msgspec
 import pytest
 
 from marimo._ast.app_config import _AppConfig
-from marimo._ast.cell_manager import CellManager
 from marimo._ast.compiler import compile_cell
 from marimo._config.config import DEFAULT_CONFIG
 from marimo._config.config_schema import FileBrowserConfig, MarimoConfig
 from marimo._dependencies.dependencies import DependencyManager
 from marimo._messaging.input import InputReply
-from marimo._messaging.serde import deserialize_kernel_notification_name
 from marimo._messaging.types import KernelMessage
 from marimo._pyodide.pyodide_session import (
     AsyncQueueManager,
@@ -165,20 +163,13 @@ async def test_pyodide_session_start_reuses_loaded_cells(
     pyodide_session: PyodideSession,
     mock_pyodide_http: MagicMock,
 ) -> None:
-    completed = asyncio.Event()
-
-    def on_message(message: KernelMessage) -> None:
-        if deserialize_kernel_notification_name(message) == "completed-run":
-            completed.set()
-
-    pyodide_session.consumers.append(on_message)
-    pyodide_session.instantiate(auto_run=True)
+    initialized = pyodide_session.instantiate(auto_run=True)
     with patch(
         "marimo._runtime.runtime.compile_cell", wraps=compile_cell
     ) as kernel_compile:
         task = asyncio.create_task(pyodide_session.start())
         try:
-            await asyncio.wait_for(completed.wait(), timeout=10)
+            await asyncio.wait_for(initialized, timeout=10)
             mock_pyodide_http.patch_all.assert_called_once()
             kernel_compile.assert_not_called()
         finally:
@@ -187,7 +178,7 @@ async def test_pyodide_session_start_reuses_loaded_cells(
 
 
 async def test_pyodide_kernel_teardown_runs_on_stop(
-    pyodide_app_file: Path,
+    pyodide_session: PyodideSession,
 ) -> None:
     """Stopping the kernel task must trigger teardown_kernel via the listen()
     finally block (previously absent for the pyodide path)."""
@@ -250,22 +241,7 @@ async def test_pyodide_kernel_teardown_runs_on_stop(
         ),
         patch("marimo._pyodide.pyodide_session.patches.patch_recursion_limit"),
     ):
-        kernel_task = _launch_pyodide_kernel(
-            control_queue=asyncio.Queue(),
-            set_ui_element_queue=asyncio.Queue(),
-            completion_queue=asyncio.Queue(),
-            input_queue=asyncio.Queue(),
-            on_message=lambda _msg: None,
-            session_mode=SessionMode.EDIT,
-            cell_manager=CellManager(),
-            app_metadata=AppMetadata(
-                query_params={},
-                cli_args={},
-                app_config=_AppConfig(),
-                filename=str(pyodide_app_file),
-            ),
-            user_config=DEFAULT_CONFIG,
-        )
+        kernel_task = _launch_pyodide_kernel(pyodide_session)
         start_task = asyncio.create_task(kernel_task.start())
         # Yield enough times for: outer task → RestartableTask.start → inner
         # task creation → listen() → asyncio.gather → child tasks suspended.
@@ -283,7 +259,7 @@ async def test_pyodide_kernel_teardown_runs_on_stop(
 
 
 async def test_pyodide_kernel_teardown_logs_wasm_shutdown_timeout(
-    pyodide_app_file: Path,
+    pyodide_session: PyodideSession,
 ) -> None:
     fake_kernel = MagicMock()
     fake_ctx = SimpleNamespace(
@@ -329,22 +305,7 @@ async def test_pyodide_kernel_teardown_logs_wasm_shutdown_timeout(
         ),
         patch("marimo._pyodide.pyodide_session.patches.patch_recursion_limit"),
     ):
-        kernel_task = _launch_pyodide_kernel(
-            control_queue=asyncio.Queue(),
-            set_ui_element_queue=asyncio.Queue(),
-            completion_queue=asyncio.Queue(),
-            input_queue=asyncio.Queue(),
-            on_message=lambda _msg: None,
-            session_mode=SessionMode.EDIT,
-            cell_manager=CellManager(),
-            app_metadata=AppMetadata(
-                query_params={},
-                cli_args={},
-                app_config=_AppConfig(),
-                filename=str(pyodide_app_file),
-            ),
-            user_config=DEFAULT_CONFIG,
-        )
+        kernel_task = _launch_pyodide_kernel(pyodide_session)
         start_task = asyncio.create_task(kernel_task.start())
         for _ in range(5):
             await asyncio.sleep(0)

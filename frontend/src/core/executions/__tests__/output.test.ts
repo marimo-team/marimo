@@ -11,6 +11,7 @@ import {
   cellOutputView,
   scratchOutputView,
 } from "../output";
+import { cellExecutionView } from "../select";
 
 const C1 = cellId("c1");
 const C2 = cellId("c2");
@@ -89,13 +90,34 @@ describe("cellOutputView", () => {
     });
   });
 
-  it("shows an interruption and the ancestor notices as the editor does", () => {
-    const interrupted = cellOutputView(
-      inputs([MockExecutions.interrupted(C1)]),
-      C1,
-    );
-    expect(interrupted?.data).toEqual([{ type: "interruption" }]);
+  it.each([
+    [MockExecutions.T0, MockExecutions.T0, "Interrupted"],
+    [MockExecutions.T0, null, "Cancelled before execution"],
+    [null, null, "Cancelled"],
+  ])(
+    "labels cancellation with created_at=%s and started_at=%s",
+    (created_at, started_at, label) => {
+      const record = {
+        ...MockExecutions.execution(C1, {
+          status: "completed",
+          started_at,
+          completed_at: created_at === null ? null : MockExecutions.T1,
+          outcome: { kind: "cancelled" },
+          depends_on: {},
+        }),
+        created_at,
+      };
+      expect(
+        cellExecutionView(MockExecutions.inputs([record]), C1)
+          .cancellationLabel,
+      ).toBe(label);
+      expect(cellOutputView(inputs([record]), C1)?.data).toEqual([
+        { type: "interruption", label },
+      ]);
+    },
+  );
 
+  it("shows the ancestor notice", () => {
     const stopped = cellOutputView(
       inputs([
         MockExecutions.completed(C1, {
@@ -309,7 +331,7 @@ describe("scratchOutputView", () => {
     });
     expect(
       scratchOutputView(inputs([done, interrupted]).executions)?.data,
-    ).toEqual([{ type: "interruption" }]);
+    ).toEqual([{ type: "interruption", label: "Cancelled before execution" }]);
   });
 
   it("shows why a run failed when it has no execution to show", () => {

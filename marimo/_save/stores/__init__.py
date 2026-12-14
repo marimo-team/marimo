@@ -33,7 +33,9 @@ _STORE_REGISTRY = EntryPointRegistry[StoreType](
 def get_store(current_path: str | None = None) -> Store:
     from marimo._config.manager import get_default_config_manager
 
-    config = get_default_config_manager(current_path=current_path).get_config()
+    config = get_default_config_manager(current_path=current_path).get_config(
+        hide_secrets=False
+    )
     return _get_store_from_config(config.cache.store)
 
 
@@ -46,7 +48,9 @@ def configured_cache_store(current_path: str | None = None) -> Store | None:
     """
     from marimo._config.manager import get_default_config_manager
 
-    config = get_default_config_manager(current_path=current_path).get_config()
+    config = get_default_config_manager(current_path=current_path).get_config(
+        hide_secrets=False
+    )
     store_config = config.cache.store
     if store_config is None:
         return None

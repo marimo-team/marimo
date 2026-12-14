@@ -13,6 +13,16 @@ export type CellRunStatus = "idle" | "queued" | "running";
 /** How a cell's last completed execution ended. */
 export type CellOutcome = Protocol.ExecutionOutcome["kind"];
 
+/** The label for a cancelled execution, using the timing retained by the host. */
+export function cancellationLabel(record: Protocol.Execution) {
+  if (startedAtOf(record) !== null) {
+    return "Interrupted";
+  }
+  return record.created_at === null
+    ? "Cancelled"
+    : "Cancelled before execution";
+}
+
 export interface CellExecutionView {
   readonly status: CellRunStatus;
   /** Whether a cell it depends on is disabled, so it cannot run. */
@@ -20,6 +30,7 @@ export interface CellExecutionView {
   readonly shownBlock: "current" | "stale" | null;
   /** Null until the cell completes once, and while it runs again. */
   readonly outcome: CellOutcome | null;
+  readonly cancellationLabel: ReturnType<typeof cancellationLabel> | null;
   /**
    * Whether the notebook's runtime produced the cell's result.
    *
@@ -261,11 +272,14 @@ export function executionView({
   }
   const settled = status === "idle";
   const duration = settled ? (resultTiming?.duration ?? null) : null;
+  const outcome = settled && result !== null ? outcomeOf(result) : null;
   return {
     status,
     blocked,
     shownBlock: blocked ? "current" : shownBlocked ? "stale" : null,
-    outcome: settled && result !== null ? outcomeOf(result) : null,
+    outcome,
+    cancellationLabel:
+      result && outcome === "cancelled" ? cancellationLabel(result) : null,
     live:
       result === null || runtimeId === null || result.runtime_id === runtimeId,
     startedAt,

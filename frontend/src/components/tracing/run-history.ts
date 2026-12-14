@@ -2,18 +2,13 @@
 
 import type { RunId } from "@marimo-team/client/protocol";
 import { atom, useAtomValue, useSetAtom } from "jotai";
-import type { RetainedRun, RunHistory } from "@/core/notebook/replica";
-import { activeNotebookFrameAtom } from "@/core/session/active-notebook";
+import {
+  type RetainedRun,
+  type RunHistory,
+  runHistoryAtom,
+} from "./run-history-store";
 
-export const MAX_RUNS = 50;
 export const MAX_PREVIEW_LENGTH = 200;
-
-const NO_RUNS: RunHistory = new Map();
-
-const runHistoryAtom = atom((get) => {
-  const frame = get(activeNotebookFrameAtom);
-  return frame === null ? NO_RUNS : get(frame.runHistoryAtom);
-});
 
 /** Dismissed runs stay hidden while the host keeps updating them. */
 const dismissedAtom = atom<ReadonlySet<RunId>>(new Set<RunId>());
@@ -54,12 +49,15 @@ export function listedRuns(
   history: RunHistory,
   dismissed: ReadonlySet<RunId>,
 ): readonly RetainedRun[] {
-  return [...history.values()]
-    .filter((run) => !dismissed.has(run.id) && isListed(run))
-    .slice(0, MAX_RUNS);
+  return [...history.values()].filter(
+    (run) => !dismissed.has(run.id) && isListed(run),
+  );
 }
 
 /** The listed runs and a function that dismisses one of them, or all. */
 export function useRunHistory() {
-  return [useAtomValue(listedRunsAtom), useSetAtom(dismissRunsAtom)] as const;
+  return {
+    runs: useAtomValue(listedRunsAtom),
+    remove: useSetAtom(dismissRunsAtom),
+  };
 }

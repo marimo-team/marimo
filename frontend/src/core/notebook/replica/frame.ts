@@ -1,9 +1,8 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { type Atom, atom, type createStore } from "jotai/vanilla";
+import { atom, type createStore } from "jotai/vanilla";
 import type { NotebookReplica } from "./replica";
 import { oncePerFrame } from "./once-per-frame";
-import { createRunHistory, type RunHistory } from "./run-history";
 
 /** The replica atoms a frame republishes, which a replica and a frame both have. */
 export type FrameSource = Pick<
@@ -20,19 +19,16 @@ export type FrameSource = Pick<
 >;
 
 export interface ReplicaFrame extends FrameSource {
-  /** Runs reported while the frame followed its replica, kept after the host removes them. */
-  readonly runHistoryAtom: Atom<RunHistory>;
   /** Publish pending state before an operation reads the rendered notebook. */
   flush(): void;
 }
 
-/** The replica's display atoms and its run history, republished together once per frame. */
+/** The replica's display atoms, republished together once per frame. */
 export function createReplicaFrame(
   store: ReturnType<typeof createStore>,
   replica: FrameSource,
   { signal }: { signal: AbortSignal },
 ): ReplicaFrame {
-  const snapshotRunHistory = createRunHistory(store, replica, { signal });
   const currentAtom = atom((get) => ({
     notebook: get(replica.notebookAtom),
     generation: get(replica.generationAtom),
@@ -44,14 +40,11 @@ export function createReplicaFrame(
     runtime: get(replica.runtimeAtom),
     configuration: get(replica.configurationAtom),
   }));
-  const snapshot = () => ({
-    ...store.get(currentAtom),
-    runHistory: snapshotRunHistory(),
-  });
-  const frameAtom = atom(snapshot());
-  const publish = oncePerFrame(() => store.set(frameAtom, snapshot()), {
-    signal,
-  });
+  const frameAtom = atom(store.get(currentAtom));
+  const publish = oncePerFrame(
+    () => store.set(frameAtom, store.get(currentAtom)),
+    { signal },
+  );
   if (!signal.aborted) {
     const unsubscribe = store.sub(currentAtom, publish);
     signal.addEventListener("abort", unsubscribe, { once: true });
@@ -67,6 +60,5 @@ export function createReplicaFrame(
     resultsAtom: atom((get) => get(frameAtom).results),
     runtimeAtom: atom((get) => get(frameAtom).runtime),
     configurationAtom: atom((get) => get(frameAtom).configuration),
-    runHistoryAtom: atom((get) => get(frameAtom).runHistory),
   };
 }

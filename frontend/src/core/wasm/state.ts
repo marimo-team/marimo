@@ -13,3 +13,5 @@ export const wasmInitStateAtom = atom<WasmInitState>({
 });
 
 export const wasmConfigOverridesAtom = atom<Record<string, unknown>>({});
+
+export const wasmNotebookInitializedAtom = atom(false);

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import msgspec
@@ -279,7 +280,7 @@ async def _notebook_events_ws(websocket: WebSocket) -> None:
             for event in subscription.initial:
                 await websocket.send_text(serialize_event(event))
             while True:
-                event = await subscription.next()
+                event = await subscription.live.get()
                 await websocket.send_text(serialize_event(event))
         except WebSocketDisconnect:
             cancel_scope.cancel()
@@ -337,20 +338,10 @@ def _attachment_problem(error: msgspec.ValidationError) -> str:
     return "attachment headers are invalid"
 
 
+@dataclass
 class _EventSubscription:
-    def __init__(
-        self, initial: list[RoutedEvent], queue: asyncio.Queue[RoutedEvent]
-    ) -> None:
-        self.initial = initial
-        self._reader = AsyncQueueReader(queue)
-        self._ready_id = initial[-1].position or 0
-
-    async def next(self) -> RoutedEvent:
-        """Wait for a live event not already covered by the initial state."""
-        while True:
-            event = await self._reader.get()
-            if event.position is None or event.position > self._ready_id:
-                return event
+    initial: list[RoutedEvent]
+    live: AsyncQueueReader[RoutedEvent]
 
 
 @contextmanager
@@ -379,7 +370,7 @@ def _subscribe_events(
             run_id=run_id,
             include_session=include_session,
         )
-        yield _EventSubscription(initial, queue)
+        yield _EventSubscription(initial, AsyncQueueReader(queue))
     finally:
         unsubscribe()
 
@@ -393,9 +384,7 @@ class _EventStreamResponse(StreamingResponse):
                 yield _frame(event)
             while True:
                 try:
-                    event = await asyncio.wait_for(
-                        subscription.next(), PING_SECONDS
-                    )
+                    event = await subscription.live.get(timeout=PING_SECONDS)
                 except TimeoutError:
                     yield PING
                     continue

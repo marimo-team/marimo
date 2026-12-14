@@ -58,6 +58,7 @@ let activeSession:
   | (Omit<SessionRequest, "code"> & { bridge: SerializedBridge })
   | undefined;
 let sessionQueue = Promise.resolve();
+const initializations = new Map<number, Promise<void>>();
 
 async function startSession(
   opts: SessionRequest,
@@ -90,7 +91,9 @@ async function startSession(
       await session.stop();
       throw error;
     }
-    void session.start().catch((error: unknown) => {
+    const initialized = session.start();
+    initializations.set(opts.sessionGeneration, initialized);
+    void initialized.catch((error: unknown) => {
       rpc.send.initializedError({ error: prettyError(error) });
     });
     if (!activeSession) {
@@ -133,6 +136,7 @@ async function loadPackagesForCode(code: string): Promise<void> {
 async function stopActiveSession(): Promise<void> {
   // Stopping closes every session and its notebook subscriptions.
   await self.controller.stopSession();
+  initializations.clear();
   activeSession = undefined;
 }
 
@@ -175,6 +179,12 @@ const requestHandler = createRPCRequestHandler({
 
   replaceSession: async (opts: SessionRequest) => {
     await enqueueSession(() => startSession(opts, true));
+  },
+
+  whenInitialized: (sessionGeneration: number) => {
+    const initialized = initializations.get(sessionGeneration);
+    invariant(initialized, "No active island session for this generation");
+    return initialized;
   },
 
   stopSession: async (opts: { appId: string; sessionGeneration: number }) => {

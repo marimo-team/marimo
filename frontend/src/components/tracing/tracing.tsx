@@ -25,11 +25,8 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { useCellIds } from "@/core/cells/cells";
 import type { CellId } from "@/core/cells/ids";
 import { formatLogTimestamp } from "@/core/cells/logs";
-import {
-  completedAt,
-  type RetainedRun,
-  startedAt,
-} from "@/core/notebook/replica";
+import type { RetainedRun } from "./run-history-store";
+import { completedAt, startedAt } from "@/core/notebook/replica";
 import { MAX_PREVIEW_LENGTH, useRunHistory } from "./run-history";
 import { type ResolvedTheme, useTheme } from "@/theme/useTheme";
 import { cn } from "@/utils/cn";
@@ -49,7 +46,7 @@ import {
 import { formatChartTime } from "./utils";
 
 export const Tracing: React.FC = () => {
-  const [runs, dismiss] = useRunHistory();
+  const { runs, remove } = useRunHistory();
 
   const { theme } = useTheme();
   const [chartPosition, setChartPosition] = useState<ChartPosition>("above");
@@ -94,7 +91,7 @@ export const Tracing: React.FC = () => {
 
         <ClearButton
           dataTestId="clear-traces-button"
-          onClick={() => dismiss()}
+          onClick={() => remove()}
         />
       </div>
 
@@ -106,7 +103,7 @@ export const Tracing: React.FC = () => {
             isMostRecentRun={index === 0}
             chartPosition={chartPosition}
             theme={theme}
-            onDismiss={() => dismiss(run.id)}
+            onDismiss={() => remove(run.id)}
           />
         ))}
       </div>

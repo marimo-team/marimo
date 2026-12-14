@@ -1,6 +1,8 @@
 import io
 from contextlib import redirect_stderr
 
+import pytest
+
 from marimo._plugins.ui._core.ui_element import UIElement
 
 
@@ -52,7 +54,13 @@ def test_bool_ui_element() -> None:
         assert buf.getvalue() == expected_warning
 
 
-def test_ui_element_random_id() -> None:
+@pytest.mark.parametrize("use_fixed_seed", [True, False])
+def test_ui_element_random_id(
+    monkeypatch: pytest.MonkeyPatch, use_fixed_seed: bool
+) -> None:
+    if not use_fixed_seed:
+        monkeypatch.setattr(UIElement, "_random_seed", None)
+
     element1 = Element()
     element2 = Element()
 

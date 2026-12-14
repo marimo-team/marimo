@@ -28,8 +28,7 @@ export interface CellStatusComponentProps {
   /** Whether the cell's result is current. */
   freshness: CellFreshness;
   status: CellRunStatus;
-  /** Whether the cell's last run was interrupted. */
-  interrupted: boolean;
+  cancellationLabel: CellExecutionView["cancellationLabel"];
   /** How long the last run took, once it has ended. */
   elapsedTime: Milliseconds | null;
   /** When the current run started, or the last one, since the epoch. */
@@ -43,7 +42,7 @@ export const CellStatusComponent: React.FC<CellStatusComponentProps> = ({
   disabled,
   blocked,
   freshness,
-  interrupted,
+  cancellationLabel,
   elapsedTime,
   startedAt,
   uninstantiated,
@@ -51,7 +50,6 @@ export const CellStatusComponent: React.FC<CellStatusComponentProps> = ({
   if (!editing) {
     return null;
   }
-  const edited = freshness.sourceChanged;
   const staleInputs = freshness.inputsChanged;
 
   const lastRanTime = startedAt ? (
@@ -196,100 +194,91 @@ export const CellStatusComponent: React.FC<CellStatusComponentProps> = ({
     );
   }
 
-  // outdated: cell needs to be re-run
-  if (edited || interrupted || staleInputs || uninstantiated) {
-    const elapsedTimeStr = formatElapsedTime(elapsedTime);
-    const elapsedTimeComponent = elapsedTime ? (
-      <ElapsedTime elapsedTime={elapsedTimeStr} />
-    ) : null;
+  const title = getOutdatedTitle({
+    cancellationLabel,
+    uninstantiated,
+    freshness,
+  });
+  let timer = null;
 
-    // Customize tooltips based on why the cell needs to be re-run
-    let title = "";
-    let timerTitle: React.ReactNode = "";
-
-    if (uninstantiated) {
-      title = "This cell has not yet been run";
-    } else if (interrupted) {
-      title = "This cell was interrupted when it was last run";
-      timerTitle = (
-        <span>
-          This cell ran for {elapsedTimeComponent} before being interrupted
-        </span>
+  if (elapsedTime !== null) {
+    const formatted = formatElapsedTime(elapsedTime);
+    const duration = <ElapsedTime elapsedTime={formatted} />;
+    let description = null;
+    if (cancellationLabel) {
+      description = (
+        <span>This cell ran for {duration} before being interrupted</span>
       );
-    } else if (edited) {
-      title = "This cell has been modified since it was last run";
-      timerTitle = <span>This cell took {elapsedTimeComponent} to run</span>;
-    } else {
-      // staleInputs
-      title = "This cell has not been run with the latest inputs";
-      timerTitle = <span>This cell took {elapsedTimeComponent} to run</span>;
+    } else if (!uninstantiated) {
+      description = <span>This cell took {duration} to run</span>;
     }
 
-    return (
-      <div className="cell-status-icon flex items-center gap-2">
-        <Tooltip content={title} usePortal={true}>
-          <div
-            className="cell-status-stale"
-            data-testid="cell-status"
-            data-status="outdated"
-          >
-            <RefreshCwIcon className="h-5 w-5" strokeWidth={1.5} />
-          </div>
-        </Tooltip>
-        {elapsedTime && (
-          <Tooltip
-            content={
-              <div className="flex flex-col gap-1">
-                {timerTitle}
-                {lastRanTime}
-              </div>
-            }
-            usePortal={true}
-          >
-            <div
-              className={"elapsed-time hover-action"}
-              data-testid="cell-status"
-              data-status="outdated"
-            >
-              <span>{elapsedTimeStr}</span>
-            </div>
-          </Tooltip>
-        )}
-      </div>
-    );
-  }
-
-  // either running or finished
-  if (elapsedTime !== null) {
-    const elapsedTimeStr = formatElapsedTime(elapsedTime);
-    const elapsedTimeComponent = elapsedTime ? (
-      <ElapsedTime elapsedTime={elapsedTimeStr} />
-    ) : null;
-
-    return (
+    timer = (
       <Tooltip
         content={
           <div className="flex flex-col gap-1">
-            <span>This cell took {elapsedTimeComponent} to run</span>
+            {description}
             {lastRanTime}
           </div>
         }
         usePortal={true}
       >
         <div
-          className={"cell-status-icon elapsed-time hover-action"}
+          className={
+            title === null
+              ? "cell-status-icon elapsed-time hover-action"
+              : "elapsed-time hover-action"
+          }
           data-testid="cell-status"
-          data-status="idle"
+          data-status={title === null ? "idle" : "outdated"}
         >
-          <span>{elapsedTimeStr}</span>
+          <span>{formatted}</span>
         </div>
       </Tooltip>
     );
   }
 
-  // default
-  return null;
+  if (title === null) {
+    return timer;
+  }
+  return (
+    <div className="cell-status-icon flex items-center gap-2">
+      <Tooltip content={title} usePortal={true}>
+        <div
+          className="cell-status-stale"
+          data-testid="cell-status"
+          data-status="outdated"
+        >
+          <RefreshCwIcon className="h-5 w-5" strokeWidth={1.5} />
+        </div>
+      </Tooltip>
+      {timer}
+    </div>
+  );
 };
+
+function getOutdatedTitle({
+  cancellationLabel,
+  uninstantiated,
+  freshness,
+}: Pick<
+  CellStatusComponentProps,
+  "cancellationLabel" | "uninstantiated" | "freshness"
+>): string | null {
+  if (cancellationLabel) {
+    return cancellationLabel;
+  }
+  if (uninstantiated) {
+    return "This cell has not yet been run";
+  }
+  if (freshness.sourceChanged) {
+    return "This cell has been modified since it was last run";
+  }
+  if (freshness.inputsChanged) {
+    return "This cell has not been run with the latest inputs";
+  }
+  return null;
+}
 
 export const ElapsedTime = (props: { elapsedTime: string }) => {
   return (

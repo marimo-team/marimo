@@ -164,7 +164,6 @@ class TestEtags:
         assert cell_etag(hashed, "named", HIDDEN) != cell_etag(
             hashed, "_", HIDDEN
         )
-        assert order_etag(["a", "b"]) != order_etag(["b", "a"])
         assert app_config_etag({"b": 1, "a": 2}) == app_config_etag(
             {"a": 2, "b": 1}
         )

@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import faulthandler
 import functools
 import inspect
+import os
 import shutil
 import sys
 import textwrap
@@ -94,6 +96,14 @@ def pytest_collection_modifyitems(
             deps_str = ", ".join(missing_deps)
             reason = f"requires {deps_str}"
             item.add_marker(pytest.mark.skip(reason=reason))
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_unconfigure() -> Generator[None, None, None]:
+    if os.environ.get("MARIMO_CI_PYTEST_SHUTDOWN_DUMP") == "1":
+        # Leave the timer armed through interpreter shutdown.
+        faulthandler.dump_traceback_later(30, file=sys.__stderr__)
+    yield
 
 
 # Captured at conftest import time (i.e. at worker startup, before any test
