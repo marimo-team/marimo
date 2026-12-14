@@ -27,6 +27,14 @@ def receive_event(
             return event["data"]
 
 
+def is_completed_run(event: dict[str, Any], run_id: str) -> bool:
+    return (
+        event["event"] == "run"
+        and event["data"]["run"]["id"] == run_id
+        and event["data"]["run"]["state"]["status"] == "completed"
+    )
+
+
 def receive_notification(websocket: WebSocketTestSession) -> dict[str, Any]:
     """Read a private session notification from the host event stream."""
     notification = receive_event(websocket, "marimo")["marimo"]

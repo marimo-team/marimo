@@ -15,6 +15,7 @@ from collections.abc import Callable, Collection, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from itertools import islice
 
 import msgspec
 from msgspec import UNSET
@@ -257,19 +258,10 @@ class Stream(Sink):
         """Return events after `position`, or `None` for a stale or future one."""
         if position == self._last_id:
             return []
-        if position > self._last_id:
+        oldest_cursor = self._last_id - len(self._history)
+        if not oldest_cursor <= position <= self._last_id:
             return None
-        oldest = (
-            self._history[0].position if self._history else self._last_id + 1
-        )
-        assert oldest is not None
-        if position < oldest - 1:
-            return None
-        return [
-            e
-            for e in self._history
-            if e.position is not None and e.position > position
-        ]
+        return list(islice(self._history, position - oldest_cursor, None))
 
     def subscribe(self, listener: Listener) -> Callable[[], None]:
         """Subscribe to future events and return an unsubscribe function.

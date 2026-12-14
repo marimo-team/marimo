@@ -132,8 +132,10 @@ export const MarimoErrorOutput = ({
   const liStyle = "my-0.5 ml-8 text-muted-foreground/40";
 
   // Check for certain error types to adjust title and appearance
-  if (errors.some((e) => e.type === "interruption")) {
-    titleContents = "Interrupted";
+  const interruptionErrors = errors.filter((e) => e.type === "interruption");
+  const [interruption] = interruptionErrors;
+  if (interruption) {
+    titleContents = interruption.label ?? "Interrupted";
   } else if (errors.some((e) => e.type === "internal")) {
     titleContents = "An internal error occurred";
   } else if (errors.some((e) => e.type === "ancestor-prevented")) {
@@ -182,10 +184,6 @@ export const MarimoErrorOutput = ({
   const importStarErrors = errors.filter(
     (e): e is Extract<MarimoError, { type: "import-star" }> =>
       e.type === "import-star",
-  );
-  const interruptionErrors = errors.filter(
-    (e): e is Extract<MarimoError, { type: "interruption" }> =>
-      e.type === "interruption",
   );
   const exceptionErrors = errors.filter(
     (e): e is Extract<MarimoError, { type: "exception" }> =>
@@ -523,11 +521,7 @@ export const MarimoErrorOutput = ({
     if (interruptionErrors.length > 0) {
       messages.push(
         <div key="interruption">
-          {interruptionErrors.map((_, idx) => (
-            <p key={`interruption-${idx}`}>
-              {"This cell was interrupted and needs to be re-run."}
-            </p>
-          ))}
+          <p>Run this cell again to produce a result.</p>
           {cellId && (
             <AutoFixButton errors={interruptionErrors} cellId={cellId} />
           )}

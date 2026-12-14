@@ -5,9 +5,10 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from time import monotonic
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from marimo._core import protocol
@@ -23,7 +24,7 @@ from marimo._core.stream import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Iterator, Sequence
+    from collections.abc import Collection, Mapping, Sequence
     from contextlib import AbstractContextManager
 
     from marimo._core.protocol.events import Body
@@ -68,22 +69,6 @@ class _NotebookSink(Sink):
         return recorded
 
 
-class _NotebookRecords(Mapping[str, protocol.Notebook]):
-    """The catalog's records, read but not replaced."""
-
-    def __init__(self, records: Mapping[str, protocol.Notebook]) -> None:
-        self._records = records
-
-    def __getitem__(self, key: str) -> protocol.Notebook:
-        return self._records[key]
-
-    def __iter__(self) -> Iterator[str]:
-        return iter(self._records)
-
-    def __len__(self) -> int:
-        return len(self._records)
-
-
 def _identity(event: RoutedEvent) -> tuple[type[Body], str]:
     assert isinstance(event.event, protocol.events.RecordEvent)
     body = event.event.record
@@ -116,7 +101,7 @@ class Host:
     @property
     def notebooks(self) -> Mapping[str, protocol.Notebook]:
         """Catalog metadata, independent of each notebook's execution state."""
-        return _NotebookRecords(self._records)
+        return MappingProxyType(self._records)
 
     @property
     def operations(self) -> list[str]:

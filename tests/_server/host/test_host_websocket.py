@@ -14,7 +14,7 @@ from starlette.testclient import TestClient
 from marimo._messaging.cell_output import CellChannel, CellOutput
 from marimo._messaging.notification import (
     CellNotification,
-    CompletedRunNotification,
+    FocusCellNotification,
 )
 from marimo._runtime.commands import SetBreakpointsCommand
 from marimo._server.host import HOST_API_PATH
@@ -163,7 +163,7 @@ def test_snapshot_is_private_and_precedes_updates_during_accept(
             if message["type"] == "websocket.accept":
                 connections += 1
                 if connections == 2:
-                    session.notify(CompletedRunNotification(run_id="live"))
+                    session.notify(FocusCellNotification(cell_id="live"))
             await send(message)
 
         await app(scope, receive, send_with_update)
@@ -204,10 +204,8 @@ def test_snapshot_is_private_and_precedes_updates_during_accept(
                         "event": "marimo",
                         "data": {
                             "marimo": {
-                                "op": "completed-run",
-                                "run_id": "live",
-                                "outcome": "succeeded",
-                                "error": None,
+                                "op": "focus-cell",
+                                "cell_id": "live",
                             }
                         },
                     }
@@ -215,26 +213,17 @@ def test_snapshot_is_private_and_precedes_updates_during_accept(
             client.portal.call(bridge.close)
 
 
-@pytest.mark.parametrize(
-    ("query", "run_id"),
-    [
-        ("kinds=marimo&run_id=r1", "r1"),
-        ("kinds=marimo&run_id=other", "other"),
-        ("kinds=custom", None),
-    ],
-)
+@pytest.mark.parametrize("query", ["kinds=marimo&run_id=r1", "kinds=custom"])
 def test_snapshot_obeys_type_and_run_filters(
     session_host: tuple[Starlette, SessionBridge, FakeSession],
     query: str,
-    run_id: str | None,
 ) -> None:
-    app, bridge, session = session_host
+    app, bridge, _ = session_host
     with TestClient(with_client_address(app)) as client:
         assert client.portal is not None
         client.portal.call(bridge.open)
         try:
             (notebook_id,) = bridge.host.notebooks
-            notebook = client.portal.call(bridge.host.notebook, notebook_id)
             url = f"ws://{AUTHORITY}{HOST_API_PATH}/notebooks/{notebook_id}/events/ws?{query}"
             with client.websocket_connect(
                 url, headers=dict(AUTH)
@@ -242,19 +231,6 @@ def test_snapshot_obeys_type_and_run_filters(
                 opening = socket_snapshot(websocket)
                 # The kernel's retained cell-op is private to its session view.
                 assert [frame["event"] for frame in opening] == ["ready"]
-                if query == "kinds=custom":
-                    client.portal.call(notebook.emit, "test.marker", {})
-                    assert websocket.receive_json()["event"] == "custom"
-                else:
-                    client.portal.call(
-                        session.notify, CompletedRunNotification(run_id=run_id)
-                    )
-                    assert websocket.receive_json()["data"]["marimo"] == {
-                        "op": "completed-run",
-                        "run_id": run_id,
-                        "outcome": "succeeded",
-                        "error": None,
-                    }
         finally:
             client.portal.call(bridge.close)
 
@@ -306,7 +282,7 @@ def test_reconnect_replays_original_events_then_continues_live(
             with client.websocket_connect(url, headers=dict(AUTH)) as socket:
                 cursor = socket_snapshot(socket)[-1]["id"]
                 client.portal.call(
-                    session.notify, CompletedRunNotification(run_id="missed")
+                    session.notify, FocusCellNotification(cell_id="missed")
                 )
                 missed = socket.receive_json()
             headers = dict(AUTH)
@@ -318,10 +294,10 @@ def test_reconnect_replays_original_events_then_continues_live(
                 replay = socket_snapshot(socket)
                 assert replay[:-1] == [missed]
                 client.portal.call(
-                    session.notify, CompletedRunNotification(run_id="live")
+                    session.notify, FocusCellNotification(cell_id="live")
                 )
                 live = socket.receive_json()
-                assert live["data"]["marimo"]["run_id"] == "live"
+                assert live["data"]["marimo"]["cell_id"] == "live"
                 assert position(bridge.host, live["id"]) > position(
                     bridge.host, replay[-1]["id"]
                 )

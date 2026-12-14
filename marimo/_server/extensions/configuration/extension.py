@@ -91,6 +91,10 @@ class Configuration(api.Handlers):
     def _read(self) -> api.Configuration:
         resolved = self.manager.get_config_with_sources(hide_secrets=False)
         effective = parse_config(resolved.config).to_dict()
+        # Preserve editor defaults and legacy values formerly normalized in JS.
+        effective["keymap"].setdefault("destructive_delete", True)
+        if effective["completion"]["copilot"] is True:
+            effective["completion"]["copilot"] = "github"
         redacted_effective = redact_secrets_partial(
             effective, mask_collections=True
         )

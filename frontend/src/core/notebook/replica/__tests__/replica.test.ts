@@ -5,6 +5,7 @@ import { runId } from "@/__tests__/branded";
 import { type NotebookTransport, StreamStopped } from "@marimo-team/client";
 import { createStore } from "jotai";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { configurationRecord } from "@/__mocks__/configuration";
 import { Logger } from "@/utils/Logger";
 import { Deferred } from "@/utils/Deferred";
 import { ConnectionState } from "../../../session/types";
@@ -101,6 +102,39 @@ const notebook = {
 };
 
 describe("NotebookReplica lifetime", () => {
+  it("installs configuration with the initial snapshot and replaces it from live events", async () => {
+    const { connect, opened, client, store } = setup();
+    connect(lifetime().signal);
+    const { receive } = await opened();
+    const record = configurationRecord();
+    expect(store.get(client.configurationAtom)).toBeNull();
+    receive({ event: "notebook", data: { notebook } });
+    receive({
+      event: "marimo.configuration",
+      data: { "marimo.configuration": record },
+    });
+    receive({ event: "ready", id: "1", data: {} });
+    expect(store.get(client.configurationAtom)).toEqual(record);
+    const updated = {
+      ...record,
+      effective_config: { display: { theme: "dark" } },
+    };
+    receive({
+      event: "marimo.configuration",
+      id: "2",
+      data: { "marimo.configuration": updated },
+    });
+    expect(store.get(client.configurationAtom)).toEqual(updated);
+    receive({ event: "reset", data: {} });
+    receive({ event: "notebook", data: { notebook } });
+    receive({
+      event: "marimo.configuration",
+      data: { "marimo.configuration": record },
+    });
+    receive({ event: "ready", id: "3", data: {} });
+    expect(store.get(client.configurationAtom)).toEqual(record);
+  });
+
   it("ends the previous connection when it connects again", async () => {
     const { attempts, backend, client, opened, store } = setup();
     const first = client.connect(backend, { onNotification: vi.fn() });

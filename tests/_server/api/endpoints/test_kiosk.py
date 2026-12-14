@@ -12,7 +12,7 @@ from tests._server.api.endpoints.ws_helpers import (
     receive_until,
 )
 from tests._server.host.drive import socket_snapshot
-from tests._server.mocks import await_host_startup, run_cells
+from tests._server.mocks import run_cells
 
 if TYPE_CHECKING:
     from starlette.testclient import TestClient
@@ -49,10 +49,6 @@ async def test_connect_kiosk_with_session(client: TestClient) -> None:
         notebook_id = notebook_id_of(snapshot)
         editor_ready = receive_notification(websocket)
         assert_kernel_ready_response(editor_ready)
-        # The kiosk joins once the kernel has finished instantiating, so
-        # the edit below is the next thing it hears about.
-        await_host_startup(client, websocket)
-
         # Connect in kiosk mode
         with client.websocket_connect(
             "/ws?session_id=456&kiosk=true", headers=_HEADERS
@@ -196,7 +192,6 @@ def test_third_viewer_survives_takeover(client: TestClient) -> None:
     with client.websocket_connect("/ws?session_id=a", headers=_HEADERS) as ta:
         notebook_id = notebook_id_of(socket_snapshot(ta))
         assert_kernel_ready_response(receive_notification(ta))
-        await_host_startup(client, ta)
         with client.websocket_connect(
             "/ws?session_id=b", headers=_HEADERS
         ) as tb:

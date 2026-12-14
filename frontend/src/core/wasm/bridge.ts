@@ -4,6 +4,7 @@
 import type { RunOutput } from "@marimo-team/client/protocol";
 import { createRPCRequestHandler } from "rpc-anywhere";
 import { toast } from "@/components/ui/use-toast";
+import { saveConfiguration } from "@/core/config/configuration";
 import { userConfigAtom } from "@/core/config/config";
 import { serializeBlob } from "@/utils/blob";
 import { Deferred } from "@/utils/Deferred";
@@ -19,7 +20,6 @@ import { flushDocument } from "../cells/document";
 import { createWasmNotebookBackend } from "../transports/wasm";
 import type { ClientCommand } from "../kernel/messages";
 import { getInitialAppMode } from "../mode";
-import { API } from "../network/api";
 import { withDevAssetUrl } from "../network/export-asset-url";
 import type {
   EditRequests,
@@ -39,7 +39,6 @@ import type {
   FileUpdateResponse,
   FormatResponse,
   RunRequests,
-  SaveUserConfigurationRequest,
   Snippets,
 } from "../network/types";
 import { filenameAtom } from "../saving/file-state";
@@ -48,7 +47,7 @@ import { PyodideRouter } from "./router";
 import { getWorkerRPC, type PersistNotebookRequest } from "./rpc";
 import { getWasmRuntimeConfig } from "./runtime-config";
 import { createShareableLink } from "./share";
-import { wasmInitStateAtom } from "./state";
+import { wasmInitStateAtom, wasmNotebookInitializedAtom } from "./state";
 import { fallbackFileStore, notebookFileStore } from "./store";
 import { isWasm } from "./utils";
 import saveWorkerUrl from "./worker/save-worker.ts?worker&url";
@@ -148,7 +147,7 @@ export class PyodideBridge implements RunRequests, EditRequests {
 
     // Listeners
     this.rpc.addMessageListener("ready", () => {
-      this.startSession();
+      void this.startSession().catch(Logger.error);
     });
     this.rpc.addMessageListener("initialized", () => {
       // Wait until the worker is ready to create the save worker
@@ -184,6 +183,7 @@ export class PyodideBridge implements RunRequests, EditRequests {
   }
 
   private async startSession() {
+    store.set(wasmNotebookInitializedAtom, false);
     // Pass the code to the worker
     // If a filename is provided, it will be used to save the file
     // If no filename is provided, the file will not be saved
@@ -216,6 +216,7 @@ export class PyodideBridge implements RunRequests, EditRequests {
         },
       },
     });
+    store.set(wasmNotebookInitializedAtom, true);
   }
 
   private setInterruptBuffer() {
@@ -438,23 +439,7 @@ export class PyodideBridge implements RunRequests, EditRequests {
       return null;
     };
 
-  public saveUserConfig: EditRequests["saveUserConfig"] = async (request) => {
-    await this.rpc.proxy.request.bridge({
-      functionName: "save_user_config",
-      payload: request,
-    });
-
-    return API.post<SaveUserConfigurationRequest>(
-      "/kernel/save_user_config",
-      request,
-      { baseUrl: "/" },
-    ).catch((error) => {
-      // Just log to the console. It is likely a user who hosts their own web-assembly
-      // won't use this.
-      Logger.error(error);
-      return null;
-    });
-  };
+  public saveUserConfig: EditRequests["saveUserConfig"] = saveConfiguration;
 
   public saveAppConfig: EditRequests["saveAppConfig"] = async (request) => {
     await this.rpc.proxy.request.bridge({

@@ -42,7 +42,7 @@ import { store as defaultStore } from "../state/jotai";
 import type { IslandsPyodideBridge } from "./bridge";
 import { MarimoIslandElement } from "./components/web-components";
 import {
-  islandsPendingInitialRunsAtom,
+  islandsPendingSessionsAtom,
   shouldShowIslandsWarningIndicatorAtom,
   userTriedToInteractWithIslandsAtom,
 } from "./state";
@@ -75,7 +75,7 @@ export async function initializeIslands(
   // Setup networking
   store.set(requestClientAtom, bridge);
   store.set(initialModeAtom, "read");
-  store.set(islandsPendingInitialRunsAtom, null);
+  store.set(islandsPendingSessionsAtom, null);
 
   // Initialize plugins for rendering static HTML
   if (config.autoInitializePlugins !== false) {
@@ -126,9 +126,8 @@ export async function initializeIslands(
     }
   });
 
-  // Each notification names the session that sent it.
-  bridge.consumeNotifications((notification, sessionGeneration) => {
-    handleNotification(notification, actions, store, sessionGeneration);
+  bridge.consumeNotifications((notification) => {
+    handleNotification(notification, actions, store);
   });
 
   // The notebook's cells follow the managed session's host document.
@@ -177,7 +176,6 @@ function handleNotification(
   msg: NotificationMessage,
   actions: NotebookActions,
   store: Store,
-  sessionGeneration: number,
 ): void {
   try {
     Logger.debug("Islands received message:", msg.op);
@@ -210,17 +208,6 @@ function handleNotification(
       case "startup-progress":
       case "cache-info":
       case "kernel-startup-error":
-        return;
-
-      case "completed-run":
-        store.set(islandsPendingInitialRunsAtom, (pending) => {
-          if (!pending?.has(sessionGeneration)) {
-            return pending;
-          }
-          const next = new Set(pending);
-          next.delete(sessionGeneration);
-          return next;
-        });
         return;
 
       case "kernel-ready":

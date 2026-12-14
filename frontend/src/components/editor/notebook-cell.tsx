@@ -781,7 +781,7 @@ const CellRightSideActions = memo(
       <CellStatusComponent
         status={execution.status}
         freshness={freshness}
-        interrupted={execution.outcome === "cancelled"}
+        cancellationLabel={execution.cancellationLabel}
         editing={true}
         disabled={disabled}
         elapsedTime={execution.duration}

@@ -116,14 +116,18 @@ def test_a_record_is_shared_by_the_log_its_listeners_and_its_readers() -> None:
 def test_deferred_events_join_history_before_delivery() -> None:
     stream = Stream()
     delivered: list[RoutedEvent] = []
+    live: list[RoutedEvent] = []
     stream.subscribe(delivered.append)
 
     with stream.deferred():
-        stream.publish(project())
-        assert [e.position for e in stream.since(0) or []] == [1]
+        first = stream.publish(project())
+        stream.subscribe(live.append)
+        assert stream.since(0) == [first]
+        second = stream.publish(project("p2"))
         assert delivered == []
 
-    assert [e.position for e in delivered] == [1]
+    assert delivered == [first, second]
+    assert live == [second]
 
 
 def test_subscribers_act_after_the_command_reaches_the_backend(

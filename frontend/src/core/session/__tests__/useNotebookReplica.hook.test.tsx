@@ -15,6 +15,8 @@ import {
   fixtureMessages,
 } from "../../notebook/replica/__tests__/fixtures";
 import { mockAnimationFrames } from "@/__mocks__/animation-frames";
+import { runId } from "@/__tests__/branded";
+import { runHistoryAtom } from "@/components/tracing/run-history-store";
 import { useNotebookAttachments } from "@/core/notebook";
 import {
   activeNotebookReplicaAtom,
@@ -225,6 +227,9 @@ it("publishes views once per frame while delivering notifications immediately", 
   expect(store.get(result.current.executionsAtom)).not.toBe(
     store.get(frame.executionsAtom),
   );
+  expect(
+    store.get(runHistoryAtom).get(runId("run-cells"))?.run?.state.status,
+  ).toBe("completed");
   act(advanceFrame);
   expect(changed).toHaveBeenCalledTimes(1);
   expect(options.onNotification).toHaveBeenCalledExactlyOnceWith({

@@ -1,13 +1,11 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { zodResolver } from "@hookform/resolvers/zod";
 import { useMediaQuery } from "@uidotdev/usehooks";
 import { atom, useAtom, useAtomValue, useSetAtom } from "jotai";
 import { AlertTriangleIcon, ArrowUpRightIcon } from "lucide-react";
-import React, { useId, useRef } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { useLocale } from "react-aria";
 import { useForm } from "react-hook-form";
-import type z from "zod";
 import { MinimalShortcut } from "@/components/shortcuts/renderShortcut";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -26,16 +24,18 @@ import { NumberField } from "@/components/ui/number-field";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { KEYMAP_PRESETS } from "@/core/codemirror/keymaps/keymaps";
 import { capabilitiesAtom } from "@/core/config/capabilities";
-import { mergeConfig, useUserConfig } from "@/core/config/config";
+import { useUserConfig } from "@/core/config/config";
 import {
   PackageManagerNames,
   TYPE_INFERENCE_MODES,
   type UserConfig,
-  UserConfigSchema,
 } from "@/core/config/config-schema";
+import { canEditConfigurationAtom } from "@/core/config/configuration";
+import { dequal } from "dequal";
 import { getAppWidths } from "@/core/config/widths";
 import { marimoVersionAtom } from "@/core/meta/state";
 import { viewStateAtom } from "@/core/mode";
+import { activeNotebookAtom } from "@/core/session/active-notebook";
 import { useRequestClient } from "@/core/network/requests";
 import { isWasm } from "@/core/wasm/utils";
 import { useDebouncedCallback } from "@/hooks/useDebounce";
@@ -51,7 +51,7 @@ import { AiConfig } from "./ai-config";
 import { pendingConfigSavesAtom } from "./state";
 import { formItemClasses, SettingGroup } from "./common";
 import { DataForm } from "./data-form";
-import { applyManualInjections, getDirtyValues } from "./get-dirty-values";
+import { getDirtyConfigurationChanges } from "./get-configuration-changes";
 import {
   IsOverridden,
   OverriddenFormField,
@@ -101,7 +101,14 @@ const FORM_DEBOUNCE = 100; // ms;
 const LOCALE_SYSTEM_VALUE = "__system__";
 
 export const UserConfigForm: React.FC = () => {
-  const [config, setConfig] = useUserConfig();
+  const notebook = useAtomValue(activeNotebookAtom);
+  return <ConfigurationEditor key={notebook?.id ?? "disconnected"} />;
+};
+
+const ConfigurationEditor: React.FC = () => {
+  const [config] = useUserConfig();
+  const canEdit = useAtomValue(canEditConfigurationAtom);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const isWideLayout = useMediaQuery("(min-width: 640px)");
   const [acceptOnEnter, setAcceptOnEnter] = useAtom(
     acceptCompletionOnEnterAtom,
@@ -131,60 +138,53 @@ export const UserConfigForm: React.FC = () => {
   const setPendingConfigSaves = useSetAtom(pendingConfigSavesAtom);
 
   // Create form
-  const form = useForm({
-    resolver: zodResolver(
-      UserConfigSchema as unknown as z.ZodType<unknown, UserConfig>,
-    ),
+  const form = useForm<UserConfig>({
     defaultValues: config,
+    values: config,
+    resetOptions: { keepDirtyValues: true },
   });
 
-  const setAiModels = (
-    values: UserConfig["ai"],
-    dirtyAiConfig: UserConfig["ai"],
-  ) => {
-    const { chatModel, editModel } = autoPopulateModels(values);
-    if (chatModel || editModel) {
-      dirtyAiConfig = {
-        ...dirtyAiConfig,
-        models: {
-          ...dirtyAiConfig?.models,
-          ...(chatModel && { chat_model: chatModel }),
-          ...(editModel && { edit_model: editModel }),
-        },
-      } as typeof dirtyAiConfig;
-      if (chatModel) {
-        form.setValue("ai.models.chat_model", chatModel);
-      }
-      if (editModel) {
-        form.setValue("ai.models.edit_model", editModel);
-      }
-    }
-
-    return dirtyAiConfig;
-  };
-
   const onSubmitNotDebounced = async (values: UserConfig) => {
-    // Only send values that were actually changed to avoid
-    // overwriting backend values the form doesn't manage
-    const dirtyValues = getDirtyValues(values, form.formState.dirtyFields);
-    applyManualInjections({
+    if (!canEdit) {
+      return;
+    }
+    const changes = getDirtyConfigurationChanges(
       values,
-      dirtyValues,
-      touchedFields: form.formState.touchedFields,
-    });
-    if (Object.keys(dirtyValues).length === 0) {
-      return; // Nothing changed
+      form.formState.dirtyFields,
+      form.formState.touchedFields,
+    );
+    if (changes.length === 0) {
+      setSaveError(null);
+      return;
     }
 
-    // Auto-populate AI models when credentials are set, makes it easier to get started
-    if (dirtyValues.ai) {
-      dirtyValues.ai = setAiModels(values.ai, dirtyValues.ai);
+    // Auto-populate AI models when credentials are set.
+    if (changes.some((change) => change.path[0] === "ai")) {
+      const { chatModel, editModel } = autoPopulateModels(values.ai);
+      for (const [key, model] of [
+        ["chat_model", chatModel],
+        ["edit_model", editModel],
+      ] as const) {
+        if (!model) {
+          continue;
+        }
+        form.setValue(`ai.models.${key}`, model);
+        const existing = changes.findIndex(
+          (change) => change.path.join(".") === `ai.models.${key}`,
+        );
+        if (existing !== -1) {
+          changes.splice(existing, 1);
+        }
+        changes.push({ path: ["ai", "models", key], value: model });
+      }
     }
 
-    await saveUserConfig({ config: dirtyValues });
-    // Only apply the changed keys; this avoids stale request responses
-    // overwriting newer config changes.
-    setConfig((prev) => mergeConfig(prev, dirtyValues));
+    const submitted = structuredClone(form.getValues());
+    await saveUserConfig(changes);
+    setSaveError(null);
+    if (dequal(form.getValues(), submitted)) {
+      form.reset(form.getValues());
+    }
   };
   const onSubmit = useDebouncedCallback((values: UserConfig) => {
     const save = onSubmitNotDebounced(values);
@@ -194,8 +194,12 @@ export const UserConfigForm: React.FC = () => {
       .finally(() => {
         setPendingConfigSaves((count) => Math.max(0, count - 1));
       })
-      .catch(() => undefined);
+      .catch((error: unknown) => {
+        setSaveError(error instanceof Error ? error.message : String(error));
+      });
   }, FORM_DEBOUNCE);
+
+  useEffect(() => () => onSubmit.cancel(), [onSubmit]);
 
   const isWasmRuntime = isWasm();
   const getOverride = useConfigOverride();
@@ -1352,7 +1356,25 @@ export const UserConfigForm: React.FC = () => {
             value={activeCategory}
             className="settings-content m-0 min-h-0 min-w-0 flex-1 overflow-auto p-5 sm:p-6"
           >
-            <div className="flex flex-col gap-6">{renderBody()}</div>
+            {!canEdit && (
+              <Banner kind="info">
+                {isHome
+                  ? "Open a notebook to edit configuration."
+                  : "Configuration editing is currently unavailable."}
+              </Banner>
+            )}
+            {saveError && (
+              <Banner kind="danger">
+                <div role="alert">Configuration was not saved: {saveError}</div>
+              </Banner>
+            )}
+            <fieldset
+              disabled={!canEdit}
+              inert={!canEdit}
+              className="flex min-w-0 flex-col gap-6"
+            >
+              {renderBody()}
+            </fieldset>
           </TabsContent>
         </Tabs>
       </form>

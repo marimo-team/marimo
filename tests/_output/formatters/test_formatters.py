@@ -4,6 +4,7 @@ import importlib
 import importlib.util
 import os.path
 import sys
+from types import SimpleNamespace
 from typing import Any, Literal
 from unittest.mock import Mock, patch
 
@@ -11,6 +12,7 @@ import pytest
 
 from marimo._dependencies.dependencies import DependencyManager
 from marimo._messaging.mimetypes import KnownMimeType
+from marimo._output.formatters.bokeh_formatters import BokehFormatter
 from marimo._output.formatters.df_formatters import polars_dot_to_mermaid
 from marimo._output.formatters.formatters import (
     register_formatters,
@@ -65,6 +67,15 @@ def test_path_finder_find_spec_non_recursive() -> None:
 
 HAS_DEPS = DependencyManager.pandas.has() and DependencyManager.polars.has()
 HAS_DATAFUSION = importlib.util.find_spec("datafusion") is not None
+
+
+def test_bokeh_4_prerelease_skips_legacy_formatter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(
+        sys.modules, "bokeh", SimpleNamespace(__version__="4.0.0.dev11")
+    )
+    assert BokehFormatter().register() is None
 
 
 @pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")
