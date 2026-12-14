@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import base64
 import math
-from typing import Any, Literal, TypedDict, Union
+from typing import TYPE_CHECKING, Any, Literal, TypedDict, TypeGuard, Union
 
 import narwhals.stable.v2 as nw
 from narwhals.typing import IntoFrame
@@ -20,6 +20,10 @@ from marimo._utils.narwhals_utils import (
     can_narwhalify,
     make_lazy,
 )
+
+if TYPE_CHECKING:
+    import pandas as pd
+    from narwhals.typing import IntoDataFrame, IntoLazyFrame
 
 LOGGER = _loggers.marimo_logger()
 
@@ -71,7 +75,7 @@ def _to_marimo_arrow(data: Data, **kwargs: Any) -> _TransformResult:
     Convert data to arrow format, falls back to CSV if not possible.
     """
     del kwargs
-    data = _maybe_sanitize_dataframe(data, for_json=False)
+    data = _prepare_chart_data(data)
     manager = get_table_manager(data)
     try:
         data_arrow = manager.to_arrow_ipc()
@@ -85,10 +89,7 @@ def _to_marimo_arrow(data: Data, **kwargs: Any) -> _TransformResult:
         virtual_file = mo_data.arrow(data_arrow)
         return {"url": virtual_file.url, "format": {"type": "arrow"}}
 
-    # Retrying sanitization on a native frame can raise for unsupported dtypes.
-    return _export_csv(
-        get_table_manager(_normalize_csv_floats(data)).to_csv_str()
-    )
+    return _export_csv(_write_csv(data))
 
 
 def _to_marimo_inline_csv(data: Data, **kwargs: Any) -> _TransformResult:
@@ -108,7 +109,7 @@ def _to_marimo_inline_csv(data: Data, **kwargs: Any) -> _TransformResult:
 # Copied from https://github.com/altair-viz/altair/blob/0ca83784e2455f2b84d0f6d789af2abbe8814348/altair/utils/data.py#L263C1-L288C10
 def _data_to_json_string(data: Data) -> str:
     """Return a JSON string representation of the input data"""
-    data = _maybe_sanitize_dataframe(data)
+    data = _sanitize_for_json(data)
 
     tm = get_table_manager_or_none(data)
     if tm:
@@ -122,8 +123,11 @@ def _data_to_json_string(data: Data) -> str:
 
 def _data_to_csv_string(data: Data) -> str:
     """Return a CSV string representation of the input data"""
-    data = _maybe_sanitize_dataframe(data, for_json=False)
-    return get_table_manager(_normalize_csv_floats(data)).to_csv_str()
+    return _write_csv(_prepare_chart_data(data))
+
+
+def _write_csv(prepared: Data) -> str:
+    return get_table_manager(_normalize_csv_floats(prepared)).to_csv_str()
 
 
 def _export_csv(csv: str) -> _TransformResult:
@@ -133,20 +137,19 @@ def _export_csv(csv: str) -> _TransformResult:
 
 def _normalize_csv_floats(data: Data) -> Data:
     # Vega infers Infinity as numeric, but treats inf and NaN as text.
-    if DependencyManager.pandas.imported():
+    if _is_pandas_dataframe(data):
+        import numpy as np
         import pandas as pd
 
-        if isinstance(data, pd.DataFrame):
-            result = data.copy(deep=False)
-            for name, column in data.items():
-                if pd.api.types.is_float_dtype(column.dtype):
-                    values = column.astype(object)
-                    nonfinite = values.isin(_CSV_INFINITY) | values.isna()
-                    if nonfinite.any():
-                        result[name] = values.where(
-                            ~nonfinite, values.map(_CSV_INFINITY)
-                        )
-            return result
+        result = data.copy(deep=False)
+        for name, column in data.items():
+            if not pd.api.types.is_float_dtype(column.dtype):
+                continue
+            finite = np.isfinite(column)
+            if not finite.all():
+                values = column.astype(object)
+                result[name] = values.where(finite, values.map(_CSV_INFINITY))
+        return result
 
     if not can_narwhalify(data):
         return data
@@ -184,9 +187,73 @@ def _normalize_csv_floats(data: Data) -> Data:
     return frame.with_columns(columns).to_native()
 
 
+def _is_pandas_dataframe(data: Data) -> TypeGuard[pd.DataFrame]:
+    if not DependencyManager.pandas.imported():
+        return False
+    import pandas as pd
+
+    return isinstance(data, pd.DataFrame)
+
+
+def _prepare_chart_data(data: Data) -> Data:
+    """Prepare Arrow and CSV for Vega without JSON's numeric conversions."""
+    if _is_pandas_dataframe(data):
+        return _prepare_pandas_chart_data(data)
+    if not can_narwhalify(data):
+        return data
+
+    frame = nw.from_native(data)
+    try:
+        frame = _format_temporal_columns(frame)
+    except Exception as e:
+        LOGGER.warning(f"Failed to format temporal columns: {e}")
+    return frame.to_native()
+
+
+def _prepare_pandas_chart_data(data: pd.DataFrame) -> pd.DataFrame:
+    import numpy as np
+    import pandas as pd
+
+    if isinstance(data.index, pd.MultiIndex) or isinstance(
+        data.columns, pd.MultiIndex
+    ):
+        raise ValueError("Hierarchical indices not supported")
+
+    result = data.copy(deep=False)
+    if isinstance(result.columns, pd.RangeIndex):
+        result.columns = result.columns.astype(str)
+
+    for name, column in result.items():
+        if not isinstance(name, str):
+            raise ValueError(
+                f"Dataframe contains invalid column name: {name!r}. "
+                "Column names must be strings"
+            )
+        dtype = column.dtype
+        if isinstance(dtype, pd.CategoricalDtype):
+            result[name] = column.astype(object)
+        elif pd.api.types.is_object_dtype(dtype):
+            result[name] = column.map(
+                lambda value: (
+                    value.tolist() if isinstance(value, np.ndarray) else value
+                )
+            )
+        elif str(dtype).startswith(("datetime", "timestamp")):
+            # Midnight needs a time component for Vega to use local time.
+            result[name] = column.map(
+                lambda value: "" if pd.isna(value) else value.isoformat()
+            )
+        elif str(dtype).startswith("timedelta"):
+            raise ValueError(
+                f'Field "{name}" has type "{dtype}" which is not supported by Altair. '
+                "Please convert to either a timestamp or a numerical value."
+            )
+    return result
+
+
 def _format_temporal_columns(
-    data: nw.DataFrame[Any] | nw.LazyFrame[Any],
-) -> nw.DataFrame[Any] | nw.LazyFrame[Any]:
+    data: nw.DataFrame[IntoDataFrame] | nw.LazyFrame[IntoLazyFrame],
+) -> nw.DataFrame[IntoDataFrame] | nw.LazyFrame[IntoLazyFrame]:
     schema = data.collect_schema()
     # Keep native dtypes when Altair would reject the frame's durations.
     if nw.Duration in schema.values():
@@ -209,44 +276,28 @@ def _format_temporal_columns(
     return data.with_columns(columns) if columns else data
 
 
-def _maybe_sanitize_dataframe(data: Any, *, for_json: bool = True) -> Any:
-    """Prepare a pandas or Narwhals DataFrame for serialization."""
+def _sanitize_for_json(data: Data) -> Data:
     import altair as alt
 
-    # First try to sanitize with sanitize_pandas_dataframe
-    # because sanitize_narwhals_dataframe on pandas does not
-    # produce a correct result.
-    if DependencyManager.pandas.imported():
-        import pandas as pd
+    if _is_pandas_dataframe(data) and "sanitize_pandas_dataframe" in dir(
+        alt.utils
+    ):
+        sanitized: pd.DataFrame = alt.utils.sanitize_pandas_dataframe(data)  # type: ignore[attr-defined]
+        return sanitized
 
-        if isinstance(
-            data, pd.DataFrame
-        ) and "sanitize_pandas_dataframe" in dir(alt.utils):
-            sanitized: pd.DataFrame = alt.utils.sanitize_pandas_dataframe(  # type: ignore[attr-defined]
-                data
-            )
-            if not for_json:
-                for name, column in data.items():
-                    if pd.api.types.is_float_dtype(column.dtype):
-                        sanitized[str(name)] = column
-            return sanitized
-
-    # Then try to sanitize with sanitize_narwhals_dataframe
     if can_narwhalify(data) and "sanitize_narwhals_dataframe" in dir(
         alt.utils
     ):
         narwhals_data = nw.from_native(data)
         try:
-            # Arrow and CSV can represent infinities without the JSON sanitizer.
-            if not for_json:
-                return _format_temporal_columns(narwhals_data).to_native()
-
             import narwhals.stable.v1 as nw1
 
-            res: nw1.DataFrame[Any] = alt.utils.sanitize_narwhals_dataframe(
-                narwhals_data  # type: ignore[arg-type]
+            res: nw1.DataFrame[IntoDataFrame] = (
+                alt.utils.sanitize_narwhals_dataframe(
+                    narwhals_data  # type: ignore[arg-type]
+                )
             )
-            return res.to_native()  # type: ignore[return-value]
+            return res.to_native()
         except Exception as e:
             LOGGER.warning(f"Failed to sanitize narwhals dataframe: {e}")
             return narwhals_data.to_native()

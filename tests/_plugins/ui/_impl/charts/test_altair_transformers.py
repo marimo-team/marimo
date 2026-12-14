@@ -434,22 +434,89 @@ def test_csv_normalizes_nonfinite_floats_without_changing_text(
 
 
 @pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")
-def test_csv_preserves_index_and_decimal_values_beside_infinity():
+def test_csv_preserves_index_and_object_columns_beside_infinity():
+    import numpy as np
     import pandas as pd
 
     df = pd.DataFrame(
         {
             "value": [float("inf"), 1.25],
             "amount": [Decimal("2.50"), Decimal("3.75")],
+            "coords": [np.array([1, 2]), None],
         },
         index=pd.Index([1, 2], name="offset"),
     )
 
     assert list(csv.reader(io.StringIO(_data_to_csv_string(df)))) == [
-        ["offset", "value", "amount"],
-        ["1", "Infinity", "2.50"],
-        ["2", "1.25", "3.75"],
+        ["offset", "value", "amount", "coords"],
+        ["1", "Infinity", "2.50", "[1, 2]"],
+        ["2", "1.25", "3.75", ""],
     ]
+
+
+@pytest.mark.skipif(
+    not HAS_DEPS or not DependencyManager.pyarrow.has(),
+    reason="optional dependencies not installed",
+)
+def test_pandas_chart_exports_keep_field_order_and_local_times():
+    import pandas as pd
+    import pyarrow as pa
+
+    # The same local hour occurs twice when daylight saving time ends.
+    times = pd.to_datetime(
+        ["2026-11-01 05:30:00.123456", "2026-11-01 06:30:00.123456", None],
+        utc=True,
+    ).tz_convert("America/New_York")
+    df = pd.DataFrame(
+        {
+            0: [float("inf"), 1.25, None],
+            1: times,
+            2: pd.Categorical(["a", None, "b"]),
+            3: pd.array([1, None, 3], dtype="Int16"),
+        }
+    )
+    df.columns = pd.RangeIndex(4)
+    original = df.copy()
+    first = "2026-11-01T01:30:00.123456-04:00"
+    second = "2026-11-01T01:30:00.123456-05:00"
+
+    with patch(
+        "marimo._plugins.ui._impl.charts.altair_transformer.mo_data.arrow"
+    ) as export_arrow:
+        _to_marimo_arrow(df)
+    table = pa.ipc.open_file(export_arrow.call_args.args[0]).read_all()
+    assert table.column_names == ["0", "1", "2", "3"]
+    assert not pa.types.is_dictionary(table.column("2").type)
+    assert table.column("3").type == pa.int16()
+    assert table.to_pydict() == {
+        "0": [float("inf"), 1.25, None],
+        "1": [first, second, ""],
+        "2": ["a", None, "b"],
+        "3": [1, None, 3],
+    }
+    assert list(csv.reader(io.StringIO(_data_to_csv_string(df)))) == [
+        ["0", "1", "2", "3"],
+        ["Infinity", first, "a", "1"],
+        ["1.25", second, "", ""],
+        ["", "", "b", "3"],
+    ]
+    pd.testing.assert_frame_equal(df, original)
+
+
+@pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")
+def test_pandas_chart_exports_validate_fields():
+    import pandas as pd
+
+    with pytest.raises(ValueError, match="Column names must be strings"):
+        _data_to_csv_string(pd.DataFrame({42: [1.0]}))
+    with pytest.raises(ValueError, match="Hierarchical indices"):
+        _data_to_csv_string(
+            pd.DataFrame({"x": [1]}, index=pd.MultiIndex.from_tuples([(1, 2)]))
+        )
+    with pytest.raises(ValueError, match="not supported by Altair"):
+        _data_to_csv_string(
+            pd.DataFrame({"d": pd.to_timedelta([1], unit="D")})
+        )
 
 
 @pytest.mark.skipif(
@@ -461,14 +528,12 @@ def test_to_marimo_arrow_accepts_pandas_extension_floats(dtype):
     import pandas as pd
     import pyarrow as pa
 
+    values = [1.0, float("inf"), None]
     if dtype == "sparse":
-        values = [1.0, float("inf"), None]
         series = pd.Series(values, dtype=pd.SparseDtype("float64"))
     elif dtype == "arrow":
-        values = [1.0, 2.0, None]
         series = pd.Series(values, dtype=pd.ArrowDtype(pa.float16()))
     else:
-        values = [1.0, float("inf"), None]
         series = pd.Series(values, dtype="Float64")
 
     df = pd.DataFrame({"value": series})
@@ -486,7 +551,7 @@ def test_to_marimo_arrow_accepts_pandas_extension_floats(dtype):
     assert rows == [
         ["value"],
         ["1.0"],
-        ["2.0" if dtype == "arrow" else "Infinity"],
+        ["Infinity"],
         [""],
     ]
 
