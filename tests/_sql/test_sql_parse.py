@@ -102,6 +102,16 @@ class TestDuckDBValidQueries:
             "SELECT SUM(1), AVG(1), MAX(1), MIN(1)",
             "SELECT 1 ORDER BY 1",
             "SELECT 1 LIMIT 10",
+            "SELECT TRY_CAST([42] AS VARIANT[]) FROM missing_table",
+            "CREATE MACRO parse_probe(x) AS x + 1",
+            "SELECT {'outer': {'nested': 1}}, {value}",
+            "SELECT {{'outer': {{'inner': 1}}}}, {value}",
+            "SELECT CAST({settings['value']} AS {dtype})",
+            "SELECT INTERVAL {n} DAY, {n:04d}, {total_cost:.2f}",
+            "SELECT {column} FROM {schema}.{table}",
+            "SELECT {settings['}']}",
+            "ATTACH {path} AS {alias}; EXPORT DATABASE {path}",
+            "SELECT {'field' /* label */: {values[:2]}}",
         ],
     )
     def test_valid_queries_return_success(self, query: str):
@@ -209,16 +219,15 @@ class TestDuckDBInvalidQueries:
             ("INSERT INTO", ["syntax", "error"]),
             ("UPDATE users SET", ["syntax", "error"]),
             ("DELETE FROM", ["syntax", "error"]),
-            # Unclosed parentheses
             ("SELECT COUNT(*", ["syntax", "error"]),
-            # Unclosed quotes
-            # ("SELECT 'unclosed string", ["syntax", "error"]), # DuckDB does not raise errors for this case
-            # # Invalid function call
+            ("SELECT 'unclosed string", ["unterminated"]),
             ("SELECT COUNT(DISTINCT FROM users)", ["syntax", "error"]),
-            # # Malformed CASE statement
             ("SELECT CASE WHEN FROM table", ["syntax", "error"]),
-            # # Incomplete JOIN
             ("SELECT * FROM table1 JOIN", ["syntax", "error"]),
+            ("SELECT TRY_CAST(42 AS VARIANT unexpected)", ["syntax"]),
+            ("INSERT INTO t SELECT CAST(AS VARIANT)", ["syntax"]),
+            ("SELECT {{'field': 1}", ["syntax"]),
+            ("SELECT ? + $named", ["mixing named and positional"]),
         ],
     )
     def test_invalid_queries_return_errors(
@@ -272,15 +281,12 @@ class TestErrorPositionCalculation:
         result, error = parse_sql(query, "duckdb")
         self.assert_line_column(result, error, 1, 13)
 
-    @pytest.mark.xfail(reason="DuckDB does not raise errors for this case")
     def test_multiline_error_position(self):
         """Test position calculation for multiline queries."""
-        query = """SELECT name,
-        email,
-        FRM users"""  # Error on line 3
+        query = "SELECT name,\nemail\nWHERE )"
 
         result, error = parse_sql(query, "duckdb")
-        self.assert_line_column(result, error, 3, 0)
+        self.assert_line_column(result, error, 3, 6)
 
     def test_error_at_beginning_of_line(self):
         """Test position calculation when error is at beginning of line."""
@@ -304,27 +310,6 @@ FRM table"""
         error = result.errors[0]
         assert error.line == 2
 
-    @pytest.mark.xfail(
-        reason="DuckDB does not raise errors for invalid syntax"
-    )
-    def test_error_position_after_newlines(self):
-        """Test position calculation with multiple newlines."""
-        query = """
-        SELECT name
-        FROM users
-        WHERE invalid_syntax"""
-
-        result, error = parse_sql(query, "duckdb")
-        assert result is not None
-        assert error is None
-
-        assert result.success is False
-        assert len(result.errors) == 1
-
-        error = result.errors[0]
-        assert error.line == 3
-        assert error.column >= 0
-
     @pytest.mark.parametrize(
         "query",
         [
@@ -335,6 +320,7 @@ FRM table"""
             "SELECT 'é😀', {value} FRM users",
             "SELECT 'é😀', {value} FRM users WHERE id = {other}",
             "SELECT 'é😀'\nFRM users",
+            "SELECT '\u754c😀'\r\nFRM users",
         ],
     )
     def test_unicode_error_position(self, query: str):
@@ -344,6 +330,28 @@ FRM table"""
         line_prefix = prefix.rsplit("\n", 1)[-1]
         expected_column = len(line_prefix.encode("utf-16-le")) // 2
         self.assert_line_column(result, error, expected_line, expected_column)
+
+    @pytest.mark.parametrize(
+        ("query", "line", "column"),
+        [
+            ("SELECT {'field': }", 1, 17),
+            ("SELECT {{'field': }}", 1, 18),
+            ("SELECT {'a' /* label */: }", 1, 25),
+            ("SELECT {-- comment\n 'a': }", 2, 6),
+            ("SELECT 1;\nSELECT * FROM ;", 2, 14),
+            ("SELECT 'WHERE';\nSELECT * FROM WHERE true", 2, 14),
+            ("SELECT '😀', {settings['key']}, {a\n+ b} WHERE )", 2, 11),
+            ("SELECT -- ' {ignored}\n{value} WHERE )", 2, 14),
+            ("SELECT /* /* {ignored} */ ' */ {value} WHERE )", 1, 45),
+            ("SELECT $$' {ignored}$$, {value} WHERE )", 1, 38),
+            ("CREATE TABLE t (a INT);\nUPDATE t SET a = WHERE true", 2, 17),
+        ],
+    )
+    def test_error_position_in_projected_cell(
+        self, query: str, line: int, column: int
+    ) -> None:
+        result, error = parse_sql(query, "duckdb")
+        self.assert_line_column(result, error, line, column)
 
     def test_error_position_after_offset(self):
         """Test position calculation with offset."""
@@ -521,15 +529,6 @@ class TestEdgeCases:
         assert result.success is True
         assert result.errors == []
 
-    def test_multiple_statements(self):
-        """Test parsing multiple SQL statements."""
-        query = "SELECT 1; SELECT 2;"
-
-        result, _error = parse_sql(query, "duckdb")
-
-        # DuckDB might handle this differently, just ensure we get a result
-        assert isinstance(result, SqlParseResult)
-
     def test_very_long_query(self):
         """Test parsing a very long query."""
         # Create a query with many columns
@@ -608,12 +607,9 @@ class TestEdgeCases:
             assert result.errors == []
 
 
-@pytest.mark.skipif(HAS_DUCKDB, reason="DuckDB is installed")
-def test_fails_gracefully_no_duckdb():
-    """Test that the function fails gracefully if DuckDB is not installed."""
-    result, error = parse_sql("SELECT 1", "duckdb")
-    assert result is None
-    assert error is not None
+def test_fails_gracefully_no_duckdb(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(DependencyManager.duckdb, "has", lambda: False)
+    assert parse_sql("SELECT 1", "duckdb") == (None, "DuckDB not installed")
 
 
 class TestReplaceBracketsWithQuotes:
@@ -962,25 +958,70 @@ class TestFormatQueryWithGlobals:
 
 
 @pytest.mark.requires("duckdb")
-@pytest.mark.parametrize(
-    ("query", "expected_success"),
-    [
-        ("SELECT 1", True),
-        ("SELECT FROM", False),
-        # json_serialize_sql only handles SELECT; other statements take the
-        # "not implemented" branch.
-        ("CREATE TABLE parse_probe (a INT)", True),
-    ],
-)
-def test_parse_releases_connection_result(
-    query: str, expected_success: bool
-) -> None:
+def test_parse_does_not_expand_pragmas_or_read_imports() -> None:
+    query = """
+        PRAGMA table_info(CAST(error('evaluated') AS VARCHAR));
+        IMPORT DATABASE 'missing_directory';
+        PRAGMA unknown_pragma;
+    """
+    assert parse_sql(query, "duckdb") == (
+        SqlParseResult(success=True, errors=[]),
+        None,
+    )
+
+
+@pytest.mark.requires("duckdb")
+def test_parse_mixed_batch_leaves_connection_untouched() -> None:
     import duckdb
 
-    result, error = parse_sql(query, "duckdb")
-    assert error is None
-    assert result is not None
-    assert result.success is expected_success
-    # DuckDB 2 rejects new work on the shared default connection while a
-    # result is unfinished, and the editor parses on every keystroke.
-    assert duckdb.sql("SELECT 42").fetchall() == [(42,)]
+    query = """
+        CREATE TABLE marimo_parse_only_probe (id INT);
+        UPDATE marimo_parse_only_probe SET id = 42;
+    """
+    pending = duckdb.execute("SELECT 42")
+    expected = (SqlParseResult(success=True, errors=[]), None)
+    assert parse_sql(query, "duckdb") == expected
+    assert pending.fetchall() == [(42,)]
+    assert parse_sql(query, "duckdb") == expected
+    assert ("marimo_parse_only_probe",) not in duckdb.execute(
+        "SHOW TABLES"
+    ).fetchall()
+
+
+@pytest.mark.requires("duckdb")
+def test_parse_incomplete_macro() -> None:
+    query = "SELECT {python_value};\nCREATE MACRO parse_probe(x) AS"
+    if is_duckdb_v2():
+        message = 'syntax error at or near "AS"'
+        column = 28
+    else:
+        message = "syntax error at end of input"
+        column = 30
+    assert parse_sql(query, "duckdb") == (
+        SqlParseResult(
+            success=False,
+            errors=[
+                SqlParseError(
+                    message=message, line=2, column=column, severity="error"
+                )
+            ],
+        ),
+        None,
+    )
+
+
+@pytest.mark.requires("duckdb")
+def test_parse_duckdb_2_syntax() -> None:
+    if not is_duckdb_v2():
+        pytest.skip("DuckDB 2 syntax")
+
+    query = """
+        WITH added AS (
+            INSERT INTO missing_table VALUES (42) RETURNING *
+        )
+        SELECT {{}} AS empty_struct, * FROM added;
+    """
+    assert parse_sql(query, "duckdb") == (
+        SqlParseResult(success=True, errors=[]),
+        None,
+    )

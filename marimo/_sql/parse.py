@@ -2,18 +2,18 @@
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING, Any, Literal
+from functools import lru_cache
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 import msgspec
 
-from marimo import _loggers
 from marimo._dependencies.dependencies import DependencyManager
 from marimo._sql.utils import is_duckdb_v2
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-LOGGER = _loggers.marimo_logger()
+    import duckdb
 
 
 class SqlParseError(msgspec.Struct):
@@ -23,7 +23,7 @@ class SqlParseError(msgspec.Struct):
     Attributes:
         message (str): Description of the error.
         line (int): Line number where the error occurred (1-based).
-        column (int): Column number where the error occurred (1-based).
+        column (int): Zero-based column in UTF-16 code units.
         severity (Literal["error", "warning"]): Severity of the error.
     """
 
@@ -80,103 +80,192 @@ def parse_sql(
         return None, str(e)
 
 
-class DuckDBParseError(msgspec.Struct):
-    error: bool
-    error_type: str | None = None
-    error_message: str | None = None
-    error_subtype: str | None = None
+class _DuckDBParserDiagnostic(msgspec.Struct):
+    exception_message: str
     position: int | str | None = None
 
 
-# skip to reduce the response size
-# the response doesn't matter too much, we are interested in the errors
-JSON_SERIALIZE_LEGACY_QUERY = "SELECT JSON_SERIALIZE_SQL(CAST(? AS VARCHAR), skip_null := true, skip_empty := true, skip_default := true)"
-JSON_SERIALIZE_QUERY = "SELECT JSON_SERIALIZE_SQL(?, skip_null := true, skip_empty := true, skip_default := true)"
+class _DuckDBSerializationResult(msgspec.Struct):
+    error: bool
+    error_message: str | None = None
+    position: int | str | None = None
+
+
+@lru_cache(maxsize=1)
+def _duckdb_parser_connection() -> duckdb.DuckDBPyConnection:
+    import duckdb
+
+    # Keep parser settings and pending results isolated from notebook cells.
+    settings = {"errors_as_json": True} if is_duckdb_v2() else {}
+    return duckdb.connect(
+        config={"enable_external_access": False, "threads": 1, **settings}
+    )
+
+
+def _duckdb_diagnostic(query: str) -> tuple[str, int] | None:
+    """Return a parser message and UTF-8 byte offset for the whole cell."""
+    import duckdb
+
+    with _duckdb_parser_connection().cursor() as parser:
+        if is_duckdb_v2():
+            try:
+                parser.extract_statements(query)
+            except (
+                duckdb.ParserException,
+                duckdb.NotImplementedException,
+            ) as exc:
+                _, _, message = str(exc).partition(": ")
+                diagnostic = msgspec.json.decode(
+                    message, type=_DuckDBParserDiagnostic
+                )
+                return diagnostic.exception_message, int(
+                    diagnostic.position or 0
+                )
+            return None
+
+        # DuckDB 1.x extract_statements expands PRAGMAs, which can evaluate
+        # expressions and read IMPORT DATABASE files. JSON_SERIALIZE_SQL parses
+        # the entire batch before checking which statements it can serialize.
+        rows = parser.execute(
+            "SELECT JSON_SERIALIZE_SQL(CAST(? AS VARCHAR), "
+            "skip_null := true, skip_empty := true, skip_default := true)",
+            [query],
+        ).fetchall()
+        result = msgspec.json.decode(
+            rows[0][0], type=_DuckDBSerializationResult
+        )
+        if (
+            not result.error
+            or result.error_message
+            == "Only SELECT statements can be serialized to json!"
+        ):
+            return None
+
+        # DuckDB 1.x positions count Unicode code points.
+        position = int(result.position or 0)
+        return result.error_message or "Syntax error", len(
+            query[:position].encode()
+        )
 
 
 def _parse_sql_duckdb(
     query: str,
 ) -> tuple[SqlParseResult | None, str | None]:
-    """Parse an SQL query using DuckDB. Returns parse result and unexpected errors.
-
-    Note:
-    - Only SELECT statements support json_serialize_sql
-    - Invalid function names do not throw errors
-    - Some syntax errors do not throw errors since they are not errors in the AST parser
-    """
     if not DependencyManager.duckdb.has():
         return None, "DuckDB not installed"
 
+    projected, edits = _project_duckdb_sql(query)
+    diagnostic = _duckdb_diagnostic(projected)
+    if diagnostic is None:
+        return SqlParseResult(success=True, errors=[]), None
+
+    message, position = diagnostic
+    if message == "syntax error at end of input":
+        prefix = query
+    else:
+        offset = _source_position(position, edits)
+        prefix = query.encode()[:offset].decode(errors="ignore")
+    lines = re.split(r"\r\n?|\n", prefix)
+    error = SqlParseError(
+        message=message,
+        line=len(lines),
+        column=len(lines[-1].encode("utf-16-le")) // 2,
+        severity="error",
+    )
+    return SqlParseResult(success=False, errors=[error]), None
+
+
+class _SqlEdit(NamedTuple):
+    start: int
+    end: int
+    replacement: bytes
+
+
+_NUMERIC_FORMAT = re.compile(rb"[+\- ]?\d*(?:\.\d+)?[bdeEfFgGnxX%]")
+_LITERAL_CONTEXT = re.compile(
+    rb"(?:interval|attach|database)\b", re.IGNORECASE
+)
+
+
+def _interpolation(
+    sql: bytes, offsets: list[int], opening: int, closing: int
+) -> _SqlEdit | None:
+    start, end = offsets[opening], offsets[closing]
+    if closing == opening + 1:
+        return None
+
+    # A key followed by a colon could be a struct or a Python format field.
+    # Preserve the SQL unless we recognize a numeric format like {n:04d}.
+    if sql.startswith(b":", offsets[opening + 2]):
+        key, _, spec = sql[start + 1 : end].partition(b":")
+        if (
+            not key.decode().strip().isidentifier()
+            or not _NUMERIC_FORMAT.fullmatch(spec)
+        ):
+            return None
+
+    literal = opening > 0 and _LITERAL_CONTEXT.match(sql, offsets[opening - 1])
+    return _SqlEdit(start, end + 1, b"'_'" if literal else b'"_"')
+
+
+def _project_duckdb_sql(query: str) -> tuple[str, list[_SqlEdit]]:
+    """Project simple Python fields, preserving SQL structs and byte offsets."""
+    if "{" not in query:
+        return query, []
+
     import duckdb
 
-    json_serialize_query = (
-        JSON_SERIALIZE_QUERY
-        if duckdb.__version__ >= "1.1.0"
-        else JSON_SERIALIZE_LEGACY_QUERY
-    )
+    # DuckDB 2 includes comments in the token stream.
+    comment = getattr(duckdb.token_type, "comment", None)
+    offsets = [pos for pos, kind in duckdb.tokenize(query) if kind != comment]
+    sql = query.encode()
+    edits: list[_SqlEdit] = []
+    openings: list[int] = []
+    last_boundary = -1
+    skip = -1
+    for i, pos in enumerate(offsets):
+        if i == skip:
+            continue
+        if sql.startswith(b"{", pos):
+            openings.append(i)
+            if sql.startswith(b"{{", pos):
+                skip = i + 1
+        elif sql.startswith(b";", pos):
+            last_boundary = i
+        elif sql.startswith(b"}", pos) and openings:
+            opening = openings.pop()
+            start = offsets[opening]
+            if sql.startswith(b"{{", start):
+                if sql.startswith(b"}}", pos):
+                    skip = i + 1
+                    edits.append(_SqlEdit(start, start + 2, b"{"))
+                    edits.append(_SqlEdit(pos, pos + 2, b"}"))
+            elif opening > last_boundary:
+                # Never hide a nested struct or a statement separator.
+                if edit := _interpolation(sql, offsets, opening, i):
+                    edits.append(edit)
+            last_boundary = i
 
-    idx_to_offset_dict: dict[int, int] = {}
-    try:
-        query, idx_to_offset_dict = replace_brackets_with_quotes(query)
-    except Exception as e:
-        LOGGER.debug(f"Error sanitizing SQL query: {e}")
+    parts: list[bytes] = []
+    cursor = 0
+    edits.sort(key=lambda edit: edit.start)
+    for start, end, replacement in edits:
+        parts.extend((sql[cursor:start], replacement))
+        cursor = end
+    parts.append(sql[cursor:])
+    return b"".join(parts).decode(), edits
 
-    rows = duckdb.execute(json_serialize_query, [query]).fetchall()
-    fetch_result = rows[0] if rows else None
-    if fetch_result is None:
-        return None, "No result from DuckDB parse query"
 
-    parse_response = fetch_result[0]
-    parsed_error = msgspec.json.decode(parse_response, type=DuckDBParseError)
-
-    if not parsed_error.error:
-        return SqlParseResult(success=True, errors=[]), None
-
-    if parsed_error.error_type == "not implemented":
-        # This is a valid query, but not supported by DuckDB
-        # Only SELECT statements support json_serialize_sql
-        return SqlParseResult(success=True, errors=[]), None
-
-    position = int(parsed_error.position or 0)
-    # DuckDB 2 reports UTF-8 byte offsets; DuckDB 1 uses code points.
-    if is_duckdb_v2():
-        subquery = query.encode("utf-8")[:position].decode("utf-8")
-        position = len(subquery)
-    else:
-        subquery = query[:position]
-    line_number = subquery.count("\n") + 1
-
-    last_newline_idx = subquery.rfind("\n")
-    # CodeMirror positions use UTF-16 code units, including surrogate pairs.
-    line_prefix = subquery[last_newline_idx + 1 :]
-    column_number = len(line_prefix.encode("utf-16-le")) // 2
-
-    # Count quotes separately: a multiline placeholder can put only its closing
-    # quote on the error line.
-    error_line_start = last_newline_idx + 1
-    cumulative_offset = 0
-    preceding_offset = 0
-    for idx, offset in idx_to_offset_dict.items():
-        sanitized_idx = idx + preceding_offset
-        closing_quote_idx = query.index("}", sanitized_idx) + 1
-        preceding_offset += offset
-        for quote_idx in (sanitized_idx, closing_quote_idx):
-            if error_line_start <= quote_idx < position:
-                cumulative_offset += 1
-    column_number -= cumulative_offset
-
-    sql_parse_result = SqlParseResult(
-        success=False,
-        errors=[
-            SqlParseError(
-                message=parsed_error.error_message or "Syntax error in query",
-                line=line_number,
-                column=column_number,
-                severity="error",
-            )
-        ],
-    )
-    return sql_parse_result, None
+def _source_position(position: int, edits: list[_SqlEdit]) -> int:
+    offset = 0
+    for start, end, replacement in edits:
+        projected_start = start + offset
+        if position < projected_start:
+            break
+        if position < projected_start + len(replacement):
+            return start
+        offset += len(replacement) - (end - start)
+    return position - offset
 
 
 def replace_brackets_with_quotes(sql: str) -> tuple[str, dict[int, int]]:
