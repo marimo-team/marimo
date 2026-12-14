@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import textwrap
 from pathlib import Path
 
 import pytest
@@ -93,6 +94,60 @@ async def test_snippets_with_multiple_markdown_cells() -> None:
         s.code is not None and s.code.startswith("mo.md(")
         for s in html_sections
     )
+    # The title comes from the first markdown section
+    assert snippet.title_section_id == html_sections[0].id
+
+
+async def test_snippet_title_section_id_skips_leading_paragraph(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "report.py").write_text(
+        textwrap.dedent(
+            """
+            import marimo
+
+            app = marimo.App()
+
+
+            @app.cell
+            def _():
+                import marimo as mo
+                return (mo,)
+
+
+            @app.cell
+            def _(mo):
+                mo.md("Some intro text")
+                return
+
+
+            @app.cell
+            def _(mo):
+                mo.md("# Report")
+                return
+
+
+            @app.cell
+            def _():
+                x = 1
+                return (x,)
+            """
+        )
+    )
+    config = merge_default_config(
+        {
+            "snippets": {
+                "include_default_snippets": False,
+                "custom_paths": [str(tmp_path)],
+            }
+        }
+    )
+    snippet = (await read_snippets(config)).snippets[0]
+    title_section = next(
+        s for s in snippet.sections if s.id == snippet.title_section_id
+    )
+    assert snippet.title == "Report"
+    assert title_section.code == 'mo.md("# Report")'
 
 
 total_snippets = len(list(read_snippet_filenames(True, [])))

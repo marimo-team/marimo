@@ -5652,6 +5652,11 @@ components:
           type: array
         title:
           type: string
+        titleSectionId:
+          anyOf:
+          - type: string
+          - type: 'null'
+          default: null
       required:
       - title
       - sections

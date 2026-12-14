@@ -21,7 +21,7 @@ import { renderHTML } from "@/plugins/core/RenderHTML";
 import { ErrorBanner } from "@/plugins/impl/common/error-banner";
 import { PanelEmptyState } from "./empty-state";
 import {
-  getSnippetCellsToInsert,
+  getSnippetInsertActions,
   insertSnippetCells,
   type SnippetCell,
 } from "./snippet-sections";
@@ -144,12 +144,7 @@ const SnippetViewer: React.FC<{ snippet: Snippet; onClose: () => void }> = ({
   const { createCell } = useCellActions();
   const lastFocusedCellId = useLastFocusedCellId();
 
-  const codeCells = getSnippetCellsToInsert(snippet, {
-    includeMarkdown: false,
-  });
-  const allCells = getSnippetCellsToInsert(snippet, { includeMarkdown: true });
-
-  const hasMarkdownToInsert = allCells.length > codeCells.length;
+  const { primary, secondary } = getSnippetInsertActions(snippet);
 
   const handleInsertCells = (cells: SnippetCell[]) => {
     insertSnippetCells({ cells, after: lastFocusedCellId, createCell });
@@ -179,15 +174,14 @@ const SnippetViewer: React.FC<{ snippet: Snippet; onClose: () => void }> = ({
               <Button
                 size="xs"
                 variant="outline"
-                className={cn(
-                  hasMarkdownToInsert && "rounded-r-none border-r-0",
-                )}
-                onClick={() => handleInsertCells(codeCells)}
+                className={cn(secondary && "rounded-r-none border-r-0")}
+                disabled={primary.cells.length === 0}
+                onClick={() => handleInsertCells(primary.cells)}
               >
-                Insert code
+                {primary.label}
                 <BetweenHorizontalStartIcon className="ml-2 h-4 w-4" />
               </Button>
-              {hasMarkdownToInsert && (
+              {secondary && (
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild={true}>
                     <Button
@@ -201,9 +195,9 @@ const SnippetViewer: React.FC<{ snippet: Snippet; onClose: () => void }> = ({
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
                     <DropdownMenuItem
-                      onClick={() => handleInsertCells(allCells)}
+                      onClick={() => handleInsertCells(secondary.cells)}
                     >
-                      Insert snippet
+                      {secondary.label}
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>

@@ -24,6 +24,8 @@ class SnippetSection(msgspec.Struct, rename="camel"):
 class Snippet(msgspec.Struct, rename="camel"):
     title: str
     sections: list[SnippetSection]
+    # The markdown section the title was read from, so clients can skip it
+    title_section_id: str | None = None
 
 
 class Snippets(msgspec.Struct, rename="camel"):
@@ -38,6 +40,7 @@ async def read_snippets(config: MarimoConfig) -> Snippets:
         assert app is not None
         sections: list[SnippetSection] = []
         title = ""
+        title_section_id: str | None = None
 
         for cell in app._cell_manager.cells():
             if not cell:
@@ -50,6 +53,8 @@ async def read_snippets(config: MarimoConfig) -> Snippets:
             if is_markdown(code):
                 if not title and "# " in code:
                     title = get_title_from_code(code)
+                    if title:
+                        title_section_id = cell._cell.cell_id
 
                 ret = cell.run()
                 if isinstance(ret, Awaitable):
@@ -66,7 +71,13 @@ async def read_snippets(config: MarimoConfig) -> Snippets:
                     SnippetSection(code=code, id=cell._cell.cell_id)
                 )
 
-        snippets.append(Snippet(title=title, sections=sections))
+        snippets.append(
+            Snippet(
+                title=title,
+                sections=sections,
+                title_section_id=title_section_id,
+            )
+        )
 
     return Snippets(
         snippets=sorted(snippets, key=lambda snippet: snippet.title)

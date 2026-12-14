@@ -12,29 +12,60 @@ export interface SnippetCell {
 
 /**
  * The cells to insert for a snippet, in order. Markdown sections are only
- * included with `includeMarkdown`, and the first markdown section is always
- * skipped because it holds the snippet's title and description.
+ * included with `includeMarkdown`, and the section the title was read from
+ * is always skipped.
  */
 export function getSnippetCellsToInsert(
   snippet: Snippet,
   { includeMarkdown }: { includeMarkdown: boolean },
 ): SnippetCell[] {
-  const titleIndex = snippet.sections.findIndex((section) =>
-    Boolean(section.html),
-  );
-  return snippet.sections.flatMap((section, index) => {
+  return snippet.sections.flatMap((section) => {
     if (!section.code) {
       return [];
     }
     const isMarkdown = Boolean(section.html);
-    if (isMarkdown && (!includeMarkdown || index === titleIndex)) {
+    const isTitle = section.id === snippet.titleSectionId;
+    if (isMarkdown && (!includeMarkdown || isTitle)) {
       return [];
     }
     return [{ code: section.code, isMarkdown }];
   });
 }
 
-/** Inserts the cells below `after`, keeping their order. */
+export interface SnippetInsertAction {
+  label: "Insert code" | "Insert snippet";
+  cells: SnippetCell[];
+}
+
+/**
+ * The primary insert action and, when the snippet has both code and extra
+ * markdown, a secondary one that also inserts the markdown.
+ */
+export function getSnippetInsertActions(snippet: Snippet): {
+  primary: SnippetInsertAction;
+  secondary: SnippetInsertAction | null;
+} {
+  const codeCells = getSnippetCellsToInsert(snippet, {
+    includeMarkdown: false,
+  });
+  const allCells = getSnippetCellsToInsert(snippet, { includeMarkdown: true });
+  const insertSnippet: SnippetInsertAction = {
+    label: "Insert snippet",
+    cells: allCells,
+  };
+  if (codeCells.length === 0) {
+    return { primary: insertSnippet, secondary: null };
+  }
+  return {
+    primary: { label: "Insert code", cells: codeCells },
+    secondary: allCells.length > codeCells.length ? insertSnippet : null,
+  };
+}
+
+/**
+ * Inserts the cells below `after` in order, or at the end of the notebook
+ * without an anchor.
+ */
 export function insertSnippetCells({
   cells,
   after,
@@ -44,20 +75,22 @@ export function insertSnippetCells({
   after: CellId | null;
   createCell: CreateCell;
 }): void {
-  for (const { code, isMarkdown } of cells.toReversed()) {
-    createCell({
-      after,
+  let anchor = after;
+  if (cells.some((cell) => cell.isMarkdown)) {
+    anchor =
+      maybeAddMarimoImport({
+        autoInstantiate: true,
+        createCell,
+        fromCellId: anchor,
+      }) ?? anchor;
+  }
+  for (const { code, isMarkdown } of cells) {
+    const createdId = createCell({
+      after: anchor,
       code,
       // Repeated headings or separators are intentional in markdown
       skipIfCodeExists: !isMarkdown,
     });
-  }
-  if (cells.some((cell) => cell.isMarkdown)) {
-    // Added last so the import lands above the snippet cells
-    maybeAddMarimoImport({
-      autoInstantiate: true,
-      createCell,
-      fromCellId: after,
-    });
+    anchor = createdId ?? anchor;
   }
 }
