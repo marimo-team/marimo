@@ -12,7 +12,7 @@ import {
   MODEL_DENYLIST,
   mergeModels,
 } from "../sources/merge.ts";
-import type { ModelsDevApi } from "../sources/models-dev.ts";
+import { type ModelsDevApi, parseModelsDev } from "../sources/models-dev.ts";
 import { syncModels } from "../sync-models.ts";
 
 const FIXTURE_YAML = `# Manually curated section
@@ -578,7 +578,15 @@ describe("mergeModels", () => {
         ]),
       );
       expect(MODEL_DENYLIST["opencode-go"]).toEqual(
-        new Set(["glm-5.1", "hy3", "minimax-m2.7"]),
+        new Set([
+          "glm-5.1",
+          "hy3",
+          "minimax-m2.7",
+          "deepseek-v4-flash",
+          "deepseek-v4-flash-vision-exp",
+          "qwen3.7-max",
+          "space-bunny-free",
+        ]),
       );
     });
 
@@ -698,6 +706,117 @@ describe("syncModels", () => {
     // Flow-style map for `cost`.
     expect(onDisk).toMatch(/cost: \{ ?input: 15, ?output: 75 ?\}/);
   });
+
+  it("prunes deprecated and denied entries, and reports unlisted entries", async () => {
+    writeFileSync(
+      yamlPath,
+      `google:
+  - model: retired
+  - model: vertex-active
+    description: Retain this curated description.
+  - model: unlisted
+
+ollama:
+  - model: deepseek-v4-flash
+  - model: deepseek-v4-flash
+`,
+    );
+    const modelsDev: ModelsDevApi = {
+      google: {
+        id: "google",
+        models: {
+          retired: { id: "retired", name: "Retired", status: "deprecated" },
+          "vertex-active": {
+            id: "vertex-active",
+            name: "Vertex Active",
+            status: "deprecated",
+          },
+        },
+      },
+      "google-vertex": {
+        id: "google-vertex",
+        models: {
+          "vertex-active": { id: "vertex-active", name: "Vertex Active" },
+        },
+      },
+    };
+
+    const metadataOnly = await syncModels({
+      modelsYamlPath: yamlPath,
+      modelsDev,
+      metadataOnly: true,
+    });
+    expect(metadataOnly.removed).toEqual([]);
+    expect(metadataOnly.preserved).toBe(5);
+
+    const scoped = await syncModels({
+      modelsYamlPath: yamlPath,
+      modelsDev,
+      providers: ["google"],
+      write: false,
+    });
+    expect(scoped.removed).toEqual(["google/retired"]);
+
+    const result = await syncModels({ modelsYamlPath: yamlPath, modelsDev });
+    expect(result.removed).toEqual([
+      "google/retired",
+      "ollama/deepseek-v4-flash",
+      "ollama/deepseek-v4-flash",
+    ]);
+    expect(result.unlisted).toEqual(["google/unlisted"]);
+    expect(result.preserved).toBe(2);
+    expect(parse(readFileSync(yamlPath, "utf-8"))).toEqual({
+      google: [
+        {
+          model: "vertex-active",
+          description: "Retain this curated description.",
+        },
+        { model: "unlisted" },
+      ],
+      ollama: [],
+    });
+  });
+
+  it.each([
+    {
+      reason: "an active record with unrecognized metadata",
+      key: "shared-model",
+      model: {
+        id: "shared-model",
+        name: "Shared model",
+        reasoning_options: [{ type: "future-reasoning-option" }],
+      },
+    },
+    {
+      reason: "an active record under a different key",
+      key: "catalog-alias",
+      model: { id: "shared-model", name: "Shared model" },
+    },
+  ])(
+    "preserves a model with $reason in a mapped catalog",
+    async ({ key, model }) => {
+      const yaml = `google:\n  - model: shared-model\n`;
+      writeFileSync(yamlPath, yaml);
+      const modelsDev = parseModelsDev({
+        google: {
+          models: {
+            "shared-model": {
+              id: "shared-model",
+              name: "Shared model",
+              status: "deprecated",
+            },
+          },
+        },
+        "google-vertex": { models: { [key]: model } },
+      });
+
+      const result = await syncModels({ modelsYamlPath: yamlPath, modelsDev });
+      expect(result.removed).toEqual([]);
+      expect(result.unlisted).toEqual([]);
+      expect(result.preserved).toBe(1);
+      expect(readFileSync(yamlPath, "utf-8")).toBe(yaml);
+    },
+  );
 
   it("separates provider sections with a blank line", async () => {
     // Fresh bootstrap so we exercise both `renderFresh` and append paths.
