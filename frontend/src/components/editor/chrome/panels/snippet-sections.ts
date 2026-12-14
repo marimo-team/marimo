@@ -76,14 +76,7 @@ export function insertSnippetCells({
   createCell: CreateCell;
 }): void {
   let anchor = after;
-  if (cells.some((cell) => cell.isMarkdown)) {
-    anchor =
-      maybeAddMarimoImport({
-        autoInstantiate: true,
-        createCell,
-        fromCellId: anchor,
-      }) ?? anchor;
-  }
+  let firstInsertedId: CellId | null = null;
   for (const { code, isMarkdown } of cells) {
     const createdId = createCell({
       after: anchor,
@@ -91,6 +84,16 @@ export function insertSnippetCells({
       // Repeated headings or separators are intentional in markdown
       skipIfCodeExists: !isMarkdown,
     });
+    firstInsertedId ??= createdId;
     anchor = createdId ?? anchor;
+  }
+  if (firstInsertedId !== null && cells.some((cell) => cell.isMarkdown)) {
+    // The inserted cells may already provide the import.
+    maybeAddMarimoImport({
+      autoInstantiate: true,
+      createCell,
+      fromCellId: firstInsertedId,
+      before: true,
+    });
   }
 }

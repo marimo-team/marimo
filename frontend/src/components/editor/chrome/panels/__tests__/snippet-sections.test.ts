@@ -1,10 +1,13 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { MockNotebook } from "@/__mocks__/notebook";
 import type { CreateCell, CreateCellOptions } from "@/core/cells/actions";
 import { maybeAddMarimoImport } from "@/core/cells/add-missing-import";
+import { notebookAtom } from "@/core/cells/cells";
 import type { CellId } from "@/core/cells/ids";
 import type { Snippet } from "@/core/network/types";
+import { store } from "@/core/state/jotai";
 import {
   getSnippetCellsToInsert,
   getSnippetInsertActions,
@@ -229,9 +232,8 @@ describe("insertSnippetCells", () => {
   });
 
   it.each([focused, null])(
-    "adds the marimo import first and inserts after it (anchor: %s)",
+    "places the generated import before the first inserted cell (anchor: %s)",
     (after) => {
-      vi.mocked(maybeAddMarimoImport).mockReturnValue("import" as CellId);
       insertSnippetCells({
         cells: [
           { code: 'mo.md("## Results")', isMarkdown: true },
@@ -243,12 +245,56 @@ describe("insertSnippetCells", () => {
       expect(maybeAddMarimoImport).toHaveBeenCalledExactlyOnceWith({
         autoInstantiate: true,
         createCell,
-        fromCellId: after,
+        fromCellId: "new-1",
+        before: true,
       });
       expect(placements()).toEqual([
-        ["import", 'mo.md("## Results")'],
+        [after, 'mo.md("## Results")'],
         ["new-1", "plot(df)"],
       ]);
+    },
+  );
+
+  it.each(["import marimo as mo\nimport math", "import math, marimo as mo"])(
+    "does not duplicate the marimo import from a snippet cell: %s",
+    async (imports) => {
+      const actual = await vi.importActual<
+        typeof import("@/core/cells/add-missing-import")
+      >("@/core/cells/add-missing-import");
+      vi.mocked(maybeAddMarimoImport).mockImplementation(
+        actual.maybeAddMarimoImport,
+      );
+      const originalNotebook = store.get(notebookAtom);
+      store.set(notebookAtom, MockNotebook.notebookState({ cellData: {} }));
+      const createCell: CreateCell = ({ code = "" } = {}) => {
+        const { cellData, cellIds } = store.get(notebookAtom);
+        const id = `snippet-${cellIds.length}` as CellId;
+        store.set(
+          notebookAtom,
+          MockNotebook.notebookState({
+            cellData: { ...cellData, [id]: { code } },
+          }),
+        );
+        return id;
+      };
+      try {
+        const markdown = 'mo.md("## Results")';
+        insertSnippetCells({
+          cells: [
+            { code: imports, isMarkdown: false },
+            { code: markdown, isMarkdown: true },
+          ],
+          after: null,
+          createCell,
+        });
+        const { cellIds, cellData } = store.get(notebookAtom);
+        expect(cellIds.map((id) => cellData[id].code)).toEqual([
+          imports,
+          markdown,
+        ]);
+      } finally {
+        store.set(notebookAtom, originalNotebook);
+      }
     },
   );
 
