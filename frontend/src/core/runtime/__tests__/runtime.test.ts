@@ -38,9 +38,28 @@ describe("RuntimeManager", () => {
       );
       expect(fetch).toHaveBeenCalledWith(
         "https://example.com/health?deferred=1",
-        expect.objectContaining({ signal }),
+        expect.objectContaining({ cache: "no-store", redirect: "error" }),
       );
     } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("bounds the deferred capability check even if the server stalls", async () => {
+    const timeout = new AbortController();
+    const timer = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockReturnValue(timeout.signal);
+    const fetch = vi.fn().mockResolvedValue(Response.json({ deferred: true }));
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const runtime = new RuntimeManager(mockConfigWithoutToken);
+      const probe = runtime.initDeferred(new AbortController().signal);
+      timeout.abort(new DOMException("Timed out", "TimeoutError"));
+      await expect(probe).rejects.toMatchObject({ name: "TimeoutError" });
+      expect(fetch.mock.calls[0][1].signal.aborted).toBe(true);
+    } finally {
+      timer.mockRestore();
       vi.unstubAllGlobals();
     }
   });

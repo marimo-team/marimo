@@ -303,7 +303,8 @@ export class RuntimeManager {
 
   // Older servers ignore auto_instantiate=false and could run the whole
   // notebook as soon as the transport connects.
-  public async initDeferred(signal: AbortSignal): Promise<void> {
+  public async initDeferred(admission: AbortSignal): Promise<void> {
+    const signal = AbortSignal.any([admission, AbortSignal.timeout(10_000)]);
     const url = this.healthURL();
     url.searchParams.set("deferred", "1");
     const response = await fetch(url.toString(), {

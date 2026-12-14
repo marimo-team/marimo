@@ -28,7 +28,9 @@ interface FirstRun {
   id: CellId;
 }
 
-export const firstRunAtom = atom<FirstRun | null>(null);
+// A remounted editor must still suppress autorun after the gesture is gone.
+type FirstRunState = FirstRun | "consumed" | null;
+export const firstRunAtom = atom<FirstRunState>(null);
 
 export async function admitPreview(
   { host, snapshot }: DeferredPreview,
@@ -59,9 +61,13 @@ function matches(saved: CellOutput, live: CellOutput | undefined) {
   );
 }
 
-export async function runAfterAttach(store: Store, signal: AbortSignal) {
-  const pending = store.get(firstRunAtom);
-  if (!pending) {
+export async function runAfterAttach(
+  store: Store,
+  gesture: { current: FirstRunState },
+  signal: AbortSignal,
+) {
+  const pending = gesture.current;
+  if (!pending || pending === "consumed") {
     return;
   }
   const replica = store.get(activeNotebookReplicaAtom);
@@ -70,12 +76,12 @@ export async function runAfterAttach(store: Store, signal: AbortSignal) {
     signal.aborted ||
     !replica ||
     store.get(activeNotebookReplicaAtom) !== replica ||
-    store.get(firstRunAtom) !== pending
+    gesture.current !== pending
   ) {
     return;
   }
   // Consume before dispatch. Reconnects and lost replies must never replay a Run.
-  store.set(firstRunAtom, null);
+  gesture.current = "consumed";
   const doc = store.get(replica.documentAtom);
   const backend = store.get(replica.backendAtom);
   const { id, snapshot } = pending;

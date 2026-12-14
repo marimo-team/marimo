@@ -2,7 +2,7 @@
 
 import { invalidatePackageData } from "@/core/packages/package-data";
 import { atom, useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
-import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { toast } from "@/components/ui/use-toast";
 import { notebookAtom, useReducerActions } from "@/core/cells/cells";
 import { useStagedAICellsActions } from "@/core/ai/staged-cells";
@@ -331,8 +331,7 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
       variant: "danger",
     });
   };
-  // Keep the same stream identity on reconnect after the gesture is consumed.
-  const [deferred] = useState(() => store.get(firstRunAtom) !== null);
+  const gesture = useRef(store.get(firstRunAtom));
   const replica = useNotebookReplica({
     static: isStaticNotebook(),
     snapshot: useAtomValue(embeddedSnapshotAtom),
@@ -342,7 +341,7 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
         transportType === "sse"
           ? runtimeManager.getSseURL(sessionId)
           : runtimeManager.getWsURL(sessionId);
-      if (deferred) {
+      if (gesture.current !== null) {
         url.searchParams.set("auto_instantiate", "false");
       }
       return url.toString();
@@ -389,16 +388,19 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
   });
 
   useEffect(() => {
-    if (!store.get(firstRunAtom)) {
+    if (!gesture.current || gesture.current === "consumed") {
       return;
     }
+    // Only this mount owns the gesture, including React's effect replay.
+    store.set(firstRunAtom, "consumed");
     const controller = new AbortController();
     void runAfterAttach(
       store,
+      gesture,
       AbortSignal.any([controller.signal, AbortSignal.timeout(60_000)]),
     ).catch((error: unknown) => {
       if (!controller.signal.aborted) {
-        store.set(firstRunAtom, null);
+        gesture.current = "consumed";
         toast({
           title: "Check the live editor before running again",
           description: prettyError(error),

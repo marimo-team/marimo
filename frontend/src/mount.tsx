@@ -65,6 +65,7 @@ import type { FileStore } from "./core/wasm/store";
 import { notebookFileStore } from "./core/wasm/store";
 import {
   deferredPreviewAtom,
+  firstRunAtom,
   type PreviewHost,
 } from "./core/session/deferred-preview";
 import { embeddedSnapshotAtom } from "./core/session/embedded";
@@ -391,6 +392,7 @@ function initStore(options: unknown, host?: PreviewHost) {
   ) {
     throw new Error("Deferred startup requires an editor with saved cells.");
   }
+  store.set(firstRunAtom, null);
   store.set(deferredPreviewAtom, host && snapshot ? { host, snapshot } : null);
   // A synthetic ready event would be mistaken for an attached runtime.
   store.set(embeddedSnapshotAtom, host ? null : snapshot);

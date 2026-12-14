@@ -19,6 +19,7 @@ import { RuntimeManager } from "../../runtime/runtime";
 import { emptySnapshot } from "../../transports/static";
 import { activeNotebookReplicaAtom } from "../active-notebook";
 import {
+  admitPreview,
   deferredPreviewAtom,
   firstRunAtom,
   runAfterAttach,
@@ -81,7 +82,7 @@ describe("deferred editor", () => {
       ready.resolve(live);
       await waitFor(() => expect(store.get(deferredPreviewAtom)).toBeNull());
       expect(init).toHaveBeenCalledOnce();
-      expect(store.get(firstRunAtom)?.id).toBe("c3");
+      expect(store.get(firstRunAtom)).toMatchObject({ id: "c3" });
     },
   );
 
@@ -97,6 +98,36 @@ describe("deferred editor", () => {
     await ready.promise;
     expect(init).not.toHaveBeenCalled();
     expect(store.get(firstRunAtom)).toBeNull();
+  });
+
+  it.each([
+    { code: null },
+    { config: { ...cells[1].config, disabled: true } },
+    { id: cellId("removed") },
+  ])("refuses an unavailable cell before admission (%o)", async (change) => {
+    const open = vi.fn<PreviewHost["open"]>();
+    const preview = {
+      host: { notebookKey: "book", open },
+      snapshot: { ...snapshot, cells: [{ ...cells[1], ...change }] },
+    };
+    await expect(
+      admitPreview(preview, cells[1].id, new AbortController().signal),
+    ).rejects.toThrow("cannot run");
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("keeps the preview available for a retry after a failed capability check", async () => {
+    const { store, init, ready, button, open } = mountPreview();
+    init.mockRejectedValueOnce(new Error("Timed out"));
+    ready.resolve(live);
+    fireEvent.click(button);
+    await screen.findByText("Timed out");
+    expect(store.get(firstRunAtom)).toBeNull();
+    expect(store.get(deferredPreviewAtom)).not.toBeNull();
+    fireEvent.click(button);
+    await waitFor(() => expect(store.get(deferredPreviewAtom)).toBeNull());
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(store.get(firstRunAtom)).toMatchObject({ id: "c3" });
   });
 
   it("refuses admission to another notebook", async () => {
@@ -143,21 +174,24 @@ function attach() {
     }),
     { onNotification: vi.fn() },
   );
-  return { store, replica, run, runtime, disconnect };
+  const gesture = { current: store.get(firstRunAtom) };
+  return { store, replica, run, runtime, disconnect, gesture };
 }
 
 it("waits past document ready and never replays an uncertain Run", async () => {
-  const { store, replica, runtime, run, disconnect } = attach();
+  const { store, replica, runtime, run, disconnect, gesture } = attach();
   const { signal } = new AbortController();
   try {
-    const first = runAfterAttach(store, signal);
+    const first = runAfterAttach(store, gesture, signal);
+    const duplicate = runAfterAttach(store, gesture, signal);
     await vi.waitFor(() =>
       expect(store.get(replica.documentAtom)).not.toBeNull(),
     );
     expect(run).not.toHaveBeenCalled();
     runtime.resolve();
     await expect(first).rejects.toThrow("Lost reply");
-    await runAfterAttach(store, signal);
+    await duplicate;
+    await runAfterAttach(store, gesture, signal);
     expect(run).toHaveBeenCalledExactlyOnceWith("n1", {
       cells: [
         {
@@ -178,18 +212,18 @@ it.each([
   { code: null },
   { config: { ...cells[0].config, disabled: true } },
 ])("refuses changed dependencies (%o)", async (change) => {
-  const { store, runtime, run, disconnect } = attach();
-  store.set(firstRunAtom, {
+  const { store, runtime, run, disconnect, gesture } = attach();
+  gesture.current = {
     id: cellId("c3"),
     snapshot: {
       ...snapshot,
       cells: [{ ...cells[0], ...change }, ...cells.slice(1)],
     },
-  });
+  };
   try {
     runtime.resolve();
     await expect(
-      runAfterAttach(store, new AbortController().signal),
+      runAfterAttach(store, gesture, new AbortController().signal),
     ).rejects.toThrow("has changed");
     expect(run).not.toHaveBeenCalled();
   } finally {
@@ -197,11 +231,62 @@ it.each([
   }
 });
 
+it("refuses changed cell order even when every cell matches", async () => {
+  const { store, runtime, run, disconnect, gesture } = attach();
+  gesture.current = {
+    id: cellId("c3"),
+    snapshot: {
+      ...snapshot,
+      document: {
+        ...snapshot.document,
+        order: snapshot.document.order.toReversed(),
+      },
+    },
+  };
+  try {
+    runtime.resolve();
+    await expect(
+      runAfterAttach(store, gesture, new AbortController().signal),
+    ).rejects.toThrow("has changed");
+    expect(run).not.toHaveBeenCalled();
+  } finally {
+    disconnect();
+  }
+});
+
+it.each([403, 412, 503])(
+  "never resubmits a rejected run (%i)",
+  async (status) => {
+    const { store, runtime, run, disconnect, gesture } = attach();
+    const { signal } = new AbortController();
+    run.mockResolvedValue({
+      ok: false,
+      status,
+      problem: {
+        type: "unknown",
+        uri: "about:blank",
+        title: "Run refused",
+        status,
+      },
+    });
+    try {
+      runtime.resolve();
+      await expect(runAfterAttach(store, gesture, signal)).rejects.toThrow(
+        "Run refused",
+      );
+      await runAfterAttach(store, gesture, signal);
+      expect(run).toHaveBeenCalledOnce();
+    } finally {
+      disconnect();
+    }
+  },
+);
+
 it("cancels a pending run before runtime readiness", async () => {
-  const { store, runtime, run, disconnect } = attach();
+  const { store, runtime, run, disconnect, gesture } = attach();
   const controller = new AbortController();
   try {
-    const first = runAfterAttach(store, controller.signal);
+    const first = runAfterAttach(store, gesture, controller.signal);
     controller.abort();
     runtime.resolve();
     await expect(first).rejects.toMatchObject({ name: "AbortError" });
