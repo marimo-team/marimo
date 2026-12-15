@@ -946,6 +946,12 @@ class ExperimentalConfig(Config, kw_only=True):
 
     Features exposed on the frontend must match the frontend config."""
 
+    async_scheduler: Annotated[
+        bool | UnsetType,
+        Meta(
+            description="Run independent cells concurrently when they await. Restart the kernel to apply changes."
+        ),
+    ] = UNSET
     markdown: Annotated[
         bool | UnsetType,
         Meta(description="Enable experimental Markdown notebook features."),

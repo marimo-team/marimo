@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from marimo._ast.compiler import compile_cell
+from marimo._config.config_schema import MarimoConfig
 from marimo._messaging.context import EXECUTION_CTX
 from marimo._messaging.notification import (
     CompletedRunNotification,
@@ -24,9 +25,11 @@ from marimo._runtime.kernel_request_handlers import KernelRequestHandlers
 from marimo._runtime.runner.result import RunResult
 from marimo._runtime.runner.scheduler import (
     AsyncScheduler,
+    SequentialScheduler,
     take_scheduled_cell,
 )
 from marimo._types.ids import CellId_t
+from tests._runtime._helpers.session import mocked_kernel_session
 from tests.conftest import MockedKernel
 
 if TYPE_CHECKING:
@@ -37,6 +40,23 @@ if TYPE_CHECKING:
 
 def _request(name: str, code: str) -> ExecuteCellCommand:
     return ExecuteCellCommand(cell_id=CellId_t(name), code=code)
+
+
+@pytest.mark.parametrize(
+    ("experimental", "expected"),
+    [
+        ({}, SequentialScheduler),
+        ({"async_scheduler": False}, SequentialScheduler),
+        ({"async_scheduler": True}, AsyncScheduler),
+    ],
+)
+async def test_experimental_scheduler_selection(
+    experimental: dict[str, bool], expected: type[SequentialScheduler]
+) -> None:
+    config = MarimoConfig.from_dict({"experimental": experimental})
+    with mocked_kernel_session(user_config=config) as session:
+        # AsyncScheduler subclasses SequentialScheduler.
+        assert type(session.kernel._scheduler) is expected
 
 
 @pytest.mark.parametrize("capacity", [2, 3])

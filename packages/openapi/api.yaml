@@ -2046,6 +2046,10 @@ components:
 
         Features exposed on the frontend must match the frontend config.'
       properties:
+        async_scheduler:
+          description: Run independent cells concurrently when they await. Restart
+            the kernel to apply changes.
+          type: boolean
         debugger:
           default: false
           description: Enable live debugging with gutter breakpoints and pdb.

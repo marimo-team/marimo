@@ -37,6 +37,7 @@ from marimo._runtime.runner.hooks import (
     Priority,
     create_default_hooks,
 )
+from marimo._runtime.runner.scheduler import AsyncScheduler
 from marimo._runtime.utils.set_ui_element_request_manager import (
     SetUIElementRequestManager,
 )
@@ -233,6 +234,11 @@ def create_kernel(
             args.set_ui_element_queue,
         ),
         hooks=_build_hooks(args.is_edit_mode, user_config),
+        scheduler=(
+            AsyncScheduler()
+            if user_config.experimental.async_scheduler is True
+            else None
+        ),
     )
     ctx = initialize_kernel_context(
         kernel=kernel,

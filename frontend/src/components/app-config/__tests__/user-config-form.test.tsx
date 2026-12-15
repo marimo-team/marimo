@@ -125,3 +125,16 @@ it("uses backend provenance for overridden indicators", () => {
     screen.getByText("Overridden by Environment variables"),
   ).toBeInTheDocument();
 });
+
+it("opts into the async scheduler from Labs", async () => {
+  const { client, store } = setup();
+  act(() => store.set(activeUserConfigCategoryAtom, "labs"));
+  const checkbox = screen.getByTestId("async-scheduler-checkbox");
+  expect(checkbox).not.toBeChecked();
+  fireEvent.click(checkbox);
+  await waitFor(() =>
+    expect(client.saveUserConfig).toHaveBeenCalledWith([
+      { path: ["experimental", "async_scheduler"], value: true },
+    ]),
+  );
+});

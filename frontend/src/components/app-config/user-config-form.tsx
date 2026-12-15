@@ -1251,6 +1251,31 @@ const ConfigurationEditor: React.FC = () => {
 
             <OverriddenFormField
               control={form.control}
+              name="experimental.async_scheduler"
+              render={({ field, override }) => (
+                <div className="settings-field flex flex-col gap-y-1">
+                  <FormItem className={formItemClasses}>
+                    <FormLabel>Async scheduler</FormLabel>
+                    <FormControl>
+                      <Checkbox
+                        data-testid="async-scheduler-checkbox"
+                        checked={override.value === true}
+                        disabled={override.isOverridden}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                  </FormItem>
+                  <IsOverridden override={override} />
+                  <FormDescription>
+                    Let independent cells run while another cell awaits a result.
+                    Synchronous code can still block the kernel. Restart the
+                    kernel to apply changes.
+                  </FormDescription>
+                </div>
+              )}
+            />
+            <OverriddenFormField
+              control={form.control}
               name="experimental.debugger"
               render={({ field, override }) => (
                 <div className="settings-field flex flex-col gap-y-1">

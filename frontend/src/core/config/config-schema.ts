@@ -212,6 +212,7 @@ export const UserConfigSchema = z
       .prefault({}),
     experimental: z
       .looseObject({
+        async_scheduler: z.boolean().optional(),
         markdown: z.boolean().optional(),
         isolate_apps: z.boolean().prefault(false),
         debugger: z.boolean().prefault(false),

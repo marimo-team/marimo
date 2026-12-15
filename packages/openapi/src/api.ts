@@ -4878,6 +4878,8 @@ export interface components {
      *     Features exposed on the frontend must match the frontend config.
      */
     ExperimentalConfig: {
+      /** @description Run independent cells concurrently when they await. Restart the kernel to apply changes. */
+      async_scheduler?: boolean;
       /**
        * @description Enable live debugging with gutter breakpoints and pdb.
        * @default false

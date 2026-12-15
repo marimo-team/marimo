@@ -6,6 +6,7 @@ import { getResolvedMarimoConfig } from "./config";
 
 // oxlint-disable-next-line typescript/no-empty-object-type
 export interface ExperimentalFeatures {
+  async_scheduler: boolean;
   markdown: boolean; // Used in playground (community cloud)
   wasm_layouts: boolean; // Used in playground (community cloud)
   cache_panel: boolean;
@@ -16,6 +17,7 @@ export interface ExperimentalFeatures {
 }
 
 const defaultValues: ExperimentalFeatures = {
+  async_scheduler: false,
   markdown: true,
   wasm_layouts: false,
   cache_panel: import.meta.env.DEV,
