@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 from marimo import _loggers
 from marimo._messaging.mimetypes import KnownMimeType
 from marimo._runtime.cell_lifecycle_item import CellLifecycleItem
-from marimo._runtime.context import ContextNotInitializedError
+from marimo._runtime.context import safe_get_context
 from marimo._runtime.virtual_file.storage import (
     FileRegistration,
     SharedMemoryStorage,
@@ -83,12 +83,7 @@ class VirtualFile:
         virtual files aren't supported, or the buffer is empty. Set `cache`
         to reuse a static asset for the lifetime of this registry.
         """
-        from marimo._runtime.context import get_context
-
-        try:
-            ctx = get_context()
-        except ContextNotInitializedError:
-            ctx = None
+        ctx = safe_get_context()
         if not buffer or ctx is None or not ctx.virtual_files_supported:
             return VirtualFile(random_filename(ext), buffer, as_data_url=True)
         if cache:
@@ -113,12 +108,7 @@ class VirtualFileLifecycleItem(CellLifecycleItem):
         self._virtual_file: VirtualFile | None = None
 
     def add_to_cell_lifecycle_registry(self) -> None:
-        from marimo._runtime.context import get_context
-
-        try:
-            ctx = get_context()
-        except ContextNotInitializedError:
-            ctx = None
+        ctx = safe_get_context()
 
         if ctx is not None:
             ctx.cell_lifecycle_registry.add(self)
