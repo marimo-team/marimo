@@ -1519,12 +1519,12 @@ ollama:
 
   - name: DeepSeek V4.1 Flash
     model: deepseek-v4.1-flash
-    description: "Sparse Mixture-of-Experts model from DeepSeek built on a Causal Encoder-Decoder architecture"
+    description: "Open-weight multimodal reasoning model from DeepSeek for coding and multi-step agent workflows"
     roles: [chat, edit]
     capabilities: [thinking, tool_calling]
     input_types: [text, image]
     output_types: [text]
-    release_date: 2026-09-10
+    release_date: 2026-12-14
     reasoning_options:
       - type: toggle
       - type: effort
