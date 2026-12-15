@@ -825,9 +825,10 @@ describe("SQL analysis features", () => {
   ])(
     "shows the expected completion menu for $query",
     async ({ query, expected }) => {
+      const [beforeCursor, afterCursor] = query.split("|");
       const view = new EditorView({
-        doc: query.replace("|", ""),
-        selection: { anchor: query.indexOf("|") },
+        doc: beforeCursor + afterCursor,
+        selection: { anchor: beforeCursor.length },
         extensions: [
           languageMetadataField.init(() => metadata),
           adapter.getExtension(...TEST_EXTENSION_ARGS),
