@@ -815,41 +815,66 @@ describe("SQL analysis features", () => {
     });
   });
 
+  async function getCompletionMenu(query: string) {
+    const [beforeCursor, afterCursor] = query.split("|");
+    const view = new EditorView({
+      doc: beforeCursor + afterCursor,
+      selection: { anchor: beforeCursor.length },
+      extensions: [
+        languageMetadataField.init(() => metadata),
+        adapter.getExtension(...TEST_EXTENSION_ARGS),
+      ],
+      parent: document.body,
+    });
+    try {
+      updateSQLDialectFromConnection(view, TEST_ENGINE);
+      startCompletion(view);
+      await waitFor(() => expect(completionStatus(view.state)).toBe("active"));
+      return currentCompletions(view.state);
+    } finally {
+      view.destroy();
+    }
+  }
+
+  it("shows each alias column once with its table detail and tooltip", async () => {
+    const menu = await getCompletionMenu("SELECT u.| FROM public.users AS u");
+    expect(menu).toMatchObject([
+      {
+        label: "id",
+        detail: "column of public.users",
+        info: expect.any(Function),
+      },
+      { label: "name", detail: "column of public.users" },
+    ]);
+  });
+
   it.each([
-    { query: "SELECT u.| FROM public.users AS u", expected: ["id", "name"] },
     {
-      query: "WITH users(total) AS (SELECT 1) SELECT u.| FROM users AS u",
+      query: "WITH counts(total) AS (SELECT 1) SELECT u.| FROM counts AS u",
       expected: ["total"],
+    },
+    {
+      query:
+        "WITH users AS (SELECT *, 1 AS score FROM public.users) SELECT u.| FROM users AS u",
+      expected: ["id", "name", "score"],
     },
     { query: "SELECT * FROM public.|", expected: ["users"] },
   ])(
-    "shows the expected completion menu for $query",
+    "preserves distinct suggestions for $query",
     async ({ query, expected }) => {
-      const [beforeCursor, afterCursor] = query.split("|");
-      const view = new EditorView({
-        doc: beforeCursor + afterCursor,
-        selection: { anchor: beforeCursor.length },
-        extensions: [
-          languageMetadataField.init(() => metadata),
-          adapter.getExtension(...TEST_EXTENSION_ARGS),
-        ],
-        parent: document.body,
-      });
-      try {
-        updateSQLDialectFromConnection(view, TEST_ENGINE);
-        startCompletion(view);
-        await waitFor(() =>
-          expect(completionStatus(view.state)).toBe("active"),
-        );
-        const labels = currentCompletions(view.state).map(
-          (option) => option.label,
-        );
-        expect(labels.toSorted()).toEqual(expected);
-      } finally {
-        view.destroy();
-      }
+      const menu = await getCompletionMenu(query);
+      expect(menu.map((option) => option.label).toSorted()).toEqual(expected);
     },
   );
+
+  it("keeps outer columns when a CTE reuses the same alias", async () => {
+    const menu = await getCompletionMenu(
+      "WITH x(total) AS (SELECT 1), y AS (SELECT u.total FROM x AS u) SELECT u.| FROM users AS u",
+    );
+    expect(menu.map((option) => option.label)).toEqual(
+      expect.arrayContaining(["id", "name"]),
+    );
+  });
 
   it("resolves alias completions from the latest connection schema", async () => {
     const analysis = exportedForTesting.createSQLAnalysis();
