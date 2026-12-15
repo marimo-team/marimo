@@ -590,6 +590,8 @@ def python_print_narwhals(
 ) -> str:
     """Print comparisons and projections for PyArrow tables and DuckDB relations."""
     imports: set[str] = set()
+    nw_alias = "_narwhals" if df_name == "_nw" else "_nw"
+    dt_alias = "_datetime" if df_name == "_dt" else "_dt"
     aliases = {"equals": "==", "does_not_equal": "!="}
 
     def predicate(
@@ -613,15 +615,15 @@ def python_print_narwhals(
         op = aliases.get(operator, operator)
         if op not in {"==", "!=", "<", "<=", ">", ">="}:
             return None
-        column = f"_nw.col({node.column_id!r})"
+        column = f"{nw_alias}.col({node.column_id!r})"
         value = repr(node.value)
         dtype = schema.get(node.column_id)
         temporal = temporal_filter_type(dtype)
         if temporal and isinstance(node.value, str):
-            imports.add("import datetime as _dt")
-            value = f"_dt.{temporal.__name__}.fromisoformat({value})"
+            imports.add(f"import datetime as {dt_alias}")
+            value = f"{dt_alias}.{temporal.__name__}.fromisoformat({value})"
         elif dtype is not None and dtype.is_decimal():
-            column += ".cast(_nw.Float64)"
+            column += f".cast({nw_alias}.Float64)"
             if node.value is not None:
                 value = f"float({str(node.value)!r})"
         return f"({column} {op} {value})"
@@ -642,8 +644,8 @@ def python_print_narwhals(
             method = f"select({transform.column_ids!r})"
         else:
             return python_print_ibis(name, columns, transform)
-        imports.add("import narwhals.stable.v2 as _nw")
-        return f"_nw.from_native({name}).{method}.to_native()"
+        imports.add(f"import narwhals.stable.v2 as {nw_alias}")
+        return f"{nw_alias}.from_native({name}).{method}.to_native()"
 
     code = python_print_transforms(
         df_name, columns, transforms, print_transform

@@ -310,6 +310,17 @@ def test_copy_code_filter_comparisons(
     )
 
 
+@pytest.mark.parametrize("df_name", ["_dt", "_nw"])
+def test_copy_code_preserves_input_name(df_name: str) -> None:
+    pa = pytest.importorskip("pyarrow")
+    table = pa.table({"day": [datetime.date(2026, 1, i) for i in (1, 2)]})
+    _assert_filter_matches_runtime(
+        {df_name: table},
+        FilterCondition("day", "==", value="2026-01-02"),
+        df_name=df_name,
+    )
+
+
 def test_copy_code_negated_comparison_with_nan() -> None:
     pa = pytest.importorskip("pyarrow")
     table = pa.table({"x": [float("nan"), 0.0, 2.0]})
@@ -322,8 +333,10 @@ def _assert_filter_matches_runtime(
     namespace: dict[str, Any],
     condition: FilterCondition,
     operation: Literal["keep_rows", "remove_rows"] = "keep_rows",
+    *,
+    df_name: str = "df",
 ) -> None:
-    df = namespace["df"]
+    df = namespace[df_name]
     transform = FilterRowsTransform(
         type=TransformType.FILTER_ROWS,
         operation=operation,
@@ -333,11 +346,12 @@ def _assert_filter_matches_runtime(
     frame = nw.from_native(df).lazy()
     expected = handler.handle_filter_rows(frame, transform)
     code = handler.as_python_code(
-        expected, "df", frame.collect_schema().names(), [transform]
+        expected, df_name, frame.collect_schema().names(), [transform]
     )
     assert code is not None
     exec(code, namespace)
-    result = namespace["df_next"]
+    assert namespace[df_name] is df
+    result = namespace[f"{df_name}_next"]
     assert isinstance(result, type(df))
     actual = nw.from_native(result).lazy().collect()
     assert actual.to_dict(as_series=False) == expected.collect().to_dict(
