@@ -29,7 +29,10 @@ from tests._data.mocks import DFType, create_dataframes
 HAS_DEPS = DependencyManager.pandas.has() and DependencyManager.altair.has()
 
 if TYPE_CHECKING:
+    import pyarrow as pa
     from narwhals.typing import IntoDataFrame
+
+    from marimo._plugins.ui._impl.charts.altair_transformer import Data
 
 
 @pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")
@@ -458,13 +461,97 @@ def test_csv_preserves_narrow_floats_as_vega_numbers():
     ]
 
 
+def _export_arrow_table(data: Data) -> pa.Table:
+    import pyarrow as pa
+
+    with patch(
+        "marimo._plugins.ui._impl.charts.altair_transformer.mo_data.arrow"
+    ) as export_arrow:
+        export_arrow.return_value.url = "test.arrow"
+        result = _to_marimo_arrow(data)
+
+    assert result == {"url": "test.arrow", "format": {"type": "arrow"}}
+    export_arrow.assert_called_once()
+    return pa.ipc.open_file(export_arrow.call_args.args[0]).read_all()
+
+
 @pytest.mark.skipif(
     not HAS_DEPS or not DependencyManager.pyarrow.has(),
     reason="optional dependencies not installed",
 )
-def test_pandas_arrow_preserves_integers_outside_vega_number_range():
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_nullable_floats_export_unmasked_nan_as_null(
+    dtype: str, wrapped: bool
+):
+    import narwhals.stable.v2 as nw
+    import numpy as np
     import pandas as pd
     import pyarrow as pa
+
+    # Arithmetic can produce NaN without setting the nullable array's mask.
+    values = pd.arrays.FloatingArray(
+        np.array([np.inf, -np.inf, np.nan, 1.0], dtype=dtype),
+        np.array([False, False, False, True]),
+    )
+    df = pd.DataFrame({"value": values})
+    data = nw.from_native(df) if wrapped else df
+    table = _export_arrow_table(data)
+    assert table.column("value").type == pa.from_numpy_dtype(dtype)
+    assert table.to_pydict() == {"value": [np.inf, -np.inf, None, None]}
+    assert list(csv.reader(io.StringIO(_data_to_csv_string(data)))) == [
+        ["value"],
+        ["Infinity"],
+        ["-Infinity"],
+        [""],
+        [""],
+    ]
+
+
+@pytest.mark.skipif(
+    not DependencyManager.polars.has(), reason="requires polars"
+)
+@pytest.mark.parametrize("lazy", [False, True])
+@pytest.mark.parametrize("name", ["*", "^a$"])
+def test_polars_export_uses_literal_column_names(name: str, lazy: bool):
+    import polars as pl
+
+    date = "^a$" if name == "*" else "*"
+    df = pl.DataFrame(
+        {
+            name: [0.5, float("inf")],
+            "a": ["inf", "a"],
+            date: [datetime.date(2026, 1, 2), None],
+        }
+    )
+    data = df.lazy() if lazy else df
+    assert list(csv.reader(io.StringIO(_data_to_csv_string(data)))) == [
+        [name, "a", date],
+        ["0.5", "inf", "2026-01-02T00:00:00"],
+        ["Infinity", "a", ""],
+    ]
+
+
+def test_dict_csv_fallback_preserves_infinities_and_text():
+    data = {
+        "value": [float("inf"), float("-inf"), float("nan")],
+        "label": ["inf", "-inf", "NaN"],
+    }
+    with patch(
+        "marimo._plugins.ui._impl.charts.altair_transformer.mo_data.csv"
+    ) as export_csv:
+        _to_marimo_arrow(data)
+    expected = "value,label\nInfinity,inf\n-Infinity,-inf\n,NaN\n"
+    export_csv.assert_called_once_with(expected.encode())
+    assert _data_to_csv_string(data) == expected
+
+
+@pytest.mark.skipif(
+    not HAS_DEPS or not DependencyManager.pyarrow.has(),
+    reason="optional dependencies not installed",
+)
+def test_pandas_arrow_preserves_native_integers():
+    import pandas as pd
 
     limit = 2**53 - 1
     df = pd.DataFrame(
@@ -474,17 +561,10 @@ def test_pandas_arrow_preserves_integers_outside_vega_number_range():
             "signed": pd.array([-(2**53 + 1), 1, None], dtype="Int64"),
         }
     )
-    with patch(
-        "marimo._plugins.ui._impl.charts.altair_transformer.mo_data.arrow"
-    ) as export_arrow:
-        _to_marimo_arrow(df)
-
-    assert pa.ipc.open_file(
-        export_arrow.call_args.args[0]
-    ).read_all().to_pydict() == {
+    assert _export_arrow_table(df).to_pydict() == {
         "safe": [-limit, limit, None],
-        "unsigned": [str(2**63 + 1), str(2**63 + 2), None],
-        "signed": [str(-(2**53 + 1)), "1", None],
+        "unsigned": [2**63 + 1, 2**63 + 2, None],
+        "signed": [-(2**53 + 1), 1, None],
     }
 
 
@@ -535,11 +615,7 @@ def test_pandas_chart_exports_keep_field_order_and_local_times():
     first = "2026-11-01T01:30:00.123456-04:00"
     second = "2026-11-01T01:30:00.123456-05:00"
 
-    with patch(
-        "marimo._plugins.ui._impl.charts.altair_transformer.mo_data.arrow"
-    ) as export_arrow:
-        _to_marimo_arrow(df)
-    table = pa.ipc.open_file(export_arrow.call_args.args[0]).read_all()
+    table = _export_arrow_table(df)
     assert table.column_names == ["0", "1", "2", "3"]
     assert not pa.types.is_dictionary(table.column("2").type)
     assert table.column("3").type == pa.int16()
@@ -592,16 +668,7 @@ def test_to_marimo_arrow_accepts_pandas_extension_floats(dtype):
         series = pd.Series(values, dtype="Float64")
 
     df = pd.DataFrame({"value": series})
-    with patch(
-        "marimo._plugins.ui._impl.charts.altair_transformer.mo_data.arrow"
-    ) as export_arrow:
-        export_arrow.return_value.url = "test.arrow"
-        result = _to_marimo_arrow(df)
-
-    assert result == {"url": "test.arrow", "format": {"type": "arrow"}}
-    assert pa.ipc.open_file(
-        export_arrow.call_args.args[0]
-    ).read_all().to_pydict() == {"value": values}
+    assert _export_arrow_table(df).to_pydict() == {"value": values}
     rows = list(csv.reader(io.StringIO(_data_to_csv_string(df))))
     assert rows == [
         ["value"],
@@ -628,18 +695,7 @@ def test_to_marimo_arrow_accepts_pandas_extension_floats(dtype):
 def test_to_marimo_arrow_preserves_infinities_and_formats_dates(
     df: IntoDataFrame,
 ):
-    import pyarrow as pa
-
-    with patch(
-        "marimo._plugins.ui._impl.charts.altair_transformer.mo_data.arrow"
-    ) as export_arrow:
-        export_arrow.return_value.url = "test.arrow"
-        result = _to_marimo_arrow(df)
-
-    assert result == {"url": "test.arrow", "format": {"type": "arrow"}}
-    assert pa.ipc.open_file(
-        export_arrow.call_args.args[0]
-    ).read_all().to_pydict() == {
+    assert _export_arrow_table(df).to_pydict() == {
         "a.b": [1.0, float("inf"), float("-inf"), None, None],
         "date": ["2026-12-15T00:00:00"] * 5,
     }

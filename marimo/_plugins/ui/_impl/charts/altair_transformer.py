@@ -12,6 +12,7 @@ from narwhals.typing import IntoFrame
 import marimo._output.data.data as mo_data
 from marimo import _loggers
 from marimo._dependencies.dependencies import DependencyManager
+from marimo._plugins.ui._impl.tables.default_table import is_column_oriented
 from marimo._plugins.ui._impl.tables.utils import (
     get_table_manager,
     get_table_manager_or_none,
@@ -139,8 +140,22 @@ def _export_csv(csv: str) -> _TransformResult:
     return {"url": virtual_file.url, "format": {"type": "csv"}}
 
 
+def _csv_cell(value: object) -> object:
+    if isinstance(value, float):
+        return None if math.isnan(value) else _CSV_INFINITY.get(value, value)
+    return value
+
+
 def _normalize_csv_floats(data: Data) -> Data:
     # Vega infers Infinity as numeric, but treats inf and NaN as text.
+    if isinstance(data, dict):
+        if is_column_oriented(data):
+            return {
+                key: [_csv_cell(value) for value in column]
+                for key, column in data.items()
+            }
+        return {key: _csv_cell(value) for key, value in data.items()}
+
     if _is_pandas_dataframe(data):
         import numpy as np
         import pandas as pd
@@ -154,10 +169,8 @@ def _normalize_csv_floats(data: Data) -> Data:
             if getattr(column.dtype, "itemsize", 0) < 8:
                 column = column.astype("float64")
                 result[name] = column
-            finite = np.isfinite(column)
-            if not finite.all():
-                values = column.astype(object)
-                result[name] = values.where(finite, values.map(_CSV_INFINITY))
+            if np.isinf(column).any():
+                result[name] = column.astype(object).replace(_CSV_INFINITY)
         return result
 
     if not can_narwhalify(data):
@@ -165,10 +178,11 @@ def _normalize_csv_floats(data: Data) -> Data:
 
     frame = nw.from_native(data)
     columns = []
-    for name, dtype in frame.collect_schema().items():
+    # Polars treats names such as "*" and "^a$" as selectors.
+    for index, dtype in enumerate(frame.collect_schema().values()):
         if not dtype.is_float():
             continue
-        expr = nw.col(name)
+        expr = nw.nth(index)
         if dtype != nw.Float64:
             expr = expr.cast(nw.Float64)
         infinite_text = (
@@ -206,8 +220,12 @@ def _is_pandas_dataframe(data: Data) -> TypeGuard[pd.DataFrame]:
 
 def _prepare_chart_data(data: Data) -> Data:
     """Prepare Arrow and CSV for Vega without JSON's numeric conversions."""
-    if _is_pandas_dataframe(data):
-        return _prepare_pandas_chart_data(data)
+    native = data.to_native() if isinstance(data, nw.DataFrame) else data
+    if _is_pandas_dataframe(native):
+        # Narwhals inputs already support native durations, including on fallback.
+        return _prepare_pandas_chart_data(
+            native, allow_duration=isinstance(data, nw.DataFrame)
+        )
     if not can_narwhalify(data):
         return data
 
@@ -219,7 +237,9 @@ def _prepare_chart_data(data: Data) -> Data:
     return frame.to_native()
 
 
-def _prepare_pandas_chart_data(data: pd.DataFrame) -> pd.DataFrame:
+def _prepare_pandas_chart_data(
+    data: pd.DataFrame, *, allow_duration: bool
+) -> pd.DataFrame:
     import numpy as np
     import pandas as pd
 
@@ -241,15 +261,14 @@ def _prepare_pandas_chart_data(data: pd.DataFrame) -> pd.DataFrame:
         dtype = column.dtype
         if isinstance(dtype, pd.CategoricalDtype):
             result[name] = column.astype(object)
-        elif (
-            pd.api.types.is_integer_dtype(dtype)
-            and getattr(dtype, "itemsize", 0) == 8
-            and not column.between(
-                mo_data.MIN_SAFE_INTEGER, mo_data.MAX_SAFE_INTEGER
-            ).all()
-        ):
-            # Vega cannot read BigInts. Keep distinct IDs and nulls intact.
-            result[name] = column.astype("string")
+        elif isinstance(
+            dtype, pd.api.extensions.ExtensionDtype
+        ) and pd.api.types.is_float_dtype(dtype):
+            # Nullable floats can contain NaNs outside the null mask.
+            # Arrow's pandas conversion recognizes both on a NumPy array.
+            result[name] = column.to_numpy(
+                dtype=getattr(dtype, "numpy_dtype", None), na_value=np.nan
+            )
         elif pd.api.types.is_object_dtype(dtype):
             result[name] = column.map(
                 lambda value: (
@@ -261,7 +280,7 @@ def _prepare_pandas_chart_data(data: pd.DataFrame) -> pd.DataFrame:
             result[name] = column.map(
                 lambda value: "" if pd.isna(value) else value.isoformat()
             )
-        elif str(dtype).startswith("timedelta"):
+        elif not allow_duration and str(dtype).startswith("timedelta"):
             raise ValueError(
                 f'Field "{name}" has type "{dtype}" which is not supported by Altair. '
                 "Please convert to either a timestamp or a numerical value."
@@ -280,16 +299,16 @@ def _format_temporal_columns(
     # Vega interprets date-only strings as UTC. Include a time for local dates.
     iso_format = "%Y-%m-%dT%H:%M:%S"
     columns = []
-    for name, dtype in schema.items():
+    for index, dtype in enumerate(schema.values()):
         if dtype == nw.Date:
-            column = nw.col(name)
+            column = nw.nth(index)
             if data.implementation.is_polars():
                 column = column.cast(nw.Datetime)
             columns.append(column.dt.to_string(iso_format))
         elif isinstance(dtype, nw.Datetime):
             offset = "%z" if dtype.time_zone is not None else ""
             columns.append(
-                nw.col(name).dt.to_string(f"{iso_format}%.f{offset}")
+                nw.nth(index).dt.to_string(f"{iso_format}%.f{offset}")
             )
     return data.with_columns(columns) if columns else data
 

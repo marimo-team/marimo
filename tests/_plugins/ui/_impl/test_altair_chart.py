@@ -70,17 +70,6 @@ def maybe_collect(df: IntoDataFrame | IntoLazyFrame) -> nw.DataFrame[Any]:
 @pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")
 class TestAltairChart:
     @staticmethod
-    def test_select_large_integer_from_arrow_label() -> None:
-        first = 2**63 + 1
-        df = pd.DataFrame(
-            {"id": pd.array([first, first + 1, None], dtype="UInt64")}
-        )
-        selected = _filter_dataframe(
-            df, selection={"point": {"vlPoint": [], "id": [str(first)]}}
-        )
-        assert maybe_collect(selected)["id"].to_list() == [first]
-
-    @staticmethod
     @pytest.mark.parametrize(
         "df",
         create_dataframes(

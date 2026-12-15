@@ -380,9 +380,6 @@ def _coerce_value(value: Any, dtype: Any) -> Any:
     import zoneinfo
 
     try:
-        # Arrow sends integer columns outside Vega's safe range as text.
-        if isinstance(value, str) and dtype in (nw.Int64, nw.UInt64):
-            return int(value)
         if nw.Date == dtype:
             if isinstance(value, str):
                 return datetime.date.fromisoformat(value)
