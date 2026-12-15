@@ -16,6 +16,8 @@ from marimo._plugins.ui._impl.dataframes.dataframe import (
     ColumnNotFound,
     GetColumnValuesArgs,
     GetColumnValuesResponse,
+    GetDataFrameError,
+    GetDataFrameResponse,
 )
 from marimo._plugins.ui._impl.table import (
     DownloadAsArgs,
@@ -756,6 +758,46 @@ class TestDataframes:
         assert type(subject.value) is type(df)
 
     @staticmethod
+    def test_dataframe_history_after_failed_append() -> None:
+        df = pd.DataFrame({"a": [2, 1]})
+        subject = ui.dataframe(df)
+
+        def update(*steps: dict[str, Any]) -> GetDataFrameResponse:
+            subject._update({"transforms": list(steps)})
+            return subject._get_dataframe(EmptyArgs())
+
+        initial = subject._get_dataframe(EmptyArgs())
+        rename = {
+            "type": "rename_column",
+            "column_id": "a",
+            "new_column_id": "b",
+        }
+        renamed = update(rename)
+        assert renamed.python_code != initial.python_code
+
+        with pytest.raises(GetDataFrameError):
+            update(
+                rename,
+                {**rename, "column_id": "b", "new_column_id": "c"},
+                {"type": "select_columns", "column_ids": ["b"]},
+            )
+
+        recovered = update(rename)
+        pd.testing.assert_frame_equal(
+            subject.value, df.rename(columns={"a": "b"})
+        )
+        assert [step[0][0] for step in recovered.column_types_per_step] == [
+            "a",
+            "b",
+        ]
+        assert recovered.python_code == renamed.python_code
+
+        reset = update()
+        pd.testing.assert_frame_equal(subject.value, df)
+        assert reset.column_types_per_step == initial.column_types_per_step
+        assert reset.python_code == initial.python_code
+
+    @staticmethod
     @pytest.mark.skipif(not HAS_POLARS, reason="Polars not installed")
     def test_polars_groupby_alias() -> None:
         """Test that group by operations use original column names correctly."""
@@ -792,10 +834,8 @@ class TestDataframes:
             aggregation_column_ids=["age"],
         )
         transformations = Transformations([transform])
-        transformed_df, field_types_at_steps = transform_container.apply(
-            transformations
-        )
-        assert len(field_types_at_steps) == 2  # original + 1 transform
+        transformed_df = transform_container.apply(transformations)
+        assert len(transform_container.column_types_per_step) == 2
 
         # Verify the transformed DataFrame
         df = transformed_df.collect().to_native()
@@ -882,10 +922,8 @@ class TestDataframes:
         )
 
         transformations = Transformations([transform_grp, transform_sort])
-        transformed_df, field_types_at_steps = transform_container.apply(
-            transformations
-        )
-        assert len(field_types_at_steps) == 3  # original + 2 transforms
+        transformed_df = transform_container.apply(transformations)
+        assert len(transform_container.column_types_per_step) == 3
 
         # from Ibis to Polars
         transformed_df = transformed_df.collect().to_polars()
