@@ -1,9 +1,8 @@
 # Run in the cloud with molab
 
-[molab](https://molab.marimo.io/notebooks) is a free cloud-hosted marimo
-notebook. It makes it easy to create and share marimo notebooks on the public
-web; choose to make notebooks in molab or mirror them from GitHub. Notebooks
-are public but undiscoverable by default.
+[molab](https://molab.marimo.io/notebooks) is a cloud workspace for marimo
+notebooks, free for our community. You can create notebooks in molab or mirror
+them from GitHub. Notebooks are public but undiscoverable by default.
 
 !!! tip "Contribute to our community gallery!"
     We welcome submissions to our curated [community gallery](https://marimo.io/gallery?tag=community).
@@ -22,16 +21,14 @@ are public but undiscoverable by default.
 
 ## Compute
 
-molab notebooks run on cloud compute, giving you the full power of Python on a
-traditional server.
+molab runs marimo notebooks on cloud servers, giving you the full power of Python.
 
-**Long-running sessions.** Notebooks can run for as long as 12 hours before
-molab shuts them down. Notebooks that are idle for more than 90 minutes are
-automatically shut down.
+**Long-running sessions.** molab sessions can run for up to 12 hours.
+molab automatically shuts down sessions that are idle for more than 90 minutes.
 
-**Fast startups.** molab notebooks are containers running marimo, preloaded
-with popular packages for AI, ML, and computational science. They start up in
-just a few seconds, so you can start coding right away.
+**Fast startups.** Each molab session runs a marimo notebook in a container
+optimized for fast installation of popular packages for AI, ML, and
+computational science. Sessions start in just a few seconds.
 
 **GPUs.** Select users can attach a GPU to their notebooks. Toggle the GPU by
 clicking the notebook specs button in the app header. We grant GPUs to verified
@@ -39,11 +36,11 @@ academic users, and to others on a case-by-case basis.
 
 ## Work with AI
 
-You can bring AI coding tools to bear on molab notebooks in two ways: control
-notebooks with your favorite agent, or use built-in AI assistance (or both).
+In molab, you can work with your favorite coding agent, use built-in AI
+assistance, or do both.
 
 **Pair with coding agents.** Connect your favorite coding agent — such as Claude
-Code, Codex, or OpenCode — to a running molab notebook using
+Code, Codex, or OpenCode — to a running marimo notebook using
 [marimo pair](https://links.marimo.app/marimo-pair). Install the skill locally,
 then copy the prompt that appears when you select "Pair with an agent" from the
 notebook menu. marimo pair turns your notebook into a collaborative canvas you
@@ -84,7 +81,7 @@ notebook on molab, run it on an ephemeral server, or fork it into their own
 workspace.
 
 <div align="center">
-  <img src="/_static/docs-create-a-synced-notebook.png" width="500px" alt="Screenshot of a synced molab notebook showing sharing links and an open-in-molab badge snippet"/>
+  <img src="/_static/docs-create-a-synced-notebook.png" width="500px" alt="molab shows sharing links and an open-in-molab badge snippet for a synced notebook."/>
 </div>
 
 <p align="center"><em>Add mirrored notebooks to your workspace or share them as links or badges.</em></p>
@@ -120,7 +117,7 @@ They can also be embedded in iframes.
 
 ### Share open-in-molab badges
 
-Share links to molab notebooks using our open in molab badge:
+Use the **Open in molab** badge to link to your notebook.
 
 [![Open in molab](https://marimo.io/molab-shield.svg)](https://molab.marimo.io/github/marimo-team/gallery-examples/blob/main/notebooks/math/cellular-automaton-art.py)
 
@@ -147,9 +144,9 @@ for a chance to be featured.
 
 ## Embed in other webpages
 
-You can embed interactive molab notebooks in your own webpages using iframes.
-Obtain iframe snippets by clicking the share button on WebAssembly [molab previews
-of GitHub notebooks](#webassembly-previews):
+You can embed interactive marimo notebooks in your own webpages using iframes.
+To get the iframe snippet, open a GitHub notebook's [WebAssembly
+preview](#webassembly-previews) in molab and click the share button.
 
 <div align="center">
   <img src="/_static/molab-copy-embed-iframe.png" width="618px" alt="Screenshot of the molab share dropdown on a WebAssembly preview, with a Copy Embed Iframe option"/>
@@ -323,10 +320,8 @@ Use this recipe to embed an empty editable notebook:
 
 ### Package management
 
-Each notebook runs in an environment with several popular packages
-pre-installed, including torch, numpy, polars, and more. marimo’s built-in
-package manager will install additional packages as you import them (use the
-package manager sidebar panel to install specific package versions).
+marimo’s built-in package manager installs missing packages as you import them.
+Use the package manager in the sidebar to install specific versions.
 
 ### Storage
 
@@ -337,7 +332,7 @@ files. Only files uploaded through the sidebar, or cached with
 subject to limitations on file size and persistence duration, which may change
 at molab's discretion.
 
-molab notebooks also support remote storage, making it easy to save and load
+molab also supports remote storage, making it easy to save and load
 files from Google Drive, Hugging Face, and S3-compatible buckets. Read
 our [remote storage guide](working_with_data/remote_storage.md) to learn more.
 
