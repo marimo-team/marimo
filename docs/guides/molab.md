@@ -1,47 +1,29 @@
 # Run in the cloud with molab
 
-[molab](https://molab.marimo.io/notebooks) is a free cloud-hosted marimo notebook
-environment. Notebooks run on powerful compute, with generous CPU,
-RAM, and GPUs. molab is designed for sharing and is integrated with
-GitHub; notebooks are public but undiscoverable by default.
+[molab](https://molab.marimo.io/notebooks) is a free cloud-hosted marimo
+notebook. It makes it easy to create and share marimo notebooks on the public
+web; choose to make notebooks in molab or mirror them from GitHub. Notebooks
+are public but undiscoverable by default.
 
 !!! tip "Contribute to our community gallery!"
     We welcome submissions to our curated [community gallery](https://marimo.io/gallery?tag=community).
     To propose an example, share your notebook on socials and [tag us](publishing/public_gallery.md).
 
-
 **Highlights**.
 
-- ☁️ [Run on powerful compute](#compute), including NVIDIA GPUs
-- 🤖 [Pair with coding agents](#work-with-ai) like Claude Code, or use built-in AI assistance
 - 🪞 [Mirror notebooks from GitHub](#mirror-notebooks-from-github), with GitHub as the source of truth
+- 🤖 [Pair with coding agents](#work-with-ai) like Claude Code, or use built-in AI assistance
 - 🔗 Share [open-in-molab badges](#share-open-in-molab-badges)
 - 🎞️ [Share as interactive slides or data apps](#share-as-slides-or-apps)
 - 🌐 [Embed interactive notebooks](#embed-in-other-webpages) in your own webpages
 - 📦 [Install packages](#package-management) with a built-in package manager
-- 🛢️ Use a limited amount of [persistent storage](#storage) per notebook
 - 📄 Export to PDF
 - 📥 Run notebooks [on your machine](#run-notebooks-locally)
 
 ## Compute
 
 molab notebooks run on cloud compute, giving you the full power of Python on a
-traditional server. By default, each notebook runs with **4 CPUs and 32 GB of
-RAM**.
-
-**GPUs.** You can attach an NVIDIA RTX Pro 6000 Blackwell GPU — with 96 GB of
-VRAM and 125 TFLOPS — to any notebook. Toggle the GPU by clicking the notebook
-specs button in the app header. GPUs make it possible to finetune open-source
-models, train and run modern ML workloads, and tackle compute-intensive
-problems in the physical sciences, all from your browser.
-
-<div align="center">
-  <video autoplay muted loop playsinline width="700px" align="center">
-    <source src="/_static/molab-attach-gpu.mp4" type="video/mp4">
-  </video>
-</div>
-
-<p align="center"><em>Toggle GPUs by clicking the notebook specs button in the app header.</em></p>
+traditional server.
 
 **Long-running sessions.** Notebooks can run for as long as 12 hours before
 molab shuts them down. Notebooks that are idle for more than 90 minutes are
@@ -50,6 +32,10 @@ automatically shut down.
 **Fast startups.** molab notebooks are containers running marimo, preloaded
 with popular packages for AI, ML, and computational science. They start up in
 just a few seconds, so you can start coding right away.
+
+**GPUs.** Select users can attach a GPU to their notebooks. Toggle the GPU by
+clicking the notebook specs button in the app header. We grant GPUs to verified
+academic users, and to others on a case-by-case basis.
 
 ## Work with AI
 
@@ -365,27 +351,18 @@ example:
 marimo edit https://molab.marimo.io/notebooks/nb_TWVGCgZZK4L8zj5ziUBNVL
 ```
 
-Currently, this brings just the notebook file down, and does not include your attached storage.
+Running a notebook locally can execute arbitrary Python code on your machine.
+Only run notebooks you trust.
 
 ## FAQ
 
-**What’s the difference between molab and Google Colab?** Google Colab is a
-hosted Jupyter notebook service provider. molab is a hosted [marimo
-notebook](https://github.com/marimo-team/marimo) service with more compute
-and sharing capabilities, and powered by marimo notebooks instead of Jupyter.
-Unlike Colab, molab also supports embedding interactive notebooks in your own
-webpages and sharing notebooks as apps and slides, no login required for readers.
-
 **Is molab free?** Yes.
 
-**What compute do I get?** By default, each notebook runs with 4 CPUs and 32 GB
-of RAM. You can attach an NVIDIA RTX Pro 6000 Blackwell GPU (96 GB VRAM) to any
-notebook using the notebook specs button in the app header. See
-[Compute](#compute) for details.
-
-**Can I use GPUs?** Yes. Attach a GPU to any notebook from the notebook specs
-button in the app header. If you need additional compute beyond what's offered,
-[reach out to us](https://marimo.io/discord).
+**Are there any limitations on how I can use molab?** Yes.
+molab is designed for users of marimo to create and share *marimo notebooks*.
+Using molab as a generic computational sandbox is not allowed, and may result
+in the termination of your account. Learn more at the [restrictions on use
+page](https://molab.marimo.io/pages/molab/restrictions).
 
 **Does molab have built-in AI?** Yes. The marimo editor's AI features are
 available in molab with free access to fast open-source models, and you can
