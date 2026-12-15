@@ -26,9 +26,11 @@ import { ValidateSQL } from "@/core/datasets/request-registry";
 import { datasetsAtom } from "@/core/datasets/state";
 import type { DatasetsState } from "@/core/datasets/types";
 import type { HotkeyProvider } from "@/core/hotkeys/hotkeys";
+import type { DataTable } from "@/core/kernel/messages";
 import { store } from "@/core/state/jotai";
 import type { PlaceholderType } from "../../config/types";
 import { SQL_IDENTIFIER } from "../languages/sql/completion-builder";
+import { tablesCompletionSource } from "../languages/sql/completion-sources";
 import { TestSQLCompletionStore } from "../languages/sql/completion-store";
 import * as sqlMode from "../languages/sql/sql-mode";
 import {
@@ -2382,7 +2384,9 @@ describe("tablesCompletionSource", () => {
           doc,
           extensions: [
             languageMetadataField.init(() => defaultMetadata),
-            sql({ dialect: PostgreSQL }),
+            sql({
+              dialect: completionStore.getDialect(defaultMetadata.engine),
+            }),
           ],
         });
       };
@@ -2417,6 +2421,77 @@ describe("tablesCompletionSource", () => {
       };
 
       describe("tablesCompletionSource", () => {
+        it.each([
+          { dialect: "sqlite", path: "sales.", expected: ["orders"] },
+          { dialect: "sqlite", path: "main.", expected: ["customers"] },
+          { dialect: "sqlite", path: "sales.sales.", expected: [] },
+          {
+            dialect: "sqlite",
+            database: "warehouse",
+            path: "warehouse.",
+            expected: [],
+          },
+          { dialect: "mysql", path: "sales.", expected: ["orders"] },
+          { dialect: "mariadb", path: "sales.", expected: ["orders"] },
+          { dialect: "duckdb", path: "sales.", expected: ["main", "sales"] },
+          { dialect: "duckdb", path: "sales.sales.", expected: ["orders"] },
+          {
+            dialect: "postgresql",
+            path: "sales.",
+            expected: ["main", "orders", "sales"],
+          },
+          { dialect: "postgresql", path: "sales.sales.", expected: ["orders"] },
+          {
+            dialect: "postgresql",
+            path: "sales.main.",
+            expected: ["customers"],
+          },
+        ])(
+          "completes qualified tables after $path in $dialect",
+          async ({ dialect, database = "sales", path, expected }) => {
+            const table = (name: string): DataTable => ({
+              name,
+              source: dialect,
+              source_type: "connection",
+              type: "table",
+              num_columns: null,
+              num_rows: null,
+              variable_name: null,
+              columns: [],
+            });
+            const connection: DataSourceConnection = {
+              name: TEST_ENGINE,
+              dialect,
+              display_name: dialect,
+              source: "sqlalchemy",
+              default_database: database,
+              default_schema: "main",
+              databases: [
+                {
+                  name: database,
+                  dialect,
+                  schemas: [
+                    { name: "main", tables: [table("customers")] },
+                    { name: "sales", tables: [table("orders")] },
+                  ],
+                },
+              ],
+            };
+            store.set(dataSourceConnectionsAtom, {
+              connectionsMap: new Map([[TEST_ENGINE, connection]]),
+              latestEngineSelected: TEST_ENGINE,
+            });
+
+            const doc = `SELECT * FROM ${path}`;
+            const state = createEditorState(doc, { engine: TEST_ENGINE });
+            const result = await tablesCompletionSource()(
+              new CompletionContext(state, doc.length, true),
+            );
+            const labels = result?.options.map((option) => option.label) ?? [];
+            expect(labels.toSorted()).toEqual(expected);
+          },
+        );
+
         it("should return null when no connection exists", async () => {
           const state = createEditorState("SELECT * FROM ");
           const ctx = createCompletionContext(state, 14);
