@@ -24,6 +24,8 @@ if TYPE_CHECKING:
     import narwhals.stable.v2 as nw
     from narwhals.typing import IntoLazyFrame
 
+    LazyFrame = nw.LazyFrame[IntoLazyFrame]
+
 
 def _handle(df: T, handler: TransformHandler[T], transform: Transform) -> T:
     if transform.type is TransformType.COLUMN_CONVERSION:
@@ -59,27 +61,14 @@ def apply_transforms_to_df(
     df: DataFrameType, transform: Transform
 ) -> DataFrameType:
     """Apply a transform to a dataframe using NarwhalsTransformHandler."""
-    if not can_narwhalify(df):
-        raise ValueError(
-            f"Unsupported dataframe type. Must be Pandas, Polars, Ibis, Pyarrow, or DuckDB. Got: {type(df)}"
-        )
-
+    handler = get_handler_for_dataframe(df)
     lazy_df, undo = make_lazy(df)
-
-    result_nw = _apply_transforms(
-        lazy_df,
-        NarwhalsTransformHandler(),
-        Transformations(transforms=[transform]),
-    )
-
-    return undo(result_nw)
+    return undo(_handle(lazy_df, handler, transform))
 
 
 def _apply_transforms(
     df: T, handler: TransformHandler[T], transforms: Transformations
 ) -> T:
-    if not transforms.transforms:
-        return df
     for transform in transforms.transforms:
         df = _handle(df, handler, transform)
     return df
@@ -102,88 +91,54 @@ def get_handler_for_dataframe(
 
 
 class TransformsContainer:
-    """
-    Keeps internal state of the last transformation applied to the dataframe.
-    So that we can incrementally apply transformations.
-    """
+    """Cache the last transform sequence, its lazy frame, and step schemas."""
 
     def __init__(
         self,
-        df: nw.LazyFrame[IntoLazyFrame],
+        df: LazyFrame,
         handler: NarwhalsTransformHandler,
     ) -> None:
         self._original_df = df
-        # The dataframe for the given transform.
         self._snapshot_df = df
         self._handler = handler
         self._transforms: list[Transform] = []
-        self._field_types_cache: list[FieldTypes] = []
+        self._column_types_per_step: list[FieldTypes] = []
 
-    def apply(
-        self, transform: Transformations
-    ) -> tuple[nw.LazyFrame[IntoLazyFrame], list[FieldTypes]]:
-        """
-        Applies the given transformations to the dataframe.
+    @property
+    def original_df(self) -> LazyFrame:
+        return self._original_df
 
-        Returns:
-            Tuple of (final_dataframe, field_types_per_step).
-            field_types_per_step[0] = original, field_types_per_step[N] = after N transforms.
-        """
-        # If the new transformations are a superset of the existing ones,
-        # then we can just apply the new ones to the snapshot dataframe.
-        if self._is_superset(transform):
-            transforms_to_apply = self._get_next_transformations(transform)
+    @property
+    def snapshot_df(self) -> LazyFrame:
+        return self._snapshot_df
+
+    @property
+    def transforms(self) -> list[Transform]:
+        return self._transforms
+
+    @property
+    def column_types_per_step(self) -> list[FieldTypes]:
+        """Index zero describes the input. Index N follows N transforms."""
+        return self._column_types_per_step
+
+    def apply(self, transformations: Transformations) -> LazyFrame:
+        """Reuse the snapshot only if all cached steps are an exact prefix."""
+        transforms = transformations.transforms
+        cached = len(self._transforms)
+        if cached and transforms[:cached] == self._transforms:
             df = self._snapshot_df
-            field_types = list(self._field_types_cache)
-
-            for t in transforms_to_apply.transforms:
-                df = _handle(df, self._handler, t)
-                field_types.append(get_table_manager(df).get_field_types())
-
-            self._snapshot_df = df
+            field_types = self._column_types_per_step.copy()
+            pending = transforms[cached:]
         else:
-            field_types = [
-                get_table_manager(self._original_df).get_field_types()
-            ]
             df = self._original_df
+            field_types = [get_table_manager(df).get_field_types()]
+            pending = transforms
 
-            for t in transform.transforms:
-                df = _handle(df, self._handler, t)
-                field_types.append(get_table_manager(df).get_field_types())
+        for transform in pending:
+            df = _handle(df, self._handler, transform)
+            field_types.append(get_table_manager(df).get_field_types())
 
-            self._snapshot_df = df
-
-        self._transforms = transform.transforms
-        self._field_types_cache = field_types
-        return df, field_types
-
-    def _is_superset(self, transforms: Transformations) -> bool:
-        """
-        Checks if the new transformations are a superset of the existing ones.
-        """
-        if not self._transforms:
-            return False
-
-        # If the new transformations are smaller than the existing ones,
-        # then it's not a superset.
-        if len(self._transforms) > len(transforms.transforms):
-            return False
-
-        for i, transform in enumerate(self._transforms):
-            if transform != transforms.transforms[i]:
-                return False
-
-        return True
-
-    def _get_next_transformations(
-        self, transforms: Transformations
-    ) -> Transformations:
-        """
-        Gets the next transformations to apply.
-        """
-        if self._is_superset(transforms):
-            return Transformations(
-                transforms.transforms[len(self._transforms) :]
-            )
-        else:
-            return transforms
+        self._snapshot_df = df
+        self._transforms = transforms
+        self._column_types_per_step = field_types
+        return df
