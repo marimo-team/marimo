@@ -37,7 +37,10 @@ import { store } from "@/core/state/jotai";
 import type { PlaceholderType } from "../../config/types";
 import { variableCompletionSource } from "../embedded/embedded-python";
 import { SQL_IDENTIFIER } from "../languages/sql/completion-builder";
-import { tablesCompletionSource } from "../languages/sql/completion-sources";
+import {
+  sqlIdentifierCompletionSource,
+  tablesCompletionSource,
+} from "../languages/sql/completion-sources";
 import { TestSQLCompletionStore } from "../languages/sql/completion-store";
 import * as sqlMode from "../languages/sql/sql-mode";
 import {
@@ -788,7 +791,10 @@ describe("SQL analysis features", () => {
   const createCompletionContext = (doc: string, pos: number) => {
     const state = EditorState.create({
       doc,
-      extensions: [languageMetadataField.init(() => metadata)],
+      extensions: [
+        languageMetadataField.init(() => metadata),
+        sql({ dialect: PostgreSQL }),
+      ],
     });
     const view = new EditorView({ state });
     return {
@@ -874,6 +880,24 @@ describe("SQL analysis features", () => {
     expect(menu.map((option) => option.label)).toEqual(
       expect.arrayContaining(["id", "name"]),
     );
+  });
+
+  it("keeps only alias columns when the schema would insert after the prefix", async () => {
+    const doc = "SELECT u._ FROM public.users AS u";
+    const { context, view } = createCompletionContext(doc, "SELECT u._".length);
+    try {
+      const schema = await tablesCompletionSource()(context);
+      expect(schema?.from).toBe(context.pos);
+
+      const { aliasCompletionSource } = exportedForTesting.createSQLAnalysis();
+      const source = sqlIdentifierCompletionSource(aliasCompletionSource);
+      expect(await source(context)).toMatchObject({
+        from: "SELECT u.".length,
+        options: [{ label: "id" }, { label: "name" }],
+      });
+    } finally {
+      view.destroy();
+    }
   });
 
   it("resolves alias completions from the latest connection schema", async () => {
