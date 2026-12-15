@@ -5,9 +5,11 @@ from typing import TYPE_CHECKING, Any, assert_never
 
 from marimo._plugins.ui._impl.dataframes.transforms.types import (
     FilterCondition,
+    FilterGroup,
     RangeValue,
     Transform,
     TransformType,
+    temporal_filter_type,
 )
 from marimo._plugins.ui._impl.tables.table_manager import regex_literal
 
@@ -15,6 +17,8 @@ POLARS_EXPLICIT_EXPLODE_MIN_VERSION = "1.36.0"
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from narwhals import Schema
 
 
 def python_print_transforms(
@@ -576,6 +580,61 @@ def python_print_polars(
         return "\n".join(part for part in code_parts if part)
 
     assert_never(transform.type)
+
+
+def python_print_narwhals(
+    df_name: str,
+    columns: list[str],
+    transforms: list[Transform],
+    schema: Schema,
+) -> str:
+    """Print comparison filters for PyArrow tables and DuckDB relations."""
+    imports: set[str] = set()
+    aliases = {"equals": "==", "does_not_equal": "!="}
+
+    def predicate(node: FilterGroup | FilterCondition) -> str | None:
+        if isinstance(node, FilterGroup):
+            parts = []
+            for child in node.children:
+                part = predicate(child)
+                if part is None:
+                    return None
+                if part:
+                    parts.append(part)
+            separator = " & " if node.operator == "and" else " | "
+            expr = separator.join(parts)
+            if len(parts) > 1:
+                expr = f"({expr})"
+        else:
+            op = aliases.get(node.operator, node.operator)
+            if op not in {"==", "!=", "<", "<=", ">", ">="}:
+                return None
+            value = repr(node.value)
+            temporal = temporal_filter_type(schema.get(node.column_id))
+            if temporal and isinstance(node.value, str):
+                imports.add("import datetime as _dt")
+                value = f"_dt.{temporal.__name__}.fromisoformat({value})"
+            expr = f"(_nw.col({node.column_id!r}) {op} {value})"
+        return f"~{expr}" if node.negate and expr else expr
+
+    def print_transform(
+        name: str, columns: list[str], transform: Transform
+    ) -> str:
+        if transform.type == TransformType.FILTER_ROWS:
+            expr = predicate(transform.where)
+            if expr == "":
+                return name
+            if expr is not None:
+                imports.add("import narwhals.stable.v2 as _nw")
+                if transform.operation == "remove_rows":
+                    expr = f"~{expr}"
+                return f"_nw.from_native({name}).filter({expr}).to_native()"
+        return python_print_ibis(name, columns, transform)
+
+    code = python_print_transforms(
+        df_name, columns, transforms, print_transform
+    )
+    return "\n".join([*sorted(imports), code])
 
 
 def python_print_ibis(

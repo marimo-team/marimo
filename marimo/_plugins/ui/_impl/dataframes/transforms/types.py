@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import abc
+import datetime
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Generic, Literal, TypeVar, Union
 
+import narwhals.stable.v2 as nw
 from narwhals.typing import IntoDataFrame, IntoLazyFrame
 
 # Could be a DataFrame from pandas, polars, pyarrow, DataFrameProtocol, etc.
@@ -159,6 +161,18 @@ DTYPE_OPERATORS: dict[str, frozenset[Operator]] = {
         {"==", "!=", "<", ">", "<=", ">=", "is_null", "is_not_null", "between"}
     ),
 }
+
+
+def temporal_filter_type(
+    dtype: nw.dtypes.DType | None,
+) -> type[datetime.date | datetime.time] | None:
+    if dtype == nw.Datetime:
+        return datetime.datetime
+    if dtype == nw.Date:
+        return datetime.date
+    if dtype == nw.Time:
+        return datetime.time
+    return None
 
 
 def conditions_to_filter_group(

@@ -14,6 +14,7 @@ from marimo._dependencies.dependencies import DependencyManager
 from marimo._plugins.ui._impl.dataframes.transforms.print_code import (
     POLARS_EXPLICIT_EXPLODE_MIN_VERSION,
     python_print_ibis,
+    python_print_narwhals,
     python_print_pandas,
     python_print_polars,
     python_print_transforms,
@@ -37,6 +38,7 @@ from marimo._plugins.ui._impl.dataframes.transforms.types import (
     Transform,
     TransformHandler,
     UniqueTransform,
+    temporal_filter_type,
 )
 from marimo._plugins.ui._impl.tables.narwhals_table import (
     NAN_VALUE,
@@ -172,12 +174,8 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
         dtype = df.collect_schema().get(column_name)
 
         # Convert string values to the appropriate type based on dtype
-        if dtype == nw.Datetime:
-            value = convert_value(value, datetime.datetime.fromisoformat)
-        elif dtype == nw.Date:
-            value = convert_value(value, datetime.date.fromisoformat)
-        elif dtype == nw.Time:
-            value = convert_value(value, datetime.time.fromisoformat)
+        if temporal := temporal_filter_type(dtype):
+            value = convert_value(value, temporal.fromisoformat)
         elif dtype == nw.Object:
             # Object dtype may contain date/datetime/Decimal values
             # (e.g., pandas stores these as Python objects)
@@ -746,22 +744,19 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
         transforms: list[Transform],
     ) -> str | None:
         native_df = df.to_native()
-        if nw.dependencies.is_ibis_table(native_df):
-            return python_print_transforms(
-                df_name, columns, transforms, python_print_ibis
-            )
-        elif nw.dependencies.is_pandas_dataframe(native_df):
-            return python_print_transforms(
-                df_name, columns, transforms, python_print_pandas
-            )
+        if nw.dependencies.is_pandas_dataframe(native_df):
+            printer = python_print_pandas
         elif _is_polars_dataframe_or_lazyframe(native_df):
-            return python_print_transforms(
-                df_name, columns, transforms, python_print_polars
+            printer = python_print_polars
+        elif nw.dependencies.is_pyarrow_table(
+            native_df
+        ) or nw.dependencies.is_duckdb_relation(native_df):
+            return python_print_narwhals(
+                df_name, columns, transforms, df.collect_schema()
             )
         else:
-            return python_print_transforms(
-                df_name, columns, transforms, python_print_ibis
-            )
+            printer = python_print_ibis
+        return python_print_transforms(df_name, columns, transforms, printer)
 
     @staticmethod
     def as_sql_code(transformed_df: DataFrame) -> str | None:
