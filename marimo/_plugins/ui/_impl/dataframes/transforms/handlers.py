@@ -4,6 +4,7 @@ from __future__ import annotations
 import datetime
 import decimal
 from functools import reduce
+from itertools import repeat
 from typing import TYPE_CHECKING, Any, assert_never, overload
 
 import narwhals.stable.v2 as nw
@@ -52,6 +53,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     import polars as pl
+    from narwhals import Schema
     from narwhals.expr import Expr
     from typing_extensions import TypeIs
 
@@ -228,31 +230,20 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
         condition_expr: nw.Expr
 
         is_negated = condition.negate
-        match condition.operator:
-            case "==":
-                condition_expr = (
-                    column != value if is_negated else column == value
-                )
-            case "!=":
-                condition_expr = (
-                    column == value if is_negated else column != value
-                )
+        operator = condition.comparison_operator
+        match operator:
+            case "==" | "equals":
+                condition_expr = column == value
+            case "!=" | "does_not_equal":
+                condition_expr = column != value
             case ">":
-                condition_expr = (
-                    column <= value if is_negated else column > value
-                )
+                condition_expr = column > value
             case "<":
-                condition_expr = (
-                    column >= value if is_negated else column < value
-                )
+                condition_expr = column < value
             case ">=":
-                condition_expr = (
-                    column < value if is_negated else column >= value
-                )
+                condition_expr = column >= value
             case "<=":
-                condition_expr = (
-                    column > value if is_negated else column <= value
-                )
+                condition_expr = column <= value
             case "is_true":
                 condition_expr = (
                     column == False  # type: ignore[comparison-overlap] # noqa: E712
@@ -272,14 +263,6 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
             case "is_not_null":
                 condition_expr = (
                     column.is_null() if is_negated else ~column.is_null()
-                )
-            case "equals":
-                condition_expr = (
-                    column != value if is_negated else column == value
-                )
-            case "does_not_equal":
-                condition_expr = (
-                    column == value if is_negated else column != value
                 )
             case "contains":
                 base_expr = column.fill_null("").str.contains(
@@ -352,7 +335,7 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
                     else (column == "") & ~column.is_null()
                 )
             case _:
-                assert_never(condition.operator)
+                assert_never(operator)
 
         return condition_expr
 
@@ -742,6 +725,8 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
         df_name: str,
         columns: list[str],
         transforms: list[Transform],
+        *,
+        filter_schemas: list[Schema] | None = None,
     ) -> str | None:
         native_df = df.to_native()
         if nw.dependencies.is_pandas_dataframe(native_df):
@@ -752,7 +737,12 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
             native_df
         ) or nw.dependencies.is_duckdb_relation(native_df):
             return python_print_narwhals(
-                df_name, columns, transforms, df.collect_schema()
+                df_name,
+                columns,
+                transforms,
+                iter(filter_schemas)
+                if filter_schemas is not None
+                else repeat(df.collect_schema()),
             )
         else:
             printer = python_print_ibis

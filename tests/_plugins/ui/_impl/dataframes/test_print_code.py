@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import datetime
 import string
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 import narwhals.stable.v2 as nw
@@ -281,6 +282,7 @@ transformations_strategy = st.builds(
         ("date", "2026-01-02"),
         ("timestamp", "2026-01-02T12:00:00"),
         ("time", "12:00:00"),
+        ("decimal", "1.99"),
     ],
 )
 def test_copy_code_filter_comparisons(
@@ -295,6 +297,7 @@ def test_copy_code_filter_comparisons(
                 datetime.datetime(2026, 1, i, 12) for i in (1, 2, 3)
             ],
             "time": [datetime.time(i) for i in (11, 12, 13)],
+            "decimal": [Decimal(v) for v in ("1.10", "1.99", "2.50")],
         }
     )
     df = (
@@ -304,6 +307,14 @@ def test_copy_code_filter_comparisons(
     )
     _assert_filter_matches_runtime(
         {"df": df}, FilterCondition(column, operator, value=value)
+    )
+
+
+def test_copy_code_negated_comparison_with_nan() -> None:
+    pa = pytest.importorskip("pyarrow")
+    table = pa.table({"x": [float("nan"), 0.0, 2.0]})
+    _assert_filter_matches_runtime(
+        {"df": table}, FilterCondition("x", ">", value=1, negate=True)
     )
 
 

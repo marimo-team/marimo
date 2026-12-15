@@ -72,6 +72,18 @@ class RangeValue:
     max: int | float | str
 
 
+_INVERSE_COMPARISON: dict[Operator, Operator] = {
+    "==": "!=",
+    "!=": "==",
+    "equals": "does_not_equal",
+    "does_not_equal": "equals",
+    ">": "<=",
+    "<": ">=",
+    ">=": "<",
+    "<=": ">",
+}
+
+
 @dataclass(frozen=True)
 class FilterCondition:
     column_id: ColumnId
@@ -79,6 +91,13 @@ class FilterCondition:
     type: Literal["condition"] = "condition"
     value: Any | None = None
     negate: bool = False
+
+    @property
+    def comparison_operator(self) -> Operator:
+        # For NaN, ~(x > v) and x <= v can select different rows.
+        if self.negate:
+            return _INVERSE_COMPARISON.get(self.operator, self.operator)
+        return self.operator
 
     def __hash__(self) -> int:
         return hash(

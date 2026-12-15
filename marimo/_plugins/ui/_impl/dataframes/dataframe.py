@@ -291,6 +291,7 @@ class dataframe(UIElement[dict[str, Any], DataFrameType]):
                 self._dataframe_name,
                 self._manager.get_column_names(),
                 self._last_transforms.transforms,
+                filter_schemas=self._transform_container.filter_schemas,
             ),
             sql_code=self._handler.as_sql_code(
                 self._transform_container._snapshot_df

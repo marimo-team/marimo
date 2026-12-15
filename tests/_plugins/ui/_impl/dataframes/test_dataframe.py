@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import datetime
 import io
 import json
 from typing import TYPE_CHECKING, Any
@@ -49,6 +50,43 @@ if HAS_DEPS:
 else:
     pd = Mock()
     pl = Mock()
+
+
+@pytest.mark.parametrize("backend", ["pyarrow", "duckdb"])
+def test_copy_code_filter_before_select(backend: str) -> None:
+    pa = pytest.importorskip("pyarrow")
+    df = pa.table(
+        {"id": [1, 2], "day": [datetime.date(2026, 1, i) for i in (1, 2)]}
+    )
+    if backend == "duckdb":
+        df = pytest.importorskip("duckdb").from_arrow(df)
+    subject = ui.dataframe(df)
+    date_filter = {
+        "type": "filter_rows",
+        "operation": "keep_rows",
+        "where": [
+            {
+                "type": "condition",
+                "column_id": "day",
+                "operator": "==",
+                "value": "2026-01-02",
+            }
+        ],
+    }
+    subject._update({"transforms": [date_filter]})
+    select = {"type": "select_columns", "column_ids": ["id"]}
+    subject._update({"transforms": [date_filter, select]})
+    code = subject._get_dataframe(EmptyArgs()).python_code
+    assert code is not None
+    namespace = {"df": df}
+    exec(code, namespace)
+    actual = nw.from_native(namespace["df_next"]).lazy().collect()
+    expected = nw.from_native(subject.value).lazy().collect()
+    assert (
+        actual.to_dict(as_series=False)
+        == expected.to_dict(as_series=False)
+        == {"id": [2]}
+    )
 
 
 def df_length(df: IntoDataFrame | IntoLazyFrame) -> int:

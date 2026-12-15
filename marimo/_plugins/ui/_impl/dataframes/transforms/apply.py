@@ -22,6 +22,7 @@ T = TypeVar("T")
 
 if TYPE_CHECKING:
     import narwhals.stable.v2 as nw
+    from narwhals import Schema
     from narwhals.typing import IntoLazyFrame
 
 
@@ -118,6 +119,7 @@ class TransformsContainer:
         self._handler = handler
         self._transforms: list[Transform] = []
         self._field_types_cache: list[FieldTypes] = []
+        self.filter_schemas: list[Schema] = []
 
     def apply(
         self, transform: Transformations
@@ -135,24 +137,26 @@ class TransformsContainer:
             transforms_to_apply = self._get_next_transformations(transform)
             df = self._snapshot_df
             field_types = list(self._field_types_cache)
-
-            for t in transforms_to_apply.transforms:
-                df = _handle(df, self._handler, t)
-                field_types.append(get_table_manager(df).get_field_types())
-
-            self._snapshot_df = df
+            filter_schemas = list(self.filter_schemas)
         else:
+            transforms_to_apply = transform
             field_types = [
                 get_table_manager(self._original_df).get_field_types()
             ]
             df = self._original_df
+            filter_schemas = []
 
-            for t in transform.transforms:
-                df = _handle(df, self._handler, t)
-                field_types.append(get_table_manager(df).get_field_types())
+        for t in transforms_to_apply.transforms:
+            # Later transforms can drop or change the filtered column.
+            if t.type == TransformType.FILTER_ROWS and (
+                df.implementation.is_pyarrow() or df.implementation.is_duckdb()
+            ):
+                filter_schemas.append(df.collect_schema())
+            df = _handle(df, self._handler, t)
+            field_types.append(get_table_manager(df).get_field_types())
 
-            self._snapshot_df = df
-
+        self._snapshot_df = df
+        self.filter_schemas = filter_schemas
         self._transforms = transform.transforms
         self._field_types_cache = field_types
         return df, field_types
