@@ -861,6 +861,16 @@ def test_print_code_contains_is_literal_pandas(value: str) -> None:
         aggregation="median",
     )
 )
+@example(
+    transform=SampleRowsTransform(
+        type=TransformType.SAMPLE_ROWS, n=2, seed=42, replace=False
+    )
+)
+@example(
+    transform=SampleRowsTransform(
+        type=TransformType.SAMPLE_ROWS, n=5, seed=42, replace=True
+    )
+)
 @settings(deadline=None)
 @pytest.mark.skipif(
     not DependencyManager.polars.has(), reason="polars not installed"
@@ -888,11 +898,9 @@ def test_print_code_result_matches_actual_transform_polars(
         },
     )
 
-    # Exclude shuffle and sample rows
-    assume(
-        transform.type
-        not in {TransformType.SHUFFLE_ROWS, TransformType.SAMPLE_ROWS}
-    )
+    assume(transform.type != TransformType.SHUFFLE_ROWS)
+    if transform.type == TransformType.SAMPLE_ROWS:
+        assume(0 <= transform.seed < 2**64)
 
     # Ignore date, time, datetime columns in filter rows
     if transform.type == TransformType.FILTER_ROWS:
