@@ -225,6 +225,11 @@ class VirtualFileRegistry:
     def create_cached(
         self, ext: str, buffer: bytes, context: RuntimeContext
     ) -> VirtualFile:
+        """Share one handle per (extension, contents) in this registry.
+
+        Use for static assets such as Matplotlib's JS and CSS. Removing the
+        file invalidates the URL for every caller that shares it.
+        """
         key = (ext, buffer)
         file = self._cached.get(key)
         if file is not None:
@@ -242,6 +247,11 @@ class VirtualFileRegistry:
     def create(
         self, ext: str, buffer: bytes, context: RuntimeContext
     ) -> VirtualFile:
+        """Return a fresh handle whose URL can be revoked independently.
+
+        Cell outputs need this even when their bytes match: deleting one
+        cell must leave the other cell's URL live.
+        """
         for _ in range(100):
             filename = random_filename(ext)
             if self.storage.has(filename):
