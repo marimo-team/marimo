@@ -486,8 +486,10 @@ def python_print_polars(
         return f"{df_name}.select({_list_of_strings(column_ids)})"
 
     elif transform.type == TransformType.SAMPLE_ROWS:
-        n = transform.n
-        return f"{df_name}.sample_n(n={n})"
+        return (
+            f"{df_name}.sample(n={transform.n}, seed={transform.seed}, "
+            f"with_replacement={transform.replace})"
+        )
 
     elif transform.type == TransformType.SHUFFLE_ROWS:
         return f"{df_name}.sample(fraction=1.0, shuffle=True)"
