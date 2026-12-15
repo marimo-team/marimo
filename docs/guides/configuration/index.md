@@ -64,7 +64,7 @@ The configuration sources are listed below **in order, from lowest to highest pr
 
     For a file-browser configuration example, see [additional file browser roots](../editor_features/panels.md#additional-file-browser-roots).
 
-3. <a id="script-metadata-configuration"></a>**Notebook metadata configuration**
+3. <a id="notebook-metadata-configuration"></a><a id="script-metadata-configuration"></a>**Notebook metadata configuration**
 
     Put configuration in a marimo block at the top of a notebook to override
     project and user settings for that notebook:

@@ -72,7 +72,7 @@ See the [Custom HTML Head](html_head.md) guide for more details.
 
 ## Forcing dark mode
 
-In order to force a theme for an application, you can override the marimo configuration specifically for an application using notebook metadata. See the [Notebook Configuration](../configuration/index.md#script-metadata-configuration) for more details.
+In order to force a theme for an application, you can override the marimo configuration specifically for an application using notebook metadata. See the [Notebook metadata configuration](../configuration/index.md#notebook-metadata-configuration) for more details.
 
 ```python
 # /// marimo
