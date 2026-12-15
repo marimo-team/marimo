@@ -22,6 +22,19 @@ function getSQLMetadata(state: EditorState): SQLLanguageAdapterMetadata {
   return state.field(languageMetadataField) as SQLLanguageAdapterMetadata;
 }
 
+export function sqlIdentifierCompletionSource(
+  aliasSource: CompletionSource,
+): CompletionSource {
+  const alias = literalSQLCompletions(aliasSource, "query");
+  const schema = literalSQLCompletions(tablesCompletionSource());
+
+  return async (ctx) => {
+    // CodeMirror also resolves aliases, but a CTE can shadow a physical table.
+    const result = await alias(ctx);
+    return result?.options.length ? result : schema(ctx);
+  };
+}
+
 /**
  * Custom schema completion source that dynamically gets the Dialect and SQL tables.
  */
@@ -35,12 +48,7 @@ export function tablesCompletionSource(): CompletionSource {
       return null;
     }
 
-    const completions = schemaCompletionSource(config)(ctx);
-    if (!completions) {
-      return null;
-    }
-
-    return completions;
+    return schemaCompletionSource(config)(ctx);
   };
 }
 
