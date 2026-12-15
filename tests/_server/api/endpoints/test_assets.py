@@ -1,16 +1,18 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import html
 import json
 import os
 import shutil
 import subprocess
 import textwrap
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any, cast
 from unittest.mock import Mock, patch
 
 import pytest
+from starlette.testclient import TestClient
 
 from marimo._config.manager import OverrideConfigReader
 from marimo._convert.common.filename import parse_title
@@ -21,6 +23,7 @@ from marimo._server.api.endpoints.assets import (
 )
 from marimo._server.host.bridge import SessionBridge
 from marimo._server.host.context import HostContext
+from marimo._server.main import create_starlette_app
 from marimo._server.workspace import (
     DirectoryWorkspace,
     EmptyWorkspace,
@@ -38,9 +41,6 @@ from tests._server.mocks import (
 )
 from tests._server.templates.utils import parse_mount_config
 from tests.performance import assert_no_cell_compilation
-
-if TYPE_CHECKING:
-    from starlette.testclient import TestClient
 
 
 def test_index(client: TestClient) -> None:
@@ -1114,3 +1114,61 @@ def test_asset_cache_and_compression(tmp_path, filename, immutable, encoding):
             "cache-control"
         )
         assert client.get("/assets/missing-Ab12_-Cd.js").status_code == 404
+
+
+@pytest.mark.parametrize("tiered", [False, True])
+@pytest.mark.parametrize("overrides", [False, True])
+def test_anonymous_run_page_redacts_cache_store_arguments(
+    client: TestClient,
+    tiered: bool,
+    overrides: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "marimo._config.manager.is_trusted_user_config_path", lambda _: True
+    )
+    manager = get_user_config_manager(client)
+    stores = [
+        {
+            "type": "rest",
+            "args": {
+                "base_url": "https://cache.invalid",
+                "api_key": "rest-cache-secret",
+            },
+        },
+        {
+            "type": "redis",
+            "args": {"url": "redis://user:redis-cache-secret@cache.invalid"},
+        },
+    ]
+    config = {"cache": {"store": stores if tiered else stores[0]}}
+    if overrides:
+        client.app.state.config_manager = manager.with_overrides(config)
+    else:
+        manager.save_config(config)
+    client.app.state.session_manager.mode = SessionMode.RUN
+    app = create_starlette_app(base_url="", enable_auth=False)
+    app.state = client.app.state
+    template_root = Path(__file__).parents[2] / "templates" / "data"
+    template = (template_root / "index.html").read_text()
+    template += '<marimo-user-config data-config="{{ user_config }}">'
+    (tmp_path / "index.html").write_text(template)
+    with patch("marimo._server.api.endpoints.assets.root", tmp_path):
+        response = TestClient(app).get("/")
+
+    assert response.status_code == 200, response.text
+    assert "rest-cache-secret" not in html.unescape(response.text)
+    assert "redis-cache-secret" not in html.unescape(response.text)
+    assert "cache.invalid" not in html.unescape(response.text)
+    bootstrap = parse_mount_config(response.text)
+    assert bootstrap["mode"] == "read"
+    visible = [
+        {"type": store["type"], **({} if overrides else {"args": {}})}
+        for store in stores
+    ]
+    expected = visible if tiered else visible[0]
+    key = "configOverrides" if overrides else "config"
+    assert bootstrap[key]["cache"]["store"] == expected
+    legacy = response.text.split('data-config="', 1)[1].split('"', 1)[0]
+    assert json.loads(html.unescape(legacy)) == bootstrap["config"]

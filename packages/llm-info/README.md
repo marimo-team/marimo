@@ -17,6 +17,8 @@ If you want to add a new LLM model or provider, you can do so by editing the YAM
 
 `pnpm sync-models` adds the latest models from [`models.dev`](https://models.dev/api.json) to the top of each provider section in `models.yml`. Existing names, descriptions, and roles are preserved. Machine-sourced metadata is refreshed when upstream supplies it: capabilities, input/output types, release dates, pricing, reasoning options, and token limits. Run `pnpm codegen` afterwards.
 
+The sync removes models on the provider denylist and models marked `deprecated` in every matching models.dev catalog. If the same ID is still active in another mapped catalog, the sync keeps it. Review warnings for missing IDs against the provider's own catalog before adding them to the denylist.
+
 `google-vertex` maps into the `google` section, so Anthropic models with `@default` ids (e.g. `claude-opus-5@default`) are Vertex-only — note that in their `description` if you keep them.
 
 ```bash
@@ -48,6 +50,6 @@ including zero. Omitted metadata is unknown, not an unsupported capability.
 Do not copy options between providers or normalize model aliases to enrich
 metadata: their endpoints can expose different controls and limits.
 
-Use `--metadata-only` to refresh all machine-sourced metadata in the current catalog without adding models. `--metadata-only`
+Use `--metadata-only` to refresh all machine-sourced metadata while keeping the current model list. `--metadata-only`
 cannot be combined with `--replace`. When upstream omits a field or no exact
 provider/model match exists, existing metadata is preserved.
