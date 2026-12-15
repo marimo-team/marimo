@@ -395,13 +395,7 @@ export function useCellActionButtons({ cell, closePopover }: Props) {
                 <NameCellInput
                   placeholder={"cell name"}
                   value={name}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      openModal(null);
-                    }
-                  }}
+                  onEnterKey={() => openModal(null)}
                   onChange={(newName) =>
                     edit((tx) => tx.setName(cellId, newName))
                   }
