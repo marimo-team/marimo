@@ -509,6 +509,65 @@ def test_nullable_floats_export_unmasked_nan_as_null(
 
 
 @pytest.mark.skipif(
+    not HAS_DEPS or not DependencyManager.pyarrow.has(),
+    reason="optional dependencies not installed",
+)
+def test_wrapped_pandas_preserves_local_dates_and_missing_timestamps():
+    import narwhals.stable.v2 as nw
+    import pandas as pd
+    import pyarrow as pa
+
+    df = pd.DataFrame(
+        {
+            "day": pd.array(
+                [datetime.date(2026, 1, 1), None],
+                dtype=pd.ArrowDtype(pa.date32()),
+            ),
+            "time": pd.to_datetime(
+                ["2026-01-02 03:04:05.123456", None], utc=True
+            ),
+            "value": pd.array([float("inf"), None], dtype="Float32"),
+        }
+    )
+    wrapped = nw.from_native(df)
+    day = "2026-01-01T00:00:00"
+    timestamp = "2026-01-02T03:04:05.123456+0000"
+    assert _export_arrow_table(wrapped).to_pydict() == {
+        "day": [day, None],
+        "time": [timestamp, None],
+        "value": [float("inf"), None],
+    }
+    assert list(csv.reader(io.StringIO(_data_to_csv_string(wrapped)))) == [
+        ["day", "time", "value"],
+        [day, timestamp, "Infinity"],
+        ["", "", ""],
+    ]
+
+
+@pytest.mark.skipif(
+    not HAS_DEPS or not DependencyManager.pyarrow.has(),
+    reason="optional dependencies not installed",
+)
+def test_wrapped_pandas_preserves_multiindex():
+    import narwhals.stable.v2 as nw
+    import pandas as pd
+
+    df = pd.DataFrame(
+        {"value": [1.0, float("-inf")]},
+        index=pd.MultiIndex.from_tuples(
+            [("a", 1), ("a", 2)], names=["group", "row"]
+        ),
+    )
+    wrapped = nw.from_native(df)
+    pd.testing.assert_frame_equal(_export_arrow_table(wrapped).to_pandas(), df)
+    assert list(csv.reader(io.StringIO(_data_to_csv_string(wrapped)))) == [
+        ["group", "row", "value"],
+        ["a", "1", "1.0"],
+        ["a", "2", "-Infinity"],
+    ]
+
+
+@pytest.mark.skipif(
     not DependencyManager.polars.has(), reason="requires polars"
 )
 @pytest.mark.parametrize("lazy", [False, True])

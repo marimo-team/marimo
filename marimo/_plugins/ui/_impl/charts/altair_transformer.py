@@ -220,12 +220,8 @@ def _is_pandas_dataframe(data: Data) -> TypeGuard[pd.DataFrame]:
 
 def _prepare_chart_data(data: Data) -> Data:
     """Prepare Arrow and CSV for Vega without JSON's numeric conversions."""
-    native = data.to_native() if isinstance(data, nw.DataFrame) else data
-    if _is_pandas_dataframe(native):
-        # Narwhals inputs already support native durations, including on fallback.
-        return _prepare_pandas_chart_data(
-            native, allow_duration=isinstance(data, nw.DataFrame)
-        )
+    if _is_pandas_dataframe(data):
+        return _prepare_pandas_chart_data(data)
     if not can_narwhalify(data):
         return data
 
@@ -234,12 +230,31 @@ def _prepare_chart_data(data: Data) -> Data:
         frame = _format_temporal_columns(frame)
     except Exception as e:
         LOGGER.warning(f"Failed to format temporal columns: {e}")
-    return frame.to_native()
+    native = frame.to_native()
+    if _is_pandas_dataframe(native):
+        return _normalize_pandas_floats(native)
+    return native
 
 
-def _prepare_pandas_chart_data(
-    data: pd.DataFrame, *, allow_duration: bool
-) -> pd.DataFrame:
+def _normalize_pandas_floats(data: pd.DataFrame) -> pd.DataFrame:
+    import numpy as np
+    import pandas as pd
+
+    result = data.copy(deep=False)
+    for name, column in data.items():
+        dtype = column.dtype
+        if isinstance(
+            dtype, pd.api.extensions.ExtensionDtype
+        ) and pd.api.types.is_float_dtype(dtype):
+            # Nullable floats can contain NaNs outside the null mask.
+            # Arrow's pandas conversion recognizes both on a NumPy array.
+            result[name] = column.to_numpy(
+                dtype=getattr(dtype, "numpy_dtype", None), na_value=np.nan
+            )
+    return result
+
+
+def _prepare_pandas_chart_data(data: pd.DataFrame) -> pd.DataFrame:
     import numpy as np
     import pandas as pd
 
@@ -248,7 +263,7 @@ def _prepare_pandas_chart_data(
     ):
         raise ValueError("Hierarchical indices not supported")
 
-    result = data.copy(deep=False)
+    result = _normalize_pandas_floats(data)
     if isinstance(result.columns, pd.RangeIndex):
         result.columns = result.columns.astype(str)
 
@@ -261,14 +276,6 @@ def _prepare_pandas_chart_data(
         dtype = column.dtype
         if isinstance(dtype, pd.CategoricalDtype):
             result[name] = column.astype(object)
-        elif isinstance(
-            dtype, pd.api.extensions.ExtensionDtype
-        ) and pd.api.types.is_float_dtype(dtype):
-            # Nullable floats can contain NaNs outside the null mask.
-            # Arrow's pandas conversion recognizes both on a NumPy array.
-            result[name] = column.to_numpy(
-                dtype=getattr(dtype, "numpy_dtype", None), na_value=np.nan
-            )
         elif pd.api.types.is_object_dtype(dtype):
             result[name] = column.map(
                 lambda value: (
@@ -280,7 +287,7 @@ def _prepare_pandas_chart_data(
             result[name] = column.map(
                 lambda value: "" if pd.isna(value) else value.isoformat()
             )
-        elif not allow_duration and str(dtype).startswith("timedelta"):
+        elif str(dtype).startswith("timedelta"):
             raise ValueError(
                 f'Field "{name}" has type "{dtype}" which is not supported by Altair. '
                 "Please convert to either a timestamp or a numerical value."
