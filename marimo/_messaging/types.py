@@ -4,10 +4,15 @@ from __future__ import annotations
 import abc
 import dataclasses
 import io
-from typing import NewType
+from contextvars import ContextVar
+from functools import cached_property
+from typing import TYPE_CHECKING, NewType
 
 from marimo._messaging.mimetypes import ConsoleMimeType
 from marimo._types.ids import CellId_t
+
+if TYPE_CHECKING:
+    from contextlib import ExitStack
 
 # A KernelMessage is a bytes object that contains a serialized NotificationMessage.
 KernelMessage = NewType("KernelMessage", bytes)
@@ -20,7 +25,22 @@ class Stream(abc.ABC):
     The `write` method is called by the kernel.
     """
 
-    cell_id: CellId_t | None = None
+    _cell_id: CellId_t | None = None
+    _redirect_stack: ExitStack | None = None
+    _redirect_count = 0
+
+    @cached_property
+    def _task_cell(self) -> ContextVar[CellId_t | None]:
+        return ContextVar("console_cell", default=None)
+
+    @property
+    def cell_id(self) -> CellId_t | None:
+        # Plain Python threads can lack the caller's asyncio context.
+        return self._task_cell.get() or self._cell_id
+
+    @cell_id.setter
+    def cell_id(self, value: CellId_t | None) -> None:
+        self._cell_id = value
 
     @abc.abstractmethod
     def write(self, data: KernelMessage) -> None:

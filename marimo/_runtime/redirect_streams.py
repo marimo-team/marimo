@@ -56,7 +56,9 @@ def redirect_streams(
     stderr: Stderr | None,
     stdin: Stdin | None,
 ) -> Iterator[None]:
-    cell_id_old = stream.cell_id
+    cell_id_old = (
+        stream._task_cell.get() if stream._redirect_count else stream.cell_id
+    )
 
     # Ordinary nested calls share the outer cell's console. Code mode runs
     # real cells inside the scratchpad, each with its own output and pipes.
@@ -64,6 +66,56 @@ def redirect_streams(
         yield
         return
 
+    # Siblings can leave in either order. Hold one process-wide redirect
+    # until the last leaves, with a separate Python owner for each task.
+    token = stream._task_cell.set(cell_id)
+    try:
+        if cell_id_old == SCRATCH_CELL_ID:
+            with (
+                _redirect_console(
+                    cell_id, cell_id_old, stream, stdout, stderr, stdin
+                ),
+                stream.own_console()
+                if isinstance(stream, ThreadSafeStream)
+                else contextlib.nullcontext(),
+            ):
+                yield
+            return
+        if stream._redirect_stack is None:
+            stack = contextlib.ExitStack()
+            stack.enter_context(
+                _redirect_console(
+                    cell_id, cell_id_old, stream, stdout, stderr, stdin
+                )
+            )
+            stream._redirect_stack = stack
+        stream._redirect_count += 1
+        try:
+            with (
+                stream.own_console()
+                if isinstance(stream, ThreadSafeStream)
+                else contextlib.nullcontext()
+            ):
+                yield
+        finally:
+            stream._redirect_count -= 1
+            if not stream._redirect_count:
+                stack = stream._redirect_stack
+                stream._redirect_stack = None
+                stack.close()
+    finally:
+        stream._task_cell.reset(token)
+
+
+@contextlib.contextmanager
+def _redirect_console(
+    cell_id: CellId_t,
+    cell_id_old: CellId_t | None,
+    stream: Stream,
+    stdout: Stdout | None,
+    stderr: Stderr | None,
+    stdin: Stdin | None,
+) -> Iterator[None]:
     stream.cell_id = cell_id
     if stdout is None or stderr is None:
         try:
@@ -99,9 +151,6 @@ def redirect_streams(
 
         try:
             with (
-                stream.own_console()
-                if isinstance(stream, ThreadSafeStream)
-                else contextlib.nullcontext(),
                 redirect(stdout),
                 redirect(stderr),
             ):

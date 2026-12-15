@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
+
 from marimo._messaging.notification import (
     CompletedRunNotification,
     ExecutionNotification,
@@ -15,9 +17,14 @@ from marimo._runtime.commands import (
     ExecuteCellsCommand,
 )
 from marimo._runtime.kernel_request_handlers import KernelRequestHandlers
+from marimo._runtime.runner.scheduler import (
+    AsyncScheduler,
+    SequentialScheduler,
+)
 from marimo._types.ids import CellId_t
 
 if TYPE_CHECKING:
+    from marimo._runtime.runner.scheduler import Scheduler
     from tests.conftest import MockedKernel
 
 
@@ -73,4 +80,38 @@ async def test_a_later_run_is_unaffected_by_an_earlier_cancellation(
     assert completed_runs(mocked_kernel) == [
         ("r1", "interrupted"),
         ("r2", "succeeded"),
+    ]
+
+
+@pytest.mark.parametrize("policy", [SequentialScheduler, AsyncScheduler])
+async def test_interrupt_during_execution_ends_only_that_command(
+    mocked_kernel: MockedKernel, policy: type[Scheduler]
+) -> None:
+    kernel = mocked_kernel.k
+    kernel._scheduler = policy()
+    await kernel.handle_message(
+        ExecuteCellsCommand(
+            run_id="interrupted",
+            execution_requests=[
+                ExecuteCellCommand(
+                    cell_id=CellId_t("a"),
+                    code="x = 1\nraise KeyboardInterrupt",
+                ),
+                ExecuteCellCommand(cell_id=CellId_t("b"), code="y = x"),
+            ],
+        )
+    )
+    assert "y" not in kernel.globals
+    await kernel.handle_message(
+        ExecuteCellsCommand(
+            run_id="next",
+            execution_requests=[
+                ExecuteCellCommand(cell_id=CellId_t("c"), code="z = 42")
+            ],
+        )
+    )
+    assert kernel.globals["z"] == 42
+    assert completed_runs(mocked_kernel) == [
+        ("interrupted", "interrupted"),
+        ("next", "succeeded"),
     ]

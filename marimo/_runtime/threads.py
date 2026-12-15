@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import inspect
 import threading
+from contextvars import ContextVar
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -106,7 +107,12 @@ class Thread(threading.Thread):
 
             ctx.globals.setdefault("print", print_override)
 
-            kernel_ctx = replace(ctx)
+            kernel_ctx = replace(
+                ctx,
+                _execution_context=ContextVar(
+                    "execution_context", default=ctx.execution_context
+                ),
+            )
             # standard IO is not yet threadsafe
             kernel_ctx.stdout = None
             kernel_ctx.stderr = None

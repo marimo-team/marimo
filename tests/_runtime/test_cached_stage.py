@@ -454,3 +454,27 @@ class _FakeCell:
         self.refs = refs or set()
         self.defs: set[str] = set()
         self.mod = None
+
+
+@requires_stub_loader
+async def test_overlapping_consumers_share_live_regeneration(
+    caching_kernel: MockedKernel,
+    exec_req: ExecReqProvider,
+    tracked_loaders: list[LazyLoader],
+) -> None:
+    from marimo._runtime.runner.scheduler import AsyncScheduler
+
+    k = caching_kernel.k
+    k._scheduler = AsyncScheduler()
+    requests = [
+        exec_req.get("f = lambda x: x + 10"),
+        exec_req.get("g = f(5)"),
+        exec_req.get("h = f(7)"),
+    ]
+    await k.run(requests)
+    for loader in tracked_loaders:
+        loader.flush()
+    for name in ("f", "g", "h"):
+        k.globals.pop(name)
+    await k.run(requests)
+    assert (k.globals["g"], k.globals["h"]) == (15, 17)

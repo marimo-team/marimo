@@ -162,11 +162,12 @@ class KernelRequestHandlers:
         finally:
             _COMMAND_CYCLE.reset(token)
 
-    def _interrupt_cycle(self) -> None:
-        """Record that the current command's work did not run to completion."""
+    @staticmethod
+    def interrupt_cycle() -> None:
+        """Record an interruption if this run belongs to a live command."""
         cycle = _COMMAND_CYCLE.get()
-        assert cycle is not None
-        cycle.outcome = "interrupted"
+        if cycle is not None and cycle.active:
+            cycle.outcome = "interrupted"
 
     async def _handle_cancel_run(self, request: CancelRunCommand) -> None:
         """End a run the control loop cancelled before it executed."""
@@ -176,7 +177,7 @@ class KernelRequestHandlers:
             # Issued from inside another command, as code mode can, the
             # cancellation names a run that is not this cycle.
             if cycle.run_id == request.run_id:
-                self._interrupt_cycle()
+                self.interrupt_cycle()
 
     async def _handle_delete_cell(self, request: DeleteCellCommand) -> None:
         with self._run_context():
@@ -211,7 +212,7 @@ class KernelRequestHandlers:
                 discard_after_interrupt=request.run_id is None,
             )
             if discarded:
-                self._interrupt_cycle()
+                self.interrupt_cycle()
 
     async def _handle_sync_graph(self, request: SyncGraphCommand) -> None:
         with self._run_context(), http_request_context(None):

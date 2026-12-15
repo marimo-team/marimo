@@ -140,6 +140,9 @@ class CachedLifecycle:
         # Cells that failed to rehydrate on pre-flight, so we don't requeue
         # them again and again.
         self._invalidated: set[CellId_t] = set()
+        # Sibling consumers can encounter the same stub before its
+        # producer has had a chance to run live.
+        self._regenerating: set[CellId_t] = set()
 
     def setup(self, cell: CellImpl, glbls: MutableGlobals) -> Skip | None:
         cell_id = cell.cell_id
@@ -212,6 +215,7 @@ class CachedLifecycle:
         run_result: RunResult,
     ) -> None:
         cell_id = cell.cell_id
+        self._regenerating.discard(cell_id)
         # A cell that does have an exception, nor a stub defined in its globals,
         # is considered a successful run and can be totally cached.
         # As a result, it is also removed from the "invalid" set, which can
@@ -321,8 +325,9 @@ class CachedLifecycle:
         producers.discard(cell_id)
 
         # Get the cells we have not previously marked as invalidated.
-        fresh = {p for p in producers if p not in self._invalidated}
-        if not fresh:
+        fresh = producers - self._invalidated
+        required = fresh | (producers & self._regenerating)
+        if not required:
             LOGGER.warning(
                 "Unsatisfiable reschedule for %s: stub refs %s persist after "
                 "rerun; not requeuing",
@@ -333,6 +338,7 @@ class CachedLifecycle:
 
         for producer_id in fresh:
             self._invalidate(producer_id)
+        self._regenerating.update(fresh)
 
         # Drop our own attempt — body is being skipped this turn, so
         # teardown must not restore defs from the partial scope.
@@ -343,9 +349,9 @@ class CachedLifecycle:
             "Rescheduling for %s: stub refs %s; Cell Ids %s",
             cell_id,
             stub_vars,
-            fresh,
+            required,
         )
-        raise MarimoRescheduleError(cells_to_rerun={cell_id} | fresh)
+        raise MarimoRescheduleError(cells_to_rerun={cell_id} | required)
 
     def _invalidate(self, cell_id: CellId_t) -> None:
         """Invalidate `cell_id`'s manifest so it re-runs live.

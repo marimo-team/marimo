@@ -42,8 +42,12 @@ class KernelRuntimeContext(RuntimeContext):
     _session_mode: SessionMode
     # app that owns this context; None for top-level contexts
     _app: InternalApp | None = None
-    _id_provider: IDProvider | None = None
-    _execution_context: ExecutionContext | None = None
+    _id_provider: ContextVar[IDProvider | None] = field(
+        default_factory=lambda: ContextVar("ui_ids", default=None)
+    )
+    _execution_context: ContextVar[ExecutionContext | None] = field(
+        default_factory=lambda: ContextVar("execution_context", default=None)
+    )
     # Published around prescan and dispatch. Nested runs restore it, so
     # it always names the innermost run. The SIGINT handler reads it from
     # the context that is installed at that moment, so an embedded app's
@@ -72,13 +76,13 @@ class KernelRuntimeContext(RuntimeContext):
 
     @property
     def execution_context(self) -> ExecutionContext | None:
-        return self._execution_context
+        return self._execution_context.get()
 
     @execution_context.setter
     def execution_context(
         self, execution_context: ExecutionContext | None
     ) -> None:
-        self._execution_context = execution_context
+        self._execution_context.set(execution_context)
 
     @property
     def marimo_config(self) -> MarimoConfig:
@@ -121,17 +125,17 @@ class KernelRuntimeContext(RuntimeContext):
 
     @contextmanager
     def provide_ui_ids(self, prefix: str) -> Iterator[None]:
-        old_id_provider = self._id_provider
+        token = self._id_provider.set(IDProvider(prefix))
         try:
-            self._id_provider = IDProvider(prefix)
             yield
         finally:
-            self._id_provider = old_id_provider
+            self._id_provider.reset(token)
 
     def take_id(self) -> str:
-        if self._id_provider is None:
+        provider = self._id_provider.get()
+        if provider is None:
             raise NoIDProviderException
-        return self._id_provider.take_id()
+        return provider.take_id()
 
     def get_ui_initial_value(self, object_id: str) -> Any:
         return self._kernel.get_ui_initial_value(object_id)

@@ -125,7 +125,9 @@ class ThreadSafeStream(Stream):
         # An inherited writer can keep its reader alive beyond redirection.
         self._native_pipes: set[_NativePipe] = set()
         self._native_pipes_lock = threading.Lock()
-        self._console_owner: ConsoleContext | None = None
+        self._console_owners: dict[
+            object, tuple[CellId_t | None, ConsoleContext]
+        ] = {}
         self._parent_console: ThreadSafeStream | None = None
         self._console_stopped = threading.Event()
         if self.redirect_console:
@@ -185,19 +187,25 @@ class ThreadSafeStream(Stream):
 
     @contextlib.contextmanager
     def own_console(self) -> Iterator[None]:
-        previous = self._console_owner
-        self._console_owner = ConsoleContext()
+        # Threads lacking a copied context fall back to the most recently
+        # entered live redirect. Overlapping cells can exit in either order.
+        token = object()
+        current_id = self.cell_id
+        self._console_owners[token] = (current_id, ConsoleContext())
+        self.cell_id = current_id
         try:
             yield
         finally:
-            self._console_owner = previous
+            del self._console_owners[token]
+            if self._console_owners:
+                self.cell_id = next(reversed(self._console_owners.values()))[0]
 
     def queue_console(
         self, message: ConsoleMsg, *, redirected_write: bool = False
     ) -> None:
         # Ordinary Python threads write to the redirected stdout/stderr but
         # may not inherit the execution or command context.
-        owner = self._console_owner
+        owner = next(reversed(self._console_owners.values()), (None, None))[1]
         if (
             redirected_write
             and owner is not None

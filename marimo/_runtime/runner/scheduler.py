@@ -108,6 +108,13 @@ class _Work:
     pending: int = 0
     blocked: bool = False
     dependents: set[_Work] = field(default_factory=set)
+    writes: frozenset[str] = field(init=False)
+
+    def __post_init__(self) -> None:
+        cell = self.cell
+        self.writes = frozenset(
+            cell.defs | cell.temporaries | cell.deleted_refs
+        )
 
     def wait_for(self, producer: _Work) -> None:
         if self not in producer.dependents:
@@ -143,6 +150,7 @@ class SequentialScheduler:
         self._cells_to_run = deque(cells_to_run)
         self._graph = graph
         self._work: list[_Work] = []
+        self._definitions: dict[CellId_t, frozenset[str]] = {}
         self._reserved: dict[CellId_t, _Work] = {}
         self._active: dict[CellId_t, asyncio.Task[RunResult]] = {}
         self._registering = False
@@ -200,7 +208,9 @@ class SequentialScheduler:
             },
             {cid: frozenset(ids) for cid, ids in parents.items()},
         )
-        latest = {item.cell_id: item for item in self._work}
+        latest = {
+            item.cell_id: item for item in self._work if not item.blocked
+        }
         added: list[_Work] = []
         for cid in runnable:
             previous = latest.get(cid)
@@ -211,11 +221,25 @@ class SequentialScheduler:
             ):
                 continue
             latest[cid] = item = _Work(cid, snapshot)
+            # Replacing a definition can delete an old name before the new
+            # source writes anything. Earlier readers protect those names too.
+            item.writes |= self._definitions.get(cid, frozenset())
+            self._definitions[cid] = frozenset(
+                item.cell.defs | item.cell.temporaries
+            )
             added.append(item)
         for item in added:
             for parent in snapshot.parents[item.cell_id]:
                 if parent in latest:
                     item.wait_for(latest[parent])
+                elif (
+                    parent in snapshot.cells
+                    and parent not in self._definitions
+                ):
+                    source = snapshot.cells[parent]
+                    self._definitions[parent] = frozenset(
+                        source.defs | source.temporaries
+                    )
         self._work.extend(added)
         self._changed.set()
 
@@ -288,7 +312,15 @@ class SequentialScheduler:
         # Regeneration belongs to the original read. A later explicit write
         # cannot replace this producer or move ahead of that read.
         index = self._work.index(item)
-        latest = {work.cell_id: work for work in self._work[:index]}
+        for i, earlier in enumerate(self._work[:index]):
+            if producers & earlier.submission.parents[earlier.cell_id]:
+                index = i
+                break
+        latest = {
+            work.cell_id: work
+            for work in self._work[:index]
+            if not work.blocked
+        }
         for cid in order:
             if cid in latest:
                 continue
@@ -500,7 +532,53 @@ class SequentialScheduler:
     def _reset_pass(self) -> None:
         self._settled = False
         self._work.clear()
+        self._definitions.clear()
         self._reserved.clear()
         self._interrupted = False
         self._cancelled = CancelledCells()
         self._changed = asyncio.Event()
+
+
+class AsyncScheduler(SequentialScheduler):
+    """Dispatch independent attempts cooperatively on the kernel event loop."""
+
+    def __init__(self, max_concurrency: int | None = None) -> None:
+        if max_concurrency is not None and max_concurrency < 1:
+            raise ValueError("max_concurrency must be positive")
+        super().__init__()
+        self._max_concurrency = max_concurrency
+
+    def _reserve(self) -> tuple[CellId_t, ...]:
+        ready: list[CellId_t] = []
+        seen: set[CellId_t] = set()
+        reads: set[str] = set()
+        writes: set[str] = set()
+        # A retry can be inserted before an already active reader.
+        for active in self._reserved.values():
+            reads.update(active.cell.refs)
+            writes.update(active.writes)
+            seen.add(active.cell_id)
+        for item in self._work:
+            if (
+                self._max_concurrency is not None
+                and len(self._reserved) >= self._max_concurrency
+            ):
+                break
+            if item.blocked:
+                continue
+            cid = item.cell_id
+            if (
+                cid not in seen
+                and not item.pending
+                and item.writes.isdisjoint(reads)
+                and item.writes.isdisjoint(writes)
+                and writes.isdisjoint(item.cell.refs)
+            ):
+                self._reserved[cid] = item
+                ready.append(cid)
+            # Even a queued reader waiting on another producer needs the
+            # current value. A later conflicting write must wait its turn.
+            seen.add(cid)
+            reads.update(item.cell.refs)
+            writes.update(item.writes)
+        return tuple(ready)

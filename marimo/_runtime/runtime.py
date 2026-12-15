@@ -2055,6 +2055,8 @@ class Kernel:
         try:
             with self.autoreload_manager.run_scope():
                 await runner.run_all(disabled_cells)
+                if runner.interrupted:
+                    KernelRequestHandlers.interrupt_cycle()
         finally:
             for workspace in workspaces:
                 workspace.carried_values.clear()
@@ -2505,6 +2507,8 @@ class Kernel:
 
         with self.autoreload_manager.run_scope():
             await runner.run_all()
+            if runner.interrupted:
+                KernelRequestHandlers.interrupt_cycle()
 
         # Flush any state updates queued during scratchpad execution
         # (e.g., from widget .observe() callbacks that call mo.state
