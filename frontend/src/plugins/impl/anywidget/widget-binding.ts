@@ -146,11 +146,14 @@ class WidgetDefRegistry {
       );
     }
     const remoteUrl = asRemoteURL(jsUrl).toString();
-    const url = isStaticNotebook()
-      ? resolveVirtualFileURL(remoteUrl)
-      : remoteUrl;
+    let url = isStaticNotebook() ? resolveVirtualFileURL(remoteUrl) : remoteUrl;
+    if (url === remoteUrl && remoteUrl.startsWith("data:")) {
+      const response = await fetch(remoteUrl);
+      const blob = await response.blob();
+      url = URL.createObjectURL(blob);
+    }
     const dispose = () => {
-      // Only the static-file resolver's newly created URL belongs to us.
+      // Only a newly created blob URL belongs to us.
       if (url !== remoteUrl) {
         URL.revokeObjectURL(url);
       }

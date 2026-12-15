@@ -128,22 +128,31 @@ describe("WidgetDefRegistry", () => {
   });
 
   it("does not evict a replacement when an invalidated import fails", async () => {
-    const oldImport = getModule(
-      registry,
-      "http://localhost/old.js",
-      "replaced",
-    );
-    registry.invalidate("replaced");
-    const newImport = registry.getModule({
-      jsUrl: "data:text/javascript,export default {}",
-      jsHash: "replaced",
-      kernelAuthored: true,
-    });
-    await expect(oldImport).rejects.toThrow(/untrusted/i);
-    await newImport;
-    expect(getModule(registry, "http://localhost/new.js", "replaced")).toBe(
-      newImport,
-    );
+    const dataUrl = "data:text/javascript,export default {}";
+    // Node cannot import blob URLs; return the data URL from createObjectURL
+    // so the replacement import succeeds while still exercising conversion.
+    vi.spyOn(URL, "createObjectURL").mockReturnValue(dataUrl);
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+    try {
+      const oldImport = getModule(
+        registry,
+        "http://localhost/old.js",
+        "replaced",
+      );
+      registry.invalidate("replaced");
+      const newImport = registry.getModule({
+        jsUrl: dataUrl,
+        jsHash: "replaced",
+        kernelAuthored: true,
+      });
+      await expect(oldImport).rejects.toThrow(/untrusted/i);
+      await newImport;
+      expect(getModule(registry, "http://localhost/new.js", "replaced")).toBe(
+        newImport,
+      );
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   describe("URL validation", () => {
@@ -277,6 +286,59 @@ describe("WidgetDefRegistry", () => {
       ).rejects.toThrow(/http:/);
 
       expect(revoke).not.toHaveBeenCalled();
+    });
+
+    it("converts data: URLs to blob: URLs before importing and revokes on cleanup", async () => {
+      window.__MARIMO_STATIC__ = { files: {} };
+      const dataUrl = `data:text/javascript,${encodeURIComponent(
+        "export default { initialize: () => ({ ok: true }) }",
+      )}`;
+      // Node cannot import blob URLs; return a distinct data URL to verify
+      // createObjectURL was called and its returned URL is revoked on release.
+      const fakeBlobUrl = "data:text/javascript,export default { ok: true }";
+      const create = vi
+        .spyOn(URL, "createObjectURL")
+        .mockReturnValue(fakeBlobUrl);
+      const revoke = vi
+        .spyOn(URL, "revokeObjectURL")
+        .mockImplementation(() => undefined);
+
+      const lifetime = new AbortController();
+      await registry.getModule({
+        jsUrl: dataUrl,
+        jsHash: "data-to-blob-static",
+        kernelAuthored: true,
+        lifetime: lifetime.signal,
+      });
+
+      expect(create).toHaveBeenCalledOnce();
+      expect(create.mock.calls[0]?.[0]).toBeInstanceOf(Blob);
+      expect(revoke).not.toHaveBeenCalled();
+
+      lifetime.abort();
+      await vi.waitFor(() =>
+        expect(revoke).toHaveBeenCalledExactlyOnceWith(fakeBlobUrl),
+      );
+    });
+
+    it("revokes the generated blob URL when importing a converted data: URL fails", async () => {
+      const revoke = vi
+        .spyOn(URL, "revokeObjectURL")
+        .mockImplementation(() => undefined);
+      const create = vi.spyOn(URL, "createObjectURL");
+
+      await expect(
+        registry.getModule({
+          jsUrl: "data:text/javascript;base64,ZXhwb3J0IGRlZmF1bHQge30=",
+          jsHash: "data-to-blob-fail",
+          kernelAuthored: true,
+        }),
+      ).rejects.toThrow(/blob:/);
+
+      expect(create).toHaveBeenCalledOnce();
+      const createdUrl = create.mock.results[0]?.value as string;
+      expect(createdUrl).toMatch(/^blob:/);
+      expect(revoke).toHaveBeenCalledExactlyOnceWith(createdUrl);
     });
 
     it("keeps a shared module URL until the last widget generation is destroyed", async () => {
