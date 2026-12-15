@@ -44,8 +44,7 @@ class KernelRuntimeContext(RuntimeContext):
     _app: InternalApp | None = None
     _id_provider: IDProvider | None = None
     _execution_context: ExecutionContext | None = None
-    # The scheduler whose run is executing right now. Set while that
-    # scheduler's `async with` is open. Nested runs save and restore it, so
+    # Published around prescan and dispatch. Nested runs restore it, so
     # it always names the innermost run. The SIGINT handler reads it from
     # the context that is installed at that moment, so an embedded app's
     # child context routes SIGINT to its own run.

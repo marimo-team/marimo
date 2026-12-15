@@ -160,6 +160,7 @@ from marimo._runtime.runner.hooks import (
     NotebookCellHooks,
     Priority,
 )
+from marimo._runtime.runner.scheduler import Scheduler, SequentialScheduler
 from marimo._runtime.scratch import SCRATCH_CELL_ID
 from marimo._runtime.state import CACHE_LOADER_STATE_CONTEXT, State
 from marimo._runtime.win32_interrupt_handler import (
@@ -597,7 +598,11 @@ class Kernel:
         hooks: NotebookCellHooks,
         debugger_override: marimo_pdb.MarimoPdb | None = None,
         config_overrides: tuple[ConfigPath, ...] = (),
+        scheduler: Scheduler | None = None,
     ) -> None:
+        self._scheduler = (
+            scheduler if scheduler is not None else SequentialScheduler()
+        )
         self.app_metadata = app_metadata
         self.query_params = QueryParams(app_metadata.query_params)
         self.cli_args = CLIArgs(app_metadata.cli_args)
@@ -1957,6 +1962,17 @@ class Kernel:
             if isinstance(error, MarimoStrictExecutionError):
                 self.errors[cell_id] = (error,)
 
+    def _scheduler_for_run(self) -> Scheduler:
+        # An inline command suspends its caller. Waiting on the caller's
+        # queue would deadlock, so nested runs retain their own serial pass.
+        ctx = get_context()
+        if (
+            isinstance(ctx, KernelRuntimeContext)
+            and ctx.active_scheduler is not None
+        ):
+            return SequentialScheduler()
+        return self._scheduler
+
     async def _run_cells_internal(
         self, roots: set[CellId_t], disabled_cells: frozenset[CellId_t]
     ) -> set[CellId_t]:
@@ -2014,6 +2030,7 @@ class Kernel:
             graph = self.graph.copy(self.app_metadata.filename)
 
         runner = cell_runner.Runner(
+            scheduler=self._scheduler_for_run(),
             roots=roots,
             graph=graph,
             glbls=self.globals,
@@ -2470,6 +2487,7 @@ class Kernel:
         )
 
         runner = cell_runner.Runner(
+            scheduler=self._scheduler_for_run(),
             roots=roots,
             graph=graph,
             glbls=copy(self.globals),

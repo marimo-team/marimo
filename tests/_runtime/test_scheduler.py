@@ -3,14 +3,15 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import asyncio
 from unittest.mock import MagicMock
 
+import pytest
+
+from marimo._ast.compiler import compile_cell
+from marimo._runtime.runner.result import RunResult
 from marimo._runtime.runner.scheduler import SequentialScheduler
 from marimo._types.ids import CellId_t
-
-if TYPE_CHECKING:
-    import pytest
 
 
 def _empty_graph() -> MagicMock:
@@ -136,21 +137,133 @@ def test_requeue_for_rerun_uncancels_stranded_descendants(
     assert sched.cancelled(d) is False
 
 
-def test_batch_yields_singletons() -> None:
-    sched = SequentialScheduler([], graph=_empty_graph())
+def _submit(sched: SequentialScheduler, *ids: CellId_t) -> None:
+    sched.submit(
+        ids,
+        roots=frozenset(ids),
+        cells={cid: compile_cell("pass", cell_id=cid) for cid in ids},
+        parents={cid: frozenset() for cid in ids},
+    )
+
+
+async def test_batch_yields_singletons() -> None:
+    sched = SequentialScheduler()
     cells = [CellId_t("a"), CellId_t("b"), CellId_t("c")]
-    # batch() yields iterables, not indexable lists — callers iterate with
-    # ``for cell_id in batch:`` rather than ``batch[0]``.
-    batches = [list(b) for b in sched.batch(cells)]
+    _submit(sched, *cells)
+    batches = []
+    finished: list[CellId_t] = []
+
+    async def run(cid: CellId_t) -> RunResult:
+        assert sched.owns_task(asyncio.current_task())
+        finished.append(cid)
+        return RunResult(output=None, exception=None)
+
+    async for batch in sched.batch():
+        assert finished == cells[: len(batches)]
+        batches.append(list(batch))
+        for cell_id in batch:
+            sched.start_task(cell_id, run(cell_id))
     assert batches == [["a"], ["b"], ["c"]]
+    assert finished == cells
 
 
-def test_batch_respects_interrupt() -> None:
-    sched = SequentialScheduler([], graph=_empty_graph())
+async def test_batch_respects_interrupt() -> None:
+    sched = SequentialScheduler()
     cells = [CellId_t("a"), CellId_t("b"), CellId_t("c")]
-    iterator = sched.batch(cells)
-    assert list(next(iterator)) == ["a"]
+    _submit(sched, *cells)
+    iterator = sched.batch()
+    assert list(await anext(iterator)) == ["a"]
     sched.interrupted = True
-    # Generator stops once interrupted is set.
-    remaining = list(iterator)
+    remaining = [batch async for batch in iterator]
     assert remaining == []
+    assert list(sched.cells_to_run) == cells
+
+
+@pytest.mark.skipif(
+    not hasattr(asyncio, "eager_task_factory"), reason="Requires Python 3.12"
+)
+async def test_eager_body_starts_only_after_registration() -> None:
+    sched = SequentialScheduler()
+    cid = CellId_t("a")
+    _submit(sched, cid)
+    started = False
+
+    async def body() -> RunResult:
+        nonlocal started
+        assert sched.owns_task(asyncio.current_task())
+        started = True
+        return RunResult(output=None, exception=None)
+
+    loop = asyncio.get_running_loop()
+    previous = loop.get_task_factory()
+    try:
+        loop.set_task_factory(asyncio.eager_task_factory)
+        async for batch in sched.batch():
+            assert batch == (cid,)
+            sched.start_task(cid, body())
+            assert not started
+    finally:
+        loop.set_task_factory(previous)
+    assert started
+
+
+async def test_dispatch_cancellation_drains_body_cleanup() -> None:
+    sched = SequentialScheduler()
+    cid = CellId_t("a")
+    _submit(sched, cid)
+    started = asyncio.Event()
+    cleaned = asyncio.Event()
+
+    async def body() -> RunResult:
+        try:
+            started.set()
+            await asyncio.Event().wait()
+        finally:
+            cleaned.set()
+        return RunResult(output=None, exception=None)
+
+    async def dispatch() -> None:
+        async for batch in sched.batch():
+            assert batch == (cid,)
+            sched.start_task(cid, body())
+
+    task = asyncio.create_task(dispatch())
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert cleaned.is_set()
+    assert not sched.has_active_tasks()
+
+
+async def test_explicit_rerun_does_not_inherit_a_failed_dependency() -> None:
+    sched = SequentialScheduler()
+    a, b = CellId_t("a"), CellId_t("b")
+    cells = {
+        a: compile_cell("x = 1", cell_id=a),
+        b: compile_cell("y = x", cell_id=b),
+    }
+    attempts: list[CellId_t] = []
+
+    def submit() -> None:
+        sched.submit(
+            [a, b],
+            roots=frozenset({a, b}),
+            cells=cells,
+            parents={a: frozenset(), b: frozenset({a})},
+        )
+
+    async def body(cid: CellId_t) -> RunResult:
+        attempts.append(cid)
+        assert not sched.cancelled(cid)
+        if len(attempts) == 1:
+            submit()
+            return RunResult(output=None, exception=ValueError())
+        return RunResult(output=None, exception=None)
+
+    submit()
+    async for batch in sched.batch():
+        for cid in batch:
+            sched.start_task(cid, body(cid))
+    assert attempts == [a, a, b]
+    assert sched.cancelled_cells[a] == {b}

@@ -6,6 +6,7 @@ import asyncio
 import io
 import traceback
 from contextlib import nullcontext
+from itertools import count
 from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any
@@ -59,7 +60,12 @@ from marimo._runtime.runner.hook_context import (
     ExecutionContextManager,
 )
 from marimo._runtime.runner.result import RunResult
-from marimo._runtime.runner.scheduler import SequentialScheduler
+from marimo._runtime.runner.scheduler import (
+    Scheduler,
+    SequentialScheduler,
+    active_scheduler,
+    take_scheduled_cell,
+)
 from marimo._sql.error_utils import (
     create_sql_error_from_exception,
     is_sql_parse_error,
@@ -70,12 +76,13 @@ from marimo._types.ids import CellId_t
 LOGGER = marimo_logger()
 
 if TYPE_CHECKING:
-    from collections import deque
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
     from marimo._ast.cell import CellImpl
     from marimo._core.protocol import Revision
-    from marimo._runtime.runner.hook_context import PostExecutionHookContext
+    from marimo._runtime.runner.hook_context import (
+        PostExecutionHookContext,
+    )
     from marimo._runtime.runner.hooks import NotebookCellHooks
     from marimo._runtime.state import State
 
@@ -172,6 +179,7 @@ class Runner:
         get_inputs: Callable[[CellImpl], dict[str, Revision | None] | None]
         | None = None,
         executor: Executor | None = None,
+        scheduler: Scheduler | None = None,
     ):
         self.graph = graph
         self.debugger = debugger
@@ -202,22 +210,27 @@ class Runner:
         # so that they can be transitioned out of error if a future
         # run request repairs the graph
         self.roots = roots
-        cells_to_run_list = Runner.compute_cells_to_run(
+        self._selected = Runner.compute_cells_to_run(
             self.graph,
             self.roots,
             self.excluded_cells,
             self.execution_mode,
         )
 
-        self._scheduler = SequentialScheduler(cells_to_run_list, self.graph)
+        self._scheduler = (
+            scheduler if scheduler is not None else SequentialScheduler()
+        )
+        self._remaining: Sequence[CellId_t] | None = self._selected
+        self._cancelled = CancelledCells()
+        self._interrupted = False
 
         # mapping from cell_id to exception it raised
         self.exceptions: dict[CellId_t, ExceptionOrError] = {}
 
-        # each cell's position in the original run queue
-        self._run_position = {
-            cell_id: index for index, cell_id in enumerate(cells_to_run_list)
-        }
+        self._selected_ids = set(self._selected)
+        self._clock = count()
+        self._started: dict[CellId_t, int] = {}
+        self._finished: dict[CellId_t, int] = {}
 
         lifecycles: list[ExecutionLifecycle] = []
         if execution_type == "strict":
@@ -297,48 +310,27 @@ class Runner:
         return sorted_cells
 
     @property
-    def cells_to_run(self) -> deque[CellId_t]:
+    def cells_to_run(self) -> Sequence[CellId_t]:
+        if self._remaining is not None:
+            return self._remaining
         return self._scheduler.cells_to_run
 
     @property
     def cancelled_cells(self) -> CancelledCells:
-        return self._scheduler.cancelled_cells
+        return self._cancelled
 
     @property
     def interrupted(self) -> bool:
-        return self._scheduler.interrupted
+        return self._interrupted or self._scheduler.interrupted
 
     @interrupted.setter
     def interrupted(self, value: bool) -> None:
         self._scheduler.interrupted = value
 
-    def cancel(self, cell_id: CellId_t) -> None:
-        """Mark a cell (and its descendants) as cancelled."""
-        self._scheduler.cancel(cell_id)
-
     def cancelled(self, cell_id: CellId_t) -> bool:
-        """Return whether a cell has been cancelled."""
-        return self._scheduler.cancelled(cell_id)
-
-    def pending(self) -> bool:
-        """Whether there are more cells to run."""
-        return self._scheduler.pending()
-
-    def _get_run_position(self, cell_id: CellId_t) -> int | None:
-        """Position in the original run queue"""
-        return self._run_position.get(cell_id, None)
-
-    def _runs_after(self, source: CellId_t, target: CellId_t) -> bool | None:
-        """Compare run positions.
-
-        Returns `True` if source runs after target, `False` if target runs
-        after source, or `None` if not comparable
-        """
-        source_pos = self._get_run_position(source)
-        target_pos = self._get_run_position(target)
-        if source_pos is None or target_pos is None:
-            return None
-        return source_pos > target_pos
+        if self._remaining is None:
+            return self._scheduler.cancelled(cell_id)
+        return cell_id in self._cancelled
 
     def resolve_state_updates(
         self,
@@ -377,7 +369,11 @@ class Runner:
         for state, setter_cell_id in state_updates.items():
             for cid, cell in self.graph.cells.items():
                 # Don't re-run cells that already ran with new state (2)
-                if self._runs_after(source=cid, target=setter_cell_id):
+                if (
+                    cid in self._started
+                    and setter_cell_id in self._finished
+                    and self._started[cid] > self._finished[setter_cell_id]
+                ):
                     continue
                 # No self-loops (3)
                 if cid == setter_cell_id and not state.allow_self_loops:
@@ -393,10 +389,6 @@ class Runner:
                         cids_to_run.add(cid)
                         break  # cell already matched; skip remaining refs
         return cids_to_run
-
-    def pop_cell(self) -> CellId_t:
-        """Get the next cell to run."""
-        return self._scheduler.pop_cell()
 
     def _run_result_from_exception(
         self,
@@ -556,71 +548,31 @@ class Runner:
         ), unwrapped_exception
 
     async def evaluate_interruptible(self, cell: CellImpl) -> RunResult:
-        """Evaluate `cell`.
-
-        A coroutine cell executes as a task that the scheduler tracks, so
-        the SIGINT handler can stop it with `cancel_all`. A plain `await`
-        creates no task to cancel.
-        """
-        if not cell.is_coroutine():
+        if self._scheduler.interrupted:
+            return RunResult(output=None, exception=asyncio.CancelledError())
+        if not cell.is_coroutine() and not self._scheduler.owns_task(
+            asyncio.current_task()
+        ):
             return await self._evaluator.evaluate(cell, self.glbls)
-        coro = self._evaluator.evaluate(
+        return await self._evaluator.evaluate(
             cell, self.glbls, body=self._scheduler.cell_body()
         )
-        try:
-            async with self._scheduler.start_task(cell.cell_id, coro) as task:
-                return await task
-        except asyncio.CancelledError as exc:
-            # A SIGINT cancelled the task, either before `start_task`
-            # accepted it or during an `await`. Return the error in the
-            # result, so that `_finalize_run_result` converts it to
-            # `MarimoInterrupt` rather than letting the broad except below
-            # catch it.
-            return RunResult(output=None, exception=exc)
 
-    async def run(self, cell_id: CellId_t) -> RunResult:
+    async def run(
+        self, cell_id: CellId_t, *, cell: CellImpl | None = None
+    ) -> RunResult:
         """Run a cell."""
         if self.debugger is not None:
             last_tb = self.debugger._last_tracebacks.pop(cell_id, None)
             if last_tb == self.debugger._last_traceback:
                 self.debugger._last_traceback = None
 
-        cell = self.graph.cells[cell_id]
-        # The Evaluator captures all body/lifecycle exceptions into the
-        # returned RunResult; cell_id-specific classification + side
-        # effects are applied below in `_finalize_run_result`.
-        unexpected_failure: BaseException | None = None
-        try:
-            raw_result = await self.evaluate_interruptible(cell)
-        except BaseException as exc:
-            unexpected_failure = exc
-            raw_result = RunResult(output=None, exception=None)
-
+        if cell is None:
+            cell = self.graph.cells[cell_id]
+        raw_result = await self.evaluate_interruptible(cell)
         if isinstance(raw_result.exception, MarimoRescheduleError):
             raise raw_result.exception
-
-        try:
-            run_result = self._finalize_run_result(raw_result, cell)
-        except BaseException as exc:
-            unexpected_failure = exc
-            run_result = RunResult(output=None, exception=None)
-
-        if unexpected_failure is not None:
-            LOGGER.error(
-                """marimo encountered an internal error.
-            marimo finished executing a cell, but did not produce
-            a run result.
-
-            Please copy this message and paste it in a GitHub issue:
-
-            https://github.com/marimo-team/marimo/issues
-
-            Any additional context of what caused this error, such
-            as sample code to reproduce, will help us debug.
-            %s
-            """,
-                unexpected_failure,
-            )
+        run_result = self._finalize_run_result(raw_result, cell)
 
         # Mark as interrupted if the cell raised a MarimoInterrupt
         # Set here since failed async can also trigger an Interrupt.
@@ -643,13 +595,9 @@ class Runner:
         if exc is None:
             return raw_result
         if not isinstance(exc, BaseException):
-            # No exception to handle. Cancel descendants and surface the payload
-            # as-is.
-            self.cancel(cell_id)
             return raw_result
 
         if isinstance(exc, asyncio.exceptions.CancelledError):
-            self.cancel(cell_id)
             if self.interrupted:
                 # The interrupt handler cancelled the cell. A sync cell and
                 # a body that took the interrupt directly print nothing, so
@@ -692,12 +640,6 @@ class Runner:
                     output=None, exception=MarimoInterrupt()
                 )
 
-            # Exceptions trigger cancellation of descendants.
-            #
-            # TODO(akshayka): A SIGINT during cancel() can interrupt this
-            # call, so this should be lifted to a non-interruptible path.
-            self.cancel(cell_id)
-
             if (
                 should_show_traceback(run_result.exception)
                 and unwrapped_exception is not None
@@ -709,7 +651,6 @@ class Runner:
 
         # Anything else escaping the Evaluator is unexpected.
         LOGGER.error(f"Unexpected error type: {exc}")
-        self.cancel(cell_id)
         tmpio = io.StringIO()
         traceback.print_exception(
             type(exc), exc, exc.__traceback__, file=tmpio
@@ -779,7 +720,7 @@ class Runner:
                 # The reference is already available
                 continue
             for defining_cell_id in self.graph.get_defining_cells(ref):
-                if defining_cell_id in self._run_position:
+                if defining_cell_id in self._selected_ids:
                     # The defining cell is part of this run
                     continue
                 defining_cell = self.graph.cells[defining_cell_id]
@@ -830,62 +771,75 @@ class Runner:
         planned = self._executions.pop(cell_id, None)
         return self._plan_execution(cell_id, planned)
 
-    async def _run_one(
-        self,
-        cell_id: CellId_t,
-        pre_exec_ctx: Any,
-        post_exec_ctx: Any,
-    ) -> None:
+    async def run_cell(self, cell_id: CellId_t) -> RunResult:
+        """One scheduler task owns the entire attempt, including cleanup."""
+        cell = take_scheduled_cell(cell_id) or self.graph.cells[cell_id]
+        if self.cancelled(cell_id):
+            cell.set_run_result_status("cancelled")
+            cell.set_runtime_state("idle")
+            return RunResult(output=None, exception=asyncio.CancelledError())
+        # A nested command can consume the outer planned attempt and
+        # supersede its source. Its replacement is a fresh attempt.
+        if (
+            cell_id not in self._executions
+            and cell_id in self._selected_ids
+            and cell_id not in self._started
+        ):
+            cell = self.graph.cells[cell_id]
         execution = self._take_attempt(cell_id)
-        if self._get_inputs is not None:
-            execution.depends_on = self._get_inputs(self.graph.cells[cell_id])
         with execution.activate():
-            execution.start()
             try:
-                await self._run_one_in_context(
-                    cell_id, pre_exec_ctx, post_exec_ctx
-                )
+                if self._get_inputs is not None:
+                    execution.depends_on = self._get_inputs(cell)
+                self._started[cell_id] = next(self._clock)
+                execution.start()
+                return await self._run_one_in_context(cell)
+            except MarimoRescheduleError as signal:
+                for cid in signal.cells_to_rerun:
+                    self.graph.cells[cid].set_runtime_state("queued")
+                raise
             finally:
                 execution.finish()
+                self._finished[cell_id] = next(self._clock)
 
-    async def _run_one_in_context(
-        self,
-        cell_id: CellId_t,
-        pre_exec_ctx: Any,
-        post_exec_ctx: Any,
-    ) -> None:
-        cell = self.graph.cells[cell_id]
-        for pre_hook in self._hooks.pre_execution_hooks:
-            pre_hook(cell, pre_exec_ctx)
-        LOGGER.debug("Running cell %s", cell_id)
-
+    async def _run_one_in_context(self, cell: CellImpl) -> RunResult:
+        cell_id = cell.cell_id
         run_result = None
         try:
+            for pre_hook in self._hooks.pre_execution_hooks:
+                pre_hook(cell, self._pre_exec_ctx)
+            LOGGER.debug("Running cell %s", cell_id)
             with (
                 self.execution_context(cell_id)
                 if self.execution_context is not None
                 else nullcontext()
             ) as exc_ctx:
-                run_result = await self.run(cell_id)
+                run_result = await self.run(cell_id, cell=cell)
                 if exc_ctx is not None:
                     run_result.accumulated_output = exc_ctx.output
-                self._run_post_execution_hooks(cell, post_exec_ctx, run_result)
+                self._run_post_execution_hooks(
+                    cell, self._post_exec_ctx, run_result
+                )
+                return run_result
         except KeyboardInterrupt:
-            if self.execution_context is None:
-                raise
-            LOGGER.error(
-                "A keyboard interrupt was raised but not handled by the runner."
-            )
+            self.interrupted = True
+            run_result = RunResult(output=None, exception=MarimoInterrupt())
+            return run_result
+        except MarimoRescheduleError:
+            raise
+        except BaseException as exc:
+            if run_result is None:
+                run_result = RunResult(output=None, exception=exc)
+            raise
         finally:
             # Restore the native descriptors before flushing and publishing idle.
             if run_result is not None:
-                self._finalize_cell(cell, post_exec_ctx, run_result)
+                self._finalize_cell(cell, self._post_exec_ctx, run_result)
 
     async def run_all(
         self, disabled_cells: frozenset[CellId_t] | None = None
     ) -> None:
         from marimo._runtime.runner.hook_context import (
-            OnFinishHookContext,
             PostExecutionHookContext,
             PreExecutionHookContext,
             PreparationHookContext,
@@ -903,7 +857,7 @@ class Runner:
         for prep_hook in self._hooks.preparation_hooks:
             prep_hook(prep_ctx)
 
-        pre_exec_ctx = PreExecutionHookContext(
+        self._pre_exec_ctx = PreExecutionHookContext(
             graph=self.graph,
             execution_mode=self.execution_mode,
         )
@@ -914,7 +868,7 @@ class Runner:
             if self.graph.cells
             else frozenset()
         )
-        post_exec_ctx = PostExecutionHookContext(
+        self._post_exec_ctx = PostExecutionHookContext(
             graph=self.graph,
             glbls=self.glbls,
             execution_context=self.execution_context,
@@ -925,24 +879,25 @@ class Runner:
             user_config=self.user_config,
         )
 
-        # `async with self._scheduler` publishes the scheduler on the
-        # current context for SIGINT routing — must wrap the prescan
-        # too, otherwise an interrupt during a large prescan finds no
-        # scheduler and is dropped.
-        #
-        # `try/except KeyboardInterrupt` catches the raise produced by
-        # the sync-path SIGINT handler (which fires between any two
-        # bytecodes in the prescan or batch loop). `cancel_all` already
-        # ran on the scheduler, so `interrupted` is True and the queue
-        # is halted; suppress the raise so `on_finish_hooks` still fire
-        # and the kernel control loop doesn't see a `BaseException`.
-        async with self._scheduler:
+        # Publish before prescan so an interrupt there reaches this pass.
+        self._scheduler.interrupted = False
+        with active_scheduler(self._scheduler):
             try:
-                await self._dispatch_runnable(
-                    pre_exec_ctx, post_exec_ctx, disabled_cells
-                )
+                await self._dispatch_runnable(disabled_cells)
             except KeyboardInterrupt:
+                self._scheduler.cancel_all()
                 LOGGER.info("Runner interrupted via SIGINT")
+            finally:
+                self._interrupted = self._scheduler.interrupted
+                if self._remaining is None:
+                    cancelled = self._scheduler.cancelled_cells
+                    for cause in cancelled:
+                        self._cancelled.add(cause, cancelled[cause])
+                self._remaining = tuple(self.cells_to_run)
+                self._finish()
+
+    def _finish(self) -> None:
+        from marimo._runtime.runner.hook_context import OnFinishHookContext
 
         if self.interrupted:
             # Sent from normal control flow, not from the SIGINT handler.
@@ -979,28 +934,12 @@ class Runner:
             execution.finish()
 
     async def _dispatch_runnable(
-        self,
-        pre_exec_ctx: Any,
-        post_exec_ctx: Any,
-        disabled_cells: frozenset[CellId_t],
+        self, disabled_cells: frozenset[CellId_t]
     ) -> None:
-        """Filter the queue then run each runnable cell.
-
-        Prescan iterates a snapshot of `_cells_to_run`, classifies each
-        cell, and rebuilds the queue once with only the runnable cells
-        (plus the unprocessed tail if a SIGINT lands mid-prescan). The
-        live queue therefore always represents "cells still to run" — no
-        spurious interrupted entries for filtered cells, and the cell
-        being classified when an interrupt lands stays visible. Rebuilding
-        in a single `requeue()` avoids the O(n^2) cost of removing each
-        filtered cell from the deque one at a time.
-        """
-        snapshot = list(self._scheduler.cells_to_run)
         runnable: list[CellId_t] = []
-        interrupted_at: int | None = None
-        for index, cell_id in enumerate(snapshot):
+        for index, cell_id in enumerate(self._selected):
             if self._scheduler.interrupted:
-                interrupted_at = index
+                runnable.extend(self._selected[index:])
                 break
             LOGGER.debug("Cell runner processing %s", cell_id)
             cell = self.graph.cells[cell_id]
@@ -1024,7 +963,7 @@ class Runner:
                     for cid in dataflow.transitive_closure(
                         self.graph, {cell_id}, inclusive=False
                     )
-                    if cid in self.cells_to_run
+                    if cid in self._selected_ids
                 }
                 for cid in pending:
                     self.graph.cells[cid].set_run_result_status("cancelled")
@@ -1051,37 +990,27 @@ class Runner:
                 continue
             runnable.append(cell_id)
 
-        # A SIGINT mid-prescan stops classification; keep the unprocessed
-        # tail (including the cell we were about to classify) so
-        # on_finish_hooks report the correct remaining set.
-        if interrupted_at is not None:
-            runnable.extend(snapshot[interrupted_at:])
-        self._scheduler.requeue(runnable)
+        if self._scheduler.interrupted:
+            self._remaining = runnable
+            return
+
+        relevant = dataflow.transitive_closure(
+            self.graph, set(runnable), children=False
+        )
+        self._scheduler.submit(
+            runnable,
+            roots=frozenset(self.roots),
+            cells={cid: self.graph.cells[cid] for cid in relevant},
+            parents={
+                cid: frozenset(self.graph.parents[cid]) for cid in relevant
+            },
+        )
+        self._remaining = None
         # The stream shows the whole run queued before its first cell starts.
         for cell_id in runnable:
             if cell_id not in self._executions:
                 self._executions[cell_id] = self._plan_execution(cell_id, None)
 
-        for batch in self._scheduler.batch():
+        async for batch in self._scheduler.batch():
             for cell_id in batch:
-                # Re-check: an earlier cell in this run may have
-                # cancelled its descendants while we were dispatching.
-                if self.cancelled(cell_id):
-                    cell = self.graph.cells[cell_id]
-                    cell.set_run_result_status("cancelled")
-                    cell.set_runtime_state("idle")
-                    continue
-                try:
-                    await self._run_one(cell_id, pre_exec_ctx, post_exec_ctx)
-                except MarimoRescheduleError as e:
-                    LOGGER.debug(
-                        "Reschedule for %s; requeuing %s",
-                        cell_id,
-                        e.cells_to_rerun,
-                    )
-                    # Reschedule control signal from a lifecycle.
-                    # Move the cell back to queued state, and reschedule for
-                    # rerun after the relevant cells have been run.
-                    for rerun_id in e.cells_to_rerun:
-                        self.graph.cells[rerun_id].set_runtime_state("queued")
-                    self._scheduler.requeue_for_rerun(e.cells_to_rerun)
+                self._scheduler.start_task(cell_id, self.run_cell(cell_id))

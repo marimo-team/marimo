@@ -13,7 +13,6 @@ double raise, and KeyboardInterrupt propagation through teardown.
 from __future__ import annotations
 
 import asyncio
-from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from inspect import CORO_CLOSED, getcoroutinestate
 from typing import TYPE_CHECKING, Any
@@ -33,11 +32,14 @@ from marimo._runtime.executor import (
 from marimo._runtime.runner.cell_runner import Runner
 from marimo._runtime.runner.hooks import NotebookCellHooks
 from marimo._runtime.runner.result import RunResult
-from marimo._runtime.runner.scheduler import SequentialScheduler
+from marimo._runtime.runner.scheduler import (
+    SequentialScheduler,
+    active_scheduler,
+)
 from marimo._types.ids import CellId_t
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Iterator
+    from collections.abc import Coroutine, Iterator
 
 
 class _Recorder:
@@ -571,26 +573,44 @@ async def test_executor_async_cancellation_propagates_unwrapped() -> None:
         await task
 
 
+def _submit_cell(sched: SequentialScheduler, cell_id: CellId_t) -> None:
+    sched.submit(
+        [cell_id],
+        roots=frozenset({cell_id}),
+        cells={cell_id: compile_cell("pass", cell_id=cell_id)},
+        parents={cell_id: frozenset()},
+    )
+
+
 async def test_start_task_cancel_all_propagates() -> None:
     """`cancel_all` schedules cancellation via `call_soon_threadsafe` so a
     loop blocked in `select()` wakes immediately; a plain `Future.cancel`
     leaves the loop sleeping until the task's next scheduled wakeup."""
-    sched = SequentialScheduler(
-        cells_to_run=[],
-        graph=None,  # type: ignore[arg-type]
-    )
+    sched = SequentialScheduler()
+
+    cell_id = CellId_t("c0")
+    _submit_cell(sched, cell_id)
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
 
     async def slow() -> RunResult:
-        await asyncio.sleep(60)
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
         return RunResult(output=None, exception=None)
 
-    async with sched.start_task("c0", slow()) as task:  # type: ignore[arg-type]
-        await asyncio.sleep(0)
+    async for batch in sched.batch():
+        assert batch == (cell_id,)
+        sched.start_task(cell_id, slow())
+        await started.wait()
         assert sched.has_active_tasks()
         sched.cancel_all()
-        with pytest.raises(asyncio.CancelledError):
-            await task
 
+    assert cancelled.is_set()
+    assert not sched.has_active_tasks()
     assert sched.interrupted is True
 
 
@@ -617,7 +637,7 @@ def kernel_context_stub() -> Iterator[MagicMock]:
 async def test_cell_body_scope_belongs_to_its_scheduler_and_task(
     kernel_context_stub: MagicMock, exception: BaseException | None
 ) -> None:
-    schedulers = [SequentialScheduler([], DirectedGraph()) for _ in range(2)]
+    schedulers = [SequentialScheduler() for _ in range(2)]
     cell_id = CellId_t("shared")
     started = asyncio.Event()
     resume = asyncio.Event()
@@ -667,19 +687,29 @@ async def test_cell_body_scope_belongs_to_its_scheduler_and_task(
 
     evaluator = Evaluator(_StubExecutor(body), [Lifecycle()])
     a, b = schedulers
-    async with a.start_task(
-        cell_id,
-        evaluator.evaluate("A", {}, body=a.cell_body()),  # type: ignore[arg-type]
-    ) as task_a:
-        await started.wait()
-        record("suspended")
-        async with b.start_task(
-            cell_id,
-            evaluator.evaluate("B", {}, body=b.cell_body()),  # type: ignore[arg-type]
-        ) as task_b:
-            result_b = await task_b
-        resume.set()
-        result_a = await task_a
+
+    async def dispatch(sched: SequentialScheduler, name: str) -> RunResult:
+        _submit_cell(sched, cell_id)
+        results = []
+
+        async def evaluate() -> RunResult:
+            assert sched.owns_task(asyncio.current_task())
+            result = await evaluator.evaluate(name, {}, body=sched.cell_body())  # type: ignore[arg-type]
+            results.append(result)
+            return result
+
+        async for batch in sched.batch():
+            assert batch == (cell_id,)
+            sched.start_task(cell_id, evaluate())
+        (result,) = results
+        return result
+
+    first = asyncio.create_task(dispatch(a, "A"))
+    await started.wait()
+    record("suspended")
+    result_b = await dispatch(b, "B")
+    resume.set()
+    result_a = await first
 
     assert result_a == RunResult(output="A", exception=None)
     assert result_b == RunResult(
@@ -705,71 +735,60 @@ async def test_start_task_cancels_when_interrupted_pre_entry() -> None:
     """`start_task` must refuse to admit a new task once `cancel_all` has
     fired — otherwise a SIGINT racing in just before the task is
     registered could leave the freshly-created task running detached."""
-    sched = SequentialScheduler(
-        cells_to_run=[],
-        graph=None,  # type: ignore[arg-type]
-    )
-    sched.cancel_all()  # flips _interrupted
+    sched = SequentialScheduler()
+    cell_id = CellId_t("c0")
+    _submit_cell(sched, cell_id)
+    iterator = sched.batch()
+    assert await anext(iterator) == (cell_id,)
+    sched.cancel_all()
 
     async def body() -> RunResult:
         await asyncio.sleep(60)
         return RunResult(output=None, exception=None)
 
     coro = body()
-    with pytest.raises(asyncio.CancelledError):
-        async with sched.start_task("c0", coro):  # type: ignore[arg-type]
-            pass
+    # Registration is synchronous. Refusal closes the coroutine and keeps
+    # the reservation visible to finish hooks instead of raising to dispatch.
+    sched.start_task(cell_id, coro)
+    assert sched.interrupted
+    assert [batch async for batch in iterator] == []
+    assert list(sched.cells_to_run) == [cell_id]
     # `coro` was closed before becoming a task; nothing to leak.
     assert getcoroutinestate(coro) == CORO_CLOSED
     assert not sched.has_active_tasks()
 
 
-async def test_runner_evaluate_interruptible_routes_async_cells_to_scheduler() -> (
-    None
-):
-    """`Runner.evaluate_interruptible` must funnel coroutine cells
-    through `scheduler.start_task` so the SIGINT-handler's `cancel_all`
-    can preempt them."""
-
+@pytest.mark.usefixtures("execution_kernel")
+async def test_runner_routes_whole_attempt_through_scheduler() -> None:
     class _StubScheduler(SequentialScheduler):
         def __init__(self) -> None:
-            super().__init__([], graph=None)  # type: ignore[arg-type]
-            self.started: list[tuple[str, Any]] = []
+            super().__init__()
+            self.started: list[CellId_t] = []
 
-        @asynccontextmanager
-        async def start_task(
-            self, cell_id: str, coro: Any
-        ) -> AsyncIterator[asyncio.Task[Any]]:
-            self.started.append((cell_id, coro))
-            async with super().start_task(cell_id, coro) as task:  # type: ignore[arg-type]
-                yield task
+        def start_task(
+            self, cell_id: CellId_t, coro: Coroutine[Any, Any, RunResult]
+        ) -> None:
+            self.started.append(cell_id)
+            super().start_task(cell_id, coro)
 
-    class _AsyncCell:
-        cell_id = "c0"
-        body = _async_body("x = 1")
-        last_expr = compile("None", "<test>", "eval")
-
-        def is_coroutine(self) -> bool:
-            return True
-
-    class _RunnerStub:
-        def __init__(self) -> None:
-            self.glbls: dict[str, Any] = {}
-            self._scheduler = _StubScheduler()
-            self._evaluator = Evaluator(
-                executor=DefaultExecutor(), lifecycles=[]
-            )
-
-        evaluate_interruptible = (
-            Runner.evaluate_interruptible  # type: ignore[attr-defined]
-        )
-
-    runner = _RunnerStub()
-    result = await runner.evaluate_interruptible(_AsyncCell())  # type: ignore[arg-type]
-    assert result.exception is None
-    assert runner._scheduler.started, (
-        "async cell must be routed through scheduler.start_task"
+    scheduler = _StubScheduler()
+    cell = compile_cell(
+        "import asyncio\nawait asyncio.sleep(0)\nx = 1", cell_id=CellId_t("c0")
     )
+    graph = DirectedGraph()
+    graph.register_cell(cell.cell_id, cell)
+    runner = Runner(
+        roots={cell.cell_id},
+        graph=graph,
+        glbls={},
+        debugger=None,
+        hooks=NotebookCellHooks(),
+        scheduler=scheduler,
+    )
+    await runner.run_all()
+    assert runner.exceptions == {}
+    assert runner.glbls["x"] == 1
+    assert scheduler.started == [cell.cell_id]
 
 
 @pytest.mark.skipif(
@@ -803,15 +822,12 @@ async def test_runner_evaluate_interruptible_with_eager_task_factory() -> None:
 async def test_runner_evaluate_interruptible_surfaces_cancelled_as_run_result() -> (
     None
 ):
-    """When `start_task` refuses to admit a coroutine cell because
+    """When the scheduler refuses to admit a coroutine cell because
     `cancel_all` already fired, the resulting `CancelledError` must come
     back as `RunResult(exception=CancelledError)`. The broad-except path
     in `Runner.run` would otherwise log an internal error and emit an
     empty success-like result, masking the interrupt."""
-    sched = SequentialScheduler(
-        cells_to_run=[],
-        graph=None,  # type: ignore[arg-type]
-    )
+    sched = SequentialScheduler()
     sched.cancel_all()  # pre-admit refusal path
 
     class _AsyncCell:
@@ -839,8 +855,8 @@ async def test_runner_evaluate_interruptible_surfaces_cancelled_as_run_result() 
     assert isinstance(result.exception, asyncio.CancelledError)
 
 
-async def test_scheduler_async_context_publishes_on_kernel_context() -> None:
-    """`async with scheduler` sets `_active_scheduler` on entry and
+def test_active_scheduler_publishes_on_kernel_context() -> None:
+    """`active_scheduler` sets `_active_scheduler` on entry and
     clears it on exit so the SIGINT handler can find the scheduler."""
     from unittest.mock import MagicMock
 
@@ -849,10 +865,7 @@ async def test_scheduler_async_context_publishes_on_kernel_context() -> None:
     )
     from marimo._runtime.context.types import _THREAD_LOCAL_CONTEXT
 
-    sched = SequentialScheduler(
-        cells_to_run=[],
-        graph=None,  # type: ignore[arg-type]
-    )
+    sched = SequentialScheduler()
 
     # `spec=KernelRuntimeContext` makes `isinstance` accept the mock.
     ctx = MagicMock(spec=KernelRuntimeContext)
@@ -860,7 +873,7 @@ async def test_scheduler_async_context_publishes_on_kernel_context() -> None:
     prior = _THREAD_LOCAL_CONTEXT.runtime_context
     _THREAD_LOCAL_CONTEXT.runtime_context = ctx
     try:
-        async with sched:
+        with active_scheduler(sched):
             assert ctx._active_scheduler is sched
         assert ctx._active_scheduler is None
     finally:
