@@ -27,34 +27,39 @@ if TYPE_CHECKING:
     LazyFrame = nw.LazyFrame[IntoLazyFrame]
 
 
-def _handle(df: T, handler: TransformHandler[T], transform: Transform) -> T:
-    if transform.type is TransformType.COLUMN_CONVERSION:
-        return handler.handle_column_conversion(df, transform)
-    if transform.type is TransformType.RENAME_COLUMN:
-        return handler.handle_rename_column(df, transform)
-    if transform.type is TransformType.SORT_COLUMN:
-        return handler.handle_sort_column(df, transform)
+def _handle(
+    df: T, handler: TransformHandler[T], transform: Transform
+) -> tuple[T, Transform]:
     if transform.type is TransformType.FILTER_ROWS:
         return handler.handle_filter_rows(df, transform)
-    if transform.type is TransformType.GROUP_BY:
-        return handler.handle_group_by(df, transform)
-    if transform.type is TransformType.AGGREGATE:
-        return handler.handle_aggregate(df, transform)
-    if transform.type is TransformType.SELECT_COLUMNS:
-        return handler.handle_select_columns(df, transform)
-    if transform.type is TransformType.SHUFFLE_ROWS:
-        return handler.handle_shuffle_rows(df, transform)
-    if transform.type is TransformType.SAMPLE_ROWS:
-        return handler.handle_sample_rows(df, transform)
-    if transform.type is TransformType.EXPLODE_COLUMNS:
-        return handler.handle_explode_columns(df, transform)
-    if transform.type is TransformType.EXPAND_DICT:
-        return handler.handle_expand_dict(df, transform)
-    if transform.type is TransformType.UNIQUE:
-        return handler.handle_unique(df, transform)
-    if transform.type is TransformType.PIVOT:
-        return handler.handle_pivot(df, transform)
-    assert_never(transform.type)
+
+    if transform.type is TransformType.COLUMN_CONVERSION:
+        result = handler.handle_column_conversion(df, transform)
+    elif transform.type is TransformType.RENAME_COLUMN:
+        result = handler.handle_rename_column(df, transform)
+    elif transform.type is TransformType.SORT_COLUMN:
+        result = handler.handle_sort_column(df, transform)
+    elif transform.type is TransformType.GROUP_BY:
+        result = handler.handle_group_by(df, transform)
+    elif transform.type is TransformType.AGGREGATE:
+        result = handler.handle_aggregate(df, transform)
+    elif transform.type is TransformType.SELECT_COLUMNS:
+        result = handler.handle_select_columns(df, transform)
+    elif transform.type is TransformType.SHUFFLE_ROWS:
+        result = handler.handle_shuffle_rows(df, transform)
+    elif transform.type is TransformType.SAMPLE_ROWS:
+        result = handler.handle_sample_rows(df, transform)
+    elif transform.type is TransformType.EXPLODE_COLUMNS:
+        result = handler.handle_explode_columns(df, transform)
+    elif transform.type is TransformType.EXPAND_DICT:
+        result = handler.handle_expand_dict(df, transform)
+    elif transform.type is TransformType.UNIQUE:
+        result = handler.handle_unique(df, transform)
+    elif transform.type is TransformType.PIVOT:
+        result = handler.handle_pivot(df, transform)
+    else:
+        assert_never(transform.type)
+    return result, transform
 
 
 def apply_transforms_to_df(
@@ -63,14 +68,15 @@ def apply_transforms_to_df(
     """Apply a transform to a dataframe using NarwhalsTransformHandler."""
     handler = get_handler_for_dataframe(df)
     lazy_df, undo = make_lazy(df)
-    return undo(_handle(lazy_df, handler, transform))
+    result, _ = _handle(lazy_df, handler, transform)
+    return undo(result)
 
 
 def _apply_transforms(
     df: T, handler: TransformHandler[T], transforms: Transformations
 ) -> T:
     for transform in transforms.transforms:
-        df = _handle(df, handler, transform)
+        df, _ = _handle(df, handler, transform)
     return df
 
 
@@ -101,7 +107,8 @@ class TransformsContainer:
         self._original_df = df
         self._snapshot_df = df
         self._handler = handler
-        self._transforms: list[Transform] = []
+        self._requested_transforms: list[Transform] = []
+        self._resolved_transforms: list[Transform] = []
         self._column_types_per_step: list[FieldTypes] = []
 
     @property
@@ -113,8 +120,12 @@ class TransformsContainer:
         return self._snapshot_df
 
     @property
-    def transforms(self) -> list[Transform]:
-        return self._transforms
+    def transforms_for_code(self) -> list[Transform]:
+        """Use the filter operands that the dataframe backend compared."""
+        backend = self._original_df.implementation
+        if backend.is_pandas() or backend.is_polars():
+            return self._resolved_transforms
+        return self._requested_transforms
 
     @property
     def column_types_per_step(self) -> list[FieldTypes]:
@@ -124,21 +135,26 @@ class TransformsContainer:
     def apply(self, transformations: Transformations) -> LazyFrame:
         """Reuse the snapshot only if all cached steps are an exact prefix."""
         transforms = transformations.transforms
-        cached = len(self._transforms)
-        if cached and transforms[:cached] == self._transforms:
+        # Compare the original UI values, before ISO strings become Python dates.
+        cached = len(self._requested_transforms)
+        if cached and transforms[:cached] == self._requested_transforms:
             df = self._snapshot_df
+            resolved = self._resolved_transforms.copy()
             field_types = self._column_types_per_step.copy()
             pending = transforms[cached:]
         else:
             df = self._original_df
+            resolved = []
             field_types = [get_table_manager(df).get_field_types()]
             pending = transforms
 
         for transform in pending:
-            df = _handle(df, self._handler, transform)
+            df, applied = _handle(df, self._handler, transform)
+            resolved.append(applied)
             field_types.append(get_table_manager(df).get_field_types())
 
         self._snapshot_df = df
-        self._transforms = transforms
+        self._requested_transforms = transforms
+        self._resolved_transforms = resolved
         self._column_types_per_step = field_types
         return df

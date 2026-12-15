@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime
 import decimal
+from dataclasses import replace
 from functools import reduce
 from typing import TYPE_CHECKING, Any, assert_never, overload
 
@@ -165,7 +166,9 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
         return result
 
     @staticmethod
-    def _evaluate_condition(df: DataFrame, condition: FilterCondition) -> Expr:
+    def _evaluate_condition(
+        df: DataFrame, condition: FilterCondition
+    ) -> tuple[Expr, FilterCondition]:
         column = col(condition.column_id)
         column_name = str(condition.column_id)
         value = condition.value
@@ -356,29 +359,34 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
             case _:
                 assert_never(condition.operator)
 
-        return condition_expr
+        # Preserve the exact temporal operands even if the filter removes all rows.
+        operand = value.min if isinstance(value, RangeValue) else value
+        if isinstance(operand, (datetime.date, datetime.time)):
+            condition = replace(condition, value=value)
+        return condition_expr, condition
 
     @staticmethod
     def _evaluate_filter_group(
         df: DataFrame, group: FilterGroup
-    ) -> Expr | None:
+    ) -> tuple[Expr | None, FilterGroup]:
         operator = group.operator
-        conditions = group.children
+        resolved: list[FilterCondition | FilterGroup] = []
         filter_expr: Expr | None = None
 
-        for condition in conditions:
+        for condition in group.children:
             expr: Expr | None = None
             if isinstance(condition, FilterCondition):
-                expr = NarwhalsTransformHandler._evaluate_condition(
+                expr, child = NarwhalsTransformHandler._evaluate_condition(
                     df, condition
                 )
             elif isinstance(condition, FilterGroup):
-                expr = NarwhalsTransformHandler._evaluate_filter_group(
+                expr, child = NarwhalsTransformHandler._evaluate_filter_group(
                     df, condition
                 )
             else:
                 assert_never(condition)
 
+            resolved.append(child)
             if expr is None:
                 continue
 
@@ -395,25 +403,24 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
         if filter_expr is not None and group.negate:
             filter_expr = ~filter_expr
 
-        return filter_expr
+        return filter_expr, replace(group, children=tuple(resolved))
 
     @staticmethod
     def handle_filter_rows(
         df: DataFrame, transform: FilterRowsTransform
-    ) -> DataFrame:
-        filter_expr = NarwhalsTransformHandler._evaluate_filter_group(
+    ) -> tuple[DataFrame, FilterRowsTransform]:
+        filter_expr, where = NarwhalsTransformHandler._evaluate_filter_group(
             df, transform.where
         )
 
         if filter_expr is None:
-            return df
+            return df, transform
 
-        if transform.operation == "keep_rows":
-            return df.filter(filter_expr)
-        elif transform.operation == "remove_rows":
-            return df.filter(~filter_expr)  # type: ignore[operator]
-        else:
+        if transform.operation == "remove_rows":
+            filter_expr = ~filter_expr
+        elif transform.operation != "keep_rows":
             assert_never(transform.operation)
+        return df.filter(filter_expr), replace(transform, where=where)
 
     @staticmethod
     def handle_group_by(
