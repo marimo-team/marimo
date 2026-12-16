@@ -18,7 +18,7 @@ vi.mock("@/core/network/requests", () => ({
 
 it("skips stale completions while the server is attaching the runtime", async () => {
   const replica = MockExecutions.seed(store, []);
-  store.set(replica.backendAtom, { ...fakeBackend(), expectsRuntime: true });
+  store.set(replica.backendAtom, fakeBackend({ expectsRuntime: true }));
   const query = { cellId: cellId("c1"), document: "pri" };
 
   await expect(AUTOCOMPLETER.request(query)).resolves.toBeNull();

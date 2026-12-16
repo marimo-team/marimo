@@ -16,6 +16,7 @@ import {
   type FakeEdit,
   fakeBackend,
 } from "@/core/notebook/replica/__tests__/fixtures";
+import { ConnectionState, WebSocketClosedReason } from "../types";
 
 function setup() {
   const store = createStore();
@@ -29,10 +30,7 @@ function setup() {
       data: { document: confirmed.revision, cells: {} },
     };
   });
-  store.set(replica.backendAtom, {
-    ...fakeBackend({ edit }),
-    expectsRuntime: true,
-  });
+  store.set(replica.backendAtom, fakeBackend({ edit, expectsRuntime: true }));
   const model = createDocumentModel({
     store,
     documentAtom: replica.documentAtom,
@@ -104,5 +102,27 @@ it("keeps a permission denial after attachment without resubmitting", async () =
   expect(edit).not.toHaveBeenCalled();
   store.set(replica.runtimeAtom, MockExecutions.runtime());
   await expect(saving).rejects.toThrow("Forbidden");
+  expect(edit).toHaveBeenCalledOnce();
+});
+
+it("keeps a draft when the connection closes before the batch drains", async () => {
+  const { store, replica, model, edit } = setup();
+  const saving = model.flush();
+  store.set(replica.notebookAtom, null);
+  store.set(replica.connectionAtom, {
+    state: ConnectionState.CLOSED,
+    code: WebSocketClosedReason.KERNEL_DISCONNECTED,
+    reason: "disconnected",
+  });
+  await expect(saving).rejects.toThrow("disconnected");
+  expect(edit).not.toHaveBeenCalled();
+  expect(store.get(model.documentAtom)?.cells.get(cellId("c1"))?.code).toBe(
+    "local",
+  );
+
+  store.set(replica.connectionAtom, { state: ConnectionState.OPEN });
+  store.set(replica.notebookAtom, MockExecutions.notebook());
+  store.set(replica.runtimeAtom, MockExecutions.runtime());
+  await model.retry();
   expect(edit).toHaveBeenCalledOnce();
 });

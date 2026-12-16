@@ -145,10 +145,7 @@ describe("runCells", () => {
 
   function runBeforeRuntime() {
     const replica = MockExecutions.seed(store, [], null, documentOf());
-    store.set(replica.backendAtom, {
-      ...fakeBackend({ run }),
-      expectsRuntime: true,
-    });
+    store.set(replica.backendAtom, fakeBackend({ run, expectsRuntime: true }));
     const { retry } = model();
     return { replica, retry, pending: runCells(store, [C1]) };
   }

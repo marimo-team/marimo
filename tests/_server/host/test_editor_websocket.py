@@ -35,7 +35,11 @@ from marimo._session.state.serialize import (
 from marimo._types.ids import CellId_t, ConsumerId, SessionId
 from marimo._utils.code import hash_code
 from marimo._version import __version__
-from tests._server.api.endpoints.ws_helpers import headers, is_completed_run
+from tests._server.api.endpoints.ws_helpers import (
+    headers,
+    is_completed_run,
+    receive_event,
+)
 from tests._server.conftest import join_kernel_thread_tasks
 from tests._server.host.drive import socket_snapshot
 from tests._server.mocks import get_session_manager, run_cells
@@ -977,3 +981,37 @@ def test_editor_receives_the_document_while_its_kernel_starts(
 
     assert {"cell", "document"} <= {event["event"] for event in events}
     assert sent == [True]
+
+
+@pytest.mark.parametrize("use_host_route", [False, True])
+@pytest.mark.parametrize("resume", [False, True])
+def test_reopen_does_not_attach_to_the_previous_runtime(
+    client: TestClient,
+    editor_host: SessionBridge,
+    use_host_route: bool,
+    resume: bool,
+) -> None:
+    def url(session_id: str) -> str:
+        if use_host_route:
+            return socket_url(editor_host, session_id)
+        return f"/ws?session_id={session_id}&access_token=fake-token"
+
+    with client.websocket_connect(url("s1")) as socket:
+        cursor = socket_snapshot(socket)[-1]["id"]
+        receive_notification(socket, "kernel-ready")
+    manager = get_session_manager(client)
+    assert client.portal is not None
+    assert client.portal.call(manager.close_session, SessionId("s1"))
+
+    endpoint = url("s2")
+    if resume:
+        endpoint += f"&cursor={cursor}"
+    with client.websocket_connect(endpoint) as socket:
+        opening = socket_snapshot(socket)
+        if resume:
+            assert opening[0]["event"] == "reset"
+        assert any(e["event"] == "document" for e in opening)
+        assert not any(e["event"] == "runtime" for e in opening)
+        runtime = receive_event(socket, "runtime")["runtime"]
+        assert runtime["state"]["status"] == "starting"
+        receive_notification(socket, "kernel-ready")

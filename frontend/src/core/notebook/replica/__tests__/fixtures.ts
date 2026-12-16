@@ -44,7 +44,9 @@ export function fakeBackend({
   input = vi.fn<FakeInput>(),
   interrupt = vi.fn<FakeInterrupt>(),
   checkHealth,
+  expectsRuntime,
 }: {
+  expectsRuntime?: boolean;
   transport?: NotebookTransport;
   edit?: FakeEdit;
   save?: FakeSave;
@@ -55,6 +57,7 @@ export function fakeBackend({
 } = {}): NotebookBackend {
   return {
     transport,
+    expectsRuntime,
     notebook: (notebookId) => ({
       edit: (...args) => edit(notebookId, ...args),
       emit: vi.fn<Commands["emit"]>(),

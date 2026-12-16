@@ -26,6 +26,7 @@ import { getNotebook } from "../cells/cells";
 import { notebookCells } from "../cells/utils";
 import { formatAll } from "../codemirror/format";
 import { autoSaveConfigAtom } from "../config/config";
+import { waitForRuntime } from "../executions/atoms";
 import { useAutoExport } from "../export/hooks";
 import { getSerializedLayout } from "../layout/layout";
 import { layoutStateAtom } from "../layout/state";
@@ -109,12 +110,16 @@ export function useSaveNotebook() {
   // Save the notebook the host has a file for.
   const saveNotebook = useEvent((userInitiated: boolean) =>
     enqueueNotebookSave(async () => {
-      const connection = store.get(connectionAtom);
-      const autoSaveConfig = store.get(autoSaveConfigAtom);
-
-      // Don't save if we are not connected to a kernel
-      if (connection.state !== ConnectionState.OPEN) {
+      if (store.get(connectionAtom).state !== ConnectionState.OPEN) {
         openAlert("Failed to save notebook: not connected to a kernel.");
+        return;
+      }
+
+      // Formatting and layout writes need the session before the document flush.
+      try {
+        await waitForRuntime(store, "attached");
+      } catch (error) {
+        openAlert(`Failed to save notebook: ${prettyError(error)}`);
         return;
       }
 
@@ -123,7 +128,7 @@ export function useSaveNotebook() {
         return;
       }
 
-      if (userInitiated && autoSaveConfig.format_on_save) {
+      if (userInitiated && store.get(autoSaveConfigAtom).format_on_save) {
         Logger.log("formatting notebook (onSave)");
         await formatAll();
       }

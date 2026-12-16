@@ -536,10 +536,13 @@ export function waitForRuntime(
   until: RuntimeRequirement,
   signal?: AbortSignal,
 ): Promise<void> {
-  if (until === "attached" && !store.get(awaitingRuntimeAtom)) {
+  const notebook = store.get(shownNotebookAtom);
+  if (
+    !signal?.aborted &&
+    runtimeReadiness(store.get, notebook, until) === "ready"
+  ) {
     return Promise.resolve();
   }
-  const notebook = store.get(shownNotebookAtom);
   const runtimeReadinessAtom = atom((get) =>
     runtimeReadiness(get, notebook, until),
   );

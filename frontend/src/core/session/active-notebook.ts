@@ -37,7 +37,6 @@ export const awaitingRuntimeAtom = atom((get) => {
   return (
     replica !== null &&
     get(replica.backendAtom)?.expectsRuntime === true &&
-    get(replica.notebookAtom) !== null &&
     get(replica.runtimeAtom) === null
   );
 });
