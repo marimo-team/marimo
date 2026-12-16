@@ -566,6 +566,15 @@ class ScopedVisitor(ast.NodeVisitor):
                 if default is not None:
                     self.visit(default)
 
+            # Defaults and decorators see the previous binding. Only the
+            # body can recurse. Methods skip the enclosing class namespace.
+            if (
+                not isinstance(node, ast.Lambda)
+                and node.body
+                and self.block_stack[-1].scope_kind is not LexicalScope.CLASS
+            ):
+                self.block_stack[-1].defs.add(node.name)
+
             # Annotations can capture names defined later, including the
             # function itself when annotations are deferred.
             if not isinstance(node, ast.Lambda):
@@ -709,19 +718,6 @@ class ScopedVisitor(ast.NodeVisitor):
         # Collect the unbounded refs
         unbounded_refs |= set(self.ref_stack[-1])
 
-        # Process the function body
-        if (
-            isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef))
-            and self.block_stack[-1].scope_kind is not LexicalScope.CLASS
-        ):
-            # A function body can refer to the function's binding in the
-            # enclosing scope. Register the name before visiting the body so
-            # a nested private function's self-references are not mistaken
-            # for cell-local references. Class namespaces are excluded because
-            # methods do not resolve bare names through their class. Variable
-            # metadata is attached after the body has been visited and its
-            # references are known.
-            self.block_stack[-1].defs.add(node.name)
         self.generic_visit(node)
         refs = self.ref_stack.pop()
         # The scope a level up from the one just investigated also is dependent
@@ -1074,6 +1070,11 @@ class ScopedVisitor(ast.NodeVisitor):
                         node.target.id,
                         VariableData(kind="variable"),
                         block_idx=block_idx,
+                    )
+                    self._on_def(
+                        node.target,
+                        node.target.id,
+                        self.block_stack[: block_idx + 1],
                     )
                     break
         else:

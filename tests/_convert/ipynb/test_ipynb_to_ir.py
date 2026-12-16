@@ -12,7 +12,6 @@ from marimo._ast.load import load_notebook_ir
 from marimo._convert.ipynb.to_ir import (
     CellsTransform,
     CodeCell,
-    PrivateRenamer,
     Transform,
     _rename_in_scope,
     convert_from_ipynb_to_notebook_ir,
@@ -853,6 +852,60 @@ def test_keep_imports_with_unknown_or_distinct_origins() -> None:
 @pytest.mark.parametrize(
     "sources",
     [
+        [
+            "from math import floor as f",
+            "before = [f(x) for x in [1.5, 2.5]]\nfrom math import ceil as f\nresult = before, f(1.5)",
+        ],
+        [
+            dedent("""
+                from math import ceil as round
+                class Options:
+                    round: int
+                    value = round(1.1)
+                result = Options.value
+            """),
+            "round = 0",
+        ],
+        [
+            dedent("""
+                from datetime import date
+                from typing import get_type_hints
+                def f(x: "date"): pass
+                result = get_type_hints(f)["x"]
+            """),
+            "date = 0",
+        ],
+        [
+            dedent("""
+                from builtins import ValueError as err
+                try:
+                    int("x")
+                except err as err:
+                    result = str(err)
+            """),
+            "err = 0",
+        ],
+        [
+            "import math as m",
+            dedent("""
+                def update():
+                    global m
+                    import cmath as m
+                update()
+                result = m.__name__
+            """),
+        ],
+        [
+            "m = 5",
+            "if False:\n    m = None\nif False:\n    import cmath as m",
+            "result = m",
+        ],
+        [
+            "from math import sqrt",
+            "def sqrt(x, impl=sqrt): return impl(x)",
+            "result = sqrt(4)",
+        ],
+        ["import math as m", "[(m := i) for i in range(3)]", "result = m"],
         [
             "from math import floor as f\na = f(1.5)",
             "from math import ceil as f\nresult = a, f(1.5)",
@@ -1877,9 +1930,7 @@ def test_convert_privatization_keeps_parameter_and_body_consistent():
 def test_rename_in_scope(
     source: str, mapping: dict[str, str], expected: str
 ) -> None:
-    renamer = PrivateRenamer(mapping)
-    result = _rename_in_scope(dedent(source), 0, renamer)
-    assert renamer.made_changes
+    result = _rename_in_scope(dedent(source), mapping)
     assert_sources_equal([result], [expected])
 
 
@@ -1890,6 +1941,4 @@ def test_rename_in_scope_returns_source_verbatim_when_unchanged(
     mapping: dict[str, str],
 ) -> None:
     source = "x = 1  # keep this comment\n\n\ndef func():\n    return x\n"
-    renamer = PrivateRenamer(mapping)
-    assert _rename_in_scope(source, 0, renamer) is source
-    assert not renamer.made_changes
+    assert _rename_in_scope(source, mapping) is source
