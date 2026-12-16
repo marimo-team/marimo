@@ -503,6 +503,34 @@ async def test_repeated_port_allocation_failure_skips_launch() -> None:
 
 
 @pytest.mark.asyncio
+async def test_restart_reports_failure_despite_concurrent_start() -> None:
+    server = CompositeLspServer(_config_reader(copilot=True), min_port=8000)
+    copilot = server.servers["copilot"]
+    stopped = asyncio.Event()
+
+    with (
+        mock.patch(
+            "marimo._server.lsp.find_free_port",
+            side_effect=RuntimeError("No free port"),
+        ),
+        mock.patch.object(copilot, "stop", side_effect=stopped.set),
+        _startable_without_process(copilot),
+    ):
+
+        async def start_during_restart() -> None:
+            await stopped.wait()
+            await server.start()
+
+        response, _ = await asyncio.gather(
+            server.restart([LspServerId("copilot")]), start_during_restart()
+        )
+
+    assert not response.success
+    assert response.restarted == []
+    assert "Could not allocate a loopback port" in response.errors["copilot"]
+
+
+@pytest.mark.asyncio
 async def test_restart_may_reuse_own_port() -> None:
     server = CompositeLspServer(_config_reader(copilot=True), min_port=8000)
     copilot = server.servers["copilot"]
@@ -790,7 +818,7 @@ async def test_ty_server_availability(
             }.get,
         ),
         mock.patch.object(
-            BaseLspServer, "start", new_callable=mock.AsyncMock
+            BaseLspServer, "_start_internal", new_callable=mock.AsyncMock
         ) as start,
     ):
         validation = server.validate_requirements()

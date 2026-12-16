@@ -335,13 +335,16 @@ class BaseLspServer(LspServer):
 
     async def restart_server(self) -> AlertNotification | None:
         """Stop and restart this LSP server."""
-        self._last_validation_error = None
-        self._port_error = None
-        self._startup_failed = False
-        self._started_at = None
-        self.stop()
-        await asyncio.sleep(0.5)  # Brief delay for cleanup
-        return await self.start()
+        # A concurrent start could report a failure before we do, and we would
+        # then suppress it as a duplicate.
+        async with self._start_lock:
+            self._last_validation_error = None
+            self._port_error = None
+            self._startup_failed = False
+            self._started_at = None
+            self.stop()
+            await asyncio.sleep(0.5)  # Brief delay for cleanup
+            return await self._start_internal()
 
     def _get_status(self) -> LspServerStatus:
         """Determine the current status of the server."""
@@ -652,7 +655,7 @@ class PyLspServer(BaseLspServer):
 
     id = "pylsp"
 
-    async def start(self) -> AlertNotification | None:
+    async def _start_internal(self) -> AlertNotification | None:
         # pylsp is not required, so we don't want to alert or fail if it is not installed
         if not DependencyManager.pylsp.has():
             LOGGER.info(
@@ -660,7 +663,7 @@ class PyLspServer(BaseLspServer):
                 f"Install with: {get_install_hint('python-lsp-server')}"
             )
             return None
-        return await super().start()
+        return await super()._start_internal()
 
     def validate_requirements(self) -> str | Literal[True]:
         if not DependencyManager.pylsp.has():
@@ -715,12 +718,12 @@ class BasedpyrightServer(BaseLspServer):
 
     log_file_name = "basedpyright-lsp.log"
 
-    async def start(self) -> AlertNotification | None:
+    async def _start_internal(self) -> AlertNotification | None:
         # basedpyright is not required, so we don't want to alert or fail if it is not installed
         if not DependencyManager.basedpyright.has():
             LOGGER.debug("basedpyright is not installed. Skipping LSP server.")
             return None
-        return await super().start()
+        return await super()._start_internal()
 
     def validate_requirements(self) -> str | Literal[True]:
         if not DependencyManager.basedpyright.has():
@@ -761,12 +764,12 @@ class TyServer(BaseLspServer):
 
     log_file_name = "ty-lsp.log"
 
-    async def start(self) -> AlertNotification | None:
+    async def _start_internal(self) -> AlertNotification | None:
         # ty is not required, so we don't want to alert or fail if it is not installed
         if not (DependencyManager.ty.has() or DependencyManager.which("ty")):
             LOGGER.debug("ty is not installed. Skipping LSP server.")
             return None
-        return await super().start()
+        return await super()._start_internal()
 
     def validate_requirements(self) -> str | Literal[True]:
         if not (DependencyManager.ty.has() or DependencyManager.which("ty")):
@@ -820,12 +823,12 @@ class PyreflyServer(BaseLspServer):
 
     log_file_name = "pyrefly-lsp.log"
 
-    async def start(self) -> AlertNotification | None:
+    async def _start_internal(self) -> AlertNotification | None:
         # Pyrefly is not required, so we don't want to alert or fail if it is not installed
         if not DependencyManager.pyrefly.has():
             LOGGER.debug("Pyrefly is not installed. Skipping LSP server.")
             return None
-        return await super().start()
+        return await super()._start_internal()
 
     def validate_requirements(self) -> str | Literal[True]:
         if not DependencyManager.pyrefly.has():
