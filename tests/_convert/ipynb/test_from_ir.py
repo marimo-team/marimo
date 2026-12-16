@@ -19,6 +19,7 @@ from marimo._convert.ipynb.from_ir import (
     _maybe_extract_dataurl,
 )
 from marimo._messaging.cell_output import CellChannel, CellOutput
+from marimo._messaging.mimetypes import KnownMimeType
 from marimo._output.md import _md
 from tests.mocks import snapshotter
 
@@ -110,6 +111,26 @@ def test_standalone_markdown_math_conversion_is_unchanged(
         "data": {"text/markdown": [text] if as_list else "$x$"},
         "metadata": {},
     }
+
+
+@pytest.mark.parametrize(
+    ("mimetype", "expected"),
+    [
+        # Markdown renderers escape math themselves, so entities are decoded
+        ("text/markdown", r"x &= y \\ a &< b"),
+        # HTML is parsed by the browser, so entities stay
+        ("text/html", r"x &amp;= y \\ a &amp;&lt; b"),
+    ],
+)
+def test_math_entities_match_output_mimetype(
+    mimetype: KnownMimeType, expected: str
+) -> None:
+    text = _md(r"$$\begin{align} x &= y \\ a &< b \end{align}$$").text
+    output = _convert_output_to_ipynb(
+        CellOutput(channel=CellChannel.OUTPUT, mimetype=mimetype, data=text)
+    )
+    assert output is not None
+    assert expected in output["data"][mimetype]
 
 
 @pytest.mark.parametrize(

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import base64
+import html
 import io
 import json
 import re
@@ -363,7 +364,9 @@ def _convert_output_to_ipynb(
     elif (
         output.mimetype == "text/html" and _is_text_content(output.data)
     ) or (output.mimetype == "text/markdown" and isinstance(output.data, str)):
-        data[output.mimetype] = _convert_marimo_tex_to_latex(output.data)
+        data[output.mimetype] = _convert_marimo_tex_to_latex(
+            output.data, unescape=output.mimetype == "text/markdown"
+        )
     else:
         data[output.mimetype] = _maybe_extract_dataurl(output.data)
 
@@ -496,9 +499,14 @@ def _convert_latex_delimiters_for_jupyter(markdown_string: str) -> str:
     return markdown_string
 
 
-def _convert_marimo_tex_to_latex(html_string: str | list[str]) -> str:
+def _convert_marimo_tex_to_latex(
+    html_string: str | list[str], *, unescape: bool = False
+) -> str:
     """Convert marimo-tex elements back to standard LaTeX delimiters.
     Keep in sync with TexPlugin.tsx
+
+    `unescape` decodes HTML entities in the math, for Markdown output:
+    Markdown renderers escape math themselves, so `&amp;` would show as `amp;`.
 
     Converts:
     - <marimo-tex ...>||(content||)</marimo-tex> → $content$ (inline)
@@ -511,6 +519,8 @@ def _convert_marimo_tex_to_latex(html_string: str | list[str]) -> str:
 
     def replace_tex(match: re.Match[str]) -> str:
         content = match.group(1)
+        if unescape:
+            content = html.unescape(content)
 
         # Handle nested display math: ||(||(content||)||)
         # Must check this FIRST and be more specific
