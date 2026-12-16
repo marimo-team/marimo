@@ -2,7 +2,7 @@
 // @vitest-environment jsdom
 
 import { createStore } from "jotai/vanilla";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { MockExecutions, type ExecutionEntries } from "@/__mocks__/executions";
 import { runId } from "@/__tests__/branded";
 import {
@@ -22,6 +22,7 @@ function setup() {
     store,
     replica,
     read: () => store.get(history.historyAtom),
+    origin: () => store.get(history.timeOriginAtom),
     report: (...entries: ExecutionEntries) =>
       store.set(
         replica.executionsAtom,
@@ -95,4 +96,31 @@ it("keeps the newest 50 runs when the stream still reports older executions", ()
   );
   report(records[0]);
   expect(read()).toBe(history);
+});
+
+it("corrects a delayed first start without letting slower starts move the clock back", () => {
+  const { report, origin } = setup();
+  const now = vi.spyOn(performance, "now");
+  onTestFinished(() => now.mockRestore());
+  const epoch = Date.parse(MockExecutions.T0);
+
+  function start(id: string, startedMs: number, receivedMs: number) {
+    const queued = { ...MockExecutions.queued("c1"), run_id: runId(id) };
+    report(queued);
+    now.mockReturnValue(receivedMs);
+    report({
+      ...queued,
+      state: {
+        status: "running",
+        started_at: new Date(epoch + startedMs).toISOString(),
+      },
+    });
+  }
+
+  start("first", 0, 2000);
+  expect(origin()).toBe(epoch - 2000);
+  start("second", 3000, 3000);
+  expect(origin()).toBe(epoch);
+  start("third", 5000, 6000);
+  expect(origin()).toBe(epoch);
 });

@@ -171,23 +171,19 @@ export function followRunHistory(
       notebookId === null ? undefined : executions.executions;
     if (!readyExecutions || notebookChanged) {
       store.set(timeOriginAtom, null);
-    } else if (
-      previousExecutions &&
-      previousExecutions !== readyExecutions &&
-      store.get(timeOriginAtom) === null
-    ) {
-      // A snapshot or replay can contain an old start time. Sample the local
-      // clock only when this connection observes the transition to running.
+    } else if (previousExecutions && previousExecutions !== readyExecutions) {
+      // Only live starts can date the host clock. Delivery delays lower the
+      // estimate, so keep the largest sample seen on this connection.
       for (const { record } of readyExecutions.values()) {
         if (
           record.state.status === "running" &&
           previousExecutions.get(record.id)?.record.state.status === "queued"
         ) {
-          store.set(
-            timeOriginAtom,
-            parseHostTimestamp(record.state.started_at) - performance.now(),
+          const sample =
+            parseHostTimestamp(record.state.started_at) - performance.now();
+          store.set(timeOriginAtom, (origin) =>
+            origin === null ? sample : Math.max(origin, sample),
           );
-          break;
         }
       }
     }
