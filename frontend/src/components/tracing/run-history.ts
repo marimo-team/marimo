@@ -2,62 +2,46 @@
 
 import type { RunId } from "@marimo-team/client/protocol";
 import { atom, useAtomValue, useSetAtom } from "jotai";
-import {
-  type RetainedRun,
-  type RunHistory,
-  runHistoryAtom,
-} from "./run-history-store";
-
-export const MAX_PREVIEW_LENGTH = 200;
+import { runHistoryAtom } from "./run-history-store";
 
 /** Dismissed runs stay hidden while the host keeps updating them. */
 const dismissedAtom = atom<ReadonlySet<RunId>>(new Set<RunId>());
 
-const listedRunsAtom = atom((get) =>
-  listedRuns(get(runHistoryAtom), get(dismissedAtom)),
-);
+const PURE_MARKDOWN = /^mo\.md\(\s*r?('''|""")/;
 
-/** Dismiss one run, or every run without an id. */
-const dismissRunsAtom = atom(null, (get, set, id?: RunId) => {
-  const history = get(runHistoryAtom);
-  const dismissed = new Set<RunId>(id === undefined ? history.keys() : [id]);
-  for (const previous of get(dismissedAtom)) {
-    // A run the history has dropped cannot return.
-    if (history.has(previous)) {
-      dismissed.add(previous);
+const listedRunsAtom = atom((get) => {
+  const dismissed = get(dismissedAtom);
+  return [...get(runHistoryAtom).values()].filter((run) => {
+    if (dismissed.has(run.id)) {
+      return false;
     }
-  }
-  set(dismissedAtom, dismissed);
+    for (const { record, source } of run.executions.values()) {
+      if (record.cell_id !== null && !PURE_MARKDOWN.test(source ?? "")) {
+        return true;
+      }
+    }
+    return false;
+  });
 });
 
-function isPureMarkdown(source: string | undefined): boolean {
-  return source !== undefined && /^mo\.md\(\s*r?('''|""")/.test(source);
-}
+/** Dismiss one run, or all retained runs when the caller omits the ID. */
+const dismissRunsAtom = atom(null, (get, set, id?: RunId) => {
+  const history = get(runHistoryAtom);
+  // Forget dismissed IDs once their runs have left the history.
+  const dismissed =
+    id === undefined
+      ? history.keys()
+      : [...get(dismissedAtom), id].filter((runId) => history.has(runId));
+  set(dismissedAtom, new Set(dismissed));
+});
 
-/** A run is worth listing once a cell other than pure markdown executes in it. */
-function isListed(run: RetainedRun): boolean {
-  for (const { record, source } of run.executions.values()) {
-    if (record.cell_id !== null && !isPureMarkdown(source)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/** The latest runs the panel lists, newest first. */
-export function listedRuns(
-  history: RunHistory,
-  dismissed: ReadonlySet<RunId>,
-): readonly RetainedRun[] {
-  return [...history.values()].filter(
-    (run) => !dismissed.has(run.id) && isListed(run),
-  );
-}
-
-/** The listed runs and a function that dismisses one of them, or all. */
+/**
+ * Read visible runs, newest first. Call `dismissRuns(id)` to hide one run or
+ * `dismissRuns()` to hide all retained runs, including any still in progress.
+ */
 export function useRunHistory() {
   return {
     runs: useAtomValue(listedRunsAtom),
-    remove: useSetAtom(dismissRunsAtom),
+    dismissRuns: useSetAtom(dismissRunsAtom),
   };
 }
