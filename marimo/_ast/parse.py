@@ -188,11 +188,27 @@ class Extractor:
             else:
                 lineno -= 1
 
+        block_types = (
+            ast.AsyncFunctionDef,
+            ast.FunctionDef,
+            ast.ClassDef,
+            ast.With,
+            ast.AsyncWith,
+        )
+        last_lineno = _none_to_0(node.end_lineno) - 1
+        last_line = self.lines[last_lineno]
+        # AST columns are UTF-8 byte offsets; string slices count characters.
+        end_col_offset: int | None = len(
+            last_line.encode("utf-8")[
+                : _none_to_0(node.end_col_offset)
+            ].decode("utf-8", errors="ignore")
+        )
+        # The AST end offset stops short of a comment on the last line.
+        rest = last_line[end_col_offset:]
+        if isinstance(node, block_types) and rest.lstrip().startswith("#"):
+            end_col_offset = None
         code = self.extract_from_offsets(
-            lineno,
-            col_offset,
-            _none_to_0(node.end_lineno) - 1,
-            _none_to_0(node.end_col_offset),
+            lineno, col_offset, last_lineno, end_col_offset
         )
 
         # Capture trailing comments after the AST's end position for app.function
@@ -202,19 +218,7 @@ class Extractor:
         # node.end_lineno that are at the body indentation level.
         # We append trailing code BEFORE dedenting so both get dedented
         # by the same amount, preserving relative indentation.
-        if (
-            isinstance(
-                node,
-                (
-                    ast.AsyncFunctionDef,
-                    ast.FunctionDef,
-                    ast.ClassDef,
-                    ast.With,
-                    ast.AsyncWith,
-                ),
-            )
-            and len(node.body) > 0
-        ):
+        if isinstance(node, block_types) and len(node.body) > 0:
             end_lineno = _none_to_0(node.end_lineno)
             # Extract actual indentation from the first body line
             # (handles both tabs and spaces)
@@ -343,9 +347,10 @@ class Extractor:
         # If the last value is not a return statement, we need to grab
         # trailing comments.
         if not has_return and not single_line:
-            # Determine leading spaces
-            leading_spaces = len(cell_code) - len(cell_code.lstrip())
-            indent = cell_code[:leading_spaces]
+            # A comment's indentation is not significant; use the first
+            # statement's, matching `fixed_dedent(skip_comments=True)`.
+            first_line = self.lines[node.body[0].lineno - 1]
+            indent = first_line[: len(first_line) - len(first_line.lstrip())]
 
             # Attempt to keep adding lines, and ensure it dedents to the correct
             # level
@@ -373,7 +378,7 @@ class Extractor:
         # produced in _ast.compiler.
         return ParseResult(
             CellDef(
-                code=fixed_dedent(cell_code),
+                code=fixed_dedent(cell_code, skip_comments=True),
                 options=kwargs,
                 lineno=start_lineno - 1,
                 col_offset=node.col_offset + col_offset,

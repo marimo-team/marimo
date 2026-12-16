@@ -2539,3 +2539,49 @@ def test_trailing_comment_on_final_expression_round_trips() -> None:
     )
     assert "    x  # Uses the default renderer\n" in source
     assert MarimoConvert.from_py(source).to_py() == source
+
+
+@pytest.mark.parametrize(
+    ("code", "name"),
+    [
+        ("def f():\n    return 1  # c", "f"),
+        ("def f(): return 1  # c", "f"),
+        ('def f():\n    return "🔥"  # fire', "f"),
+        ("class A:\n    x = 1  # c", "A"),
+        ("import os  # c", SETUP_CELL_NAME),
+        ("  # comment\nx = 1", "_"),
+        ("# if ready:\n    submit()", "_"),
+    ],
+)
+def test_comments_survive_save_and_reload(
+    tmp_path: Path, code: str, name: str
+) -> None:
+    path = tmp_path / "notebook.py"
+    path.write_text(wrap_generate_filecontents([code], [name]))
+    app = load.load_app(path)
+    assert app is not None
+    assert list(app._cell_manager.codes()) == [code]
+
+
+@pytest.mark.parametrize(
+    ("cell", "code"),
+    [
+        ("with app.setup:\n    import os \\\n\n", "import os"),
+        (
+            "@app.cell\ndef _():\n# note\n    x = 1\n    return (x,)\n",
+            "# note\nx = 1",
+        ),
+        ("@app.cell\ndef _():\n# note\n    x = 1\n", "# note\nx = 1"),
+    ],
+)
+def test_hand_edited_cell_reloads_as_code(
+    tmp_path: Path, cell: str, code: str
+) -> None:
+    path = tmp_path / "notebook.py"
+    path.write_text(
+        f"import marimo\n\napp = marimo.App()\n\n{cell}\n\n"
+        'if __name__ == "__main__":\n    app.run()\n'
+    )
+    app = load.load_app(path)
+    assert app is not None
+    assert list(app._cell_manager.codes()) == [code]
