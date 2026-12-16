@@ -198,7 +198,7 @@ class TestHuggingfaceApi:
                     size=1024,
                     last_modified=None,
                     metadata={},
-                    mime_type=None,
+                    mime_type="application/vnd.apache.parquet",
                 )
             ]
         )
@@ -231,7 +231,7 @@ class TestHuggingfaceApi:
                 size=1024,
                 last_modified=None,
                 metadata={},
-                mime_type=None,
+                mime_type="application/vnd.apache.parquet",
             )
         )
 
