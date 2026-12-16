@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Tooltip, TooltipProvider } from "@/components/ui/tooltip";
 import { normalizeName } from "@/core/cells/names";
-import type { ConnectionName } from "@/core/datasets/engines";
+import { type ConnectionName, DUCKDB_ENGINE } from "@/core/datasets/engines";
 import { useAutoGrowInputProps } from "@/hooks/useAutoGrowInputProps";
 import { cellIdState } from "../../cells/state";
 import { formatSQL } from "../../format";
@@ -23,7 +23,7 @@ import {
 } from "../metadata";
 import type { LanguageMetadataOf } from "../types";
 import { getQuotePrefix, MarkdownQuotePrefixTooltip } from "./markdown";
-import { SQLEngineSelect } from "./sql";
+import { SQLEngineSelect, SQLModeSelect } from "./sql";
 
 export function languagePanelInputsChanged(update: ViewUpdate): boolean {
   return (
@@ -102,6 +102,7 @@ export const LanguagePanelComponent: React.FC<{
           cellId={cellId}
         />
         <div className="flex items-center gap-2 ml-auto">
+          {metadata.engine === DUCKDB_ENGINE && <SQLModeSelect />}
           <Tooltip content="Format SQL">
             <Button
               aria-label="Format SQL"

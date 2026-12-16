@@ -26,7 +26,7 @@ from marimo._runtime.commands import (
     ValidateSQLCommand,
 )
 from marimo._sql.engines.duckdb import INTERNAL_DUCKDB_ENGINE
-from marimo._sql.parse import SqlParseResult
+from marimo._sql.parse import SqlCatalogCheckResult, SqlParseResult
 from marimo._types.ids import CellId_t, RequestId, VariableName
 from tests.conftest import MockedKernel
 
@@ -727,57 +727,155 @@ class TestSQLValidate:
             )
         ]
 
-    @pytest.mark.parametrize(
-        ("query", "success"),
-        [("SELECT * FROM missing_table", True), ("SELECT * FROM", False)],
-    )
-    async def test_legacy_catalog_request_only_parses(
-        self, mocked_kernel: MockedKernel, query: str, success: bool
+    async def test_internal_engine_and_valid_query(
+        self, mocked_kernel: MockedKernel
     ) -> None:
-        await mocked_kernel.k.handle_message(
-            ValidateSQLCommand(
-                request_id=RequestId("validate"),
-                engine=INTERNAL_DUCKDB_ENGINE,
-                query=query,
-                only_parse=False,
-            )
+        k = mocked_kernel.k
+        stream = mocked_kernel.stream
+
+        # Internal engine and valid query
+        validate_sql_request = ValidateSQLCommand(
+            request_id=RequestId("1"),
+            engine=INTERNAL_DUCKDB_ENGINE,
+            query="SELECT 1, 2",
+            only_parse=False,
         )
-        result = next(
+        await k.handle_message(validate_sql_request)
+        validate_sql_results = [
             op
-            for op in mocked_kernel.stream.operations
+            for op in stream.operations
             if isinstance(op, ValidateSQLResultNotification)
+        ]
+        assert validate_sql_results[-1] == ValidateSQLResultNotification(
+            request_id=RequestId("1"),
+            parse_result=SqlParseResult(success=True, errors=[]),
+            validate_result=SqlCatalogCheckResult(
+                success=True, error_message=None
+            ),
+            error=None,
         )
-        assert result.error is None
-        assert result.validate_result is None
-        assert result.parse_result is not None
-        assert result.parse_result.success is success
-        assert bool(result.parse_result.errors) is not success
 
-    @pytest.mark.parametrize("only_parse", [True, False])
-    async def test_validation_preserves_pending_default_connection_result(
-        self, mocked_kernel: MockedKernel, only_parse: bool
+    async def test_internal_engine_and_invalid_query(
+        self, mocked_kernel: MockedKernel
     ) -> None:
-        import duckdb
+        k = mocked_kernel.k
+        stream = mocked_kernel.stream
 
-        pending = duckdb.execute("SELECT 42")
-        await mocked_kernel.k.handle_message(
+        # Internal engine and invalid query
+        validate_sql_request = ValidateSQLCommand(
+            request_id=RequestId("2"),
+            engine=INTERNAL_DUCKDB_ENGINE,
+            query="SELECT * FROM t1",
+            only_parse=False,
+        )
+        await k.handle_message(validate_sql_request)
+        validate_sql_results = [
+            op
+            for op in stream.operations
+            if isinstance(op, ValidateSQLResultNotification)
+        ]
+        latest_validate_sql_result = validate_sql_results[-1]
+        assert latest_validate_sql_result.request_id == RequestId("2")
+
+        assert latest_validate_sql_result.parse_result is not None
+        # query is syntactically valid
+        assert latest_validate_sql_result.parse_result.success is True
+        assert len(latest_validate_sql_result.parse_result.errors) == 0
+
+        assert latest_validate_sql_result.validate_result is not None
+        assert latest_validate_sql_result.validate_result.success is False
+        assert (
+            latest_validate_sql_result.validate_result.error_message
+            is not None
+        )
+        assert latest_validate_sql_result.error is None
+
+        stream.operations.clear()
+
+    @pytest.mark.parametrize(
+        ("query", "only_parse"),
+        [
+            ("SELECT * FROM df", True),
+            ("SELECT * FROM", True),
+            ("SELECT * FROM df", False),
+            ("SELECT * FROM missing_table", False),
+        ],
+    )
+    async def test_validation_does_not_block_default_engine_cells(
+        self, mocked_kernel: MockedKernel, query: str, only_parse: bool
+    ) -> None:
+        """The editor validates SQL while typing, and the next run must work.
+
+        Validation queries the default DuckDB connection, which cells on the
+        default engine share. DuckDB 2 rejects queries on a connection while
+        an earlier result from it is unfinished.
+        """
+        k = mocked_kernel.k
+        await k.run(
+            [
+                ExecuteCellCommand(
+                    cell_id=CellId_t("0"),
+                    code="import marimo as mo\nimport polars as pl",
+                ),
+                ExecuteCellCommand(
+                    cell_id=CellId_t("1"),
+                    code="df = pl.DataFrame({'a': [1, 2, 3]})",
+                ),
+            ]
+        )
+
+        await k.handle_message(
             ValidateSQLCommand(
                 request_id=RequestId("validate"),
-                engine=INTERNAL_DUCKDB_ENGINE,
-                query="SELECT * FROM missing_table",
+                query=query,
                 only_parse=only_parse,
+                engine=None if only_parse else INTERNAL_DUCKDB_ENGINE,
                 dialect="duckdb" if only_parse else None,
             )
         )
-        assert pending.fetchall() == [(42,)]
-        result = next(
-            op
-            for op in mocked_kernel.stream.operations
-            if isinstance(op, ValidateSQLResultNotification)
+        await k.run(
+            [
+                ExecuteCellCommand(
+                    cell_id=CellId_t("2"),
+                    code="result = mo.sql('SELECT * FROM df')",
+                )
+            ]
         )
-        assert result == ValidateSQLResultNotification(
-            request_id=RequestId("validate"),
-            parse_result=SqlParseResult(success=True, errors=[]),
+
+        assert k.globals["result"].shape == (3, 1)
+
+    async def test_other_engine_and_valid_query(
+        self,
+        mocked_kernel: MockedKernel,
+        connection_requests: list[ExecuteCellCommand],
+    ) -> None:
+        k = mocked_kernel.k
+        stream = mocked_kernel.stream
+
+        # Handle other engines
+        await k.run(connection_requests)
+        validate_sql_request = ValidateSQLCommand(
+            request_id=RequestId("3"),
+            engine=SQLITE_CONN,
+            query="SELECT 1, 2",
+            only_parse=False,
+        )
+        await k.handle_message(validate_sql_request)
+        validate_sql_results = [
+            op
+            for op in stream.operations
+            if isinstance(op, ValidateSQLResultNotification)
+        ]
+        assert (
+            validate_sql_results[-1]
+            == ValidateSQLResultNotification(
+                request_id=RequestId("3"),
+                parse_result=None,  # Currently does not support parse errors for non-duckdb engines
+                validate_result=SqlCatalogCheckResult(
+                    success=True, error_message=None
+                ),
+                error=None,
+            )
         )
 
     async def test_only_parse_with_no_dialect(
@@ -807,7 +905,7 @@ class TestSQLValidate:
             request_id=RequestId("4"),
             parse_result=None,
             validate_result=None,
-            error="Dialect is required for SQL validation",
+            error="Dialect is required when only parsing",
         )
 
     async def test_only_parse_unsupported_dialect(
@@ -870,6 +968,23 @@ class TestSQLValidate:
             error=None,
         )
 
+    async def test_only_parse_preserves_pending_default_connection_result(
+        self, mocked_kernel: MockedKernel
+    ) -> None:
+        import duckdb
+
+        pending = duckdb.execute("SELECT 42")
+        await mocked_kernel.k.handle_message(
+            ValidateSQLCommand(
+                request_id=RequestId("validate"),
+                engine=INTERNAL_DUCKDB_ENGINE,
+                query="SELECT * FROM missing_table",
+                only_parse=True,
+                dialect="duckdb",
+            )
+        )
+        assert pending.fetchall() == [(42,)]
+
     async def test_validate_but_no_engine(
         self,
         mocked_kernel: MockedKernel,
@@ -896,5 +1011,5 @@ class TestSQLValidate:
             request_id=RequestId("7"),
             parse_result=None,
             validate_result=None,
-            error="Dialect is required for SQL validation",
+            error="Engine is required for validating catalog",
         )

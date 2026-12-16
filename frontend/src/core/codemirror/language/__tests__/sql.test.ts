@@ -32,6 +32,7 @@ import type { PlaceholderType } from "../../config/types";
 import { SQL_IDENTIFIER } from "../languages/sql/completion-builder";
 import { tablesCompletionSource } from "../languages/sql/completion-sources";
 import { TestSQLCompletionStore } from "../languages/sql/completion-store";
+import * as sqlMode from "../languages/sql/sql-mode";
 import {
   exportedForTesting,
   SQLLanguageAdapter,
@@ -1152,8 +1153,9 @@ describe("CustomSqlParser", () => {
     });
   };
 
-  it("requests parse-only validation for built-in DuckDB", async () => {
+  it("uses backend DuckDB validation", async () => {
     vi.useFakeTimers();
+    vi.spyOn(sqlMode, "getSQLMode").mockReturnValue("validate");
     const error = {
       message: "Backend syntax error",
       line: 1,
@@ -1190,13 +1192,14 @@ describe("CustomSqlParser", () => {
     expect(request).toHaveBeenCalledWith({
       dialect: "DuckDB",
       engine: DUCKDB_ENGINE,
-      onlyParse: true,
+      onlyParse: false,
       query: "SELECT",
     });
   });
 
   it("resolves superseded validation requests instead of leaving them pending", async () => {
     vi.useFakeTimers();
+    vi.spyOn(sqlMode, "getSQLMode").mockReturnValue("validate");
     const error = {
       message: "Backend syntax error",
       line: 1,
@@ -1236,8 +1239,9 @@ describe("CustomSqlParser", () => {
     await expect(second).resolves.toEqual([error]);
   });
 
-  it("requests parse-only validation for a named DuckDB connection", async () => {
+  it("uses backend validation for a named DuckDB connection", async () => {
     vi.useFakeTimers();
+    vi.spyOn(sqlMode, "getSQLMode").mockReturnValue("validate");
     const query =
       'INSERT OR IGNORE INTO "rebalance-dates" (Timestamp) VALUES (CURRENT_TIMESTAMP);';
     const error = {

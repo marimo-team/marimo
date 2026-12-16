@@ -538,6 +538,18 @@ Click on the paint roller icon at the bottom right of the SQL cell to format you
   </figure>
 </div>
 
+**SQL Mode**
+
+For In-Memory DuckDB, marimo offers a Validate mode that will validate your SQL as you write it.
+
+<figure>
+<video autoplay muted loop playsinline width="600px" align="center">
+    <source src="/_static/docs-sql-validate-mode.mp4" type="video/mp4">
+</video>
+</figure>
+
+Under the hood, this runs a debounced query in EXPLAIN mode and returns the parsed errors.
+
 ## Interactive tutorial
 
 For an interactive tutorial, run

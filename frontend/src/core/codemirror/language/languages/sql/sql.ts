@@ -5,7 +5,12 @@ import { insertTab } from "@codemirror/commands";
 import { type SQLNamespace, sql } from "@codemirror/lang-sql";
 import type { EditorState, Extension } from "@codemirror/state";
 import { Compartment } from "@codemirror/state";
-import { EditorView, keymap } from "@codemirror/view";
+import {
+  EditorView,
+  keymap,
+  ViewPlugin,
+  type ViewUpdate,
+} from "@codemirror/view";
 import {
   aliasColumnCompletionSource,
   createCteCompletionSource,
@@ -22,6 +27,7 @@ import {
 import { DuckDBDialect } from "@marimo-team/codemirror-sql/dialects";
 import { type SQLMetadata, SQLParser } from "@marimo-team/smart-cells";
 import type { CellId } from "@/core/cells/ids";
+import { cellIdState } from "@/core/codemirror/cells/state";
 import type { PlaceholderType } from "@/core/codemirror/config/types";
 import type {
   CompletionConfig,
@@ -39,6 +45,7 @@ import {
 } from "@/core/datasets/engines";
 import { ValidateSQL } from "@/core/datasets/request-registry";
 import type { HotkeyProvider } from "@/core/hotkeys/hotkeys";
+import type { ValidateSQLResult } from "@/core/kernel/messages";
 import { store } from "@/core/state/jotai";
 import { resolvedThemeAtom } from "@/theme/useTheme";
 import { logNever } from "@/utils/assertNever";
@@ -47,11 +54,16 @@ import { variableCompletionSource } from "../../embedded/embedded-python";
 import { languageMetadataField } from "../../metadata";
 import type { LanguageAdapter } from "../../types";
 import {
+  clearSqlValidationError,
+  setSqlValidationError,
+} from "./banner-validation-errors";
+import {
   customKeywordCompletionSource,
   literalSQLCompletions,
   tablesCompletionSource,
 } from "./completion-sources";
 import { SCHEMA_CACHE } from "./completion-store";
+import { getSQLMode, type SQLMode } from "./sql-mode";
 import { isKnownDialect } from "./utils";
 
 const DEFAULT_DIALECT = DuckDBDialect;
@@ -89,6 +101,11 @@ function getLatestEngine(): ConnectionName {
 export class SQLLanguageAdapter implements LanguageAdapter<SQLLanguageAdapterMetadata> {
   private parser = new SQLParser();
   public readonly type = "sql";
+  public sqlModeEnabled: boolean;
+
+  public constructor() {
+    this.sqlModeEnabled = true;
+  }
 
   public get defaultMetadata(): SQLLanguageAdapterMetadata {
     return {
@@ -247,6 +264,10 @@ export class SQLLanguageAdapter implements LanguageAdapter<SQLLanguageAdapterMet
           }
         }),
       );
+    }
+
+    if (this.sqlModeEnabled) {
+      extensions.push(sqlValidationExtension());
     }
 
     return extensions;
@@ -411,12 +432,12 @@ class CustomSqlParser extends NodeSqlParser {
         }
 
         try {
-          const result = await ValidateSQL.request({
-            onlyParse: true,
-            engine,
-            dialect,
-            query: sql,
-          });
+          // For validate mode, we run EXPLAIN queries on the engine, which can be
+          // expensive for remote databases. So, we only run for internal engines.
+          const sqlMode = INTERNAL_SQL_ENGINES.has(engine)
+            ? getSQLMode()
+            : "default";
+          const result = await validateSQL(sql, engine, dialect, sqlMode);
           if (result.error) {
             Logger.error("Failed to validate SQL", { error: result.error });
             this.resolvePendingValidation([]);
@@ -636,6 +657,117 @@ function connectionNameToParserDialect(
       logNever(dialect);
       return null;
   }
+}
+
+const SQL_VALIDATION_DEBOUNCE_MS = 300;
+
+/**
+ * Custom extension to run SQL queries in EXPLAIN mode on keypress.
+ */
+function sqlValidationExtension(): Extension {
+  return ViewPlugin.define((view) => {
+    let debounceTimeout: number | undefined;
+    let lastValidationRequest: string | null = null;
+    const cellId = view.state.facet(cellIdState);
+
+    return {
+      update(update: ViewUpdate) {
+        // Only run validation if the document has changed
+        // The extension only runs on keypress, so we don't need to check for focus
+        // This lets AI completions / external calls trigger validation
+        if (!update.docChanged) {
+          return;
+        }
+
+        const sqlMode = getSQLMode();
+        if (sqlMode === "default") {
+          return;
+        }
+
+        const metadata = getSQLMetadata(update.state);
+        const connectionName = metadata.engine;
+
+        // Currently only DuckDB is supported
+        if (!INTERNAL_SQL_ENGINES.has(connectionName)) {
+          return;
+        }
+
+        const sqlContent = update.state.doc.toString();
+
+        if (debounceTimeout) {
+          window.clearTimeout(debounceTimeout);
+        }
+
+        debounceTimeout = window.setTimeout(async () => {
+          // Skip if the SQL content has not changed
+          if (lastValidationRequest === sqlContent) {
+            return;
+          }
+
+          lastValidationRequest = sqlContent;
+
+          if (sqlContent === "") {
+            clearSqlValidationError(cellId);
+            return;
+          }
+
+          try {
+            const dialect = connectionNameToParserDialect(connectionName);
+            const result = await validateSQL(
+              sqlContent,
+              connectionName,
+              dialect,
+              sqlMode,
+            );
+            const validateResult = result.validate_result;
+
+            if (validateResult?.error_message) {
+              setSqlValidationError({
+                cellId,
+                errorMessage: validateResult.error_message,
+                dialect,
+              });
+            } else {
+              clearSqlValidationError(cellId);
+            }
+          } catch (error) {
+            Logger.error("Failed to validate SQL", { error });
+          }
+        }, SQL_VALIDATION_DEBOUNCE_MS);
+      },
+
+      // Remove side-effects on plugin removal
+      destroy() {
+        if (debounceTimeout) {
+          window.clearTimeout(debounceTimeout);
+        }
+        clearSqlValidationError(cellId);
+      },
+    };
+  });
+}
+
+/**
+ * Determine if we should only parse or validate an SQL query.
+ * The endpoint is cached, so we should use the same mode for all validation requests.
+ */
+async function validateSQL(
+  sql: string,
+  engine: string,
+  dialect: ParserDialects | null,
+  sqlMode: SQLMode,
+): Promise<ValidateSQLResult> {
+  const result = await ValidateSQL.request({
+    onlyParse: sqlMode === "default",
+    engine,
+    dialect,
+    query: sql,
+  });
+
+  if (result.error) {
+    throw new Error(result.error);
+  }
+  return result;
 }
 
 export const exportedForTesting = {

@@ -94,6 +94,7 @@ import { RunButton } from "./cell/RunButton";
 import { StagedAIDeletionMarker } from "./cell/StagedAICell";
 import { useRunCell } from "./cell/useRunCells";
 import { cellDomProps } from "./common";
+import { SqlValidationErrorBanner } from "./errors/sql-validation-errors";
 import { focusCellEditor } from "./navigation/focus-utils";
 import { useCellNavigationProps } from "./navigation/navigation";
 import { type OnRefactorWithAI, OutputArea } from "./Output";
@@ -718,6 +719,12 @@ const EditableCellComponent = ({
               showButton={canDelete && isCellCodeShown}
             />
           </div>
+          {!isPresenting && (
+            <SqlValidationErrorBanner
+              cellId={cellId}
+              hide={errored && !isStaleCell}
+            />
+          )}
           {cellOutput === "below" && (outputArea || emptyMarkdownPlaceholder)}
           {!isPresenting && reusable && (
             <ReusableDefinitionBadge finding={reusable} />

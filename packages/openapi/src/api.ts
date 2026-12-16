@@ -7474,14 +7474,15 @@ export interface components {
      * ValidateSQLCommand
      * @description Validate an SQL query.
      *
-     *     Checks SQL syntax without planning or executing the query.
+     *     Checks if an SQL query is valid by parsing against a dialect (no DB connection)
+     *     or validating against an actual database.
      *
      *     Attributes:
      *         request_id: Unique identifier for this request.
      *         query: SQL query to validate.
-     *         only_parse: Legacy flag. Both values now trigger syntax checks only.
-     *         engine: SQL engine used to infer dialect for legacy catalog check requests.
-     *         dialect: SQL dialect for parsing.
+     *         only_parse: If True, only parse using dialect. If False, validate against DB.
+     *         engine: SQL engine (required if only_parse is False).
+     *         dialect: SQL dialect for parsing (required if only_parse is True).
      */
     ValidateSQLCommand: {
       /** @default null */

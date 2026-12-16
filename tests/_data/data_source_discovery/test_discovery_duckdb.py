@@ -420,33 +420,44 @@ async def test_validation_leaves_quack_server_unchanged(
 ) -> None:
     import duckdb
 
+    async def validate(query: str) -> None:
+        await mocked_kernel.k.handle_message(
+            ValidateSQLCommand(
+                request_id=RequestId("validate"),
+                engine=INTERNAL_DUCKDB_ENGINE,
+                query=query,
+                only_parse=False,
+            )
+        )
+        result = next(
+            op
+            for op in reversed(mocked_kernel.stream.operations)
+            if isinstance(op, ValidateSQLResultNotification)
+        )
+        assert result == ValidateSQLResultNotification(
+            request_id=RequestId("validate"),
+            parse_result=SqlParseResult(success=True, errors=[]),
+        )
+
     uri, server, extension_directory = quack_server
     with duckdb.connect(
         config={"extension_directory": extension_directory}
     ) as con:
-        con.execute("LOAD quack")
-        con.execute("ATTACH ? AS remote (TYPE quack, TOKEN ?)", [uri, TOKEN])
         previous_default = duckdb.default_connection()
         duckdb.set_default_connection(con)
         try:
+            await validate(f"FROM quack_query('{uri}', 'SELECT 42')")
+            assert con.execute(
+                "SELECT loaded, current_setting('autoload_known_extensions') "
+                "FROM duckdb_extensions() WHERE extension_name = 'quack'"
+            ).fetchone() == (False, True)
+
+            con.execute("LOAD quack")
+            con.execute(
+                "ATTACH ? AS remote (TYPE quack, TOKEN ?)", [uri, TOKEN]
+            )
             query = "INSERT INTO remote.main.calls VALUES (42)"
-            await mocked_kernel.k.handle_message(
-                ValidateSQLCommand(
-                    request_id=RequestId("validate"),
-                    engine=INTERNAL_DUCKDB_ENGINE,
-                    query=query,
-                    only_parse=False,
-                )
-            )
-            result = next(
-                op
-                for op in mocked_kernel.stream.operations
-                if isinstance(op, ValidateSQLResultNotification)
-            )
-            assert result == ValidateSQLResultNotification(
-                request_id=RequestId("validate"),
-                parse_result=SqlParseResult(success=True, errors=[]),
-            )
+            await validate(query)
             assert server.execute("SELECT n FROM calls").fetchall() == []
 
             con.execute(query)
