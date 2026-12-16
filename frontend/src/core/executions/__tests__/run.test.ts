@@ -145,7 +145,8 @@ describe("runCells", () => {
 
   function runBeforeRuntime() {
     const replica = MockExecutions.seed(store, [], null, documentOf());
-    store.set(replica.backendAtom, fakeBackend({ run, expectsRuntime: true }));
+    store.set(replica.backendAtom, fakeBackend({ run }));
+    store.set(replica.sessionAttachedAtom, false);
     const { retry } = model();
     return { replica, retry, pending: runCells(store, [C1]) };
   }
@@ -163,6 +164,9 @@ describe("runCells", () => {
     expect(run).not.toHaveBeenCalled();
 
     store.set(replica.runtimeAtom, MockExecutions.runtime());
+    await Promise.resolve();
+    expect(retry).not.toHaveBeenCalled();
+    store.set(replica.sessionAttachedAtom, true);
     await pending;
     expect(retry).toHaveBeenCalledOnce();
     expect(run).toHaveBeenCalledExactlyOnceWith("n1", { cells: [{ id: C1 }] });
@@ -261,6 +265,7 @@ describe("runCells", () => {
           outcome,
         }),
       );
+      store.set(replica.sessionAttachedAtom, true);
       await pending;
 
       expect(run).not.toHaveBeenCalled();

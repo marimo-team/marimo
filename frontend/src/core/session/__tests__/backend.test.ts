@@ -74,11 +74,7 @@ describe("createEditorBackend", () => {
     );
     const opened = sockets();
     vi.stubGlobal("fetch", fetch);
-    const backend = createEditorBackend(chosen);
-    expect(backend.expectsRuntime === true).toBe(
-      expected === "fetch" || expected === "socket",
-    );
-    const events = new NotebookEvents(backend.transport);
+    const events = new NotebookEvents(createEditorBackend(chosen).transport);
     await vi.waitFor(() =>
       expect(
         {

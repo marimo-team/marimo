@@ -1011,7 +1011,52 @@ def test_reopen_does_not_attach_to_the_previous_runtime(
         if resume:
             assert opening[0]["event"] == "reset"
         assert any(e["event"] == "document" for e in opening)
-        assert not any(e["event"] == "runtime" for e in opening)
+        assert opening[-2] == {
+            "event": "marimo.session",
+            "data": {"attached": False},
+        }
         runtime = receive_event(socket, "runtime")["runtime"]
         assert runtime["state"]["status"] == "starting"
         receive_notification(socket, "kernel-ready")
+
+
+def test_editor_joins_a_runtime_started_by_the_host(
+    client: TestClient,
+    editor_host: SessionBridge,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    manager = get_session_manager(client)
+    create_session = manager._create_session
+    release = asyncio.Event()
+
+    async def delayed_startup(*args: Any) -> Any:
+        await release.wait()
+        return await create_session(*args)
+
+    monkeypatch.setattr(manager, "_create_session", delayed_startup)
+    assert client.portal is not None
+    (notebook_id,) = editor_host.host.notebooks
+    notebook = client.portal.call(editor_host.host.notebook, notebook_id)
+    client.portal.call(notebook.start)
+    url = "/ws?session_id=s1&access_token=fake-token"
+    with client.websocket_connect(url) as socket:
+        opening = socket_snapshot(socket)
+        runtime = next(
+            e["data"]["runtime"] for e in opening if e["event"] == "runtime"
+        )
+        assert runtime["state"]["status"] == "starting"
+        assert opening[-2] == {
+            "event": "marimo.session",
+            "data": {"attached": False},
+        }
+        assert manager.get_session(SessionId("s1")) is None
+        client.portal.call(release.set)
+        assert receive_event(socket, "marimo.session") == {"attached": True}
+        session = manager.get_session(SessionId("s1"))
+        assert session is not None
+        assert session.room.get_consumer(ConsumerId("s1")) is not None
+
+    with client.websocket_connect(url) as socket:
+        socket_snapshot(socket)
+        assert receive_event(socket, "marimo.session") == {"attached": True}
+        assert session.room.get_consumer(ConsumerId("s1")) is not None

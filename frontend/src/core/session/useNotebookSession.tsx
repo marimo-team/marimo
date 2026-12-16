@@ -418,7 +418,10 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
         documentAtom: replica.documentAtom,
         shownDocumentAtom: replica.shownDocumentAtom,
         backendAtom: replica.backendAtom,
-        waitForSession: (signal) => waitForRuntime(store, "attached", signal),
+        session: {
+          attached: replica.sessionAttachedAtom,
+          wait: (signal) => waitForRuntime(store, "attached", signal),
+        },
       }),
     [store, replica],
   );

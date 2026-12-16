@@ -18,7 +18,7 @@ import {
 } from "@/core/notebook/replica/__tests__/fixtures";
 import { ConnectionState, WebSocketClosedReason } from "../types";
 
-function setup() {
+function setup(initialCode = "local") {
   const store = createStore();
   const replica = MockExecutions.seed(store, [], null, document());
   const edit = vi.fn<FakeEdit>(async () => {
@@ -30,18 +30,22 @@ function setup() {
       data: { document: confirmed.revision, cells: {} },
     };
   });
-  store.set(replica.backendAtom, fakeBackend({ edit, expectsRuntime: true }));
+  store.set(replica.backendAtom, fakeBackend({ edit }));
+  store.set(replica.sessionAttachedAtom, false);
   const model = createDocumentModel({
     store,
     documentAtom: replica.documentAtom,
     shownDocumentAtom: replica.shownDocumentAtom,
     backendAtom: replica.backendAtom,
-    waitForSession: (signal) => waitForRuntime(store, "attached", signal),
+    session: {
+      attached: replica.sessionAttachedAtom,
+      wait: (signal) => waitForRuntime(store, "attached", signal),
+    },
   });
   const controller = new AbortController();
   onTestFinished(() => controller.abort());
   model.start({ signal: controller.signal });
-  store.set(model.editAtom, (tx) => tx.setCode(cellId("c1"), "local"));
+  store.set(model.editAtom, (tx) => tx.setCode(cellId("c1"), initialCode));
   return { store, replica, model, edit, controller };
 }
 
@@ -57,17 +61,12 @@ it.each<Protocol.RuntimeState>([
 ])(
   "holds edits until the session attaches even if the runtime is $status",
   async (state) => {
-    vi.useFakeTimers();
-    onTestFinished(() => {
-      vi.useRealTimers();
-    });
     const { store, replica, model, edit } = setup();
-    // The background edit and the explicit save join the same drain.
-    await vi.advanceTimersToNextTimerAsync();
-    const saving = model.flush();
-    expect(edit).not.toHaveBeenCalled();
-
     store.set(replica.runtimeAtom, MockExecutions.runtime(state));
+    const saving = model.flush();
+    await Promise.resolve();
+    expect(edit).not.toHaveBeenCalled();
+    store.set(replica.sessionAttachedAtom, true);
     await saving;
     expect(edit).toHaveBeenCalledOnce();
     expect(store.get(model.documentAtom)?.cells.get(cellId("c1"))?.code).toBe(
@@ -82,7 +81,7 @@ it("cancels a save before attachment when the editor closes", async () => {
   await Promise.resolve();
   controller.abort();
   await expect(saving).rejects.toBe(controller.signal.reason);
-  store.set(replica.runtimeAtom, MockExecutions.runtime());
+  store.set(replica.sessionAttachedAtom, true);
   expect(edit).not.toHaveBeenCalled();
 });
 
@@ -100,13 +99,16 @@ it("keeps a permission denial after attachment without resubmitting", async () =
   const saving = model.flush();
   await Promise.resolve();
   expect(edit).not.toHaveBeenCalled();
-  store.set(replica.runtimeAtom, MockExecutions.runtime());
+  store.set(replica.sessionAttachedAtom, true);
   await expect(saving).rejects.toThrow("Forbidden");
+  store.set(replica.sessionAttachedAtom, false);
+  store.set(replica.sessionAttachedAtom, true);
+  await expect(model.flush()).rejects.toThrow("Forbidden");
   expect(edit).toHaveBeenCalledOnce();
 });
 
-it("keeps a draft when the connection closes before the batch drains", async () => {
-  const { store, replica, model, edit } = setup();
+it("flushes the latest draft after reconnect without an explicit retry", async () => {
+  const { store, replica, model, edit } = setup("partial");
   const saving = model.flush();
   store.set(replica.notebookAtom, null);
   store.set(replica.connectionAtom, {
@@ -117,12 +119,35 @@ it("keeps a draft when the connection closes before the batch drains", async () 
   await expect(saving).rejects.toThrow("disconnected");
   expect(edit).not.toHaveBeenCalled();
   expect(store.get(model.documentAtom)?.cells.get(cellId("c1"))?.code).toBe(
-    "local",
+    "partial",
   );
 
   store.set(replica.connectionAtom, { state: ConnectionState.OPEN });
   store.set(replica.notebookAtom, MockExecutions.notebook());
-  store.set(replica.runtimeAtom, MockExecutions.runtime());
-  await model.retry();
+  store.set(replica.sessionAttachedAtom, true);
+  store.set(model.editAtom, (tx) => tx.setCode(cellId("c1"), "local"));
+  await model.flush();
   expect(edit).toHaveBeenCalledOnce();
+  expect(edit.mock.calls[0][1]).toMatchObject([{ cell: { code: "local" } }]);
+});
+
+it("resumes an unsent draft automatically after a dropped connection", async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { store, replica, model, edit } = setup();
+  const saving = model.flush();
+  await Promise.resolve();
+  store.set(replica.notebookAtom, null);
+  await expect(saving).rejects.toThrow("disconnected");
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(edit).not.toHaveBeenCalled();
+  expect(store.get(model.syncStatusAtom).status).toBe("pending");
+  store.set(replica.notebookAtom, MockExecutions.notebook());
+  store.set(replica.sessionAttachedAtom, true);
+  await vi.advanceTimersToNextTimerAsync();
+  expect(edit).toHaveBeenCalledOnce();
+  await model.flush();
+  expect(store.get(model.syncStatusAtom).status).toBe("idle");
 });

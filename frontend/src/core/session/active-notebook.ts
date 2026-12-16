@@ -31,14 +31,10 @@ export const activeNotebookBackendAtom = atom((get) => {
   return replica === null ? null : get(replica.backendAtom);
 });
 
-/** The server can send a notebook snapshot before the session attaches. */
-export const awaitingRuntimeAtom = atom((get) => {
+/** The server can send a notebook snapshot before this session attaches. */
+export const awaitingSessionAtom = atom((get) => {
   const replica = get(activeNotebookReplicaAtom);
-  return (
-    replica !== null &&
-    get(replica.backendAtom)?.expectsRuntime === true &&
-    get(replica.runtimeAtom) === null
-  );
+  return replica !== null && !get(replica.sessionAttachedAtom);
 });
 
 /**

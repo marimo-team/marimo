@@ -184,6 +184,22 @@ async def _expect_close(
     assert json.loads(event["data"]) == {"code": code, "reason": reason}
 
 
+async def test_sse_session_attachment_is_connection_scoped(
+    client: TestClient,
+) -> None:
+    query = SSE_QUERY + "&kinds=marimo.session"
+    for _ in range(2):
+        async with _connect(client, query) as connection:
+            waiting = await connection.next_event()
+            assert waiting["event"] == "marimo.session"
+            assert json.loads(waiting["data"]) == {"attached": False}
+            assert (await connection.next_event())["event"] == "ready"
+            attached = await connection.next_event()
+            assert attached["event"] == "marimo.session"
+            assert json.loads(attached["data"]) == {"attached": True}
+            assert "id" not in attached
+
+
 async def test_sse_kernel_ready(client: TestClient) -> None:
     async with _connect(client) as connection:
         event = await connection.next_notification()

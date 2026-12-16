@@ -26,7 +26,6 @@ import { getNotebook } from "../cells/cells";
 import { notebookCells } from "../cells/utils";
 import { formatAll } from "../codemirror/format";
 import { autoSaveConfigAtom } from "../config/config";
-import { waitForRuntime } from "../executions/atoms";
 import { useAutoExport } from "../export/hooks";
 import { getSerializedLayout } from "../layout/layout";
 import { layoutStateAtom } from "../layout/state";
@@ -39,6 +38,7 @@ import { useFilename, useUpdateFilename } from "./filename";
 import { useNotebookDocumentSave } from "./document";
 import { documentVersionAtom, needsSaveAtom, savedLayoutAtom } from "./state";
 import { useAutoSave } from "./useAutoSave";
+import { useWaitForSave } from "./useWaitForSave";
 
 let notebookSaveQueue: Promise<void> = Promise.resolve();
 
@@ -103,28 +103,15 @@ export const SaveComponent = () => {
 export function useSaveNotebook() {
   const { saveLayout } = useRequestClient();
   const saveDocument = useNotebookDocumentSave();
-  const { openModal, closeModal, openAlert } = useImperativeModal();
+  const { openModal, closeModal } = useImperativeModal();
+  const waitForSave = useWaitForSave();
   const updateFilename = useUpdateFilename();
   const store = useStore();
 
   // Save the notebook the host has a file for.
   const saveNotebook = useEvent((userInitiated: boolean) =>
     enqueueNotebookSave(async () => {
-      if (store.get(connectionAtom).state !== ConnectionState.OPEN) {
-        openAlert("Failed to save notebook: not connected to a kernel.");
-        return;
-      }
-
-      // Formatting and layout writes need the session before the document flush.
-      try {
-        await waitForRuntime(store, "attached");
-      } catch (error) {
-        openAlert(`Failed to save notebook: ${prettyError(error)}`);
-        return;
-      }
-
-      // The host may not let this consumer edit, or may not have said yet.
-      if (!store.get(canEditAtom)) {
+      if (!(await waitForSave())) {
         return;
       }
 

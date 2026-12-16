@@ -13,6 +13,7 @@ if TYPE_CHECKING:
 
 OBJECT_KINDS = frozenset(get_args(get_args(protocol.ObjectKind)[0])) | {
     "marimo",
+    "marimo.session",
     *extensions.KINDS,
 }
 

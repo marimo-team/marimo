@@ -112,7 +112,6 @@ export function createEditorBackend(
 function server(options: EditorBackendOptions): NotebookBackend {
   const url = afterStartup(options);
   return {
-    expectsRuntime: true,
     transport:
       options.transportType === "sse"
         ? sessionSse(url, options.headers)

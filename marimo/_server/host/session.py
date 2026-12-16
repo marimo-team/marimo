@@ -25,6 +25,8 @@ from marimo._server.codes import WebSocketCloseReason, WebSocketCodes
 from marimo._server.host.events import (
     EditorNotifications,
     MarimoEvent,
+    SessionEvent,
+    SessionStatus,
     serialize_event,
     serialize_sse_event,
 )
@@ -171,19 +173,28 @@ class SessionEventStream(SessionHandler):
             self.cursor, notebook_id=notebook.id, kinds=self.kinds
         )
         for event in initial:
-            # A notebook outlives its session. The editor waits for the new
-            # runtime before sending edits, so don't advertise the old one.
-            if (
-                new_session
-                and isinstance(event.event, protocol.RuntimeEvent)
-                and isinstance(event.event.record.state, protocol.RuntimeEnded)
-            ):
-                continue
+            # Hosts without sessions can act at ready. Advertise our extra
+            # wait before publishing the snapshot, including on reconnect.
+            if isinstance(event.event, protocol.ReadyEvent):
+                self._queue_session_status(attached=False)
             self._queue_host_event(event)
+
+    def _queue_session_status(self, *, attached: bool) -> None:
+        # The connection owns this state. Never put it in the replay log.
+        if self.notebook is None:
+            return
+        event = RoutedEvent(
+            SessionEvent(SessionStatus(attached=attached)),
+            notebook_id=self.notebook.id,
+        )
+        if event.wanted(self.kinds):
+            self._events.put_nowait(event)
 
     async def _listen(self, startup: asyncio.Task[None]) -> None:
         try:
             await startup
+            if self._session is not None:
+                self._queue_session_status(attached=True)
             self._check_status_update()
             await self._wait_for_disconnect()
         except asyncio.CancelledError:

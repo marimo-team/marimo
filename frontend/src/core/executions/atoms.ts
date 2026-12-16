@@ -21,7 +21,7 @@ import { atomWithSelectedInputs } from "@/core/state/atom-with-selected-inputs";
 import {
   activeNotebookReplicaAtom,
   activeNotebookFrameAtom,
-  awaitingRuntimeAtom,
+  awaitingSessionAtom,
 } from "@/core/session/active-notebook";
 import { Functions } from "@/utils/functions";
 import { type CellFreshnessInputs, freshnessOf } from "./freshness";
@@ -502,7 +502,7 @@ function runtimeReadiness(
     return { refused: "The notebook is disconnected" };
   }
   // A run requested during reconnect still needs its first snapshot.
-  if (shown === null || get(awaitingRuntimeAtom)) {
+  if (shown === null || get(awaitingSessionAtom)) {
     return "waiting";
   }
   // Editing needs the session, even when its kernel has stopped.

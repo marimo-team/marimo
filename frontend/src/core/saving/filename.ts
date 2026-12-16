@@ -1,15 +1,15 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { useAtom, useAtomValue, useSetAtom } from "jotai";
+import { useAtomValue, useSetAtom } from "jotai";
 import useEvent from "react-use-event-hook";
 import { useImperativeModal } from "@/components/modal/ImperativeModal";
+import { prettyError } from "@/utils/errors";
 import { Paths } from "@/utils/paths";
 import { updateQueryParams } from "@/utils/urls";
 import { getAppConfig } from "../config/config";
 import { KnownQueryParams } from "../constants";
-import { connectionAtom } from "../network/connection";
 import { useRequestClient } from "../network/requests";
-import { ConnectionState } from "../session/types";
+import { useWaitForSave } from "./useWaitForSave";
 import { filenameAtom } from "./file-state";
 
 export function useFilename() {
@@ -17,39 +17,25 @@ export function useFilename() {
 }
 
 export function useUpdateFilename() {
-  const [connection] = useAtom(connectionAtom);
+  const waitForSave = useWaitForSave();
   const setFilename = useSetAtom(filenameAtom);
   const { openAlert } = useImperativeModal();
   const { sendRename } = useRequestClient();
 
-  const handleFilenameChange = useEvent(async (name: string) => {
-    const appConfig = getAppConfig();
-    if (connection.state !== ConnectionState.OPEN) {
-      openAlert("Failed to save notebook: not connected to a kernel.");
+  return useEvent(async (name: string) => {
+    if (!(await waitForSave())) {
       return null;
     }
-
-    updateQueryParams((params) => {
-      if (name === null) {
-        params.delete(KnownQueryParams.filePath);
-      } else {
-        params.set(KnownQueryParams.filePath, name);
-      }
-    });
-
-    return sendRename({ filename: name })
-      .then(() => {
-        setFilename(name);
-        // Set document title: app_title takes precedence, then filename, then default
-        document.title =
-          appConfig.app_title || Paths.basename(name) || "Untitled Notebook";
-        return name;
-      })
-      .catch((error) => {
-        openAlert(error.message);
-        return null;
-      });
+    try {
+      await sendRename({ filename: name });
+    } catch (error) {
+      openAlert(prettyError(error));
+      return null;
+    }
+    updateQueryParams((params) => params.set(KnownQueryParams.filePath, name));
+    setFilename(name);
+    document.title =
+      getAppConfig().app_title || Paths.basename(name) || "Untitled Notebook";
+    return name;
   });
-
-  return handleFilenameChange;
 }

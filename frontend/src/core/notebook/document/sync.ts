@@ -26,6 +26,11 @@ export type DocumentSyncStatus =
       readonly retryable: boolean;
     };
 
+export interface DocumentSession {
+  readonly attached: Atom<boolean>;
+  wait(signal: AbortSignal): Promise<void>;
+}
+
 interface Submission {
   readonly submission: DocumentSubmission;
   /** The backend that confirmed the submission's base. */
@@ -79,14 +84,14 @@ export function createDocumentSync({
   store,
   documentAtom: source,
   backendAtom,
-  waitForSession,
+  session,
   state,
   signal,
 }: {
   store: ReturnType<typeof createStore>;
   documentAtom: Atom<Document | null>;
   backendAtom: Atom<NotebookBackend | null>;
-  waitForSession?(signal: AbortSignal): Promise<void>;
+  session?: DocumentSession;
   state: DocumentState;
   signal: AbortSignal;
 }) {
@@ -95,6 +100,7 @@ export function createDocumentSync({
   const observed = atom((get) => ({
     document: get(source),
     backend: get(backendAtom),
+    attached: !session || get(session.attached),
     pending: get(state.pendingAtom),
     changes: get(state.changesAtom),
   }));
@@ -144,6 +150,9 @@ export function createDocumentSync({
         // Release unsent reversals instead of keeping an invisible override.
         store.set(state.submitAtom);
         store.set(statusAtom, { status: "idle" });
+      } else if (session && !store.get(session.attached)) {
+        clearTimer();
+        store.set(statusAtom, { status: "pending" });
       } else if (timer === undefined) {
         // Only the first batch waits. The drain sends later edits on confirmation.
         timer = setTimeout(() => {
@@ -249,14 +258,15 @@ export function createDocumentSync({
     notebookId: Protocol.NotebookId,
   ): Promise<Protocol.Document> {
     try {
-      if (waitForSession) {
-        await waitForSession(signal);
-      }
       while (true) {
         signal.throwIfAborted();
         const current = store.get(source);
         if (current && current.revision.notebook_id !== notebookId) {
           throw new Error("The notebook changed during synchronization");
+        }
+        if (session && !store.get(session.attached)) {
+          await session.wait(signal);
+          continue;
         }
         if (active === null) {
           const backend = store.get(backendAtom);
@@ -287,6 +297,11 @@ export function createDocumentSync({
       }
     } catch (cause: unknown) {
       signal.throwIfAborted();
+      // Waiting for attachment can fail without sending anything. Let
+      // refresh schedule the draft again when the connection returns.
+      if (active === null) {
+        throw cause;
+      }
       const error =
         cause instanceof Error
           ? cause
@@ -294,12 +309,10 @@ export function createDocumentSync({
       failure = {
         status: "error",
         error,
-        problem: active?.problem,
+        problem: active.problem,
         retryable:
-          !signal.aborted &&
-          !active?.controller.signal.aborted &&
-          (active === null ||
-            active.problem !== undefined ||
+          !active.controller.signal.aborted &&
+          (active.problem !== undefined ||
             Date.now() - active.startedAt < RETRY_WINDOW_MS),
       };
       if (!signal.aborted) {

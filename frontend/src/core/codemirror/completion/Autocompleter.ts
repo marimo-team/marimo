@@ -3,7 +3,7 @@ import type { CompletionResult } from "@codemirror/autocomplete";
 import type { Tooltip } from "@codemirror/view";
 import { DeferredRequestRegistry } from "@/core/network/DeferredRequestRegistry";
 import type { CodeCompletionRequest } from "@/core/network/types";
-import { awaitingRuntimeAtom } from "@/core/session/active-notebook";
+import { awaitingSessionAtom } from "@/core/session/active-notebook";
 import { store } from "@/core/state/jotai";
 import { isPlatformMac } from "../../hotkeys/shortcuts";
 import type {
@@ -67,7 +67,7 @@ export const AUTOCOMPLETER = new DeferredRequestRegistry<
   "autocomplete-result",
   async (requestId, req) => {
     // The cursor may move before the server can answer.
-    if (store.get(awaitingRuntimeAtom)) {
+    if (store.get(awaitingSessionAtom)) {
       AUTOCOMPLETER.resolve(requestId, null);
       return;
     }
