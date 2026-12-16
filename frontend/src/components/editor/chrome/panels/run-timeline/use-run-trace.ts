@@ -135,8 +135,7 @@ function buildRunTrace(
   const hasLiveRun = state
     ? state.status !== "completed"
     : inputStatus.size > 0;
-  const started =
-    earliestStart ?? parseHostTimestamp(run.createdAt) ?? latestEvent ?? 0;
+  const started = earliestStart ?? parseHostTimestamp(run.createdAt);
   const timing: RunTiming = {
     startedAtMs: started,
     latestEventAtMs: Math.max(started, latestEvent ?? started),

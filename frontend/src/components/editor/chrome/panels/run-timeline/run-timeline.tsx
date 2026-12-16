@@ -42,7 +42,12 @@ export function RunTimeline({
           <span
             key={value}
             className="trace-tick"
-            style={{ "--trace-offset": value, opacity } as CSSProperties}
+            style={
+              {
+                "--trace-offset": value,
+                "--trace-opacity": opacity,
+              } as CSSProperties
+            }
           >
             <span>{formatTickLabel(value)}</span>
           </span>

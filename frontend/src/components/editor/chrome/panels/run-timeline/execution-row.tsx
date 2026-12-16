@@ -73,8 +73,12 @@ export const ExecutionRow = memo(function ExecutionRow({
           cellId={cellId}
           className="max-w-full truncate align-middle"
         />
-        {codeLine && (
-          <code className="trace-code truncate font-mono">{codeLine}</code>
+        {status.kind === "waiting" ? (
+          <span className="trace-input-status">{label}</span>
+        ) : (
+          codeLine && (
+            <code className="trace-code truncate font-mono">{codeLine}</code>
+          )
         )}
       </span>
       <span className="trace-track" title={message || time}>
@@ -95,16 +99,7 @@ export const ExecutionRow = memo(function ExecutionRow({
           )
         )}
       </span>
-      <span
-        className={
-          status.kind === "succeeded" && elapsedMs !== undefined
-            ? "sr-only"
-            : "trace-status"
-        }
-        title={description}
-      >
-        {label}
-      </span>
+      {status.kind !== "waiting" && <span className="sr-only">{label}</span>}
       {elapsedMs !== undefined && (
         <span className="trace-elapsed" title={description}>
           {formatElapsedTime(elapsedMs)}

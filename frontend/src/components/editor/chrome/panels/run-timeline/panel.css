@@ -2,11 +2,11 @@
 
 .trace-panel {
   container: tracing / inline-size;
-  --trace-bar: color-mix(in srgb, var(--muted-foreground) 55%, var(--border));
-  --trace-bar-border: color-mix(
+  --trace-bar: color-mix(in srgb, var(--muted-foreground) 87%, var(--border));
+  --trace-muted: color-mix(
     in srgb,
-    var(--muted-foreground) 80%,
-    var(--border)
+    var(--muted-foreground) 85%,
+    var(--foreground)
   );
   --trace-failed: light-dark(
     color-mix(in srgb, var(--error) 70%, var(--foreground)),
@@ -20,7 +20,7 @@
   --trace-track-margin: 0.5rem;
   grid-template-columns:
     [node] 0.75rem [cell] var(--trace-cell-width) [timeline] minmax(0, 1fr)
-    [status] 5.75rem [duration] minmax(3rem, max-content) [action] 1.5rem;
+    [duration] minmax(3rem, max-content) [action] 1.5rem;
   column-gap: 0.5rem;
   font-size: 0.75rem;
   line-height: 1rem;
@@ -60,9 +60,9 @@
 }
 
 .trace-run-count,
-.trace-run-header .trace-status,
+.trace-status,
 .trace-run-toggle > .trace-node {
-  color: var(--muted-foreground);
+  color: var(--trace-muted);
 }
 
 .trace-run-count {
@@ -91,7 +91,7 @@
   pointer-events: none;
   font-size: 0.6875rem;
   font-variant-numeric: tabular-nums;
-  color: var(--muted-foreground);
+  color: var(--trace-muted);
 }
 
 .trace-ruler::before {
@@ -116,12 +116,15 @@
 .trace-tick > span {
   align-self: center;
   translate: -50% 0;
+  /* Fade the grid line, but keep its label legible until it disappears. */
+  opacity: round(var(--trace-opacity));
 }
 
 .trace-tick::after {
   content: "";
   grid-row: 2;
-  border-left: 1px solid var(--border);
+  border-left: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  opacity: var(--trace-opacity);
 }
 
 .trace-playhead {
@@ -147,7 +150,7 @@
 }
 
 .trace-row {
-  color: var(--muted-foreground);
+  color: var(--trace-muted);
   align-items: center;
   min-height: 1.25rem;
   border-radius: 3px;
@@ -168,7 +171,7 @@
 }
 
 .trace-row .cell-link-number {
-  color: var(--muted-foreground);
+  color: var(--trace-muted);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
@@ -177,9 +180,8 @@
   margin-inline-start: 0.25rem;
 }
 
-.trace-row[data-status="queued"] .trace-cell a,
-.trace-row[data-status="skipped"] .trace-cell a {
-  color: var(--muted-foreground);
+.trace-row:is([data-status="queued"], [data-status="skipped"]) .trace-cell a {
+  color: var(--trace-muted);
   font-weight: 400;
 }
 
@@ -196,7 +198,7 @@
     --trace-cell-width: clamp(19rem, 33%, 26rem);
   }
 
-  .trace-cell:has(.trace-code) {
+  .trace-cell:has(.trace-code, .trace-input-status) {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: baseline;
@@ -228,7 +230,7 @@
   height: 1rem;
   min-width: 2px;
   border-radius: 1px;
-  border: 1px solid var(--trace-bar-border);
+  border: 1px solid var(--trace-muted);
   background: var(--trace-bar);
 }
 
@@ -242,18 +244,12 @@
   border-color: var(--trace-bar);
 }
 
-.trace-row[data-status="failed"] .trace-fill {
-  background: color-mix(in srgb, var(--trace-failed) 45%, var(--trace-bar));
-  border-color: color-mix(
-    in srgb,
-    var(--trace-failed) 55%,
-    var(--trace-bar-border)
-  );
+.trace-row[data-status="failed"] {
+  background: var(--error-highlight);
 }
 
-.trace-status {
-  grid-column: status;
-  white-space: nowrap;
+.trace-row[data-status="failed"]:is(:hover, :focus-within) {
+  background: var(--error-highlight-active);
 }
 
 .trace-elapsed {
@@ -284,12 +280,18 @@
   fill: currentColor;
 }
 
-.trace-row[data-status="failed"] :is(.trace-node, .trace-status),
-.trace-run-header .trace-status[data-status="failed"] {
+.trace-row[data-status="failed"] .trace-node,
+.trace-status[data-status="failed"] {
   color: var(--trace-failed);
 }
 
-.trace-row[data-status="waiting"] :is(.trace-node, .trace-status) {
+.trace-input-status {
+  display: block;
+  white-space: normal;
+  font-weight: 400;
+}
+
+.trace-row[data-status="waiting"] :is(.trace-node, .trace-input-status) {
   color: var(--accent-foreground);
 }
 
@@ -305,7 +307,7 @@
     margin-inline: 0;
   }
 
-  .trace-row[data-status="skipped"] :is(.trace-status, .trace-elapsed) {
+  .trace-row[data-status="skipped"] .trace-elapsed {
     grid-row: 1;
   }
 

@@ -25,7 +25,7 @@ interface RetainedExecution {
 export interface RetainedRun {
   readonly id: Protocol.RunId;
   /** Run creation time, or the first observed execution's timestamp if unavailable. */
-  readonly createdAt: string | null;
+  readonly createdAt: string;
   /** The run's last record. Null when only its executions were reported. */
   readonly run: Protocol.RunOutput | null;
   readonly executions: ReadonlyMap<Protocol.ExecutionId, RetainedExecution>;
@@ -35,7 +35,7 @@ export interface RetainedRun {
  * Up to 50 runs with executions, newest first. History retains execution records
  * and matching source. Outputs, console items, and variables stay with the replica.
  */
-export type RunHistory = ReadonlyMap<Protocol.RunId, RetainedRun>;
+type RunHistory = ReadonlyMap<Protocol.RunId, RetainedRun>;
 
 const EMPTY: RunHistory = new Map();
 
@@ -62,10 +62,6 @@ export const runHistoryAtom = atom((get) => {
   return active === null ? EMPTY : get(active.historyAtom);
 });
 
-function milliseconds(createdAt: string | null): number {
-  return createdAt === null ? Number.NEGATIVE_INFINITY : Date.parse(createdAt);
-}
-
 function retainRuns(
   history: RunHistory,
   { runs, executions }: Executions,
@@ -79,9 +75,10 @@ function retainRuns(
   // The stream can still report a run that was evicted, which is older than
   // every run kept.
   const oldest =
-    history.size < MAX_RETAINED_RUNS
-      ? Number.NEGATIVE_INFINITY
-      : milliseconds([...history.values()].at(-1)?.createdAt ?? null);
+    history.size === MAX_RETAINED_RUNS
+      ? [...history.values()].at(-1)
+      : undefined;
+  const cutoff = oldest ? Date.parse(oldest.createdAt) : -Infinity;
   const changedExecutions = new Map<
     Protocol.RunId,
     Map<Protocol.ExecutionId, RetainedExecution>
@@ -107,13 +104,13 @@ function retainRuns(
     let members = changedExecutions.get(runId);
     if (members === undefined) {
       const hostRun = runs.get(runId) ?? run?.run ?? null;
-      const createdAt = run
-        ? run.createdAt
-        : (hostRun?.created_at ??
-          record.created_at ??
-          startedAt(record) ??
-          completedAt(record));
-      if (!run && milliseconds(createdAt) <= oldest) {
+      const createdAt =
+        run?.createdAt ??
+        hostRun?.created_at ??
+        record.created_at ??
+        startedAt(record) ??
+        completedAt(record);
+      if (createdAt === null || (!run && Date.parse(createdAt) <= cutoff)) {
         continue;
       }
       members = new Map(run?.executions);
@@ -135,7 +132,7 @@ function retainRuns(
   // of order.
   return new Map(
     [...next.values()]
-      .toSorted((a, b) => milliseconds(b.createdAt) - milliseconds(a.createdAt))
+      .toSorted((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
       .slice(0, MAX_RETAINED_RUNS)
       .map((run) => [run.id, run]),
   );

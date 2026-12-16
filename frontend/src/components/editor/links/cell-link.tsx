@@ -22,18 +22,14 @@ interface CellNavigationProps {
   variant?: "destructive" | "focus";
 }
 
-interface CellLinkProps extends CellNavigationProps {
-  formatCellName?: (name: string) => string;
-  /** @deprecated Use `skipScroll` to focus a cell without scrolling. */
-  shouldScroll?: boolean;
-}
-
 /** Link to a cell using its display name or a caller-supplied name formatter. */
 export const CellLink = ({
   cellId,
   formatCellName,
   ...props
-}: CellLinkProps): JSX.Element => {
+}: CellNavigationProps & {
+  formatCellName?: (name: string) => string;
+}): JSX.Element => {
   const cellName = useCellNames()[cellId] ?? "";
   const cellIndex = useCellIds().indexOf(cellId);
   const label = displayCellName(cellName, cellIndex);
@@ -136,25 +132,17 @@ export function scrollAndHighlightCell(
   const cell = skipScroll
     ? document.getElementById(cellHtmlId)
     : scrollToCell(cellId);
-  const isCellErrored = cell?.classList.contains("has-error");
 
   if (cell === null) {
     Logger.error(`Cell ${cellHtmlId} not found on page.`);
     return false;
   }
 
-  if (variant === "destructive" || (isCellErrored && variant === undefined)) {
-    cell.classList.add("error-outline");
-    setTimeout(() => {
-      cell.classList.remove("error-outline");
-    }, 2000);
-  }
-  if (variant === "focus" || (!isCellErrored && variant === undefined)) {
-    cell.classList.add("focus-outline");
-    setTimeout(() => {
-      cell.classList.remove("focus-outline");
-    }, 2000);
-  }
-
+  const highlight =
+    variant ?? (cell.classList.contains("has-error") ? "destructive" : "focus");
+  const outline =
+    highlight === "destructive" ? "error-outline" : "focus-outline";
+  cell.classList.add(outline);
+  setTimeout(() => cell.classList.remove(outline), 2000);
   return true;
 }

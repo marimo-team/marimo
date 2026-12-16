@@ -60,13 +60,10 @@ export function timelineTicks(rangeMs: number, targetTickCount: number) {
 
 /** Format a tick as elapsed time from the start of the run. */
 export function formatTickLabel(milliseconds: number) {
-  if (milliseconds === 0) {
-    return "0s";
+  if (milliseconds > 0 && milliseconds < 1000) {
+    return `${milliseconds}ms`;
   }
-  if (milliseconds < 1000) {
-    return `${Math.round(milliseconds)}ms`;
-  }
-  return Math.round(milliseconds / 1000) < 60
+  return milliseconds < 60_000
     ? `${milliseconds / 1000}s`
     : formatDuration(milliseconds);
 }

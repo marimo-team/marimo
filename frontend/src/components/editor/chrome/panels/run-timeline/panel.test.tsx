@@ -18,7 +18,6 @@ import * as cellLinks from "./trace-cell-link";
 import { notebookAtom } from "@/core/cells/cells";
 import type { Item } from "@/core/notebook/replica";
 import { activeNotebookFrameAtom } from "@/core/session/active-notebook";
-import { listedRuns } from "@/components/tracing/run-history";
 import {
   activeRunHistoryAtom,
   followRunHistory,
@@ -70,7 +69,7 @@ function retainedRun(
 ): RetainedRun {
   return {
     id,
-    createdAt: records[0].created_at,
+    createdAt: records[0].created_at ?? MockExecutions.T0,
     run: state ? hostRun(state, id) : null,
     executions: new Map(
       records.map((record) => [
@@ -176,15 +175,13 @@ it("keeps a dismissed run hidden while the host updates it and clears the rest",
 
 it("lists the latest runs in which a cell other than pure markdown executed", () => {
   const markdown = 'mo.md("""hello""")';
-  const cell = () => MockExecutions.completed("cell");
-  const prose = cell();
-  const code = cell();
-  const hidden = cell();
-  const history = historyOf([
+  const prose = MockExecutions.completed("prose");
+  const code = MockExecutions.completed("code");
+  renderRunTimeline([
     retainedRun([MockExecutions.completed(null)], { id: runId("scratch") }),
-    retainedRun([hidden], {
+    retainedRun([prose], {
       id: runId("markdown"),
-      sources: { [hidden.id]: markdown },
+      sources: { [prose.id]: markdown },
     }),
     retainedRun([prose, code], {
       id: runId("mixed"),
@@ -192,11 +189,10 @@ it("lists the latest runs in which a cell other than pure markdown executed", ()
     }),
     run,
   ]);
-  expect(listedRuns(history, new Set()).map((run) => run.id)).toEqual([
-    "mixed",
-    run.id,
-  ]);
-  expect(listedRuns(history, new Set([runId("mixed")]))).toEqual([run]);
+  const headers = screen.getAllByRole("button", { name: /^Run / });
+  expect(headers).toHaveLength(2);
+  expect(headers[0]).toHaveAccessibleName(/^Run mixed\b/);
+  expect(headers[1]).toHaveAccessibleName(/^Run 1\b/);
 });
 
 it("links a skipped execution to the cell that caused it", () => {
@@ -316,8 +312,8 @@ it("shows running status without a timer until tracing has an anchor", () => {
   const row = screen.getByRole("listitem");
   expect(header).toHaveTextContent("Running");
   expect(header).not.toHaveTextContent("elapsed");
-  expect(within(row).getByText("Running")).toBeVisible();
-  expect(row.querySelector(".trace-elapsed")).toBeNull();
+  expect(row).toHaveTextContent("Running");
+  expect(row).not.toHaveTextContent(/\d+(?:\.\d+)?(?:ms|s)\b/);
   expect(vi.getTimerCount()).toBe(0);
 });
 
@@ -440,7 +436,7 @@ it.each([1, 100])(
         ]).executions,
       ),
     );
-    expect(within(row).getByText("Running")).toBeVisible();
+    expect(row).toHaveTextContent("Running");
     expect(row).toHaveTextContent(elapsed);
     expect(renders.counts()).toEqual({ prompt: 1 });
   },

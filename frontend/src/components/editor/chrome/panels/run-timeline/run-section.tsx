@@ -69,9 +69,7 @@ export function RunSection({
           <LiveDuration monotonicStartMs={startedAtMs - hostTimeOriginMs} />
         ));
   const time = startedAt ?? run.createdAt;
-  const details = time
-    ? `Run ID ${run.id}\n${startedAt ? "Started" : "Created"} ${new Date(time).toLocaleString()}`
-    : `Run ID ${run.id}`;
+  const details = `Run ID ${run.id}\n${startedAt ? "Started" : "Created"} ${new Date(time).toLocaleString()}`;
   return (
     <section className="trace-run border-b py-1 last:border-0">
       <div className="trace-run-header group">
@@ -87,12 +85,12 @@ export function RunSection({
             <span className="sr-only">Run </span>
             <code className="truncate font-mono font-medium">{shortId}</code>
             <span className="trace-run-count">{count}</span>
+            {status && (
+              <span className="trace-status" data-status={status}>
+                {capitalize(status)}
+              </span>
+            )}
           </span>
-          {status && (
-            <span className="trace-status" data-status={status}>
-              {capitalize(status)}
-            </span>
-          )}
           {duration && (
             <span
               className="trace-elapsed font-medium"
