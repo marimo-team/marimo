@@ -337,7 +337,7 @@ describe("editor styles are shared between cells", () => {
   });
 });
 
-test("reopens inline editing after an AI dependency error", async () => {
+test("retries the same inline edit prompt after an AI dependency error", async () => {
   const previousConnection = store.get(connectionAtom);
   store.set(connectionAtom, { state: ConnectionState.OPEN });
   const fetch = vi
@@ -362,13 +362,9 @@ test("reopens inline editing after an AI dependency error", async () => {
     parent: document.body,
   });
 
+  const promptInput = () =>
+    view.dom.querySelector<HTMLInputElement>(".cm-ai-input");
   const submitEdit = () => {
-    view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } });
-    expect(showAiEditInput(view)).toBe(true);
-    const input = view.dom.querySelector<HTMLInputElement>(".cm-ai-input");
-    invariant(input, "The inline edit prompt must be available");
-    input.value = "Change x to 2";
-    input.dispatchEvent(new Event("input", { bubbles: true }));
     const generate = view.dom.querySelector<HTMLButtonElement>(
       ".cm-ai-generate-button",
     );
@@ -377,11 +373,24 @@ test("reopens inline editing after an AI dependency error", async () => {
   };
 
   try {
+    view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } });
+    expect(showAiEditInput(view)).toBe(true);
+    const input = promptInput();
+    invariant(input, "The inline edit prompt must be available");
+    const prompt = "Change x to 2";
+    input.value = prompt;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+
     submitEdit();
     await vi.waitFor(() => {
       expect(fetch).toHaveBeenCalledOnce();
-      expect(view.dom.querySelector(".cm-ai-input")).toBeNull();
+      expect(
+        view.dom.querySelector(".cm-ai-loading-container[hidden]"),
+      ).not.toBeNull();
     });
+    expect(promptInput()?.value).toBe(prompt);
+    expect(view.state.doc.toString()).toBe("x = 1");
+
     submitEdit();
     await vi.waitFor(() => expect(view.state.doc.toString()).toBe("x = 2"));
     expect(fetch).toHaveBeenCalledTimes(2);

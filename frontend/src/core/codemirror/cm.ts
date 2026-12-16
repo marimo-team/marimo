@@ -36,11 +36,7 @@ import {
   rectangularSelection,
   tooltips,
 } from "@codemirror/view";
-import {
-  aiExtension,
-  closeAiEditInput,
-  triggerOptions,
-} from "@marimo-team/codemirror-ai";
+import { aiExtension, triggerOptions } from "@marimo-team/codemirror-ai";
 import type { Theme } from "../../theme/useTheme";
 import type { CellId } from "../cells/ids";
 import type {
@@ -195,12 +191,6 @@ export const setupCodeMirror = (opts: CodeMirrorSetupOpts): Extension[] => {
                 codeAfter: req.codeAfter,
                 language: getCurrentLanguageAdapter(req.editorView),
                 signal: req.signal,
-              }).catch((error: unknown) => {
-                // Remove once codemirror-ai#146 ships. 0.3.10 leaves loading set on error.
-                if (!req.signal?.aborted) {
-                  closeAiEditInput(req.editorView);
-                }
-                throw error;
               });
             },
           }),
