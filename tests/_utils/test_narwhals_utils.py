@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import csv
+import io
 from typing import TYPE_CHECKING, Any
 
 import narwhals.stable.v2 as nw
@@ -103,25 +105,48 @@ def test_can_narwhalify_with_none_module():
 @pytest.mark.parametrize(
     "df", create_dataframes({"a": [1, 2], "b": ["x", "y"]})
 )
+@pytest.mark.parametrize("separator", [None, ";"])
 @pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")
-def test_dataframe_to_csv(df: IntoDataFrame) -> None:
-    df_wrapped = nw.from_native(df)
-    csv = dataframe_to_csv(df_wrapped)
-    assert '"a","b"' in csv or "a,b" in csv
-    assert '1,"x"' in csv or "1,x" in csv
-    assert '2,"y"' in csv or "2,y" in csv
+def test_dataframe_to_csv(df: IntoDataFrame, separator: str | None) -> None:
+    text = dataframe_to_csv(nw.from_native(df), separator=separator)
+    rows = csv.reader(io.StringIO(text), delimiter=separator or ",")
+    assert list(rows) == [
+        ["a", "b"],
+        ["1", "x"],
+        ["2", "y"],
+    ]
 
 
-@pytest.mark.parametrize(
-    "df", create_dataframes({"a": [1, 2], "b": ["x", "y"]})
-)
-@pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")
-def test_dataframe_to_csv_with_separator(df: IntoDataFrame) -> None:
-    df_wrapped = nw.from_native(df)
-    csv = dataframe_to_csv(df_wrapped, separator=";")
-    assert "a;b" in csv
-    assert "1;x" in csv
-    assert "2;y" in csv
+@pytest.mark.requires("pyarrow")
+@pytest.mark.parametrize("separator", [";", "\t"])
+def test_arrow_delimited_export_preserves_native_values(
+    separator: str,
+) -> None:
+    import pyarrow as pa
+
+    table = pa.table(
+        {
+            "time": pa.array([987654321, 987654789], type=pa.time64("ns")),
+            "text": ["", None],
+            "binary": [b"Alice", b"Bob"],
+            "amount": [3.14, 2.5],
+        }
+    )
+    text = dataframe_to_csv(table, separator=separator, decimal_comma=True)
+    assert text == (
+        '"time";"text";"binary";"amount"\n'
+        '00:00:00.987654321;"";"Alice";"3,14"\n'
+        '00:00:00.987654789;;"Bob";"2,5"\n'
+    ).replace(";", separator)
+
+
+@pytest.mark.requires("pyarrow")
+def test_arrow_delimited_export_falls_back_for_nested_columns() -> None:
+    import pyarrow as pa
+
+    table = pa.table({"items": [[1, 2]], "amount": [3.14]})
+    text = dataframe_to_csv(table, separator=";", decimal_comma=True)
+    assert text == "items;amount\n[1, 2];3,14\n"
 
 
 @pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")
@@ -284,9 +309,6 @@ def test_collect_and_preserve_type_dataframes(
 @pytest.mark.parametrize("lazy", [False, True])
 @pytest.mark.parametrize("separator", [",", ";", "\t"])
 def test_dataframe_to_csv_decimal_comma(lazy: bool, separator: str) -> None:
-    import csv
-    import io
-
     import polars as pl
 
     frame = pl.DataFrame({"amount": [3.14], "count": [2], "text": ["3.14"]})

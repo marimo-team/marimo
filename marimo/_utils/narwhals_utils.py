@@ -113,9 +113,25 @@ def dataframe_to_csv(
     if resolved_separator == ",":
         return frame.write_csv()
 
-    # Narwhals inputs can map to different backends, and
-    # write_csv(separator=...) is not consistently reliable across them.
-    # For non-comma separators, use Python's csv writer for stable behavior.
+    if frame.implementation.is_pyarrow():
+        import pyarrow.csv as pa_csv
+
+        # Converting Arrow rows to Python loses nanoseconds and null quoting.
+        output = io.BytesIO()
+        try:
+            pa_csv.write_csv(
+                frame.to_native(),
+                output,
+                write_options=pa_csv.WriteOptions(
+                    delimiter=resolved_separator
+                ),
+            )
+            return output.getvalue().decode("utf-8")
+        except ValueError:
+            # Arrow rejects nested columns and non-ASCII delimiters.
+            pass
+
+    # Narwhals does not expose a delimiter option across backends.
     buffer = io.StringIO()
     writer = csv.writer(
         buffer, delimiter=resolved_separator, lineterminator="\n"
