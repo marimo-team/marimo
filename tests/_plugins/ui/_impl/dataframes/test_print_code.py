@@ -280,13 +280,19 @@ transformations_strategy = st.builds(
     [
         ("string", "b"),
         ("date", "2026-01-02"),
+        ("date", datetime.date(2026, 1, 2)),
         ("timestamp", "2026-01-02T12:00:00"),
+        ("timestamp", datetime.datetime(2026, 1, 2, 12)),
         ("time", "12:00:00"),
+        ("time", datetime.time(12)),
         ("decimal", "1.99"),
     ],
 )
 def test_copy_code_filter_comparisons(
-    backend: str, operator: Operator, column: str, value: str
+    backend: str,
+    operator: Operator,
+    column: str,
+    value: str | datetime.date | datetime.time,
 ) -> None:
     pa = pytest.importorskip("pyarrow")
     table = pa.table(

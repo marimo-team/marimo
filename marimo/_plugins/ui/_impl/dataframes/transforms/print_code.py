@@ -619,9 +619,9 @@ def python_print_narwhals(
         value = repr(node.value)
         dtype = schema.get(node.column_id)
         temporal = temporal_filter_type(dtype)
-        if temporal and isinstance(node.value, str):
+        if temporal and node.value is not None:
             imports.add(f"import datetime as {dt_alias}")
-            value = f"{dt_alias}.{temporal.__name__}.fromisoformat({value})"
+            value = f"{dt_alias}.{temporal.__name__}.fromisoformat({str(node.value)!r})"
         elif dtype is not None and dtype.is_decimal():
             column += f".cast({nw_alias}.Float64)"
             if node.value is not None:
