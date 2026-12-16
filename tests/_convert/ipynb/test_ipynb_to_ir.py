@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from marimo._ast.load import load_notebook_ir
 from marimo._convert.ipynb.to_ir import (
     CellsTransform,
     CodeCell,
@@ -824,19 +825,89 @@ def test_transform_remove_duplicate_imports_single():
     ]
 
 
-# This test currently fails because import deduplication doesn't handle
-# multiple imports on one line
-@pytest.mark.xfail(
-    reason="import deduplication doesn't handle multiple imports on one line"
-)
-def test_transform_remove_duplicate_imports_with_multiple_on_one_line():
-    sources = ["import getpass\nimport os", "import os, import getpass"]
-
-    result = transform_remove_duplicate_imports(sources)
-    assert result == [
-        "import getpass\nimport os",
-        "",
+def test_remove_only_duplicate_aliases() -> None:
+    sources = [
+        "import os",
+        "import os, sys",
+        "from os import path, sep",
+        "from os import path, name",
     ]
+    assert transform_remove_duplicate_imports(sources) == [
+        "import os",
+        "import sys",
+        "from os import path, sep",
+        "from os import name",
+    ]
+
+
+def test_keep_imports_with_unknown_or_distinct_origins() -> None:
+    sources = [
+        "from .utils import join",
+        "from utils import join",
+        "from other import *",
+        "from utils import join",
+    ]
+    assert transform_remove_duplicate_imports(sources) == sources
+
+
+@pytest.mark.parametrize(
+    "sources",
+    [
+        [
+            "from math import floor as f\na = f(1.5)",
+            "from math import ceil as f\nresult = a, f(1.5)",
+        ],
+        [
+            "path = 'data.csv'",
+            "from os import path",
+            "result = path.join('a', 'b')",
+        ],
+        [
+            "from datetime import date\nresult = date.min.year",
+            "date = '2024-01-01'",
+        ],
+        [
+            "_f = round\nfrom math import floor as f\nresult = _f(1.9), f(1.9)",
+            "f = abs",
+        ],
+        [
+            "import math as _m\na = _m.pi",
+            "import math as _m\nresult = a, _m.sqrt(4)",
+        ],
+        ["import math", "if False:\n    import math\nresult = math.sqrt(4)"],
+        [
+            "import math",
+            "if False:\n    import cmath as math\nresult = math.__name__",
+        ],
+        [
+            "import math",
+            "if True:\n    import cmath as math\nresult = math.__name__",
+        ],
+        ["import math", "math = 0", "import math\nresult = math.sqrt(4)"],
+        [
+            dedent("""
+                import math
+                def get_name():
+                    import cmath as math
+                    return math.__name__
+                result = math.__name__, get_name()
+            """),
+            "math = 0",
+        ],
+        ["import xml.etree", "import xml.etree as xml\nresult = xml.__name__"],
+        ["import os.path\ndel os\nimport os.path\nresult = os.path.sep"],
+        ["os = 1", "import os.path", "result = os.path.basename('a/b')"],
+    ],
+)
+def test_converted_import_bindings(sources: list[str]) -> None:
+    namespace: dict[str, object] = {}
+    for source in sources:
+        exec(source, namespace)  # noqa: S102
+
+    cells = [{"cell_type": "code", "source": source} for source in sources]
+    notebook = convert_from_ipynb_to_notebook_ir(json.dumps({"cells": cells}))
+    _, definitions = load_notebook_ir(notebook).run()
+    assert definitions["result"] == namespace["result"]
 
 
 def test_transform_duplicate_definitions_with_re_def():

@@ -4,7 +4,7 @@ from __future__ import annotations
 import ast
 import inspect
 import textwrap
-from typing import TYPE_CHECKING, Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from marimo._ast.parse import ast_parse
 from marimo._ast.variables import unmangle_local
@@ -13,8 +13,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
 ARG_PREFIX: str = "*"
-
-T = TypeVar("T", bound="ast.Import | ast.ImportFrom")
 
 
 class BlockException(Exception):
@@ -129,65 +127,6 @@ def get_hashable_ast(
     module = MangleArguments(args).visit(module)
     assert isinstance(module, ast.Module), "Expected a module"
     return module
-
-
-class RemoveImportTransformer(ast.NodeTransformer):
-    """Removes import that matches the given name.
-    e.g. given import_name = "bar":
-    ```python
-    from foo import bar  # removed
-    from foo import bar as baz
-    import foo.bar
-    import foo.bar as baz
-    import foo.baz as bar  # removed
-    ```
-    To prevent module collisions in top level definitions.
-    """
-
-    def __init__(self, import_name: str, keep_one: bool = False) -> None:
-        super().__init__()
-        self.keep_one = keep_one
-        self.import_name = import_name
-
-    def _return_once(
-        self,
-        node: T,
-        original_names: list[ast.alias],
-    ) -> T | None:
-        if node.names:
-            return node
-        elif self.keep_one:
-            self.keep_one = False
-            node.names = original_names
-            return node
-        return None
-
-    def strip_imports(self, code: str) -> str:
-        tree = ast_parse(code)
-        tree = self.visit(tree)
-        return ast.unparse(tree).strip()
-
-    def visit_Import(self, node: ast.Import) -> ast.Import | None:
-        name = self.import_name
-        original_names = list(node.names)
-        node.names = [
-            alias
-            for alias in node.names
-            if (alias.asname and alias.asname != name)
-            or (not alias.asname and alias.name != name)
-        ]
-        return self._return_once(node, original_names)
-
-    def visit_ImportFrom(self, node: ast.ImportFrom) -> ast.ImportFrom | None:
-        name = self.import_name
-        original_names = list(node.names)
-        node.names = [
-            alias
-            for alias in node.names
-            if (alias.asname and alias.asname != name)
-            or (not alias.asname and alias.name != name)
-        ]
-        return self._return_once(node, original_names)
 
 
 class ExtractWithBlock(ast.NodeTransformer):

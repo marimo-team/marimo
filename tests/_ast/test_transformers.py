@@ -13,75 +13,11 @@ from marimo._ast.transformers import (
     DeprivateVisitor,
     ExtractWithBlock,
     MangleArguments,
-    RemoveImportTransformer,
     RemoveReturns,
     clean_to_modules,
     compiled_ast,
     get_hashable_ast,
 )
-
-
-def test_import_transformer_strip() -> None:
-    code = """
-import thing.marimo # Only line that's reasonable.
-import marimo
-import thing as marimo
-from thing.thing import marimo
-from thing import m as marimo
-    """
-
-    stripped = RemoveImportTransformer("marimo").strip_imports(code)
-    assert stripped == "import thing.marimo"
-
-
-def test_remove_import_transformer_import_from() -> None:
-    """Test RemoveImportTransformer with from import statements."""
-    transformer = RemoveImportTransformer("bar")
-
-    # Test removing specific import - should return None when all names are removed
-    import_from_node = ast.ImportFrom(
-        module="foo", names=[ast.alias(name="bar", asname=None)]
-    )
-    result = transformer.visit(import_from_node)
-    assert result is None  # Should be removed
-
-    # Test keeping other imports - should return the node with remaining names
-    import_from_node = ast.ImportFrom(
-        module="foo", names=[ast.alias(name="baz", asname=None)]
-    )
-    result = transformer.visit(import_from_node)
-    assert result is not None
-    assert len(result.names) == 1
-    assert result.names[0].name == "baz"
-
-    # Test with alias - should keep since alias is different
-    import_from_node = ast.ImportFrom(
-        module="foo", names=[ast.alias(name="bar", asname="baz")]
-    )
-    result = transformer.visit(import_from_node)
-    assert result is not None  # Should keep since alias is different
-    assert len(result.names) == 1
-    assert result.names[0].asname == "baz"
-
-    # Test removing by alias - should return None when alias matches
-    import_from_node = ast.ImportFrom(
-        module="foo", names=[ast.alias(name="baz", asname="bar")]
-    )
-    result = transformer.visit(import_from_node)
-    assert result is None  # Should be removed since alias matches
-
-    # Test multiple names - some removed, some kept
-    import_from_node = ast.ImportFrom(
-        module="foo",
-        names=[
-            ast.alias(name="bar", asname=None),  # Should be removed
-            ast.alias(name="baz", asname=None),  # Should be kept
-        ],
-    )
-    result = transformer.visit(import_from_node)
-    assert result is not None
-    assert len(result.names) == 1
-    assert result.names[0].name == "baz"
 
 
 def test_compiled_ast() -> None:
