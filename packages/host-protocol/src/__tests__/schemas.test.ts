@@ -30,6 +30,7 @@ const records = {
   "edit-response.json": S.EditResponse,
   "../experimental/emit/fixtures/emit-request.json":
     ExperimentalSchemas.EmitRequest,
+  "../experimental/model/fixtures/model.json": ExperimentalSchemas.Model,
   "execution-restored.json": S.Execution,
   "run-cells-request.json": S.RunRequest,
   "execute-request.json": S.ExecuteRequest,
@@ -65,6 +66,7 @@ it.each(readdirSync(new URL("problems/", fixtures)))(
 it.each([
   ...readdirSync(fixtures).filter((name) => name.endsWith(".sse")),
   "../experimental/analysis/fixtures/notebook-events.sse",
+  "../experimental/model/fixtures/notebook-events.sse",
 ])("decodes events from %s", (name) => {
   const text = readFileSync(new URL(name, fixtures), "utf8");
   const schema = name.startsWith("../experimental/")

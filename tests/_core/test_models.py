@@ -1,0 +1,249 @@
+# Copyright 2026 Marimo. All rights reserved.
+"""Widget availability and state on the notebook stream."""
+
+from __future__ import annotations
+
+import pytest
+from msgspec import UNSET
+
+from marimo._core import backend as be, protocol
+from marimo._core.document import DocumentCell
+from marimo._core.host import Host
+from marimo._core.notebook import Notebook
+from marimo._core.stream import RoutedEvent
+from tests._core.conftest import (
+    Clock,
+    adopt_runtime,
+    current_model,
+    finish,
+    host_at,
+    names,
+    plan,
+    request_ids,
+    runtime_id_of,
+    slider,
+    subscribe_models,
+)
+
+SLIDER_VIEW = protocol.Media(
+    mimetype="text/html",
+    data='<marimo-ui-element object-id="slider"></marimo-ui-element>',
+)
+
+
+@pytest.fixture
+def runtime(notebook: Notebook) -> protocol.RuntimeId:
+    return adopt_runtime(notebook)
+
+
+def test_model_precedes_output_on_live_snapshot_and_reset(
+    host: Host, notebook: Notebook, runtime: protocol.RuntimeId
+) -> None:
+    run = notebook.run("s", request_id="show", request=None).unwrap()
+    execution = plan(notebook, run, "e1")
+    live: list[RoutedEvent] = []
+    host.subscribe(live.append, notebook_id=notebook.id)
+    report = be.ModelPublished(runtime, slider(), run_id=run.id)
+    notebook.observe(report)
+    notebook.observe(be.Displayed(execution, SLIDER_VIEW))
+    assert names(live) == ["model", "output"]
+    assert request_ids(live) == ["show", "show"]
+    assert live[0].run_id is None
+
+    report.model.state["value"] = 4
+    notebook.observe(report)
+    assert isinstance(live[0].event, protocol.ModelEvent)
+    assert live[0].event.record == slider(3)
+    finish(notebook, execution)
+    notebook.observe(be.Done(run.id, "succeeded"))
+    for cursor in (None, "unknown"):
+        events = host.events(cursor, notebook_id=notebook.id)
+        kinds = names(events)
+        if cursor is not None:
+            assert kinds[0] == "reset"
+        assert kinds.index("model") < kinds.index("output")
+        assert kinds[-1] == "ready"
+        (model,) = [
+            e.event for e in events if isinstance(e.event, protocol.ModelEvent)
+        ]
+        assert model.record == slider(4)
+        assert model.id is UNSET
+        assert model.data.time is UNSET
+
+
+@pytest.mark.parametrize("order", ["ABC", "ACB"])
+def test_deleting_one_view_keeps_the_shared_model(
+    order: str, host: Host, notebook: Notebook, runtime: protocol.RuntimeId
+) -> None:
+    cells = [
+        DocumentCell(protocol.CellId("A"), "s = mo.ui.slider(0, 10)"),
+        DocumentCell(protocol.CellId("B"), "s"),
+        DocumentCell(protocol.CellId("C"), "s"),
+    ]
+    notebook.replace(cells, {})
+    for cell in order:
+        run = notebook.run(
+            cells=[protocol.RequestedCell(id=protocol.CellId(cell))],
+            request_id=cell,
+            request=None,
+        ).unwrap()
+        execution = plan(notebook, run, f"e{cell}", cell)
+        notebook.observe(be.ModelPublished(runtime, slider(), run_id=run.id))
+        if cell != "A":
+            notebook.observe(be.Displayed(execution, SLIDER_VIEW))
+        finish(notebook, execution)
+        notebook.observe(be.Done(run.id, "succeeded"))
+
+    live: list[RoutedEvent] = []
+    host.subscribe(live.append, notebook_id=notebook.id)
+    notebook.replace(cells[:2], {})
+    assert "execution.removed" in names(live)
+    assert "model.removed" not in names(live)
+    assert names(host.events(notebook_id=notebook.id, kinds={"model"})) == [
+        "model",
+        "ready",
+    ]
+
+
+def test_only_the_live_runtime_can_withdraw_a_model(
+    host: Host, notebook: Notebook, runtime: protocol.RuntimeId
+) -> None:
+    model = slider()
+    notebook.observe(be.ModelPublished(runtime, model))
+    snapshot = host.events(notebook_id=notebook.id, kinds={"model"})
+    assert names(snapshot) == ["model", "ready"]
+    cursor = snapshot[-1].event.id
+    assert isinstance(cursor, str)
+    live = subscribe_models(host, notebook)
+    notebook.observe(be.ModelRemoved(protocol.RuntimeId("old"), model.id))
+    run = notebook.run("del s", request_id="withdraw", request=None).unwrap()
+    report = be.ModelRemoved(runtime, model.id, run_id=run.id)
+    notebook.observe(report)
+    notebook.observe(report)
+    assert names(live) == ["model.removed"]
+    assert request_ids(live) == ["withdraw"]
+    assert isinstance(live[0].event, protocol.ModelRemovedEvent)
+    assert live[0].event.data.id == model.id
+    replay = host.events(cursor, notebook_id=notebook.id, kinds={"model"})
+    assert replay[:-1] == live
+    assert names(host.events(notebook_id=notebook.id, kinds={"model"})) == [
+        "ready"
+    ]
+
+
+def test_replayed_patches_match_the_snapshot_at_ready(
+    host: Host, notebook: Notebook, runtime: protocol.RuntimeId
+) -> None:
+    run = notebook.run("s", request_id="edit", request=None).unwrap()
+    model = slider()
+    model.state["style"] = {"color": "red", "width": 2}
+    notebook.observe(be.ModelPublished(runtime, model))
+    initial, ready = host.events(notebook_id=notebook.id, kinds={"model"})
+    assert isinstance(initial.event, protocol.ModelEvent)
+    cursor = ready.event.id
+    assert isinstance(cursor, str)
+
+    live = subscribe_models(host, notebook)
+    first = protocol.ModelPatch(id=model.id, state={"value": 4})
+    style: dict[str, protocol.JsonValue] = {"color": "blue"}
+    second = protocol.ModelPatch(
+        id=model.id, state={"value": 4, "style": style}
+    )
+    notebook.observe(be.ModelPatched(runtime, first, run_id=run.id))
+    notebook.observe(be.ModelPatched(runtime, second))
+    assert names(live) == ["model.patched", "model.patched"]
+    assert request_ids(live) == ["edit", UNSET]
+    assert all(event.run_id is None for event in live)
+    assert initial.event.record == model
+
+    style["color"] = "green"
+    replay = host.events(cursor, notebook_id=notebook.id, kinds={"model"})
+    assert replay[:-1] == live
+    state = initial.event.record.state.copy()
+    for event, expected in zip(
+        replay[:-1], [{"value": 4}, {"style": {"color": "blue"}}], strict=True
+    ):
+        assert isinstance(event.event, protocol.ModelPatchedEvent)
+        assert event.event.record.state == expected
+        state.update(event.event.record.state)
+
+    for start in (None, "unknown"):
+        snapshot = host.events(start, notebook_id=notebook.id, kinds={"model"})
+        assert names(snapshot) == (["reset"] if start else []) + [
+            "model",
+            "ready",
+        ]
+        current = snapshot[-2].event
+        assert isinstance(current, protocol.ModelEvent)
+        assert (
+            current.record.state
+            == state
+            == {"value": 4, "style": {"color": "blue"}}
+        )
+        assert snapshot[-1].event == replay[-1].event
+
+
+def test_patch_requires_a_live_model_and_changed_json_values(
+    host: Host, notebook: Notebook, runtime: protocol.RuntimeId
+) -> None:
+    model = slider()
+    model.state["options"] = {"a": 1, "b": 2}
+    patch = protocol.ModelPatch(
+        id=model.id,
+        state={"value": None, "label": None, "options": {"a": True, "b": 2}},
+    )
+    report = be.ModelPatched(runtime, patch)
+    live = subscribe_models(host, notebook)
+    notebook.observe(report)
+    notebook.observe(be.ModelPublished(runtime, model))
+    notebook.observe(be.ModelPatched(protocol.RuntimeId("old"), patch))
+    assert names(live) == ["model"]
+    notebook.observe(report)
+    notebook.observe(report)
+    notebook.observe(
+        be.ModelPatched(
+            runtime,
+            protocol.ModelPatch(
+                id=model.id, state={"options": {"b": 2, "a": True}}
+            ),
+        )
+    )
+    assert names(live) == ["model", "model.patched"]
+    current = current_model(host, notebook)
+    assert current.state == patch.state
+    options = current.state["options"]
+    assert isinstance(options, dict)
+    assert options["a"] is True
+    notebook.observe(be.ModelRemoved(runtime, model.id))
+    notebook.observe(report)
+    assert names(live)[2:] == ["model.removed"]
+
+
+async def test_model_survives_scratch_expiry_until_runtime_stop() -> None:
+    clock = Clock()
+    host, notebook = await host_at(clock)
+    runtime = runtime_id_of(notebook)
+    run = notebook.run("s", request_id="show", request=None).unwrap()
+    execution = plan(notebook, run, "scratch")
+    report = be.ModelPublished(runtime, slider(), run_id=run.id)
+    notebook.observe(report)
+    finish(notebook, execution)
+    notebook.observe(be.Done(run.id, "succeeded"))
+
+    live = subscribe_models(host, notebook)
+    clock.now = 10
+    host.expire()
+    snapshot = names(host.events(notebook_id=notebook.id))
+    assert "execution" not in snapshot
+    assert "model" in snapshot
+    assert live == []
+
+    notebook.stop(request_id="stop").unwrap()
+    notebook.observe(be.Stopped(runtime))
+    notebook.observe(report)
+    new, _ = notebook.start()
+    notebook.observe(be.Running(new.id))
+    notebook.observe(report)
+    assert names(live) == ["model.removed"]
+    assert request_ids(live) == ["stop"]
+    assert "model" not in names(host.events(notebook_id=notebook.id))

@@ -23,6 +23,7 @@ from marimo._core.errors import (
 )
 from marimo._core.executions import Executions, InputChanged, Released, Removed
 from marimo._core.ids import mint
+from marimo._core.models import apply_patch
 from marimo._core.result import Err, Ok, Result
 from marimo._core.stream import RoutedEvent, snapshot_event, utcnow
 
@@ -92,6 +93,7 @@ class Notebook:
         # it the same publishes nothing.
         self._published: protocol.Document | None = self._document_record
         self._executions = executions
+        self._models: dict[protocol.ModelId, protocol.Model] = {}
         self.backend = backend
         self.sink = sink
         self._analyzer = analyzer
@@ -485,6 +487,7 @@ class Notebook:
             )
         else:
             self._apply(self.executions.interrupt())
+        self._clear_models(self._runtime_request)
         self._set_runtime(
             replace(
                 runtime,
@@ -712,14 +715,28 @@ class Notebook:
         """Apply a backend report and publish what changed."""
         if self._closed:
             return
-        match msg:
-            case be.Starting() | be.Running() | be.Stopped() | be.Exited():
-                runtime = self._runtime
-                if runtime is None or msg.runtime_id != runtime.id:
-                    return  # A kernel this notebook no longer tracks.
+        if isinstance(msg, be.RuntimeReport):
+            runtime = self.live_runtime
+            if runtime is not None and msg.runtime_id == runtime.id:
                 self._observe_runtime(runtime, msg)
-            case _:
-                self._apply(self.executions.observe(msg, self._runtime))
+        else:
+            self._apply(self.executions.observe(msg, self._runtime))
+
+    def _patch_model(
+        self, patch: protocol.ModelPatch, request_id: str | None
+    ) -> None:
+        current = self._models.get(patch.id)
+        if current is None:
+            return
+        change = apply_patch(current, patch)
+        if change is not None:
+            self._models[patch.id], changed = change
+            self._publish(changed, request_id)
+
+    def _clear_models(self, request_id: str | None) -> None:
+        for model_id in self._models:
+            self._remove(protocol.Model, model_id, request_id)
+        self._models.clear()
 
     def _observe_runtime(
         self, runtime: protocol.Runtime, report: be.RuntimeReport
@@ -748,12 +765,26 @@ class Notebook:
             case be.Stopped() | be.Exited():
                 with self.sink.deferred():
                     self._observe_exited(runtime, report)
+            case _:
+                self._observe_model(report)
+
+    def _observe_model(self, report: be.ModelReport) -> None:
+        request_id = self.executions.request_id(report.run_id)
+        # A backend can reuse its mutable dictionaries after publication.
+        match report:
+            case be.ModelPublished():
+                model = deepcopy(report.model)
+                self._models[model.id] = model
+                self._publish(model, request_id)
+            case be.ModelPatched(patch=patch):
+                self._patch_model(deepcopy(patch), request_id)
+            case be.ModelRemoved(model_id=model_id):
+                if self._models.pop(model_id, None) is not None:
+                    self._remove(protocol.Model, model_id, request_id)
 
     def _observe_exited(
         self, runtime: protocol.Runtime, report: be.Stopped | be.Exited
     ) -> None:
-        if isinstance(runtime.state, protocol.RuntimeEnded):
-            return
         request_id = self._runtime_request
         if isinstance(report, be.Exited) and not isinstance(
             runtime.state, protocol.RuntimeStopping
@@ -811,6 +842,8 @@ class Notebook:
             yield self._runtime, None
         for attachment in self._attachments.values():
             yield attachment, None
+        for model in self._models.values():
+            yield model, None
         for record in self.executions._records():
             yield record, self.executions.run_id_of(record)
 
@@ -835,6 +868,7 @@ class Notebook:
         if self._analysis_task is not None:
             self._analysis_task.cancel()
         self._apply(self.executions.interrupt())
+        self._clear_models(request_id)
         self._apply(self.executions.clear())
         for attachment_id in list(self._attachments):
             self.detach(attachment_id)

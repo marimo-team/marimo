@@ -173,7 +173,40 @@ class Exited:
     reason: str | None = None
 
 
-RuntimeReport = Starting | Running | Stopped | Exited
+@dataclass(frozen=True)
+class ModelPublished:
+    """Publish a full model before any output that refers to it.
+
+    The optional run identifies the request that caused the report.
+    The model remains available across runs until withdrawal or runtime exit.
+    """
+
+    runtime_id: protocol.RuntimeId
+    model: protocol.Model
+    run_id: protocol.RunId | None = None
+
+
+@dataclass(frozen=True)
+class ModelPatched:
+    """The runtime confirmed new values for top-level model fields."""
+
+    runtime_id: protocol.RuntimeId
+    patch: protocol.ModelPatch
+    run_id: protocol.RunId | None = None
+
+
+@dataclass(frozen=True)
+class ModelRemoved:
+    """The runtime no longer offers this model to clients."""
+
+    runtime_id: protocol.RuntimeId
+    model_id: protocol.ModelId
+    run_id: protocol.RunId | None = None
+
+
+ModelReport = ModelPublished | ModelPatched | ModelRemoved
+
+RuntimeReport = Starting | Running | Stopped | Exited | ModelReport
 
 
 # Runs
