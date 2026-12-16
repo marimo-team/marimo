@@ -1,17 +1,21 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import types
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+import marimo as mo
+from marimo._dependencies.dependencies import DependencyManager
 from marimo._runtime.commands import (
     ExecuteCellCommand,
     ExecuteCellsCommand,
     ExecuteScratchpadCommand,
     InstallPackagesCommand,
     ModelCommand,
+    ModelCustomMessage,
     ModelUpdateMessage,
     UpdateAgentAttachmentsCommand,
 )
@@ -308,3 +312,267 @@ async def test_noninteractive_cell_input_is_scoped_to_the_command(
         )
     )
     assert kernel.globals["observed"] == ["EOF", "interactive"]
+
+
+HAS_ANYWIDGET = (
+    DependencyManager.anywidget.has() and DependencyManager.traitlets.has()
+)
+
+
+def _make_click_widget_app(*, wrap_ui: bool = True) -> mo.App:
+    app = mo.App()
+
+    @app.cell
+    def _():
+        import anywidget
+        import traitlets
+
+        import marimo as mo
+
+        return anywidget, mo, traitlets
+
+    @app.cell
+    def _(mo):
+        get_count, set_count = mo.state(0)
+        return get_count, set_count
+
+    @app.cell
+    def _(anywidget, set_count, traitlets):
+        class ClickWidget(anywidget.AnyWidget):
+            _esm = "export default { render() {} };"
+            value = traitlets.Int(0).tag(sync=True)
+
+            def __init__(self) -> None:
+                super().__init__()
+                self.on_msg(self._on_msg)
+                self.observe(self._on_value, names=["value"])
+
+            def _on_msg(self, _w, msg, _b):
+                if isinstance(msg, dict) and msg.get("event") == "click":
+                    set_count(lambda n: n + 1)
+
+            def _on_value(self, change):
+                set_count(change["new"])
+
+        return (ClickWidget,)
+
+    if wrap_ui:
+
+        @app.cell
+        def _(ClickWidget, mo):
+            widget = mo.ui.anywidget(ClickWidget())
+            return (widget,)
+    else:
+
+        @app.cell
+        def _(ClickWidget):
+            widget = ClickWidget()
+            return (widget,)
+
+    @app.cell
+    def _(get_count):
+        label = f"Count = {get_count()}"
+        return (label,)
+
+    return app
+
+
+@pytest.mark.skipif(
+    not HAS_ANYWIDGET, reason="anywidget and traitlets required"
+)
+class TestEmbeddedAnywidgetState:
+    async def test_embedded_wrapped_anywidget_custom_msg_updates_state(
+        self, mocked_kernel: MockedKernel
+    ) -> None:
+        k = mocked_kernel.k
+        k.globals["child_app"] = _make_click_widget_app(wrap_ui=True)
+        parent_runs: list[int] = []
+        k.globals["parent_runs"] = parent_runs
+
+        await k.run(
+            [
+                ExecuteCellCommand(
+                    cell_id=CellId_t("0"),
+                    code="embedding = await child_app.embed()",
+                ),
+                ExecuteCellCommand(
+                    cell_id=CellId_t("1"),
+                    code="parent_runs.append(1)\nlabel = embedding.defs['label']",
+                ),
+            ]
+        )
+
+        assert k.globals["label"] == "Count = 0"
+        assert len(parent_runs) == 1
+        model_id = WidgetModelId(
+            k.globals["embedding"].defs["widget"].widget.comm.comm_id
+        )
+
+        for expected in (1, 2):
+            await k.router.dispatch(
+                ModelCommand(
+                    model_id=model_id,
+                    message=ModelCustomMessage(content={"event": "click"}),
+                    buffers=[],
+                )
+            )
+            assert k.globals["embedding"].defs["get_count"]() == expected
+            assert (
+                k.globals["embedding"].defs["label"] == f"Count = {expected}"
+            )
+            assert k.globals["label"] == f"Count = {expected}"
+
+        assert len(parent_runs) == 3
+
+        # No-op custom message and unknown model_id should not re-run parent.
+        await k.router.dispatch(
+            ModelCommand(
+                model_id=model_id,
+                message=ModelCustomMessage(content={"event": "noop"}),
+                buffers=[],
+            )
+        )
+        await k.router.dispatch(
+            ModelCommand(
+                model_id=WidgetModelId("nonexistent-comm"),
+                message=ModelCustomMessage(content={"event": "click"}),
+                buffers=[],
+            )
+        )
+        assert len(parent_runs) == 3
+        assert k.globals["label"] == "Count = 2"
+
+    async def test_embedded_unwrapped_anywidget_custom_and_update_msg(
+        self, mocked_kernel: MockedKernel
+    ) -> None:
+        k = mocked_kernel.k
+        k.globals["child_app"] = _make_click_widget_app(wrap_ui=False)
+
+        await k.run(
+            [
+                ExecuteCellCommand(
+                    cell_id=CellId_t("0"),
+                    code="embedding = await child_app.embed()",
+                ),
+                ExecuteCellCommand(
+                    cell_id=CellId_t("1"),
+                    code="label = embedding.defs['label']",
+                ),
+            ]
+        )
+
+        assert k.globals["label"] == "Count = 0"
+        model_id = WidgetModelId(
+            k.globals["embedding"].defs["widget"].comm.comm_id
+        )
+
+        await k.router.dispatch(
+            ModelCommand(
+                model_id=model_id,
+                message=ModelCustomMessage(content={"event": "click"}),
+                buffers=[],
+            )
+        )
+        assert k.globals["embedding"].defs["label"] == "Count = 1"
+        assert k.globals["label"] == "Count = 1"
+
+        await k.router.dispatch(
+            ModelCommand(
+                model_id=model_id,
+                message=ModelUpdateMessage(
+                    state={"value": 7}, buffer_paths=[]
+                ),
+                buffers=[],
+            )
+        )
+        assert k.globals["embedding"].defs["label"] == "Count = 7"
+        assert k.globals["label"] == "Count = 7"
+
+    async def test_nested_embedded_anywidget_updates_all_ancestors(
+        self, mocked_kernel: MockedKernel
+    ) -> None:
+        leaf_app = _make_click_widget_app(wrap_ui=True)
+
+        middle_app = mo.App()
+
+        @middle_app.cell
+        def _():
+            leaf_app = None
+            return (leaf_app,)
+
+        @middle_app.cell
+        async def _(leaf_app):
+            leaf_embed = await leaf_app.embed()
+            return (leaf_embed,)
+
+        @middle_app.cell
+        def _(leaf_embed):
+            middle_label = f"Middle({leaf_embed.defs['label']})"
+            return (middle_label,)
+
+        k = mocked_kernel.k
+        k.globals["middle_app"] = middle_app
+        k.globals["leaf_app"] = leaf_app
+
+        await k.run(
+            [
+                ExecuteCellCommand(
+                    cell_id=CellId_t("0"),
+                    code="embedding = await middle_app.embed(defs={'leaf_app': leaf_app})",
+                ),
+                ExecuteCellCommand(
+                    cell_id=CellId_t("1"),
+                    code="root_label = embedding.defs['middle_label']",
+                ),
+            ]
+        )
+
+        assert k.globals["root_label"] == "Middle(Count = 0)"
+        leaf_widget = (
+            k.globals["embedding"].defs["leaf_embed"].defs["widget"].widget
+        )
+        model_id = WidgetModelId(leaf_widget.comm.comm_id)
+
+        await k.router.dispatch(
+            ModelCommand(
+                model_id=model_id,
+                message=ModelCustomMessage(content={"event": "click"}),
+                buffers=[],
+            )
+        )
+        assert k.globals["root_label"] == "Middle(Count = 1)"
+
+    async def test_embedded_via_module_attribute_refreshes_parent(
+        self, mocked_kernel: MockedKernel
+    ) -> None:
+        k = mocked_kernel.k
+        mod = types.ModuleType("embedded_mod")
+        mod.app = _make_click_widget_app(wrap_ui=True)  # type: ignore[attr-defined]
+        k.globals["embedded_mod"] = mod
+
+        await k.run(
+            [
+                ExecuteCellCommand(
+                    cell_id=CellId_t("0"),
+                    code="embedding = await embedded_mod.app.embed()",
+                ),
+                ExecuteCellCommand(
+                    cell_id=CellId_t("1"),
+                    code="label = embedding.defs['label']",
+                ),
+            ]
+        )
+
+        assert k.globals["label"] == "Count = 0"
+        model_id = WidgetModelId(
+            k.globals["embedding"].defs["widget"].widget.comm.comm_id
+        )
+
+        await k.router.dispatch(
+            ModelCommand(
+                model_id=model_id,
+                message=ModelCustomMessage(content={"event": "click"}),
+                buffers=[],
+            )
+        )
+        assert k.globals["label"] == "Count = 1"

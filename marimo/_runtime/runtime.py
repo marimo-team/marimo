@@ -13,6 +13,7 @@ import sys
 import threading
 import time
 import traceback
+import types
 from copy import copy, deepcopy
 from functools import cached_property
 from multiprocessing import connection
@@ -201,6 +202,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Sequence
     from types import ModuleType
 
+    from marimo._ast.app import App
     from marimo._plugins.ui._core.ui_element import UIElement
     from marimo._runtime.virtual_file import VirtualFileStorageType
     from marimo._save.loaders.loader import Loader
@@ -2590,6 +2592,18 @@ class Kernel:
             MarimoConfig.from_dict(request.config)
         )
 
+    def _find_app_referring_cells(self, app: App) -> set[CellId_t]:
+        referring_cells: set[CellId_t] = set()
+        for name, value in self.globals.items():
+            if value is app or (
+                isinstance(value, types.ModuleType)
+                and getattr(value, "app", None) is app
+            ):
+                referring_cells.update(
+                    self.graph.get_referring_cells(name, language="python")
+                )
+        return referring_cells
+
     @kernel_tracer.start_as_current_span("set_ui_element_value")
     async def set_ui_element_value(
         self,
@@ -2646,18 +2660,11 @@ class Kernel:
                             notify_frontend=notify_frontend,
                         )
                     ):
-                        bindings = [
-                            name
-                            for name, value in self.globals.items()
-                            # child_context.app is an InternalApp object
-                            if value is child_context.app._app
-                        ]
-                        for binding in bindings:
-                            referring_cells.update(
-                                self.graph.get_referring_cells(
-                                    binding, language="python"
-                                )
+                        referring_cells.update(
+                            self._find_app_referring_cells(
+                                child_context.app._app
                             )
+                        )
 
                 # KeyError: Trying to access an unnamed UIElement
                 # RuntimeError: UIElement was deleted somehow

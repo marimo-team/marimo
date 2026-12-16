@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import itertools
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
@@ -23,6 +24,7 @@ from marimo._messaging.notification import (
 )
 from marimo._messaging.notification_utils import broadcast_notification
 from marimo._plugins.ui._impl.anywidget.init import WIDGET_COMM_MANAGER
+from marimo._plugins.ui._impl.comm import MarimoComm
 from marimo._runtime.commands import (
     CancelRunCommand,
     CreateNotebookCommand,
@@ -46,11 +48,12 @@ from marimo._runtime.commands import (
 from marimo._runtime.context import safe_get_context
 from marimo._runtime.context.kernel_context import KernelRuntimeContext
 from marimo._runtime.redirect_streams import stdin_context
-from marimo._types.ids import UIElementId
+from marimo._types.ids import UIElementId, WidgetModelId
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from marimo._runtime.context.types import RuntimeContext
     from marimo._runtime.request_router import RequestRouter
     from marimo._runtime.runtime import Kernel
 
@@ -265,13 +268,79 @@ class KernelRequestHandlers:
         with self._run_context():
             await self._kernel.rename_file(request.filename)
 
+    def _resolve_model_context_chain(
+        self, model_id: WidgetModelId
+    ) -> list[KernelRuntimeContext]:
+        """Return ``[owner_ctx, ..., current_ctx]`` when the comm belongs to
+        an active embedded child of the current runtime context, else ``[]``.
+        """
+        current_ctx = safe_get_context()
+        if not isinstance(current_ctx, KernelRuntimeContext):
+            return []
+
+        comm = WIDGET_COMM_MANAGER.comms.get(model_id)
+        if not isinstance(comm, MarimoComm):
+            return []
+
+        owner_ctx = comm.runtime_context
+        if (
+            not isinstance(owner_ctx, KernelRuntimeContext)
+            or owner_ctx is current_ctx
+        ):
+            return []
+
+        chain: list[KernelRuntimeContext] = [owner_ctx]
+        node: RuntimeContext = owner_ctx
+        while node is not current_ctx:
+            parent = node.parent
+            if (
+                parent is None
+                or node not in parent.children
+                or not isinstance(parent, KernelRuntimeContext)
+            ):
+                return []
+            chain.append(parent)
+            node = parent
+        return chain
+
+    async def _refresh_embedded_parents(
+        self, context_chain: list[KernelRuntimeContext]
+    ) -> None:
+        """Refresh parent cells that embed each child in ``context_chain``."""
+        for child_ctx, parent_ctx in itertools.pairwise(context_chain):
+            if child_ctx._app is None:
+                continue
+            parent_kernel = parent_ctx._kernel
+            with parent_ctx.install():
+                referring_cells = parent_kernel._find_app_referring_cells(
+                    child_ctx._app._app
+                )
+                if not referring_cells:
+                    continue
+                if parent_kernel.reactive_execution_mode == "autorun":
+                    await parent_kernel._run_cells(referring_cells)
+                else:
+                    parent_kernel.graph.set_stale(referring_cells)
+                    await parent_kernel._run_cells(set())
+
     async def _handle_receive_model_message(
         self, request: ModelCommand
     ) -> None:
         with self._run_context():
-            ui_element_id, state = WIDGET_COMM_MANAGER.receive_comm_message(
-                request
+            context_chain = self._resolve_model_context_chain(request.model_id)
+            owner_ctx = context_chain[0] if context_chain else None
+            owner_kernel = (
+                owner_ctx._kernel if owner_ctx is not None else self._kernel
             )
+
+            with (
+                owner_ctx.install()
+                if owner_ctx is not None
+                else contextlib.nullcontext()
+            ):
+                ui_element_id, state = (
+                    WIDGET_COMM_MANAGER.receive_comm_message(request)
+                )
 
             # Directly handle the UI element update instead of
             # re-enqueuing it as a separate command. Re-enqueuing
@@ -285,10 +354,22 @@ class KernelRequestHandlers:
                     ),
                     notify_frontend=False,
                 )
-            elif self._kernel.state_updates:
+
+            if owner_kernel.state_updates:
                 # Callbacks during message processing (e.g. widget observe
-                # handlers) may have called mo.state setters. Process
-                # those pending state updates now.
+                # or custom message handlers) may have called mo.state
+                # setters. Process those pending state updates in the owning
+                # kernel, then refresh any enclosing embedding cells.
+                with (
+                    owner_ctx.install()
+                    if owner_ctx is not None
+                    else contextlib.nullcontext()
+                ):
+                    await owner_kernel._run_cells(set())
+                await self._refresh_embedded_parents(context_chain)
+            elif (
+                owner_kernel is not self._kernel and self._kernel.state_updates
+            ):
                 await self._kernel._run_cells(set())
 
     async def _handle_function_call(
