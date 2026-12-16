@@ -16,7 +16,7 @@ from marimo._plugins.ui._impl.tables.table_manager import regex_literal
 POLARS_EXPLICIT_EXPLODE_MIN_VERSION = "1.36.0"
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable
 
     from narwhals import Schema
 
@@ -584,10 +584,9 @@ def python_print_polars(
 
 def python_print_narwhals(
     df_name: str,
-    columns: list[str],
     transforms: list[Transform],
-    filter_schemas: Iterator[Schema],
-) -> str:
+    filter_schemas: dict[int, Schema],
+) -> str | None:
     """Print comparisons and projections for PyArrow tables and DuckDB relations."""
     imports: set[str] = set()
     nw_alias = "_narwhals" if df_name == "_nw" else "_nw"
@@ -628,29 +627,30 @@ def python_print_narwhals(
                 value = f"float({str(node.value)!r})"
         return f"({column} {op} {value})"
 
-    def print_transform(
-        name: str, columns: list[str], transform: Transform
-    ) -> str:
+    name = f"{df_name}_next"
+    lines = [f"{name} = {df_name}"]
+    for index, transform in enumerate(transforms):
         if transform.type == TransformType.FILTER_ROWS:
-            expr = predicate(transform.where, next(filter_schemas))
+            schema = filter_schemas.get(index)
+            if schema is None:
+                return None
+            expr = predicate(transform.where, schema)
             if expr == "":
-                return name
+                continue
             if expr is None:
-                return python_print_ibis(name, columns, transform)
+                return None
             if transform.operation == "remove_rows":
                 expr = f"~{expr}"
             method = f"filter({expr})"
         elif transform.type == TransformType.SELECT_COLUMNS:
             method = f"select({transform.column_ids!r})"
         else:
-            return python_print_ibis(name, columns, transform)
+            return None
         imports.add(f"import narwhals.stable.v2 as {nw_alias}")
-        return f"{nw_alias}.from_native({name}).{method}.to_native()"
-
-    code = python_print_transforms(
-        df_name, columns, transforms, print_transform
-    )
-    return "\n".join([*sorted(imports), code])
+        lines.append(
+            f"{name} = {nw_alias}.from_native({name}).{method}.to_native()"
+        )
+    return "\n".join([*sorted(imports), *lines])
 
 
 def python_print_ibis(

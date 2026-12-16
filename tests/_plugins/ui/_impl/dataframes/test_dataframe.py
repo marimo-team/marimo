@@ -77,7 +77,19 @@ def test_copy_code_filter_before_select(backend: str) -> None:
     }
     subject._update({"transforms": [date_filter]})
     select = {"type": "select_columns", "column_ids": ["id"]}
-    subject._update({"transforms": [date_filter, select]})
+    id_filter = {
+        "type": "filter_rows",
+        "operation": "keep_rows",
+        "where": [
+            {
+                "type": "condition",
+                "column_id": "id",
+                "operator": ">",
+                "value": 0,
+            }
+        ],
+    }
+    subject._update({"transforms": [date_filter, select, id_filter]})
     code = subject._get_dataframe(EmptyArgs()).python_code
     assert code is not None
     namespace = {"df": df}
@@ -89,6 +101,80 @@ def test_copy_code_filter_before_select(backend: str) -> None:
         == expected.to_dict(as_series=False)
         == {"id": [2]}
     )
+
+
+@pytest.mark.parametrize("keep", ["first", "last"])
+def test_ibis_preview_after_filter_and_unique(keep: str) -> None:
+    ibis = pytest.importorskip("ibis")
+    pytest.importorskip("duckdb")
+    df = ibis.memtable({"x": [1, 2, 2, 3]})
+    subject = ui.dataframe(df)
+    subject._update(
+        {
+            "transforms": [
+                {
+                    "type": "filter_rows",
+                    "operation": "keep_rows",
+                    "where": [
+                        {
+                            "type": "condition",
+                            "column_id": "x",
+                            "operator": ">",
+                            "value": 1,
+                        }
+                    ],
+                },
+                {"type": "unique", "column_ids": ["x"], "keep": keep},
+            ]
+        }
+    )
+    response = subject._get_dataframe(EmptyArgs())
+    assert sorted(row["x"] for row in json.loads(response.url)) == [2, 3]
+    assert response.python_code is not None
+    namespace = {"df": df}
+    exec(response.python_code, namespace)
+    assert sorted(namespace["df_next"].execute()["x"]) == [2, 3]
+
+
+@pytest.mark.parametrize("backend", ["pyarrow", "duckdb"])
+@pytest.mark.parametrize("unsupported", ["predicate", "sort"])
+def test_unsupported_pipeline_hides_copy_code(
+    backend: str, unsupported: str
+) -> None:
+    pa = pytest.importorskip("pyarrow")
+    df = pa.table({"x": [0, 1, 2], "name": ["a", None, "c"]})
+    if backend == "duckdb":
+        df = pytest.importorskip("duckdb").from_arrow(df)
+    subject = ui.dataframe(df)
+    conditions = [
+        {"type": "condition", "column_id": "x", "operator": ">", "value": 0}
+    ]
+    transforms = [
+        {"type": "filter_rows", "operation": "keep_rows", "where": conditions}
+    ]
+    if unsupported == "predicate":
+        conditions.append(
+            {
+                "type": "condition",
+                "column_id": "name",
+                "operator": "is_not_null",
+            }
+        )
+    else:
+        transforms.append(
+            {
+                "type": "sort_column",
+                "column_id": "x",
+                "ascending": True,
+                "na_position": "last",
+            }
+        )
+    subject._update({"transforms": transforms})
+    response = subject._get_dataframe(EmptyArgs())
+    assert [row["x"] for row in json.loads(response.url)] == (
+        [2] if unsupported == "predicate" else [1, 2]
+    )
+    assert response.python_code is None
 
 
 def df_length(df: IntoDataFrame | IntoLazyFrame) -> int:

@@ -104,7 +104,7 @@ class TransformsContainer:
         self._handler = handler
         self._transforms: list[Transform] = []
         self._column_types_per_step: list[FieldTypes] = []
-        self._filter_schemas: list[Schema] = []
+        self._filter_schemas: dict[int, Schema] = {}
 
     @property
     def original_df(self) -> LazyFrame:
@@ -124,8 +124,8 @@ class TransformsContainer:
         return self._column_types_per_step
 
     @property
-    def filter_schemas(self) -> list[Schema]:
-        """Input schemas for PyArrow and DuckDB filters in execution order."""
+    def filter_schemas(self) -> dict[int, Schema]:
+        """Input schemas for PyArrow and DuckDB filters by transform index."""
         return self._filter_schemas
 
     def apply(self, transformations: Transformations) -> LazyFrame:
@@ -136,18 +136,18 @@ class TransformsContainer:
             df = self._snapshot_df
             field_types = self._column_types_per_step.copy()
             filter_schemas = self._filter_schemas.copy()
-            pending = transforms[cached:]
         else:
+            cached = 0
             df = self._original_df
             field_types = [get_table_manager(df).get_field_types()]
-            filter_schemas = []
-            pending = transforms
+            filter_schemas = {}
 
-        for transform in pending:
+        for index, transform in enumerate(transforms[cached:], start=cached):
             if transform.type == TransformType.FILTER_ROWS and (
-                df.implementation.is_pyarrow() or df.implementation.is_duckdb()
+                self._original_df.implementation.is_pyarrow()
+                or self._original_df.implementation.is_duckdb()
             ):
-                filter_schemas.append(df.collect_schema())
+                filter_schemas[index] = df.collect_schema()
             df = _handle(df, self._handler, transform)
             field_types.append(get_table_manager(df).get_field_types())
 

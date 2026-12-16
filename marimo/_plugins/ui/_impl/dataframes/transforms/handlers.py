@@ -4,7 +4,6 @@ from __future__ import annotations
 import datetime
 import decimal
 from functools import reduce
-from itertools import repeat
 from typing import TYPE_CHECKING, Any, assert_never, overload
 
 import narwhals.stable.v2 as nw
@@ -726,7 +725,7 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
         columns: list[str],
         transforms: list[Transform],
         *,
-        filter_schemas: list[Schema] | None = None,
+        filter_schemas: dict[int, Schema] | None = None,
     ) -> str | None:
         native_df = df.to_native()
         if nw.dependencies.is_pandas_dataframe(native_df):
@@ -736,14 +735,11 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
         elif nw.dependencies.is_pyarrow_table(
             native_df
         ) or nw.dependencies.is_duckdb_relation(native_df):
-            return python_print_narwhals(
-                df_name,
-                columns,
-                transforms,
-                iter(filter_schemas)
-                if filter_schemas is not None
-                else repeat(df.collect_schema()),
-            )
+            if filter_schemas is None:
+                filter_schemas = dict.fromkeys(
+                    range(len(transforms)), df.collect_schema()
+                )
+            return python_print_narwhals(df_name, transforms, filter_schemas)
         else:
             printer = python_print_ibis
         return python_print_transforms(df_name, columns, transforms, printer)
