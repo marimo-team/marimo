@@ -591,6 +591,46 @@ def test_polars_export_uses_literal_column_names(name: str, lazy: bool):
     ]
 
 
+@pytest.mark.skipif(
+    not DependencyManager.polars.has() or not DependencyManager.pyarrow.has(),
+    reason="requires polars and pyarrow",
+)
+@pytest.mark.parametrize("lazy", [False, True])
+@pytest.mark.parametrize("name", ["*", "^a$"])
+def test_polars_arrow_preserves_literal_columns(name: str, lazy: bool):
+    import polars as pl
+    import pyarrow as pa
+
+    df = pl.DataFrame(
+        {
+            name: [0.25, float("inf"), float("nan")],
+            "a": [10, 20, 30],
+            "__marimo_0": ["inf", "-inf", "NaN"],
+        }
+    )
+    data = df.lazy() if lazy else df
+    table = _export_arrow_table(data)
+    assert table.column_names == [name, "a", "__marimo_0"]
+    assert table.schema.field("a").type == pa.int64()
+    assert table.to_pydict() == {
+        name: [0.25, float("inf"), None],
+        "a": [10, 20, 30],
+        "__marimo_0": ["inf", "-inf", "NaN"],
+    }
+    with (
+        patch.object(
+            pl.DataFrame, "write_ipc", side_effect=NotImplementedError
+        ),
+        patch(
+            "marimo._plugins.ui._impl.charts.altair_transformer.mo_data.csv"
+        ) as export_csv,
+    ):
+        _to_marimo_arrow(data)
+    export_csv.assert_called_once_with(
+        f"{name},a,__marimo_0\n0.25,10,inf\nInfinity,20,-inf\n,30,NaN\n".encode()
+    )
+
+
 def test_dict_csv_fallback_preserves_infinities_and_text():
     data = {
         "value": [float("inf"), float("-inf"), float("nan")],

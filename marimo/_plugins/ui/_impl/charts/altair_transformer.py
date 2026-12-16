@@ -25,6 +25,7 @@ from marimo._utils.narwhals_utils import (
 
 if TYPE_CHECKING:
     import pandas as pd
+    from narwhals.schema import Schema
     from narwhals.typing import IntoDataFrame, IntoLazyFrame
 
 LOGGER = _loggers.marimo_logger()
@@ -77,13 +78,12 @@ def _to_marimo_arrow(data: Data, **kwargs: Any) -> _TransformResult:
     Convert data to arrow format, falls back to CSV if not possible.
     """
     del kwargs
-    data = _prepare_chart_data(data)
-    if is_polars_dataframe(data) or is_polars_lazyframe(data):
-        # Vega treats NaN and null differently in filters.
-        data = data.fill_nan(None)
-    manager = get_table_manager(data)
+    prepared = _prepare_chart_data(data)
     try:
-        data_arrow = manager.to_arrow_ipc()
+        arrow_data = prepared
+        if is_polars_dataframe(prepared) or is_polars_lazyframe(prepared):
+            arrow_data = _normalize_frame_floats(prepared, target="arrow")
+        data_arrow = get_table_manager(arrow_data).to_arrow_ipc()
     except NotImplementedError:
         pass
     except Exception as e:
@@ -94,7 +94,7 @@ def _to_marimo_arrow(data: Data, **kwargs: Any) -> _TransformResult:
         virtual_file = mo_data.arrow(data_arrow)
         return {"url": virtual_file.url, "format": {"type": "arrow"}}
 
-    return _export_csv(_write_csv(data))
+    return _export_csv(_write_csv(prepared))
 
 
 def _to_marimo_inline_csv(data: Data, **kwargs: Any) -> _TransformResult:
@@ -176,13 +176,23 @@ def _normalize_csv_floats(data: Data) -> Data:
     if not can_narwhalify(data):
         return data
 
+    return _normalize_frame_floats(data, target="csv")
+
+
+def _normalize_frame_floats(
+    data: IntoFrame, *, target: Literal["arrow", "csv"]
+) -> Data:
     frame = nw.from_native(data)
+    schema = frame.collect_schema()
     columns = []
-    # Polars treats names such as "*" and "^a$" as selectors.
-    for index, dtype in enumerate(frame.collect_schema().values()):
+    for index, dtype in enumerate(schema.values()):
         if not dtype.is_float():
             continue
         expr = nw.nth(index)
+        if target == "arrow":
+            # Vega treats NaN and null differently in filters.
+            columns.append(nw.when(~expr.is_nan()).then(expr).otherwise(None))
+            continue
         if dtype != nw.Float64:
             expr = expr.cast(nw.Float64)
         infinite_text = (
@@ -207,7 +217,30 @@ def _normalize_csv_floats(data: Data) -> Data:
     ):
         # CSV requires materialization. Use eager expressions for SQL columns.
         frame = frame.collect()
-    return frame.with_columns(columns).to_native()
+    return _with_chart_columns(frame, schema, columns).to_native()
+
+
+def _with_chart_columns(
+    frame: nw.DataFrame[IntoDataFrame] | nw.LazyFrame[IntoLazyFrame],
+    schema: Schema,
+    columns: list[nw.Expr],
+) -> nw.DataFrame[IntoDataFrame] | nw.LazyFrame[IntoLazyFrame]:
+    # Older Polars can expand even positional references as selectors.
+    renames = {}
+    if frame.implementation.is_polars():
+        for index, name in enumerate(schema):
+            if name == "*" or (name.startswith("^") and name.endswith("$")):
+                temporary = f"__marimo_{index}"
+                while temporary in schema:
+                    temporary += "_"
+                renames[name] = temporary
+    if not renames:
+        return frame.with_columns(columns)
+    return (
+        frame.rename(renames)
+        .with_columns(columns)
+        .rename({temp: name for name, temp in renames.items()})
+    )
 
 
 def _is_pandas_dataframe(data: Data) -> TypeGuard[pd.DataFrame]:
@@ -317,7 +350,7 @@ def _format_temporal_columns(
             columns.append(
                 nw.nth(index).dt.to_string(f"{iso_format}%.f{offset}")
             )
-    return data.with_columns(columns) if columns else data
+    return _with_chart_columns(data, schema, columns) if columns else data
 
 
 def _sanitize_for_json(data: Data) -> Data:
