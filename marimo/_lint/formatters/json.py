@@ -13,20 +13,20 @@ if TYPE_CHECKING:
     from marimo._lint.diagnostic import Diagnostic
 
 
-class DiagnosticJSON(TypedDict, total=False):
-    """Typed structure for diagnostic JSON output."""
-
-    # Required fields
+class _RequiredDiagnosticFields(TypedDict):
     type: Literal["diagnostic"]
     message: str
     filename: str
     line: int
     column: int
 
-    # Optional fields
+
+class DiagnosticJSON(_RequiredDiagnosticFields, total=False):
+    """Typed structure for diagnostic JSON output."""
+
     lines: list[int]
     columns: list[int]
-    severity: Literal["formatting", "runtime", "breaking"]
+    severity: Literal["formatting", "runtime", "breaking", "wasm"]
     name: str
     code: str
     fixable: bool | Literal["unsafe"]

@@ -15,7 +15,7 @@ from marimo._config.deprecations import (
     legacy_app_settings,
     reset_legacy_app_settings,
 )
-from marimo._config.manager import PyprojectConfigReader, ScriptConfigReader
+from marimo._config.manager import ProjectConfigReader, ScriptConfigReader
 from marimo._config.notebook import update_config_header
 from marimo._config.provenance import ConfigLayer, ConfigPath, ConfigSource
 from marimo._config.reader import sanitize_script_metadata_config
@@ -148,9 +148,9 @@ class NotebookConfigStore(ScriptConfigReader, ConfigStore):
     def read_layer(self) -> ConfigLayer:
         layer = super().read_layer()
         if self._file_manager is not None and self.filename is not None:
-            layer.config = PyprojectConfigReader(
-                self.filename
-            )._resolve_dotenv(layer.config)
+            layer.config = ProjectConfigReader(self.filename)._resolve_dotenv(
+                layer.config
+            )
         return layer
 
     def edit(

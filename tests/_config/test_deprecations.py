@@ -24,7 +24,7 @@ from marimo._config.deprecations import (
 from marimo._config.manager import (
     EnvVarReader,
     MarimoConfigManager,
-    PyprojectConfigReader,
+    ProjectConfigReader,
     ScriptConfigReader,
     UserConfigStore,
 )
@@ -54,7 +54,7 @@ def test_deprecated_field_sources(
         project_path.write_text(
             '[tool.marimo.completion]\napi_key = "secret-api-key"\n'
         )
-        readers.append(PyprojectConfigReader(str(tmp_path)))
+        readers.append(ProjectConfigReader(str(tmp_path)))
         field = "completion.api_key"
         guidance = "Use an AI provider configuration instead."
         location = str(project_path)
@@ -193,8 +193,14 @@ def test_legacy_names_and_values_resolve_consistently_without_mutating_input() -
     assert (
         MarimoConfig.from_dict(legacy),
         parse_config(legacy),
-        merge_default_config(legacy),
-    ) == (expected, expected, expected)
+    ) == (expected, expected)
+    assert merge_default_config(legacy) == merge_default_config(
+        {
+            "display": expected.display.to_dict(),
+            "runtime": expected.runtime.to_dict(),
+            "completion": expected.completion.to_dict(),
+        }
+    )
     assert legacy == original
 
 
@@ -207,10 +213,10 @@ def test_legacy_values_follow_layer_precedence() -> None:
         "runtime": {"auto_reload": "detect"},
         "completion": {"copilot": "codeium"},
     }
-    assert merge_config(lower, higher) == merge_default_config(
+    assert merge_config(lower, higher) == MarimoConfig.from_dict(
         {"runtime": {"auto_reload": "lazy"}, "completion": {"copilot": False}}
     )
-    assert merge_config(higher, lower) == merge_default_config(lower)
+    assert merge_config(higher, lower) == MarimoConfig.from_dict(lower)
 
 
 def test_alias_warnings_do_not_require_legacy_schema_fields() -> None:

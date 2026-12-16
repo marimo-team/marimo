@@ -265,3 +265,30 @@ def sanitize_script_metadata_config(
         get_marimo_config_from_pyproject_dict(metadata, location=location)
         or {}
     )
+
+
+def find_project_config(start_path: str | Path) -> Path | None:
+    """Find the nearest `marimo.toml` or pyproject with a marimo table."""
+    try:
+        path = Path(start_path).absolute()
+        if not path.is_dir():
+            path = path.parent
+        for directory in (path, *path.parents):
+            config = directory / "marimo.toml"
+            if config.is_file():
+                return config
+            pyproject = directory / "pyproject.toml"
+            if pyproject.is_file():
+                try:
+                    config_dict = read_pyproject_marimo_config(pyproject)
+                except (OSError, ValueError):
+                    # Keep the failing file as the source for read diagnostics.
+                    return pyproject
+                if config_dict is not None:
+                    return pyproject
+    except OSError:
+        LOGGER.error(
+            "Could not discover project configuration due to a filesystem error.",
+            extra={"omit_log_prefix": True},
+        )
+    return None

@@ -35,6 +35,9 @@ def config_directory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[Path]:
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     (tmp_path / ".marimo.toml").write_text("")
     get_user_config_path.cache_clear()
     yield tmp_path
@@ -596,7 +599,7 @@ def test_config_overrides_preserve_notebook_arguments(
     ],
 )
 @pytest.mark.parametrize("override_theme", [False, True])
-def test_multi_file_run_uses_workspace_configuration(
+def test_multi_file_run_uses_cwd_configuration(
     paths: list[str],
     workspace_root: str | None,
     override_theme: bool,
@@ -614,7 +617,7 @@ def test_multi_file_run_uses_workspace_configuration(
         )
         for name in ("a.py", "b.py"):
             (project / name).write_text("import marimo\napp = marimo.App()\n")
-    options = ["--config", "display.theme=light"] if override_theme else []
+    options = ["--config", "display.theme=dark"] if override_theme else []
     result = CliRunner().invoke(
         main, ["run", "--no-sandbox", *options, *paths]
     )
@@ -630,7 +633,7 @@ def test_multi_file_run_uses_workspace_configuration(
         "workspace_root": str((config_directory / workspace_root).resolve())
         if workspace_root
         else None,
-        "theme": "dark" if workspace_root and not override_theme else "light",
+        "theme": "dark" if override_theme else "light",
     }
 
 
@@ -639,7 +642,7 @@ def test_configured_directory_watch_does_not_scan_snapshot(
 ) -> None:
     project = config_directory / "project"
     project.mkdir()
-    (project / "pyproject.toml").write_text(
+    (config_directory / "pyproject.toml").write_text(
         "[tool.marimo.server]\nwatch = true\n"
     )
     scan = Mock(

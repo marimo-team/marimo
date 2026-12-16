@@ -20,6 +20,7 @@ from marimo._runtime.virtual_file.virtual_file import (
     VirtualFile,
     VirtualFileLifecycleItem,
     VirtualFileRegistry,
+    random_filename,
     read_virtual_file,
 )
 from tests.conftest import ExecReqProvider, MockedKernel
@@ -623,3 +624,119 @@ def test_create_and_register_preserves_extension(
     for ext in ("pdf", "png", "csv"):
         vfile = VirtualFile.create_and_register(b"content", ext)
         assert vfile.filename.endswith(f".{ext}")
+
+
+def test_virtual_file_allocation_failure(
+    run_mode_kernel: MockedKernel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del run_mode_kernel
+    ctx = get_context()
+    existing = VirtualFile.create_and_register(b"original", "txt")
+    monkeypatch.setattr(
+        "marimo._runtime.virtual_file.virtual_file.random_filename",
+        lambda _: existing.filename,
+    )
+    with pytest.raises(RuntimeError, match="unique virtual filename"):
+        VirtualFile.create_and_register(b"replacement", "txt")
+    assert read_virtual_file(existing.filename, 8) == b"original"
+    assert list(ctx.virtual_file_registry.filenames()) == [existing.filename]
+
+
+def test_virtual_file_retries_shared_memory_collision(
+    run_mode_kernel: MockedKernel,  # noqa: ARG001
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    registry = get_context().virtual_file_registry
+    storage = SharedMemoryStorage()
+    monkeypatch.setattr(registry, "storage", storage)
+    occupied, available = random_filename("txt"), random_filename("txt")
+    names = iter((occupied, available))
+    monkeypatch.setattr(
+        "marimo._runtime.virtual_file.virtual_file.random_filename",
+        lambda _: next(names),
+    )
+    other = SharedMemoryStorage()
+    try:
+        other.store(occupied, b"first")
+        result = VirtualFile.create_and_register(b"second", "txt")
+        assert result.filename == available
+        assert set(registry.filenames()) == {available}
+        assert storage.read(available, 6) == b"second"
+        assert other.read(occupied, 5) == b"first"
+    finally:
+        registry.shutdown()
+        other.shutdown()
+
+
+def test_virtual_file_publication_failure(
+    run_mode_kernel: MockedKernel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import Mock
+
+    del run_mode_kernel
+    registry = get_context().virtual_file_registry
+    publisher = Mock()
+    publisher.write.side_effect = OSError("closed stream")
+    monkeypatch.setattr(registry, "publisher", publisher)
+    monkeypatch.setattr(
+        "marimo._runtime.virtual_file.virtual_file.random_filename",
+        lambda _: "unpublished.txt",
+    )
+    with pytest.raises(OSError, match="closed stream"):
+        VirtualFile.create_and_register(b"content", "txt")
+    assert not registry.has("unpublished.txt")
+    assert not registry.storage.has("unpublished.txt")
+
+
+@pytest.mark.usefixtures("execution_kernel")
+def test_cached_assets_follow_registry_lifetime() -> None:
+    registry = get_context().virtual_file_registry
+
+    def asset() -> VirtualFile:
+        return VirtualFile.create_and_register(b"asset", "txt", cache=True)
+
+    first = asset()
+    assert asset() is first
+    uncached = VirtualFile.create_and_register(b"asset", "txt")
+    assert uncached.url != first.url
+    registry.remove(uncached)
+    assert asset() is first
+
+    registry.remove(first)
+    second = asset()
+    assert second.url != first.url
+    registry.shutdown()
+    assert asset().url != second.url
+
+
+@pytest.mark.usefixtures("execution_kernel")
+def test_concurrent_static_asset_registration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from threading import Barrier
+
+    from marimo._runtime.context import RuntimeContext
+
+    ctx = get_context()
+    registry = ctx.virtual_file_registry
+    create = registry.create
+    created = Barrier(2)
+
+    def create_together(
+        ext: str, buffer: bytes, context: RuntimeContext
+    ) -> VirtualFile:
+        file = create(ext, buffer, context)
+        created.wait(timeout=5)
+        return file
+
+    monkeypatch.setattr(registry, "create", create_together)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        calls = [
+            pool.submit(registry.create_cached, "js", b"shared", ctx)
+            for _ in range(2)
+        ]
+        first, second = (call.result() for call in calls)
+    assert first is second
+    assert list(registry.filenames()) == [first.filename]
+    registry.remove(first)
+    assert not registry.storage.has(first.filename)

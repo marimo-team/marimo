@@ -72,44 +72,33 @@ class RuleEngine:
         """Check notebook and yield diagnostics as they become available."""
         ctx = LintContext(notebook, contents, stdout, stderr, logs)
 
-        # Create tasks for all rules with their completion tracking
         pending_tasks = {
-            asyncio.create_task(rule.check(RuleContext(ctx, rule))): rule
+            asyncio.create_task(rule.check(RuleContext(ctx, rule)))
             for rule in self.rules
         }
 
         diagnostic_count = 0
+        try:
+            while pending_tasks:
+                done, _ = await asyncio.wait(
+                    pending_tasks, return_when=asyncio.FIRST_COMPLETED
+                )
+                for task in done:
+                    pending_tasks.remove(task)
+                    task.result()
 
-        # Process rules as they complete
-        while pending_tasks:
-            # Wait for at least one task to complete
-            done, _pending = await asyncio.wait(
-                pending_tasks.keys(), return_when=asyncio.FIRST_COMPLETED
-            )
-
-            # Update pending tasks
-            for task in done:
-                del pending_tasks[task]
-
-            # Get any new diagnostics and yield them in priority order
-            new_diagnostics = await ctx.get_new_diagnostics()
-            for diagnostic in new_diagnostics:
-                diagnostic_count += 1
-                yield diagnostic
-
-                # Check for early stopping
-                if self.early_stopping.should_stop(
-                    diagnostic, diagnostic_count
-                ):
-                    # Cancel remaining tasks
-                    for task in pending_tasks:
-                        task.cancel()
-
-                    # Wait for cancellations to complete
-                    await asyncio.gather(
-                        *pending_tasks.keys(), return_exceptions=True
-                    )
-                    return
+                for diagnostic in await ctx.get_new_diagnostics():
+                    diagnostic_count += 1
+                    yield diagnostic
+                    if self.early_stopping.should_stop(
+                        diagnostic, diagnostic_count
+                    ):
+                        return
+        finally:
+            if pending_tasks:
+                for task in pending_tasks:
+                    task.cancel()
+                await asyncio.gather(*pending_tasks, return_exceptions=True)
 
     async def check_notebook(
         self,

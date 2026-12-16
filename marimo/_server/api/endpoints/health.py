@@ -482,10 +482,6 @@ def _is_gpu_available() -> Literal["nvidia", "rocm", "amd", False]:
         except (subprocess.SubprocessError, FileNotFoundError):
             pass
 
-    LOGGER.warning(
-        "Neither nvidia-smi, rocm-smi, nor amd-smi succeeded, "
-        "cannot get GPU stats"
-    )
     return False
 
 

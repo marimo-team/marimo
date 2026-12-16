@@ -16,6 +16,9 @@ type CachedSchema = Pick<SQLConfig, "schema" | "defaultSchema"> & {
   shouldAddLocalTables: boolean;
 };
 
+// These dialects expose databases as schemas, so schema.table is fully qualified.
+const TWO_PART_TABLE_DIALECTS = new Set(["sqlite", "mysql", "mariadb"]);
+
 const datasetTableCompletionsAtom = atom((get) => {
   const tables = get(datasetTablesAtom);
   const builder = new CompletionBuilder();
@@ -79,23 +82,32 @@ class SQLCompletionStore {
       };
     }
 
-    // For default db, we can use the schema name directly so add them to the top level
-    if (defaultDb) {
-      for (const schema of defaultDb.schemas) {
-        builder.addSchema([schema.name], schema);
+    const topLevelSchemas = new Set<string>();
+    for (const schema of defaultDb?.schemas ?? []) {
+      topLevelSchemas.add(schema.name);
+      builder.addSchema([schema.name], schema);
 
-        for (const table of schema.tables) {
-          builder.addTable([schema.name], table);
-        }
+      for (const table of schema.tables) {
+        builder.addTable([schema.name], table);
       }
     }
 
-    // Otherwise, we need to use the fully qualified name
     for (const database of databases) {
-      // We still want to add the default database here in case
-      // users want fully qualified names for completions
+      if (
+        database === defaultDb &&
+        TWO_PART_TABLE_DIALECTS.has(connection.dialect)
+      ) {
+        continue;
+      }
 
-      builder.addDatabase([database.name], database);
+      // Reuse a matching schema so its tables remain alongside the database's
+      // schemas. DuckDB requires the full path when the name is ambiguous.
+      if (
+        connection.dialect === "duckdb" ||
+        !topLevelSchemas.has(database.name)
+      ) {
+        builder.addDatabase([database.name], database);
+      }
 
       for (const schema of database.schemas) {
         builder.addSchema([database.name, schema.name], schema);

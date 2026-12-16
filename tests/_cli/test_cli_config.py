@@ -201,7 +201,7 @@ def test_config_show_includes_notebook_sources_and_does_not_save(
     monkeypatch: pytest.MonkeyPatch,
     show_sources: bool,
 ) -> None:
-    user_path = tmp_path / "marimo.toml"
+    user_path = tmp_path / ".marimo.toml"
     contents = (
         '[display]\ntheme = "dark"\n[ai.open_ai]\napi_key = "private-key"\n'
     )
@@ -242,7 +242,7 @@ def test_config_show_relative_notebook_finds_parent_project(
 ) -> None:
     import tomlkit
 
-    user_path = tmp_path / "marimo.toml"
+    user_path = tmp_path / ".marimo.toml"
     user_path.write_text("")
     monkeypatch.setattr(
         UserConfigStore, "get_config_path", lambda _self: str(user_path)
@@ -272,19 +272,19 @@ def test_config_show_reports_malformed_project_file(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    user_path = tmp_path / "marimo.toml"
+    user_path = tmp_path / ".marimo.toml"
     user_path.write_text("")
     project = tmp_path / "pyproject.toml"
     project.write_text("[tool.marimo.display\n")
     user = UserConfigStore()
     monkeypatch.setattr(user, "get_config_path", lambda: str(user_path))
-    from marimo._config.manager import PyprojectConfigReader
+    from marimo._config.manager import ProjectConfigReader
 
     monkeypatch.setattr(
         commands,
         "get_default_config_manager",
         lambda **_: MarimoConfigManager(
-            user, PyprojectConfigReader(str(tmp_path))
+            user, ProjectConfigReader(str(tmp_path))
         ),
     )
     with _loggers.capture_output() as (_, _, records):
@@ -299,8 +299,11 @@ def test_config_show_reports_malformed_project_file(
 
 @pytest.mark.parametrize("show_sources", [False, True])
 def test_config_show_parse_error_is_readable_and_printed_once(
-    tmp_path: Path, show_sources: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, show_sources: bool
 ) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     config_path = tmp_path / ".marimo.toml"
     config_path.write_text('[display]\ntheme = "light\n')
     args = ["marimo", "config", "show"]
@@ -429,7 +432,7 @@ def test_config_show_skips_malformed_environment_values(
 
     import tomlkit
 
-    (tmp_path / ".marimo.toml").write_text(
+    (tmp_path / "marimo.toml").write_text(
         '[save]\nautosave_delay = 777\n[display]\ntheme = "light"\n'
     )
     env = {
@@ -467,7 +470,7 @@ def test_config_show_skips_malformed_environment_values(
             'theme = "dark" # env var: MARIMO_DISPLAY_THEME' in result.stdout
         )
         assert (
-            f"autosave_delay = 777 # {tmp_path / '.marimo.toml'}"
+            f"autosave_delay = 777 # {tmp_path / 'marimo.toml'}"
             in result.stdout
         )
 

@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, cast
 
 from marimo import _loggers
 from marimo._messaging.mimetypes import KnownMimeType
-from marimo._runtime.virtual_file import read_virtual_file
+from marimo._runtime.virtual_file import VirtualFileReader, read_virtual_file
 from marimo._utils.data_uri import build_data_url
 from marimo._utils.mime import guess_mime_type
 
@@ -189,11 +189,14 @@ def _parse_virtual_file_url(url: str) -> tuple[int, str] | None:
     return int(byte_length_str), filename
 
 
-def _virtual_file_to_data_uri(virtual_file_url: str) -> str | None:
+def _virtual_file_to_data_uri(
+    virtual_file_url: str, file_reader: VirtualFileReader
+) -> str | None:
     """Convert a virtual file URL to a data URI.
 
     Args:
         virtual_file_url: The virtual file URL (e.g., "./@file/29676-test.png")
+        file_reader: Reads the named file at its declared size.
 
     Returns:
         A data URI string, or None if the conversion fails
@@ -204,7 +207,7 @@ def _virtual_file_to_data_uri(virtual_file_url: str) -> str | None:
 
     byte_length, filename = parsed
     try:
-        buffer_contents = read_virtual_file(filename, byte_length)
+        buffer_contents = file_reader(filename, byte_length)
         mime_type = guess_mime_type(filename) or "text/plain"
         return build_data_url(
             cast(KnownMimeType, mime_type),
@@ -224,6 +227,8 @@ def replace_virtual_files_with_data_uris(
     allowed_tags: set[str],
     allowed_attributes: set[str] | None = None,
     max_inline_bytes: int | None = None,
+    *,
+    file_reader: VirtualFileReader = read_virtual_file,
 ) -> tuple[str, set[str]]:
     """Replace virtual file URLs with data URIs in HTML.
 
@@ -236,6 +241,7 @@ def replace_virtual_files_with_data_uris(
         allowed_attributes: Set of attribute names to process. Defaults to {"src", "href"}
         max_inline_bytes: Maximum file size in bytes to inline. Files larger
             than this limit are skipped. None means no limit.
+        file_reader: Reads a virtual file for this export.
 
     Returns:
         Tuple of (processed_html, replaced_files) where:
@@ -280,7 +286,7 @@ def replace_virtual_files_with_data_uris(
                         "text/plain",
                         base64.b64encode(msg.encode("utf-8")),
                     )
-            result = _virtual_file_to_data_uri(value)
+            result = _virtual_file_to_data_uri(value, file_reader)
             if result is not None:
                 # Track successfully replaced files
                 replaced_files.add(value)
