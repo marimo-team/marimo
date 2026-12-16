@@ -27,7 +27,7 @@ from marimo._sql.error_utils import log_sql_error
 from marimo._utils.strings import standardize_annotation_quotes
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
 LOGGER = _loggers.marimo_logger()
 
@@ -231,7 +231,9 @@ NamedNode = Union[
     ast.ClassDef,
     ast.FunctionDef,
     ast.AsyncFunctionDef,
+    ast.arg,
     ast.alias,
+    ast.Global,
     "ast.MatchAs",  # type: ignore
     "ast.MatchMapping",  # type: ignore
     "ast.MatchStar",  # type: ignore
@@ -253,6 +255,8 @@ class ScopedVisitor(ast.NodeVisitor):
         self,
         mangle_prefix: str | None = None,
         ignore_local: bool = False,
+        on_def: Callable[[NamedNode, str, list[Block]], None] | None = None,
+        on_ref: Callable[[NamedNode], None] | None = None,
         allow_lazy_imports: bool = True,
     ) -> None:
         self.block_stack: list[Block] = [Block()]
@@ -266,9 +270,10 @@ class ScopedVisitor(ast.NodeVisitor):
         # ie, self._refs maps each name to RefData for each block it was
         # defined in
         self._refs: dict[Name, list[RefData]] = {}
-        self._module_names: (
-            list[tuple[NamedNode, str, bool, list[Block]]] | None
-        ) = None
+        # Function (node, name, block stack) -> None
+        self._on_def = on_def if on_def is not None else lambda *_: None
+        # Function (node) -> None
+        self._on_ref = on_ref if on_ref is not None else lambda *_: None
         # Unique prefix used to mangle cell-local variable names
         self.id = (
             str(uuid4()).replace("-", "_")
@@ -385,7 +390,7 @@ class ScopedVisitor(ast.NodeVisitor):
             node.asname = self._if_local_then_mangle(node.asname)
             return node.asname
 
-    def _visible_blocks(self) -> Iterator[Block]:
+    def visible_blocks(self) -> Iterator[Block]:
         """Yield scopes from inner to outer, skipping enclosing classes."""
         class_visible = True
         for block in reversed(self.block_stack):
@@ -395,49 +400,10 @@ class ScopedVisitor(ast.NodeVisitor):
             if block.scope_kind is not LexicalScope.ANNOTATION:
                 class_visible = False
 
-    @classmethod
-    def iter_module_names(
-        cls, tree: ast.Module
-    ) -> Iterator[tuple[NamedNode, str, bool]]:
-        """Yield each module-level binding or use, its name, and whether it
-        reads a value from outside the module.
-        """
-        visitor = cls(ignore_local=True)
-        visitor._module_names = []
-        visitor.visit(tree)
-        for node, name, is_reference, scopes in visitor._module_names:
-            for block in scopes:
-                if block.is_defined(name) or name in block.local_names:
-                    # A class that binds a name later looks it up in globals,
-                    # bypassing enclosing functions. Functions capture locals.
-                    if block.scope_kind is LexicalScope.CLASS:
-                        yield node, name, is_reference
-                    break
-            else:
-                yield node, name, is_reference
-
-    def _record_module_name(
-        self, node: NamedNode, name: str, *, is_reference: bool
-    ) -> None:
-        if self._module_names is None:
-            return
-        scopes = []
-        for block in self._visible_blocks():
-            if block is self.block_stack[0] or name in block.global_names:
-                break
-            if block.scope_kind is LexicalScope.FUNCTION:
-                scopes.append(block)
-            elif block.is_defined(name):
-                return
-            elif block.scope_kind is LexicalScope.CLASS:
-                scopes.append(block)
-                is_reference = not self.block_stack[0].is_defined(name)
-        self._module_names.append((node, name, is_reference, scopes))
-
     def _is_defined(self, identifier: str) -> bool:
         """Check if `identifier` is defined in a visible scope."""
         return any(
-            block.is_defined(identifier) for block in self._visible_blocks()
+            block.is_defined(identifier) for block in self.visible_blocks()
         )
 
     def _add_ref(
@@ -454,7 +420,7 @@ class ScopedVisitor(ast.NodeVisitor):
 
         # Register the ref if it doesn't already exist
         current_block = self.block_stack[-1]
-        parents = list(self._visible_blocks())[1:]
+        parents = list(self.visible_blocks())[1:]
         found_ref: RefData | None = None
 
         for ref in self._refs[name]:
@@ -479,7 +445,7 @@ class ScopedVisitor(ast.NodeVisitor):
 
         self.ref_stack[-1].add(name)
         if node is not None:
-            self._record_module_name(node, name, is_reference=True)
+            self._on_ref(node)
 
     def _remove_ref(self, name: Name, block: Block) -> None:
         """Remove references of name with block among its parents."""
@@ -544,7 +510,7 @@ class ScopedVisitor(ast.NodeVisitor):
         block_idx = 0 if name in self.block_stack[-1].global_names else -1
         self._define_in_block(name, variable_data, block_idx=block_idx)
         if node is not None:
-            self._record_module_name(node, name, is_reference=False)
+            self._on_def(node, name, self.block_stack)
 
     def _push_block(self, scope_kind: LexicalScope) -> None:
         """Push a block onto the block stack."""
@@ -600,15 +566,6 @@ class ScopedVisitor(ast.NodeVisitor):
                 if default is not None:
                     self.visit(default)
 
-            # Defaults and decorators see the old binding. The body can
-            # recurse, except that methods skip the enclosing class namespace.
-            if (
-                not isinstance(node, ast.Lambda)
-                and node.body
-                and self.block_stack[-1].scope_kind is not LexicalScope.CLASS
-            ):
-                self.block_stack[-1].defs.add(node.name)
-
             # Annotations can capture names defined later, including the
             # function itself when annotations are deferred.
             if not isinstance(node, ast.Lambda):
@@ -644,7 +601,7 @@ class ScopedVisitor(ast.NodeVisitor):
             first = node.generators[0]
             has_class_scope = any(
                 block.scope_kind is LexicalScope.CLASS
-                for block in self._visible_blocks()
+                for block in self.visible_blocks()
             )
             if has_class_scope:
                 self.visit(first.iter)
@@ -752,6 +709,19 @@ class ScopedVisitor(ast.NodeVisitor):
         # Collect the unbounded refs
         unbounded_refs |= set(self.ref_stack[-1])
 
+        # Process the function body
+        if (
+            isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef))
+            and self.block_stack[-1].scope_kind is not LexicalScope.CLASS
+        ):
+            # A function body can refer to the function's binding in the
+            # enclosing scope. Register the name before visiting the body so
+            # a nested private function's self-references are not mistaken
+            # for cell-local references. Class namespaces are excluded because
+            # methods do not resolve bare names through their class. Variable
+            # metadata is attached after the body has been visited and its
+            # references are known.
+            self.block_stack[-1].defs.add(node.name)
         self.generic_visit(node)
         refs = self.ref_stack.pop()
         # The scope a level up from the one just investigated also is dependent
@@ -982,7 +952,7 @@ class ScopedVisitor(ast.NodeVisitor):
 
     def visit_arg(self, node: ast.arg) -> ast.arg:
         node.arg = self._if_local_then_mangle(node.arg)
-        self._define(None, node.arg, VariableData(kind="variable"))
+        self._define(node, node.arg, VariableData(kind="variable"))
         return node
 
     def visit_arguments(self, node: ast.arguments) -> ast.arguments:
@@ -1105,10 +1075,6 @@ class ScopedVisitor(ast.NodeVisitor):
                         VariableData(kind="variable"),
                         block_idx=block_idx,
                     )
-                    if block_idx == 0:
-                        self._record_module_name(
-                            node.target, node.target.id, is_reference=False
-                        )
                     break
         else:
             # NB: only visit the target — value was already visited above.
@@ -1168,7 +1134,7 @@ class ScopedVisitor(ast.NodeVisitor):
             mangled_name = self._if_local_then_mangle(
                 node.id, ignore_scope=True
             )
-            for block in self._visible_blocks():
+            for block in self.visible_blocks():
                 if block == self.block_stack[0]:
                     # A local (underscore-prefixed) reference resolves
                     # against the top-level block. Leave it raw only when
@@ -1196,7 +1162,7 @@ class ScopedVisitor(ast.NodeVisitor):
                         ):
                             scopes = [
                                 enclosing
-                                for enclosing in self._visible_blocks()
+                                for enclosing in self.visible_blocks()
                                 if enclosing.scope_kind
                                 in (LexicalScope.FUNCTION, LexicalScope.CLASS)
                             ]
@@ -1212,7 +1178,10 @@ class ScopedVisitor(ast.NodeVisitor):
                 elif block.is_defined(node.id):
                     break
         else:
-            self._record_module_name(node, node.id, is_reference=False)
+            # Not a reference; ast.Load, ast.Del on a variable that's already
+            # defined; invoke the callback
+            if node is not None:
+                self._on_def(node, node.id, self.block_stack)
 
         # Handle refs on the block scope level, or capture cell level
         # references.
@@ -1229,7 +1198,7 @@ class ScopedVisitor(ast.NodeVisitor):
                 # are still tracked as refs, but function params aren't
                 not any(
                     node.id in block.defs
-                    for block in self._visible_blocks()
+                    for block in self.visible_blocks()
                     if block is not self.block_stack[0]
                 )
                 or len(self.block_stack) == 1
@@ -1250,7 +1219,7 @@ class ScopedVisitor(ast.NodeVisitor):
             # We only add a reference if the name is not
             # already defined at the global scope
             if not self.block_stack[0].is_defined(name):
-                self._add_ref(None, name, deleted=False)
+                self._add_ref(node, name, deleted=False)
         return node
 
     def _check_lazy_import(self, node: ast.Import | ast.ImportFrom) -> bool:
