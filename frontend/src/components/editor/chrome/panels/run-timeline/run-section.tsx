@@ -84,7 +84,9 @@ export function RunSection({
           <span className="trace-run-summary">
             <span className="sr-only">Run </span>
             <code className="truncate font-mono font-medium">{shortId}</code>
-            <span className="trace-run-count">{count}</span>
+            <span className="trace-run-count truncate" title={count}>
+              {count}
+            </span>
             {status && (
               <span className="trace-status" data-status={status}>
                 {capitalize(status)}

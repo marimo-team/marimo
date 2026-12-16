@@ -22,8 +22,8 @@ export default function RunTimelinePanel() {
   }
 
   return (
-    <div className="trace-panel h-full overflow-auto px-3 py-2">
-      <div className="trace-history max-w-[96rem]">
+    <div className="trace-panel h-full overflow-auto">
+      <div className="trace-history min-h-full max-w-6xl content-start border-r border-border px-3 py-2">
         <div className="col-span-full flex items-center justify-between border-b pb-1.5 text-xs text-muted-foreground">
           <span>
             {runs.length} {runs.length === 1 ? "run" : "runs"}

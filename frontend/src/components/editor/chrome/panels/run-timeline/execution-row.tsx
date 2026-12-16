@@ -4,7 +4,14 @@ import type {
   CellId,
   ExecutionSkippedOutcomeOutput,
 } from "@marimo-team/client/protocol";
-import { Ban, Circle, CircleStop, CircleX, LoaderCircle } from "lucide-react";
+import {
+  Ban,
+  Circle,
+  CircleStop,
+  CircleX,
+  Keyboard,
+  LoaderCircle,
+} from "lucide-react";
 import { type CSSProperties, memo, useMemo } from "react";
 import { formatLogTimestamp } from "@/core/cells/logs";
 import { formatElapsedTime } from "@/utils/time";
@@ -15,7 +22,7 @@ import type { TraceRow } from "./use-run-trace";
 const states = {
   queued: { label: "Queued", Icon: Circle },
   running: { label: "Running", Icon: LoaderCircle },
-  waiting: { label: "Waiting for input", Icon: LoaderCircle },
+  waiting: { label: "Waiting for input", Icon: Keyboard },
   succeeded: { label: "Succeeded", Icon: Circle },
   failed: { label: "Failed", Icon: CircleX },
   skipped: { label: "Skipped", Icon: Ban },
@@ -35,7 +42,6 @@ export const ExecutionRow = memo(function ExecutionRow({
   elapsedMs,
 }: TraceRow & Partial<BarLayout>) {
   const { state, caused_by_id: causeId } = record;
-  const isRunning = state.status === "running" && elapsedMs !== undefined;
   const status =
     state.status === "completed"
       ? state.outcome
@@ -65,16 +71,19 @@ export const ExecutionRow = memo(function ExecutionRow({
         <Icon
           size={12}
           aria-hidden="true"
-          className={isRunning ? "motion-safe:animate-spin" : undefined}
+          className={
+            status.kind === "running" && elapsedMs !== undefined
+              ? "motion-safe:animate-spin"
+              : undefined
+          }
         />
       </span>
       <span className="trace-cell truncate" title={codePreview}>
-        <TraceCellLink
-          cellId={cellId}
-          className="max-w-full truncate align-middle"
-        />
+        <TraceCellLink cellId={cellId} className="max-w-full truncate" />
         {status.kind === "waiting" ? (
-          <span className="trace-input-status">{label}</span>
+          <span className="trace-input-status @max-[52rem]/tracing:sr-only">
+            {label}
+          </span>
         ) : (
           codeLine && (
             <code className="trace-code truncate font-mono">{codeLine}</code>
@@ -142,11 +151,16 @@ function SkipReason({
     <span className="trace-skip-reason">
       {reason && upstream ? (
         <>
-          {upstream.message || reason} in{" "}
-          <TraceCellLink cellId={upstream.cell_id} />
+          <span className="truncate" title={upstream.message || reason}>
+            {upstream.message || reason} in{" "}
+          </span>
+          <TraceCellLink
+            cellId={upstream.cell_id}
+            className="max-w-full shrink-0 truncate"
+          />
         </>
       ) : (
-        outcome.message || reason
+        <span className="truncate">{outcome.message || reason}</span>
       )}
     </span>
   );

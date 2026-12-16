@@ -52,9 +52,10 @@
 
 .trace-run-summary {
   grid-column: cell;
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, max-content) auto;
+  grid-auto-rows: 1rem;
+  align-items: center;
   column-gap: 0.375rem;
   min-width: 0;
 }
@@ -66,6 +67,7 @@
 }
 
 .trace-run-count {
+  grid-area: 2 / 1 / auto / -1;
   font-variant-numeric: tabular-nums;
 }
 
@@ -115,6 +117,7 @@
 
 .trace-tick > span {
   align-self: center;
+  white-space: nowrap;
   translate: -50% 0;
   /* Fade the grid line, but keep its label legible until it disappears. */
   opacity: round(var(--trace-opacity));
@@ -152,7 +155,8 @@
 .trace-row {
   color: var(--trace-muted);
   align-items: center;
-  min-height: 1.25rem;
+  grid-template-rows: 1.25rem;
+  grid-auto-rows: 1rem;
   border-radius: 3px;
 }
 
@@ -162,11 +166,14 @@
 }
 
 .trace-cell {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   line-height: 1.25rem;
   font-weight: 500;
 }
 
 .trace-cell a {
+  justify-self: start;
   color: var(--foreground);
 }
 
@@ -193,25 +200,32 @@
   display: none;
 }
 
+.trace-code,
+.trace-input-status {
+  font-weight: 400;
+}
+
 @container tracing (min-width: 52rem) {
   .trace-history {
     --trace-cell-width: clamp(19rem, 33%, 26rem);
   }
 
-  .trace-cell:has(.trace-code, .trace-input-status) {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: baseline;
-    column-gap: 0.75rem;
+  .trace-run-summary {
+    grid-template-columns: max-content minmax(0, max-content) auto;
   }
 
-  .trace-cell a {
-    justify-self: start;
+  .trace-run-count {
+    grid-area: auto;
+  }
+
+  .trace-cell:has(.trace-code, .trace-input-status) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: center;
+    column-gap: 0.75rem;
   }
 
   .trace-code {
     display: block;
-    font-weight: 400;
   }
 }
 
@@ -285,12 +299,6 @@
   color: var(--trace-failed);
 }
 
-.trace-input-status {
-  display: block;
-  white-space: normal;
-  font-weight: 400;
-}
-
 .trace-row[data-status="waiting"] :is(.trace-node, .trace-input-status) {
   color: var(--accent-foreground);
 }
@@ -300,15 +308,9 @@
 }
 
 @container tracing (max-width: 32rem) {
-  .trace-row[data-status="skipped"] .trace-track {
-    grid-row: 2;
-    grid-column: cell / -1;
-    height: auto;
-    margin-inline: 0;
-  }
-
-  .trace-row[data-status="skipped"] .trace-elapsed {
-    grid-row: 1;
+  .trace-run-summary {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: repeat(3, 1rem);
   }
 
   .trace-row .cell-link-number:has(+ .cell-link-name) {
@@ -326,28 +328,19 @@
   }
 }
 
-@container tracing (max-width: 25rem) {
-  .trace-dismiss {
-    align-self: start;
-  }
-
-  .trace-run-toggle {
-    align-items: baseline;
-  }
-
-  .trace-run-summary {
-    display: grid;
-  }
-}
-
 .trace-ruler,
 .trace-track {
   margin-inline: var(--trace-track-margin);
 }
 
+.trace-row[data-status="skipped"]:not(:has(.trace-elapsed)) .trace-track {
+  grid-column: timeline / -1;
+}
+
 .trace-skip-reason {
+  display: flex;
+  gap: 0.25rem;
   min-width: 0;
-  overflow-wrap: anywhere;
   padding-inline: 0.25rem;
   background: var(--background);
 }
