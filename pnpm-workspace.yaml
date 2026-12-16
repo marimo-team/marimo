@@ -11,6 +11,7 @@ overrides:
   # docgen 0.9.1 replaces glob/minimatch with tinyglobby.
   "@storybook/react-vite@10.6.2>@joshwooding/vite-plugin-react-docgen-typescript": "0.9.1"
 patchedDependencies:
+  '@radix-ui/react-roving-focus@1.2.1': patches/@radix-ui__react-roving-focus@1.2.1.patch
   html-to-image@1.11.13: patches/html-to-image@1.11.13.patch
   vega-view@6.2.0: patches/vega-view@6.2.0.patch
 peerDependencyRules:

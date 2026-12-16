@@ -1,7 +1,13 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { fireEvent, render, screen } from "@testing-library/react";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { z } from "zod";
 import { initialModeAtom } from "@/core/mode";
 import { store } from "@/core/state/jotai";
@@ -16,6 +22,7 @@ describe("TabsPlugin", () => {
   const renderPlugin = (
     data: z.input<TabsPlugin["validator"]>,
     initialValue = "0",
+    options: { container?: HTMLElement } = {},
   ) => {
     const plugin = new TabsPlugin();
     const host = document.createElement("div");
@@ -35,7 +42,9 @@ describe("TabsPlugin", () => {
       functions: {},
       children,
     });
-    const result = render(plugin.render(makeProps(initialValue)));
+    const result = render(plugin.render(makeProps(initialValue)), {
+      container: options.container,
+    });
     return {
       ...result,
       setValue,
@@ -150,5 +159,45 @@ describe("TabsPlugin", () => {
     render(plugin.render(props));
     expect(screen.queryAllByRole("tab")).toHaveLength(0);
     expect(screen.queryAllByRole("tabpanel")).toHaveLength(0);
+  });
+
+  describe("inside a shadow root", () => {
+    const renderInShadowRoot = (initialValue: string) => {
+      const shadowHost = document.createElement("div");
+      document.body.append(shadowHost);
+      onTestFinished(() => shadowHost.remove());
+      const container = document.createElement("div");
+      shadowHost.attachShadow({ mode: "open" }).append(container);
+      const result = renderPlugin(
+        { tabs: ["First", "Second", "Third"], label: null },
+        initialValue,
+        { container },
+      );
+      return {
+        ...result,
+        shadowRoot: shadowHost.shadowRoot!,
+        tablist: within(container).getByRole("tablist"),
+        tabs: within(container).getAllByRole("tab"),
+      };
+    };
+
+    it("focuses the active tab when the tab list receives focus", async () => {
+      const { shadowRoot, tablist, tabs, setValue } = renderInShadowRoot("1");
+
+      tablist.focus();
+
+      await waitFor(() => expect(shadowRoot.activeElement).toBe(tabs[1]));
+      expect(setValue).not.toHaveBeenCalled();
+    });
+
+    it("moves focus and selection to the next tab on ArrowRight", async () => {
+      const { shadowRoot, tabs, setValue } = renderInShadowRoot("0");
+      tabs[0].focus();
+
+      fireEvent.keyDown(tabs[0], { key: "ArrowRight" });
+
+      await waitFor(() => expect(shadowRoot.activeElement).toBe(tabs[1]));
+      expect(setValue).toHaveBeenLastCalledWith("1");
+    });
   });
 });
