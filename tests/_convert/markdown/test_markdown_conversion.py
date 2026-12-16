@@ -511,6 +511,11 @@ def test_markdown_code_cell_attributes_are_unescaped() -> None:
         ("a-b.c", "a_b_c"),
         ("1st", "_1st"),
         ("class", "_class"),
+        (" app ", "_app"),
+        (" __name__ ", "___name__"),
+        ("a²", "a_"),
+        ("①x", "_x"),
+        ("café", "café"),
     ],
 )
 def test_md_to_py_coerces_invalid_cell_names(

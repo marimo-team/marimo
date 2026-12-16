@@ -629,16 +629,21 @@ def generate_filecontents(
 
     # Names from markdown or ipynb metadata can be arbitrary (e.g.
     # `"my cell"`), so coerce them into function names like the editor does
-    # rather than falling back to an unparsable cell. `"__"` is a legacy
-    # internal marker.
+    # rather than falling back to an unparsable cell. `app` and `__name__`
+    # would shadow the notebook's own globals. `"__"` is a legacy internal
+    # marker.
     for idx, name in enumerate(names):
-        if name == "__" or not name.strip():
+        if not name or name == "__" or not name.strip():
             names[idx] = DEFAULT_CELL_NAME
-        elif not (
-            name.isidentifier() and not keyword.iskeyword(name)
-        ) and not name.startswith(TOPLEVEL_CELL_PREFIX):
-            name = re.sub(r"\W", "_", name.strip())
-            if not name.isidentifier() or keyword.iskeyword(name):
+        elif not name.startswith(TOPLEVEL_CELL_PREFIX):
+            name = "".join(
+                ch if f"_{ch}".isidentifier() else "_" for ch in name.strip()
+            )
+            if (
+                not name.isidentifier()
+                or keyword.iskeyword(name)
+                or name in ("app", "__name__")
+            ):
                 name = f"_{name}"
             names[idx] = name
 
