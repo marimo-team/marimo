@@ -905,6 +905,32 @@ _IMPORT_CASES = {
         """),
         "date = '2024-01-01'",
     ],
+    "class-assignment-skips-enclosing-parameter": [
+        dedent("""
+            import math as m
+            def outer(m):
+                class Options:
+                    m = m
+                    value = m.pi
+                return Options.value
+            result = outer(None)
+        """),
+        "m = 0",
+    ],
+    "default-reads-previous-binding": [
+        "from math import sqrt",
+        "def sqrt(x, impl=sqrt): return impl(x)",
+        "result = sqrt(4)",
+    ],
+    "module-global": [
+        "import math as m",
+        "global m\nimport cmath as m\nresult = m.__name__",
+    ],
+    "comprehension-assignment": [
+        "import math as m",
+        "[(m := i) for i in range(3)]",
+        "result = m",
+    ],
     "closure-before-and-after-rebinding": [
         "import math as m",
         dedent("""
@@ -915,6 +941,23 @@ _IMPORT_CASES = {
         """),
         "result = before, get_name(), m.__name__",
     ],
+    "closure-in-earlier-cell": [
+        "from math import floor as f",
+        "def calc(): return f(1.8)",
+        "before = calc()\nfrom math import ceil as f",
+        "result = before, calc(), f(1.8)",
+    ],
+    "closure-with-cell-private-import": [
+        "def get_name(): return m.__name__\nimport math as m",
+        "before = get_name()",
+        "import cmath as m\nresult = before, get_name()",
+    ],
+    "aliased-function-keeps-identity": [
+        "import math as m",
+        "def get_name(): return m.__name__\nalias = get_name",
+        "import cmath as m",
+        "result = alias is get_name",
+    ],
     "unbound-fallback": [
         "if False:\n    import os as m",
         "if True:\n    import math as m\nresult = m.pi",
@@ -922,6 +965,11 @@ _IMPORT_CASES = {
     "optional-dependency-fallback": [
         "try:\n    import math as m\nexcept ImportError:\n    m = None",
         "if False:\n    import cmath as m",
+        "result = m.__name__",
+    ],
+    "optional-dependency-skipped-assignment": [
+        "try:\n    import math as m\nexcept ImportError:\n    m = None",
+        "if m is None:\n    m = 0",
         "result = m.__name__",
     ],
     "nested-closure-captures-local-import": [

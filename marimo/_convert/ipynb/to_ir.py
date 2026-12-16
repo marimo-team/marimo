@@ -9,13 +9,14 @@ import re
 import tokenize
 import unicodedata
 from collections import defaultdict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
+from itertools import count
 from typing import Any
 
 from pymdownx.superfences import RE_NESTED_FENCE_START  # type: ignore
 
-from marimo._ast.cell import CellConfig
+from marimo._ast.cell import CellConfig, CellImpl
 from marimo._ast.compiler import compile_cell
 from marimo._ast.names import DEFAULT_CELL_NAME
 from marimo._ast.variables import is_local
@@ -26,7 +27,7 @@ from marimo._convert.common.format import (
     needs_marimo_import,
 )
 from marimo._convert.ipynb.from_ir import NBCONVERT_REMOVE_INPUT_TAG
-from marimo._runtime.dataflow import DirectedGraph
+from marimo._runtime.dataflow.definitions import DefinitionRegistry
 from marimo._schemas.serialization import (
     AppInstantiation,
     CellDef,
@@ -158,47 +159,151 @@ def _identifiers(sources: list[str]) -> set[str]:
     return names
 
 
-def _fresh_name(base: str, taken: set[str], index: int = 1) -> str:
-    name = base
-    while name in taken:
+def _fresh_name(base: str, taken: set[str]) -> str:
+    if base not in taken:
+        taken.add(base)
+        return base
+    return next(_numbered_names(base, taken))
+
+
+def _numbered_names(base: str, taken: set[str]) -> Iterator[str]:
+    for index in count(1):
         name = f"{base}_{index}"
-        index += 1
-    taken.add(name)
-    return name
+        if name not in taken:
+            taken.add(name)
+            yield name
+
+
+def _indirect_uses(cells: list[CellImpl]) -> set[str]:
+    # Recreating a function would change its identity for aliases and callbacks.
+    return {
+        child.id
+        for cell in cells
+        for node in ast.walk(cell.mod)
+        for child in ast.iter_child_nodes(node)
+        if isinstance(child, ast.Name)
+        and isinstance(child.ctx, ast.Load)
+        and not (isinstance(node, ast.Call) and node.func is child)
+    }
+
+
+def _bind_reimported_functions(
+    cells: list[CellImpl],
+    conflicts: set[str],
+    last_use: dict[str, int],
+    taken: set[str],
+) -> set[int]:
+    """Bind plain functions to each version of an import they read at call time."""
+    imports: dict[str, list[tuple[int, int]]] = defaultdict(list)
+    functions: dict[tuple[int, int], ast.FunctionDef] = {}
+    for i, cell in enumerate(cells):
+        for j, stmt in enumerate(cell.mod.body):
+            if isinstance(stmt, (ast.Import, ast.ImportFrom)):
+                for alias in stmt.names:
+                    name = alias.asname or alias.name.split(".")[0]
+                    if name in conflicts:
+                        imports[name].append((i, j))
+            elif (
+                isinstance(stmt, ast.FunctionDef)
+                and stmt.name not in conflicts
+            ):
+                functions[i, j] = stmt
+
+    indirect = None
+    after: dict[tuple[int, int], list[ast.stmt]] = defaultdict(list)
+    for (start, pos), fn in functions.items():
+        end = last_use.get(fn.name, start)
+        data = cells[start].variable_data.get(fn.name, [])
+        if end <= start or len(data) != 1:
+            continue
+        params = []
+        first = (start, pos)
+        updates: set[tuple[int, int]] = set()
+        for ref in sorted(data[0].required_refs & imports.keys()):
+            sites = imports[ref]
+            if sites[0][0] > start:
+                continue
+            if not any(start < i <= end for i, _ in sites):
+                continue
+            params.append(ref)
+            first = max(first, sites[0])
+            updates.update(site for site in sites if site[0] <= end)
+        if not updates or not _can_rebind(fn):
+            continue
+        if indirect is None:
+            indirect = _indirect_uses(cells)
+        if fn.name in indirect:
+            continue
+
+        # Keep the function body in one place. The regular renaming pass
+        # versions the function alongside each new import.
+        factory = _fresh_name(f"make_{fn.name}", taken)
+        args = ", ".join(params)
+        wrapper = ast.parse(f"def {factory}({args}): return {fn.name}").body[0]
+        assert isinstance(wrapper, ast.FunctionDef)
+        wrapper.body.insert(0, fn)
+        assignment = ast.parse(f"{fn.name} = {factory}({args})").body[0]
+        cells[start].mod.body[pos] = wrapper
+        after[first].append(assignment)
+        for site in updates:
+            if site > first:
+                after[site].append(assignment)
+
+    for i, j in sorted(after, reverse=True):
+        cells[i].mod.body[j + 1 : j + 1] = after[i, j]
+    return {i for i, _ in after}
+
+
+def _can_rebind(fn: ast.FunctionDef) -> bool:
+    # Re-evaluating decorators, defaults or annotations can have side effects.
+    return not (
+        fn.decorator_list
+        or fn.args.defaults
+        or any(fn.args.kw_defaults)
+        or fn.returns
+        or getattr(fn, "type_params", [])
+        or any(
+            isinstance(n, ast.Global)
+            or (isinstance(n, ast.arg) and n.annotation)
+            for n in ast.walk(fn)
+        )
+    )
 
 
 def transform_fixup_multiple_definitions(sources: list[str]) -> list[str]:
-    """
-    Fixup multiple definitions of the same name in different cells,
-    by making the name private (underscore) to each cell.
-
-    This only takes effect if the declaration and reference are in
-    the same cell.
-    """
+    """Bind functions to reimports and privatize names used only within a cell."""
+    # Only conflicts and references matter here. Building edges between
+    # every pair of cells that read and redefine a name is quadratic.
+    definitions = DefinitionRegistry()
+    last_use: dict[str, int] = {}
+    cells = []
     try:
-        cells = [
-            compile_cell(source, cell_id=CellId_t(str(i)))
-            for i, source in enumerate(sources)
-        ]
+        for i, source in enumerate(sources):
+            cell = compile_cell(source, cell_id=CellId_t(str(i)))
+            cells.append(cell)
+            for ref in cell.refs:
+                last_use[ref] = i
+            for name, data in cell.variable_data.items():
+                definitions.register_definition(cell.cell_id, name, data)
     except SyntaxError:
         return sources
 
-    graph = DirectedGraph()
-    for cell in cells:
-        graph.register_cell(cell_id=cell.cell_id, cell=cell)
-
-    multiply_defined_names = graph.get_multiply_defined()
-    if not multiply_defined_names:
+    conflicts = {name for name, _ in definitions.get_multiply_defined()}
+    if not conflicts:
         return sources
 
     taken = _identifiers(sources)
-    name_transformations = {
-        name: _fresh_name(f"_{name}", taken)
-        for name in sorted(multiply_defined_names)
-        if not graph.get_referring_cells(name, language="python")
-    }
-    if not name_transformations:
+    changed = _bind_reimported_functions(cells, conflicts, last_use, taken)
+    if changed:
+        sources = sources.copy()
+        for i in changed:
+            sources[i] = ast.unparse(cells[i].mod)
+    private = conflicts - last_use.keys()
+    if not private:
         return sources
+    name_transformations = {
+        name: _fresh_name(f"_{name}", taken) for name in sorted(private)
+    }
 
     renamer = _Renamer(name_transformations)
     return [renamer.rename(source) for source in sources]
@@ -1158,8 +1263,9 @@ def transform_duplicate_definitions(sources: list[str]) -> list[str]:
     taken = _identifiers(sources) | definitions.keys()
     name_mappings: dict[int, dict[str, str]] = defaultdict(dict)
     for name, cells in definitions.items():
-        for index, cell in enumerate(cells[1:], start=1):
-            name_mappings[cell][name] = _fresh_name(name, taken, index)
+        available = _numbered_names(name, taken)
+        for cell in cells[1:]:
+            name_mappings[cell][name] = next(available)
 
     active: dict[str, str] = {}
     result = []
@@ -1289,12 +1395,25 @@ def _deduplicate_imports(
         bindings[name] = target
 
     for stmt in tree.body:
+        if isinstance(stmt, ast.Global):
+            # Module-level global declarations are redundant in Python and
+            # can conflict with parameters in the generated cell function.
+            removed = True
+            continue
         if not isinstance(stmt, (ast.Import, ast.ImportFrom)):
             visitor = ScopedVisitor("", ignore_local=True)
             visitor.visit(stmt)
             conditional = isinstance(
                 stmt,
-                (ast.If, ast.Try, ast.Match, ast.For, ast.AsyncFor, ast.While),
+                (
+                    ast.If,
+                    ast.Try,
+                    ast.TryStar,
+                    ast.Match,
+                    ast.For,
+                    ast.AsyncFor,
+                    ast.While,
+                ),
             )
             for name in visitor.deleted_refs:
                 bindings.pop(name, None)
@@ -1304,12 +1423,7 @@ def _deduplicate_imports(
                 nested_import = any(
                     data.kind == "import" for data in definitions
                 )
-                replaces_import = (
-                    conditional and bindings.get(name) is not None
-                )
-                bind(
-                    stmt, name, None, preserve=nested_import or replaces_import
-                )
+                bind(stmt, name, None, preserve=nested_import or conditional)
             for name in visitor.refs:
                 first_use.setdefault(name, stmt)
             kept.append(stmt)

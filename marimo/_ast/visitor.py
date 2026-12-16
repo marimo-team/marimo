@@ -405,9 +405,15 @@ class ScopedVisitor(ast.NodeVisitor):
         visitor = cls(ignore_local=True)
         visitor._module_names = []
         visitor.visit(tree)
-        for node, name, is_reference, functions in visitor._module_names:
-            # A nested function can capture a local defined later in its parent.
-            if not any(block.is_defined(name) for block in functions):
+        for node, name, is_reference, scopes in visitor._module_names:
+            for block in scopes:
+                if block.is_defined(name) or name in block.local_names:
+                    # A class that binds a name later looks it up in globals,
+                    # bypassing enclosing functions. Functions capture locals.
+                    if block.scope_kind is LexicalScope.CLASS:
+                        yield node, name, is_reference
+                    break
+            else:
                 yield node, name, is_reference
 
     def _record_module_name(
@@ -415,15 +421,18 @@ class ScopedVisitor(ast.NodeVisitor):
     ) -> None:
         if self._module_names is None:
             return
-        functions = []
+        scopes = []
         for block in self._visible_blocks():
             if block is self.block_stack[0] or name in block.global_names:
                 break
-            if block.is_defined(name):
-                return
             if block.scope_kind is LexicalScope.FUNCTION:
-                functions.append(block)
-        self._module_names.append((node, name, is_reference, functions))
+                scopes.append(block)
+            elif block.is_defined(name):
+                return
+            elif block.scope_kind is LexicalScope.CLASS:
+                scopes.append(block)
+                is_reference = not self.block_stack[0].is_defined(name)
+        self._module_names.append((node, name, is_reference, scopes))
 
     def _is_defined(self, identifier: str) -> bool:
         """Check if `identifier` is defined in a visible scope."""
@@ -591,6 +600,15 @@ class ScopedVisitor(ast.NodeVisitor):
                 if default is not None:
                     self.visit(default)
 
+            # Defaults and decorators see the old binding. The body can
+            # recurse, except that methods skip the enclosing class namespace.
+            if (
+                not isinstance(node, ast.Lambda)
+                and node.body
+                and self.block_stack[-1].scope_kind is not LexicalScope.CLASS
+            ):
+                self.block_stack[-1].defs.add(node.name)
+
             # Annotations can capture names defined later, including the
             # function itself when annotations are deferred.
             if not isinstance(node, ast.Lambda):
@@ -734,19 +752,6 @@ class ScopedVisitor(ast.NodeVisitor):
         # Collect the unbounded refs
         unbounded_refs |= set(self.ref_stack[-1])
 
-        # Process the function body
-        if (
-            isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef))
-            and self.block_stack[-1].scope_kind is not LexicalScope.CLASS
-        ):
-            # A function body can refer to the function's binding in the
-            # enclosing scope. Register the name before visiting the body so
-            # a nested private function's self-references are not mistaken
-            # for cell-local references. Class namespaces are excluded because
-            # methods do not resolve bare names through their class. Variable
-            # metadata is attached after the body has been visited and its
-            # references are known.
-            self.block_stack[-1].defs.add(node.name)
         self.generic_visit(node)
         refs = self.ref_stack.pop()
         # The scope a level up from the one just investigated also is dependent
@@ -1100,6 +1105,10 @@ class ScopedVisitor(ast.NodeVisitor):
                         VariableData(kind="variable"),
                         block_idx=block_idx,
                     )
+                    if block_idx == 0:
+                        self._record_module_name(
+                            node.target, node.target.id, is_reference=False
+                        )
                     break
         else:
             # NB: only visit the target — value was already visited above.
