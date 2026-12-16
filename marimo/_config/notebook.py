@@ -149,10 +149,7 @@ def update_config_header(
         return script_metadata.replace_block(
             header, block, block_type="marimo"
         )
-    if header.startswith("#!"):
-        shebang, _, rest = header.partition("\n")
-        return f"{shebang}\n{block}\n{rest}"
-    return block + "\n" + header
+    return script_metadata.prepend_block(header, block)
 
 
 def read_notebook_config(
