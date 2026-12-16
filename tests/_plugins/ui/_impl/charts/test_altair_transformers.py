@@ -376,7 +376,7 @@ def test_to_marimo_arrow_with_duration_without_pyarrow():
 
 
 @pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")
-def test_to_marimo_arrow_csv_fallback_preserves_infinities():
+def test_to_marimo_arrow_csv_fallback_does_not_resanitize():
     import narwhals.stable.v2 as nw
     import pandas as pd
 
@@ -389,6 +389,10 @@ def test_to_marimo_arrow_csv_fallback_preserves_infinities():
         )
     )
     with (
+        patch(
+            "marimo._plugins.ui._impl.charts.altair_transformer._maybe_sanitize_dataframe",
+            return_value=df.to_native(),
+        ) as sanitize,
         patch.dict(sys.modules, {"pyarrow": None}),
         patch(
             "marimo._plugins.ui._impl.charts.altair_transformer.mo_data.csv"
@@ -397,6 +401,7 @@ def test_to_marimo_arrow_csv_fallback_preserves_infinities():
         export_csv.return_value.url = "test.csv"
         result = _to_marimo_arrow(df)
 
+    sanitize.assert_called_once_with(df)
     assert result == {"url": "test.csv", "format": {"type": "csv"}}
     export_csv.assert_called_once_with(
         os.linesep.join(

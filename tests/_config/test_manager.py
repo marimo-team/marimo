@@ -13,7 +13,7 @@ from marimo._config.manager import (
     EnvVarReader,
     MarimoConfigManager,
     OverrideConfigReader,
-    PyprojectConfigReader,
+    ProjectConfigReader,
     ScriptConfigReader,
     SecurityConfigReader,
     UserConfigStore,
@@ -701,10 +701,13 @@ def test_default_dotenv_is_masked_with_the_other_secrets(
     ] == [str(tmp_path / ".env")]
 
 
-def test_project_config_empty_dotenv_opts_out(tmp_path: Path) -> None:
+def test_project_config_empty_dotenv_opts_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     notebook_path = _write_dotenv_project(tmp_path, "")
     (notebook_path.parent / ".env").write_text("KEY=value")
 
+    monkeypatch.chdir(notebook_path.parent)
     manager = get_default_config_manager(current_path=str(notebook_path))
     assert (manager.get_config(hide_secrets=False)).to_dict()["runtime"][
         "dotenv"
@@ -860,12 +863,15 @@ def _write_dotenv_project(tmp_path: Path, dotenv_entries: str) -> Path:
     return notebook_path
 
 
-def test_project_config_dotenv_allows_subdirectory(tmp_path: Path) -> None:
+def test_project_config_dotenv_allows_subdirectory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     notebook_path = _write_dotenv_project(tmp_path, '"config/.env"')
     config_dir = notebook_path.parent / "config"
     config_dir.mkdir()
     (config_dir / ".env").write_text("KEY=value")
 
+    monkeypatch.chdir(notebook_path.parent)
     manager = get_default_config_manager(current_path=str(notebook_path))
     config = (manager.get_config(hide_secrets=False)).to_dict()
     assert config["runtime"]["dotenv"] == [str(config_dir / ".env")]
@@ -980,6 +986,7 @@ def test_project_dotenv_beats_user_config(
     )
     notebook_path = _write_dotenv_project(tmp_path, '".env"')
 
+    monkeypatch.chdir(notebook_path.parent)
     manager = get_default_config_manager(current_path=str(notebook_path))
     config = (manager.get_config(hide_secrets=False)).to_dict()
     assert config["runtime"]["dotenv"] == [str(notebook_path.parent / ".env")]
@@ -987,6 +994,7 @@ def test_project_dotenv_beats_user_config(
 
 def test_project_config_dotenv_keeps_absolute_and_parent_paths(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Configs such as dotenv = ["../shared/.env"] predate this anchoring, so
     # entries leaving the project directory still resolve.
@@ -995,6 +1003,7 @@ def test_project_config_dotenv_keeps_absolute_and_parent_paths(
         tmp_path, f'".env", "../shared/.env", "{shared.as_posix()}"'
     )
 
+    monkeypatch.chdir(notebook_path.parent)
     manager = get_default_config_manager(current_path=str(notebook_path))
     config = (manager.get_config(hide_secrets=False)).to_dict()
     assert config["runtime"]["dotenv"] == [
@@ -1046,7 +1055,7 @@ def test_project_config_manager_with_script_metadata(tmp_path: Path) -> None:
     """
     pyproject_path.write_text(textwrap.dedent(pyproject_content))
 
-    # Initialize PyprojectConfigReader with the notebook path
+    # Initialize ProjectConfigReader with the notebook path
     manager = get_default_config_manager(current_path=str(notebook_path))
     config = manager.get_config_overrides(hide_secrets=False)
 
@@ -1344,7 +1353,7 @@ def test_project_config_manager_resolve_paths(tmp_path: Path) -> None:
     (tmp_path / ".env").touch()
     (tmp_path / "config" / ".env").touch()
 
-    # Initialize PyprojectConfigReader
+    # Initialize ProjectConfigReader
     manager = get_default_config_manager(current_path=str(pyproject_path))
     config = (manager.get_config(hide_secrets=False)).to_dict()
 
@@ -1373,7 +1382,7 @@ def test_project_config_manager_resolve_invalid_paths(tmp_path: Path) -> None:
     """
     pyproject_path.write_text(textwrap.dedent(pyproject_content))
 
-    # Initialize PyprojectConfigReader
+    # Initialize ProjectConfigReader
     manager = get_default_config_manager(current_path=str(pyproject_path))
     config = manager.get_config_with_sources(hide_secrets=False).config
 
@@ -1391,7 +1400,7 @@ def test_project_config_manager_resolve_missing_paths(tmp_path: Path) -> None:
     """
     pyproject_path.write_text(textwrap.dedent(pyproject_content))
 
-    # Initialize PyprojectConfigReader
+    # Initialize ProjectConfigReader
     manager = get_default_config_manager(current_path=str(pyproject_path))
     config = (manager.get_config(hide_secrets=False)).to_dict()
 
@@ -1410,7 +1419,7 @@ def test_project_config_manager_resolve_custom_css(tmp_path: Path) -> None:
     """
     pyproject_path.write_text(textwrap.dedent(pyproject_content))
 
-    # Initialize PyprojectConfigReader
+    # Initialize ProjectConfigReader
     manager = get_default_config_manager(current_path=str(pyproject_path))
     config = (manager.get_config(hide_secrets=False)).to_dict()
 
@@ -1454,7 +1463,7 @@ def test_project_config_manager_skips_unresolvable_css_home_directory(
         theme = "dark"
         """)
     )
-    manager = PyprojectConfigReader(str(pyproject_path))
+    manager = ProjectConfigReader(str(pyproject_path))
     with patch(
         "pathlib.Path.expanduser",
         side_effect=[
@@ -1481,8 +1490,8 @@ def test_project_config_manager_resolve_invalid_custom_css(
     """
     pyproject_path.write_text(textwrap.dedent(pyproject_content))
 
-    # Initialize PyprojectConfigReader
-    # Initialize PyprojectConfigReader
+    # Initialize ProjectConfigReader
+    # Initialize ProjectConfigReader
     manager = get_default_config_manager(current_path=str(pyproject_path))
     config = manager.get_config_with_sources(hide_secrets=False).config
 
@@ -1715,7 +1724,7 @@ def test_project_config_manager_strips_signing_and_verification(
     """
     pyproject_path.write_text(textwrap.dedent(pyproject_content))
 
-    config = PyprojectConfigReader(str(pyproject_path)).read()
+    config = ProjectConfigReader(str(pyproject_path)).read()
 
     assert "signing" not in config
     assert config.get("cache") == {"store": {"type": "file"}}
@@ -1739,7 +1748,7 @@ def test_effective_config_anchors_trust_in_user_layer_only(
 
     manager = MarimoConfigManager(
         UserConfigStore(),
-        PyprojectConfigReader(str(pyproject_path)),
+        ProjectConfigReader(str(pyproject_path)),
     ).with_overrides({"signing": {"trusted_signers": {user_fp: "me"}}})
 
     signing = (
