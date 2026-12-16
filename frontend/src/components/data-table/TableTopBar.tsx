@@ -54,6 +54,7 @@ export const TableTopBar = <TData,>({
   togglePanel,
   isAnyPanelOpen,
   downloadAs,
+  downloadCsvSeparator,
   getExportMetadata,
   metadataSource,
   sizeBytes,
@@ -136,6 +137,7 @@ export const TableTopBar = <TData,>({
         {downloadAs && (
           <ExportActions
             downloadAs={downloadAs}
+            downloadCsvSeparator={downloadCsvSeparator}
             getExportMetadata={getExportMetadata}
             metadataSource={metadataSource}
             sizeBytes={sizeBytes}

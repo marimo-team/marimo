@@ -138,8 +138,10 @@ class dataframe(UIElement[dict[str, Any], DataFrameType]):
         download_csv_encoding (str | None, optional): Encoding used when downloading CSV.
             Defaults to the runtime config value (or "utf-8" if not configured).
             Set to "utf-8-sig" to include BOM for Excel.
-        download_csv_separator (str | None, optional): Separator used in CSV downloads.
-            Defaults to ",".
+        download_csv_separator (str | None, optional): Default field separator for
+            CSV downloads and clipboard copies. If omitted, the export dialog
+            uses a semicolon in decimal-comma locales and a comma otherwise.
+            Users can override this setting in the dialog.
         download_json_ensure_ascii (bool, optional): Whether to escape non-ASCII characters
             in JSON downloads. Defaults to True.
         on_change (Optional[Callable[[DataFrameType], None]], optional): Optional callback

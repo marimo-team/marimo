@@ -47,14 +47,16 @@
 
 Use **Export** to download table data or copy it to the clipboard.
 
-For CSV and TSV, expand the format options to choose **Point** (default) or
-**Comma** as the **Decimal separator**. This setting applies to downloads and
-clipboard copies. It changes floats, such as `3.14` to `3,14`, without changing
+CSV and TSV downloads and clipboard copies use the table's locale to choose
+their defaults. In locales that use a decimal comma, such as `pt-BR`, CSV uses
+semicolons between fields and both formats write floats as `3,14`. Other
+locales use commas between CSV fields and write floats as `3.14`. TSV always
+uses tabs between fields.
+
+Expand a format to change the **Decimal separator** or the CSV **Delimiter**.
+Your choices apply until you close the dialog. If you choose commas for both,
+CSV quotes values such as `"3,14"`. The decimal separator does not change
 integers or strings. For `Decimal` columns, support depends on the dataframe
 library.
-
-For Excel in a comma-decimal locale, choose the **Semicolon** delimiter for CSV
-or use TSV. With a comma CSV delimiter, the export quotes values such as
-`"3,14"`.
 
 ::: marimo.ui.table

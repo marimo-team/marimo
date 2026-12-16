@@ -158,6 +158,7 @@ const DataTableInternal = <TData,>({
   paginationState,
   setPaginationState,
   downloadAs,
+  downloadCsvSeparator,
   getExportMetadata,
   manualPagination = false,
   pagination = false,
@@ -386,6 +387,7 @@ const DataTableInternal = <TData,>({
                 togglePanel={togglePanel}
                 isAnyPanelOpen={isAnyPanelOpen}
                 downloadAs={downloadAs}
+                downloadCsvSeparator={downloadCsvSeparator}
                 getExportMetadata={getExportMetadata}
                 metadataSource={data}
                 sizeBytes={sizeBytes}

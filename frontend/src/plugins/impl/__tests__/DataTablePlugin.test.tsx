@@ -74,6 +74,7 @@ describe("LoadingDataTableComponent", () => {
             pageSize={10}
             selection={null}
             showDownload={true}
+            downloadCsvSeparator="|"
             showFilters={false}
             showColumnSummaries={false}
             showDataTypes={false}
@@ -143,6 +144,7 @@ describe("LoadingDataTableComponent", () => {
       }),
     );
     expect(downloadAs).not.toHaveBeenCalled();
+    expect(screen.getByTestId("export-summary-csv")).toHaveTextContent("Pipe");
     fireEvent.click(screen.getByRole("button", { name: "Download CSV" }));
     await waitFor(() =>
       expect(downloadAs).toHaveBeenCalledWith({ format: "csv" }),
