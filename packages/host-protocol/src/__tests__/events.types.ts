@@ -66,6 +66,17 @@ export function checkEventNarrowing(
   if (event.event === "analysis") {
     return;
   }
+  if (extended.event === "model.patched") {
+    expectTypeOf(extended.data.patch).toEqualTypeOf<
+      typeof ExperimentalSchemas.ModelPatch.Type
+    >();
+    expectTypeOf(extended.data.time).not.toBeUndefined();
+  }
+  if (extended.event === "model.removed") {
+    expectTypeOf(extended.data.id).toEqualTypeOf<
+      typeof ExperimentalSchemas.ModelId.Type
+    >();
+  }
   if (extended.event === "analysis") {
     expectTypeOf(extended.data.analysis).toEqualTypeOf<
       typeof ExperimentalSchemas.Analysis.Type

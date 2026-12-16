@@ -1101,6 +1101,97 @@ class MethodNotAllowedProblem(
     title: str = "Method not allowed"
 
 
+class Model(Struct, frozen=True):
+    config: Annotated[
+        dict[str, JsonValue],
+        Meta(
+            description="Configuration that the widget received at construction."
+        ),
+    ]
+    contract: Annotated[
+        str,
+        Meta(
+            description="Name and version of the widget contract, such as marimo.ui.slider.v1.",
+            min_length=1,
+        ),
+    ]
+    id: ModelId
+    state: Annotated[
+        dict[str, JsonValue],
+        Meta(description="Current state shared by all views of the widget."),
+    ]
+
+
+if TYPE_CHECKING:
+    ModelId = NewType("ModelId", str)
+else:
+    ModelId = NewType(
+        "ModelId",
+        Annotated[
+            str,
+            Meta(
+                description="Opaque identifier for one model within a notebook.",
+                min_length=1,
+            ),
+        ],
+    )
+
+
+class ModelMessage(Struct, frozen=True):
+    model: Model
+    request_id: _RequestId | UnsetType = UNSET
+    time: _Time | UnsetType = UNSET
+
+
+class ModelEvent(
+    Envelope[ModelMessage], frozen=True, tag_field="event", tag="model"
+):
+    @property
+    def record(self) -> Model:
+        return self.data.model
+
+
+class ModelPatch(Struct, frozen=True):
+    id: ModelId
+    state: Annotated[
+        dict[str, JsonValue],
+        Meta(
+            description="Changed top-level fields. Each value replaces the previous value, including when it is null."
+        ),
+    ]
+
+
+class ModelPatchedMessage(Struct, frozen=True):
+    patch: ModelPatch
+    time: Annotated[
+        Timestamp,
+        Meta(
+            description="When the host published this event. Preserved on replay."
+        ),
+    ]
+    request_id: _RequestId | UnsetType = UNSET
+
+
+class ModelPatchedEvent(
+    Envelope[ModelPatchedMessage],
+    frozen=True,
+    tag_field="event",
+    tag="model.patched",
+):
+    @property
+    def record(self) -> ModelPatch:
+        return self.data.patch
+
+
+class ModelRemovedEvent(
+    Envelope[RemovedMessage[ModelId]],
+    frozen=True,
+    tag_field="event",
+    tag="model.removed",
+):
+    pass
+
+
 class NoRuntimeProblem(
     Struct, frozen=True, tag_field="type", tag="urn:marimo:problem:no-runtime"
 ):
@@ -1208,10 +1299,11 @@ ObjectKind: TypeAlias = Annotated[
         "input",
         "variable",
         "analysis",
+        "model",
         "custom",
     ],
     Meta(
-        description="The kinds a stream carries, and the values `kinds` accepts. The catalog stream carries host, project, notebook, runtime, and attachment. A notebook's stream carries notebook, document, cell, runtime, attachment, run, execution, output, console, input, variable, analysis, and custom. Custom events describe occurrences rather than object state."
+        description="The kinds a stream carries, and the values `kinds` accepts. The catalog stream carries host, project, notebook, runtime, and attachment. A notebook's stream carries notebook, document, cell, runtime, attachment, run, execution, output, console, input, variable, analysis, model, and custom. Custom events describe occurrences rather than object state."
     ),
 ]
 
@@ -1995,7 +2087,9 @@ Event: TypeAlias = Annotated[
     | InputEvent
     | VariableEvent
     | AnalysisEvent
+    | ModelEvent
     | CustomEvent
+    | ModelPatchedEvent
     | ProjectRemovedEvent
     | NotebookRemovedEvent
     | CellRemovedEvent
@@ -2005,6 +2099,7 @@ Event: TypeAlias = Annotated[
     | ExecutionRemovedEvent
     | ConsoleRemovedEvent
     | VariableRemovedEvent
+    | ModelRemovedEvent
     | ResetEvent
     | ReadyEvent,
     Meta(
@@ -2026,7 +2121,9 @@ NotebookStreamEvent: TypeAlias = Annotated[
     | InputEvent
     | VariableEvent
     | AnalysisEvent
+    | ModelEvent
     | CustomEvent
+    | ModelPatchedEvent
     | NotebookRemovedEvent
     | CellRemovedEvent
     | RuntimeRemovedEvent
@@ -2035,6 +2132,7 @@ NotebookStreamEvent: TypeAlias = Annotated[
     | ExecutionRemovedEvent
     | ConsoleRemovedEvent
     | VariableRemovedEvent
+    | ModelRemovedEvent
     | ResetEvent
     | ReadyEvent,
     Meta(description="Any event a notebook stream carries."),

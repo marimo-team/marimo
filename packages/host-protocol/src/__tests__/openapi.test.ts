@@ -115,6 +115,16 @@ it("adds experimental features without changing the stable protocol", () => {
   expect(extended.NotebookStreamEvent.anyOf).toContainEqual({
     $ref: "#/components/schemas/AnalysisEvent",
   });
+  expect(schemas).not.toHaveProperty("Model");
+  expect(extended.ObjectKind.enum).toContain("model");
+  expect(extended.ObjectKind.enum).not.toContain("model.patched");
+  expect(extended.NotebookStreamEvent.anyOf).toEqual(
+    expect.arrayContaining([
+      { $ref: "#/components/schemas/ModelEvent" },
+      { $ref: "#/components/schemas/ModelPatchedEvent" },
+      { $ref: "#/components/schemas/ModelRemovedEvent" },
+    ]),
+  );
 });
 
 it("rejects overlapping object events and ambiguous record adapters", () => {

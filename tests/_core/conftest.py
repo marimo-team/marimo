@@ -110,6 +110,33 @@ class ScriptedAnalyzer:
         return await asyncio.wait_for(self.pending.get(), timeout=5)
 
 
+def slider(value: int = 3) -> protocol.Model:
+    return protocol.Model(
+        id=protocol.ModelId("slider"),
+        contract="marimo.ui.slider.v1",
+        config={"start": 0, "stop": 10},
+        state={"value": value},
+    )
+
+
+def current_model(host: Host, notebook: Notebook) -> protocol.Model:
+    snapshot, _ = host.events(notebook_id=notebook.id, kinds={"model"})
+    assert isinstance(snapshot.event, protocol.ModelEvent)
+    return snapshot.event.record
+
+
+def subscribe_models(host: Host, notebook: Notebook) -> list[RoutedEvent]:
+    events: list[RoutedEvent] = []
+    host.subscribe(events.append, notebook_id=notebook.id, kinds={"model"})
+    return events
+
+
+def adopt_runtime(notebook: Notebook) -> protocol.RuntimeId:
+    runtime = notebook.adopt(lambda _: None).id
+    notebook.observe(be.Running(runtime))
+    return runtime
+
+
 def runtime_id_of(notebook: Notebook) -> protocol.RuntimeId:
     """The current runtime's ID, for reports about it."""
     assert notebook.runtime is not None
@@ -284,8 +311,7 @@ async def host_at(clock: Clock, history: int = 1000) -> tuple[Host, Notebook]:
     )
     host.update_project(project())
     notebook = await add_notebook(host, record(), ScriptedBackend())
-    notebook.adopt(lambda _: None)
-    notebook.observe(be.Running(runtime_id_of(notebook)))
+    adopt_runtime(notebook)
     return host, notebook
 
 
