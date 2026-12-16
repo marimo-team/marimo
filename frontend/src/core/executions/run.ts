@@ -13,7 +13,7 @@ import {
   acceptRun,
   isCurrent,
   requestRun,
-  waitForRuntimeRunning,
+  waitForRuntime,
   withdrawRequest,
 } from "./atoms";
 
@@ -56,7 +56,7 @@ export async function runCells(
   // notebook, has been seen.
   let request = requestRun(store, cellIds);
   try {
-    await waitForRuntimeRunning(store);
+    await waitForRuntime(store, "ready");
     request ??= requestRun(store, cellIds);
     if (request === null) {
       throw new Error("No notebook is shown");

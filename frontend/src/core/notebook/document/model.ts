@@ -49,6 +49,7 @@ export function createDocumentModel({
   documentAtom: source,
   shownDocumentAtom: shown,
   backendAtom,
+  waitForSession,
 }: {
   store: ReturnType<typeof createStore>;
   /** The document the host last confirmed, which edits submit against. */
@@ -57,6 +58,8 @@ export function createDocumentModel({
   shownDocumentAtom: Atom<Document | null>;
   /** The backend that confirmed it, whose commands reach its host. */
   backendAtom: Atom<NotebookBackend | null>;
+  /** The server may show a draft before this connection can send edits. */
+  waitForSession?(signal: AbortSignal): Promise<void>;
 }): DocumentModel {
   const runningAtom = atom<Running | null>(null);
 
@@ -91,6 +94,7 @@ export function createDocumentModel({
         store,
         documentAtom: source,
         backendAtom,
+        waitForSession,
         state,
         signal,
       });

@@ -1,0 +1,108 @@
+/* Copyright 2026 Marimo. All rights reserved. */
+
+import type * as Protocol from "@marimo-team/client/protocol";
+import { createStore } from "jotai";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { MockExecutions } from "@/__mocks__/executions";
+import { cellId } from "@/__tests__/branded";
+import { waitForRuntime } from "@/core/executions/atoms";
+import { createDocumentModel } from "@/core/notebook/document";
+import {
+  cell,
+  document,
+  withCells,
+} from "@/core/notebook/document/__tests__/fixtures";
+import {
+  type FakeEdit,
+  fakeBackend,
+} from "@/core/notebook/replica/__tests__/fixtures";
+
+function setup() {
+  const store = createStore();
+  const replica = MockExecutions.seed(store, [], null, document());
+  const edit = vi.fn<FakeEdit>(async () => {
+    const confirmed = withCells(document(), { c1: cell("c1", "local") });
+    store.set(replica.documentAtom, confirmed);
+    return {
+      ok: true,
+      status: 200,
+      data: { document: confirmed.revision, cells: {} },
+    };
+  });
+  store.set(replica.backendAtom, {
+    ...fakeBackend({ edit }),
+    expectsRuntime: true,
+  });
+  const model = createDocumentModel({
+    store,
+    documentAtom: replica.documentAtom,
+    shownDocumentAtom: replica.shownDocumentAtom,
+    backendAtom: replica.backendAtom,
+    waitForSession: (signal) => waitForRuntime(store, "attached", signal),
+  });
+  const controller = new AbortController();
+  onTestFinished(() => controller.abort());
+  model.start({ signal: controller.signal });
+  store.set(model.editAtom, (tx) => tx.setCode(cellId("c1"), "local"));
+  return { store, replica, model, edit, controller };
+}
+
+it.each<Protocol.RuntimeState>([
+  { status: "starting", message: null },
+  { status: "ready" },
+  { status: "stopping" },
+  {
+    status: "ended",
+    ended_at: "2026-10-01T09:30:00Z",
+    outcome: { kind: "stopped" },
+  },
+])(
+  "holds edits until the session attaches even if the runtime is $status",
+  async (state) => {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const { store, replica, model, edit } = setup();
+    // The background edit and the explicit save join the same drain.
+    await vi.advanceTimersToNextTimerAsync();
+    const saving = model.flush();
+    expect(edit).not.toHaveBeenCalled();
+
+    store.set(replica.runtimeAtom, MockExecutions.runtime(state));
+    await saving;
+    expect(edit).toHaveBeenCalledOnce();
+    expect(store.get(model.documentAtom)?.cells.get(cellId("c1"))?.code).toBe(
+      "local",
+    );
+  },
+);
+
+it("cancels a save before attachment when the editor closes", async () => {
+  const { store, replica, model, edit, controller } = setup();
+  const saving = model.flush();
+  await Promise.resolve();
+  controller.abort();
+  await expect(saving).rejects.toBe(controller.signal.reason);
+  store.set(replica.runtimeAtom, MockExecutions.runtime());
+  expect(edit).not.toHaveBeenCalled();
+});
+
+it("keeps a permission denial after attachment without resubmitting", async () => {
+  const { store, replica, model, edit } = setup();
+  edit.mockResolvedValueOnce({
+    ok: false,
+    status: 403,
+    problem: {
+      type: "urn:marimo:problem:forbidden",
+      title: "Forbidden",
+      status: 403,
+    },
+  });
+  const saving = model.flush();
+  await Promise.resolve();
+  expect(edit).not.toHaveBeenCalled();
+  store.set(replica.runtimeAtom, MockExecutions.runtime());
+  await expect(saving).rejects.toThrow("Forbidden");
+  expect(edit).toHaveBeenCalledOnce();
+});

@@ -52,6 +52,7 @@ import {
   type StableSessionId,
   stableSessionIdAtom,
 } from "../kernel/session";
+import { waitForRuntime } from "../executions/atoms";
 import { cellError } from "../executions/output";
 import { getCellLogsForMessage } from "../cells/logs";
 import { useLayoutActions } from "../layout/state";
@@ -417,6 +418,7 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
         documentAtom: replica.documentAtom,
         shownDocumentAtom: replica.shownDocumentAtom,
         backendAtom: replica.backendAtom,
+        waitForSession: (signal) => waitForRuntime(store, "attached", signal),
       }),
     [store, replica],
   );

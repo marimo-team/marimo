@@ -79,12 +79,14 @@ export function createDocumentSync({
   store,
   documentAtom: source,
   backendAtom,
+  waitForSession,
   state,
   signal,
 }: {
   store: ReturnType<typeof createStore>;
   documentAtom: Atom<Document | null>;
   backendAtom: Atom<NotebookBackend | null>;
+  waitForSession?(signal: AbortSignal): Promise<void>;
   state: DocumentState;
   signal: AbortSignal;
 }) {
@@ -247,6 +249,9 @@ export function createDocumentSync({
     notebookId: Protocol.NotebookId,
   ): Promise<Protocol.Document> {
     try {
+      if (waitForSession) {
+        await waitForSession(signal);
+      }
       while (true) {
         signal.throwIfAborted();
         const current = store.get(source);

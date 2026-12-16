@@ -21,6 +21,7 @@ import { atomWithSelectedInputs } from "@/core/state/atom-with-selected-inputs";
 import {
   activeNotebookReplicaAtom,
   activeNotebookFrameAtom,
+  awaitingRuntimeAtom,
 } from "@/core/session/active-notebook";
 import { Functions } from "@/utils/functions";
 import { type CellFreshnessInputs, freshnessOf } from "./freshness";
@@ -478,12 +479,14 @@ export const notebookQueuedOrRunningCountAtom = atom((get) =>
   queuedOrRunningCount(get(cellExecutionInputsAtom)),
 );
 
-type RuntimeReadiness = "running" | "waiting" | { refused: string };
+type RuntimeRequirement = "attached" | "ready";
+type RuntimeReadiness = "ready" | "waiting" | { refused: string };
 
-/** Whether the original notebook can accept a run. */
+/** Whether the original notebook can accept an edit or a run. */
 function runtimeReadiness(
   get: Getter,
   notebook: ShownNotebook | null,
+  until: RuntimeRequirement,
 ): RuntimeReadiness {
   const replica = get(activeNotebookReplicaAtom);
   if (replica === null) {
@@ -499,19 +502,20 @@ function runtimeReadiness(
     return { refused: "The notebook is disconnected" };
   }
   // A run requested during reconnect still needs its first snapshot.
-  if (shown === null) {
+  if (shown === null || get(awaitingRuntimeAtom)) {
     return "waiting";
+  }
+  // Editing needs the session, even when its kernel has stopped.
+  if (until === "attached") {
+    return "ready";
   }
   const runtime = get(replica.runtimeAtom);
   if (runtime === null) {
-    // The server can send a snapshot before the runtime attaches.
-    return backend.expectsRuntime
-      ? "waiting"
-      : { refused: "The notebook has no runtime" };
+    return { refused: "The notebook has no runtime" };
   }
   switch (runtime.state.status) {
     case "ready":
-      return "running";
+      return "ready";
     case "ended": {
       const { outcome } = runtime.state;
       return {
@@ -527,22 +531,34 @@ function runtimeReadiness(
 }
 
 /** Wait for the runtime, rejecting if the stream ends or changes. */
-export function waitForRuntimeRunning(store: Store): Promise<void> {
+export function waitForRuntime(
+  store: Store,
+  until: RuntimeRequirement,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (until === "attached" && !store.get(awaitingRuntimeAtom)) {
+    return Promise.resolve();
+  }
   const notebook = store.get(shownNotebookAtom);
-  const runtimeReadinessAtom = atom((get) => runtimeReadiness(get, notebook));
+  const runtimeReadinessAtom = atom((get) =>
+    runtimeReadiness(get, notebook, until),
+  );
   return new Promise((resolve, reject) => {
     const unsubscribe = store.sub(runtimeReadinessAtom, check);
+    signal?.addEventListener("abort", check);
     function check() {
       const readiness = store.get(runtimeReadinessAtom);
-      if (readiness === "waiting") {
+      if (signal?.aborted) {
+        reject(signal.reason);
+      } else if (readiness === "waiting") {
         return;
-      }
-      unsubscribe();
-      if (readiness === "running") {
+      } else if (readiness === "ready") {
         resolve();
       } else {
         reject(new Error(readiness.refused));
       }
+      unsubscribe();
+      signal?.removeEventListener("abort", check);
     }
     check();
   });

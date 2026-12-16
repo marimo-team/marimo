@@ -25,7 +25,7 @@ export {
   notebookQueuedOrRunningCountAtom,
   releaseCellOutputAtoms,
   runtimeStatusAtom,
-  waitForRuntimeRunning,
+  waitForRuntime,
 } from "./atoms";
 export type { CellFreshness, CellFreshnessLookup } from "./freshness";
 export { replyInput } from "./input";
