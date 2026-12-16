@@ -375,6 +375,7 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
 
         for condition in group.children:
             expr: Expr | None = None
+            child: FilterCondition | FilterGroup
             if isinstance(condition, FilterCondition):
                 expr, child = NarwhalsTransformHandler._evaluate_condition(
                     df, condition
