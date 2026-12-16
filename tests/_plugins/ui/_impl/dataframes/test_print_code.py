@@ -427,6 +427,26 @@ def test_python_print_ibis(transformations: Transformations):
 QUOTED_COLUMN = "a'b\"{c}"
 
 
+@pytest.mark.parametrize("index_columns", [["k"], ["k", QUOTED_COLUMN]])
+def test_ibis_pivot_index_membership_uses_list(
+    index_columns: list[str],
+) -> None:
+    transform = PivotTransform(
+        type=TransformType.PIVOT,
+        column_ids=["g"],
+        index_column_ids=index_columns,
+        value_column_ids=["v"],
+        aggregation="sum",
+    )
+    code = python_print_ibis("df", [*index_columns, "g", "v"], transform)
+    (index_list,) = [
+        node.comparators[0]
+        for node in ast.walk(ast.parse(code))
+        if isinstance(node, ast.Compare) and isinstance(node.ops[0], ast.NotIn)
+    ]
+    assert ast.literal_eval(index_list) == index_columns, code
+
+
 @pytest.mark.parametrize(
     "printer", [python_print_pandas, python_print_polars, python_print_ibis]
 )
