@@ -20,6 +20,7 @@ from marimo._config.manager import (
 from marimo._loggers import get_log_directory
 from marimo._messaging.notification import AlertNotification
 from marimo._server.lsp import (
+    _PORT_ALLOCATION_COOLDOWN_SECONDS,
     BasedpyrightServer,
     BaseLspServer,
     CompositeLspServer,
@@ -500,6 +501,32 @@ async def test_repeated_port_allocation_failure_skips_launch() -> None:
         assert await server.start() is not None
         assert await server.start() is None
         copilot.get_command.assert_not_called()  # type: ignore[attr-defined]
+
+
+@pytest.mark.asyncio
+async def test_port_allocation_cooldown() -> None:
+    server = CompositeLspServer(_config_reader(copilot=True), min_port=8000)
+    copilot = server.servers["copilot"]
+
+    with (
+        mock.patch(
+            "marimo._server.lsp.find_free_port",
+            side_effect=RuntimeError("No free port"),
+        ) as find_free_port,
+        mock.patch("marimo._server.lsp.time") as clock,
+        _startable_without_process(copilot),
+    ):
+        clock.monotonic.return_value = 1000.0
+        await copilot.start()
+        await copilot.start()
+        assert find_free_port.call_count == 1
+
+        await copilot.restart_server()
+        assert find_free_port.call_count == 2
+
+        clock.monotonic.return_value += _PORT_ALLOCATION_COOLDOWN_SECONDS
+        await copilot.start()
+        assert find_free_port.call_count == 3
 
 
 @pytest.mark.asyncio

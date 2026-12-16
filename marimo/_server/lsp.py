@@ -41,6 +41,8 @@ if TYPE_CHECKING:
 
 LOGGER = _loggers.marimo_logger()
 
+_PORT_ALLOCATION_COOLDOWN_SECONDS = 30.0
+
 
 class LspServer(ABC):
     port: int | None
@@ -89,6 +91,7 @@ class BaseLspServer(LspServer):
         self._allocate_port = port if callable(port) else None
         self.port = None if callable(port) else port
         self._port_error: str | None = None
+        self._port_cooldown_until = 0.0  # Monotonic timestamp
         self.process: subprocess.Popen[str] | None = None
         self._health_check_task: asyncio.Task[None] | None = None
         self._startup_failed = False
@@ -124,8 +127,15 @@ class BaseLspServer(LspServer):
             return self.missing_binary_alert()
         self._last_validation_error = None
 
+        # Proxy retries would otherwise rescan for a port on every attempt.
+        if time.monotonic() < self._port_cooldown_until:
+            return None
+
         port_error = self._assign_port()
         if port_error is not None:
+            self._port_cooldown_until = (
+                time.monotonic() + _PORT_ALLOCATION_COOLDOWN_SECONDS
+            )
             if port_error == self._port_error:
                 return None
             self._port_error = port_error
@@ -340,6 +350,7 @@ class BaseLspServer(LspServer):
         async with self._start_lock:
             self._last_validation_error = None
             self._port_error = None
+            self._port_cooldown_until = 0.0
             self._startup_failed = False
             self._started_at = None
             self.stop()
