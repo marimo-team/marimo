@@ -29,34 +29,36 @@ export function RunTimeline({
   if (!frame) {
     return null;
   }
+  const scale = { "--trace-extent": frame.rangeMs } as CSSProperties;
   return (
     <>
       <div
         className="trace-ruler"
         ref={axisRef}
+        style={scale}
         aria-label="Time since run started"
       >
         {frame.ticks.map(({ value, opacity }) => (
           <span
             key={value}
             className="trace-tick"
-            style={{ left: `${(value / frame.rangeMs) * 100}%`, opacity }}
+            style={{ "--trace-offset": value, opacity } as CSSProperties}
           >
             <span>{formatTickLabel(value)}</span>
           </span>
         ))}
-        {frame.playheadPercent !== null && (
+        {frame.playheadMs !== null && (
           <i
             aria-hidden="true"
             className="trace-playhead"
-            style={{ left: `${frame.playheadPercent}%` }}
+            style={{ "--trace-offset": frame.playheadMs } as CSSProperties}
           />
         )}
       </div>
       <ol
         aria-label="Executions in run order"
         className="trace-rows"
-        style={{ "--trace-extent": frame.rangeMs } as CSSProperties}
+        style={scale}
       >
         {rows.map((row) => (
           <ExecutionRow

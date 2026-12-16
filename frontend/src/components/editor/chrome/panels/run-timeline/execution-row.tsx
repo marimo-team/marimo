@@ -5,7 +5,7 @@ import type {
   ExecutionSkippedOutcomeOutput,
 } from "@marimo-team/client/protocol";
 import { Ban, Circle, CircleStop, CircleX, LoaderCircle } from "lucide-react";
-import { memo, useMemo } from "react";
+import { type CSSProperties, memo, useMemo } from "react";
 import { formatLogTimestamp } from "@/core/cells/logs";
 import { formatElapsedTime } from "@/utils/time";
 import { TraceCellLink } from "./trace-cell-link";
@@ -85,10 +85,12 @@ export const ExecutionRow = memo(function ExecutionRow({
             <span
               className="trace-fill"
               aria-hidden="true"
-              style={{
-                left: `calc(100% * ${offsetMs} / var(--trace-extent))`,
-                width: `calc(100% * ${widthMs} / var(--trace-extent))`,
-              }}
+              style={
+                {
+                  "--trace-offset": offsetMs,
+                  "--trace-width": widthMs,
+                } as CSSProperties
+              }
             />
           )
         )}

@@ -36,9 +36,7 @@ it("keeps the running bar on the playhead even when the browser drops frames", (
     const runningBar = frame.bars.get("second");
     expect(runningBar?.widthMs).toBeCloseTo(elapsedMs);
     expect(runningBar?.elapsedMs).toBeCloseTo(elapsedMs);
-    expect(frame.playheadPercent).toBeCloseTo(
-      (100 * frameTimeMs) / frame.rangeMs,
-    );
+    expect(frame.playheadMs).toBeCloseTo(frameTimeMs);
     expect(frame.bars.get("first")?.widthMs).toBe(500);
   }
 });

@@ -32,7 +32,7 @@ export interface BarLayout {
 export interface TimelineFrame {
   readonly bars: ReadonlyMap<ExecutionId, BarLayout>;
   readonly rangeMs: number;
-  readonly playheadPercent: number | null;
+  readonly playheadMs: number | null;
   readonly ticks: ReturnType<typeof timelineTicks>;
   /** True while the live clock advances or a visual correction is still in progress. */
   readonly needsNextFrame: boolean;
@@ -101,10 +101,8 @@ export class TimelineAnimation {
     return {
       bars,
       rangeMs,
-      playheadPercent:
-        run.hostTimeOriginMs !== null
-          ? ((playheadAt - run.startedAtMs) / rangeMs) * 100
-          : null,
+      playheadMs:
+        run.hostTimeOriginMs !== null ? playheadAt - run.startedAtMs : null,
       ticks: timelineTicks(rangeMs, options.targetTickCount ?? 6),
       needsNextFrame,
     };

@@ -2,6 +2,16 @@
 
 .trace-panel {
   container: tracing / inline-size;
+  --trace-bar: color-mix(in srgb, var(--muted-foreground) 55%, var(--border));
+  --trace-bar-border: color-mix(
+    in srgb,
+    var(--muted-foreground) 80%,
+    var(--border)
+  );
+  --trace-failed: light-dark(
+    color-mix(in srgb, var(--error) 70%, var(--foreground)),
+    color-mix(in srgb, var(--error) 30%, var(--error-foreground))
+  );
 }
 
 .trace-history {
@@ -50,8 +60,9 @@
 }
 
 .trace-run-count,
-.trace-run-header .trace-status {
-  color: var(--slate-11);
+.trace-run-header .trace-status,
+.trace-run-toggle > .trace-node {
+  color: var(--muted-foreground);
 }
 
 .trace-run-count {
@@ -80,13 +91,19 @@
   pointer-events: none;
   font-size: 0.6875rem;
   font-variant-numeric: tabular-nums;
-  color: var(--slate-11);
+  color: var(--muted-foreground);
 }
 
 .trace-ruler::before {
   content: "";
   grid-area: 2 / 1;
   border-top: 1px solid var(--border);
+}
+
+.trace-tick,
+.trace-playhead,
+.trace-fill {
+  left: calc(100% * var(--trace-offset) / var(--trace-extent));
 }
 
 .trace-tick,
@@ -110,7 +127,7 @@
 .trace-playhead {
   grid-row: 2;
   z-index: 1;
-  border-left: 1px solid var(--slate-8);
+  border-left: 1px solid var(--trace-bar);
 }
 
 .trace-playhead::before {
@@ -121,7 +138,7 @@
   height: 4px;
   width: 4px;
   border-radius: 50%;
-  background: var(--slate-8);
+  background: var(--trace-bar);
 }
 
 .trace-rows {
@@ -130,7 +147,7 @@
 }
 
 .trace-row {
-  color: var(--slate-11);
+  color: var(--muted-foreground);
   align-items: center;
   min-height: 1.25rem;
   border-radius: 3px;
@@ -138,7 +155,7 @@
 
 .trace-row:hover,
 .trace-row:focus-within {
-  background: color-mix(in srgb, var(--slate-6) 20%, transparent);
+  background: color-mix(in srgb, var(--border) 25%, transparent);
 }
 
 .trace-cell {
@@ -147,11 +164,11 @@
 }
 
 .trace-cell a {
-  color: var(--slate-12);
+  color: var(--foreground);
 }
 
 .trace-row .cell-link-number {
-  color: var(--slate-11);
+  color: var(--muted-foreground);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
@@ -162,7 +179,7 @@
 
 .trace-row[data-status="queued"] .trace-cell a,
 .trace-row[data-status="skipped"] .trace-cell a {
-  color: var(--slate-11);
+  color: var(--muted-foreground);
   font-weight: 400;
 }
 
@@ -192,7 +209,6 @@
 
   .trace-code {
     display: block;
-    color: var(--slate-11);
     font-weight: 400;
   }
 }
@@ -208,21 +224,31 @@
 
 .trace-fill {
   position: absolute;
+  width: calc(100% * var(--trace-width) / var(--trace-extent));
   height: 1rem;
   min-width: 2px;
   border-radius: 1px;
-  border: 1px solid var(--slate-9);
-  background: var(--slate-8);
+  border: 1px solid var(--trace-bar-border);
+  background: var(--trace-bar);
 }
 
-.trace-row:is([data-status="running"], [data-status="waiting"]) .trace-fill {
-  background: var(--slate-4);
-  border-color: var(--slate-7);
+.trace-row:is(
+    [data-status="running"],
+    [data-status="waiting"],
+    [data-status="cancelled"]
+  )
+  .trace-fill {
+  background: var(--border);
+  border-color: var(--trace-bar);
 }
 
 .trace-row[data-status="failed"] .trace-fill {
-  background: color-mix(in srgb, var(--orange-8) 45%, var(--slate-8));
-  border-color: color-mix(in srgb, var(--orange-9) 35%, var(--slate-9));
+  background: color-mix(in srgb, var(--trace-failed) 45%, var(--trace-bar));
+  border-color: color-mix(
+    in srgb,
+    var(--trace-failed) 55%,
+    var(--trace-bar-border)
+  );
 }
 
 .trace-status {
@@ -240,13 +266,11 @@
 .trace-cause {
   grid-column: cell / -1;
   max-width: fit-content;
-  color: var(--slate-11);
 }
 
 .trace-node {
   display: inline-flex;
   justify-self: center;
-  color: var(--slate-11);
 }
 
 .trace-row:is([data-status="queued"], [data-status="succeeded"])
@@ -262,16 +286,15 @@
 
 .trace-row[data-status="failed"] :is(.trace-node, .trace-status),
 .trace-run-header .trace-status[data-status="failed"] {
-  color: var(--orange-11);
+  color: var(--trace-failed);
 }
 
 .trace-row[data-status="waiting"] :is(.trace-node, .trace-status) {
-  color: var(--blue-11);
+  color: var(--accent-foreground);
 }
 
 .trace-row[data-status="cancelled"] .trace-fill {
-  background: var(--slate-4);
-  border: 1px dashed var(--slate-10);
+  border: 1px dashed var(--muted-foreground);
 }
 
 @container tracing (max-width: 32rem) {
@@ -324,6 +347,5 @@
   min-width: 0;
   overflow-wrap: anywhere;
   padding-inline: 0.25rem;
-  color: var(--muted-foreground);
   background: var(--background);
 }
