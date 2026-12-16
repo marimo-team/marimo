@@ -12,7 +12,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from itertools import count
-from typing import Any
+from typing import Any, cast
 
 from pymdownx.superfences import RE_NESTED_FENCE_START  # type: ignore
 
@@ -239,10 +239,11 @@ def _bind_reimported_functions(
         # versions the function alongside each new import.
         factory = _fresh_name(f"make_{fn.name}", taken)
         args = ", ".join(params)
-        wrapper = ast.parse(f"def {factory}({args}): return {fn.name}").body[0]
-        assert isinstance(wrapper, ast.FunctionDef)
-        wrapper.body.insert(0, fn)
-        assignment = ast.parse(f"{fn.name} = {factory}({args})").body[0]
+        wrapper, assignment = ast.parse(
+            f"def {factory}({args}): return {fn.name}\n"
+            f"{fn.name} = {factory}({args})"
+        ).body
+        cast(ast.FunctionDef, wrapper).body.insert(0, fn)
         cells[start].mod.body[pos] = wrapper
         after[first].append(assignment)
         for site in updates:
