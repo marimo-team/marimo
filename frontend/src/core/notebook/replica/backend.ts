@@ -8,6 +8,8 @@ import type { NotebookId } from "@marimo-team/client/protocol";
 /** Events and commands for a notebook, independent of React or a replica. */
 export interface NotebookBackend {
   readonly transport: NotebookTransport;
+  /** Whether a snapshot without a runtime is waiting for one to attach. */
+  readonly expectsRuntime?: boolean;
   /**
    * Commands for a notebook the transport reported.
    *

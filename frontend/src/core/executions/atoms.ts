@@ -4,7 +4,7 @@
 
 import type * as Protocol from "@marimo-team/client/protocol";
 import { dequal } from "dequal";
-import { atom, type Atom, type createStore } from "jotai";
+import { atom, type Atom, type createStore, type Getter } from "jotai";
 import { atomFamily, selectAtom } from "jotai/utils";
 import type { CellId } from "@/core/cells/ids";
 import { parseOutline } from "@/core/dom/outline";
@@ -480,29 +480,34 @@ export const notebookQueuedOrRunningCountAtom = atom((get) =>
 
 type RuntimeReadiness = "running" | "waiting" | { refused: string };
 
-/**
- * Whether a run can go to the host now, should wait, or has nothing to wait for.
- *
- * A runtime that is starting, or a stream that has not reported yet, will
- * settle one way or the other. An ended or absent runtime, or a connection
- * that has closed, will not, so a run waiting on it is refused instead.
- */
-const runtimeReadinessAtom = atom((get): RuntimeReadiness => {
+/** Whether the original notebook can accept a run. */
+function runtimeReadiness(
+  get: Getter,
+  notebook: ShownNotebook | null,
+): RuntimeReadiness {
   const replica = get(activeNotebookReplicaAtom);
   if (replica === null) {
     return { refused: "No notebook is connected" };
   }
-  if (get(replica.connectionAtom).state === ConnectionState.CLOSED) {
+  const shown = get(shownNotebookAtom);
+  const backend = get(replica.backendAtom);
+  if (
+    backend === null ||
+    get(replica.connectionAtom).state === ConnectionState.CLOSED ||
+    (notebook !== null && !sameNotebook(notebook, shown))
+  ) {
     return { refused: "The notebook is disconnected" };
   }
-  // Until the stream's snapshot is complete there is no notebook to speak
-  // of, and nothing it reports about the runtime counts yet.
-  if (get(replica.notebookAtom) === null) {
+  // A run requested during reconnect still needs its first snapshot.
+  if (shown === null) {
     return "waiting";
   }
   const runtime = get(replica.runtimeAtom);
   if (runtime === null) {
-    return { refused: "The notebook has no runtime" };
+    // The server can send a snapshot before the runtime attaches.
+    return backend.expectsRuntime
+      ? "waiting"
+      : { refused: "The notebook has no runtime" };
   }
   switch (runtime.state.status) {
     case "ready":
@@ -519,10 +524,12 @@ const runtimeReadinessAtom = atom((get): RuntimeReadiness => {
     default:
       return "waiting";
   }
-});
+}
 
-/** Resolve once the host reports the runtime running; reject once it cannot. */
+/** Wait for the runtime, rejecting if the stream ends or changes. */
 export function waitForRuntimeRunning(store: Store): Promise<void> {
+  const notebook = store.get(shownNotebookAtom);
+  const runtimeReadinessAtom = atom((get) => runtimeReadiness(get, notebook));
   return new Promise((resolve, reject) => {
     const unsubscribe = store.sub(runtimeReadinessAtom, check);
     function check() {

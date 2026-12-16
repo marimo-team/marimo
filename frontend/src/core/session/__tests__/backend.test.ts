@@ -11,6 +11,7 @@ import {
   fakeBackend,
 } from "../../notebook/replica/__tests__/fixtures";
 import { createNotebookReplica } from "../../notebook/replica/replica";
+import { emptySnapshot } from "../../transports/static";
 import { createEditorBackend } from "../backend";
 
 const wasm = vi.hoisted(() => ({ enabled: false, create: vi.fn() }));
@@ -59,6 +60,11 @@ describe("createEditorBackend", () => {
     ["WASM", options, "wasm"],
     ["SSE", { ...options, transportType: "sse" as const }, "fetch"],
     ["the default", options, "socket"],
+    [
+      "a server with an initial snapshot",
+      { ...options, snapshot: emptySnapshot("n1") },
+      "socket",
+    ],
   ] as const)("follows %s", async (_name, chosen, expected) => {
     wasm.enabled = expected === "wasm";
     const worker = vi.fn(() => new Promise<void>(() => undefined));
@@ -68,7 +74,11 @@ describe("createEditorBackend", () => {
     );
     const opened = sockets();
     vi.stubGlobal("fetch", fetch);
-    const events = new NotebookEvents(createEditorBackend(chosen).transport);
+    const backend = createEditorBackend(chosen);
+    expect(backend.expectsRuntime === true).toBe(
+      expected === "fetch" || expected === "socket",
+    );
+    const events = new NotebookEvents(backend.transport);
     await vi.waitFor(() =>
       expect(
         {

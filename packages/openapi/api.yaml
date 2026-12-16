@@ -7713,6 +7713,10 @@ paths:
             means at least one cell is queued or running; `idle` means the kernel
             is alive but not executing; `stopped` means the kernel process is not
             running.
+        400:
+          description: The Marimo-Session-Id header is missing or empty.
+        404:
+          description: The session is not registered.
   /api/kernel/takeover:
     post:
       parameters:
