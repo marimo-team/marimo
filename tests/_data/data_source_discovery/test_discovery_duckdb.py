@@ -17,14 +17,19 @@ from marimo._data.data_source_discovery import discover_data_sources
 from marimo._data.data_source_discovery.models import DetectedDataSource
 from marimo._data.data_source_discovery.plugins.duckdb import discover
 from marimo._data.data_source_discovery.types import DiscoveryContext
-from marimo._sql.engines.duckdb import DuckDBEngine
-from marimo._types.ids import CellId_t
+from marimo._messaging.notification import ValidateSQLResultNotification
+from marimo._runtime.commands import ValidateSQLCommand
+from marimo._sql.engines.duckdb import INTERNAL_DUCKDB_ENGINE, DuckDBEngine
+from marimo._sql.parse import SqlParseResult
+from marimo._types.ids import CellId_t, RequestId
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
     import duckdb
+
+    from tests.conftest import MockedKernel
 
 
 TOKEN = "synthetic-token'\"\\\nquoted"
@@ -409,8 +414,9 @@ def test_quack_auth_failure_closes_connection(
         con.execute("SELECT 1")
 
 
-def test_validation_leaves_quack_server_unchanged(
+async def test_validation_leaves_quack_server_unchanged(
     quack_server: tuple[str, duckdb.DuckDBPyConnection, str],
+    mocked_kernel: MockedKernel,
 ) -> None:
     import duckdb
 
@@ -418,30 +424,33 @@ def test_validation_leaves_quack_server_unchanged(
     with duckdb.connect(
         config={"extension_directory": extension_directory}
     ) as con:
-        engine = DuckDBEngine(con)
-        _, error = engine.execute_in_explain_mode(
-            f"FROM quack_query('{uri}', 'SELECT 42')"
-        )
-        assert error == (
-            "Validation unavailable: This query needs an unloaded "
-            "extension. Run the cell or load the extension explicitly first."
-        )
-        assert con.execute(
-            "SELECT loaded FROM duckdb_extensions() WHERE extension_name = 'quack'"
-        ).fetchone() == (False,)
-
         con.execute("LOAD quack")
         con.execute("ATTACH ? AS remote (TYPE quack, TOKEN ?)", [uri, TOKEN])
-        before = server.execute("SELECT count(*) FROM calls").fetchone()
-        assert engine.execute_in_explain_mode(
-            "INSERT INTO remote.main.calls VALUES (42)"
-        ) == (
-            None,
-            (
-                "Validation unavailable: Quack is loaded on this connection. "
-                "Switch to Default mode for parse-only validation."
-            ),
-        )
-        assert (
-            server.execute("SELECT count(*) FROM calls").fetchone() == before
-        )
+        previous_default = duckdb.default_connection()
+        duckdb.set_default_connection(con)
+        try:
+            query = "INSERT INTO remote.main.calls VALUES (42)"
+            await mocked_kernel.k.handle_message(
+                ValidateSQLCommand(
+                    request_id=RequestId("validate"),
+                    engine=INTERNAL_DUCKDB_ENGINE,
+                    query=query,
+                    only_parse=False,
+                )
+            )
+            result = next(
+                op
+                for op in mocked_kernel.stream.operations
+                if isinstance(op, ValidateSQLResultNotification)
+            )
+            assert result == ValidateSQLResultNotification(
+                request_id=RequestId("validate"),
+                parse_result=SqlParseResult(success=True, errors=[]),
+            )
+            assert server.execute("SELECT n FROM calls").fetchall() == []
+
+            con.execute(query)
+            assert server.execute("SELECT n FROM calls").fetchall() == [(42,)]
+        finally:
+            duckdb.set_default_connection(previous_default)
+            server.execute("DELETE FROM calls")

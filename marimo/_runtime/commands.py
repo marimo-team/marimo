@@ -804,21 +804,18 @@ class ListDataSourceConnectionCommand(Command):
 class ValidateSQLCommand(Command):
     """Validate an SQL query.
 
-    Checks if an SQL query is valid by parsing against a dialect (no DB connection)
-    or validating against an actual database.
+    Checks SQL syntax without planning or executing the query.
 
     Attributes:
         request_id: Unique identifier for this request.
         query: SQL query to validate.
-        only_parse: If True, only parse using dialect. If False, validate against DB.
-        engine: SQL engine (required if only_parse is False).
-        dialect: SQL dialect for parsing (required if only_parse is True).
+        only_parse: Legacy flag. Both values now trigger syntax checks only.
+        engine: SQL engine used to infer dialect for legacy catalog check requests.
+        dialect: SQL dialect for parsing.
     """
 
     request_id: RequestId
     query: str
-    # Whether to only parse the query or validate against the database
-    # Parsing is done without a DB connection and uses dialect, whereas validation requires a connection
     only_parse: bool
     engine: str | None = None
     dialect: str | None = None
