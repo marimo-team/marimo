@@ -121,6 +121,7 @@ import { mockAnimationFrames } from "@/__mocks__/animation-frames";
 import { fixtureMessages } from "@/core/notebook/replica/__tests__/fixtures";
 import { notebookIsRunningAtom } from "@/core/executions";
 import { activeNotebookReplicaAtom } from "@/core/session/active-notebook";
+import * as document from "@/core/cells/document";
 import { fallbackFileStore, notebookFileStore } from "../store";
 import { getWasmWorkerName, PyodideBridge } from "../bridge";
 
@@ -135,6 +136,7 @@ describe("PyodideBridge.readCode", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     store.set(initialModeAtom, undefined);
   });
 
@@ -165,20 +167,27 @@ describe("PyodideBridge.readCode", () => {
     expect(result).toEqual({ contents: "" });
   });
 
-  it("does not call notebookFileStore in edit mode", async () => {
+  it("reads current source after pending edits reach the host in edit mode", async () => {
     store.set(initialModeAtom, "edit");
-    // getSaveWorker in edit mode creates a real worker (mocked); readNotebook
-    // goes to the RPC proxy, not notebookFileStore.
-    rpcListeners.initialized();
+    const flushed = new Deferred<void>();
+    vi.spyOn(document, "flushDocument").mockReturnValue(flushed.promise);
+    const source = { contents: "# current unsaved notebook" };
+    mockBridge.mockResolvedValue(source);
+    mockReadNotebook.mockResolvedValue("");
 
-    await PyodideBridge.INSTANCE.readCode();
+    const reading = PyodideBridge.INSTANCE.readCode();
 
-    expect(mockBootstrap).toHaveBeenCalledWith({
-      version: "0.0.0-test",
-      pyodideIndexUrl: undefined,
-      pyodideLockfileUrl: undefined,
-      pypiIndexUrl: undefined,
+    expect(document.flushDocument).toHaveBeenCalledOnce();
+    expect(mockBridge).not.toHaveBeenCalled();
+    flushed.resolve();
+
+    expect(await reading).toEqual(source);
+    expect(mockBridge).toHaveBeenCalledWith({
+      functionName: "read_code",
+      payload: undefined,
     });
+    expect(mockReadNotebook).not.toHaveBeenCalled();
+    expect(mockWriteNotebook).not.toHaveBeenCalled();
     expect(mockNotebookReadFile).not.toHaveBeenCalled();
   });
 });
