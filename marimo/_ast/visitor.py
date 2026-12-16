@@ -400,6 +400,15 @@ class ScopedVisitor(ast.NodeVisitor):
             if block.scope_kind is not LexicalScope.ANNOTATION:
                 class_visible = False
 
+    def is_module_binding(self, name: str) -> bool:
+        """Whether a name in the current scope resolves to the module."""
+        for block in self._visible_blocks():
+            if name in block.global_names:
+                return True
+            if block.is_defined(name):
+                return block is self.block_stack[0]
+        return False
+
     def _is_defined(self, identifier: str) -> bool:
         """Check if `identifier` is defined in a visible scope."""
         return any(

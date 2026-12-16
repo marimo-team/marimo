@@ -8,6 +8,7 @@ import logging
 import re
 import sys
 import tokenize
+import unicodedata
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -19,7 +20,13 @@ from marimo._ast.cell import CellConfig
 from marimo._ast.compiler import compile_cell
 from marimo._ast.names import DEFAULT_CELL_NAME
 from marimo._ast.variables import is_local
-from marimo._ast.visitor import Block, NamedNode, ScopedVisitor, is_lazy_import
+from marimo._ast.visitor import (
+    Block,
+    LexicalScope,
+    NamedNode,
+    ScopedVisitor,
+    is_lazy_import,
+)
 from marimo._convert.common.format import (
     DEFAULT_MARKDOWN_PREFIX,
     markdown_to_marimo,
@@ -148,7 +155,11 @@ def _identifiers(sources: list[str]) -> set[str]:
     for source in sources:
         try:
             tokens = tokenize.generate_tokens(io.StringIO(source).readline)
-            names.update(t.string for t in tokens if t.type == tokenize.NAME)
+            names.update(
+                unicodedata.normalize("NFKC", t.string)
+                for t in tokens
+                if t.type == tokenize.NAME
+            )
         except (SyntaxError, tokenize.TokenError):
             continue
     return names
@@ -1031,6 +1042,13 @@ class Renamer:
             name = node.id
             new_name = self._maybe_rename(cell, name, is_reference)
             node.id = new_name
+        elif isinstance(node, ast.Global):
+            names = [
+                self._maybe_rename(cell, n, is_reference=False)
+                for n in node.names
+            ]
+            self.made_changes |= names != node.names
+            node.names = names
         elif isinstance(node, ast.alias):
             name = node.asname or node.name.split(".")[0]
             new_name = self._maybe_rename(cell, name, is_reference)
@@ -1082,6 +1100,39 @@ class PrivateRenamer(Renamer):
         return self._mapping.get(name, name)
 
 
+class _ExpandAugAssign(ast.NodeTransformer):
+    """Expose reads of earlier cells without changing unrelated in-place operations."""
+
+    def __init__(self, remappings: dict[str, str]) -> None:
+        self.remappings = remappings
+
+    def generic_visit(self, node: ast.AST) -> ast.AST:
+        if isinstance(
+            node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+        ):
+            return node
+        return super().generic_visit(node)
+
+    def visit_AugAssign(self, node: ast.AugAssign) -> ast.stmt:
+        target = node.target
+        if (
+            not isinstance(target, ast.Name)
+            or target.id not in self.remappings
+        ):
+            return node
+        return ast.copy_location(
+            ast.Assign(
+                targets=[target],
+                value=ast.BinOp(
+                    left=ast.Name(id=target.id, ctx=ast.Load()),
+                    op=node.op,
+                    right=node.value,
+                ),
+            ),
+            node,
+        )
+
+
 def _rename_in_scope(source: str, cell_idx: int, renamer: Renamer) -> str:
     """Rename top-level names in `source`. Inner scopes that rebind a name
     are left alone.
@@ -1094,18 +1145,32 @@ def _rename_in_scope(source: str, cell_idx: int, renamer: Renamer) -> str:
     except SyntaxError:
         return source
 
-    def on_def(node: NamedNode, name: str, block_stack: list[Block]) -> None:
-        # NB. a load that resolves to a definition also arrives here. Rename
-        # it only when the top-level block defines the name and no inner
-        # block, such as a parameter or comprehension target, rebinds it.
-        if name in block_stack[-1].global_names or (
-            block_stack[0].is_defined(name)
-            and not any(block.is_defined(name) for block in block_stack[1:])
-        ):
-            renamer.rename_named_node(cell_idx, node, is_reference=False)
+    if remappings := renamer.cell_remappings.get(cell_idx):
+        _ExpandAugAssign(remappings).visit(tree)
+
+    deferred: list[tuple[ast.Name, list[Block], bool]] = []
+
+    def rename(node: NamedNode, *, is_reference: bool) -> None:
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            functions = []
+            for block in reversed(visitor.block_stack):
+                if node.id in block.global_names:
+                    break
+                if block.scope_kind is LexicalScope.FUNCTION:
+                    functions.append(block)
+            if functions:
+                # An enclosing function can bind a captured name later.
+                deferred.append((node, functions, is_reference))
+                return
+        renamer.rename_named_node(cell_idx, node, is_reference)
+
+    def on_def(node: NamedNode, name: str, _stack: list[Block]) -> None:
+        if visitor.is_module_binding(name):
+            rename(node, is_reference=False)
 
     def on_ref(node: NamedNode) -> None:
-        renamer.rename_named_node(cell_idx, node, is_reference=True)
+        if isinstance(node, ast.Name):
+            rename(node, is_reference=True)
 
     dotted_imports = [
         (stmt, alias)
@@ -1121,6 +1186,14 @@ def _rename_in_scope(source: str, cell_idx: int, renamer: Renamer) -> str:
         # NB. the visitor raises on constructs marimo rejects, such as
         # `import *`. Keep the cell as-is.
         return source
+
+    for node, functions, is_reference in deferred:
+        if not any(block.is_defined(node.id) for block in functions):
+            renamer.rename_named_node(cell_idx, node, is_reference)
+
+    for stmt in ast.walk(tree):
+        if isinstance(stmt, ast.Global):
+            renamer.rename_named_node(cell_idx, stmt, is_reference=False)
 
     if not renamer.made_changes:
         return source
@@ -1138,36 +1211,6 @@ def _rename_in_scope(source: str, cell_idx: int, renamer: Renamer) -> str:
             )
             stmt.names.insert(stmt.names.index(alias) + 1, root)
     return ast.unparse(new_tree)
-
-
-def _transform_aug_assign(sources: list[str]) -> list[str]:
-    new_sources = sources.copy()
-    for i, source in enumerate(sources):
-        try:
-            tree = ast.parse(source)
-        except SyntaxError:
-            continue
-
-        made_changes = False
-
-        class AugAssignTransformer(ast.NodeTransformer):
-            def visit_AugAssign(self, node: ast.AugAssign) -> ast.Assign:
-                nonlocal made_changes
-                made_changes = True
-                return ast.Assign(
-                    targets=[node.target],
-                    value=ast.BinOp(
-                        left=node.target, op=node.op, right=node.value
-                    ),
-                )
-
-        transformed = ast.fix_missing_locations(
-            AugAssignTransformer().visit(tree)
-        )
-        if made_changes:
-            new_sources[i] = ast.unparse(transformed)
-
-    return new_sources
 
 
 def transform_duplicate_definitions(sources: list[str]) -> list[str]:
@@ -1227,13 +1270,12 @@ def transform_duplicate_definitions(sources: list[str]) -> list[str]:
     if all(len(cells) == 1 for cells in definitions.values()):
         return sources
 
-    taken = set(definitions)
+    taken = _identifiers(sources) | definitions.keys()
     name_mappings: dict[int, dict[str, str]] = defaultdict(dict)
     for name, cells in definitions.items():
         for index, cell in enumerate(cells[1:], start=1):
             name_mappings[cell][name] = _fresh_name(name, taken, index)
 
-    sources = _transform_aug_assign(sources)
     return [
         _rename_in_scope(source, cell_idx, Renamer(name_mappings))
         for cell_idx, source in enumerate(sources)
@@ -1326,27 +1368,52 @@ class _ImportTarget:
 
 
 def _deduplicate_imports(
-    tree: ast.Module, bindings: dict[str, _ImportTarget]
+    tree: ast.Module, bindings: dict[str, _ImportTarget | None]
 ) -> bool:
     """Update bindings in execution order and report whether the cell changed."""
     changed = False
-    inherited = set(bindings)
+    defined_here: set[str] = set()
     kept: list[ast.stmt] = []
+    first_use: dict[str, ast.stmt] = {}
+
+    def carry_forward(name: str) -> None:
+        # A closure may be called before and after the import. Initialize
+        # its binding before the first use, e.g. m = m becomes m_1 = m.
+        nonlocal changed
+        if name not in bindings or name in defined_here:
+            return
+        source = f"{name} = {name}"
+        if bindings[name] is None:
+            # An earlier conditional may have left the name unbound.
+            source = f"try:\n    {source}\nexcept NameError:\n    pass"
+        assignment = ast.parse(source).body[0]
+        if name in first_use:
+            kept.insert(kept.index(first_use[name]), assignment)
+        else:
+            kept.append(assignment)
+        changed = True
+
     for stmt in tree.body:
         if not isinstance(stmt, (ast.Import, ast.ImportFrom)):
             visitor = ScopedVisitor("", ignore_local=True)
             visitor.visit(stmt)
-            rebound = bindings.keys() & (visitor.defs | visitor.deleted_refs)
-            for name in sorted(rebound):
-                del bindings[name]
-                if name in inherited and any(
-                    data.kind == "import"
-                    for data in visitor.variable_data.get(name, ())
+            conditional = isinstance(
+                stmt,
+                (ast.If, ast.Try, ast.Match, ast.For, ast.AsyncFor, ast.While),
+            )
+            for name in visitor.deleted_refs:
+                bindings.pop(name, None)
+            for name, definitions in sorted(visitor.variable_data.items()):
+                if is_local(name):
+                    continue
+                if (conditional and bindings.get(name) is not None) or any(
+                    data.kind == "import" for data in definitions
                 ):
-                    # A conditional import may never execute. Carry the previous
-                    # binding into the cell before renaming (e.g. m_1 = m).
-                    kept.append(ast.parse(f"{name} = {name}").body[0])
-                    changed = True
+                    carry_forward(name)
+                defined_here.add(name)
+                bindings[name] = None
+            for name in visitor.refs:
+                first_use.setdefault(name, stmt)
             kept.append(stmt)
             continue
 
@@ -1360,7 +1427,9 @@ def _deduplicate_imports(
                 if bindings.get(name) == target:
                     changed = True
                     continue
-                inherited.discard(name)
+                if name in first_use:
+                    carry_forward(name)
+                defined_here.add(name)
                 bindings[name] = target
             aliases.append(alias)
         if aliases:
@@ -1372,7 +1441,8 @@ def _deduplicate_imports(
 
 def transform_remove_duplicate_imports(sources: list[str]) -> list[str]:
     """Drop imports only while the same name still refers to the same target."""
-    bindings: dict[str, _ImportTarget] = {}
+    # None means a previous statement may have bound the name.
+    bindings: dict[str, _ImportTarget | None] = {}
     result: list[str] = []
     for source in sources:
         try:

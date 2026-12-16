@@ -884,6 +884,74 @@ def test_keep_imports_with_unknown_or_distinct_origins() -> None:
             "if True:\n    import cmath as math\nresult = math.__name__",
         ],
         ["import math", "math = 0", "import math\nresult = math.sqrt(4)"],
+        ["m = 5", "if False:\n    import math as m\nresult = m"],
+        [
+            "import math as m",
+            "if False:\n    import cmath as m",
+            "if False:\n    import os as m\nresult = m.__name__",
+        ],
+        [
+            "import math as m",
+            "import cmath as m",
+            "result = [m.pi for m_1 in range(2)]",
+        ],
+        [
+            dedent("""
+                from datetime import date
+                class Record:
+                    date = None
+                    def year(self):
+                        return date.min.year
+                result = Record().year()
+            """),
+            "date = '2024-01-01'",
+        ],
+        [
+            "import math as m",
+            dedent("""
+                def get_name():
+                    return m.__name__
+                before = get_name()
+                import cmath as m
+            """),
+            "result = before, get_name(), m.__name__",
+        ],
+        [
+            "if False:\n    import os as m",
+            "if True:\n    import math as m\nresult = m.pi",
+        ],
+        [
+            "try:\n    import math as m\nexcept ImportError:\n    m = None",
+            "if False:\n    import cmath as m",
+            "result = m.__name__",
+        ],
+        [
+            "import math as m",
+            "import cmath as m",
+            dedent("""
+                def outer():
+                    def inner():
+                        return m.__name__
+                    import os as m
+                    return inner()
+                result = m.__name__, outer()
+            """),
+        ],
+        [
+            "import math as m",
+            "import cmath as m",
+            "items = []\nresult = items\nitems += [m.pi]",
+        ],
+        [
+            "import math as m",
+            dedent("""
+                def update():
+                    global m
+                    import cmath as m
+                update()
+                result = m.__name__
+            """),
+        ],
         [
             dedent("""
                 import math
@@ -986,8 +1054,8 @@ def func():
     return x
 """,
             """
-x_1 = func()
-print(x_1)
+x_2 = func()
+print(x_2)
 """,
             """
 def another_func():
@@ -995,8 +1063,8 @@ def another_func():
    return x
 """,
             """
-x_2 = another_func()
-print(x_2)
+x_3 = another_func()
+print(x_3)
 """,
         ]
     )
