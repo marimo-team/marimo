@@ -2,10 +2,15 @@
 
 import { getRequestClient } from "@/core/network/requests";
 import { getRuntimeManager } from "@/core/runtime/config";
+import { filenameAtom } from "@/core/saving/file-state";
+import { store } from "@/core/state/jotai";
+import { PyodideRouter } from "@/core/wasm/router";
 import { isWasm } from "@/core/wasm/utils";
+import { WasmFileSystem } from "@/core/wasm/worker/fs";
 import { deserializeBlob } from "@/utils/blob";
 import { downloadBlob, downloadByURL } from "@/utils/download";
 import { type Base64String, base64ToDataURL } from "@/utils/json/base64";
+import { toAbsolutePath } from "@/utils/pathUtils";
 
 /**
  * Download a workspace file by path.
@@ -26,7 +31,21 @@ export async function downloadFile(path: string, name: string): Promise<void> {
     return;
   }
 
-  const details = await getRequestClient().sendFileDetails({ path });
+  const client = getRequestClient();
+  const filename =
+    store.get(filenameAtom) ??
+    PyodideRouter.getFilename() ??
+    WasmFileSystem.NOTEBOOK_FILENAME;
+  if (
+    toAbsolutePath(path, WasmFileSystem.HOME_DIR) ===
+    toAbsolutePath(filename, WasmFileSystem.HOME_DIR)
+  ) {
+    const { contents } = await client.readCode();
+    downloadBlob(new Blob([contents], { type: "text/plain" }), name);
+    return;
+  }
+
+  const details = await client.sendFileDetails({ path });
   if (details.isBase64 && details.contents) {
     const blob = deserializeBlob(
       base64ToDataURL(
