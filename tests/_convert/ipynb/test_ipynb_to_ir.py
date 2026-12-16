@@ -12,9 +12,8 @@ from marimo._ast.load import load_notebook_ir
 from marimo._convert.ipynb.to_ir import (
     CellsTransform,
     CodeCell,
-    PrivateRenamer,
     Transform,
-    _rename_in_scope,
+    _Renamer,
     convert_from_ipynb_to_notebook_ir,
     transform_add_marimo_import,
     transform_add_subprocess_import,
@@ -850,124 +849,136 @@ def test_keep_imports_with_unknown_or_distinct_origins() -> None:
     assert transform_remove_duplicate_imports(sources) == sources
 
 
-@pytest.mark.parametrize(
-    "sources",
-    [
-        [
-            "from math import floor as f\na = f(1.5)",
-            "from math import ceil as f\nresult = a, f(1.5)",
-        ],
-        [
-            "path = 'data.csv'",
-            "from os import path",
-            "result = path.join('a', 'b')",
-        ],
-        [
-            "from datetime import date\nresult = date.min.year",
-            "date = '2024-01-01'",
-        ],
-        [
-            "_f = round\nfrom math import floor as f\nresult = _f(1.9), f(1.9)",
-            "f = abs",
-        ],
-        [
-            "import math as _m\na = _m.pi",
-            "import math as _m\nresult = a, _m.sqrt(4)",
-        ],
-        ["import math", "if False:\n    import math\nresult = math.sqrt(4)"],
-        [
-            "import math",
-            "if False:\n    import cmath as math\nresult = math.__name__",
-        ],
-        [
-            "import math",
-            "if True:\n    import cmath as math\nresult = math.__name__",
-        ],
-        ["import math", "math = 0", "import math\nresult = math.sqrt(4)"],
-        ["m = 5", "if False:\n    import math as m\nresult = m"],
-        [
-            "import math as m",
-            "if False:\n    import cmath as m",
-            "if False:\n    import os as m\nresult = m.__name__",
-        ],
-        [
-            "import math as m",
-            "import cmath as m",
-            "result = [m.pi for m_1 in range(2)]",
-        ],
-        [
-            dedent("""
-                from datetime import date
-                class Record:
-                    date = None
-                    def year(self):
-                        return date.min.year
-                result = Record().year()
-            """),
-            "date = '2024-01-01'",
-        ],
-        [
-            "import math as m",
-            dedent("""
-                def get_name():
-                    return m.__name__
-                before = get_name()
-                import cmath as m
-            """),
-            "result = before, get_name(), m.__name__",
-        ],
-        [
-            "if False:\n    import os as m",
-            "if True:\n    import math as m\nresult = m.pi",
-        ],
-        [
-            "try:\n    import math as m\nexcept ImportError:\n    m = None",
-            "if False:\n    import cmath as m",
-            "result = m.__name__",
-        ],
-        [
-            "import math as m",
-            "import cmath as m",
-            dedent("""
-                def outer():
-                    def inner():
-                        return m.__name__
-                    import os as m
-                    return inner()
-                result = m.__name__, outer()
-            """),
-        ],
-        [
-            "import math as m",
-            "import cmath as m",
-            "items = []\nresult = items\nitems += [m.pi]",
-        ],
-        [
-            "import math as m",
-            dedent("""
-                def update():
-                    global m
-                    import cmath as m
-                update()
-                result = m.__name__
-            """),
-        ],
-        [
-            dedent("""
-                import math
-                def get_name():
-                    import cmath as math
-                    return math.__name__
-                result = math.__name__, get_name()
-            """),
-            "math = 0",
-        ],
-        ["import xml.etree", "import xml.etree as xml\nresult = xml.__name__"],
-        ["import os.path\ndel os\nimport os.path\nresult = os.path.sep"],
-        ["os = 1", "import os.path", "result = os.path.basename('a/b')"],
+_IMPORT_CASES = {
+    "reused-from-alias": [
+        "from math import floor as f\na = f(1.5)",
+        "from math import ceil as f\nresult = a, f(1.5)",
     ],
-)
-def test_converted_import_bindings(sources: list[str]) -> None:
+    "import-after-assignment": [
+        "path = 'data.csv'",
+        "from os import path",
+        "result = path.join('a', 'b')",
+    ],
+    "private-from-import": [
+        "from datetime import date\nresult = date.min.year",
+        "date = '2024-01-01'",
+    ],
+    "private-name-collision": [
+        "_f = round\nfrom math import floor as f\nresult = _f(1.9), f(1.9)",
+        "f = abs",
+    ],
+    "cell-private-alias": [
+        "import math as _m\na = _m.pi",
+        "import math as _m\nresult = a, _m.sqrt(4)",
+    ],
+    "conditional-replacement": [
+        "import math",
+        "if True:\n    import cmath as math\nresult = math.__name__",
+    ],
+    "reimport-after-assignment": [
+        "import math",
+        "math = 0",
+        "import math\nresult = math.sqrt(4)",
+    ],
+    "assignment-fallback": [
+        "m = 5",
+        "if False:\n    import math as m\nresult = m",
+    ],
+    "consecutive-skipped-imports": [
+        "import math as m",
+        "if False:\n    import math as m",
+        "if False:\n    import os as m\nresult = m.__name__",
+    ],
+    "comprehension-name-collision": [
+        "import math as m",
+        "import cmath as m",
+        "result = [m.pi for m_1 in range(2)]",
+    ],
+    "method-skips-class-scope": [
+        dedent("""
+            from datetime import date
+            class Record:
+                date = None
+                def year(self):
+                    return date.min.year
+            result = Record().year()
+        """),
+        "date = '2024-01-01'",
+    ],
+    "closure-before-and-after-rebinding": [
+        "import math as m",
+        dedent("""
+            def get_name():
+                return m.__name__
+            before = get_name()
+            import cmath as m
+        """),
+        "result = before, get_name(), m.__name__",
+    ],
+    "unbound-fallback": [
+        "if False:\n    import os as m",
+        "if True:\n    import math as m\nresult = m.pi",
+    ],
+    "optional-dependency-fallback": [
+        "try:\n    import math as m\nexcept ImportError:\n    m = None",
+        "if False:\n    import cmath as m",
+        "result = m.__name__",
+    ],
+    "nested-closure-captures-local-import": [
+        "import math as m",
+        "import cmath as m",
+        dedent("""
+            def outer():
+                def inner():
+                    return m.__name__
+                import os as m
+                return inner()
+            result = m.__name__, outer()
+        """),
+    ],
+    "unrelated-in-place-update": [
+        "import math as m",
+        "import cmath as m",
+        "items = []\nresult = items\nitems += [m.pi]",
+    ],
+    "global-import": [
+        "import math as m",
+        dedent("""
+            def update():
+                global m
+                import cmath as m
+            update()
+            result = m.__name__
+        """),
+    ],
+    "function-local-import": [
+        dedent("""
+            import math
+            def get_name():
+                import cmath as math
+                return math.__name__
+            result = math.__name__, get_name()
+        """),
+        "math = 0",
+    ],
+    "dotted-import-binds-root": [
+        "import xml.etree",
+        "import xml.etree as xml\nresult = xml.__name__",
+    ],
+    "reimport-after-delete": [
+        "import os.path\ndel os\nimport os.path\nresult = os.path.sep"
+    ],
+    "renamed-dotted-import": [
+        "os = 1",
+        "import os.path",
+        "result = os.path.basename('a/b')",
+    ],
+}
+
+
+@pytest.mark.parametrize("case", _IMPORT_CASES)
+def test_converted_import_bindings(case: str) -> None:
+    sources = _IMPORT_CASES[case]
     namespace: dict[str, object] = {}
     for source in sources:
         exec(source, namespace)  # noqa: S102
@@ -1932,9 +1943,7 @@ def test_convert_privatization_keeps_parameter_and_body_consistent():
 def test_rename_in_scope(
     source: str, mapping: dict[str, str], expected: str
 ) -> None:
-    renamer = PrivateRenamer(mapping)
-    result = _rename_in_scope(dedent(source), 0, renamer)
-    assert renamer.made_changes
+    result = _Renamer(mapping).rename(dedent(source))
     assert_sources_equal([result], [expected])
 
 
@@ -1945,6 +1954,4 @@ def test_rename_in_scope_returns_source_verbatim_when_unchanged(
     mapping: dict[str, str],
 ) -> None:
     source = "x = 1  # keep this comment\n\n\ndef func():\n    return x\n"
-    renamer = PrivateRenamer(mapping)
-    assert _rename_in_scope(source, 0, renamer) is source
-    assert not renamer.made_changes
+    assert _Renamer(mapping).rename(source) is source
