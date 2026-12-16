@@ -55,7 +55,7 @@ from marimo._export.requests import (
 )
 from marimo._messaging.mimetypes import KnownMimeType
 from marimo._messaging.notification import ModelOpen
-from marimo._runtime.virtual_file import read_virtual_file
+from marimo._runtime.virtual_file import VirtualFileReader, read_virtual_file
 from marimo._schemas.export_options import IPYNBExportOptions
 from marimo._schemas.notebook import NotebookV1
 from marimo._schemas.session import NotebookSessionV1
@@ -118,6 +118,11 @@ class Exporter:
     # Virtual file URL format constants
     _VIRTUAL_FILE_PATTERN = "./@file/"
     _VIRTUAL_FILE_PREFIX_WITH_SLASH = "/@file/"
+
+    def __init__(
+        self, *, file_reader: VirtualFileReader = read_virtual_file
+    ) -> None:
+        self._file_reader = file_reader
 
     def export_as_html(
         self,
@@ -246,6 +251,7 @@ class Exporter:
                 continue
             processed, files = replace_virtual_files_with_data_uris(
                 data,
+                file_reader=self._file_reader,
                 allowed_tags=VIRTUAL_FILE_ALLOWED_TAGS,
                 allowed_attributes=VIRTUAL_FILE_ALLOWED_ATTRIBUTES,
                 max_inline_bytes=MAX_VIRTUAL_FILE_INLINE_BYTES,
@@ -407,7 +413,7 @@ class Exporter:
             return None
 
         try:
-            buffer_contents = read_virtual_file(basename, byte_length)
+            buffer_contents = self._file_reader(basename, byte_length)
         except Exception as e:
             LOGGER.warning(
                 "File not found in export: %s. Error: %s", file_url, e
@@ -572,7 +578,10 @@ class Exporter:
             message="rendering PDF via WebPDF...",
         )
         pdf_data = _render_webpdf(
-            notebook, request.options.include_inputs, request.app.filename
+            notebook,
+            request.options.include_inputs,
+            request.app.filename,
+            file_reader=self._file_reader,
         )
 
         if not isinstance(pdf_data, bytes):
@@ -634,8 +643,7 @@ class Exporter:
             notebook, request.options.include_inputs, request.app.filename
         )
 
-    @staticmethod
-    def _inline_virtual_files_in_notebook(notebook: Any) -> None:
+    def _inline_virtual_files_in_notebook(self, notebook: Any) -> None:
         """Inline virtual files in code-cell HTML outputs before PDF rendering."""
         for cell in notebook.cells:
             if cell.cell_type != "code":
@@ -647,6 +655,7 @@ class Exporter:
                     continue
                 data["text/html"], _ = replace_virtual_files_with_data_uris(
                     content,
+                    file_reader=self._file_reader,
                     allowed_tags=VIRTUAL_FILE_ALLOWED_TAGS,
                     allowed_attributes=VIRTUAL_FILE_ALLOWED_ATTRIBUTES,
                     max_inline_bytes=MAX_VIRTUAL_FILE_INLINE_BYTES,
@@ -664,9 +673,9 @@ class Exporter:
             return "slide"
         return "skip"
 
-    @staticmethod
     @run_on_proactor_loop
     async def _export_slides_as_pdf(
+        self,
         notebook: Any,
         include_inputs: bool,
         filename: str | None = None,
@@ -689,7 +698,9 @@ class Exporter:
         slides_exporter.exclude_input = not include_inputs
         html_data, _resources = slides_exporter.from_notebook_node(notebook)
 
-        html_data = inline_pdf_assets(html_data, filename)
+        html_data = inline_pdf_assets(
+            html_data, filename, file_reader=self._file_reader
+        )
 
         async def print_slides(url: str) -> bytes:
             from playwright.async_api import (  # type: ignore[import-not-found]
@@ -831,8 +842,12 @@ class Exporter:
         return False
 
 
-async def render_pdf(request: PDFExportRequest) -> bytes | None:
-    exporter = Exporter()
+async def render_pdf(
+    request: PDFExportRequest,
+    *,
+    file_reader: VirtualFileReader = read_virtual_file,
+) -> bytes | None:
+    exporter = Exporter(file_reader=file_reader)
     if request.options.preset == "slides":
         return await exporter.export_as_slides_pdf(request)
     return exporter.export_as_pdf(request)

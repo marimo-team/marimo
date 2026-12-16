@@ -759,25 +759,24 @@ def test_export_as_html_with_files(session_view: SessionView) -> None:
     )
     session_view.last_executed_code[cell_ids[0]] = "return 'test'"
 
-    exporter = Exporter()
     request = ExportAsHTMLRequest(
         download=True,
         files=["/@file/10-test.txt"],
         include_code=True,
     )
 
-    with patch("marimo._export.exporter.read_virtual_file") as mock_read:
-        mock_read.return_value = b"test file content"
-
-        html, filename = exporter.export_as_html(
-            _html_export_request(
-                filename=file_manager.filename,
-                app=file_manager.app,
-                session_view=session_view,
-                display_config=DEFAULT_CONFIG.display,
-                request=request,
-            )
+    exporter = Exporter(
+        file_reader=MagicMock(return_value=b"test file content")
+    )
+    html, filename = exporter.export_as_html(
+        _html_export_request(
+            filename=file_manager.filename,
+            app=file_manager.app,
+            session_view=session_view,
+            display_config=DEFAULT_CONFIG.display,
+            request=request,
         )
+    )
 
     assert filename == "notebook.html"
     assert "data:" in html
@@ -818,23 +817,20 @@ def test_export_as_html_includes_composed_widget_esm(
         )
     )
 
-    with patch(
-        "marimo._export.exporter.read_virtual_file",
-        return_value=widget_code,
-    ):
-        html, _filename = Exporter().export_as_html(
-            _html_export_request(
-                filename=file_manager.filename,
-                app=file_manager.app,
-                session_view=session_view,
-                display_config=DEFAULT_CONFIG.display,
-                request=ExportAsHTMLRequest(
-                    download=True,
-                    files=[],
-                    include_code=True,
-                ),
+    exporter = Exporter(file_reader=MagicMock(return_value=widget_code))
+    html, _filename = exporter.export_as_html(
+        _html_export_request(
+            filename=file_manager.filename,
+            app=file_manager.app,
+            session_view=session_view,
+            display_config=DEFAULT_CONFIG.display,
+            request=ExportAsHTMLRequest(
+                download=True,
+                files=[],
+                include_code=True,
             ),
-        )
+        ),
+    )
 
     assert f'"/{widget_url.removeprefix("./")}":' in html
     assert base64.b64encode(widget_code).decode("ascii") in html
@@ -1230,27 +1226,22 @@ def test_export_html_replaces_virtual_files_in_outputs(
         "import marimo as mo\nreturn mo.image(src='test.png')"
     )
 
-    exporter = Exporter()
     request = ExportAsHTMLRequest(
         download=True,
         files=["/@file/100-test.png"],
         include_code=True,
     )
 
-    with patch(
-        "marimo._convert.common.dom_traversal.read_virtual_file"
-    ) as mock_read:
-        mock_read.return_value = b"fake_image_data"
-
-        html, filename = exporter.export_as_html(
-            _html_export_request(
-                filename=file_manager.filename,
-                app=file_manager.app,
-                session_view=session_view,
-                display_config=DEFAULT_CONFIG.display,
-                request=request,
-            )
+    exporter = Exporter(file_reader=MagicMock(return_value=b"fake_image_data"))
+    html, filename = exporter.export_as_html(
+        _html_export_request(
+            filename=file_manager.filename,
+            app=file_manager.app,
+            session_view=session_view,
+            display_config=DEFAULT_CONFIG.display,
+            request=request,
         )
+    )
 
     assert filename == "notebook.html"
     assert "./@file/100-test.png" not in html
@@ -1335,7 +1326,6 @@ def test_export_html_replaces_multiple_virtual_files_complex(
         '<img src="https://example.com/external.png"></div>\''
     )
 
-    exporter = Exporter()
     request = ExportAsHTMLRequest(
         download=True,
         files=[
@@ -1359,26 +1349,16 @@ def test_export_html_replaces_multiple_virtual_files_complex(
             return b"unused_content"
         return b"default_data"
 
-    with (
-        patch(
-            "marimo._convert.common.dom_traversal.read_virtual_file"
-        ) as mock_read_dom,
-        patch(
-            "marimo._export.exporter.read_virtual_file"
-        ) as mock_read_exporter,
-    ):
-        mock_read_dom.side_effect = mock_read_side_effect
-        mock_read_exporter.side_effect = mock_read_side_effect
-
-        html, filename = exporter.export_as_html(
-            _html_export_request(
-                filename=file_manager.filename,
-                app=file_manager.app,
-                session_view=session_view,
-                display_config=DEFAULT_CONFIG.display,
-                request=request,
-            )
+    exporter = Exporter(file_reader=mock_read_side_effect)
+    html, filename = exporter.export_as_html(
+        _html_export_request(
+            filename=file_manager.filename,
+            app=file_manager.app,
+            session_view=session_view,
+            display_config=DEFAULT_CONFIG.display,
+            request=request,
         )
+    )
 
     assert filename == "notebook.html"
 
@@ -1428,27 +1408,22 @@ def test_export_html_replaces_audio_virtual_files(
         "import marimo as mo\nreturn mo.audio(src='clip.wav')"
     )
 
-    exporter = Exporter()
     request = ExportAsHTMLRequest(
         download=True,
         files=["/@file/500-clip.wav"],
         include_code=True,
     )
 
-    with patch(
-        "marimo._convert.common.dom_traversal.read_virtual_file"
-    ) as mock_read:
-        mock_read.return_value = b"fake_audio_data"
-
-        html, filename = exporter.export_as_html(
-            _html_export_request(
-                filename=file_manager.filename,
-                app=file_manager.app,
-                session_view=session_view,
-                display_config=DEFAULT_CONFIG.display,
-                request=request,
-            )
+    exporter = Exporter(file_reader=MagicMock(return_value=b"fake_audio_data"))
+    html, filename = exporter.export_as_html(
+        _html_export_request(
+            filename=file_manager.filename,
+            app=file_manager.app,
+            session_view=session_view,
+            display_config=DEFAULT_CONFIG.display,
+            request=request,
         )
+    )
 
     assert filename == "notebook.html"
     assert "./@file/500-clip.wav" not in html
@@ -1679,33 +1654,22 @@ def test_export_html_skips_oversized_virtual_files(
         "import marimo as mo\nreturn mo.audio(src='huge.wav')"
     )
 
-    exporter = Exporter()
     request = ExportAsHTMLRequest(
         download=True,
         files=["/@file/20000000-huge.wav"],
         include_code=True,
     )
 
-    with (
-        patch(
-            "marimo._convert.common.dom_traversal.read_virtual_file"
-        ) as mock_read_dom,
-        patch(
-            "marimo._export.exporter.read_virtual_file"
-        ) as mock_read_exporter,
-    ):
-        mock_read_dom.return_value = b"huge_audio"
-        mock_read_exporter.return_value = b"huge_audio"
-
-        html, _filename = exporter.export_as_html(
-            _html_export_request(
-                filename=file_manager.filename,
-                app=file_manager.app,
-                session_view=session_view,
-                display_config=DEFAULT_CONFIG.display,
-                request=request,
-            )
+    exporter = Exporter(file_reader=MagicMock(return_value=b"huge_audio"))
+    html, _filename = exporter.export_as_html(
+        _html_export_request(
+            filename=file_manager.filename,
+            app=file_manager.app,
+            session_view=session_view,
+            display_config=DEFAULT_CONFIG.display,
+            request=request,
         )
+    )
 
     # The large file should NOT be inlined as audio in the HTML output
     # mimetypes returns audio/x-wav on macOS/Linux, audio/wav on Windows
@@ -2881,7 +2845,7 @@ async def test_cancelled_slides_export_keeps_page_until_chromium_loads_it() -> (
         sys.modules, {"nbconvert": nbconvert, "playwright.async_api": module}
     ):
         export = asyncio.create_task(
-            Exporter._export_slides_as_pdf(
+            Exporter()._export_slides_as_pdf(
                 nbformat.v4.new_notebook(),  # type: ignore[no-untyped-call]
                 include_inputs=True,
             )
@@ -2946,7 +2910,7 @@ class TestPDFOutline:
         assert {b"Results", b"Method"} <= set(self._outline_titles(pdf))
 
     async def test_slides_pdf_outlines_markdown_headings(self) -> None:
-        pdf = await Exporter._export_slides_as_pdf(
+        pdf = await Exporter()._export_slides_as_pdf(
             self._notebook(), include_inputs=True
         )
 
@@ -3000,16 +2964,14 @@ async def test_export_as_slides_pdf_inlines_images_and_png_fallbacks(
     with (
         patch.object(DependencyManager.nbconvert, "has", return_value=True),
         patch.object(DependencyManager.playwright, "has", return_value=True),
-        patch(
-            "marimo._convert.common.dom_traversal.read_virtual_file",
-            return_value=b"plot",
-        ),
         patch.object(
             Exporter, "_export_slides_as_pdf", new_callable=AsyncMock
         ) as render,
     ):
         render.return_value = b"pdf"
-        result = await Exporter().export_as_slides_pdf(
+        result = await Exporter(
+            file_reader=MagicMock(return_value=b"plot")
+        ).export_as_slides_pdf(
             _pdf_export_request(
                 app=internal_app,
                 session_view=session_view,
