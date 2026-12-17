@@ -305,7 +305,10 @@ class AppHost:
         # interleave on the shared mgmt/response ZMQ sockets.
         try:
             with self._mgmt_lock:
-                conn.mgmt.send(encode_mgmt_command(cmd))
+                if not self._send_mgmt(conn, encode_mgmt_command(cmd)):
+                    raise RuntimeError(
+                        f"App host exited for {self._file_path}"
+                    )
 
                 response_timeout_ms = 30_000
                 if conn.response.poll(timeout=response_timeout_ms):
@@ -333,11 +336,28 @@ class AppHost:
         if conn is None or self._closed.is_set():
             return
         try:
-            conn.mgmt.send(
-                encode_mgmt_command(StopKernelCmd(session_id=session_id))
+            self._send_mgmt(
+                conn, encode_mgmt_command(StopKernelCmd(session_id=session_id))
             )
         except Exception:
             pass
+
+    def _send_mgmt(self, conn: AppHostConnection, data: bytes) -> bool:
+        """Queue `data` on the mgmt socket while the host process is alive.
+
+        A blocking send on the bound PUSH socket never returns once the host
+        dies, so wait for the socket to be writable and recheck liveness in
+        between. Returns `False` if the host exits or shuts down first.
+        """
+        import zmq
+
+        while not self._closed.is_set() and self.is_alive():
+            try:
+                conn.mgmt.send(data, zmq.NOBLOCK)
+                return True
+            except zmq.Again:
+                conn.mgmt.poll(timeout=100, flags=zmq.POLLOUT)
+        return False
 
     def has_active_session(self, session_id: str) -> bool:
         """Check if a specific kernel thread is alive in this host."""
@@ -375,8 +395,11 @@ class AppHost:
 
         conn = self._conn
         if conn is not None:
+            # Best effort: the process is killed below either way.
             try:
-                conn.mgmt.send(encode_mgmt_command(ShutdownAppHostCmd()))
+                conn.mgmt.send(
+                    encode_mgmt_command(ShutdownAppHostCmd()), zmq.NOBLOCK
+                )
             except zmq.ZMQError:
                 pass
 

@@ -44,6 +44,7 @@ from marimo._session.notebook.file_manager import AppFileManager
 from marimo._session.session import SessionImpl
 from marimo._session.state.session_view import SessionView
 from marimo._session.types import KernelManager
+from marimo._session.virtual_files import SessionVirtualFiles
 from marimo._templates import get_default_asset_url
 from marimo._types.ids import CellId_t, SessionId
 from marimo._utils.http import HTTPException
@@ -1060,7 +1061,7 @@ def export_session(client: TestClient, temp_marimo_file: str) -> SessionImpl:
         app_file_manager=AppFileManager(temp_marimo_file),
         config_manager=manager.config_manager,
         ttl_seconds=None,
-        extensions=[],
+        extensions=[SessionVirtualFiles(manager._virtual_files)],
     )
     manager._repository.add_sync(SESSION_ID, session)
     return session
@@ -1148,20 +1149,10 @@ def test_auto_export_html(
     assert auto_export(layout=slides).status_code == 304
 
 
-@with_session(SESSION_ID)
-def test_auto_export_html_skips_a_renamed_notebook(
-    client: TestClient, temp_marimo_file: str
-) -> None:
-    session = get_session_manager(client).get_session(SESSION_ID)
-    assert session
-    session.app_file_manager = AppFileManager(temp_marimo_file)
-    session.session_view.add_notification(
-        CellNotification(
-            cell_id=CellId_t("new_cell"),
-            output=CellOutput.stdout("hello"),
-        )
-    )
-
+@pytest.fixture
+def deferred_exports(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[Callable[[], Awaitable[None]]]:
     tasks: list[Callable[[], Awaitable[None]]] = []
 
     class DeferredBackgroundTask:
@@ -1171,23 +1162,92 @@ def test_auto_export_html_skips_a_renamed_notebook(
         async def __call__(self) -> None:
             return
 
-    with patch(
+    monkeypatch.setattr(
         "marimo._server.api.endpoints.export.BackgroundTask",
         DeferredBackgroundTask,
-    ):
-        response = client.post(
-            "/api/export/auto_export/html",
-            headers=HEADERS,
-            json={"download": False, "files": [], "includeCode": True},
+    )
+    return tasks
+
+
+def test_background_html_uses_live_session_files(
+    client: TestClient,
+    temp_marimo_file: str,
+    export_session: SessionImpl,
+    deferred_exports: list[Callable[[], Awaitable[None]]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from marimo._runtime.virtual_file.storage import (
+        FileRegistration,
+        InMemoryStorage,
+        VirtualFileStorageManager,
+    )
+
+    files = export_session.extensions.get(SessionVirtualFiles)
+    assert files is not None
+    storage = InMemoryStorage()
+    monkeypatch.setattr(VirtualFileStorageManager(), "storage", storage)
+    for name in ("owner", "revoked", "unregistered"):
+        storage.store(name + ".txt", name.encode())
+    files.apply(FileRegistration("owner.txt", 5, False))
+    files.apply(FileRegistration("revoked.txt", 7, False))
+    export_session.session_view.add_notification(
+        CellNotification(
+            cell_id=CellId_t("new_cell"), output=CellOutput.stdout("hello")
         )
+    )
+    response = client.post(
+        "/api/export/auto_export/html",
+        headers=HEADERS,
+        json={
+            "download": False,
+            "includeCode": False,
+            "files": [
+                "/@file/5-owner.txt",
+                "/@file/1-owner.txt",
+                "/@file/7-revoked.txt",
+                "/@file/12-unregistered.txt",
+            ],
+        },
+    )
+    response.raise_for_status()
+    files.apply(FileRegistration("revoked.txt", None, False))
+    (task,) = deferred_exports
+    asyncio.run(task())
+    html = (
+        Path(temp_marimo_file).parent / "__marimo__" / "notebook.html"
+    ).read_text(encoding="utf-8")
+    assert '"/@file/5-owner.txt"' in html
+    assert "b3duZXI=" in html
+    for missing in ("1-owner.txt", "7-revoked.txt", "12-unregistered.txt"):
+        assert missing not in html
+
+
+def test_auto_export_html_skips_a_renamed_notebook(
+    client: TestClient,
+    temp_marimo_file: str,
+    export_session: SessionImpl,
+    deferred_exports: list[Callable[[], Awaitable[None]]],
+) -> None:
+    export_session.session_view.add_notification(
+        CellNotification(
+            cell_id=CellId_t("new_cell"),
+            output=CellOutput.stdout("hello"),
+        )
+    )
+
+    response = client.post(
+        "/api/export/auto_export/html",
+        headers=HEADERS,
+        json={"download": False, "files": [], "includeCode": True},
+    )
     assert response.status_code == 200
-    assert len(tasks) == 1
+    assert len(deferred_exports) == 1
 
     old_export = Path(temp_marimo_file).parent / "__marimo__" / "notebook.html"
-    session.app_file_manager.filename = str(
+    export_session.app_file_manager.filename = str(
         Path(temp_marimo_file).with_name("renamed.py")
     )
-    asyncio.run(tasks[0]())
+    asyncio.run(deferred_exports[0]())
 
     assert not old_export.exists()
 
@@ -1669,6 +1729,8 @@ def test_export_pdf_endpoint(client: TestClient) -> None:
         response.headers["content-disposition"]
         == "attachment; filename*=UTF-8''test.pdf"
     )
+    files = session.extensions.get(SessionVirtualFiles)
+    assert files is not None
     render_pdf_mock.assert_awaited_once_with(
         PDFExportRequest(
             app=session.app_file_manager.app,
@@ -1678,7 +1740,8 @@ def test_export_pdf_endpoint(client: TestClient) -> None:
                 preset="document",
                 include_inputs=False,
             ),
-        )
+        ),
+        file_reader=files.read,
     )
 
 
@@ -1709,6 +1772,8 @@ def test_export_pdf_endpoint_uses_requested_options(
         )
 
     assert response.status_code == 200
+    files = session.extensions.get(SessionVirtualFiles)
+    assert files is not None
     render_pdf_mock.assert_awaited_once_with(
         PDFExportRequest(
             app=session.app_file_manager.app,
@@ -1718,7 +1783,8 @@ def test_export_pdf_endpoint_uses_requested_options(
                 preset="slides",
                 include_inputs=False,
             ),
-        )
+        ),
+        file_reader=files.read,
     )
 
 

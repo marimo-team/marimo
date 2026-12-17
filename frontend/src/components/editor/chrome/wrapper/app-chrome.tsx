@@ -22,6 +22,7 @@ const TooltipProvider = Tooltip.Provider;
 import { useAtom, useAtomValue } from "jotai";
 import { XIcon } from "lucide-react";
 import useEvent from "react-use-event-hook";
+import { Spinner } from "@/components/icons/spinner";
 import { Button } from "@/components/ui/button";
 import { ReorderableList } from "@/components/ui/reorderable-list";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -315,7 +316,17 @@ export const AppChrome: React.FC<PropsWithChildren> = ({ children }) => {
     ai: renderAiPanel(),
     errors: <LazyErrorsPanel.Component />,
     scratchpad: <LazyScratchpadPanel.Component />,
-    tracing: <LazyTracingPanel.Component />,
+    tracing: (
+      <Suspense
+        fallback={
+          <div className="grid h-full place-items-center">
+            <Spinner />
+          </div>
+        }
+      >
+        <LazyTracingPanel.Component />
+      </Suspense>
+    ),
     secrets: <LazySecretsPanel.Component />,
     logs: <LazyLogsPanel.Component />,
     terminal: (

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import abc
+import datetime
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Generic, Literal, TypeVar, Union
@@ -64,10 +65,13 @@ class TransformType(Enum):
     PIVOT = "pivot"
 
 
+RangeBound = int | float | str | datetime.date | datetime.time
+
+
 @dataclass(frozen=True)
 class RangeValue:
-    min: int | float | str
-    max: int | float | str
+    min: RangeBound
+    max: RangeBound
 
 
 @dataclass(frozen=True)
@@ -345,7 +349,10 @@ class TransformHandler(abc.ABC, Generic[T]):
 
     @staticmethod
     @abc.abstractmethod
-    def handle_filter_rows(df: T, transform: FilterRowsTransform) -> T:
+    def handle_filter_rows(
+        df: T, transform: FilterRowsTransform
+    ) -> tuple[T, FilterRowsTransform]:
+        """Return the filtered frame and the filter with resolved operands."""
         raise NotImplementedError
 
     @staticmethod

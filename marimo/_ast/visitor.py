@@ -1335,6 +1335,8 @@ class ScopedVisitor(ast.NodeVisitor):
                     self.visit(name)
             elif node.bound is not None:
                 self.visit(node.bound)
+            if sys.version_info >= (3, 13) and node.default_value is not None:
+                self.visit(node.default_value)
             return node
 
         def visit_ParamSpec(self, node: ast.ParamSpec) -> ast.ParamSpec:
@@ -1346,6 +1348,8 @@ class ScopedVisitor(ast.NodeVisitor):
                     kind="variable", required_refs=self.ref_stack[-1]
                 ),
             )
+            if sys.version_info >= (3, 13) and node.default_value is not None:
+                self.visit(node.default_value)
             return node
 
         def visit_TypeVarTuple(
@@ -1359,4 +1363,6 @@ class ScopedVisitor(ast.NodeVisitor):
                     kind="variable", required_refs=self.ref_stack[-1]
                 ),
             )
+            if sys.version_info >= (3, 13) and node.default_value is not None:
+                self.visit(node.default_value)
             return node

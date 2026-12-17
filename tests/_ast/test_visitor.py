@@ -1217,6 +1217,32 @@ def test_generic_function_signature_uses_enclosing_scope(code: str) -> None:
     }
 
 
+@pytest.mark.skipif("sys.version_info < (3, 13)")
+@pytest.mark.parametrize(
+    ("code", "defs", "refs"),
+    [
+        ("class A[T = Bar]: pass", {"A"}, {"Bar"}),
+        ("class A[**P = Bar]: pass", {"A"}, {"Bar"}),
+        ("class A[*Ts = Bar]: pass", {"A"}, {"Bar"}),
+        ("def f[T = Bar](): pass", {"f"}, {"Bar"}),
+        ("def f[**P = Bar](): pass", {"f"}, {"Bar"}),
+        ("def f[*Ts = Bar](): pass", {"f"}, {"Bar"}),
+        ("type A[T = Bar] = list[T]", {"A"}, {"Bar", "list"}),
+        ("type A[**P = Bar] = int", {"A"}, {"Bar", "int"}),
+        ("type A[*Ts = Bar] = int", {"A"}, {"Bar", "int"}),
+        # An earlier type parameter is in scope for a later default.
+        ("class A[T, U = T]: pass", {"A"}, set()),
+    ],
+)
+def test_type_param_default_refs(
+    code: str, defs: set[str], refs: set[str]
+) -> None:
+    v = visitor.ScopedVisitor()
+    v.visit(ast.parse(code))
+    assert v.defs == defs
+    assert v.refs == refs
+
+
 def test_private_ref_requirement_caught() -> None:
     code = "x = 1\n_x = 1\ndef foo():\n  z = _x + x + X"
     v = visitor.ScopedVisitor()
