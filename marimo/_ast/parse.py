@@ -197,7 +197,7 @@ class Extractor:
         )
         last_lineno = _none_to_0(node.end_lineno) - 1
         last_line = self.lines[last_lineno]
-        # AST columns are UTF-8 byte offsets; string slices count characters.
+        # AST columns count UTF-8 bytes, but string slices count characters.
         end_col_offset: int | None = len(
             last_line.encode("utf-8")[
                 : _none_to_0(node.end_col_offset)
@@ -339,6 +339,11 @@ class Extractor:
             end_col_offset=end_col_offset,
         )
 
+        # A comment's indentation is not significant, so the base
+        # indentation comes from the first statement.
+        first_line = self.lines[node.body[0].lineno - 1]
+        indent = first_line[: len(first_line) - len(first_line.lstrip())]
+
         # NB: Feels pretty hacky, would love if someone had a suggestion for this
         # But the only other better way (I can see) is to drop down to the
         # toeknizer lever and handle it there + handle particular edge
@@ -347,11 +352,6 @@ class Extractor:
         # If the last value is not a return statement, we need to grab
         # trailing comments.
         if not has_return and not single_line:
-            # A comment's indentation is not significant; use the first
-            # statement's, matching `fixed_dedent(skip_comments=True)`.
-            first_line = self.lines[node.body[0].lineno - 1]
-            indent = first_line[: len(first_line) - len(first_line.lstrip())]
-
             # Attempt to keep adding lines, and ensure it dedents to the correct
             # level
             new_end = end_lineno - 1
@@ -374,11 +374,28 @@ class Extractor:
         if end_col_offset is None:
             end_col_offset = 0
 
+        code_lines = cell_code.split("\n")
+        lead = next(
+            (
+                i
+                for i, line in enumerate(code_lines)
+                if line.strip() and not line.lstrip().startswith("#")
+            ),
+            len(code_lines),
+        )
+        leading_comments = [
+            line.removeprefix(indent) for line in code_lines[:lead]
+        ]
+        body = fixed_dedent("\n".join(code_lines[lead:]))
+        code = "\n".join(
+            [*leading_comments, body] if body else leading_comments
+        )
+
         # Line positioning here is still consequential for correct stack tracing
         # produced in _ast.compiler.
         return ParseResult(
             CellDef(
-                code=fixed_dedent(cell_code, skip_comments=True),
+                code=code,
                 options=kwargs,
                 lineno=start_lineno - 1,
                 col_offset=node.col_offset + col_offset,

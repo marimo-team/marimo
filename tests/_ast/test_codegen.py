@@ -2551,6 +2551,7 @@ def test_trailing_comment_on_final_expression_round_trips() -> None:
         ("import os  # c", SETUP_CELL_NAME),
         ("  # comment\nx = 1", "_"),
         ("# if ready:\n    submit()", "_"),
+        ("  # first\n# second", "_"),
     ],
 )
 def test_comments_survive_save_and_reload(
@@ -2572,6 +2573,20 @@ def test_comments_survive_save_and_reload(
             "# note\nx = 1",
         ),
         ("@app.cell\ndef _():\n# note\n    x = 1\n", "# note\nx = 1"),
+        (
+            (
+                "@app.cell\ndef _():\n# if ready:\n  # submit()\n    x = 1\n"
+                "    return (x,)\n"
+            ),
+            "# if ready:\n  # submit()\nx = 1",
+        ),
+        (
+            (
+                '@app.cell\ndef _(deco):\n    @deco("""\nline\n      six\n""")\n'
+                "    def g():\n        pass\n    return\n"
+            ),
+            '@deco("""\nline\n      six\n""")\ndef g():\n    pass',
+        ),
     ],
 )
 def test_hand_edited_cell_reloads_as_code(

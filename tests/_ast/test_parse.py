@@ -693,7 +693,7 @@ class MyClass:
 
 def test_recovery_survives_line_separator_in_earlier_cell() -> None:
     # The scanner counts U+2028 as a line break and the extractor does not,
-    # so recovered offsets for `f` land mid-codepoint in the `# 🔥` line.
+    # so the recovered offsets for `f` point inside the `# 🔥` character.
     notebook = parse_notebook(
         "import marimo\n\napp = marimo.App()\n\n"
         "@app.cell\ndef _():\n    # a\u2028b\n    return\n\n\n"

@@ -158,17 +158,13 @@ def _dedent_unprotected(code: str, protected: list[bool]) -> str:
     )
 
 
-def fixed_dedent(text: str, *, skip_comments: bool = False) -> str:
+def fixed_dedent(text: str) -> str:
     """Dedent with robustness for AI-generated code with inconsistent indentation.
 
     Unlike textwrap.dedent, this pads lines that are under-indented to the
     base indentation level before dedenting, while preserving whitespace
     inside multiline string literals whose internal structure doesn't match
     the surrounding code's indentation.
-
-    With `skip_comments`, the base indentation comes from the first code
-    line rather than a leading comment. Only use it for valid Python, where
-    a comment's indentation carries no meaning.
     """
     lines = split_source_lines(text)
 
@@ -183,15 +179,7 @@ def fixed_dedent(text: str, *, skip_comments: bool = False) -> str:
     # string), so nothing shifts and there is nothing to tokenize for.
     # Whitespace-only lines still take the slow path: `textwrap.dedent`
     # normalizes them when the text does not tokenize.
-    first = next(
-        (
-            line
-            for line in lines[:n]
-            if (content := line.lstrip())
-            and not (skip_comments and content.startswith("#"))
-        ),
-        None,
-    )
+    first = next((line for line in lines[:n] if line.strip()), None)
     if (
         first is not None
         and not first[0].isspace()
@@ -208,15 +196,12 @@ def fixed_dedent(text: str, *, skip_comments: bool = False) -> str:
 
     protected = _get_protected_lines(text, tokens)
 
-    # Fall back to the first comment's indentation when there is no code.
     indent = None
     for i in range(n):
-        if protected[i] or not (content := lines[i].lstrip()):
+        if protected[i]:
             continue
-        is_comment = skip_comments and content.startswith("#")
-        if indent is None or not is_comment:
+        if content := lines[i].lstrip():
             indent = lines[i][: len(lines[i]) - len(content)]
-        if not is_comment:
             break
 
     if indent is None:
