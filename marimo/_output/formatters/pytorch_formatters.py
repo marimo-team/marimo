@@ -250,10 +250,9 @@ class PyTorchFormatter(FormatterFactory):
 
         from marimo._messaging.mimetypes import KnownMimeType
         from marimo._output import formatting
-        from marimo._output.formatters.pytorch_formatters import format as fmt
 
         @formatting.formatter(torch.nn.Module)
         def _format_module(
             module: torch.nn.Module,
         ) -> tuple[KnownMimeType, str]:
-            return ("text/html", fmt(module).text)
+            return ("text/html", format(module).text)

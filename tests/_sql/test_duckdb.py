@@ -801,8 +801,8 @@ def test_duckdb_batches_column_discovery(all_databases: bool) -> None:
                     include_table_details=True,
                 )
         assert len(tables) == (8 if all_databases else 2)
-        for table in tables:
-            assert table.columns == [
+        for catalog_table in tables:
+            assert catalog_table.columns == [
                 DataTableColumn(
                     name="z",
                     type="integer",
@@ -816,9 +816,9 @@ def test_duckdb_batches_column_discovery(all_databases: bool) -> None:
                     sample_values=[],
                 ),
             ]
-            assert table.num_columns == 2
-            assert table.type == (
-                "view" if table.name == "example_view" else "table"
+            assert catalog_table.num_columns == 2
+            assert catalog_table.type == (
+                "view" if catalog_table.name == "example_view" else "table"
             )
         assert (
             sum(
