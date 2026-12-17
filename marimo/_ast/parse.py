@@ -15,7 +15,7 @@ from typing import (
     cast,
 )
 
-from marimo._ast.dedent import fixed_dedent
+from marimo._ast.dedent import dedent_cell_code, fixed_dedent
 from marimo._ast.names import DEFAULT_CELL_NAME, SETUP_CELL_NAME
 from marimo._schemas.serialization import (
     AppInstantiation,
@@ -374,28 +374,11 @@ class Extractor:
         if end_col_offset is None:
             end_col_offset = 0
 
-        code_lines = cell_code.split("\n")
-        lead = next(
-            (
-                i
-                for i, line in enumerate(code_lines)
-                if line.strip() and not line.lstrip().startswith("#")
-            ),
-            len(code_lines),
-        )
-        leading_comments = [
-            line.removeprefix(indent) for line in code_lines[:lead]
-        ]
-        body = fixed_dedent("\n".join(code_lines[lead:]))
-        code = "\n".join(
-            [*leading_comments, body] if body else leading_comments
-        )
-
         # Line positioning here is still consequential for correct stack tracing
         # produced in _ast.compiler.
         return ParseResult(
             CellDef(
-                code=code,
+                code=dedent_cell_code(cell_code, indent),
                 options=kwargs,
                 lineno=start_lineno - 1,
                 col_offset=node.col_offset + col_offset,
