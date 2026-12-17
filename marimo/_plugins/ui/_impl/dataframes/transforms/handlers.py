@@ -15,6 +15,7 @@ from marimo._dependencies.dependencies import DependencyManager
 from marimo._plugins.ui._impl.dataframes.transforms.print_code import (
     POLARS_EXPLICIT_EXPLODE_MIN_VERSION,
     python_print_ibis,
+    python_print_narwhals,
     python_print_pandas,
     python_print_polars,
     python_print_transforms,
@@ -38,6 +39,7 @@ from marimo._plugins.ui._impl.dataframes.transforms.types import (
     Transform,
     TransformHandler,
     UniqueTransform,
+    temporal_filter_type,
 )
 from marimo._plugins.ui._impl.tables.narwhals_table import (
     NAN_VALUE,
@@ -51,6 +53,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     import polars as pl
+    from narwhals import Schema
     from narwhals.expr import Expr
     from typing_extensions import TypeIs
 
@@ -175,12 +178,8 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
         dtype = df.collect_schema().get(column_name)
 
         # Convert string values to the appropriate type based on dtype
-        if dtype == nw.Datetime:
-            value = convert_value(value, datetime.datetime.fromisoformat)
-        elif dtype == nw.Date:
-            value = convert_value(value, datetime.date.fromisoformat)
-        elif dtype == nw.Time:
-            value = convert_value(value, datetime.time.fromisoformat)
+        if temporal := temporal_filter_type(dtype):
+            value = convert_value(value, temporal.fromisoformat)
         elif dtype == nw.Object:
             # Object dtype may contain date/datetime/Decimal values
             # (e.g., pandas stores these as Python objects)
@@ -233,31 +232,20 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
         condition_expr: nw.Expr
 
         is_negated = condition.negate
-        match condition.operator:
-            case "==":
-                condition_expr = (
-                    column != value if is_negated else column == value
-                )
-            case "!=":
-                condition_expr = (
-                    column == value if is_negated else column != value
-                )
+        operator = condition.comparison_operator
+        match operator:
+            case "==" | "equals":
+                condition_expr = column == value
+            case "!=" | "does_not_equal":
+                condition_expr = column != value
             case ">":
-                condition_expr = (
-                    column <= value if is_negated else column > value
-                )
+                condition_expr = column > value
             case "<":
-                condition_expr = (
-                    column >= value if is_negated else column < value
-                )
+                condition_expr = column < value
             case ">=":
-                condition_expr = (
-                    column < value if is_negated else column >= value
-                )
+                condition_expr = column >= value
             case "<=":
-                condition_expr = (
-                    column > value if is_negated else column <= value
-                )
+                condition_expr = column <= value
             case "is_true":
                 condition_expr = (
                     column == False  # type: ignore[comparison-overlap] # noqa: E712
@@ -277,14 +265,6 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
             case "is_not_null":
                 condition_expr = (
                     column.is_null() if is_negated else ~column.is_null()
-                )
-            case "equals":
-                condition_expr = (
-                    column != value if is_negated else column == value
-                )
-            case "does_not_equal":
-                condition_expr = (
-                    column == value if is_negated else column != value
                 )
             case "contains":
                 base_expr = column.fill_null("").str.contains(
@@ -357,7 +337,7 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
                     else (column == "") & ~column.is_null()
                 )
             case _:
-                assert_never(condition.operator)
+                assert_never(operator)
 
         # Preserve the exact temporal operands even if the filter removes all rows.
         operand = value.min if isinstance(value, RangeValue) else value
@@ -752,24 +732,25 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
         df_name: str,
         columns: list[str],
         transforms: list[Transform],
+        *,
+        filter_schemas: dict[int, Schema] | None = None,
     ) -> str | None:
         native_df = df.to_native()
-        if nw.dependencies.is_ibis_table(native_df):
-            return python_print_transforms(
-                df_name, columns, transforms, python_print_ibis
-            )
-        elif nw.dependencies.is_pandas_dataframe(native_df):
-            return python_print_transforms(
-                df_name, columns, transforms, python_print_pandas
-            )
+        if nw.dependencies.is_pandas_dataframe(native_df):
+            printer = python_print_pandas
         elif _is_polars_dataframe_or_lazyframe(native_df):
-            return python_print_transforms(
-                df_name, columns, transforms, python_print_polars
-            )
+            printer = python_print_polars
+        elif nw.dependencies.is_pyarrow_table(
+            native_df
+        ) or nw.dependencies.is_duckdb_relation(native_df):
+            if filter_schemas is None:
+                filter_schemas = dict.fromkeys(
+                    range(len(transforms)), df.collect_schema()
+                )
+            return python_print_narwhals(df_name, transforms, filter_schemas)
         else:
-            return python_print_transforms(
-                df_name, columns, transforms, python_print_ibis
-            )
+            printer = python_print_ibis
+        return python_print_transforms(df_name, columns, transforms, printer)
 
     @staticmethod
     def as_sql_code(transformed_df: DataFrame) -> str | None:

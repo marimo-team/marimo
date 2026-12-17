@@ -22,6 +22,7 @@ T = TypeVar("T")
 
 if TYPE_CHECKING:
     import narwhals.stable.v2 as nw
+    from narwhals import Schema
     from narwhals.typing import IntoLazyFrame
 
     LazyFrame = nw.LazyFrame[IntoLazyFrame]
@@ -110,6 +111,7 @@ class TransformsContainer:
         self._requested_transforms: list[Transform] = []
         self._resolved_transforms: list[Transform] = []
         self._column_types_per_step: list[FieldTypes] = []
+        self._filter_schemas: dict[int, Schema] = {}
 
     @property
     def original_df(self) -> LazyFrame:
@@ -132,6 +134,11 @@ class TransformsContainer:
         """Index zero describes the input. Index N follows N transforms."""
         return self._column_types_per_step
 
+    @property
+    def filter_schemas(self) -> dict[int, Schema]:
+        """Input schemas for PyArrow and DuckDB filters by transform index."""
+        return self._filter_schemas
+
     def apply(self, transformations: Transformations) -> LazyFrame:
         """Reuse the snapshot only if all cached steps are an exact prefix."""
         transforms = transformations.transforms
@@ -141,14 +148,20 @@ class TransformsContainer:
             df = self._snapshot_df
             resolved = self._resolved_transforms.copy()
             field_types = self._column_types_per_step.copy()
-            pending = transforms[cached:]
+            filter_schemas = self._filter_schemas.copy()
         else:
+            cached = 0
             df = self._original_df
             resolved = []
             field_types = [get_table_manager(df).get_field_types()]
-            pending = transforms
+            filter_schemas = {}
 
-        for transform in pending:
+        for index, transform in enumerate(transforms[cached:], start=cached):
+            if transform.type == TransformType.FILTER_ROWS and (
+                self._original_df.implementation.is_pyarrow()
+                or self._original_df.implementation.is_duckdb()
+            ):
+                filter_schemas[index] = df.collect_schema()
             df, applied = _handle(df, self._handler, transform)
             resolved.append(applied)
             field_types.append(get_table_manager(df).get_field_types())
@@ -157,4 +170,5 @@ class TransformsContainer:
         self._requested_transforms = transforms
         self._resolved_transforms = resolved
         self._column_types_per_step = field_types
+        self._filter_schemas = filter_schemas
         return df

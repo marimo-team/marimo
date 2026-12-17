@@ -6,9 +6,11 @@ from typing import TYPE_CHECKING, Any, assert_never
 
 from marimo._plugins.ui._impl.dataframes.transforms.types import (
     FilterCondition,
+    FilterGroup,
     RangeValue,
     Transform,
     TransformType,
+    temporal_filter_type,
 )
 from marimo._plugins.ui._impl.tables.table_manager import regex_literal
 
@@ -16,6 +18,8 @@ POLARS_EXPLICIT_EXPLODE_MIN_VERSION = "1.36.0"
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from narwhals import Schema
 
     from marimo._plugins.ui._impl.dataframes.transforms.types import (
         Operator,
@@ -606,6 +610,75 @@ def python_print_polars(
         return "\n".join(part for part in code_parts if part)
 
     assert_never(transform.type)
+
+
+def python_print_narwhals(
+    df_name: str,
+    transforms: list[Transform],
+    filter_schemas: dict[int, Schema],
+) -> str | None:
+    """Print comparisons and projections for PyArrow tables and DuckDB relations."""
+    imports: set[str] = set()
+    nw_alias = "_narwhals" if df_name == "_nw" else "_nw"
+    dt_alias = "_datetime" if df_name == "_dt" else "_dt"
+
+    def predicate(
+        node: FilterGroup | FilterCondition, schema: Schema
+    ) -> str | None:
+        if isinstance(node, FilterGroup):
+            parts = []
+            for child in node.children:
+                part = predicate(child, schema)
+                if part is None:
+                    return None
+                if part:
+                    parts.append(part)
+            separator = " & " if node.operator == "and" else " | "
+            expr = separator.join(parts)
+            if len(parts) > 1:
+                expr = f"({expr})"
+            return f"~{expr}" if node.negate and expr else expr
+
+        op = _comparison_operator(node.comparison_operator)
+        if op is None:
+            return None
+        column = f"{nw_alias}.col({node.column_id!r})"
+        value = repr(node.value)
+        dtype = schema.get(node.column_id)
+        temporal = temporal_filter_type(dtype)
+        if temporal and node.value is not None:
+            imports.add(f"import datetime as {dt_alias}")
+            value = f"{dt_alias}.{temporal.__name__}.fromisoformat({str(node.value)!r})"
+        elif dtype is not None and dtype.is_decimal():
+            column += f".cast({nw_alias}.Float64)"
+            if node.value is not None:
+                value = f"float({str(node.value)!r})"
+        return f"({column} {op} {value})"
+
+    name = f"{df_name}_next"
+    lines = [f"{name} = {df_name}"]
+    for index, transform in enumerate(transforms):
+        if transform.type == TransformType.FILTER_ROWS:
+            schema = filter_schemas.get(index)
+            if schema is None:
+                return None
+            expr = predicate(transform.where, schema)
+            if expr == "":
+                continue
+            if expr is None:
+                return None
+            if transform.operation == "remove_rows":
+                expr = f"~{expr}"
+            method = f"filter({expr})"
+        elif transform.type == TransformType.SELECT_COLUMNS:
+            method = f"select({transform.column_ids!r})"
+        else:
+            return None
+        imports.add(f"import narwhals.stable.v2 as {nw_alias}")
+        lines.append(
+            f"{name} = {nw_alias}.from_native({name}).{method}.to_native()"
+        )
+    return "\n".join([*sorted(imports), *lines])
 
 
 def python_print_ibis(

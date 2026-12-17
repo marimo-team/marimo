@@ -3,7 +3,8 @@ from __future__ import annotations
 import ast
 import datetime
 import string
-from typing import TYPE_CHECKING, Literal, cast
+from decimal import Decimal
+from typing import TYPE_CHECKING, Any, Literal, cast
 from unittest.mock import patch
 
 import narwhals.stable.v2 as nw
@@ -275,6 +276,98 @@ transformations_strategy = st.builds(
 )
 
 
+@pytest.mark.parametrize("backend", ["pyarrow", "duckdb"])
+@pytest.mark.parametrize("operator", [">=", "=="])
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [
+        ("string", "b"),
+        ("date", "2026-01-02"),
+        ("date", datetime.date(2026, 1, 2)),
+        ("timestamp", "2026-01-02T12:00:00"),
+        ("timestamp", datetime.datetime(2026, 1, 2, 12)),
+        ("time", "12:00:00"),
+        ("time", datetime.time(12)),
+        ("decimal", "1.99"),
+    ],
+)
+def test_copy_code_filter_comparisons(
+    backend: str,
+    operator: Operator,
+    column: str,
+    value: str | datetime.date | datetime.time,
+) -> None:
+    pa = pytest.importorskip("pyarrow")
+    table = pa.table(
+        {
+            "string": ["a", "b", "c"],
+            "date": [datetime.date(2026, 1, i) for i in (1, 2, 3)],
+            "timestamp": [
+                datetime.datetime(2026, 1, i, 12) for i in (1, 2, 3)
+            ],
+            "time": [datetime.time(i) for i in (11, 12, 13)],
+            "decimal": [Decimal(v) for v in ("1.10", "1.99", "2.50")],
+        }
+    )
+    df = (
+        pytest.importorskip("duckdb").from_arrow(table)
+        if backend == "duckdb"
+        else table
+    )
+    _assert_filter_matches_runtime(
+        {"df": df}, FilterCondition(column, operator, value=value)
+    )
+
+
+@pytest.mark.parametrize("df_name", ["_dt", "_nw"])
+def test_copy_code_preserves_input_name(df_name: str) -> None:
+    pa = pytest.importorskip("pyarrow")
+    table = pa.table({"day": [datetime.date(2026, 1, i) for i in (1, 2)]})
+    _assert_filter_matches_runtime(
+        {df_name: table},
+        FilterCondition("day", "==", value="2026-01-02"),
+        df_name=df_name,
+    )
+
+
+def test_copy_code_negated_comparison_with_nan() -> None:
+    pa = pytest.importorskip("pyarrow")
+    table = pa.table({"x": [float("nan"), 0.0, 2.0]})
+    _assert_filter_matches_runtime(
+        {"df": table}, FilterCondition("x", ">", value=1, negate=True)
+    )
+
+
+def _assert_filter_matches_runtime(
+    namespace: dict[str, Any],
+    condition: FilterCondition,
+    operation: Literal["keep_rows", "remove_rows"] = "keep_rows",
+    *,
+    df_name: str = "df",
+) -> None:
+    df = namespace[df_name]
+    transform = FilterRowsTransform(
+        type=TransformType.FILTER_ROWS,
+        operation=operation,
+        where=FilterGroup(children=(condition,)),
+    )
+    handler = NarwhalsTransformHandler()
+    frame = nw.from_native(df).lazy()
+    expected, _ = handler.handle_filter_rows(frame, transform)
+    code = handler.as_python_code(
+        frame, df_name, frame.collect_schema().names(), [transform]
+    )
+    assert code is not None
+    exec(code, namespace)
+    assert namespace[df_name] is df
+    result = namespace[f"{df_name}_next"]
+    assert isinstance(result, type(df))
+    actual = nw.from_native(result).lazy().collect()
+    assert actual.to_dict(as_series=False) == expected.collect().to_dict(
+        as_series=False
+    )
+
+
 def _filter_step(
     column: str, operator: Operator, value: str | dict[str, str]
 ) -> dict[str, object]:
@@ -394,12 +487,10 @@ def _assert_string_filter_matches_runtime(
         df = pd.DataFrame(data).astype(
             {"strings": "object" if backend == "pandas-object" else "string"}
         )
-        printer = python_print_pandas
         namespace = {"pd": pd, "df": df}
     elif backend == "polars":
         pl = pytest.importorskip("polars")
         df = pl.DataFrame(data, schema_overrides={"strings": pl.String})
-        printer = python_print_polars
         namespace = {"pl": pl, "df": df}
     else:
         ibis = pytest.importorskip("ibis")
@@ -407,33 +498,13 @@ def _assert_string_filter_matches_runtime(
         df = ibis.memtable(
             data, schema={"strings": "string", "row_id": "int64"}
         )
-        printer = python_print_ibis
         namespace = {"ibis": ibis, "df": df}
 
-    transform = FilterRowsTransform(
-        type=TransformType.FILTER_ROWS,
-        operation=operation,
-        where=FilterGroup(
-            operator="and",
-            children=[
-                FilterCondition(
-                    column_id="strings",
-                    operator=operator,
-                    value=value,
-                    negate=negate,
-                )
-            ],
-        ),
+    _assert_filter_matches_runtime(
+        namespace,
+        FilterCondition("strings", operator, value=value, negate=negate),
+        operation,
     )
-    expected = _apply_transforms(
-        nw.from_native(df).lazy(),
-        NarwhalsTransformHandler(),
-        Transformations([transform]),
-    ).collect()
-    code = python_print_transforms("df", list(data), [transform], printer)
-    exec(code, namespace)
-    actual = nw.from_native(namespace["df_next"]).lazy().collect()
-    assert actual.to_dict(as_series=False) == expected.to_dict(as_series=False)
 
 
 @pytest.mark.parametrize(

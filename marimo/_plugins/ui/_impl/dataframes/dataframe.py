@@ -284,10 +284,11 @@ class dataframe(UIElement[dict[str, Any], DataFrameType]):
             field_types=manager.get_field_types(),
             column_types_per_step=container.column_types_per_step,
             python_code=self._handler.as_python_code(
-                container.snapshot_df,
+                container.original_df,
                 self._dataframe_name,
                 self._manager.get_column_names(),
                 container.transforms_for_code,
+                filter_schemas=container.filter_schemas,
             ),
             sql_code=self._handler.as_sql_code(container.snapshot_df),
         )
