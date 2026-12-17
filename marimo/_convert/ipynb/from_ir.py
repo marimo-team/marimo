@@ -363,7 +363,9 @@ def _convert_output_to_ipynb(
     elif (
         output.mimetype == "text/html" and _is_text_content(output.data)
     ) or (output.mimetype == "text/markdown" and isinstance(output.data, str)):
-        data[output.mimetype] = _convert_marimo_tex_to_latex(output.data)
+        data[output.mimetype] = _convert_marimo_tex_to_latex(
+            output.data, unescape=output.mimetype == "text/markdown"
+        )
     else:
         data[output.mimetype] = _maybe_extract_dataurl(output.data)
 
@@ -496,9 +498,21 @@ def _convert_latex_delimiters_for_jupyter(markdown_string: str) -> str:
     return markdown_string
 
 
-def _convert_marimo_tex_to_latex(html_string: str | list[str]) -> str:
+def _unescape_tex(tex: str) -> str:
+    """Undo arithmatex's escaping of `&`, `<` and `>`."""
+    # Not `html.unescape`, which also decodes typed entities like `&#36;`
+    # that can close the math.
+    return tex.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+
+
+def _convert_marimo_tex_to_latex(
+    html_string: str | list[str], *, unescape: bool = False
+) -> str:
     """Convert marimo-tex elements back to standard LaTeX delimiters.
     Keep in sync with TexPlugin.tsx
+
+    `unescape` undoes the HTML escaping of math, because Markdown renderers
+    escape math themselves.
 
     Converts:
     - <marimo-tex ...>||(content||)</marimo-tex> → $content$ (inline)
@@ -515,18 +529,18 @@ def _convert_marimo_tex_to_latex(html_string: str | list[str]) -> str:
         # Handle nested display math: ||(||(content||)||)
         # Must check this FIRST and be more specific
         if content.startswith("||(||(") and content.endswith("||)||)"):
-            inner = content[6:-6]  # Strip ||(||( and ||)||)
-            return f"$${inner}$$"
+            inner, delim = content[6:-6], "$$"
         # Handle block math: ||[content||]
         elif content.startswith("||[") and content.endswith("||]"):
-            inner = content[3:-3]
-            return f"$${inner}$$"
+            inner, delim = content[3:-3], "$$"
         # Handle inline math: ||(content||)
         elif content.startswith("||(") and content.endswith("||)"):
-            inner = content[3:-3]
-            return f"${inner}$"  # Single $ for inline!
+            inner, delim = content[3:-3], "$"
         else:
             return content
+        if unescape:
+            inner = _unescape_tex(inner)
+        return f"{delim}{inner}{delim}"
 
     # Match <marimo-tex ...>content</marimo-tex>
     # Use non-greedy matching and handle potential attributes
