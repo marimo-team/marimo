@@ -5,6 +5,7 @@ import json
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 import msgspec
 import pytest
@@ -42,7 +43,7 @@ from marimo._session.state.serialize import (
     serialize_notebook,
     serialize_session_view,
 )
-from marimo._session.state.session_view import SessionView
+from marimo._session.state.session_view import ExportType, SessionView
 from marimo._types.ids import CellId_t
 from tests.mocks import snapshotter
 
@@ -1160,8 +1161,25 @@ def test_deserialize_session_discards_cached_password_response():
     ]
 
 
-async def test_session_cache_writer(session_view: SessionView):
-    """Test AsyncWriter writes session data periodically"""
+async def _wait_for_cache_cycle(view: SessionView) -> None:
+    checked = asyncio.Event()
+    needs_export = view.needs_export
+
+    def observe_check(export_type: ExportType) -> bool:
+        result = needs_export(export_type)
+        if export_type == "session":
+            checked.set()
+        return result
+
+    with patch.object(view, "needs_export", observe_check):
+        async with asyncio.timeout(5):
+            await checked.wait()
+            checked.clear()
+            # The next check starts only after any pending write finishes.
+            await checked.wait()
+
+
+async def test_session_cache_writer(session_view: SessionView, tmp_path: Path):
     view = session_view
     doc = _make_document(CELL1)
     view.cell_notifications[CELL1] = _make_cell_notification(
@@ -1173,41 +1191,38 @@ async def test_session_cache_writer(session_view: SessionView):
         ),
     )
 
-    with tempfile.TemporaryDirectory() as tmpdir:
-        path = Path(tmpdir) / "session.json"
-        writer = SessionCacheWriter(view, doc, path, interval=0.1)
-
-        # Start writer and wait for first write
-        writer.start()
-        await asyncio.sleep(0.2)
-
-        # Verify data was written
+    path = tmp_path / "session.json"
+    writer = SessionCacheWriter(view, doc, path, interval=0.01)
+    writer.start()
+    try:
+        await _wait_for_cache_cycle(view)
         assert path.exists()
         data = json.loads(path.read_text())
         assert len(data["cells"]) == 1
         assert data["cells"][0]["id"] == "cell1"
+    finally:
+        await writer.stop(timeout=5)
 
-        # Stop writer and verify cleanup
-        await writer.stop()
 
-
-async def test_session_cache_writer_no_writes(session_view: SessionView):
-    """Test AsyncWriter does not write when no changes"""
+async def test_session_cache_writer_no_writes(
+    session_view: SessionView, tmp_path: Path
+):
     view = session_view
     doc = _make_document()
     view.mark_auto_export_session()
-    with tempfile.TemporaryDirectory() as tmpdir:
-        path = Path(tmpdir) / "session.json"
-        writer = SessionCacheWriter(view, doc, path, interval=0.1)
-        writer.start()
-        await asyncio.sleep(0.2)
+    path = tmp_path / "session.json"
+    writer = SessionCacheWriter(view, doc, path, interval=0.01)
+    writer.start()
+    try:
+        await _wait_for_cache_cycle(view)
         assert not path.exists()
 
         view._touch()
-        await asyncio.sleep(0.2)
+        await _wait_for_cache_cycle(view)
         assert path.exists()
-
-        await writer.stop()
+        assert json.loads(path.read_text())["cells"] == []
+    finally:
+        await writer.stop(timeout=5)
 
 
 def test_get_session_cache_file():
