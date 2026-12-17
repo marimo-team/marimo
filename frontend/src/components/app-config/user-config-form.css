@@ -26,6 +26,19 @@
   margin: 0;
 }
 
+.user-config-form :has(> .setting-modified) {
+  position: relative;
+}
+
+.user-config-form .setting-modified {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: -0.875rem;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--blue-9);
+}
+
 .user-config-form label {
   font-weight: 600;
 }
@@ -34,12 +47,12 @@
   color: var(--muted-foreground);
 }
 
-.user-config-form .settings-row > label {
+.user-config-form .settings-row > :is(label, .setting-label) {
   width: auto;
   line-height: 1.5;
 }
 
-.user-config-form .settings-row > label + p {
+.user-config-form .settings-row > :is(label, .setting-label) + p {
   margin-bottom: 0.25rem;
 }
 
@@ -61,7 +74,9 @@
   grid-row: 1;
 }
 
-.user-config-form .settings-row:has(> [role="checkbox"]) > label {
+.user-config-form
+  .settings-row:has(> [role="checkbox"])
+  > :is(label, .setting-label) {
   grid-column: 2;
   grid-row: 1;
 }
@@ -80,7 +95,9 @@
 }
 
 .user-config-form
-  :is(.settings-field, .settings-row):is(:hover, :focus-within) {
+  :is(.settings-field, .settings-row):is(:hover, :focus-within):not(
+    :has([data-setting]:focus)
+  ) {
   background-color: color-mix(in srgb, var(--muted) 50%, transparent);
   box-shadow: 0 0 0 0.5rem color-mix(in srgb, var(--muted) 50%, transparent);
 }
@@ -88,4 +105,43 @@
 .user-config-form .settings-field .settings-row:is(:hover, :focus-within) {
   background-color: transparent;
   box-shadow: none;
+}
+
+.settings-source-tab {
+  border: 1px solid var(--border);
+}
+
+.settings-source-tab[data-state="active"] {
+  border-color: transparent;
+  background:
+    linear-gradient(var(--background), var(--background)) padding-box,
+    linear-gradient(var(--border) calc(100% - 0.5rem), var(--background) 0)
+      border-box;
+  z-index: 1;
+}
+
+.settings-source-tab[data-state="active"]::before,
+.settings-source-tab[data-state="active"]::after {
+  content: "";
+  position: absolute;
+  bottom: -1px;
+  width: 0.5rem;
+  height: 0.5rem;
+  pointer-events: none;
+  background: radial-gradient(
+    circle at top left,
+    transparent calc(0.5rem - 1.5px),
+    var(--border) calc(0.5rem - 1px),
+    var(--border) calc(0.5rem - 0.5px),
+    var(--background) 0.5rem
+  );
+}
+
+.settings-source-tab[data-state="active"]::before {
+  right: 100%;
+}
+
+.settings-source-tab[data-state="active"]::after {
+  left: 100%;
+  transform: scaleX(-1);
 }

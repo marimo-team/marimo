@@ -166,6 +166,11 @@ class MarimoConfigManager:
             *self.partials,
             *self.security_partials,
         ):
+            if (
+                isinstance(reader, ProjectConfigReader)
+                and reader.config_path is None
+            ):
+                continue
             if isinstance(reader, ConfigStore):
                 if reader.id in stores:
                     raise ValueError(
@@ -317,12 +322,27 @@ class MarimoConfigManager:
         )
 
 
-class ProjectConfigReader(ConfigReader):
+def _write_toml(path: Path, serialized: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            if path.exists():
+                os.chmod(temporary, path.stat().st_mode & 0o777)
+            stream.write(serialized)
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+class ProjectConfigReader(ConfigStore):
     """Read settings from the nearest project configuration file."""
 
     def __init__(
         self, start_path: str, *, search_path: str | None = None
     ) -> None:
+        super().__init__(source_id="project", label="Project configuration")
         self.start_path = start_path
         self.config_path = find_project_config(search_path or start_path)
 
@@ -348,7 +368,31 @@ class ProjectConfigReader(ConfigReader):
     def read(self) -> PartialMarimoConfig:
         return copy.deepcopy(self._read_config())
 
-    # Source changes are picked up after a server restart.
+    supports_null = False
+
+    def edit(
+        self,
+        edit: Callable[[PartialMarimoConfig], None],
+        *,
+        request_id: str | None = None,
+        paths: tuple[ConfigPath, ...] = (),
+    ) -> None:
+        import tomlkit
+
+        if self.config_path is None:
+            raise ValueError("No project configuration file")
+        path = self.config_path.resolve(strict=True)
+        document = tomlkit.parse(path.read_text(encoding="utf-8"))
+        section = document
+        if self.config_path.name == "pyproject.toml":
+            section = document.get("tool", {}).get("marimo")
+            if not isinstance(section, dict):
+                raise ValueError("Missing tool.marimo table")
+        edit(section)
+        _write_toml(path, tomlkit.dumps(document))
+        self._read_config.cache_clear()
+        self.changed(request_id, paths)
+
     @lru_cache(maxsize=2)  # noqa: B019
     def _read_config(self) -> PartialMarimoConfig:
         try:
@@ -727,18 +771,7 @@ class UserConfigStore(ConfigStore):
         except FileNotFoundError:
             document = tomlkit.document()
         edit(document)
-        serialized = tomlkit.dumps(document)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, temporary = tempfile.mkstemp(dir=path.parent)
-        try:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-                if path.exists():
-                    os.chmod(temporary, path.stat().st_mode & 0o777)
-                stream.write(serialized)
-            os.replace(temporary, path)
-        finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
+        _write_toml(path, tomlkit.dumps(document))
         self.changed(request_id, paths)
 
     @property

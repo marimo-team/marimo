@@ -4,7 +4,7 @@ import { Popover as PopoverPrimitive } from "radix-ui";
 
 const PopoverAnchor = PopoverPrimitive.Anchor;
 
-import { FilePenIcon } from "lucide-react";
+import { FilePenIcon, FileTextIcon } from "lucide-react";
 import { type JSX, useEffect, useRef, useState } from "react";
 import {
   FILE_ICON as FILE_TYPE_ICONS,
@@ -35,6 +35,7 @@ interface FilenameInputProps {
   className?: string;
   flexibleWidth?: boolean;
   onNameChange: (value: string) => void;
+  onUpdateAppTitle?: () => void;
 }
 
 export const FilenameInput = ({
@@ -43,6 +44,7 @@ export const FilenameInput = ({
   initialValue = null,
   flexibleWidth = false,
   onNameChange,
+  onUpdateAppTitle,
   className,
 }: FilenameInputProps): JSX.Element => {
   const { sendListFiles } = useRequestClient();
@@ -102,9 +104,22 @@ export const FilenameInput = ({
     }
   };
 
-  const shouldShowList = suggestedNamed || filteredSuggestions.length > 0;
+  const showUpdateAppTitle = onUpdateAppTitle && searchValue === initialValue;
+  const shouldShowList =
+    showUpdateAppTitle || suggestedNamed || filteredSuggestions.length > 0;
   const suggestionsList = shouldShowList && (
     <CommandList className="font-mono">
+      {showUpdateAppTitle && (
+        <CommandItem
+          className="font-sans py-2 px-3"
+          onSelect={() => {
+            inputRef.current?.blur();
+            onUpdateAppTitle();
+          }}
+        >
+          <FileTextIcon className="w-4 h-4 mr-2" /> Update app title
+        </CommandItem>
+      )}
       {!isPending && <CommandEmpty>No files</CommandEmpty>}
 
       {suggestedNamed && (

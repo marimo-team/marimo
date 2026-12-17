@@ -14,10 +14,11 @@ import {
   seedConfiguration,
 } from "@/__mocks__/configuration";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { ConfigButton } from "../app-config-button";
 import { MockRequestClient } from "@/__mocks__/requests";
 import { resolvedMarimoConfigAtom } from "@/core/config/config";
 import { defaultUserConfig } from "@/core/config/config-schema";
-import { viewStateAtom } from "@/core/mode";
+import { kioskModeAtom, viewStateAtom } from "@/core/mode";
 import { requestClientAtom } from "@/core/network/requests";
 import {
   activeUserConfigCategoryAtom,
@@ -124,4 +125,169 @@ it("uses backend provenance for overridden indicators", () => {
   expect(
     screen.getByText("Overridden by Environment variables"),
   ).toBeInTheDocument();
+});
+
+it("edits shadowed values, flushes to the original source and resets only the selected layer", async () => {
+  const { store, replica, client } = setup();
+  if (!replica) {
+    throw new Error("Expected notebook");
+  }
+  const config = defaultUserConfig();
+  config.display.theme = "dark";
+  const record = configurationRecord(config);
+  record.sources.push(
+    { id: "project", label: "Project", writable: true },
+    { id: "notebook", label: "Notebook", writable: true },
+  );
+  record.source_values = {
+    user: { display: { theme: "light" } },
+    project: { display: { theme: "dark" } },
+    notebook: { display: { theme: "dark" } },
+  };
+  record.provenance = [{ path: ["display", "theme"], source_id: "notebook" }];
+  act(() => store.set(replica.configurationAtom, record));
+  const theme = () => screen.getByTestId("theme-select");
+  expect(theme()).toHaveValue("light");
+  expect(theme()).toBeEnabled();
+  fireEvent.change(theme(), { target: { value: "system" } });
+  await act(async () => Promise.resolve());
+  expect(screen.queryByText(/Overridden by Project/)).toBeNull();
+  const originalLabel = screen
+    .getByRole("button", { name: /Overridden by Notebook/ })
+    .closest("[data-setting]");
+  const bounds = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      if (this.dataset.setting !== "display.theme") {
+        return new DOMRect();
+      }
+      return new DOMRect(0, this === originalLabel ? 120 : 300, 100, 20);
+    });
+  fireEvent.click(
+    screen.getByRole("button", { name: /Overridden by Notebook/ }),
+  );
+  await waitFor(() =>
+    expect(client.saveUserConfig).toHaveBeenCalledWith(
+      [{ path: ["display", "theme"], value: "system" }],
+      "user",
+    ),
+  );
+  bounds.mockRestore();
+  expect(theme().closest('[role="tabpanel"]')?.scrollTop).toBe(180);
+  expect(theme()).toHaveValue("dark");
+  expect(
+    screen.getByRole("tab", { name: "Notebook", selected: true }),
+  ).toBeVisible();
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Project" }), {
+    button: 0,
+  });
+  expect(await screen.findByTitle("Modified in Project")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Reset display.theme" }));
+  await waitFor(() =>
+    expect(client.saveUserConfig).toHaveBeenLastCalledWith(
+      [{ path: ["display", "theme"], unset: true }],
+      "project",
+    ),
+  );
+  act(() =>
+    store.set(replica.configurationAtom, {
+      ...record,
+      source_values: { ...record.source_values, project: {} },
+    }),
+  );
+  expect(screen.queryByTitle("Modified in Project")).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: /Inherited from User/ }),
+  ).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: /Overridden by Notebook/ }),
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("tab", { name: "Notebook" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    ),
+  );
+  fireEvent.change(theme(), { target: { value: "light" } });
+  await waitFor(() =>
+    expect(client.saveUserConfig).toHaveBeenLastCalledWith(
+      [{ path: ["display", "theme"], value: "light" }],
+      "notebook",
+    ),
+  );
+});
+
+it("uses backend defaults beneath notebook overrides and follows inherited settings", async () => {
+  const { store, replica, client } = setup();
+  if (!replica) {
+    throw new Error("Expected notebook");
+  }
+  const config = defaultUserConfig();
+  config.display.theme = "dark";
+  const record = configurationRecord(config);
+  record.sources.push({ id: "notebook", label: "Notebook", writable: true });
+  record.source_values = {
+    default: { display: { theme: "light" } },
+    user: { display: { code_lens: false } },
+    notebook: { display: { theme: "dark" } },
+  };
+  record.provenance = [{ path: ["display", "theme"], source_id: "notebook" }];
+  act(() => store.set(replica.configurationAtom, record));
+  expect(screen.getByTestId("theme-select")).toHaveValue("light");
+  expect(screen.queryByRole("tab", { name: "Project" })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Reset display.theme" }),
+  ).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: /Overridden by Notebook/ }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Inherited from User/ }),
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("tab", { name: "User" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    ),
+  );
+  expect(screen.getByText("Code lens").parentElement).toHaveFocus();
+  expect(client.saveUserConfig).not.toHaveBeenCalled();
+});
+
+it("opens the Notebook display settings directly from the gear", async () => {
+  const store = createStore();
+  store.set(requestClientAtom, MockRequestClient.create());
+  const replica = seedConfiguration(store);
+  const record = configurationRecord();
+  record.sources.push({ id: "notebook", label: "Notebook", writable: true });
+  record.source_values.notebook = {};
+  store.set(replica.configurationAtom, record);
+  render(
+    <Provider store={store}>
+      <TooltipProvider>
+        <ConfigButton />
+      </TooltipProvider>
+    </Provider>,
+  );
+  fireEvent.click(screen.getByTestId("app-config-button"));
+  expect(await screen.findByRole("dialog", { name: "Settings" })).toBeVisible();
+  expect(
+    screen.getByRole("tab", { name: "Notebook", selected: true }),
+  ).toBeVisible();
+  expect(screen.getByLabelText("Notebook width")).toBeVisible();
+  expect(screen.queryByLabelText("App title")).toBeNull();
+});
+
+it("tracks editing access when another tab takes over and returns control", () => {
+  const { store, client } = setup();
+  act(() => store.set(kioskModeAtom, true));
+  expect(screen.getByTestId("theme-select")).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Take over" })).toHaveAttribute(
+    "type",
+    "button",
+  );
+  act(() => store.set(kioskModeAtom, false));
+  expect(screen.getByTestId("theme-select")).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "Take over" })).toBeNull();
+  expect(client.saveUserConfig).not.toHaveBeenCalled();
 });

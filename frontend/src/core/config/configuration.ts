@@ -5,6 +5,7 @@ import type {
   ConfigurationOutput,
 } from "@marimo-team/client/protocol";
 import { atom } from "jotai";
+import { kioskModeAtom } from "../mode";
 import {
   activeNotebookFrameAtom,
   activeNotebookReplicaAtom,
@@ -26,6 +27,7 @@ export const canEditConfigurationAtom = atom((get) => {
   const replica = get(activeNotebookReplicaAtom);
   const notebook = replica && get(replica.notebookAtom);
   return Boolean(
+    !get(kioskModeAtom) &&
     notebook?.operations.includes("notebook.extensions.configuration.set") &&
     get(configurationAtom)?.sources.some(
       (source) => source.id === "user" && source.writable,
@@ -44,6 +46,7 @@ const pending = new WeakMap<object, Promise<unknown>>();
 
 export async function saveConfiguration(
   changes: ConfigurationChange[],
+  sourceId = "user",
 ): Promise<null> {
   const replica = store.get(activeNotebookReplicaAtom);
   const notebook = replica && store.get(replica.notebookAtom);
@@ -72,7 +75,16 @@ export async function saveConfiguration(
           "The notebook changed before configuration could be saved.",
         );
       }
-      const result = await set({ body: { source_id: "user", changes } });
+      if (
+        !store
+          .get(configurationAtom)
+          ?.sources.some((source) => source.id === sourceId && source.writable)
+      ) {
+        throw new Error(
+          "This configuration source is unavailable or read-only.",
+        );
+      }
+      const result = await set({ body: { source_id: sourceId, changes } });
       if (!result.ok) {
         throw new Error(result.problem.detail ?? result.problem.title);
       }

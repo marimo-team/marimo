@@ -144,16 +144,19 @@ class Configuration(api.Handlers):
             origins.append(
                 api.ConfigurationOrigin(path=path, source_id=source_id)
             )
+        source_values = {
+            store.id: redact_secrets_partial(
+                store.read_layer().config, mask_collections=True
+            )
+            for store in self._stores.values()
+        }
+        defaults["keymap"].setdefault("destructive_delete", True)
+        source_values["default"] = redact_secrets_partial(
+            defaults, mask_collections=True
+        )
         return api.Configuration(
-            effective_config=redact_secrets_partial(
-                effective, mask_collections=True
-            ),
-            source_values={
-                store.id: redact_secrets_partial(
-                    store.read(), mask_collections=True
-                )
-                for store in self._stores.values()
-            },
+            effective_config=redacted_effective,
+            source_values=source_values,
             provenance=tuple(origins),
             sources=tuple(sources.values()),
         )

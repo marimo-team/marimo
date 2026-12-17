@@ -163,7 +163,10 @@ export interface EditRequests {
   sendShutdown: () => Promise<null>;
   sendFormat: (request: FormatCellsRequest) => Promise<FormatResponse>;
   sendCodeCompletionRequest: (request: CodeCompletionRequest) => Promise<null>;
-  saveUserConfig: (changes: ConfigurationChange[]) => Promise<null>;
+  saveUserConfig: (
+    changes: ConfigurationChange[],
+    sourceId?: string,
+  ) => Promise<null>;
   saveAppConfig: (request: SaveAppConfigurationRequest) => Promise<null>;
   sendRestart: () => Promise<null>;
   sendInstallMissingPackages: (

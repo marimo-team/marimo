@@ -37,17 +37,14 @@ import {
   PanelLeftIcon,
   PowerSquareIcon,
   PresentationIcon,
-  SettingsIcon,
   Share2Icon,
   SparklesIcon,
   Undo2Icon,
   XCircleIcon,
   ZapIcon,
 } from "lucide-react";
-import {
-  settingDialogAtom,
-  useOpenSettingsToTab,
-} from "@/components/app-config/state";
+import { useOpenSettingsToTab } from "@/components/app-config/state";
+import { UpdateAppTitleDialog } from "@/components/editor/header/update-app-title-dialog";
 import { FeedbackModal } from "@/components/editor/chrome/components/feedback-button";
 import { MarkdownIcon } from "@/components/editor/cell/code/icons";
 import { GitHubIcon } from "@/components/icons/github";
@@ -137,7 +134,6 @@ export function useNotebookActions({
   const runAllCells = useRunAllCells();
   const copyNotebook = useCopyNotebook(filename);
   const setCommandPaletteOpen = useSetAtom(commandPaletteAtom);
-  const setSettingsDialogOpen = useSetAtom(settingDialogAtom);
   const { handleClick: openSettings } = useOpenSettingsToTab();
   const setKeyboardShortcutsOpen = useSetAtom(keyboardShortcutsAtom);
   const setExportOptions = useSetAtom(exportOptionsAtom);
@@ -427,6 +423,13 @@ export function useNotebookActions({
       ],
     },
     {
+      icon: <FileTextIcon size={14} strokeWidth={1.5} />,
+      label: "Update app title",
+      hidden: !canEdit,
+      additionalKeywords: ["notebook properties", "metadata"],
+      handle: () => openModal(<UpdateAppTitleDialog onClose={closeModal} />),
+    },
+    {
       icon: <Files size={14} strokeWidth={1.5} />,
       label: "Duplicate notebook",
       hidden: !filename || isWasm(),
@@ -638,13 +641,6 @@ export function useNotebookActions({
       label: "Keyboard shortcuts",
       hotkey: "global.showHelp",
       handle: () => setKeyboardShortcutsOpen((open) => !open),
-    },
-    {
-      icon: <SettingsIcon size={14} strokeWidth={1.5} />,
-      label: "User settings",
-      handle: () => setSettingsDialogOpen((open) => !open),
-      redundant: true,
-      additionalKeywords: ["preferences", "options", "configuration"],
     },
     {
       icon: <MessageCircleQuestionIcon size={14} strokeWidth={1.5} />,

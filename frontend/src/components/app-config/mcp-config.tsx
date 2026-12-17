@@ -7,7 +7,6 @@ import { Checkbox } from "@/components/ui/checkbox";
 import {
   FormControl,
   FormDescription,
-  FormField,
   FormItem,
   FormLabel,
 } from "@/components/ui/form";
@@ -17,6 +16,11 @@ import { McpStatusText } from "../mcp/mcp-status-indicator";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { formItemClasses, SettingSubtitle } from "./common";
+import {
+  ResetSetting,
+  IsOverridden,
+  OverriddenFormField,
+} from "./is-overridden";
 import { useOpenSettingsToTab } from "./state";
 
 interface MCPConfigProps {
@@ -108,10 +112,10 @@ export const MCPConfig: React.FC<MCPConfigProps> = ({ form, onSubmit }) => {
         for more details.
       </p>
 
-      <FormField
+      <OverriddenFormField
         control={form.control}
         name="mcp.presets"
-        render={({ field }) => {
+        render={({ field, override }) => {
           const presets = field.value || [];
 
           const togglePreset = (preset: MCPPreset) => {
@@ -123,12 +127,18 @@ export const MCPConfig: React.FC<MCPConfigProps> = ({ form, onSubmit }) => {
           };
 
           return (
-            <div className="flex flex-col gap-6">
+            <div
+              data-setting={override.name}
+              tabIndex={-1}
+              className="flex flex-col gap-6"
+            >
+              <IsOverridden override={override} />
               {PRESET_CONFIGS.map((config) => (
                 <FormItem key={config.id} className={formItemClasses}>
                   <FormLabel>{config.title}</FormLabel>
                   <FormControl>
                     <Checkbox
+                      disabled={override.isOverridden}
                       checked={presets.includes(config.id)}
                       onCheckedChange={() => togglePreset(config.id)}
                     />
@@ -136,6 +146,7 @@ export const MCPConfig: React.FC<MCPConfigProps> = ({ form, onSubmit }) => {
                   <FormDescription>{config.description}</FormDescription>
                 </FormItem>
               ))}
+              <ResetSetting override={override} />
             </div>
           );
         }}

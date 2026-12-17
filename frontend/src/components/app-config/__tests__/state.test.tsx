@@ -12,13 +12,9 @@ vi.mock("../user-config-form", async () => {
   const { atom } = await import("jotai");
   return {
     activeUserConfigCategoryAtom: atom("editor"),
-    UserConfigForm: () => <div>Settings form</div>,
+    UserConfigForm: ({ children }: React.PropsWithChildren) => children,
   };
 });
-vi.mock("../app-config-form", () => ({
-  AppConfigForm: () => null,
-}));
-
 function OpenAiSettings() {
   const { handleClick } = useOpenSettingsToTab();
   return (
@@ -43,7 +39,7 @@ describe("useOpenSettingsToTab", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "AI Settings" }));
 
-    expect(screen.getByRole("dialog", { name: "User settings" })).toBeVisible();
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeVisible();
     expect(store.get(activeUserConfigCategoryAtom)).toBe("ai");
     expect(store.get(aiSettingsSubTabAtom)).toBe("ai-features");
   });

@@ -3,21 +3,28 @@
 import { useAtomValue } from "jotai";
 import { get, has } from "lodash-es";
 import { FolderCog2 } from "lucide-react";
-import { useCallback } from "react";
+import { useCallback, useContext } from "react";
 import type {
   Control,
   ControllerRenderProps,
   FieldPath,
   FieldPathValue,
 } from "react-hook-form";
-import { FormField } from "@/components/ui/form";
+import { FormField, FormLabel } from "@/components/ui/form";
 import { Tooltip } from "@/components/ui/tooltip";
 import { configOverridesAtom, userConfigAtom } from "@/core/config/config";
 import { displayedConfigurationAtom } from "@/core/config/configuration";
 import type { UserConfig } from "@/core/config/config-schema";
+import {
+  SettingSourceContext,
+  settingOrigin,
+  sourceNames,
+} from "./setting-source";
 import { Kbd } from "../ui/kbd";
 
 export interface ConfigOverride<T> {
+  name?: FieldPath<UserConfig>;
+  origin?: ReturnType<typeof settingOrigin>;
   isOverridden: boolean;
   sourceLabel?: string;
   /**
@@ -64,6 +71,7 @@ export function useConfigOverride(): <T>(
   name: FieldPath<UserConfig>,
   value: T,
 ) => ConfigOverride<T> {
+  const editor = useContext(SettingSourceContext);
   const userConfig = useAtomValue(userConfigAtom);
   const overrides = useAtomValue(configOverridesAtom);
   const configuration = useAtomValue(displayedConfigurationAtom);
@@ -71,6 +79,18 @@ export function useConfigOverride(): <T>(
     <T,>(name: FieldPath<UserConfig>, value: T): ConfigOverride<T> => {
       if (!configuration) {
         return resolveOverride({ userConfig, overrides, name, value });
+      }
+      if (editor) {
+        const origin = settingOrigin(configuration, editor.source, name);
+        return {
+          name,
+          origin,
+          value,
+          isOverridden: Boolean(origin.external),
+          sourceLabel: origin.external?.label,
+          userValue: get(configuration.source_values[editor.source], name),
+          projectValue: get(configuration.effective_config, name),
+        };
       }
       const path = name.split(".");
       const origin = configuration.provenance.find(
@@ -89,7 +109,7 @@ export function useConfigOverride(): <T>(
         value: origin ? (effective as T) : value,
       };
     },
-    [userConfig, overrides, configuration],
+    [userConfig, overrides, configuration, editor],
   );
 }
 
@@ -111,6 +131,10 @@ export function OverriddenFormField<TName extends FieldPath<UserConfig>>({
   }) => React.ReactElement;
 }) {
   const getOverride = useConfigOverride();
+  const editor = useContext(SettingSourceContext);
+  if (editor?.source === "notebook" && name === "runtime.auto_instantiate") {
+    return null;
+  }
   return (
     <FormField
       control={control}
@@ -183,6 +207,40 @@ export const IsOverridden = ({
 }: {
   override: ConfigOverride<unknown>;
 }) => {
+  const editor = useContext(SettingSourceContext);
+  const { name, origin } = override;
+  if (editor && name?.startsWith("ai.custom_providers.")) {
+    return null;
+  }
+  if (editor && name && origin) {
+    const { inherited, overriddenBy } = origin;
+    return (
+      <span className="flex empty:hidden flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+        {!origin.configured &&
+          !overriddenBy &&
+          !origin.external &&
+          inherited && (
+            <button
+              type="button"
+              className="hover:underline"
+              onClick={() => editor.navigate(inherited, name)}
+            >
+              Inherited from {sourceNames[inherited]} ↗
+            </button>
+          )}
+        {overriddenBy && (
+          <button
+            type="button"
+            className="hover:underline text-primary"
+            onClick={() => editor.navigate(overriddenBy, name)}
+          >
+            Overridden by {sourceNames[overriddenBy]} ↗
+          </button>
+        )}
+        {origin.external && <span>Overridden by {origin.external.label}</span>}
+      </span>
+    );
+  }
   if (!override.isOverridden) {
     return null;
   }
@@ -207,3 +265,54 @@ export const IsOverridden = ({
     </Tooltip>
   );
 };
+
+export function SettingLabel({
+  override,
+  ...props
+}: React.ComponentProps<typeof FormLabel> & {
+  override: ConfigOverride<unknown>;
+}) {
+  return (
+    <div
+      data-setting={override.name}
+      tabIndex={-1}
+      className="setting-label flex flex-wrap items-baseline gap-x-2 gap-y-1 rounded focus:outline-none"
+    >
+      <FormLabel {...props} />
+      <IsOverridden override={override} />
+    </div>
+  );
+}
+
+export function ResetSetting({
+  override,
+}: {
+  override: ConfigOverride<unknown>;
+}) {
+  const editor = useContext(SettingSourceContext);
+  const { name, origin } = override;
+  if (
+    !editor ||
+    !name ||
+    !origin?.configured ||
+    name.startsWith("ai.custom_providers.")
+  ) {
+    return null;
+  }
+  const status = `Modified in ${sourceNames[editor.source]}`;
+  return (
+    <>
+      <span className="setting-modified" title={status}>
+        <span className="sr-only">{status}</span>
+      </span>
+      <button
+        type="button"
+        className="w-fit text-xs text-muted-foreground hover:text-foreground hover:underline"
+        aria-label={`Reset ${name}`}
+        onClick={() => editor.reset(name)}
+      >
+        Reset
+      </button>
+    </>
+  );
+}

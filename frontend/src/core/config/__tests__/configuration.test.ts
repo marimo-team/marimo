@@ -56,6 +56,26 @@ describe("configuration mutations", () => {
     expect(store.get(resolvedMarimoConfigAtom).display.theme).toBe("dark");
   });
 
+  it("routes resets to the selected source and rejects read-only destinations", async () => {
+    const record = configurationRecord();
+    record.sources.push(
+      { id: "project", label: "Project", writable: true },
+      { id: "notebook", label: "Notebook", writable: false },
+    );
+    const send = vi.fn(async () => ({ status: 200, body: record }));
+    const replica = setup(send);
+    store.set(replica.configurationAtom, record);
+    const changes = [{ path: ["display", "theme"], unset: true }];
+    await saveConfiguration(changes, "project");
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ body: { source_id: "project", changes } }),
+    );
+    await expect(saveConfiguration(changes, "notebook")).rejects.toThrow(
+      "read-only",
+    );
+    expect(send).toHaveBeenCalledOnce();
+  });
+
   it("surfaces backend validation detail without changing confirmed state", async () => {
     setup(async () => ({
       status: 400,
