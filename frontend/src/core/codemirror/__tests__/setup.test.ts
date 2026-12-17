@@ -337,6 +337,23 @@ describe("editor styles are shared between cells", () => {
   });
 });
 
+function openInlineEditPrompt(view: EditorView, prompt: string) {
+  view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } });
+  expect(showAiEditInput(view)).toBe(true);
+  const input = view.dom.querySelector<HTMLInputElement>(".cm-ai-input");
+  invariant(input, "The inline edit prompt must be available");
+  input.value = prompt;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+function submitInlineEdit(view: EditorView) {
+  const generate = view.dom.querySelector<HTMLButtonElement>(
+    ".cm-ai-generate-button",
+  );
+  invariant(generate, "The inline edit prompt must have a Generate button");
+  generate.click();
+}
+
 test("retries the same inline edit prompt after an AI dependency error", async () => {
   const previousConnection = store.get(connectionAtom);
   store.set(connectionAtom, { state: ConnectionState.OPEN });
@@ -362,38 +379,67 @@ test("retries the same inline edit prompt after an AI dependency error", async (
     parent: document.body,
   });
 
-  const promptInput = () =>
-    view.dom.querySelector<HTMLInputElement>(".cm-ai-input");
-  const submitEdit = () => {
-    const generate = view.dom.querySelector<HTMLButtonElement>(
-      ".cm-ai-generate-button",
-    );
-    invariant(generate, "The inline edit prompt must have a Generate button");
-    generate.click();
-  };
-
   try {
-    view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } });
-    expect(showAiEditInput(view)).toBe(true);
-    const input = promptInput();
-    invariant(input, "The inline edit prompt must be available");
     const prompt = "Change x to 2";
-    input.value = prompt;
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-
-    submitEdit();
+    openInlineEditPrompt(view, prompt);
+    submitInlineEdit(view);
     await vi.waitFor(() => {
       expect(fetch).toHaveBeenCalledOnce();
       expect(
         view.dom.querySelector(".cm-ai-loading-container[hidden]"),
       ).not.toBeNull();
     });
-    expect(promptInput()?.value).toBe(prompt);
+    expect(
+      view.dom.querySelector<HTMLInputElement>(".cm-ai-input")?.value,
+    ).toBe(prompt);
     expect(view.state.doc.toString()).toBe("x = 1");
 
-    submitEdit();
+    submitInlineEdit(view);
     await vi.waitFor(() => expect(view.state.doc.toString()).toBe("x = 2"));
     expect(fetch).toHaveBeenCalledTimes(2);
+  } finally {
+    view.destroy();
+    fetch.mockRestore();
+    store.set(connectionAtom, previousConnection);
+  }
+});
+
+test("canceling an inline edit aborts its pending HTTP request", async () => {
+  const previousConnection = store.get(connectionAtom);
+  store.set(connectionAtom, { state: ConnectionState.OPEN });
+  const fetch = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementationOnce((_url, options) => {
+      const signal = options?.signal;
+      invariant(signal, "An inline edit request must be abortable");
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), {
+          once: true,
+        });
+      });
+    });
+  const view = new EditorView({
+    doc: "x = 1",
+    extensions: setup({ enableAI: true, inlineAiTooltip: true }),
+    parent: document.body,
+  });
+
+  try {
+    openInlineEditPrompt(view, "Change x to 2");
+    submitInlineEdit(view);
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    const signal = fetch.mock.calls[0]?.[1]?.signal;
+    expect(signal?.aborted).toBe(false);
+
+    const cancel = view.dom.querySelector<HTMLButtonElement>(
+      ".cm-ai-cancel-button",
+    );
+    invariant(cancel, "An in-flight inline edit must have a Cancel button");
+    cancel.click();
+
+    expect(signal?.aborted).toBe(true);
+    expect(view.dom.querySelector(".cm-ai-input")).toBeNull();
+    expect(view.state.doc.toString()).toBe("x = 1");
   } finally {
     view.destroy();
     fetch.mockRestore();
