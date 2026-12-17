@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 from contextlib import ExitStack, contextmanager
 from functools import partial
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import msgspec
@@ -14,7 +15,12 @@ from marimo._config.config import (
     parse_config,
 )
 from marimo._config.config_schema import MarimoConfig
-from marimo._config.manager import MarimoConfigManager
+from marimo._config.manager import (
+    MarimoConfigManager,
+    ProjectConfigReader,
+    UserConfigStore,
+)
+from marimo._config.notebook_store import NotebookConfigStore
 from marimo._config.provenance import ConfigPath
 from marimo._config.resolver import config_paths
 from marimo._config.schema_utils import config_leaf_types
@@ -92,6 +98,16 @@ class Configuration(api.Handlers):
                 store.subscribe(partial(self._store_changed, store))
             )
 
+    def _source_label(self, store: ConfigStore) -> str:
+        if self._writable:
+            if isinstance(store, NotebookConfigStore):
+                return store.filename or "Unsaved notebook"
+            if isinstance(store, (UserConfigStore, ProjectConfigReader)):
+                path = store.source
+                if isinstance(path, Path):
+                    return str(path)
+        return store.label
+
     def _read(self) -> api.Configuration:
         resolved = self.manager.get_config_with_sources(hide_secrets=False)
         effective = parse_config(resolved.config).to_dict()
@@ -110,7 +126,7 @@ class Configuration(api.Handlers):
         sources = {
             store.id: api.ConfigurationSource(
                 id=store.id,
-                label=store.label,
+                label=self._source_label(store),
                 writable=self._writable,
             )
             for store in self._stores.values()

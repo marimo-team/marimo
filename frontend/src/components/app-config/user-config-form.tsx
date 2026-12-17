@@ -59,6 +59,7 @@ import { arrayToggle } from "@/utils/arrays";
 import { autoPopulateModels } from "../ai/ai-utils";
 import { keyboardShortcutsAtom } from "../editor/controls/keyboard-shortcuts";
 import { Badge } from "../ui/badge";
+import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { ExternalLink } from "../ui/links";
 import { Tooltip } from "../ui/tooltip";
 import { AiConfig } from "./ai-config";
@@ -113,6 +114,14 @@ export const activeUserConfigCategoryAtom = atom<SettingCategoryId>(
 
 const FORM_DEBOUNCE = 100; // ms;
 const LOCALE_SYSTEM_VALUE = "__system__";
+
+const sourceHelp = {
+  user: "These are your defaults for all notebooks. Project and notebook settings can override them.",
+  project:
+    "These settings override your user defaults for notebooks in this project. Individual notebooks can override them.",
+  notebook:
+    "These settings apply only to this notebook and override project and user settings. They travel with the file when you share it.",
+} satisfies Record<Source, string>;
 
 interface SettingTarget {
   name: string;
@@ -1537,13 +1546,7 @@ const ConfigurationEditor = ({
     }
   };
 
-  const configMessage = (
-    <p className="text-muted-foreground">
-      Run <Kbd className="inline">marimo config show</Kbd> in your terminal to
-      show your current configuration and file location.
-    </p>
-  );
-
+  const sourceLabel = record?.sources.find((item) => item.id === source)?.label;
   const sourceTabs = record && (
     <Tabs
       value={source}
@@ -1606,52 +1609,92 @@ const ConfigurationEditor = ({
                   </TabsTrigger>
                 ))}
               </TabsList>
-              <div className="mt-auto hidden pt-6 px-3 text-xs leading-relaxed text-muted-foreground sm:flex sm:flex-col sm:gap-3">
-                {!isWasm() && configMessage}
-                <div>
-                  <div>Version: {marimoVersion}</div>
-                  <div>Locale: {locale}</div>
+              <div className="mt-auto hidden px-3 pt-6 text-xs text-muted-foreground sm:block">
+                <div className="mb-2 flex flex-col gap-1">
+                  <ExternalLink href="https://docs.marimo.io/guides/configuration/">
+                    Configuration guide
+                  </ExternalLink>
+                  {!isWasmRuntime && <code>marimo config show</code>}
                 </div>
+                marimo {marimoVersion} · {locale}
               </div>
             </aside>
-            <TabsContent
-              ref={content}
-              key={activeCategory}
-              value={activeCategory}
-              className="settings-content m-0 min-h-0 min-w-0 flex-1 overflow-auto p-5 sm:p-6"
-            >
-              {isViewer ? (
-                <Banner
-                  kind="info"
-                  className="mb-4 flex flex-wrap items-center gap-2"
-                >
-                  Settings are read-only in this tab.
-                  <TakeoverButton />
-                </Banner>
-              ) : (
-                !canEdit && (
-                  <Banner kind="info">
-                    {isHome
-                      ? "Open a notebook to edit configuration."
-                      : "Configuration editing is currently unavailable."}
-                  </Banner>
-                )
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              {sourceLabel && (
+                <div className="grid max-h-[40%] shrink-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 overflow-y-auto border-b px-5 py-2.5 text-xs leading-5 sm:px-6">
+                  <Popover>
+                    <PopoverTrigger asChild={true}>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="-my-0.5 rounded-full border-muted-foreground/50 bg-transparent text-foreground hover:border-foreground hover:bg-transparent hover:shadow-none data-[state=open]:border-foreground"
+                        aria-label={`About ${source} settings`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="font-sans text-base font-bold leading-none lowercase"
+                        >
+                          i
+                        </span>
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent
+                      align="start"
+                      aria-label={`About ${source} settings`}
+                      className="text-sm"
+                    >
+                      <div className="mb-1 font-semibold">
+                        {sourceNames[source]} settings
+                      </div>
+                      <p>{sourceHelp[source]}</p>
+                    </PopoverContent>
+                  </Popover>
+                  <code className="wrap-anywhere">
+                    <span className="sr-only">Source </span>
+                    {sourceLabel}
+                  </code>
+                </div>
               )}
-              {saveError && (
-                <Banner kind="danger">
-                  <div role="alert">
-                    Configuration was not saved: {saveError}
-                  </div>
-                </Banner>
-              )}
-              <fieldset
-                disabled={!canEdit}
-                inert={!canEdit}
-                className="flex min-w-0 flex-col gap-6"
+              <TabsContent
+                ref={content}
+                key={activeCategory}
+                value={activeCategory}
+                className="settings-content m-0 min-h-0 min-w-0 flex-1 overflow-auto p-5 sm:p-6"
               >
-                {renderBody()}
-              </fieldset>
-            </TabsContent>
+                {isViewer ? (
+                  <Banner
+                    kind="info"
+                    className="mb-4 flex flex-wrap items-center gap-2"
+                  >
+                    Settings are read-only in this tab.
+                    <TakeoverButton />
+                  </Banner>
+                ) : (
+                  !canEdit && (
+                    <Banner kind="info">
+                      {isHome
+                        ? "Open a notebook to edit configuration."
+                        : "Configuration editing is currently unavailable."}
+                    </Banner>
+                  )
+                )}
+                {saveError && (
+                  <Banner kind="danger">
+                    <div role="alert">
+                      Configuration was not saved: {saveError}
+                    </div>
+                  </Banner>
+                )}
+                <fieldset
+                  disabled={!canEdit}
+                  inert={!canEdit}
+                  className="flex min-w-0 flex-col gap-6"
+                >
+                  {renderBody()}
+                </fieldset>
+              </TabsContent>
+            </div>
           </Tabs>
         </form>
       </Form>

@@ -56,6 +56,21 @@
   margin-bottom: 0.25rem;
 }
 
+@media (forced-colors: none) {
+  .user-config-form select:not([multiple]) {
+    appearance: none;
+    padding-inline: 0.5rem 1.75rem;
+    background-image:
+      linear-gradient(45deg, transparent 50%, currentColor 50%),
+      linear-gradient(135deg, currentColor 50%, transparent 50%);
+    background-position:
+      right 0.75rem center,
+      right 0.5rem center;
+    background-size: 0.25rem 0.25rem;
+    background-repeat: no-repeat;
+  }
+}
+
 .user-config-form .settings-row > select {
   width: auto;
   min-width: min(100%, 8rem);

@@ -136,7 +136,7 @@ it("edits shadowed values, flushes to the original source and resets only the se
   config.display.theme = "dark";
   const record = configurationRecord(config);
   record.sources.push(
-    { id: "project", label: "Project", writable: true },
+    { id: "project", label: "/project/pyproject.toml", writable: true },
     { id: "notebook", label: "Notebook", writable: true },
   );
   record.source_values = {
@@ -182,6 +182,7 @@ it("edits shadowed values, flushes to the original source and resets only the se
     button: 0,
   });
   expect(await screen.findByTitle("Modified in Project")).toBeVisible();
+  expect(screen.getByText("/project/pyproject.toml")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Reset display.theme" }));
   await waitFor(() =>
     expect(client.saveUserConfig).toHaveBeenLastCalledWith(
@@ -276,6 +277,12 @@ it("opens the Notebook display settings directly from the gear", async () => {
   ).toBeVisible();
   expect(screen.getByLabelText("Notebook width")).toBeVisible();
   expect(screen.queryByLabelText("App title")).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: "About notebook settings" }),
+  );
+  expect(
+    await screen.findByRole("dialog", { name: "About notebook settings" }),
+  ).toHaveTextContent("They travel with the file when you share it.");
 });
 
 it("tracks editing access when another tab takes over and returns control", () => {

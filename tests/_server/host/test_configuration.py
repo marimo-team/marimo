@@ -842,6 +842,9 @@ async def test_project_edits_preserve_other_sources_and_tables(
     )
     assert status == 200
     assert record.effective_config["display"]["theme"] == "system"
+    labels = {source.id: source.label for source in record.sources}
+    assert labels["project"] == str(project)
+    assert labels["user"] == str(user)
     assert record.source_values["project"]["display"]["theme"] == "system"
     assert project.read_text().startswith(unrelated)
     assert 'theme = "system"' in project.read_text()

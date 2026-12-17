@@ -23,7 +23,7 @@ interface Props {
 
 export const ConfigButton: React.FC<Props> = ({
   disabled = false,
-  tooltip = "Settings",
+  tooltip = "Open notebook settings",
 }) => {
   const [initialSource, setSource] = useAtom(settingDialogAtom);
   const setCategory = useSetAtom(activeUserConfigCategoryAtom);
