@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import base64
 from typing import TYPE_CHECKING
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -266,14 +266,11 @@ class TestVirtualFileReplacement:
             '<img src="./@file/100-pic.png">'
         )
 
-        with patch(
-            "marimo._convert.common.dom_traversal.read_virtual_file"
-        ) as mock_read:
-            mock_read.return_value = b"fake_data"
-
-            result, replaced = replace_virtual_files_with_data_uris(
-                html, allowed_tags={"img", "audio", "video"}
-            )
+        result, replaced = replace_virtual_files_with_data_uris(
+            html,
+            allowed_tags={"img", "audio", "video"},
+            file_reader=Mock(return_value=b"fake_data"),
+        )
 
         assert "./@file/500-clip.wav" not in result
         assert "./@file/600-movie.mp4" not in result
@@ -294,16 +291,12 @@ class TestVirtualFileReplacement:
             '<audio src="./@file/9999999-large.wav" controls></audio>'
         )
 
-        with patch(
-            "marimo._convert.common.dom_traversal.read_virtual_file"
-        ) as mock_read:
-            mock_read.return_value = b"audio_data"
-
-            result, replaced = replace_virtual_files_with_data_uris(
-                html,
-                allowed_tags={"audio"},
-                max_inline_bytes=5_000_000,
-            )
+        result, replaced = replace_virtual_files_with_data_uris(
+            html,
+            allowed_tags={"audio"},
+            max_inline_bytes=5_000_000,
+            file_reader=Mock(return_value=b"audio_data"),
+        )
 
         # Small file should be inlined
         assert "./@file/1000-small.wav" not in result
@@ -595,7 +588,6 @@ class TestPublicFileSecurity:
     ) -> None:
         """Files exceeding `max_inline_bytes` must be size-checked via
         `stat()` and skipped *without* being read into memory."""
-        from unittest.mock import patch
 
         public_dir = tmp_path / "public"
         public_dir.mkdir()

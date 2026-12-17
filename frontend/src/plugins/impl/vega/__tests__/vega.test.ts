@@ -1,6 +1,9 @@
 /* Copyright 2026 Marimo. All rights reserved. */
-import { describe, expect, it, vi } from "vitest";
+import { tableFromArrays, tableToIPC, uint64 } from "@uwdata/flechette";
+import { parse, View } from "vega";
+import { assert, describe, expect, it, vi } from "vitest";
 import { DATA_TYPES } from "@/core/kernel/messages";
+import * as batched from "../batched";
 import {
   exportedForTesting,
   parseCsvData,
@@ -11,6 +14,21 @@ import { getVegaFieldTypes } from "../utils";
 
 const { ZERO_WIDTH_SPACE, replacePeriodsInColumnNames, uniquifyColumnNames } =
   exportedForTesting;
+
+function formulaView(values: object[], expr: string): View {
+  return new View(
+    parse({
+      data: [
+        {
+          name: "rows",
+          values,
+          transform: [{ type: "formula", expr, as: "result" }],
+        },
+      ],
+    }),
+    { renderer: "none" },
+  );
+}
 
 describe("vega loader", () => {
   it("parses infinities only in explicitly numeric CSV fields", async () => {
@@ -31,6 +49,53 @@ describe("vega loader", () => {
       { value: null, label: null, id: 5 },
       { value: Number.NaN, label: "NaN", id: 6 },
     ]);
+  });
+
+  it("infers numeric chart data when a CSV column contains Infinity", async () => {
+    vi.spyOn(vegaLoader, "load").mockResolvedValue(
+      "value,label,amount\n1.0,001,2.50\nInfinity,inf,3.75\n2.0,NaN,4.25\n",
+    );
+
+    const values = await vegaLoadData("chart.csv", {
+      type: "csv",
+    });
+    const view = formulaView(values, "datum.value + datum.amount").run();
+
+    expect(view.data("rows")).toMatchObject([
+      { value: 1, label: "001", result: 3.5 },
+      { value: Infinity, label: "inf", result: Infinity },
+      { value: 2, label: "NaN", result: 6.25 },
+    ]);
+    view.finalize();
+  });
+
+  it("keeps Arrow IDs exact as text and rejects unsafe numeric reads", async () => {
+    const id = "9223372036854775809";
+    const table = tableFromArrays(
+      { id: [BigInt(id)], label: [id], n: [2] },
+      { types: { id: uint64(), n: uint64() } },
+    );
+    const ipc = tableToIPC(table, { format: "file" });
+    assert.isNotNull(ipc);
+    const load = vi
+      .spyOn(batched, "batchedArrowLoader")
+      .mockResolvedValue(Uint8Array.from(ipc).buffer);
+    const values = await vegaLoadData("ids.arrow", { type: "arrow" });
+    load.mockRestore();
+
+    const safe = formulaView(values, "datum.label + '/' + (datum.n + 1)").run();
+    expect(safe.data("rows")).toMatchObject([{ result: `${id}/3` }]);
+    safe.finalize();
+
+    const unsafe = formulaView(values, "datum.id");
+    const error = vi.spyOn(unsafe.logger(), "error").mockReturnThis();
+    unsafe.run();
+    expect(error).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: `BigInt exceeds integer number representation: ${id}`,
+      }),
+    );
+    unsafe.finalize();
   });
 
   it("preserves the table's large integer and infinity handling", async () => {

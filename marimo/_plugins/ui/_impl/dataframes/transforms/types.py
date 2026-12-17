@@ -66,10 +66,13 @@ class TransformType(Enum):
     PIVOT = "pivot"
 
 
+RangeBound = int | float | str | datetime.date | datetime.time
+
+
 @dataclass(frozen=True)
 class RangeValue:
-    min: int | float | str
-    max: int | float | str
+    min: RangeBound
+    max: RangeBound
 
 
 _INVERSE_COMPARISON: dict[Operator, Operator] = {
@@ -378,7 +381,10 @@ class TransformHandler(abc.ABC, Generic[T]):
 
     @staticmethod
     @abc.abstractmethod
-    def handle_filter_rows(df: T, transform: FilterRowsTransform) -> T:
+    def handle_filter_rows(
+        df: T, transform: FilterRowsTransform
+    ) -> tuple[T, FilterRowsTransform]:
+        """Return the filtered frame and the filter with resolved operands."""
         raise NotImplementedError
 
     @staticmethod
