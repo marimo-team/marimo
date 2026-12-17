@@ -131,6 +131,9 @@ if __name__ == "__main__":
     app.run()
 ```
 
+For checker commands, Ruff settings, and annotation inference, see
+[Linting and type checking](../linting_and_type_checking.md).
+
 ### As markdown
 
 !!! tip "Markdown File format tutorial"
