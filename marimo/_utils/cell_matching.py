@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from marimo._ast.names import SETUP_CELL_NAME
 from marimo._types.ids import CellId_t
 
 if TYPE_CHECKING:
@@ -361,6 +362,8 @@ def match_cell_ids_by_similarity(
     session results based on code.
     While here we can naively use a direct match, and non-matching cells are still
     attempted to match based on some similarity metric.
+    The setup cell is never matched by code: it keeps the setup id, and no
+    other cell takes it.
 
     Args:
         prev_data: Mapping of previous cell IDs to code
@@ -369,6 +372,26 @@ def match_cell_ids_by_similarity(
     Returns:
         A map of old ids to new ids, using prev_ids where possible
     """
+
+    if not next_data:
+        return {}
+    if not prev_data:
+        return {cell_id: cell_id for cell_id in next_data}
+
+    setup_id = CellId_t(SETUP_CELL_NAME)
+    if setup_id in prev_data or setup_id in next_data:
+        # Only the setup cell may hold the setup id, which the kernel and the
+        # frontend use to find it. Matched by code, an edited setup cell can
+        # lose its id to a short new cell that scores closer to the old setup
+        # code, and a regular cell can take it when the setup cell is added
+        # or removed in the same edit.
+        others = match_cell_ids_by_similarity(
+            {k: v for k, v in prev_data.items() if k != setup_id},
+            {k: v for k, v in next_data.items() if k != setup_id},
+        )
+        old_id_of = {new_id: old_id for old_id, new_id in others.items()}
+        old_id_of[setup_id] = setup_id
+        return {old_id_of[new_id]: new_id for new_id in next_data}
 
     prev_ids, prev_codes = zip(*prev_data.items(), strict=False)
     next_ids, next_codes = zip(*next_data.items(), strict=False)

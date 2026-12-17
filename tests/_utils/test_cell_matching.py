@@ -4,6 +4,8 @@ from __future__ import annotations
 import itertools
 import random
 
+import pytest
+
 from marimo._utils.cell_matching import (
     _approximate_assignment,
     _hungarian_algorithm,
@@ -123,5 +125,57 @@ def test_match_cell_ids_prefers_most_similar() -> None:
         "n_tot": "x = compute_total(rows)",
         "n_imp": "import polars as pd",
     }
-    mapping = match_cell_ids_by_similarity(dict(prev), dict(nxt))
+    mapping = match_cell_ids_by_similarity(prev, nxt)
     assert mapping == {"plt": "n_plt", "tot": "n_tot", "imp": "n_imp"}
+
+
+def test_match_cell_ids_keeps_setup_cell_when_it_and_others_change() -> None:
+    # The setup cell is edited at both ends, which leaves its old and new
+    # code little common prefix or suffix, and a short cell is added. By
+    # similarity alone the new short cell scores closer to the old setup code.
+    prev = {
+        "setup": '# Shared names.\nimport marimo as mo\n\nGREETING = "hello"',
+        "Hbol": "first = 1",
+        "MJUe": 'mo.md(f"last cell sees {first}")',
+    }
+    nxt = {
+        "setup": '# Names every cell reads.\nimport marimo as mo\n\nGREETING = "hi"',
+        "Hbol": "first = 1",
+        "vblA": 'mo.md(f"new cell sees {first}")',
+        "MJUe": 'mo.md(f"last cell sees {first}")',
+    }
+    mapping = match_cell_ids_by_similarity(prev, nxt)
+    assert mapping == {
+        "setup": "setup",
+        "Hbol": "Hbol",
+        "vblA": "vblA",
+        "MJUe": "MJUe",
+    }
+    assert list(mapping.values()) == list(nxt)
+
+
+@pytest.mark.parametrize(
+    ("prev_data", "next_data", "expected"),
+    [
+        # The setup cell's code moves into a regular cell.
+        (
+            {"setup": "import os", "a": "x = 1"},
+            {"a": "x = 1", "b": "import os"},
+            {"a": "a", "b": "b"},
+        ),
+        # A regular cell becomes the setup cell.
+        (
+            {"a": "import os", "b": "x = 1"},
+            {"setup": "import os", "b": "x = 1"},
+            {"setup": "setup", "b": "b"},
+        ),
+        # A notebook with only a setup cell is emptied.
+        ({"setup": "import os"}, {"a": ""}, {"a": "a"}),
+    ],
+)
+def test_match_cell_ids_setup_cell_added_or_removed(
+    prev_data: dict[str, str],
+    next_data: dict[str, str],
+    expected: dict[str, str],
+) -> None:
+    assert match_cell_ids_by_similarity(prev_data, next_data) == expected
