@@ -71,6 +71,7 @@ class ExecutionContext:
     # outputs set imperatively via mo.output.append and associated functions
     output: CellOutputList = field(default_factory=CellOutputList)
     duckdb_connection: duckdb.DuckDBPyConnection | None = None
+    clone_seq: int = 0
 
     @contextmanager
     def with_connection(

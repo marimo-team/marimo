@@ -1827,6 +1827,110 @@ class TestAppComposition:
         assert x.value == 2
         assert y.value == 3
 
+    async def test_app_clone_embed_reactive_ui_in_same_cell(
+        self, k: Kernel, exec_req: ExecReqProvider
+    ) -> None:
+        await k.run(
+            [
+                exec_req.get(
+                    """
+                    from app_data.ui_element_dropdown import app
+                    """
+                ),
+                exec_req.get(
+                    """
+                    r_orig = await app.embed()
+                    """
+                ),
+                exec_req.get(
+                    """
+                    r_clone = await app.clone().embed()
+                    """
+                ),
+            ]
+        )
+        assert not k.errors
+
+        d_orig = k.globals["r_orig"].defs["d"]
+        d_clone = k.globals["r_clone"].defs["d"]
+        assert d_orig.value == "first"
+        assert d_clone.value == "first"
+
+        assert await k.set_ui_element_value(
+            UpdateUIElementCommand.from_ids_and_values(
+                [(d_clone._id, ["second"])]
+            ),
+            notify_frontend=False,
+        )
+
+        assert d_clone.value == "second"
+        assert "value is second" in k.globals["r_clone"].output.text
+        assert d_orig.value == "first"
+        assert "value is first" in k.globals["r_orig"].output.text
+
+    async def test_multiple_app_clones_in_single_cell_stay_independent(
+        self, k: Kernel, exec_req: ExecReqProvider
+    ) -> None:
+        await k.run(
+            [
+                exec_req.get(
+                    """
+                    from app_data.ui_element_dropdown import app
+                    """
+                ),
+                exec_req.get(
+                    """
+                    r1 = await app.clone().embed()
+                    r2 = await app.clone().embed()
+                    """
+                ),
+            ]
+        )
+        assert not k.errors
+
+        d1 = k.globals["r1"].defs["d"]
+        d2 = k.globals["r2"].defs["d"]
+        assert d1 is not d2
+
+        assert await k.set_ui_element_value(
+            UpdateUIElementCommand.from_ids_and_values([(d1._id, ["second"])]),
+            notify_frontend=False,
+        )
+
+        assert "value is second" in k.globals["r1"].output.text
+        assert "value is first" in k.globals["r2"].output.text
+
+    async def test_app_clone_resets_on_explicit_cell_reexecution(
+        self, k: Kernel, exec_req: ExecReqProvider
+    ) -> None:
+        cell_0 = exec_req.get(
+            """
+            from app_data.ui_element_dropdown import app
+            """
+        )
+        cell_1 = exec_req.get(
+            """
+            r_clone = await app.clone().embed()
+            """
+        )
+        await k.run([cell_0, cell_1])
+        assert not k.errors
+
+        d_clone = k.globals["r_clone"].defs["d"]
+        assert await k.set_ui_element_value(
+            UpdateUIElementCommand.from_ids_and_values(
+                [(d_clone._id, ["second"])]
+            ),
+            notify_frontend=False,
+        )
+        assert "value is second" in k.globals["r_clone"].output.text
+
+        # Explicitly re-running the cell creates a fresh clone.
+        await k.run([cell_1])
+        assert not k.errors
+        assert k.globals["r_clone"].defs["d"].value == "first"
+        assert "value is first" in k.globals["r_clone"].output.text
+
     @staticmethod
     def test_app_not_changed() -> None:
         app = App()

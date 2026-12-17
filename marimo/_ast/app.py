@@ -210,10 +210,42 @@ class AppKernelRunnerRegistry:
         # Mapping from thread to its kernel runners, so that app.embed() calls are
         # isolated across run sessions.
         self._runners: dict[int, dict[App, AppKernelRunner]] = {}
+        self._embed_callers: dict[App, set[CellId_t]] = {}
+        self._cloned_apps: dict[tuple[int, CellId_t, App, int], App] = {}
 
     @property
     def size(self) -> int:
         return len(self._runners)
+
+    def register_embed_caller(self, app: App, cell_id: CellId_t) -> None:
+        self._embed_callers.setdefault(app, set()).add(cell_id)
+
+    def get_embed_callers(self, app: App) -> set[CellId_t]:
+        return set(self._embed_callers.get(app, ()))
+
+    def get_cloned_app(
+        self, ctx_id: int, cell_id: CellId_t, source_app: App, seq: int
+    ) -> App | None:
+        return self._cloned_apps.get((ctx_id, cell_id, source_app, seq))
+
+    def register_cloned_app(
+        self,
+        ctx_id: int,
+        cell_id: CellId_t,
+        source_app: App,
+        seq: int,
+        cloned_app: App,
+    ) -> None:
+        self._cloned_apps[(ctx_id, cell_id, source_app, seq)] = cloned_app
+
+    def invalidate_cell_clones(self, ctx_id: int, cell_id: CellId_t) -> None:
+        stale_keys = [
+            key
+            for key in self._cloned_apps
+            if key[0] == ctx_id and key[1] == cell_id
+        ]
+        for key in stale_keys:
+            del self._cloned_apps[key]
 
     def get_runner(self, app: App) -> AppKernelRunner:
         tid = threading.get_ident()
@@ -230,9 +262,12 @@ class AppKernelRunnerRegistry:
             del app_runners[app]
         if tid in self._runners and not (self._runners[tid]):
             del self._runners[tid]
+        self._embed_callers.pop(app, None)
 
     def shutdown(self) -> None:
         self._runners.clear()
+        self._embed_callers.clear()
+        self._cloned_apps.clear()
 
 
 @mddoc
@@ -298,6 +333,19 @@ class App:
         Returns:
             A new `app` object with the same code.
         """
+        clone_ctx: tuple[Any, CellId_t, int] | None = None
+        if runtime_context_installed():
+            ctx = get_context()
+            if ctx.execution_context is not None:
+                seq = ctx.execution_context.clone_seq
+                ctx.execution_context.clone_seq = seq + 1
+                cached = ctx.app_kernel_runner_registry.get_cloned_app(
+                    id(ctx), ctx.execution_context.cell_id, self, seq
+                )
+                if cached is not None:
+                    return cached
+                clone_ctx = (ctx, ctx.execution_context.cell_id, seq)
+
         app = App()
         app._filename = self._filename
         app._cell_manager = CellManager(prefix=external_prefix())
@@ -342,6 +390,11 @@ class App:
                     config=cell_data.config,
                     cell=new_cell,
                 )
+        if clone_ctx is not None:
+            ctx, cell_id, seq = clone_ctx
+            ctx.app_kernel_runner_registry.register_cloned_app(
+                id(ctx), cell_id, self, seq, app
+            )
         return app
 
     # Overloads are required to preserve the wrapped function's signature.
@@ -947,6 +1000,11 @@ class App:
                         "App.embed() cannot be called in the cell that "
                         "imports the app. Call embed() in another cell."
                     )
+
+            if ctx.execution_context is not None:
+                ctx.app_kernel_runner_registry.register_embed_caller(
+                    self, ctx.execution_context.cell_id
+                )
 
             app_kernel_runner = self._get_kernel_runner()
 
