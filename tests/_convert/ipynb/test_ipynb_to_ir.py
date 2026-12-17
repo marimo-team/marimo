@@ -826,13 +826,15 @@ def test_transform_remove_duplicate_imports_single():
 
 def test_remove_only_duplicate_aliases() -> None:
     sources = [
-        "import os",
+        "import getpass\nimport os",
+        "import os, getpass",
         "import os, sys",
         "from os import path, sep",
         "from os import path, name",
     ]
     assert transform_remove_duplicate_imports(sources) == [
-        "import os",
+        "import getpass\nimport os",
+        "",
         "import sys",
         "from os import path, sep",
         "from os import name",
