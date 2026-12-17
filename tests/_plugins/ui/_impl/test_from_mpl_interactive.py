@@ -778,10 +778,10 @@ class TestCachedAssets:
         )
 
         css = _get_mpl_css()
-        assert isinstance(css, str)
+        assert isinstance(css, bytes)
         assert len(css) > 0
         # Should contain our custom overrides
-        assert "mpl-toolbar" in css
+        assert b"mpl-toolbar" in css
 
     def test_patched_js_has_focus_patches(self) -> None:
         from marimo._plugins.ui._impl.from_mpl_interactive import (
@@ -789,5 +789,5 @@ class TestCachedAssets:
         )
 
         js = _get_patched_mpl_js()
-        assert "// canvas.focus();" in js
-        assert "// canvas_div.focus();" in js
+        assert b"// canvas.focus();" in js
+        assert b"// canvas_div.focus();" in js

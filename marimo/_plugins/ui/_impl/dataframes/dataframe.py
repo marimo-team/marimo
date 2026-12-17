@@ -287,7 +287,7 @@ class dataframe(UIElement[dict[str, Any], DataFrameType]):
                 container.snapshot_df,
                 self._dataframe_name,
                 self._manager.get_column_names(),
-                container.transforms,
+                container.transforms_for_code,
             ),
             sql_code=self._handler.as_sql_code(container.snapshot_df),
         )

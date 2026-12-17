@@ -139,10 +139,10 @@ function createErrorHighlighter(errorsObservable: Observable<TracebackInfos>) {
 
 const errorLineTheme = EditorView.theme({
   ".cm-error-line": {
-    backgroundColor: "color-mix(in srgb, var(--red-4) 40%, transparent)",
+    backgroundColor: "var(--error-highlight)",
   },
   "&.cm-focused .cm-error-line.cm-activeLine": {
-    backgroundColor: "color-mix(in srgb, var(--red-5) 40%, transparent)",
+    backgroundColor: "var(--error-highlight-active)",
   },
 });
 

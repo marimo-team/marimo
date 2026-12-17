@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ast
 import io
+import keyword
 import os
 import re
 import sys
@@ -626,12 +627,25 @@ def generate_filecontents(
 ) -> str:
     """Generate a Python notebook from cell source and configuration."""
 
-    # Normalize internal cell names. Empty names would emit `def ():`
-    # (invalid Python) and fall back to the unparsable-cell path;
-    # `"__"` is a legacy internal marker.
+    # Names from markdown or ipynb metadata can be arbitrary (e.g.
+    # `"my cell"`), so coerce them into function names like the editor does
+    # rather than falling back to an unparsable cell. `app` and `__name__`
+    # would shadow the notebook's own globals. `"__"` is a legacy internal
+    # marker.
     for idx, name in enumerate(names):
-        if name == "__" or not name:
+        if not name or name == "__" or not name.strip():
             names[idx] = DEFAULT_CELL_NAME
+        elif not name.startswith(TOPLEVEL_CELL_PREFIX):
+            name = "".join(
+                ch if f"_{ch}".isidentifier() else "_" for ch in name.strip()
+            )
+            if (
+                not name.isidentifier()
+                or keyword.iskeyword(name)
+                or name in ("app", "__name__")
+            ):
+                name = f"_{name}"
+            names[idx] = name
 
     setup_cell = pop_setup_cell(codes, names, cell_configs)
     toplevel_defs: set[Name] = set()

@@ -16,7 +16,7 @@ from marimo._config.deprecations import (
 from marimo._config.manager import (
     EnvVarReader,
     MarimoConfigManager,
-    PyprojectConfigReader,
+    ProjectConfigReader,
     ScriptConfigReader,
     UserConfigStore,
 )
@@ -46,7 +46,7 @@ def test_deprecated_field_sources(
         project_path.write_text(
             '[tool.marimo.completion]\napi_key = "secret-api-key"\n'
         )
-        readers.append(PyprojectConfigReader(str(tmp_path)))
+        readers.append(ProjectConfigReader(str(tmp_path)))
         field = "completion.api_key"
         guidance = "Use an AI provider configuration instead."
         location = str(project_path)

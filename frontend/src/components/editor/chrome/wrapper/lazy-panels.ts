@@ -60,7 +60,7 @@ export const LazySnippetsPanel = reactLazyWithPreload(
   () => import("../panels/snippets-panel"),
 );
 export const LazyTracingPanel = reactLazyWithPreload(
-  () => import("../panels/tracing-panel"),
+  () => import("../panels/run-timeline/panel"),
 );
 export const LazyCachePanel = reactLazyWithPreload(
   () => import("../panels/cache-panel"),

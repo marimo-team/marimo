@@ -469,11 +469,16 @@ def test_cli_missing_argument_uses_compact_error() -> None:
 
 
 @pytest.mark.parametrize("source", ["default", "file", "environment", "cli"])
-def test_cli_edit_checks_for_updates_after_preflight(source: str) -> None:
+def test_cli_edit_checks_for_updates_after_preflight(
+    source: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from click.testing import CliRunner
 
     from marimo._cli.cli import main
 
+    monkeypatch.setattr(
+        "marimo._config.manager.UserConfigStore.read", lambda _self: {}
+    )
     runner = CliRunner()
     events: list[str] = []
 
@@ -504,10 +509,10 @@ def test_cli_edit_checks_for_updates_after_preflight(source: str) -> None:
         os.environ.pop("MARIMO_SERVER_SKIP_UPDATE_CHECK", None)
         if source == "environment":
             os.environ["MARIMO_SERVER_SKIP_UPDATE_CHECK"] = "true"
-        Path(".marimo.toml").write_text("")
+        Path("marimo.toml").write_text("")
         if source == "file":
             os.environ.pop("MARIMO_SERVER_SKIP_UPDATE_CHECK", None)
-            Path(".marimo.toml").write_text(
+            Path("marimo.toml").write_text(
                 "[server]\nskip_update_check = true\n"
             )
         args = ["edit", "notebook.py", "--headless", "--no-token"]
@@ -2032,7 +2037,10 @@ def test_cli_run_double_dash_passes_notebook_argv(tmp_path: Path) -> None:
     assert mock_start.call_args.kwargs["cli_args"] == {}
 
 
-def test_cli_with_custom_pyproject_config(tmp_path: Path) -> None:
+def test_cli_with_custom_pyproject_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
     # Create a custom pyproject.toml with special marimo config
     pyproject_path = tmp_path / "pyproject.toml"
     pyproject_content = """
