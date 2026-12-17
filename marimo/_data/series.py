@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any, cast
 
 import narwhals.stable.v2 as nw
-from narwhals.typing import IntoSeries
+from narwhals.stable.v2.typing import IntoSeries
 
 from marimo._utils.narwhals_utils import (
     assert_narwhals_series,

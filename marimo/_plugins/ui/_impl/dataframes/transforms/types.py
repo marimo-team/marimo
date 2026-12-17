@@ -5,16 +5,15 @@ import abc
 import datetime
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Generic, Literal, TypeVar, Union
+from typing import Any, Generic, Literal, TypeVar
 
 import narwhals.stable.v2 as nw
-from narwhals.typing import IntoDataFrame, IntoLazyFrame
+from narwhals.stable.v2.typing import IntoDataFrame, IntoLazyFrame
 
 from marimo._plugins.ui._impl.tables.table_manager import regex_literal
 
 # Could be a DataFrame from pandas, polars, pyarrow, DataFrameProtocol, etc.
-# Use Union[] instead of X | Y — see altair_transformer.py for rationale.
-DataFrameType = Union[IntoDataFrame, IntoLazyFrame]
+DataFrameType = IntoDataFrame | IntoLazyFrame
 
 ColumnId = str
 ColumnIds = list[ColumnId]

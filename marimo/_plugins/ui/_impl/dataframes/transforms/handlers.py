@@ -8,11 +8,10 @@ from typing import TYPE_CHECKING, Any, assert_never, overload
 
 import narwhals.stable.v2 as nw
 from narwhals.stable.v2 import col
-from narwhals.typing import IntoLazyFrame
+from narwhals.stable.v2.typing import IntoLazyFrame
 
 from marimo._dependencies.dependencies import DependencyManager
 from marimo._plugins.ui._impl.dataframes.transforms.print_code import (
-    POLARS_EXPLICIT_EXPLODE_MIN_VERSION,
     python_print_ibis,
     python_print_narwhals,
     python_print_pandas,
@@ -51,10 +50,9 @@ from marimo._utils.narwhals_utils import collect_and_preserve_type
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    import polars as pl
-    from narwhals import Schema
-    from narwhals.expr import Expr
-    from typing_extensions import TypeIs
+    from narwhals.stable.v2 import Expr
+
+    from marimo._utils.narwhals_utils import FrameSchema
 
 
 __all__ = [
@@ -144,7 +142,7 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
             )
 
         try:
-            return df.with_columns(col(transform.column_id).cast(dtype))
+            return df.cast({transform.column_id: dtype})
         except Exception:
             if transform.errors == "ignore":
                 return df
@@ -189,25 +187,20 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
                     .head(1)
                     .collect()
                     .get_column(column_name)
-                    .to_list()
+                    .first()
                 )
-                if sample:
-                    if isinstance(sample[0], datetime.datetime):
-                        value = convert_value(
-                            value, datetime.datetime.fromisoformat
-                        )
-                    elif isinstance(sample[0], datetime.date):
-                        value = convert_value(
-                            value, datetime.date.fromisoformat
-                        )
-                    elif isinstance(sample[0], datetime.time):
-                        value = convert_value(
-                            value, datetime.time.fromisoformat
-                        )
-                    elif isinstance(sample[0], decimal.Decimal):
-                        # Cast to Float64 so Decimal values can be compared, minor precision loss
-                        value = convert_value(value, float)
-                        column = column.cast(nw.Float64)
+                if isinstance(sample, datetime.datetime):
+                    value = convert_value(
+                        value, datetime.datetime.fromisoformat
+                    )
+                elif isinstance(sample, datetime.date):
+                    value = convert_value(value, datetime.date.fromisoformat)
+                elif isinstance(sample, datetime.time):
+                    value = convert_value(value, datetime.time.fromisoformat)
+                elif isinstance(sample, decimal.Decimal):
+                    # Cast to Float64 so Decimal values can be compared, minor precision loss
+                    value = convert_value(value, float)
+                    column = column.cast(nw.Float64)
             except Exception:
                 pass
 
@@ -497,21 +490,6 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
     def handle_explode_columns(
         df: nw.DataFrame[Any] | DataFrame, transform: ExplodeColumnsTransform
     ) -> nw.DataFrame[Any] | DataFrame:
-        native_df = df.to_native()
-        if _is_polars_dataframe_or_lazyframe(native_df):
-            # Polars 2 drops empty-list rows unless empty_as_null=True.
-            # Narwhals >=2.23 sets these options, available since Polars 1.36.
-            # Set them here too so older Narwhals preserves the same rows.
-            if DependencyManager.polars.has_at_version(
-                min_version=POLARS_EXPLICIT_EXPLODE_MIN_VERSION, quiet=True
-            ):
-                return nw.from_native(
-                    native_df.explode(
-                        transform.column_ids,
-                        empty_as_null=True,
-                        keep_nulls=True,
-                    )
-                )
         return df.explode(transform.column_ids)
 
     @staticmethod
@@ -794,14 +772,14 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
         columns: list[str],
         transforms: list[Transform],
         *,
-        filter_schemas: dict[int, Schema] | None = None,
+        filter_schemas: dict[int, FrameSchema] | None = None,
     ) -> str | None:
-        native_df = df.to_native()
-        if nw.dependencies.is_pandas_dataframe(native_df):
+        backend = df.implementation
+        if backend.is_pandas():
             printer = python_print_pandas
-        elif _is_polars_dataframe_or_lazyframe(native_df):
+        elif backend.is_polars():
             printer = python_print_polars
-        elif df.implementation.is_pyarrow() or df.implementation.is_duckdb():
+        elif backend.is_pyarrow() or backend.is_duckdb():
             if filter_schemas is None:
                 filter_schemas = dict.fromkeys(
                     range(len(transforms)), df.collect_schema()
@@ -823,11 +801,3 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
                 # In case it is not a SQL backend
                 return None
         return None
-
-
-def _is_polars_dataframe_or_lazyframe(
-    df: Any,
-) -> TypeIs[pl.DataFrame | pl.LazyFrame]:
-    return nw.dependencies.is_polars_dataframe(
-        df
-    ) or nw.dependencies.is_polars_lazyframe(df)

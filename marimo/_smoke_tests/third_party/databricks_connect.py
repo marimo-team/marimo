@@ -26,11 +26,9 @@ def _(spark):
 
 @app.cell
 def _(df_taxi):
-    import narwhals as nw
+    import narwhals.stable.v2 as nw
 
-    # As of 1.35.0, this is currently False
-    print(nw.dependencies.is_pyspark_dataframe(df_taxi))
-    print(nw.__version__)
+    print(nw.dependencies.is_pyspark_connect_dataframe(df_taxi))
 
 
 @app.cell

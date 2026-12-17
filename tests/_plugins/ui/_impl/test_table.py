@@ -349,7 +349,7 @@ def test_value_with_sorting_then_selection() -> None:
     ),
 )
 def test_value_with_sorting_then_selection_dfs(df: Any) -> None:
-    import narwhals as nw
+    import narwhals.stable.v2 as nw
 
     table = ui.table(df)
     table._search(
@@ -426,7 +426,7 @@ def test_value_with_search_then_selection() -> None:
     ),
 )
 def test_value_with_search_then_selection_dfs(df: Any) -> None:
-    import narwhals as nw
+    import narwhals.stable.v2 as nw
 
     table = ui.table(df)
     table._search(
@@ -475,7 +475,7 @@ def test_value_with_search_then_selection_dfs(df: Any) -> None:
     ),
 )
 def test_value_with_search_then_cell_selection_dfs(df: Any) -> None:
-    import narwhals as nw
+    import narwhals.stable.v2 as nw
 
     table = ui.table(df, selection="multi-cell")
     table._search(
@@ -1578,7 +1578,7 @@ def test_download_as(df: Any) -> None:
     """Test downloading table data as different formats with DataFrames."""
     import io
 
-    import narwhals as nw
+    import narwhals.stable.v2 as nw
 
     nw_df = nw.from_native(df)
     table = ui.table(df)
@@ -2494,7 +2494,7 @@ def test_column_clamping_with_dataframes(df: Any):
 def test_selection_with_clamped_columns_and_filter(df: Any):
     """Regression test for #8029: selection returns wrong row when table
     has more columns than max_columns and is filtered."""
-    import narwhals as nw
+    import narwhals.stable.v2 as nw
 
     table = ui.table(df, max_columns=50)
 

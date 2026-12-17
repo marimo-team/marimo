@@ -31,7 +31,7 @@ HAS_DEPS = DependencyManager.pandas.has() and DependencyManager.altair.has()
 
 if TYPE_CHECKING:
     import pyarrow as pa
-    from narwhals.typing import IntoDataFrame
+    from narwhals.stable.v2.typing import IntoDataFrame
 
     from marimo._plugins.ui._impl.charts.altair_transformer import Data
 

@@ -246,7 +246,7 @@ async function loadDependencies(pyodide) {
   ]);
   await pyodide.runPythonAsync(`
 import micropip
-await micropip.install(["Markdown", "pymdown-extensions", "narwhals>=2.0.0"])
+await micropip.install(["Markdown", "pymdown-extensions", "narwhals>=2.27.1"])
 `);
 }
 

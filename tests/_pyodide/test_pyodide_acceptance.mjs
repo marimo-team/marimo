@@ -279,8 +279,8 @@ async function main() {
     await pyodide.loadPackage(["micropip", "msgspec", "packaging", "pyodide_http", "docutils", "pygments", "jedi"]);
 
     // Install packages via micropip that aren't bundled or need specific versions
-    // Note: narwhals>=2.0.0 is required by marimo, but Pyodide bundles an older version
-    const micropipPackages = ["Markdown", "pymdown-extensions", "narwhals>=2.0.0"];
+    // Note: narwhals>=2.27.1 is required by marimo, but Pyodide bundles an older version
+    const micropipPackages = ["Markdown", "pymdown-extensions", "narwhals>=2.27.1"];
     console.log(`Installing via micropip: ${micropipPackages.join(", ")}...`);
     await pyodide.runPythonAsync(`
 import micropip

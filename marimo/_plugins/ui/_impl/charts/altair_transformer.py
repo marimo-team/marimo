@@ -3,11 +3,14 @@ from __future__ import annotations
 
 import base64
 import math
-from typing import TYPE_CHECKING, Any, Literal, TypedDict, TypeGuard, Union
+from typing import TYPE_CHECKING, Any, Literal, TypedDict, TypeGuard
 
 import narwhals.stable.v2 as nw
-from narwhals.dependencies import is_polars_dataframe, is_polars_lazyframe
-from narwhals.typing import IntoFrame
+from narwhals.stable.v2.dependencies import (
+    is_polars_dataframe,
+    is_polars_lazyframe,
+)
+from narwhals.stable.v2.typing import IntoFrame
 
 import marimo._output.data.data as mo_data
 from marimo import _loggers
@@ -19,20 +22,18 @@ from marimo._plugins.ui._impl.tables.utils import (
 )
 from marimo._utils.data_uri import build_data_url
 from marimo._utils.narwhals_utils import (
-    can_narwhalify,
     make_lazy,
+    try_from_native,
 )
 
 if TYPE_CHECKING:
     import pandas as pd
-    from narwhals.schema import Schema
-    from narwhals.typing import IntoDataFrame, IntoLazyFrame
+
+    from marimo._utils.narwhals_utils import FrameSchema, WrappedFrame
 
 LOGGER = _loggers.marimo_logger()
 
-# Use Union[] instead of X | Y for narwhals types — in older narwhals versions
-# (e.g. 2.6.0 shipped in Pyodide), native frame types can be strings.
-Data = Union[dict[Any, Any], IntoFrame, nw.DataFrame[Any], nw.LazyFrame[Any]]
+Data = dict[Any, Any] | IntoFrame | nw.DataFrame[Any] | nw.LazyFrame[Any]
 _CSV_INFINITY = {math.inf: "Infinity", -math.inf: "-Infinity"}
 
 
@@ -173,16 +174,15 @@ def _normalize_csv_floats(data: Data) -> Data:
                 result[name] = column.astype(object).replace(_CSV_INFINITY)
         return result
 
-    if not can_narwhalify(data):
-        return data
-
     return _normalize_frame_floats(data, target="csv")
 
 
 def _normalize_frame_floats(
-    data: IntoFrame, *, target: Literal["arrow", "csv"]
+    data: Data, *, target: Literal["arrow", "csv"]
 ) -> Data:
-    frame = nw.from_native(data)
+    frame = try_from_native(data)
+    if frame is None:
+        return data
     schema = frame.collect_schema()
     columns = []
     for index, dtype in enumerate(schema.values()):
@@ -191,7 +191,7 @@ def _normalize_frame_floats(
         expr = nw.nth(index)
         if target == "arrow":
             # Vega treats NaN and null differently in filters.
-            columns.append(nw.when(~expr.is_nan()).then(expr).otherwise(None))
+            columns.append(expr.fill_nan(None))
             continue
         if dtype != nw.Float64:
             expr = expr.cast(nw.Float64)
@@ -221,10 +221,10 @@ def _normalize_frame_floats(
 
 
 def _with_chart_columns(
-    frame: nw.DataFrame[IntoDataFrame] | nw.LazyFrame[IntoLazyFrame],
-    schema: Schema,
+    frame: WrappedFrame,
+    schema: FrameSchema,
     columns: list[nw.Expr],
-) -> nw.DataFrame[IntoDataFrame] | nw.LazyFrame[IntoLazyFrame]:
+) -> WrappedFrame:
     # Older Polars can expand even positional references as selectors.
     renames = {}
     if frame.implementation.is_polars():
@@ -255,10 +255,10 @@ def _prepare_chart_data(data: Data) -> Data:
     """Prepare Arrow and CSV for Vega without JSON's numeric conversions."""
     if _is_pandas_dataframe(data):
         return _prepare_pandas_chart_data(data)
-    if not can_narwhalify(data):
+    frame = try_from_native(data)
+    if frame is None:
         return data
 
-    frame = nw.from_native(data)
     try:
         frame = _format_temporal_columns(frame)
     except Exception as e:
@@ -329,8 +329,8 @@ def _prepare_pandas_chart_data(data: pd.DataFrame) -> pd.DataFrame:
 
 
 def _format_temporal_columns(
-    data: nw.DataFrame[IntoDataFrame] | nw.LazyFrame[IntoLazyFrame],
-) -> nw.DataFrame[IntoDataFrame] | nw.LazyFrame[IntoLazyFrame]:
+    data: WrappedFrame,
+) -> WrappedFrame:
     schema = data.collect_schema()
     # Keep native dtypes when Altair would reject the frame's durations.
     if nw.Duration in schema.values():
@@ -362,19 +362,14 @@ def _sanitize_for_json(data: Data) -> Data:
         sanitized: pd.DataFrame = alt.utils.sanitize_pandas_dataframe(data)  # type: ignore[attr-defined]
         return sanitized
 
-    if can_narwhalify(data) and "sanitize_narwhals_dataframe" in dir(
+    narwhals_data = try_from_native(data)
+    if narwhals_data is not None and "sanitize_narwhals_dataframe" in dir(
         alt.utils
     ):
-        narwhals_data = nw.from_native(data)
         try:
-            import narwhals.stable.v1 as nw1
-
-            res: nw1.DataFrame[IntoDataFrame] = (
-                alt.utils.sanitize_narwhals_dataframe(
-                    narwhals_data  # type: ignore[arg-type]
-                )
-            )
-            return res.to_native()
+            return alt.utils.sanitize_narwhals_dataframe(
+                narwhals_data  # type: ignore[arg-type]
+            ).to_native()
         except Exception as e:
             LOGGER.warning(f"Failed to sanitize narwhals dataframe: {e}")
             return narwhals_data.to_native()
@@ -384,8 +379,9 @@ def _sanitize_for_json(data: Data) -> Data:
 
 def sanitize_nan_infs(data: Any) -> Any:
     """Sanitize NaN and Inf values in Dataframes for JSON serialization."""
-    if can_narwhalify(data):
-        df, undo = make_lazy(data)
+    frame = try_from_native(data)
+    if frame is not None:
+        df, undo = make_lazy(frame)
 
         # Get schema without collecting
         schema = df.collect_schema()

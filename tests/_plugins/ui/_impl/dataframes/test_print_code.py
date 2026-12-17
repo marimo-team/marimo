@@ -919,14 +919,13 @@ def test_print_code_result_matches_actual_transform_pandas(
         real_result, Exception
     ):
         # Allow different error types between pandas and narwhals
-        import narwhals.exceptions as nw_exc
 
-        if isinstance(real_result, nw_exc.DuplicateError):
+        if isinstance(real_result, nw.exceptions.DuplicateError):
             # Pandas doesn't raise DuplicateError, it just creates duplicate columns
             # So if narwhals raised DuplicateError, it's expected that pandas succeeded
             assert not isinstance(code_result, Exception)
             return
-        if isinstance(real_result, nw_exc.InvalidOperationError):
+        if isinstance(real_result, nw.exceptions.InvalidOperationError):
             # Pandas may allow some operations that narwhals doesn't
             # If narwhals raised InvalidOperationError, pandas might have succeeded
             # or raised a different error - just skip comparison
@@ -1346,25 +1345,24 @@ def test_print_code_result_matches_actual_transform_polars(
         real_result, Exception
     ):
         # Allow different error types between polars and narwhals
-        import narwhals.exceptions as nw_exc
         import polars.exceptions as pl_exc
 
-        if isinstance(real_result, nw_exc.DuplicateError) and isinstance(
-            code_result, pl_exc.DuplicateError
-        ):
+        if isinstance(
+            real_result, nw.exceptions.DuplicateError
+        ) and isinstance(code_result, pl_exc.DuplicateError):
             # Both raised duplicate errors, just different types - this is OK
             return
-        if isinstance(real_result, nw_exc.DuplicateError):
+        if isinstance(real_result, nw.exceptions.DuplicateError):
             # Polars raised DuplicateError from the generated code
             # but narwhals also raised DuplicateError - this is OK
             assert isinstance(code_result, pl_exc.DuplicateError)
             return
         if isinstance(
-            real_result, nw_exc.InvalidOperationError
+            real_result, nw.exceptions.InvalidOperationError
         ) and isinstance(code_result, pl_exc.InvalidOperationError):
             # Both raised invalid operation errors, just different types - this is OK
             return
-        if isinstance(real_result, nw_exc.InvalidOperationError):
+        if isinstance(real_result, nw.exceptions.InvalidOperationError):
             # Polars may allow some operations that narwhals doesn't
             # If narwhals raised InvalidOperationError, just skip comparison
             return
