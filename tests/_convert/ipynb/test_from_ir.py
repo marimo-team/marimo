@@ -134,6 +134,31 @@ def test_math_entities_match_output_mimetype(
 
 
 @pytest.mark.parametrize(
+    ("source", "kept"),
+    [
+        # Typed entities must not close the math or the block
+        (r"$$ a &#36;&#36; <img src=x onerror=alert(1)> $$", "&#36;&#36;"),
+        (r"$$ a &#10;&#10;<img src=x onerror=alert(1)> $$", "&#10;&#10;"),
+        # No delimiters, so not math
+        (
+            "<marimo-tex>&lt;img src=x onerror=alert(1)&gt;</marimo-tex>",
+            "&lt;img",
+        ),
+    ],
+)
+def test_markdown_math_entities_stay_inert(source: str, kept: str) -> None:
+    output = _convert_output_to_ipynb(
+        CellOutput(
+            channel=CellChannel.OUTPUT,
+            mimetype="text/markdown",
+            data=_md(source).text,
+        )
+    )
+    assert output is not None
+    assert kept in output["data"]["text/markdown"]
+
+
+@pytest.mark.parametrize(
     "py_path", (SELF_DIR / "fixtures" / "py").glob("*.py")
 )
 def test_convert_from_ir_to_ipynb_snapshots(py_path: pathlib.Path) -> None:

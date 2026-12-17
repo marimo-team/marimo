@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import base64
-import html
 import io
 import json
 import re
@@ -499,14 +498,21 @@ def _convert_latex_delimiters_for_jupyter(markdown_string: str) -> str:
     return markdown_string
 
 
+def _unescape_tex(tex: str) -> str:
+    """Undo arithmatex's escaping of `&`, `<` and `>`."""
+    # Not `html.unescape`, which also decodes typed entities like `&#36;`
+    # that can close the math.
+    return tex.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+
+
 def _convert_marimo_tex_to_latex(
     html_string: str | list[str], *, unescape: bool = False
 ) -> str:
     """Convert marimo-tex elements back to standard LaTeX delimiters.
     Keep in sync with TexPlugin.tsx
 
-    `unescape` decodes HTML entities in the math, for Markdown output:
-    Markdown renderers escape math themselves, so `&amp;` would show as `amp;`.
+    `unescape` undoes the HTML escaping of math, because Markdown renderers
+    escape math themselves.
 
     Converts:
     - <marimo-tex ...>||(content||)</marimo-tex> → $content$ (inline)
@@ -519,24 +525,22 @@ def _convert_marimo_tex_to_latex(
 
     def replace_tex(match: re.Match[str]) -> str:
         content = match.group(1)
-        if unescape:
-            content = html.unescape(content)
 
         # Handle nested display math: ||(||(content||)||)
         # Must check this FIRST and be more specific
         if content.startswith("||(||(") and content.endswith("||)||)"):
-            inner = content[6:-6]  # Strip ||(||( and ||)||)
-            return f"$${inner}$$"
+            inner, delim = content[6:-6], "$$"
         # Handle block math: ||[content||]
         elif content.startswith("||[") and content.endswith("||]"):
-            inner = content[3:-3]
-            return f"$${inner}$$"
+            inner, delim = content[3:-3], "$$"
         # Handle inline math: ||(content||)
         elif content.startswith("||(") and content.endswith("||)"):
-            inner = content[3:-3]
-            return f"${inner}$"  # Single $ for inline!
+            inner, delim = content[3:-3], "$"
         else:
             return content
+        if unescape:
+            inner = _unescape_tex(inner)
+        return f"{delim}{inner}{delim}"
 
     # Match <marimo-tex ...>content</marimo-tex>
     # Use non-greedy matching and handle potential attributes
