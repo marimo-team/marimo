@@ -1629,6 +1629,11 @@ const ConfigurationEditor = ({
                 <div className="mb-2 flex flex-col gap-1">
                   <ExternalLink href="https://docs.marimo.io/guides/configuration/">
                     Configuration guide
+                    <ArrowUpRightIcon
+                      className="ml-0.5 inline size-3"
+                      aria-hidden={true}
+                    />
+                    <span className="sr-only"> (opens in a new tab)</span>
                   </ExternalLink>
                   {!isWasmRuntime && <code>marimo config show</code>}
                 </div>
