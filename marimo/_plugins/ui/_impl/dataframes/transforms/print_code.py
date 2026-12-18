@@ -20,6 +20,25 @@ POLARS_EXPLICIT_EXPLODE_MIN_VERSION = "1.36.0"
 # negated form themselves instead of wrapping the positive one in `~`.
 _NULL_AWARE_OPERATORS = frozenset({"in", "not_in", "is_empty"})
 
+# Operators where a pandas null survives `~(...)` because a comparison against
+# NaN is False, while the widget drops the null row. The negated form has to
+# exclude the nulls explicitly.
+_NEGATED_EXCLUDES_NULLS = frozenset(
+    {
+        ">",
+        "<",
+        ">=",
+        "<=",
+        "between",
+        "is_true",
+        "is_false",
+        "contains",
+        "regex",
+        "starts_with",
+        "ends_with",
+    }
+)
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -127,7 +146,7 @@ def python_print_pandas(
 
         if where.negate and operator not in _NULL_AWARE_OPERATORS:
             result = f"~({result})"
-            if operator in {"contains", "regex", "starts_with", "ends_with"}:
+            if operator in _NEGATED_EXCLUDES_NULLS:
                 result = f"({result} & {col}.notna())"
 
         return result
