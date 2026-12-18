@@ -184,6 +184,7 @@ class _FakeSession:
         self.bus = SessionEventBus()
         self.scratchpad_runs = ScratchpadRuns()
         self.scratchpad_runs.on_attach(self.as_session(), self.bus)
+        self.supports_scratchpad_results = True
         self.supports_scratchpad_cancellation = True
         self.pid = 42
         self.attached: list[EventAwareExtension] = []
@@ -1006,7 +1007,7 @@ class TestRunScratchpadCode:
     async def test_slow_reader_does_not_extend_the_console_flush(self) -> None:
         session = _FakeSession()
         async with execute_scratchpad(
-            session.as_session(), code="pass", caller="pair"
+            session.as_session(), code="pass"
         ) as listener:
 
             def write(text: str) -> None:
@@ -1033,9 +1034,7 @@ class TestRunScratchpadCode:
         session = _FakeSession(auto_complete=False)
         session.supports_scratchpad_cancellation = supported
         with pytest.raises(GeneratorExit):
-            async with execute_scratchpad(
-                session.as_session(), code="pass", caller="pair"
-            ):
+            async with execute_scratchpad(session.as_session(), code="pass"):
                 raise GeneratorExit
         assert session.control_requests[1:] == (
             [CancelRunCommand(run_id=session.run_id)] if supported else []
@@ -1057,13 +1056,92 @@ class TestRunScratchpadCode:
             loop = asyncio.get_running_loop()
             loop.call_soon(session.scratchpad_lock.release)
             loop.call_soon(scope.cancel)
-            async with execute_scratchpad(
-                session.as_session(), code="pass", caller="pair"
-            ):
+            async with execute_scratchpad(session.as_session(), code="pass"):
                 pytest.fail("Submitted disconnected request")
         assert not session.control_requests
         assert not session.attached
         assert not session.scratchpad_lock.locked()
+
+    @pytest.mark.asyncio
+    async def test_early_exit_withdraws_unfinished_request(self) -> None:
+        session = _FakeSession(auto_complete=False)
+        async with execute_scratchpad(
+            session.as_session(),
+            code="pass",
+            request=_build_request(),
+            server_url="url",
+            auth_token="token",
+        ):
+            _, initial = session.instantiate_calls[0]
+            assert initial is not None
+            assert SCREENSHOT_AUTH_TOKEN_KEY not in initial.meta
+            assert SCREENSHOT_SERVER_URL_KEY not in initial.meta
+        assert session.control_requests[1:] == [
+            CancelRunCommand(run_id=session.run_id)
+        ]
+
+    @pytest.mark.asyncio
+    async def test_submission_cancellation_releases_tracking(self) -> None:
+        session = _FakeSession()
+        with (
+            patch.object(
+                session,
+                "put_control_request",
+                side_effect=asyncio.CancelledError,
+            ),
+            pytest.raises(asyncio.CancelledError),
+        ):
+            async with execute_scratchpad(session.as_session(), code="pass"):
+                pytest.fail("Cancelled before submission")
+        assert not session.scratchpad_runs._runs
+        assert not session.attached
+
+    @pytest.mark.asyncio
+    async def test_untagged_kernel_rejected_before_submission(self) -> None:
+        session = _FakeSession()
+        session.supports_scratchpad_results = False
+        async with execute_scratchpad(
+            session.as_session(), code="pass"
+        ) as listener:
+            assert not session.scratchpad_lock.locked()
+            assert "0.25.2" in await anext(listener.stream())
+        assert not session.control_requests
+        assert not session.instantiate_calls
+
+    @pytest.mark.asyncio
+    async def test_session_close_preserves_stderr_for_this_run(self) -> None:
+        listener = ScratchCellListener(run_id=_TEST_RUN_ID)
+        session = _FakeSession(auto_complete=False)
+        with (
+            session.scoped(listener),
+            patch.object(
+                session,
+                "connection_state",
+                return_value=ConnectionState.CLOSED,
+            ),
+        ):
+            for run in ("other", _TEST_RUN_ID):
+                session.notify(
+                    CellNotification(
+                        SCRATCH_CELL_ID,
+                        run_id=run,
+                        console=CellOutput.stderr(run),
+                    )
+                )
+            session.notify(
+                CellNotification(
+                    SCRATCH_CELL_ID,
+                    run_id=_TEST_RUN_ID,
+                    console=CellOutput.stdout("prior"),
+                )
+            )
+            listener.on_detach()
+        result = extract_result(session, listener)
+        assert result.stdout == ["prior"]
+        assert result.stderr == [_TEST_RUN_ID]
+        assert "Session closed" in result.errors[-1]
+        events = [_parse_sse(e) async for e in listener.stream()]
+        assert events[-1][1]["data"] == "\n" + result.errors[-1] + "\n"
 
     @pytest.mark.asyncio
     async def test_closed_session_finishes_stream(self) -> None:
@@ -1073,7 +1151,7 @@ class TestRunScratchpadCode:
 
             async def collect() -> list[str]:
                 async with execute_scratchpad(
-                    session.as_session(), code="pass", caller="pair"
+                    session.as_session(), code="pass"
                 ) as listener:
                     return [event async for event in listener.stream()] + [
                         build_done_event(session, listener)
@@ -1092,11 +1170,9 @@ class TestRunScratchpadCode:
     @pytest.mark.asyncio
     async def test_session_close_disarms_pending_interrupt(self) -> None:
         session = _FakeSession(auto_complete=False)
-        async with execute_scratchpad(
-            session.as_session(), code="pass", caller="pair"
-        ):
+        async with execute_scratchpad(session.as_session(), code="pass"):
             session.start(session.run_id)
-            session.scratchpad_runs.cancel(session.run_id, "disconnect")
+            session.scratchpad_runs.cancel(session.run_id)
             session.scratchpad_runs.on_detach()
         await asyncio.sleep(0)
         assert session.interrupt_count == 0
@@ -1106,9 +1182,7 @@ class TestRunScratchpadCode:
     async def test_recheck_spares_successor(self, replacement: bool) -> None:
         session = _FakeSession(auto_complete=False)
         with pytest.raises(GeneratorExit):
-            async with execute_scratchpad(
-                session.as_session(), code="pass", caller="pair"
-            ):
+            async with execute_scratchpad(session.as_session(), code="pass"):
                 raise GeneratorExit
         session.start(session.run_id)
         if replacement:

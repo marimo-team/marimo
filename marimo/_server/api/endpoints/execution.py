@@ -256,7 +256,10 @@ class _ScratchpadResponse(StreamingResponse):
         with CancelScope() as scope:
 
             async def watch_disconnect() -> None:
-                await wait_for_http_disconnect(self._request)
+                try:
+                    await wait_for_http_disconnect(self._request)
+                except Exception:
+                    LOGGER.exception("Failed to read the Pair connection")
                 scope.cancel()
 
             # A failed send leaves the generator suspended at yield.
@@ -306,7 +309,6 @@ async def execute_code(
             request=request,
             server_url=server_url,
             auth_token=auth_token,
-            caller="pair",
         ) as listener:
             if (
                 "Marimo-Client" not in request.headers

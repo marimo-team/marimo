@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 from marimo import _loggers
 from marimo._messaging.notification import (
@@ -24,12 +24,10 @@ if TYPE_CHECKING:
     from marimo._session.session import Session
 
 LOGGER = _loggers.marimo_logger()
-Caller = Literal["pair"]
 
 
 @dataclass
 class _Run:
-    caller: Caller
     pid: int | None
     running: bool = False
     cancelled: bool = False
@@ -46,8 +44,8 @@ class ScratchpadRuns(EventAwareExtension):
         self._runs.clear()
         super().on_detach()
 
-    def track(self, run_id: str, caller: Caller) -> None:
-        self._runs[run_id] = _Run(caller, self.session.kernel_pid())
+    def track(self, run_id: str) -> None:
+        self._runs[run_id] = _Run(self.session.kernel_pid())
 
     def discard(self, run_id: str) -> None:
         self._runs.pop(run_id, None)
@@ -74,8 +72,7 @@ class ScratchpadRuns(EventAwareExtension):
             self.discard(msg.run_id)
             if run.cancelled:
                 LOGGER.info(
-                    "After %s scratchpad cancellation request, run finished: %s",
-                    run.caller,
+                    "After Pair scratchpad cancellation request, run finished: %s",
                     msg.outcome,
                 )
         elif (
@@ -85,21 +82,19 @@ class ScratchpadRuns(EventAwareExtension):
         ):
             run.running = True
             if run.cancelled:
-                self._cancel_running(msg.run_id, run)
+                self._cancel_running(msg.run_id)
 
-    def cancel(self, run_id: str, reason: str) -> None:
+    def cancel(self, run_id: str) -> None:
         run = self._runs.get(run_id)
         if run is None or run.cancelled:
             return
         run.cancelled = True
         LOGGER.info(
-            "Cancelling %s scratchpad (%s, observed running=%s), outcome unknown",
-            run.caller,
-            reason,
+            "Cancelling Pair scratchpad (observed running=%s), outcome unknown",
             run.running,
         )
         if run.running:
-            self._cancel_running(run_id, run)
+            self._cancel_running(run_id)
             return
         # Older IPC kernels may still start the run. Observe its start
         # without sending a command they cannot decode.
@@ -114,11 +109,7 @@ class ScratchpadRuns(EventAwareExtension):
             # The original command may still start.
             LOGGER.exception("Failed to cancel queued scratchpad")
 
-    def _cancel_running(self, run_id: str, run: _Run) -> None:
-        if run.caller != "pair":
-            # Only Pair opts in to a process-wide interrupt.
-            self.discard(run_id)
-            return
+    def _cancel_running(self, run_id: str) -> None:
         # Let completions from the same batch run first. A later batch
         # can still race a process-wide interrupt.
         asyncio.get_running_loop().call_soon(self._interrupt, run_id)
@@ -131,5 +122,5 @@ class ScratchpadRuns(EventAwareExtension):
             self.session.kernel_state() == KernelState.RUNNING
             and self.session.kernel_pid() == run.pid
         ):
-            LOGGER.info("Interrupting cancelled %s scratchpad", run.caller)
+            LOGGER.info("Interrupting cancelled Pair scratchpad")
             self.session.try_interrupt()

@@ -13,6 +13,7 @@ import msgspec
 import pytest
 
 from marimo._messaging.input import InputReply
+from marimo._session._venv import MarimoInstallation
 from marimo._session.managers.ipc import construct_kernel_env
 
 
@@ -531,6 +532,8 @@ def test_launch_kernel_handshake_reports_identity(
         ("output", True),
         ("legacy", False),
         ("legacy", True),
+        ("untagged", True),
+        ("failed-upgrade", True),
     ],
 )
 async def test_startup_owns_kernel_process_and_pipes(
@@ -596,7 +599,12 @@ async def test_startup_owns_kernel_process_and_pipes(
     )
     output_ready = tmp_path / "output-ready"
     handshake_ready = tmp_path / "handshake-ready"
-    successful_startup = outcome in ("output", "legacy")
+    successful_startup = outcome in (
+        "output",
+        "legacy",
+        "untagged",
+        "failed-upgrade",
+    )
     if successful_startup:
         child_code = "import sys; sys.stdout.write('x' * 131072)"
         ready = "KERNEL_READY"
@@ -630,14 +638,19 @@ async def test_startup_owns_kernel_process_and_pipes(
     monkeypatch.setattr(
         "marimo._environments.sandbox.NotebookSandbox", lambda *_: sandbox
     )
+    tagged = outcome not in ("untagged", "failed-upgrade")
     if configured:
         monkeypatch.setattr(
             "marimo._session.managers.ipc.get_configured_venv_python",
             lambda *_args, **_kwargs: sys.executable,
         )
         monkeypatch.setattr(
-            "marimo._session.managers.ipc.has_marimo_installed",
-            AsyncMock(return_value=True),
+            "marimo._session.managers.ipc.get_marimo_installation",
+            AsyncMock(
+                return_value=MarimoInstallation(
+                    "0.25.2" if tagged else "0.25.1", tagged
+                )
+            ),
         )
         popen = subprocess.Popen
         # Windows cleanup also uses Popen for taskkill; only replace the kernel.
@@ -671,6 +684,18 @@ async def test_startup_owns_kernel_process_and_pipes(
         config_manager=get_default_config_manager(current_path=None),
         on_notification=notify,
     )
+    if outcome == "failed-upgrade":
+        from marimo._environments.uv import UvCommandError
+
+        config = manager.config_manager.get_config(hide_secrets=False)
+        config.venv.writable = True
+        monkeypatch.setattr(
+            manager.config_manager, "get_config", lambda **_: config
+        )
+        monkeypatch.setattr(
+            "marimo._session._venv.uv_async",
+            AsyncMock(side_effect=UvCommandError(["uv"], 1, "", "offline")),
+        )
     startup = asyncio.create_task(manager.start_kernel())
     try:
         await asyncio.wait_for(started.wait(), 5)
@@ -685,6 +710,7 @@ async def test_startup_owns_kernel_process_and_pipes(
             assert progress.view.startup_progress == expected_progress
             handshake_ready.touch()  # noqa: ASYNC240
             await asyncio.wait_for(startup, 5)
+            assert manager.supports_scratchpad_results is tagged
             assert manager.supports_scratchpad_cancellation is (
                 outcome == "output"
             )
