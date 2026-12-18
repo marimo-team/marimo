@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -27,11 +28,14 @@ from marimo._messaging.serde import serialize_kernel_message
 from marimo._runtime.commands import (
     CancelRunCommand,
     ExecuteCellsCommand,
+    ExecuteScratchpadCommand,
     HTTPRequest,
 )
 from marimo._runtime.scratch import SCRATCH_CELL_ID
 from marimo._server.host.backend import SessionBackend
 from marimo._server.scratchpad import scratchpad_request_metadata
+from marimo._session.extensions.extensions import QueueExtension
+from marimo._session.session import SessionImpl
 from marimo._session.types import KernelExitInfo, KernelState
 from marimo._types.encodable import Encodable
 from marimo._types.ids import CellId_t
@@ -378,24 +382,51 @@ async def test_canceling_a_queued_run_preserves_other_execution(
     await observed.wait_for(be.Done)
 
 
-async def test_submission_failure_is_an_error(
-    manager: FakeManager, observed: Observed, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("cell_run", [False, True])
+async def test_queue_failure_ends_the_run(
+    manager: FakeManager, observed: Observed, cell_run: bool
 ) -> None:
     b = backend(manager, observed)
-    session = manager.next_session
-    b.adopt(RT1, session)
-
-    def failed(*_args: object, **_kwargs: object) -> None:
-        raise RuntimeError("Kernel channel closed")
-
-    monkeypatch.setattr(session, "put_control_request", failed)
-    b.run(protocol.RunId("failed"), "42", request=None)
-    await observed.wait_for(be.Done)
-    # The run says why it failed. No execution exists to carry an error.
-    assert observed.messages[-1] == be.Done(
-        protocol.RunId("failed"), "failed", "Kernel channel closed"
+    queue = MagicMock()
+    # Accept notebook creation and reject the execution command.
+    queue.put_control_request.side_effect = [
+        None,
+        OSError("Kernel channel closed"),
+    ]
+    session = SessionImpl(
+        initialization_id="test",
+        session_consumer=None,
+        session_view=MagicMock(),
+        kernel_manager=MagicMock(),
+        app_file_manager=MagicMock(),
+        config_manager=manager.config_manager,
+        ttl_seconds=None,
+        extensions=[QueueExtension(queue)],
     )
-    assert not any(isinstance(m, be.Planned) for m in observed.messages)
+    b.adopt(RT1, session)
+    observed.messages.clear()
+    run_id = protocol.RunId("failed")
+    if cell_run:
+        b.run_cells(
+            run_id,
+            Document([DocumentCell(protocol.CellId("a"), "42")], {}),
+            [protocol.CellId("a")],
+            request=None,
+        )
+    else:
+        b.run(run_id, "42", request=None)
+
+    await observed.wait_for(be.Done)
+    assert isinstance(
+        queue.put_control_request.call_args.args[0],
+        ExecuteCellsCommand if cell_run else ExecuteScratchpadCommand,
+    )
+    assert observed.messages == [
+        be.Done(run_id, "failed", "Kernel channel closed")
+    ]
+    assert not session.scratchpad_lock.locked()
+    assert b._runs == {}
+    assert b._translators.get(run_id) is None
 
 
 @pytest.mark.parametrize("cell_run", [False, True])
@@ -552,12 +583,10 @@ async def test_running_cells_instantiates_from_the_host_document(
     )
 
 
-@pytest.mark.parametrize("method", ["instantiate", "put_control_request"])
-async def test_cell_submission_failure_ends_the_run(
+async def test_instantiation_failure_ends_the_cell_run(
     manager: FakeManager,
     observed: Observed,
     monkeypatch: pytest.MonkeyPatch,
-    method: str,
 ) -> None:
     b = backend(manager, observed)
     session = manager.next_session
@@ -567,7 +596,7 @@ async def test_cell_submission_failure_ends_the_run(
     def failed(*_args: object, **_kwargs: object) -> None:
         raise RuntimeError("Kernel channel closed")
 
-    monkeypatch.setattr(session, method, failed)
+    monkeypatch.setattr(session, "instantiate", failed)
     b.run_cells(
         protocol.RunId("failed"),
         Document([DocumentCell(protocol.CellId("a"), "42")], {}),
@@ -859,8 +888,9 @@ async def test_interrupting_a_queued_cell_run_cancels_it_in_the_kernel(
     assert b._runs == {}
 
 
+@pytest.mark.parametrize("delivery", ["sent", "failed", "unsupported"])
 async def test_a_cancelled_run_that_starts_anyway_is_interrupted(
-    manager: FakeManager, observed: Observed
+    manager: FakeManager, observed: Observed, delivery: str
 ) -> None:
     b = backend(manager, observed)
     session = manager.next_session
@@ -870,10 +900,22 @@ async def test_a_cancelled_run_that_starts_anyway_is_interrupted(
     b.run_cells(
         protocol.RunId("run-1"), document, [protocol.CellId("a")], request=None
     )
+    session.supports_scratchpad_cancellation = delivery != "unsupported"
+    if delivery == "failed":
+        session.put_control_request = MagicMock(side_effect=OSError("closed"))
     b.cancel(protocol.RunId("run-1"))
     assert session.interrupts == 0
+    if delivery == "failed":
+        session.put_control_request.assert_called_once_with(
+            CancelRunCommand(run_id="run-1"),
+            from_consumer_id=None,
+            require_queue=True,
+        )
+    elif delivery == "unsupported":
+        assert len(session.commands) == 1
+        assert isinstance(session.commands[0], ExecuteCellsCommand)
 
-    # The kernel dequeued the run before the cancellation reached it.
+    # The run can still start if the kernel never received the cancellation.
     for execution_id in ("e1", "e2"):
         session.broadcast(
             ExecutionNotification(

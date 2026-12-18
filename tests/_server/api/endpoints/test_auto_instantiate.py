@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from marimo import _loggers
 from marimo._session.session import SessionImpl
 from tests._server.api.endpoints.ws_helpers import receive_notification
 
@@ -24,6 +25,31 @@ def _create_ws_url(session_id: str) -> str:
 
 class TestAutoInstantiateEditMode:
     """Tests for auto-instantiate in edit mode."""
+
+    def test_reconnect_after_failed_initialization(
+        self,
+        client: TestClient,
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        url = _create_ws_url("retry-initialization")
+        monkeypatch.setattr(_loggers.marimo_logger(), "propagate", True)
+        with (
+            patch.object(
+                SessionImpl,
+                "instantiate",
+                side_effect=OSError("queue unavailable"),
+            ),
+            client.websocket_connect(url) as websocket,
+        ):
+            assert receive_notification(websocket)["data"] == {
+                "op": "kernel-startup-error",
+                "error": "Could not initialize the notebook.",
+            }
+        assert "OSError: queue unavailable" in caplog.text
+
+        with client.websocket_connect(url) as websocket:
+            assert receive_notification(websocket)["op"] == "kernel-ready"
 
     @pytest.mark.parametrize("auto_instantiate", [True, False])
     def test_instantiate_uses_configured_autorun_only_on_first_connection(

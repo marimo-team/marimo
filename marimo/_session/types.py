@@ -221,6 +221,8 @@ class Session(Protocol):
         self,
         request: commands.CommandMessage,
         from_consumer_id: ConsumerId | None,
+        *,
+        require_queue: bool = False,
     ) -> None:
         """Put a control request in the control queue."""
         ...

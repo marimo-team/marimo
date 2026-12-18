@@ -30,6 +30,7 @@ from marimo._messaging.serde import serialize_kernel_message
 from marimo._runtime.commands import (
     CancelRunCommand,
     CommandMessage,
+    CreateNotebookCommand,
     ExecuteScratchpadCommand,
     HTTPRequest,
 )
@@ -258,8 +259,10 @@ class _FakeSession:
         self,
         req: CommandMessage,
         from_consumer_id: object = None,
+        *,
+        require_queue: bool = False,
     ) -> None:
-        del from_consumer_id
+        del from_consumer_id, require_queue
         self.control_requests.append(req)
         if not isinstance(req, ExecuteScratchpadCommand):
             return
@@ -999,10 +1002,12 @@ class TestRunScratchpadCode:
         def spy(
             req: CommandMessage,
             from_consumer_id: object = None,
+            *,
+            require_queue: bool = False,
         ) -> None:
             if isinstance(req, ExecuteScratchpadCommand):
                 lock_held.append(session.scratchpad_lock.locked())
-            original_put(req, from_consumer_id)
+            original_put(req, from_consumer_id, require_queue=require_queue)
 
         session.put_control_request = spy  # type: ignore[method-assign]
 
@@ -1078,6 +1083,68 @@ class TestRunScratchpadCode:
         assert not session.control_requests
         assert not session.attached
         assert not session.scratchpad_lock.locked()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("initialized", [True, False])
+    async def test_queue_error_reaches_caller_and_releases_run(
+        self, initialized: bool
+    ) -> None:
+        from marimo._session.extensions.extensions import QueueExtension
+        from marimo._session.extensions.types import ExtensionRegistry
+        from marimo._session.session import SessionImpl
+
+        session = _FakeSession(auto_complete=False)
+        real = SessionImpl.__new__(SessionImpl)
+        real.extensions = ExtensionRegistry()
+        real._event_bus = session.bus
+        real._closed = False
+        real._instantiated = initialized
+        real.app_file_manager = MagicMock()
+        manager = MagicMock()
+        manager.put_control_request.side_effect = OSError("queue unavailable")
+        queue = QueueExtension(manager)
+        real.extensions.add(queue)
+        with (
+            session.scoped(queue),
+            patch.object(session, "instantiate", real.instantiate),
+            patch.object(
+                session, "put_control_request", real.put_control_request
+            ),
+        ):
+            result = await run_scratchpad_code(
+                session.as_session(),
+                _build_request(),
+                code="pass",
+                server_url="u",
+                auth_token="t",
+                timeout=1,
+            )
+            assert manager.put_control_request.call_count == 1
+            assert real._instantiated is initialized
+            if not initialized:
+                manager.put_control_request.side_effect = None
+                real.instantiate(
+                    InstantiateNotebookRequest(
+                        object_ids=[], values=[], auto_run=False
+                    ),
+                    http_request=None,
+                )
+                assert manager.put_control_request.call_count == 2
+                assert isinstance(
+                    manager.put_control_request.call_args.args[0],
+                    CreateNotebookCommand,
+                )
+        # Registration alone is insufficient once the queue unsubscribes.
+        with pytest.raises(RuntimeError, match="not subscribed"):
+            real.put_control_request(
+                CancelRunCommand(run_id="detached"),
+                from_consumer_id=None,
+                require_queue=True,
+            )
+        assert not result.success
+        assert "Could not submit" in result.errors[0]
+        assert not session.scratchpad_runs._runs
+        assert not session.attached
 
     @pytest.mark.asyncio
     async def test_early_exit_withdraws_unfinished_request(self) -> None:
@@ -1209,6 +1276,38 @@ class TestRunScratchpadCode:
         assert request.meta[SCREENSHOT_FILE_KEY] == "new.py"
 
     @pytest.mark.asyncio
+    async def test_failed_cancel_still_interrupts_a_late_start(self) -> None:
+        session = _FakeSession(auto_complete=False)
+        submit = session.put_control_request
+
+        def put(command: CommandMessage, **_kwargs: object) -> None:
+            if isinstance(command, CancelRunCommand):
+                raise OSError("queue unavailable")
+            submit(command)
+
+        with patch.object(session, "put_control_request", put):
+            async with execute_scratchpad(
+                session.as_session(), code="pass", caller="pair"
+            ):
+                pass
+        session.start(session.run_id)
+        await asyncio.sleep(0)
+        assert session.interrupt_count == 1
+        assert not session.scratchpad_runs._runs
+
+    @pytest.mark.asyncio
+    async def test_failed_submission_detaches_before_streaming(self) -> None:
+        session = _FakeSession()
+        with patch.object(session, "put_control_request", side_effect=OSError):
+            async with execute_scratchpad(
+                session.as_session(), code="pass", caller="pair"
+            ) as listener:
+                assert not session.attached
+                assert not session.scratchpad_runs._runs
+                assert not session.scratchpad_lock.locked()
+                assert "Could not submit" in await anext(listener.stream())
+
+    @pytest.mark.asyncio
     async def test_waiting_cancellations_share_one_subscription(self) -> None:
         session = _FakeSession(auto_complete=False)
         for _ in range(5):
@@ -1234,6 +1333,16 @@ class TestRunScratchpadCode:
         await asyncio.sleep(0)
         assert not session.attached
         assert session.interrupt_count == 0
+
+    @pytest.mark.asyncio
+    async def test_submission_failure_wins_over_expired_deadline(self) -> None:
+        listener = ScratchCellListener(run_id=_TEST_RUN_ID)
+        listener.fail("Kernel unavailable")
+        with patch(
+            "marimo._server.scratchpad.asyncio", wraps=asyncio
+        ) as clock:
+            assert await listener.wait(timeout=0)
+            clock.sleep.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_completion_at_deadline_still_flushes_console(self) -> None:

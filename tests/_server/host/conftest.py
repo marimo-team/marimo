@@ -27,6 +27,7 @@ class FakeSession:
 
     def __init__(self, path: str | None = "/ws/forecasts.py") -> None:
         self.scratchpad_lock = asyncio.Lock()
+        self.supports_scratchpad_cancellation = True
         self.event_bus = SessionEventBus()
         self.consumers: list[tuple[SessionConsumer, bool]] = []
         self.commands: list[Any] = []
@@ -70,8 +71,14 @@ class FakeSession:
         del http_request
         self.instantiations.append(request)
 
-    def put_control_request(self, request: Any, from_consumer_id: Any) -> None:
-        del from_consumer_id
+    def put_control_request(
+        self,
+        request: Any,
+        from_consumer_id: Any,
+        *,
+        require_queue: bool = False,
+    ) -> None:
+        del from_consumer_id, require_queue
         self.commands.append(request)
         self.submitted.set()
 

@@ -415,6 +415,8 @@ class SessionImpl(Session):
         self,
         request: commands.CommandMessage,
         from_consumer_id: ConsumerId | None,
+        *,
+        require_queue: bool = False,
     ) -> None:
         """Put a control request in the control queue.
 
@@ -430,7 +432,12 @@ class SessionImpl(Session):
                 required_capability(type(request)).value,
             )
             return
-        self._event_bus.emit_received_command(self, request, from_consumer_id)
+        queue = self.extensions.get(QueueExtension) if require_queue else None
+        if require_queue and (queue is None or self._closed):
+            raise RuntimeError("The kernel queue is unavailable")
+        self._event_bus.emit_received_command(
+            self, request, from_consumer_id, required=queue
+        )
 
     def _consumer_may_issue(
         self,
@@ -549,7 +556,7 @@ class SessionImpl(Session):
         http_request: HTTPRequest | None,
         execution_requests: Sequence[ExecuteCellCommand] | None = None,
     ) -> None:
-        """Submit initialization once per kernel. Retry failed submissions."""
+        """Initialize once per kernel. Retry if queue submission failed."""
         if self._instantiated:
             return
         app = self.app_file_manager.app
@@ -577,6 +584,7 @@ class SessionImpl(Session):
                 request=http_request,
             ),
             from_consumer_id=None,
+            require_queue=True,
         )
 
         self._instantiated = True

@@ -113,6 +113,7 @@ class ScratchpadRuns(EventAwareExtension):
             self.session.put_control_request(
                 CancelRunCommand(run_id=run_id),
                 from_consumer_id=None,
+                require_queue=True,
             )
         except Exception:
             # The original command may still start.
