@@ -4,6 +4,7 @@ import type { Effect, Stream } from "effect";
 import type { HttpApiClient } from "effect/http-api";
 import { expectTypeOf } from "vitest";
 import { defineFeature } from "../experimental/defineFeature.ts";
+import { derive } from "../model/Events.ts";
 import type * as Host from "../Host.ts";
 import type * as Notebook from "../Notebook.ts";
 import * as S from "../Schemas.ts";
@@ -89,6 +90,20 @@ const runtime = {
   streams: ["notebook"],
   put: S.Runtime,
 } as const;
+
+export function checkRemovalEvents(enabled: boolean) {
+  const { NotebookStreamEvent } = derive([
+    { ...runtime, kind: "always", delete: true },
+    { ...runtime, kind: "conditional", delete: enabled },
+    { ...runtime, kind: "disabled", delete: false },
+    runtime,
+  ]);
+  type Name = typeof NotebookStreamEvent.Type.event;
+  expectTypeOf<Extract<Name, `${string}.removed`>>().toEqualTypeOf<
+    "always.removed" | "conditional.removed"
+  >();
+}
+
 // @ts-expect-error A leftover removable flag would silently drop runtime.removed.
 defineFeature({ objects: [{ ...runtime, removable: true }] });
 // @ts-expect-error Removal requires an id on the full record.
