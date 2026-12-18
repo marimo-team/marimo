@@ -4,7 +4,7 @@ from __future__ import annotations
 import datetime
 import decimal
 from dataclasses import replace
-from functools import reduce
+from functools import partial, reduce
 from typing import TYPE_CHECKING, Any, assert_never, overload
 
 import narwhals.stable.v2 as nw
@@ -84,6 +84,17 @@ def convert_value(v: Any, converter: Callable[[str], Any]) -> Any:
     if v is None:
         return None
     return converter(str(v))
+
+
+def _pandas_nullable_columns(df: Any) -> frozenset[str]:
+    """Columns whose pandas dtype carries `NA` rather than a sentinel."""
+    import pandas as pd
+
+    return frozenset(
+        name
+        for name, dtype in df.dtypes.items()
+        if pd.api.types.is_extension_array_dtype(dtype)
+    )
 
 
 class NarwhalsTransformHandler(TransformHandler[DataFrame]):
@@ -737,7 +748,10 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
     ) -> str | None:
         native_df = df.to_native()
         if nw.dependencies.is_pandas_dataframe(native_df):
-            printer = python_print_pandas
+            printer = partial(
+                python_print_pandas,
+                nullable_columns=_pandas_nullable_columns(native_df),
+            )
         elif _is_polars_dataframe_or_lazyframe(native_df):
             printer = python_print_polars
         elif nw.dependencies.is_pyarrow_table(
