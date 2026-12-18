@@ -1,6 +1,7 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import { python } from "@codemirror/lang-python";
+import { forceParsing } from "@codemirror/language";
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -40,6 +41,12 @@ describe("expandSelection / shrinkSelection", () => {
     ],
     ["f()", ")", [")", "()", "f()"]],
     ["a[1:n]", "1", ["1", "1:n", "[1:n]", "a[1:n]"]],
+    // The opening bracket is not the node's first child here.
+    [
+      "from m import (a, b)",
+      "a",
+      ["a", "a, b", "(a, b)", "from m import (a, b)"],
+    ],
     ["a[b[0]:]", "0", ["0", "[0]", "b[0]", "b[0]:", "[b[0]:]", "a[b[0]:]"]],
     [
       '{"k": [1, 2]}',
@@ -88,6 +95,35 @@ describe("expandSelection / shrinkSelection", () => {
     expandSelection(view);
     view.dispatch({ selection: { anchor: 0 } });
     expect(shrinkSelection(view)).toBe(false);
+  });
+
+  it("expands a column selection in a long list quickly", () => {
+    const rows = 2000;
+    const doc = `xs = [\n${"    x,\n".repeat(rows)}]`;
+    const { view, selected } = setup(
+      doc,
+      EditorSelection.create(
+        Array.from({ length: rows }, (_, i) =>
+          EditorSelection.cursor(doc.indexOf("x,") + i * "    x,\n".length),
+        ),
+      ),
+    );
+    // CodeMirror parses big docs lazily: without the full tree, expand misses
+    // the list. Unlike ensureSyntaxTree, this also updates view.state.
+    expect(forceParsing(view, doc.length, 10_000)).toBe(true);
+    const before = view.state.selection;
+    expandSelection(view);
+    expect(selected().every((s) => s === "x")).toBe(true);
+
+    const start = performance.now();
+    expandSelection(view);
+    const elapsed = performance.now() - start;
+
+    expect(selected()).toEqual([doc.slice(doc.indexOf("[") + 1, -1)]);
+    expect(elapsed).toBeLessThan(500);
+    shrinkSelection(view);
+    shrinkSelection(view);
+    expect(view.state.selection.eq(before)).toBe(true);
   });
 
   it("keeps the history forgotten after a failed shrink", () => {
