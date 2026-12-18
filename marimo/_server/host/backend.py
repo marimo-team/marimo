@@ -441,9 +441,10 @@ class SessionBackend(SessionConsumer):
         elif run.translator.started:
             run.session.try_interrupt()
         else:
-            # The kernel drops a queued run when the cancellation reaches it.
-            # One that started first is interrupted on its next report.
+            # Keep watching for a late start even on older kernels.
             run.interrupt_requested = True
+            if not run.session.supports_scratchpad_cancellation:
+                return
             try:
                 run.session.put_control_request(
                     CancelRunCommand(run_id=run_id),

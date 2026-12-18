@@ -888,9 +888,9 @@ async def test_interrupting_a_queued_cell_run_cancels_it_in_the_kernel(
     assert b._runs == {}
 
 
-@pytest.mark.parametrize("queue_failure", [False, True])
+@pytest.mark.parametrize("delivery", ["sent", "failed", "unsupported"])
 async def test_a_cancelled_run_that_starts_anyway_is_interrupted(
-    manager: FakeManager, observed: Observed, queue_failure: bool
+    manager: FakeManager, observed: Observed, delivery: str
 ) -> None:
     b = backend(manager, observed)
     session = manager.next_session
@@ -900,18 +900,22 @@ async def test_a_cancelled_run_that_starts_anyway_is_interrupted(
     b.run_cells(
         protocol.RunId("run-1"), document, [protocol.CellId("a")], request=None
     )
-    if queue_failure:
+    session.supports_scratchpad_cancellation = delivery != "unsupported"
+    if delivery == "failed":
         session.put_control_request = MagicMock(side_effect=OSError("closed"))
     b.cancel(protocol.RunId("run-1"))
     assert session.interrupts == 0
-    if queue_failure:
+    if delivery == "failed":
         session.put_control_request.assert_called_once_with(
             CancelRunCommand(run_id="run-1"),
             from_consumer_id=None,
             require_queue=True,
         )
+    elif delivery == "unsupported":
+        assert len(session.commands) == 1
+        assert isinstance(session.commands[0], ExecuteCellsCommand)
 
-    # The kernel dequeued the run before the cancellation reached it.
+    # The run can still start if the kernel never received the cancellation.
     for execution_id in ("e1", "e2"):
         session.broadcast(
             ExecutionNotification(
