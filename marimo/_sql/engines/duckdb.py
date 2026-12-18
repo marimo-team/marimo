@@ -75,29 +75,6 @@ class _CatalogSchema:
     path: tuple[str, ...]
 
 
-def _dedupe_columns(columns: list[str]) -> list[str]:
-    """Append `_1`, `_2`, ... to repeated column names, the way DuckDB does."""
-    seen: dict[str, int] = {}
-    taken = set(columns)
-    names: list[str] = []
-    for column in columns:
-        if column in seen:
-            index = seen[column] + 1
-            while f"{column}_{index}" in taken:
-                index += 1
-            seen[column] = index
-            taken.add(f"{column}_{index}")
-            names.append(f"{column}_{index}")
-        else:
-            seen[column] = 0
-            names.append(column)
-    return names
-
-
-def _quote_identifier(identifier: str) -> str:
-    return '"' + identifier.replace('"', '""') + '"'
-
-
 def _unique_columns(
     relation: duckdb.DuckDBPyRelation,
 ) -> duckdb.DuckDBPyRelation:
@@ -105,21 +82,14 @@ def _unique_columns(
 
     A join over tables that share a column name returns that name more than
     once. DuckDB keeps both, while polars rejects the frame with a
-    DuplicateError, so the duplicates are aliased (id, id_1, ...) in a
-    projection before conversion.
+    DuplicateError, so the relation is projected first: DuckDB's own projection
+    renames the repeats (id, id_1, ...), which keeps the frame's column names
+    identical to `relation.pl()`.
     """
-    columns = list(relation.columns)
-    names = _dedupe_columns(columns)
-    if names == columns:
+    columns = relation.columns
+    if len(columns) == len(set(columns)):
         return relation
-
-    # Positional references ("#1", "#2", ...) are used instead of the column
-    # names because a repeated name would be ambiguous inside the projection.
-    projection = ", ".join(
-        f"#{position} AS {_quote_identifier(name)}"
-        for position, name in enumerate(names, start=1)
-    )
-    return relation.project(projection)
+    return relation.project("*")
 
 
 class DuckDBEngine(SQLConnection[Optional["duckdb.DuckDBPyConnection"]]):
@@ -193,7 +163,9 @@ class DuckDBEngine(SQLConnection[Optional["duckdb.DuckDBPyConnection"]]):
             import polars as pl
 
             try:
-                result: object = relation.pl(batch_size=100_000, lazy=True)
+                result: object = _unique_columns(relation).pl(
+                    batch_size=100_000, lazy=True
+                )
             except (TypeError, ImportError, ModuleNotFoundError):
                 return to_polars().lazy()
             if isinstance(result, pl.LazyFrame):
