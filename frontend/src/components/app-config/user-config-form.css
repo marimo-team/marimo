@@ -26,8 +26,14 @@
   margin: 0;
 }
 
+.user-config-form .settings-field,
 .user-config-form :has(> .setting-modified) {
   position: relative;
+}
+
+/* Include the description when it sits outside the checkbox row. */
+.user-config-form .settings-field > .settings-row:has(> [role="checkbox"]) {
+  position: static;
 }
 
 .user-config-form .setting-modified {
