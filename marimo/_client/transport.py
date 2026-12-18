@@ -1,7 +1,8 @@
 # Copyright 2026 Marimo. All rights reserved.
 """Send independent HTTP requests with the Python standard library.
 
-A command owns its connection until the reply has been read.
+A command owns its connection until the reply has been read. A subscription
+owns its connection until the caller leaves the event stream.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ import asyncio
 import http.client
 import socket
 from collections.abc import AsyncIterator, Callable
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import (
     AbstractAsyncContextManager,
     ExitStack,
@@ -36,11 +38,12 @@ class Request:
 
 @dataclass(frozen=True)
 class Response:
-    """The HTTP status, content type and body of a reply."""
+    """A buffered reply, or a stream of bytes for an event subscription."""
 
     status: int
     content_type: str
     content: bytes = b""
+    stream: AsyncIterator[bytes] | None = None
 
     @property
     def media_type(self) -> str:
@@ -55,6 +58,7 @@ HTTP_ERRORS = (OSError, http.client.HTTPException)
 async def send(request: Request) -> AsyncIterator[Response]:
     """Open one connection, without following redirects or replaying a request."""
     url = request.url
+    streaming = request.headers.get("Accept") == "text/event-stream"
     stack = ExitStack()
     stopped = Event()
     sock: socket.socket | None = None
@@ -91,9 +95,39 @@ async def send(request: Request) -> AsyncIterator[Response]:
             with suppress(OSError):
                 sock.shutdown(socket.SHUT_RDWR)
 
+    if not streaming:
+        try:
+            response = await asyncio.to_thread(command)
+        except asyncio.CancelledError:
+            interrupt()
+            raise
+        yield response
+        return
+
+    # An idle stream must never occupy a shared worker needed to submit work.
+    pool = ThreadPoolExecutor(
+        max_workers=1, thread_name_prefix="marimo-events"
+    )
+    loop = asyncio.get_running_loop()
     try:
-        response = await asyncio.to_thread(command)
-    except asyncio.CancelledError:
+        reply = await loop.run_in_executor(pool, connect)
+        content_type = reply.getheader("Content-Type", "")
+        if reply.status != 200:
+            body = await loop.run_in_executor(pool, reply.read)
+            yield Response(reply.status, content_type, body)
+            return
+        assert sock is not None
+        sock.settimeout(45)
+
+        async def chunks() -> AsyncIterator[bytes]:
+            while chunk := await loop.run_in_executor(
+                pool, reply.read1, 65536
+            ):
+                yield chunk
+
+        yield Response(reply.status, content_type, stream=chunks())
+    finally:
         interrupt()
-        raise
-    yield response
+        # Close the buffered reader on its own thread, after any pending read.
+        pool.submit(stack.close)
+        pool.shutdown(wait=False)
