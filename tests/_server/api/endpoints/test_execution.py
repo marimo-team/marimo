@@ -18,6 +18,7 @@ from marimo._code_mode.screenshot_meta import (
     SCREENSHOT_SERVER_URL_KEY,
 )
 from marimo._config.manager import get_default_config_manager
+from marimo._core.code import code_fingerprint
 from marimo._messaging.cell_output import CellOutput
 from marimo._messaging.notification import (
     CellNotification,
@@ -100,7 +101,11 @@ def _record_scratchpad(
         if isinstance(req, ExecuteScratchpadCommand):
             session.notify(
                 ExecutionNotification(
-                    "attempt", SCRATCH_CELL_ID, req.run_id, "planned"
+                    "attempt",
+                    SCRATCH_CELL_ID,
+                    req.run_id,
+                    "planned",
+                    code_fingerprint=code_fingerprint(req.code),
                 ),
                 from_consumer_id=None,
             )

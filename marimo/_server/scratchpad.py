@@ -12,7 +12,6 @@ from uuid import uuid4
 
 from anyio.lowlevel import checkpoint
 
-from marimo import _loggers
 from marimo._ai._tools.types import CodeExecutionResult
 from marimo._code_mode.screenshot_meta import (
     SCREENSHOT_AUTH_TOKEN_KEY,
@@ -48,7 +47,6 @@ if TYPE_CHECKING:
     from marimo._session.session import Session
     from marimo._types.encodable import Encodable
 
-LOGGER = _loggers.marimo_logger()
 
 EXECUTION_TIMEOUT = (
     30.0  # seconds — used only by wait(); stream() has no timeout
