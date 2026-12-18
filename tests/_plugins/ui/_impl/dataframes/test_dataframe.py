@@ -1247,3 +1247,156 @@ def test_dataframe_get_size_bytes_rpc_returns_none_on_serialization_failure() ->
 
     assert isinstance(resp, GetSizeBytesResponse)
     assert resp.size_bytes is None
+
+
+@pytest.mark.skipif(
+    not DependencyManager.polars.has(), reason="polars not installed"
+)
+@pytest.mark.parametrize("lazy", [False, True])
+@pytest.mark.parametrize(
+    ("data_type", "expected_values"),
+    [
+        ("int64", [1, 2, None]),
+        ("float64", [1.0, 2.0, None]),
+        ("bool", ["1", "2", "n/a"]),
+    ],
+)
+def test_dataframe_polars_column_conversion_ignore_errors(
+    lazy: bool,
+    data_type: str,
+    expected_values: list[int | float | str | None],
+) -> None:
+    import polars as pl
+    import polars.testing as pl_testing
+
+    original = pl.DataFrame({"units": ["1", "2", "n/a"]})
+    source = original.lazy() if lazy else original
+    subject = ui.dataframe(source)
+
+    subject._update(
+        {
+            "transforms": [
+                {
+                    "type": "column_conversion",
+                    "column_id": "units",
+                    "data_type": data_type,
+                    "errors": "ignore",
+                }
+            ]
+        }
+    )
+
+    assert subject._error is None
+    response = subject._get_dataframe(EmptyArgs())
+    assert response.python_code is not None
+
+    expected = pl.DataFrame({"units": expected_values})
+    value = subject.value
+    collected = value.collect() if isinstance(value, pl.LazyFrame) else value
+    pl_testing.assert_frame_equal(collected, expected)
+
+    namespace: dict[str, Any] = {"pl": pl, subject._dataframe_name: source}
+    exec(response.python_code, namespace)
+    generated = namespace[f"{subject._dataframe_name}_next"]
+    if isinstance(generated, pl.LazyFrame):
+        generated = generated.collect()
+    pl_testing.assert_frame_equal(generated, expected)
+
+
+@pytest.mark.skipif(
+    not DependencyManager.pandas.has() or not DependencyManager.pyarrow.has(),
+    reason="pandas or pyarrow not installed",
+)
+@pytest.mark.parametrize("backend", ["pandas", "pyarrow"])
+@pytest.mark.parametrize("data_type", ["int64", "float64"])
+def test_dataframe_pandas_and_pyarrow_column_conversion_ignore_errors(
+    backend: str, data_type: str
+) -> None:
+    import pandas as pd
+    import pyarrow as pa
+
+    df: Any = (
+        pd.DataFrame({"units": ["1", "2", "n/a"]})
+        if backend == "pandas"
+        else pa.table({"units": ["1", "2", "n/a"]})
+    )
+    subject = ui.dataframe(df)
+    subject._update(
+        {
+            "transforms": [
+                {
+                    "type": "column_conversion",
+                    "column_id": "units",
+                    "data_type": data_type,
+                    "errors": "ignore",
+                }
+            ]
+        }
+    )
+
+    assert subject._error is None
+    subject._get_dataframe(EmptyArgs())
+    if backend == "pandas":
+        assert list(subject.value["units"]) == ["1", "2", "n/a"]
+    else:
+        assert subject.value["units"].to_pylist() == ["1", "2", "n/a"]
+
+
+@pytest.mark.skipif(
+    not DependencyManager.polars.has(), reason="polars not installed"
+)
+@pytest.mark.parametrize("lazy", [False, True])
+def test_dataframe_polars_column_conversion_overflow_and_date_to_bool(
+    lazy: bool,
+) -> None:
+    import datetime
+
+    import polars as pl
+    import polars.testing as pl_testing
+
+    int_df = pl.DataFrame({"x": [-1, 0, 5, 300, None]})
+    int_subject = ui.dataframe(int_df.lazy() if lazy else int_df)
+    int_subject._update(
+        {
+            "transforms": [
+                {
+                    "type": "column_conversion",
+                    "column_id": "x",
+                    "data_type": "uint8",
+                    "errors": "ignore",
+                }
+            ]
+        }
+    )
+    assert int_subject._error is None
+    int_val = int_subject.value
+    int_collected = (
+        int_val.collect() if isinstance(int_val, pl.LazyFrame) else int_val
+    )
+    pl_testing.assert_frame_equal(
+        int_collected,
+        pl.DataFrame(
+            {"x": pl.Series("x", [None, 0, 5, None, None], dtype=pl.UInt8)}
+        ),
+    )
+
+    date_df = pl.DataFrame({"d": [datetime.date(2026, 1, 1), None]})
+    date_subject = ui.dataframe(date_df.lazy() if lazy else date_df)
+    date_subject._update(
+        {
+            "transforms": [
+                {
+                    "type": "column_conversion",
+                    "column_id": "d",
+                    "data_type": "bool",
+                    "errors": "ignore",
+                }
+            ]
+        }
+    )
+    assert date_subject._error is None
+    date_val = date_subject.value
+    date_collected = (
+        date_val.collect() if isinstance(date_val, pl.LazyFrame) else date_val
+    )
+    pl_testing.assert_frame_equal(date_collected, date_df)

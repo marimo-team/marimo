@@ -2085,3 +2085,185 @@ class TestCombinedTransforms:
 
         self._test_transforms(pd_df, transforms)
         self._test_transforms(pl_df, transforms)
+
+
+@pytest.mark.skipif(
+    not DependencyManager.polars.has(), reason="polars not installed"
+)
+@pytest.mark.parametrize("lazy", [False, True])
+@pytest.mark.parametrize("errors", ["raise", "ignore"])
+@pytest.mark.parametrize(
+    ("column", "other_column"),
+    [
+        ("units", "other"),
+        ("^other$", "other"),
+        ("*", "other"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("data_type", "expected_values"),
+    [
+        ("int64", [1, 2, None, None]),
+        ("float64", [1.0, 2.0, None, None]),
+        ("bool", ["1", "2", "n/a", None]),
+    ],
+)
+def test_polars_column_conversion_error_handling_matches_runtime(
+    lazy: bool,
+    errors: Literal["raise", "ignore"],
+    column: str,
+    other_column: str,
+    data_type: str,
+    expected_values: list[int | float | str | None],
+) -> None:
+    import polars as pl
+    import polars.testing as pl_testing
+
+    original = pl.DataFrame(
+        {
+            column: ["1", "2", "n/a", None],
+            other_column: ["a", "b", "c", None],
+        }
+    )
+    source = original.lazy() if lazy else original
+    transform = ColumnConversionTransform(
+        type=TransformType.COLUMN_CONVERSION,
+        column_id=column,
+        data_type=data_type,
+        errors=errors,
+    )
+
+    def runtime() -> pl.DataFrame:
+        return (
+            NarwhalsTransformHandler.handle_column_conversion(
+                nw.from_native(source).lazy(), transform
+            )
+            .collect()
+            .to_native()
+        )
+
+    def generated() -> pl.DataFrame:
+        namespace = {"pl": pl, "df": source}
+        exec(
+            python_print_transforms(
+                "df", original.columns, [transform], python_print_polars
+            ),
+            namespace,
+        )
+        result = namespace["df_next"]
+        return result.collect() if lazy else result
+
+    for convert, error_types in (
+        (
+            runtime,
+            (nw.exceptions.ComputeError, nw.exceptions.InvalidOperationError),
+        ),
+        (
+            generated,
+            (pl.exceptions.ComputeError, pl.exceptions.InvalidOperationError),
+        ),
+    ):
+        if errors == "raise":
+            with pytest.raises(error_types):
+                convert()
+        else:
+            pl_testing.assert_frame_equal(
+                convert(),
+                original.with_columns(
+                    pl.Series("converted", expected_values).alias(column)
+                ),
+            )
+
+
+@pytest.mark.skipif(
+    not DependencyManager.polars.has(), reason="polars not installed"
+)
+@pytest.mark.parametrize("errors", ["raise", "ignore"])
+@pytest.mark.parametrize(
+    ("data_type", "input_values", "expected_values"),
+    [
+        ("int_64", ["1", "2"], [1, 2]),
+        ("float_64", ["1.5", "2.5"], [1.5, 2.5]),
+        ("BOOL", [1, 0], [True, False]),
+    ],
+)
+def test_polars_column_conversion_normalized_dtype_variants(
+    errors: Literal["raise", "ignore"],
+    data_type: str,
+    input_values: list[str | int],
+    expected_values: list[int | float | bool],
+) -> None:
+    import polars as pl
+    import polars.testing as pl_testing
+
+    original = pl.DataFrame({"a": input_values})
+    transform = ColumnConversionTransform(
+        type=TransformType.COLUMN_CONVERSION,
+        column_id="a",
+        data_type=data_type,
+        errors=errors,
+    )
+    runtime = (
+        NarwhalsTransformHandler.handle_column_conversion(
+            nw.from_native(original).lazy(), transform
+        )
+        .collect()
+        .to_native()
+    )
+    namespace: dict[str, Any] = {"pl": pl, "df": original}
+    exec(
+        python_print_transforms(
+            "df", original.columns, [transform], python_print_polars
+        ),
+        namespace,
+    )
+    expected = pl.DataFrame({"a": expected_values})
+    pl_testing.assert_frame_equal(runtime, expected)
+    pl_testing.assert_frame_equal(namespace["df_next"], expected)
+
+
+@pytest.mark.skipif(
+    not DependencyManager.polars.has(), reason="polars not installed"
+)
+@pytest.mark.parametrize("lazy", [False, True])
+@pytest.mark.parametrize(
+    "data_type", ["int64", "float64", "bool", "date", "datetime64"]
+)
+def test_polars_struct_with_nulls_ignore_errors_no_panic(
+    lazy: bool,
+    data_type: str,
+) -> None:
+    import polars as pl
+    import polars.testing as pl_testing
+
+    original = pl.DataFrame(
+        {"a": pl.Series([{"x": 1}, None], dtype=pl.Struct({"x": pl.Int64}))}
+    )
+    source = original.lazy() if lazy else original
+    transform = ColumnConversionTransform(
+        type=TransformType.COLUMN_CONVERSION,
+        column_id="a",
+        data_type=data_type,
+        errors="ignore",
+    )
+
+    runtime = (
+        NarwhalsTransformHandler.handle_column_conversion(
+            nw.from_native(source).lazy(), transform
+        )
+        .collect()
+        .to_native()
+    )
+    namespace: dict[str, Any] = {"pl": pl, "df": source}
+    exec(
+        python_print_transforms(
+            "df", original.columns, [transform], python_print_polars
+        ),
+        namespace,
+    )
+    generated = namespace["df_next"]
+    if lazy:
+        generated = generated.collect()
+
+    pl_testing.assert_frame_equal(runtime, original)
+    pl_testing.assert_frame_equal(generated, original)

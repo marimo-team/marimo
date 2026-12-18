@@ -3418,3 +3418,195 @@ class TestTransformHandler:
         )
         result = apply(df, transform)
         assert df_size(result) == 3
+
+
+class TestColumnConversionErrors:
+    @staticmethod
+    @pytest.mark.parametrize("lazy", [False, True])
+    @pytest.mark.parametrize(
+        ("data_type", "expected_values"),
+        [
+            ("int64", [1, 2, None, None]),
+            ("float64", [1.0, 2.0, None, None]),
+        ],
+    )
+    def test_polars_text_to_numeric_ignore_and_raise(
+        lazy: bool,
+        data_type: str,
+        expected_values: list[int | float | None],
+    ) -> None:
+        pl = pytest.importorskip("polars")
+        import polars.testing as pl_testing
+
+        original = pl.DataFrame({"units": ["1", "2", "n/a", None]})
+        source = original.lazy() if lazy else original
+
+        ignore_transform = ColumnConversionTransform(
+            type=TransformType.COLUMN_CONVERSION,
+            column_id="units",
+            data_type=data_type,
+            errors="ignore",
+        )
+        result = apply(source, ignore_transform)
+        assert isinstance(result, pl.LazyFrame) == lazy
+        collected = (
+            result.collect() if isinstance(result, pl.LazyFrame) else result
+        )
+        pl_testing.assert_frame_equal(
+            collected,
+            pl.DataFrame({"units": expected_values}),
+        )
+
+        raise_transform = ColumnConversionTransform(
+            type=TransformType.COLUMN_CONVERSION,
+            column_id="units",
+            data_type=data_type,
+            errors="raise",
+        )
+
+        def run_raise() -> object:
+            res_raise = apply(source, raise_transform)
+            return (
+                res_raise.collect()
+                if isinstance(res_raise, pl.LazyFrame)
+                else res_raise
+            )
+
+        with pytest.raises(
+            (
+                nw.exceptions.ComputeError,
+                nw.exceptions.InvalidOperationError,
+                pl.exceptions.ComputeError,
+                pl.exceptions.InvalidOperationError,
+            )
+        ):
+            run_raise()
+
+    @staticmethod
+    @pytest.mark.parametrize("lazy", [False, True])
+    def test_polars_text_to_bool_unsupported_cast(lazy: bool) -> None:
+        pl = pytest.importorskip("polars")
+        import polars.testing as pl_testing
+
+        original = pl.DataFrame({"units": ["1", "2", "n/a", None]})
+        source = original.lazy() if lazy else original
+
+        ignore_transform = ColumnConversionTransform(
+            type=TransformType.COLUMN_CONVERSION,
+            column_id="units",
+            data_type="bool",
+            errors="ignore",
+        )
+        result = apply(source, ignore_transform)
+        assert isinstance(result, pl.LazyFrame) == lazy
+        collected = (
+            result.collect() if isinstance(result, pl.LazyFrame) else result
+        )
+        pl_testing.assert_frame_equal(collected, original)
+
+        raise_transform = ColumnConversionTransform(
+            type=TransformType.COLUMN_CONVERSION,
+            column_id="units",
+            data_type="bool",
+            errors="raise",
+        )
+
+        def run_raise() -> object:
+            res_raise = apply(source, raise_transform)
+            return (
+                res_raise.collect()
+                if isinstance(res_raise, pl.LazyFrame)
+                else res_raise
+            )
+
+        with pytest.raises(
+            (
+                nw.exceptions.ComputeError,
+                nw.exceptions.InvalidOperationError,
+                pl.exceptions.ComputeError,
+                pl.exceptions.InvalidOperationError,
+            )
+        ):
+            run_raise()
+
+    @staticmethod
+    @pytest.mark.parametrize("lazy", [False, True])
+    def test_polars_int_overflow_and_date_to_bool(lazy: bool) -> None:
+        pl = pytest.importorskip("polars")
+        import polars.testing as pl_testing
+
+        # Integer overflow: int64 -> uint8
+        int_df = pl.DataFrame({"x": [-1, 0, 5, 300, None]})
+        int_source = int_df.lazy() if lazy else int_df
+        res_uint = apply(
+            int_source,
+            ColumnConversionTransform(
+                type=TransformType.COLUMN_CONVERSION,
+                column_id="x",
+                data_type="uint8",
+                errors="ignore",
+            ),
+        )
+        collected_uint = (
+            res_uint.collect()
+            if isinstance(res_uint, pl.LazyFrame)
+            else res_uint
+        )
+        pl_testing.assert_frame_equal(
+            collected_uint,
+            pl.DataFrame(
+                {"x": pl.Series("x", [None, 0, 5, None, None], dtype=pl.UInt8)}
+            ),
+        )
+
+        # Unsupported cast: date -> bool
+        date_df = pl.DataFrame({"d": [date(2026, 1, 1), None]})
+        date_source = date_df.lazy() if lazy else date_df
+        res_date_bool = apply(
+            date_source,
+            ColumnConversionTransform(
+                type=TransformType.COLUMN_CONVERSION,
+                column_id="d",
+                data_type="bool",
+                errors="ignore",
+            ),
+        )
+        collected_date_bool = (
+            res_date_bool.collect()
+            if isinstance(res_date_bool, pl.LazyFrame)
+            else res_date_bool
+        )
+        pl_testing.assert_frame_equal(collected_date_bool, date_df)
+
+    @staticmethod
+    @pytest.mark.parametrize("data_type", ["int64", "float64"])
+    @pytest.mark.parametrize(
+        "df",
+        create_test_dataframes(
+            {"units": ["1", "2", "n/a", None]},
+            include=["pandas", "pyarrow"],
+        ),
+    )
+    def test_pandas_and_pyarrow_text_to_numeric_ignore_and_raise(
+        df: DataFrameType,
+        data_type: str,
+    ) -> None:
+        import pyarrow as pa
+
+        ignore_transform = ColumnConversionTransform(
+            type=TransformType.COLUMN_CONVERSION,
+            column_id="units",
+            data_type=data_type,
+            errors="ignore",
+        )
+        result = apply(df, ignore_transform)
+        assert_frame_equal(result, df)
+
+        raise_transform = ColumnConversionTransform(
+            type=TransformType.COLUMN_CONVERSION,
+            column_id="units",
+            data_type=data_type,
+            errors="raise",
+        )
+        with pytest.raises((ValueError, pa.ArrowInvalid)):
+            apply(df, raise_transform)
