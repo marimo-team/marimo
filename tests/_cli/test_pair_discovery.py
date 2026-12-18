@@ -1,6 +1,8 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import io
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -94,6 +96,34 @@ def test_listing_keeps_only_running_notebooks_and_closes_the_snapshot(
         }
     )
     response.close.assert_called_once()
+
+
+def test_concurrent_hosts_use_prebuilt_decoders(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data = catalog()
+    ready = threading.Barrier(2)
+
+    def open_response(**_: object) -> io.BytesIO:
+        ready.wait(timeout=5)
+        return io.BytesIO(data)
+
+    # Catch lazy type resolution even if another test warmed msgspec's cache.
+    def unexpected_decode(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("Discovery workers must use prebuilt decoders")
+
+    monkeypatch.setattr(discovery, "open_response", open_response)
+    monkeypatch.setattr(msgspec.json, "decode", unexpected_decode)
+    monkeypatch.setattr(msgspec.json, "Decoder", unexpected_decode)
+    hosts = [
+        HostEndpoint(f"http://127.0.0.1:{port}", "secret")
+        for port in (2718, 2719)
+    ]
+    result = discovery.list_running_notebooks(hosts)
+    assert result.warnings == []
+    assert [(n.id, n.url) for n in result.notebooks] == [
+        (name, host.url) for name in ("live", "untitled") for host in hosts
+    ]
 
 
 @pytest.mark.parametrize("failure", ["incomplete", "malformed", "timeout"])
