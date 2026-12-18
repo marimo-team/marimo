@@ -1613,6 +1613,82 @@ class TestTransformHandler:
         ("df", "expected"),
         [
             *zip(
+                create_test_dataframes(
+                    {
+                        "A": ["foo", "foo", None, None, "bar"],
+                        "B": [1, 2, 10, 20, 5],
+                    },
+                ),
+                create_test_dataframes({"A": ["foo", "bar"], "B_sum": [3, 5]}),
+                strict=False,
+            ),
+        ],
+    )
+    def test_handle_group_by_drop_na(
+        df: DataFrameType, expected: DataFrameType
+    ) -> None:
+        transform = GroupByTransform(
+            type=TransformType.GROUP_BY,
+            column_ids=["A"],
+            drop_na=True,
+            aggregation="sum",
+            aggregation_column_ids=[],
+        )
+        result = apply(df, transform)
+        if not isinstance(result, pd.DataFrame):
+            order_by_a = SortColumnTransform(
+                type=TransformType.SORT_COLUMN,
+                column_id="A",
+                ascending=False,
+                na_position="last",
+            )
+            result = apply(result, order_by_a)
+        assert_frame_equal(result, expected)
+
+    @staticmethod
+    @pytest.mark.parametrize(
+        ("df", "expected"),
+        [
+            *zip(
+                create_test_dataframes(
+                    {
+                        "A": ["x", "x", None, "y"],
+                        "B": ["p", None, "q", "r"],
+                        "C": [10, 20, 30, 40],
+                    },
+                ),
+                create_test_dataframes(
+                    {"A": ["y", "x"], "B": ["r", "p"], "C_sum": [40, 10]}
+                ),
+                strict=False,
+            ),
+        ],
+    )
+    def test_handle_group_by_drop_na_multi_column(
+        df: DataFrameType, expected: DataFrameType
+    ) -> None:
+        transform = GroupByTransform(
+            type=TransformType.GROUP_BY,
+            column_ids=["A", "B"],
+            drop_na=True,
+            aggregation="sum",
+            aggregation_column_ids=["C"],
+        )
+        result = apply(df, transform)
+        order_by_a = SortColumnTransform(
+            type=TransformType.SORT_COLUMN,
+            column_id="A",
+            ascending=False,
+            na_position="last",
+        )
+        result = apply(result, order_by_a)
+        assert_frame_equal(result, expected)
+
+    @staticmethod
+    @pytest.mark.parametrize(
+        ("df", "expected"),
+        [
+            *zip(
                 create_test_dataframes({"A": [1, 2, 3], "B": [4, 5, 6]}),
                 create_test_dataframes({"A_sum": [6], "B_sum": [15]}),
                 strict=False,

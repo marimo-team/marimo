@@ -222,6 +222,8 @@ def python_print_pandas(
         # If aggregation_columns is empty after filtering, just return unique grouped columns
         # This matches narwhals behavior when agg() is called with empty list
         if not aggregation_columns:
+            if drop_na:
+                return f"{df_name}[{_list_of_strings(column_ids)}].dropna().drop_duplicates().reset_index(drop=True)"
             return f"{df_name}[{_list_of_strings(column_ids)}].drop_duplicates().reset_index(drop=True)"
 
         # If specific aggregation columns are provided, only aggregate those and rename explicitly.
@@ -511,7 +513,12 @@ def python_print_polars(
                     f"pl.col({col_ref}).max().alias({_as_literal(agg_alias)})"
                 )
         group_cols = [f"pl.col({_as_literal(col)})" for col in column_ids]
-        return f"{df_name}.group_by([{', '.join(group_cols)}], maintain_order=True).agg([{', '.join(aggs)}])"
+        base = (
+            f"{df_name}.drop_nulls(subset={_list_of_strings(column_ids)})"
+            if transform.drop_na and column_ids
+            else df_name
+        )
+        return f"{base}.group_by([{', '.join(group_cols)}], maintain_order=True).agg([{', '.join(aggs)}])"
 
     elif transform.type == TransformType.SELECT_COLUMNS:
         column_ids = transform.column_ids
@@ -804,7 +811,10 @@ def python_print_ibis(
             aggs.append(
                 f"{_as_literal(agg_alias)} : {df_name}[{_as_literal(column_id)}].{aggregation}()"
             )
-        return f"{df_name}.group_by({_list_of_strings(column_ids)}).aggregate(**{{{','.join(aggs)}}})"
+        group_by_expr = f"{df_name}.group_by({_list_of_strings(column_ids)}).aggregate(**{{{','.join(aggs)}}})"
+        if transform.drop_na and column_ids:
+            return f"{df_name}.drop_null({_list_of_strings(column_ids)})\n{df_name} = {group_by_expr}"
+        return group_by_expr
 
     elif transform.type == TransformType.SELECT_COLUMNS:
         column_ids = transform.column_ids
