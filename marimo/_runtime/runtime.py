@@ -3035,7 +3035,6 @@ class Kernel:
         Coarsely locks globals to avoid race conditions with code completion;
         acquiring an RLock costs ~100ns so the overhead is negligible.
         """
-        # Older servers and direct dispatch only supply the request headers.
         http_request = getattr(request, "request", None)
         headers = request.trace_context or getattr(
             http_request, "headers", None
