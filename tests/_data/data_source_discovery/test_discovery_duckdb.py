@@ -17,14 +17,19 @@ from marimo._data.data_source_discovery import discover_data_sources
 from marimo._data.data_source_discovery.models import DetectedDataSource
 from marimo._data.data_source_discovery.plugins.duckdb import discover
 from marimo._data.data_source_discovery.types import DiscoveryContext
-from marimo._sql.engines.duckdb import DuckDBEngine
-from marimo._types.ids import CellId_t
+from marimo._messaging.notification import ValidateSQLResultNotification
+from marimo._runtime.commands import ValidateSQLCommand
+from marimo._sql.engines.duckdb import INTERNAL_DUCKDB_ENGINE, DuckDBEngine
+from marimo._sql.parse import SqlParseResult
+from marimo._types.ids import CellId_t, RequestId
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
     import duckdb
+
+    from tests.conftest import MockedKernel
 
 
 TOKEN = "synthetic-token'\"\\\nquoted"
@@ -407,3 +412,56 @@ def test_quack_auth_failure_closes_connection(
     assert "incorrect-token" not in str(exc.value)
     with pytest.raises(duckdb.ConnectionException):
         con.execute("SELECT 1")
+
+
+async def test_validation_leaves_quack_server_unchanged(
+    quack_server: tuple[str, duckdb.DuckDBPyConnection, str],
+    mocked_kernel: MockedKernel,
+) -> None:
+    import duckdb
+
+    async def validate(query: str) -> None:
+        await mocked_kernel.k.handle_message(
+            ValidateSQLCommand(
+                request_id=RequestId("validate"),
+                engine=INTERNAL_DUCKDB_ENGINE,
+                query=query,
+                only_parse=False,
+            )
+        )
+        result = next(
+            op
+            for op in reversed(mocked_kernel.stream.operations)
+            if isinstance(op, ValidateSQLResultNotification)
+        )
+        assert result == ValidateSQLResultNotification(
+            request_id=RequestId("validate"),
+            parse_result=SqlParseResult(success=True, errors=[]),
+        )
+
+    uri, server, extension_directory = quack_server
+    with duckdb.connect(
+        config={"extension_directory": extension_directory}
+    ) as con:
+        previous_default = duckdb.default_connection()
+        duckdb.set_default_connection(con)
+        try:
+            await validate(f"FROM quack_query('{uri}', 'SELECT 42')")
+            assert con.execute(
+                "SELECT loaded, current_setting('autoload_known_extensions') "
+                "FROM duckdb_extensions() WHERE extension_name = 'quack'"
+            ).fetchone() == (False, True)
+
+            con.execute("LOAD quack")
+            con.execute(
+                "ATTACH ? AS remote (TYPE quack, TOKEN ?)", [uri, TOKEN]
+            )
+            query = "INSERT INTO remote.main.calls VALUES (42)"
+            await validate(query)
+            assert server.execute("SELECT n FROM calls").fetchall() == []
+
+            con.execute(query)
+            assert server.execute("SELECT n FROM calls").fetchall() == [(42,)]
+        finally:
+            duckdb.set_default_connection(previous_default)
+            server.execute("DELETE FROM calls")

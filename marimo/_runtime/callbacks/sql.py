@@ -9,7 +9,7 @@ from marimo._messaging.notification_utils import broadcast_notification
 from marimo._runtime.commands import ValidateSQLCommand
 from marimo._sql.engines.duckdb import INTERNAL_DUCKDB_ENGINE, DuckDBEngine
 from marimo._sql.engines.types import QueryEngine, SQLConnectionType
-from marimo._sql.parse import SqlCatalogCheckResult, parse_sql
+from marimo._sql.parse import parse_sql
 from marimo._tracer import kernel_tracer
 from marimo._types.ids import VariableName
 
@@ -104,12 +104,8 @@ class SqlCallbacks:
             )
             return
 
-        _, error_message = engine.execute_in_explain_mode(  # type: ignore
+        validate_result = engine.validate_catalog(
             request.query, self._kernel.globals
-        )
-        validate_result = SqlCatalogCheckResult(
-            success=error_message is None,
-            error_message=error_message,
         )
         broadcast_notification(
             ValidateSQLResultNotification(

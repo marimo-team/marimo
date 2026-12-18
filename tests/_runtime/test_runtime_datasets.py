@@ -968,6 +968,23 @@ class TestSQLValidate:
             error=None,
         )
 
+    async def test_only_parse_preserves_pending_default_connection_result(
+        self, mocked_kernel: MockedKernel
+    ) -> None:
+        import duckdb
+
+        pending = duckdb.execute("SELECT 42")
+        await mocked_kernel.k.handle_message(
+            ValidateSQLCommand(
+                request_id=RequestId("validate"),
+                engine=INTERNAL_DUCKDB_ENGINE,
+                query="SELECT * FROM missing_table",
+                only_parse=True,
+                dialect="duckdb",
+            )
+        )
+        assert pending.fetchall() == [(42,)]
+
     async def test_validate_but_no_engine(
         self,
         mocked_kernel: MockedKernel,
