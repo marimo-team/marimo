@@ -612,6 +612,103 @@ def test_print_code_is_empty_filter_with_nulls(
     )
 
 
+def _negated_filter_namespace(backend: str) -> dict[str, Any]:
+    data = {
+        "n": [1.0, None, 0.0, 2.5, float("nan")],
+        "b": [True, None, False, True, None],
+        "row": list(range(5)),
+    }
+    if backend.startswith("pandas"):
+        pd = pytest.importorskip("pandas")
+        df = pd.DataFrame(data).astype(
+            {"b": "object" if backend == "pandas-object" else "boolean"}
+        )
+        return {"pd": pd, "df": df}
+    if backend == "polars":
+        pl = pytest.importorskip("polars")
+        return {"pl": pl, "df": pl.DataFrame(data)}
+    ibis = pytest.importorskip("ibis")
+    pytest.importorskip("duckdb")
+    df = ibis.memtable(
+        data, schema={"n": "float64", "b": "boolean", "row": "int64"}
+    )
+    return {"ibis": ibis, "df": df}
+
+
+def _assert_negated_filter_matches_runtime(
+    backend: str,
+    column: str,
+    operator: Operator,
+    value: Any,
+    operation: Literal["keep_rows", "remove_rows"],
+) -> None:
+    namespace = _negated_filter_namespace(backend)
+    condition: dict[str, object] = {
+        "column_id": column,
+        "operator": operator,
+        "negate": True,
+    }
+    if value is not None:
+        condition["value"] = value
+    widget = ui.dataframe(namespace["df"])
+    widget._update(
+        {
+            "transforms": [
+                {
+                    "type": "filter_rows",
+                    "operation": operation,
+                    "where": {"type": "group", "children": [condition]},
+                }
+            ]
+        }
+    )
+    code = widget._get_dataframe(EmptyArgs()).python_code
+    assert code is not None
+    exec(code, namespace)
+    expected = nw.from_native(widget.value).lazy().collect()
+    actual = nw.from_native(namespace["df_next"]).lazy().collect()
+    assert sorted(actual["row"].to_list()) == sorted(expected["row"].to_list())
+
+
+@pytest.mark.parametrize(
+    "backend", ["pandas-object", "pandas-string", "polars", "ibis"]
+)
+@pytest.mark.parametrize(
+    ("operator", "value"),
+    [
+        (">", 1.0),
+        ("<", 2.0),
+        (">=", 0.0),
+        ("<=", 2.5),
+        ("between", {"min": 0.0, "max": 2.0}),
+    ],
+)
+@pytest.mark.parametrize("operation", ["keep_rows", "remove_rows"])
+def test_print_code_negated_comparisons_with_nulls(
+    backend: str,
+    operator: Operator,
+    value: Any,
+    operation: Literal["keep_rows", "remove_rows"],
+) -> None:
+    """A negated comparison drops null rows in the widget, and in the code."""
+    _assert_negated_filter_matches_runtime(
+        backend, "n", operator, value, operation
+    )
+
+
+@pytest.mark.parametrize(
+    "backend", ["pandas-object", "pandas-string", "polars", "ibis"]
+)
+@pytest.mark.parametrize("operator", ["is_true", "is_false"])
+def test_print_code_negated_boolean_filters_with_nulls(
+    backend: str, operator: Operator
+) -> None:
+    """A negated boolean filter drops null rows in the widget, and in the code."""
+    _assert_negated_filter_matches_runtime(
+        backend, "b", operator, None, "keep_rows"
+    )
+
+
 def _validate_code(code: str):
     try:
         ast.parse(code)
