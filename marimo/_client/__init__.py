@@ -30,6 +30,24 @@ to handle a specific problem, such as `Err(protocol.NoRuntimeProblem())`.
 
 Connection failures, malformed replies and problems outside the
 operation's declared result raise a subclass of `ClientError`.
+
+## Find a notebook on this machine
+
+`discover_hosts()` reads local records without contacting the hosts.
+Connect to each host and read up to `ReadyEvent` to list its notebooks.
+
+```python
+from marimo._client import HostClient, discover_hosts, protocol
+
+for record in discover_hosts():
+    host = HostClient.connect(record.url, token=record.token)
+    async with host.events(kinds=["notebook"]) as events:
+        async for event in events:
+            if isinstance(event, protocol.ReadyEvent):
+                break
+            if isinstance(event, protocol.NotebookEvent):
+                print(event.record.id, event.record.name)
+```
 """
 
 from marimo._client.client import HostClient, NotebookClient
@@ -41,6 +59,7 @@ from marimo._client.request import (
 )
 from marimo._core import protocol
 from marimo._core.result import Err, Ok, Result
+from marimo._utils.host_records import discover_hosts
 
 __all__ = [
     "ClientError",
@@ -52,5 +71,6 @@ __all__ = [
     "Result",
     "TransportError",
     "UnexpectedProblemError",
+    "discover_hosts",
     "protocol",
 ]
