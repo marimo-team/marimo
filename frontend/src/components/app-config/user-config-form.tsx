@@ -2,7 +2,11 @@
 
 import { useMediaQuery } from "@uidotdev/usehooks";
 import { atom, useAtom, useAtomValue, useSetAtom } from "jotai";
-import { AlertTriangleIcon, ArrowUpRightIcon } from "lucide-react";
+import {
+  AlertTriangleIcon,
+  ArrowUpRightIcon,
+  ChevronRightIcon,
+} from "lucide-react";
 import React, { useEffect, useId, useRef, useState } from "react";
 import { useLocale } from "react-aria";
 import useEvent from "react-use-event-hook";
@@ -56,6 +60,7 @@ import { useDebouncedCallback } from "@/hooks/useDebounce";
 import { Banner } from "@/plugins/impl/common/error-banner";
 import { THEMES } from "@/theme/useTheme";
 import { arrayToggle } from "@/utils/arrays";
+import { Paths } from "@/utils/paths";
 import { autoPopulateModels } from "../ai/ai-utils";
 import { keyboardShortcutsAtom } from "../editor/controls/keyboard-shortcuts";
 import { Badge } from "../ui/badge";
@@ -1547,6 +1552,8 @@ const ConfigurationEditor = ({
   };
 
   const sourceLabel = record?.sources.find((item) => item.id === source)?.label;
+  const sourceFile = Paths.basename(sourceLabel ?? "");
+  const sourceDirectory = sourceLabel?.slice(0, -sourceFile.length);
   const sourceTabs = record && (
     <Tabs
       value={source}
@@ -1555,20 +1562,29 @@ const ConfigurationEditor = ({
     >
       <TabsList
         aria-label="Settings source"
-        className="flex max-w-full justify-start gap-1 overflow-x-auto rounded-none bg-transparent px-2 py-0"
+        aria-description="Settings on the right override those on the left"
+        className="flex max-w-full justify-start gap-0 overflow-x-auto rounded-none bg-transparent px-2 py-0 sm:gap-1"
       >
-        {sources.map(
-          (id) =>
-            record.sources.some((item) => item.id === id) && (
+        {sources
+          .filter((id) => record.sources.some((item) => item.id === id))
+          .map((id, index) => (
+            <React.Fragment key={id}>
+              {index > 0 && (
+                <span
+                  aria-hidden="true"
+                  title="Settings on the right override those on the left"
+                >
+                  <ChevronRightIcon className="size-3 text-muted-foreground sm:size-4" />
+                </span>
+              )}
               <TabsTrigger
-                key={id}
                 value={id}
-                className="settings-source-tab relative h-8 shrink-0 rounded-none rounded-t-lg px-1.5 py-0 text-xs transition-colors focus-visible:ring-inset focus-visible:ring-offset-0 sm:min-w-20 sm:px-3 sm:text-sm data-[state=active]:shadow-none data-[state=inactive]:hover:bg-muted data-[state=inactive]:hover:text-foreground"
+                className="settings-source-tab relative h-8 shrink-0 rounded-none rounded-t-lg px-1 py-0 text-xs transition-colors focus-visible:ring-inset focus-visible:ring-offset-0 sm:min-w-20 sm:px-3 sm:text-sm data-[state=active]:shadow-none data-[state=inactive]:hover:bg-muted data-[state=inactive]:hover:text-foreground"
               >
                 {sourceNames[id]}
               </TabsTrigger>
-            ),
-        )}
+            </React.Fragment>
+          ))}
       </TabsList>
     </Tabs>
   );
@@ -1621,19 +1637,19 @@ const ConfigurationEditor = ({
             </aside>
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
               {sourceLabel && (
-                <div className="grid max-h-[40%] shrink-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 overflow-y-auto border-b px-5 py-2.5 text-xs leading-5 sm:px-6">
+                <div className="grid max-h-[40%] shrink-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 overflow-y-auto border-b px-5 py-2.5 text-sm leading-5 sm:px-6">
                   <Popover>
                     <PopoverTrigger asChild={true}>
                       <Button
                         type="button"
                         variant="ghost"
                         size="icon"
-                        className="-my-0.5 rounded-full border-muted-foreground/50 bg-transparent text-foreground hover:border-foreground hover:bg-transparent hover:shadow-none data-[state=open]:border-foreground"
+                        className="-m-0.5 h-6 w-6 rounded-full border-0 bg-muted p-0 text-muted-foreground hover:bg-muted-foreground/20 hover:text-foreground hover:shadow-none data-[state=open]:bg-muted-foreground/20 data-[state=open]:text-foreground"
                         aria-label={`About ${source} settings`}
                       >
                         <span
                           aria-hidden="true"
-                          className="font-sans text-base font-bold leading-none lowercase"
+                          className="inline-flex size-3.5 items-center justify-center rounded-full border border-muted-foreground/50 font-sans text-[10px] font-bold leading-none lowercase"
                         >
                           i
                         </span>
@@ -1650,10 +1666,20 @@ const ConfigurationEditor = ({
                       <p>{sourceHelp[source]}</p>
                     </PopoverContent>
                   </Popover>
-                  <code className="wrap-anywhere">
-                    <span className="sr-only">Source </span>
-                    {sourceLabel}
-                  </code>
+                  <div
+                    className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-1"
+                    title={sourceLabel}
+                  >
+                    <code className="wrap-anywhere font-medium">
+                      <span className="sr-only">Source </span>
+                      {sourceFile}
+                    </code>
+                    {sourceDirectory && (
+                      <code className="ml-auto wrap-anywhere text-right text-muted-foreground">
+                        {sourceDirectory}
+                      </code>
+                    )}
+                  </div>
                 </div>
               )}
               <TabsContent

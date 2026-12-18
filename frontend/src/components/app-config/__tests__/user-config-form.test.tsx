@@ -182,7 +182,8 @@ it("edits shadowed values, flushes to the original source and resets only the se
     button: 0,
   });
   expect(await screen.findByTitle("Modified in Project")).toBeVisible();
-  expect(screen.getByText("/project/pyproject.toml")).toBeVisible();
+  expect(screen.getByText("pyproject.toml")).toBeVisible();
+  expect(screen.getByText("/project/")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Reset display.theme" }));
   await waitFor(() =>
     expect(client.saveUserConfig).toHaveBeenLastCalledWith(
