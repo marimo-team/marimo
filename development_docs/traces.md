@@ -84,19 +84,17 @@ exporter.
 
 ### Distributed trace propagation
 
-The `OpenTelemetryMiddleware` extracts incoming W3C `traceparent` headers, so
-when another service calls marimo (e.g., via the MCP HTTP endpoint), the
-resulting spans are linked as children of the caller's trace. No extra
-configuration is needed — propagation works automatically whenever tracing is
-enabled.
+`OpenTelemetryMiddleware` creates the HTTP span as a child of the active host
+span. If none is active, it extracts the context from incoming headers (W3C
+`traceparent`, `tracestate`, and `baggage` by default).
 
-Propagation also reaches the kernel, which runs in a separate process. The
-request headers travel with each control command, and `handle_message`
-re-attaches the extracted trace context before dispatching, so kernel spans
-(cell execution, dataset previews, function calls, etc.) become children of the
-originating request's trace. This lets a single distributed trace span an
-upstream app (e.g., a FastAPI gateway instrumented with Logfire), the marimo
-server, and the kernel — even when marimo is mounted as an ASGI sub-app.
+`route_control_request` captures the current context on each queued command,
+including those without HTTP headers. The kernel attaches it for dispatch,
+falling back to request headers for older commands. Merged updates use the
+latest context per UI batch or widget model.
+
+See the [FastAPI example](../docs/guides/deploying/programmatically.md#opentelemetry-tracing)
+for provider setup and `MARIMO_TRACING_BAGGAGE_KEYS`.
 
 ## Profiling the kernel
 

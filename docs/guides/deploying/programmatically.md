@@ -40,6 +40,68 @@ For a more complete example, see the [FastAPI example](https://github.com/marimo
 
 Note that when run in this mode, marimo will serve its static assets under the name of the notebook (in the example above, that would be `http://hostname/<dashboard|sales>/assets/<assetname.css|js|...>`). If you are using custom authorization middleware, skip authentication for these assets to avoid server round-trips. There are _many_ of them.
 
+## OpenTelemetry tracing
+
+Set the global tracer provider **before importing marimo**. marimo reuses it
+in the host process. Point separate kernel processes at the same collector.
+
+Save this FastAPI example as `server.py` next to `dashboard.py`.
+
+```python
+from uuid import uuid4
+
+from fastapi import FastAPI, Request
+from opentelemetry import baggage, context, trace
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+# Skip this setup if your host already installs a provider.
+provider = TracerProvider()
+provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
+trace.set_tracer_provider(provider)
+
+import marimo
+
+app = FastAPI()
+tracer = trace.get_tracer("example.host")
+
+
+@app.middleware("http")
+async def trace_request(request: Request, call_next):
+    with tracer.start_as_current_span("host request"):
+        token = context.attach(baggage.set_baggage("request_id", str(uuid4())))
+        try:
+            return await call_next(request)
+        finally:
+            context.detach(token)
+
+
+server = marimo.create_asgi_app().with_app(path="/dashboard", root="dashboard.py")
+app.mount("/", server.build())
+```
+
+Start the app with an OTLP/HTTP collector listening on port 4318.
+
+```bash
+pip install "marimo[otel]" fastapi uvicorn
+MARIMO_TRACING=true \
+MARIMO_TRACING_BAGGAGE_KEYS=request_id \
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 \
+uvicorn server:app
+```
+
+Interact with a widget at `/dashboard`. In your collector, expand `host request`
+to see the marimo HTTP span and its kernel spans. If your host already creates
+a request span, set baggage inside it instead of starting another span.
+
+Set `MARIMO_TRACING_BAGGAGE_KEYS` to a comma-separated list of baggage keys
+to copy onto kernel spans. The example adds `baggage.request_id`. This requires
+the OpenTelemetry SDK. By default, marimo copies no keys into span attributes.
+
+Other baggage can still reach the kernel. Keep secrets out of baggage and
+treat incoming values as untrusted.
+
 ## Dynamic directory
 
 If you'd like to create a server to dynamically load marimo notebooks from a directory, you can use the `with_dynamic_directory` method. This is useful if the contents of the directory change often, such as a directory of notebooks for a dashboard, without restarting the server.

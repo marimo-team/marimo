@@ -865,7 +865,8 @@ class Kernel:
                     )
                 )
                 for command in commands:
-                    self.dispatch_out_of_band(command, docstrings_limit=80)
+                    with attach_trace_context(command.trace_context or None):
+                        self.dispatch_out_of_band(command, docstrings_limit=80)
 
         threading.Thread(target=_worker, daemon=True).start()
         self._out_of_band_worker_started = True
@@ -3034,16 +3035,17 @@ class Kernel:
         Coarsely locks globals to avoid race conditions with code completion;
         acquiring an RLock costs ~100ns so the overhead is negligible.
         """
-        LOGGER.debug("Acquiring globals lock to handle request %s", request)
-        # Link kernel spans to the trace of the originating HTTP request (if
-        # the request carried W3C trace headers), so distributed traces span
-        # the server and the kernel.
+        # Older servers and direct dispatch only supply the request headers.
         http_request = getattr(request, "request", None)
-        headers = getattr(http_request, "headers", None)
+        headers = request.trace_context or getattr(
+            http_request, "headers", None
+        )
         with self.lock_globals(), attach_trace_context(headers):
-            LOGGER.debug("Handling control request: %s", request)
+            LOGGER.debug(
+                "Handling control request: %s", type(request).__name__
+            )
             await self.router.dispatch(request)
-            LOGGER.debug("Handled control request: %s", request)
+            LOGGER.debug("Handled control request: %s", type(request).__name__)
 
     def get_sql_connection(
         self, variable_name: str
