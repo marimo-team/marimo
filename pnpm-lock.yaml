@@ -296,8 +296,8 @@ importers:
         specifier: workspace:*
         version: link:../packages/client
       '@marimo-team/codemirror-ai':
-        specifier: ^0.3.10
-        version: 0.3.10(@codemirror/state@6.7.6)(@codemirror/view@6.43.13)
+        specifier: ^0.3.11
+        version: 0.3.11(@codemirror/state@6.7.6)(@codemirror/view@6.43.13)
       '@marimo-team/codemirror-languageserver':
         specifier: ^2.0.2
         version: 2.0.2(@codemirror/autocomplete@6.20.3)(@codemirror/lint@6.9.7)(@codemirror/state@6.7.6)(@codemirror/view@6.43.13)
@@ -1987,8 +1987,8 @@ packages:
   '@marijn/find-cluster-break@1.0.3':
     resolution: {integrity: sha512-FY+MKLBoTsLNJF/eLWaOsXGdz6uh3Iu1axjPf6TUq92IYumcTcXWHoS747JARLkcdlJ/Waiaxc5wQfFO8jC6NA==}
 
-  '@marimo-team/codemirror-ai@0.3.10':
-    resolution: {integrity: sha512-icDL6oROFp3MaK6/oE5UrDxcq1jWrU8Vji0GgLjZGwO4p1a9s/8kayiUmI4A9Tiepo5X+teZHPCWG7q0nNQgOA==}
+  '@marimo-team/codemirror-ai@0.3.11':
+    resolution: {integrity: sha512-BtHAiq8RM6RHvLaMu+P0U8Ougd3oHJP/XkzJ9lPiQ7o6q6xEu0x96ysNrAAhx55SrGgWHVHoLgOMz+8TRiAp0A==}
     peerDependencies:
       '@codemirror/state': ^6
       '@codemirror/view': ^6
@@ -11180,7 +11180,7 @@ snapshots:
 
   '@marijn/find-cluster-break@1.0.3': {}
 
-  '@marimo-team/codemirror-ai@0.3.10(@codemirror/state@6.7.6)(@codemirror/view@6.43.13)':
+  '@marimo-team/codemirror-ai@0.3.11(@codemirror/state@6.7.6)(@codemirror/view@6.43.13)':
     dependencies:
       '@codemirror/state': 6.7.6
       '@codemirror/view': 6.43.13

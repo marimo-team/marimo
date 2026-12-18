@@ -5,6 +5,7 @@ Run with Python 3.12+ and installed frontend dependencies. No model API or
 browser is used. `--requirement minimum|latest|upstream` prints the dependency
 constraint for CI. Minimum and latest follow the recommended extra; upstream
 keeps its provider extras but tests the newest release without version bounds.
+The full check also compares the server's install range with the recommended extra.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
-from importlib.metadata import version
+from importlib.metadata import distribution, version
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
@@ -48,6 +49,34 @@ def dependency_requirement(
         spec.version for spec in requirement.specifier if spec.operator == ">="
     )
     return f"{requirement.name}[{extras}]=={minimum}"
+
+
+def check_server_dependency_range() -> None:
+    from packaging.requirements import Requirement
+    from packaging.specifiers import SpecifierSet
+
+    from marimo._server.ai.dependencies import PYDANTIC_AI_VERSION_RANGE
+
+    declared = Requirement(dependency_requirement("latest")).specifier
+    server = SpecifierSet(PYDANTIC_AI_VERSION_RANGE)
+    if server != declared:
+        raise RuntimeError(
+            f"The server's Pydantic AI install range ({server}) differs from "
+            f"marimo[recommended] in pyproject.toml ({declared})."
+        )
+
+
+def check_server_provider_extras() -> None:
+    from marimo._server.ai.providers import completion_provider_extras
+
+    installed = distribution("pydantic-ai-slim")
+    provided = installed.metadata.get_all("Provides-Extra") or ()
+    missing = completion_provider_extras().difference(provided)
+    if missing:
+        raise RuntimeError(
+            f"Pydantic AI {installed.version} does not declare the provider "
+            f"extras required by marimo: {', '.join(sorted(missing))}."
+        )
 
 
 Scenario = Literal["completed", "approval", "denied", "error"]
@@ -359,6 +388,7 @@ async def check_history_shapes() -> None:
 
 
 async def check_compatibility() -> None:
+    check_server_dependency_range()
     sys.stdout.write(
         f"Checking pydantic-ai-slim={version('pydantic-ai-slim')}\n"
     )
@@ -379,10 +409,17 @@ def main() -> None:
     parser.add_argument(
         "--requirement", choices=("minimum", "latest", "upstream")
     )
+    parser.add_argument(
+        "--check-provider-extras",
+        action="store_true",
+        help="Check provider extras against the latest supported SDK.",
+    )
     args = parser.parse_args()
     if args.requirement:
         sys.stdout.write(f"{dependency_requirement(args.requirement)}\n")
     else:
+        if args.check_provider_extras:
+            check_server_provider_extras()
         asyncio.run(check_compatibility())
 
 

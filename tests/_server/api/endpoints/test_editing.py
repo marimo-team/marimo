@@ -135,6 +135,41 @@ def test_install_missing_packages_server_source(client: TestClient) -> None:
 
 
 @with_session(SESSION_ID)
+def test_ai_server_package_upgrade_notifies_consumer_to_restart(
+    client: TestClient,
+) -> None:
+    versions = {"pydantic-ai-slim[openai]>=2.34.0,<3.0.0": ""}
+    with (
+        patch(
+            "marimo._server.api.endpoints.editing.loaded_versions_before_ai_install",
+            return_value={"openai": "1.109.1"},
+        ),
+        patch(
+            "marimo._server.api.endpoints.editing.loaded_versions_changed",
+            return_value=True,
+        ) as changed,
+        patch(
+            "marimo._server.api.endpoints.editing.install_packages_on_server",
+            new_callable=AsyncMock,
+        ) as install,
+        patch(
+            "marimo._server.api.endpoints.editing.send_message_to_consumer"
+        ) as notify,
+    ):
+        response = client.post(
+            "/api/kernel/install_missing_packages",
+            headers=HEADERS,
+            json={"manager": "uv", "versions": versions, "source": "server"},
+        )
+
+    assert response.status_code == 200, response.text
+    install.assert_awaited_once_with(versions)
+    changed.assert_called_once_with({"openai": "1.109.1"})
+    assert notify.call_args.kwargs["consumer_id"] == SESSION_ID
+    assert notify.call_args.kwargs["operation"].title == "Restart marimo"
+
+
+@with_session(SESSION_ID)
 def test_focus_cell(client: TestClient) -> None:
     response = client.post(
         "/api/kernel/focus_cell",
