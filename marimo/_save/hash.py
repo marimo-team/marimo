@@ -389,7 +389,7 @@ class BlockHasher:
             cache_type = "ContextExecutionPath"
             if ctx:
                 self.collect_and_hash_side_effects({self.cell_id}, ctx)
-            self.hash_and_verify_context_refs(refs, context)
+            self.hash_and_verify_context_refs(refs, context, scope)
         self.context_refs -= refs | self.content_refs | self.execution_refs
 
         # Hold on to execution_path refs before content update.
@@ -1055,12 +1055,16 @@ class BlockHasher:
         return refs
 
     def hash_and_verify_context_refs(
-        self, refs: set[Name], context: ast.Module | None
+        self,
+        refs: set[Name],
+        context: ast.Module | None,
+        scope: dict[str, Any],
     ) -> None:
         """Utilizes the provided context to update the hash with sanity check.
 
         If there are remaining references, they must be part of the provided
-        context. This ensures this is the case, and updates the hash.
+        context. This ensures this is the case, and updates the hash with the
+        context and the values it reads from other cells.
 
         Args:
           refs: List of references to account for in cell lookup.
@@ -1068,6 +1072,7 @@ class BlockHasher:
             additional execution context for the cell. For instance, in
             persistent_cache case, this applies to the code prior to
             invocation, but still in the same cell.
+          scope: The definitions of (globals) available in execution context.
         """
         self._hash = None
 
@@ -1101,7 +1106,18 @@ class BlockHasher:
             "This is unexpected, please report this issue to "
             "https://github.com/marimo-team/marimo/issues"
         )
-        self.hash_alg.update(hash_raw_module(context, self.hash_alg.name))
+        # The context computes these refs from values it reads from other
+        # cells, so key it by those values too, as a parent cell on the
+        # execution path is keyed.
+        context_hasher = BlockHasher(
+            context,
+            self.graph,
+            self.cell_id,
+            scope=scope,
+            pin_modules=self.pin_modules,
+            hash_type=self.hash_alg.name,
+        )
+        self.hash_alg.update(context_hasher.raw_hash)
         # refs have been accounted for at this point. Nothing to return
 
     def collect_and_hash_side_effects(

@@ -160,6 +160,152 @@ class TestHash:
         assert defs["cache"]._cache.hash != defs2["cache"]._cache.hash
 
     @staticmethod
+    def test_context_execution_hash_tracks_cell_inputs() -> None:
+        # The block reads a value made earlier in its own cell, so the key
+        # falls back to the code before the block. That code's inputs from
+        # other cells decide the value too.
+        app = App()
+        app._anonymous_file = True
+        app._pytest_rewrite = True
+
+        @app.cell
+        def _():
+            chosen = 1
+            return (chosen,)
+
+        @app.cell
+        def _(chosen) -> tuple[int]:
+            from marimo._save.save import persistent_cache
+            from tests._save.loaders.mocks import MockLoader
+
+            _non_primitive = [chosen, object()]
+            with persistent_cache(name="test", _loader=MockLoader()) as cache:
+                Y = _non_primitive[0]
+            assert cache._cache.cache_type == "ContextExecutionPath"
+            return (Y,)
+
+        _, defs = app.run()
+
+        app2 = App()
+        app2._anonymous_file = True
+        app2._pytest_rewrite = True
+
+        @app2.cell
+        def _():
+            chosen = 2
+            return (chosen,)
+
+        @app2.cell
+        def _(chosen) -> tuple[int]:
+            from marimo._save.save import persistent_cache
+            from tests._save.loaders.mocks import MockLoader
+
+            _non_primitive = [chosen, object()]
+            with persistent_cache(name="test", _loader=MockLoader()) as cache:
+                Y = _non_primitive[0]
+            assert cache._cache.cache_type == "ContextExecutionPath"
+            return (Y,)
+
+        _, defs2 = app2.run()
+
+        assert defs["cache"]._cache.hash != defs2["cache"]._cache.hash
+
+    @staticmethod
+    @pytest.mark.parametrize(
+        "block",
+        [
+            pytest.param(
+                """
+                _values = [chosen, object()]
+                if True:
+                    _inner = _values
+                    with persistent_cache(name="test", _loader=MockLoader()) as cache:
+                        Y = _inner[0]
+                """,
+                id="if",
+            ),
+            pytest.param(
+                """
+                _values = [chosen, object()]
+                with contextlib.nullcontext():
+                    _inner = _values
+                    with persistent_cache(name="test", _loader=MockLoader()) as cache:
+                        Y = _inner[0]
+                """,
+                id="with",
+            ),
+            pytest.param(
+                """
+                _values = [chosen, object()]
+                if True:
+                    with persistent_cache(name="test", _loader=MockLoader()) as cache:
+                        Y = _values[0]
+                """,
+                id="if-outer-value",
+            ),
+            pytest.param(
+                """
+                _values = [chosen, object()]
+                if False:
+                    pass
+                else:
+                    _inner = _values
+                    with persistent_cache(name="test", _loader=MockLoader()) as cache:
+                        Y = _inner[0]
+                """,
+                id="else",
+            ),
+            pytest.param(
+                """
+                with contextlib.nullcontext([chosen, object()]) as _values:
+                    with persistent_cache(name="test", _loader=MockLoader()) as cache:
+                        Y = _values[0]
+                """,
+                id="with-as",
+            ),
+        ],
+    )
+    async def test_nested_context_execution_hash_tracks_cell_inputs(
+        k: Kernel, exec_req: ExecReqProvider, block: str
+    ) -> None:
+        chosen = exec_req.get("chosen = 1")
+        await k.run(
+            [
+                exec_req.get("""
+                import contextlib
+                from marimo._save.save import persistent_cache
+                from tests._save.loaders.mocks import MockLoader
+                """),
+                chosen,
+                exec_req.get(block),
+            ]
+        )
+        assert not k.errors
+        assert not k.stderr.messages, k.stderr
+        first = k.globals["cache"]._cache
+
+        await k.run([exec_req.get_with_id(chosen.cell_id, "chosen = 2")])
+        assert not k.errors
+        assert not k.stderr.messages, k.stderr
+        second = k.globals["cache"]._cache
+        assert k.globals["Y"] == 2
+
+        await k.run([exec_req.get_with_id(chosen.cell_id, "chosen = 1")])
+        assert not k.errors
+        assert not k.stderr.messages, k.stderr
+        third = k.globals["cache"]._cache
+
+        assert (
+            first.cache_type
+            == second.cache_type
+            == third.cache_type
+            == "ContextExecutionPath"
+        )
+        assert k.globals["Y"] == 1
+        assert first.hash != second.hash
+        assert first.hash == third.hash
+
+    @staticmethod
     @pytest.mark.skipif(
         "sys.version_info < (3, 12) or sys.version_info >= (3, 13)"
     )
@@ -190,7 +336,7 @@ class TestHash:
             # Cannot be reused/ shared, because it will change the hash.
             assert (
                 _cache._cache.hash
-                == "r2_DqjuluzDmVs1wo1HZCNWz9wApoSSJlnXeYihOaNI"
+                == "KBIxaUB7h_PCJQ4AHk1cIfvQtlQL7-WdmKOKOcLUEpY"
             ), _cache._cache.hash
             assert _cache._cache.cache_type == "ContextExecutionPath"
             return
@@ -211,7 +357,7 @@ class TestHash:
             assert _X == 7
             assert (
                 _cache._cache.hash
-                == "r2_DqjuluzDmVs1wo1HZCNWz9wApoSSJlnXeYihOaNI"
+                == "KBIxaUB7h_PCJQ4AHk1cIfvQtlQL7-WdmKOKOcLUEpY"
             ), _cache._cache.hash
             assert _cache._cache.cache_type == "ContextExecutionPath"
             # and a post block difference
@@ -238,7 +384,7 @@ class TestHash:
             # Cannot be reused/ shared, because it will change the hash.
             assert (
                 _cache._cache.hash
-                == "r2_DqjuluzDmVs1wo1HZCNWz9wApoSSJlnXeYihOaNI"
+                == "KBIxaUB7h_PCJQ4AHk1cIfvQtlQL7-WdmKOKOcLUEpY"
             ), _cache._cache.hash
             assert _cache._cache.cache_type == "ContextExecutionPath"
             return
@@ -259,7 +405,7 @@ class TestHash:
             assert _X == 7
             assert (
                 _cache._cache.hash
-                == "r2_DqjuluzDmVs1wo1HZCNWz9wApoSSJlnXeYihOaNI"
+                == "KBIxaUB7h_PCJQ4AHk1cIfvQtlQL7-WdmKOKOcLUEpY"
             ), _cache._cache.hash
             assert _cache._cache.cache_type == "ContextExecutionPath"
             # and a post block difference
@@ -1106,7 +1252,7 @@ class TestDataHash:
             from marimo._save.save import persistent_cache
             from tests._save.loaders.mocks import MockLoader
 
-            expected_hash = "okFuWhbuYo5zTN4so_JJtRDgXjwcGJO_g9PwUrYsFq8"
+            expected_hash = "B3kCj2G280MhTZ5JRBQH6S8Qp1Q05ecG2QbPwt-i210"
             return MockLoader, persistent_cache, expected_hash, np, pd
 
         @app.cell
@@ -1204,7 +1350,7 @@ class TestDataHash:
             from marimo._save.save import persistent_cache
             from tests._save.loaders.mocks import MockLoader
 
-            expected_hash = "-xemFqty19uKABGO0MxKG9-2rnPWNNnZNf1UDoNAD_I"
+            expected_hash = "3KYEdQVz9GgHGIDc2HpifkGf16OZzJrwVsdlkCCYQFc"
             return MockLoader, persistent_cache, expected_hash, pl
 
         @app.cell
