@@ -6,10 +6,13 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 from contextlib import nullcontext
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, TypeAlias
 
 from marimo import _loggers
 from marimo._ast.names import DEFAULT_CELL_NAME
+from marimo._config.settings import GLOBAL_SETTINGS
+from marimo._environments import script_metadata
 from marimo._environments.script_metadata import (
     notebook_file_lock,
     with_python_version_requirement,
@@ -123,19 +126,21 @@ class NotebookWriter:
             if header is None and notebook.header is not None:
                 header = notebook.header.value
 
-            # For new .py files in sandbox mode, generate header with marimo
-            if header is None and str(path).endswith(".py"):
-                from marimo._config.settings import GLOBAL_SETTINGS
+            if path.suffix == ".py" and GLOBAL_SETTINGS.MANAGE_SCRIPT_METADATA:
+                from marimo._ast.codegen import _extract_header_comments
 
-                if GLOBAL_SETTINGS.MANAGE_SCRIPT_METADATA:
-                    from marimo._environments import script_metadata
-
-                    header = script_metadata.dumps(
-                        with_python_version_requirement(
-                            {
-                                "dependencies": ["marimo"],
-                            }
-                        )
+                header = _extract_header_comments(
+                    replace(notebook, header=Header(value=header or ""))
+                )
+                if (
+                    script_metadata.loads(header or "", block_type="script")
+                    is None
+                ):
+                    project = with_python_version_requirement(
+                        {"dependencies": ["marimo"]}
+                    )
+                    header = script_metadata.prepend_block(
+                        header or "", script_metadata.dumps(project)
                     )
 
             if config_patch:

@@ -151,6 +151,17 @@ async def test_render_payload():
     ("header", "dependencies"),
     [
         ("", []),
+        (
+            '# /// marimo\n# [runtime]\n# sql_output = "auto"\n# ///\n',
+            [],
+        ),
+        (
+            (
+                '# /// marimo\n# [runtime]\n# sql_output = "auto"\n# ///\n\n'
+                '# /// script\n# dependencies = ["requests"]\n# ///\n'
+            ),
+            ["requests"],
+        ),
         ("# /// script\n# dependencies = []\n# ///\n", []),
         ("# /// script\n# dependencies = [\n# ///\n", []),
         (

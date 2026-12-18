@@ -515,18 +515,25 @@ def test_markdown_keeps_dependency_and_notebook_metadata_separate(
 
 
 @pytest.mark.parametrize("sandbox", [False, True])
+@pytest.mark.parametrize("edit_settings", [False, True])
 def test_creation_separates_notebook_settings_from_sandbox_metadata(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sandbox: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    sandbox: bool,
+    edit_settings: bool,
 ) -> None:
     from marimo._config.settings import GLOBAL_SETTINGS
 
     monkeypatch.setattr(GLOBAL_SETTINGS, "MANAGE_SCRIPT_METADATA", sandbox)
     notebook = AppFileManager(None)
+    if edit_settings:
+        notebook.save_app_config({"width": "full"})
     path = tmp_path / "notebook.py"
     notebook.rename(path)
     code = path.read_text()
     assert script_metadata.loads(code, block_type="marimo") == {
-        "runtime": {"sql_output": "auto"}
+        "runtime": {"sql_output": "auto"},
+        **({"display": {"notebook_width": "full"}} if edit_settings else {}),
     }
     if sandbox:
         assert script_metadata.loads(code)["dependencies"] == ["marimo"]
