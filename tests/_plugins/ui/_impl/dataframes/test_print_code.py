@@ -473,6 +473,26 @@ def test_temporal_filter_history_matches_runtime() -> None:
     pd.testing.assert_frame_equal(namespace["df_next"], df)
 
 
+def _string_filter_namespace(
+    backend: str, strings: list[str | None]
+) -> dict[str, Any]:
+    data = {"strings": strings, "row_id": list(range(len(strings)))}
+    if backend.startswith("pandas"):
+        pd = pytest.importorskip("pandas")
+        df = pd.DataFrame(data).astype(
+            {"strings": "object" if backend == "pandas-object" else "string"}
+        )
+        return {"pd": pd, "df": df}
+    if backend == "polars":
+        pl = pytest.importorskip("polars")
+        df = pl.DataFrame(data, schema_overrides={"strings": pl.String})
+        return {"pl": pl, "df": df}
+    ibis = pytest.importorskip("ibis")
+    pytest.importorskip("duckdb")
+    df = ibis.memtable(data, schema={"strings": "string", "row_id": "int64"})
+    return {"ibis": ibis, "df": df}
+
+
 def _assert_string_filter_matches_runtime(
     backend: str,
     strings: list[str | None],
@@ -481,24 +501,7 @@ def _assert_string_filter_matches_runtime(
     negate: bool,
     operation: Literal["keep_rows", "remove_rows"],
 ) -> None:
-    data = {"strings": strings, "row_id": list(range(len(strings)))}
-    if backend.startswith("pandas"):
-        pd = pytest.importorskip("pandas")
-        df = pd.DataFrame(data).astype(
-            {"strings": "object" if backend == "pandas-object" else "string"}
-        )
-        namespace = {"pd": pd, "df": df}
-    elif backend == "polars":
-        pl = pytest.importorskip("polars")
-        df = pl.DataFrame(data, schema_overrides={"strings": pl.String})
-        namespace = {"pl": pl, "df": df}
-    else:
-        ibis = pytest.importorskip("ibis")
-        pytest.importorskip("duckdb")
-        df = ibis.memtable(
-            data, schema={"strings": "string", "row_id": "int64"}
-        )
-        namespace = {"ibis": ibis, "df": df}
+    namespace = _string_filter_namespace(backend, strings)
 
     _assert_filter_matches_runtime(
         namespace,
@@ -560,6 +563,52 @@ def test_print_code_string_filters_with_generated_nulls(
 ) -> None:
     _assert_string_filter_matches_runtime(
         backend, strings, operator, value, negate, operation
+    )
+
+
+@pytest.mark.parametrize(
+    "backend", ["pandas-object", "pandas-string", "polars", "ibis"]
+)
+@pytest.mark.parametrize("operator", ["in", "not_in"])
+@pytest.mark.parametrize("value", [["a"], ["a", None], ["", None]])
+@pytest.mark.parametrize("negate", [False, True])
+@pytest.mark.parametrize("operation", ["keep_rows", "remove_rows"])
+def test_print_code_membership_filters_with_nulls(
+    backend: str,
+    operator: Operator,
+    value: list[str | None],
+    negate: bool,
+    operation: Literal["keep_rows", "remove_rows"],
+) -> None:
+    """`in` and `not in` keep or drop null rows the way the widget does."""
+    namespace = _string_filter_namespace(
+        backend, [None, "", "abc", "a.c", "cba", "zzz"]
+    )
+    _assert_filter_matches_runtime(
+        namespace,
+        FilterCondition("strings", operator, value=value, negate=negate),
+        operation,
+    )
+
+
+@pytest.mark.parametrize(
+    "backend", ["pandas-object", "pandas-string", "polars", "ibis"]
+)
+@pytest.mark.parametrize("negate", [False, True])
+@pytest.mark.parametrize("operation", ["keep_rows", "remove_rows"])
+def test_print_code_is_empty_filter_with_nulls(
+    backend: str,
+    negate: bool,
+    operation: Literal["keep_rows", "remove_rows"],
+) -> None:
+    """`is empty` does not treat a null as empty, in either direction."""
+    namespace = _string_filter_namespace(
+        backend, [None, "", "abc", "a.c", "cba", "zzz"]
+    )
+    _assert_filter_matches_runtime(
+        namespace,
+        FilterCondition("strings", "is_empty", negate=negate),
+        operation,
     )
 
 
