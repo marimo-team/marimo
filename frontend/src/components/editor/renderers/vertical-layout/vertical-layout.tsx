@@ -46,6 +46,7 @@ import {
 import { type AppMode, kioskModeAtom } from "@/core/mode";
 import { useRequestClient } from "@/core/network/requests";
 import type { CellConfig } from "@/core/network/types";
+import { withNotebookSourceDownload } from "@/core/wasm/export-state";
 import { downloadAsHTML } from "@/core/static/download-html";
 import { isStaticNotebook } from "@/core/static/static-state";
 import { cn } from "@/utils/cn";
@@ -205,11 +206,13 @@ const ActionButtons: React.FC<{
   };
 
   const handleDownloadAsPython = async () => {
-    const code = await readCode();
-    downloadBlob(
-      new Blob([code.contents], { type: "text/plain" }),
-      Filenames.toPY(document.title),
-    );
+    await withNotebookSourceDownload(async () => {
+      const code = await readCode();
+      downloadBlob(
+        new Blob([code.contents], { type: "text/plain" }),
+        Filenames.toPY(document.title),
+      );
+    });
   };
 
   const isStatic = isStaticNotebook();
