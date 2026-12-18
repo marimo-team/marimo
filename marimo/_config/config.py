@@ -8,6 +8,7 @@ from typing import Any, TypeAlias
 import msgspec
 
 from marimo._config.config_schema import MarimoConfig
+from marimo._config.deprecations import normalize_deprecated_config
 from marimo._utils.deep_merge import deep_merge
 
 # Sparse external settings must not acquire defaults before layer resolution.
@@ -17,7 +18,7 @@ DEFAULT_CONFIG = MarimoConfig()
 
 def parse_config(values: PartialMarimoConfig) -> MarimoConfig:
     """Use schema defaults for invalid settings after reporting their source."""
-    values = copy.deepcopy(values)
+    values = normalize_deprecated_config(values)
     while True:
         try:
             return MarimoConfig.from_dict(values)
@@ -98,6 +99,8 @@ def merge_config(
 def merge_config_dict(
     config: dict[str, Any], new_config: dict[str, Any]
 ) -> dict[str, Any]:
+    config = normalize_deprecated_config(config)
+    new_config = normalize_deprecated_config(new_config)
     # Remove the keymap overrides from the incoming config,
     # so that they don't get merged into the new config
     if new_config.get("keymap", {}).get("overrides") is not None:
@@ -115,18 +118,4 @@ def merge_config_dict(
         {"ai.custom_providers", "signing.trusted_signers"}
     )
 
-    merged = deep_merge(config, new_config, replace_paths=replace_paths)
-
-    # Patches for backward compatibility
-    completion = merged.get("completion")
-    if isinstance(completion, dict) and completion.get("copilot") == "codeium":
-        merged["completion"] = {**completion, "copilot": False}
-    if "runtime" in merged:
-        if merged["runtime"].get("auto_reload") is False:
-            merged["runtime"]["auto_reload"] = "off"
-        elif (merged["runtime"].get("auto_reload") is True) or (
-            merged["runtime"].get("auto_reload") == "detect"
-        ):
-            merged["runtime"]["auto_reload"] = "lazy"
-
-    return merged
+    return deep_merge(config, new_config, replace_paths=replace_paths)

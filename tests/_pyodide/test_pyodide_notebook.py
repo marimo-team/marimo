@@ -542,7 +542,7 @@ async def test_host_edits_config_layout_and_reload(bridge):
     restored = AppFileManager(path)
     assert list(restored.app.cell_manager.codes()) == ["y = 2", "x = 9"]
     assert list(restored.app.cell_manager.names()) == ["_", "example"]
-    assert restored.app.config.width == "full"
+    assert restored.notebook_config().display.notebook_width == "full"
     assert restored.read_layout_config() == LayoutConfig(**layout)
     deleted = await send(
         bridge,
@@ -567,7 +567,9 @@ async def test_host_edits_config_layout_and_reload(bridge):
     ]
 
 
-async def test_app_config_changes_are_written_when_persistence_is_set(bridge):
+async def test_notebook_config_changes_are_written_when_persistence_is_set(
+    bridge,
+):
     await snapshot(bridge)
     notebook = await bridge.notebook.host.notebook(bridge.notebook.id)
     persist = AsyncMock()
@@ -575,8 +577,26 @@ async def test_app_config_changes_are_written_when_persistence_is_set(bridge):
     await bridge.save_app_config(json.dumps({"config": {"width": "full"}}))
     persist.assert_awaited_once()
     contents, _filename = persist.await_args.args
-    assert 'width="full"' in contents
+    assert '# notebook_width = "full"' in contents
     assert notebook.saved_etag == notebook.document.etag
+
+
+async def test_save_notebook_config_accepts_canonical_settings(bridge):
+    await snapshot(bridge)
+    persist = AsyncMock()
+    bridge.notebook.set_persistence(persist)
+
+    await bridge.notebook.save_notebook_config(
+        {"runtime": {"sql_output": "native"}}
+    )
+
+    manager = bridge.session.app_manager
+    assert manager.config_store.read()["runtime"]["sql_output"] == "native"
+    assert manager.notebook_config().runtime.sql_output == "native"
+    persist.assert_awaited_once()
+    contents, _filename = persist.await_args.args
+    assert '# sql_output = "native"' in contents
+    assert "App(sql_output=" not in contents
 
 
 async def test_save_includes_kernel_document_edits(bridge):
@@ -709,3 +729,49 @@ async def test_wasm_configuration_before_kernel_start_and_readonly(bridge):
     request["headers"]["idempotency-key"] = "readonly"
     request["body"]["changes"][0]["value"] = "light"
     assert (await send(bridge, request))["status"] == 403
+
+
+async def test_notebook_configuration_persists_in_wasm(bridge):
+    notebook = bridge.notebook
+    persist = AsyncMock()
+    notebook.set_persistence(persist)
+    request = {
+        "operation": "notebook.extensions.configuration.set",
+        "params": {"notebook_id": notebook.id},
+        "headers": {"idempotency-key": "notebook-settings"},
+        "body": {
+            "source_id": "notebook",
+            "changes": [
+                {"path": ["display", "notebook_width"], "value": "full"},
+                {"path": ["runtime", "sql_output"], "value": "native"},
+            ],
+        },
+    }
+    result = await send(bridge, request)
+    assert result["status"] == 200
+    assert result["body"]["source_values"]["notebook"] == {
+        "display": {"notebook_width": "full"},
+        "runtime": {"sql_output": "native"},
+    }
+    persist.assert_awaited_once()
+    contents, _ = persist.call_args.args
+    assert 'notebook_width = "full"' in contents
+    assert 'sql_output = "native"' in contents
+    assert "x = 1" in contents
+    document = await notebook.host.notebook(notebook.id)
+    assert document.document.app_config == {}
+    assert (
+        bridge.session.config_manager.get_config().display.notebook_width
+        == "full"
+    )
+    assert document.saved_etag == document.document.etag
+    assert await send(bridge, request) == result
+    persist.assert_awaited_once()
+    request["headers"]["idempotency-key"] = "unset-notebook-width"
+    request["body"]["changes"] = [
+        {"path": ["display", "notebook_width"], "unset": True}
+    ]
+    assert (await send(bridge, request))["status"] == 200
+    contents, _ = persist.call_args.args
+    assert "notebook_width" not in contents
+    assert 'sql_output = "native"' in contents

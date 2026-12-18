@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { Provider } from "jotai";
 import { type FC, StrictMode, useEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppConfig } from "@/core/config/config-schema";
+import { defaultUserConfig, type AppConfig } from "@/core/config/config-schema";
 import { Deferred } from "@/utils/Deferred";
 
 vi.mock("@/components/ui/toaster", () => ({ Toaster: () => null }));
@@ -44,12 +44,12 @@ describe("MarimoApp read-page loading", () => {
   async function setup() {
     const { store } = await import("@/core/state/jotai");
     const { initialModeAtom } = await import("@/core/mode");
-    const { pageAppConfigAtom } = await import("@/core/config/config");
+    const { pageNotebookConfigAtom } = await import("@/core/config/config");
     const { MarimoApp, preloadPage } = await import("../MarimoApp");
     store.set(initialModeAtom, "read");
     return {
       store,
-      pageAppConfigAtom,
+      pageNotebookConfigAtom,
       preloadPage,
       element: (
         <Provider store={store}>
@@ -72,7 +72,8 @@ describe("MarimoApp read-page loading", () => {
   }
 
   it("keeps the shell mounted while loading and preserves the page on config updates", async () => {
-    const { element, store, pageAppConfigAtom, preloadPage } = await setup();
+    const { element, store, pageNotebookConfigAtom, preloadPage } =
+      await setup();
     preloadPage("read");
     const { container } = render(element);
 
@@ -80,12 +81,14 @@ describe("MarimoApp read-page loading", () => {
     expect(mounted).not.toHaveBeenCalled();
 
     await resolvePage();
-    fireEvent.click(await screen.findByRole("button", { name: "compact: 0" }));
-    expect(screen.getByRole("button", { name: "compact: 1" })).toBeVisible();
+    fireEvent.click(await screen.findByRole("button", { name: "medium: 0" }));
+    expect(screen.getByRole("button", { name: "medium: 1" })).toBeVisible();
 
     act(() => {
       preloadPage("read");
-      store.set(pageAppConfigAtom, { width: "full" });
+      const config = defaultUserConfig();
+      config.display.notebook_width = "full";
+      store.set(pageNotebookConfigAtom, config);
     });
     expect(screen.getByRole("button", { name: "full: 1" })).toBeVisible();
     expect(mounted).toHaveBeenCalledExactlyOnceWith();
@@ -99,7 +102,7 @@ describe("MarimoApp read-page loading", () => {
     await import("@/components/pages/run-page");
 
     render(element);
-    expect(screen.getByRole("button", { name: "compact: 0" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "medium: 0" })).toBeVisible();
     expect(mounted).toHaveBeenCalledExactlyOnceWith();
   });
 
@@ -108,8 +111,8 @@ describe("MarimoApp read-page loading", () => {
     render(<StrictMode>{element}</StrictMode>);
 
     await resolvePage();
-    fireEvent.click(await screen.findByRole("button", { name: "compact: 0" }));
-    expect(screen.getByRole("button", { name: "compact: 1" })).toBeVisible();
+    fireEvent.click(await screen.findByRole("button", { name: "medium: 0" }));
+    expect(screen.getByRole("button", { name: "medium: 1" })).toBeVisible();
   });
 
   it.each(["before", "after"] as const)(

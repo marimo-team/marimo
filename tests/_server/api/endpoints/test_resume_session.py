@@ -277,12 +277,15 @@ def test_save_config(client: TestClient) -> None:
     # Check the session still exists after closing the websocket
     session = get_session(client, "123")
     assert session
-    assert session.app_file_manager.app.config.width == "full"
+    assert (
+        session.app_file_manager.notebook_config().display.notebook_width
+        == "full"
+    )
 
     # Loading index page should have the new config
     response = client.get("/")
     assert response.status_code == 200
-    assert '"width": "full"' in response.text
+    assert '"notebook_width": "full"' in response.text
 
     # Shutdown the kernel
 

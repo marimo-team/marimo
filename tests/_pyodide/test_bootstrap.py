@@ -93,7 +93,7 @@ async def test_create_session_with_script_config(
         )
         assert {
             "path": ["display", "theme"],
-            "source_id": str(mock_app_file_with_script_config),
+            "source_id": "notebook",
         } in record["provenance"]
     finally:
         bridge.close()

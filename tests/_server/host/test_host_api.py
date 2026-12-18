@@ -1587,7 +1587,9 @@ async def test_create_update_and_delete_notebooks(harness: Harness) -> None:
     record = created.json()
     assert record["path"] == str(Path("new") / "one.py")
     assert record["name"] == "one"
-    assert (root / "new" / "one.py").read_text().startswith("import marimo")
+    contents = (root / "new" / "one.py").read_text()
+    assert '# sql_output = "auto"' in contents
+    assert "import marimo" in contents
     assert record["id"] in harness.host.notebooks
 
     again = await finished(
@@ -1867,7 +1869,14 @@ async def test_the_notebook_stream_carries_cells_then_the_document(
     assert second["code"] == "y = x * 2"
     assert second["config"]["hide_code"] is True
     assert document["order"] == [first["id"], second["id"]]
-    assert document["app_config"] == {"width": "full"}
+    assert document["app_config"] == {}
+    configuration = response.records[names.index("marimo.configuration")][
+        "data"
+    ]["marimo.configuration"]
+    assert (
+        configuration["effective_config"]["display"]["notebook_width"]
+        == "full"
+    )
     assert "policy" not in document
     assert document["saved_etag"] == document["etag"]
     assert all(

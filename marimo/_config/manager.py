@@ -24,8 +24,8 @@ from marimo._config.config_schema import (
     MarimoConfig,
     SharingConfig,
 )
+from marimo._config.deprecations import DEPRECATED_ENV_VARS
 from marimo._config.provenance import (
-    DEPRECATED_ENV_VARS,
     ConfigLayer,
     ConfigPath,
     ConfigSource,
@@ -34,15 +34,11 @@ from marimo._config.provenance import (
     format_config_source,
 )
 from marimo._config.reader import (
-    ALLOWED_SCRIPT_CONFIG_TOP_KEYS,
     ConfigReader,
-    allowlist_script_config,
     find_nearest_pyproject_toml,
     find_project_config,
-    get_marimo_config_from_pyproject_dict,
     read_marimo_config,
     read_pyproject_marimo_config,
-    sanitize_pyproject_dict,
     strip_untrusted_config,
 )
 from marimo._config.resolver import (
@@ -115,15 +111,18 @@ def _warn_invalid_config(sources: tuple[str, ...], error: str) -> None:
 
 
 def get_default_config_manager(
-    *, current_path: str | None
+    *,
+    current_path: str | None,
+    script_reader: ScriptConfigReader | None = None,
 ) -> MarimoConfigManager:
     """
     Get the default config manager
 
     Args:
         current_path: The current path of the notebook, or a directory.
-        Notebook paths supply script metadata and contextual dotenv defaults.
+        Notebook paths supply notebook metadata and contextual dotenv defaults.
         Project configuration is discovered from the working directory.
+        script_reader: Notebook input layer, when the caller already has one.
     """
     # Current path should be the notebook file
     # If it's not known, use the current working directory
@@ -133,7 +132,7 @@ def get_default_config_manager(
     return MarimoConfigManager(
         UserConfigStore(),
         ProjectConfigReader(current_path, search_path=os.getcwd()),
-        ScriptConfigReader(current_path),
+        script_reader or ScriptConfigReader(current_path),
         EnvVarReader(deprecated=True),
         EnvVarReader(),
         # Always merged last; see SecurityConfigReader.
@@ -298,6 +297,12 @@ class MarimoConfigManager:
         partials = list(self.partials)
         index = len(partials)
         if isinstance(partial, ScriptConfigReader):
+            partials = [
+                reader
+                for reader in partials
+                if not isinstance(reader, ScriptConfigReader)
+            ]
+            index = len(partials)
             index = next(
                 (
                     i
@@ -599,8 +604,14 @@ class ScriptConfigReader(ConfigReader):
     of the script.
     """
 
-    def __init__(self, filename: str | None) -> None:
+    def __init__(
+        self,
+        filename: str | None,
+        *,
+        app_options: dict[str, Any] | None = None,
+    ) -> None:
         self.filename = filename
+        self.app_options = app_options
 
     @property
     def source(self) -> ConfigSource:
@@ -609,40 +620,69 @@ class ScriptConfigReader(ConfigReader):
     def read(self) -> PartialMarimoConfig:
         return copy.deepcopy(self._read_config())
 
-    # Source changes are picked up after a server restart.
+    def _parse_config(
+        self, header: str, options: dict[str, Any]
+    ) -> PartialMarimoConfig:
+        from marimo._config.deprecations import (
+            app_config_patch,
+            warn_deprecated_fields,
+        )
+        from marimo._config.notebook import read_notebook_config
+
+        metadata = read_notebook_config(
+            header,
+            markdown=bool(
+                self.filename and self.filename.endswith((".md", ".qmd"))
+            ),
+            location=self.filename,
+        )
+        warn_deprecated_fields(ConfigLayer(metadata, self.source))
+        return merge_config_dict(app_config_patch(options), metadata)
+
     @lru_cache(maxsize=2)  # noqa: B019
     def _read_config(self) -> PartialMarimoConfig:
+        from marimo._config.deprecations import app_config_patch
+
         if self.filename is None:
-            return {}
+            return app_config_patch(self.app_options or {})
         try:
             filepath = Path(self.filename)
             if not filepath.is_file():
-                return {}
+                return app_config_patch(self.app_options or {})
 
-            from marimo._environments import script_metadata
+            from marimo._session.notebook.serializer import (
+                get_notebook_serializer,
+            )
 
             script_content = filepath.read_text(encoding="utf-8")
-            script_config = script_metadata.loads(script_content)
-            if script_config is None:
-                return {}
+            serializer = get_notebook_serializer(
+                filepath, contents=script_content, default=".py"
+            )
+            from marimo._ast.parse import MarimoFileError
 
-            script_config = allowlist_script_config(
-                script_config, ALLOWED_SCRIPT_CONFIG_TOP_KEYS
+            try:
+                notebook = serializer.deserialize(
+                    script_content, str(filepath)
+                )
+            except MarimoFileError:
+                notebook = None
+            header = (
+                script_content
+                if filepath.suffix == ".py"
+                else (
+                    notebook.header.value
+                    if notebook and notebook.header
+                    else ""
+                )
             )
-            script_config = sanitize_pyproject_dict(
-                script_config,
-                (
-                    ("tool", "marimo", "runtime", "auto_instantiate"),
-                    ("tool", "marimo", "experimental", "isolate_apps"),
-                    ("tool", "marimo", "display", "custom_css"),
-                ),
+            marimo_config = self._parse_config(
+                header,
+                self.app_options
+                if self.app_options is not None
+                else notebook.app.options
+                if notebook
+                else {},
             )
-
-            marimo_config = get_marimo_config_from_pyproject_dict(
-                script_config, location=self.filename
-            )
-            if marimo_config is None:
-                return {}
 
             marimo_config = ProjectConfigReader(self.filename)._resolve_dotenv(
                 marimo_config

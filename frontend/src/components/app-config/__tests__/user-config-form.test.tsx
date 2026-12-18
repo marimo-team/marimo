@@ -94,7 +94,7 @@ it("updates untouched fields from backend events and keeps unsaved drafts", asyn
   await screen.findByRole("alert");
   const next = defaultUserConfig();
   next.display.theme = "light";
-  next.display.default_width = "full";
+  next.display.notebook_width = "full";
   act(() => store.set(replica.configurationAtom, configurationRecord(next)));
   expect(screen.getByTestId("theme-select")).toHaveValue("dark");
   expect(screen.getByTestId("user-config-width-select")).toHaveValue("full");

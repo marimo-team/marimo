@@ -1116,7 +1116,7 @@ class InternalApp:
                 for cell_data in self._app._cell_manager.cell_data()
             ],
             app=AppInstantiation(
-                options=self._app._config.asdict(),
+                options=self._app._config.explicit_dict(),
             ),
             filename=self._app._filename,
         )

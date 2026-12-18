@@ -4,8 +4,10 @@ import type * as api from "@marimo-team/marimo-api";
 import { Provider } from "jotai";
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
+import { wasmConfigOverridesAtom } from "@/core/wasm/state";
 import {
   configOverridesAtom,
+  pageNotebookConfigAtom,
   pageAppConfigAtom,
   userConfigAtom,
 } from "@/core/config/config";
@@ -209,6 +211,8 @@ const mountOptionsSchema = z.object({
    * marimo config overrides
    */
   configOverrides: passthroughObject,
+  resolvedConfig: passthroughObject.optional(),
+  wasmConfigOverrides: z.record(z.string(), z.unknown()).optional(),
   pairConfig: pairConfigSchema.optional(),
   /**
    * marimo app config
@@ -344,6 +348,18 @@ function initStore(options: unknown) {
     parseConfigOverrides(parsedOptions.data.configOverrides),
   );
   store.set(userConfigAtom, parseUserConfig(parsedOptions.data.config));
+  store.set(
+    wasmConfigOverridesAtom,
+    parsedOptions.data.wasmConfigOverrides ?? {},
+  );
+  store.set(
+    pageNotebookConfigAtom,
+    mode === "home" ||
+      mode === "gallery" ||
+      parsedOptions.data.resolvedConfig === undefined
+      ? null
+      : parseUserConfig(parsedOptions.data.resolvedConfig),
+  );
   store.set(pageAppConfigAtom, parsedOptions.data.appConfig);
   const appConfig = parseAppConfig(parsedOptions.data.appConfig);
   store.set(pairConfigAtom, parsedOptions.data.pairConfig);

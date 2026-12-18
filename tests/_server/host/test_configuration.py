@@ -12,6 +12,7 @@ from marimo._config.manager import MarimoConfigManager, UserConfigStore
 from marimo._core import protocol
 from marimo._core.handlers import dispatch_mutation
 from marimo._core.operations import Mutations
+from marimo._server.extensions import api as extensions
 from marimo._server.extensions.configuration import _generated as api
 from marimo._server.host.bridge import SessionBridge
 from tests._server.host.conftest import FakeSession
@@ -64,9 +65,7 @@ async def update(
     call = msgspec.convert(raw, type=api.Call)
 
     async def handle():
-        handlers = (await bridge.extensions(notebook_id))._configuration
-        assert handlers is not None
-        return await api.handle(handlers, call)
+        return await extensions.handle(call, bridge)
 
     return await dispatch_mutation(
         bridge.mutations,
@@ -378,6 +377,7 @@ async def test_configuration_routes_edits_to_registered_sources(configured):
     assert record.source_values == {
         "user": {"display": {"theme": "light"}},
         "workspace": {"display": {"theme": "system"}},
+        "notebook": {},
     }
     assert record.effective_config["display"]["theme"] == "system"
     assert (
@@ -623,6 +623,269 @@ async def test_unset_false_is_rejected_without_changing_configuration(
     assert status == 400
     assert "unset must be true" in error.detail
     assert path.read_text() == previous
+
+
+async def test_notebook_store_edits_preserve_unsaved_host_cells(configured):
+    from marimo._ast.load import read_notebook
+    from tests._server.host.test_host_bridge import NOTEBOOK, replace_code
+
+    bridge, user_path = configured
+    (user_path.parent / "a.py").write_text(NOTEBOOK)
+    await bridge.open()
+    notebook_id = next(
+        record.id
+        for record in bridge.host.notebooks.values()
+        if record.path == "a.py"
+    )
+    notebook = await bridge.host.notebook(notebook_id)
+    original_user = user_path.read_text()
+    (cell,) = notebook.document
+    (
+        await bridge.edit(
+            notebook_id, [replace_code(cell, "x = 2")], request_id="cells"
+        )
+    ).unwrap()
+    status, record = await update(
+        bridge,
+        [
+            {"path": ["display", "notebook_width"], "value": "full"},
+            {"path": ["runtime", "sql_output"], "value": "native"},
+        ],
+        source="notebook",
+        key="settings",
+        notebook_id=notebook_id,
+    )
+    assert status == 200
+    assert record.source_values["notebook"] == {
+        "display": {"notebook_width": "full"},
+        "runtime": {"sql_output": "native"},
+    }
+    assert notebook.document.cell(cell.id).code == "x = 2"
+    assert notebook.saved_etag != notebook.document.etag
+    path = bridge.index.file_of(notebook_id)
+    assert "x = 1" in path.read_text()
+    assert user_path.read_text() == original_user
+    (
+        await bridge.save(
+            notebook_id, if_match=[notebook.document.etag], request_id="save"
+        )
+    ).unwrap()
+    assert "x = 2" in path.read_text()
+    assert notebook.saved_etag == notebook.document.etag
+    assert read_notebook(str(path)).app.options == {}
+
+
+@pytest.mark.parametrize("decision", ["reload", "overwrite"])
+async def test_notebook_settings_preserve_external_change_conflict(
+    configured, decision
+):
+    from marimo._core.errors import DecisionRequired
+    from tests._server.host.test_host_bridge import NOTEBOOK, replace_code
+
+    bridge, user_path = configured
+    path = user_path.parent / "a.py"
+    path.write_text(NOTEBOOK)
+    await bridge.open()
+    notebook_id = next(
+        record.id
+        for record in bridge.host.notebooks.values()
+        if record.path == "a.py"
+    )
+    notebook = await bridge.host.notebook(notebook_id)
+    (cell,) = notebook.document
+    (
+        await bridge.edit(
+            notebook_id, [replace_code(cell, "x = 2")], request_id="cells"
+        )
+    ).unwrap()
+    document = notebook.document
+    saved_etag = notebook.saved_etag
+    baseline = bridge._file_texts[notebook_id]
+    view = (await bridge.extensions(notebook_id))._configuration
+    before = view.snapshot()
+    external = NOTEBOOK.replace("x = 1", "x = 3")
+    path.write_text(external)
+    changes = [{"path": ["display", "notebook_width"], "value": "full"}]
+
+    status, error = await update(
+        bridge, changes, source="notebook", notebook_id=notebook_id
+    )
+    assert status == 409
+    assert "changed outside marimo" in error.detail
+    assert path.read_text() == external
+    assert notebook.document == document
+    assert notebook.saved_etag == saved_etag
+    assert bridge._file_texts[notebook_id] == baseline
+    assert view.snapshot() == before
+    with pytest.raises(DecisionRequired):
+        (
+            await bridge.save(
+                notebook_id, if_match=None, request_id="save-conflict"
+            )
+        ).unwrap()
+
+    (
+        await bridge.save(
+            notebook_id,
+            if_match=None,
+            decisions={"file": decision},
+            request_id="resolve-conflict",
+        )
+    ).unwrap()
+    status, record = await update(
+        bridge,
+        changes,
+        source="notebook",
+        notebook_id=notebook_id,
+        key="retry-settings",
+    )
+    assert status == 200
+    assert (
+        record.source_values["notebook"]["display"]["notebook_width"] == "full"
+    )
+    expected = "x = 3" if decision == "reload" else "x = 2"
+    assert expected in path.read_text()
+    assert notebook.document.cell(cell.id).code == expected
+    assert notebook.saved_etag == notebook.document.etag
+
+
+async def test_settings_write_does_not_adopt_later_external_changes(
+    configured, monkeypatch
+):
+    from marimo._core.errors import DecisionRequired
+    from tests._server.host.test_host_bridge import NOTEBOOK
+
+    bridge, user_path = configured
+    path = user_path.parent / "a.py"
+    path.write_text(NOTEBOOK)
+    await bridge.open()
+    notebook_id = next(
+        record.id
+        for record in bridge.host.notebooks.values()
+        if record.path == "a.py"
+    )
+    notebook = await bridge.host.notebook(notebook_id)
+    store = bridge._notebook_configs[notebook_id]
+    storage = store._writer.storage
+    write = storage.write
+
+    def external_edit(path, content):
+        write(path, content)
+        path.write_text(content.replace("x = 1", "x = 3"))
+
+    monkeypatch.setattr(storage, "write", external_edit)
+    status, _ = await update(
+        bridge,
+        [{"path": ["display", "notebook_width"], "value": "full"}],
+        source="notebook",
+        notebook_id=notebook_id,
+    )
+    assert status == 200
+    assert "x = 1" in bridge._file_texts[notebook_id]
+    assert "x = 3" in path.read_text()
+    with pytest.raises(DecisionRequired):
+        (
+            await bridge.save(
+                notebook_id, if_match=None, request_id="save-conflict"
+            )
+        ).unwrap()
+    assert "x = 3" in path.read_text()
+    assert [cell.code for cell in notebook.document] == ["x = 1"]
+
+
+async def test_compatibility_settings_refresh_registered_notebook_store(
+    configured,
+):
+    from marimo._config.manager import MarimoConfigManager
+    from marimo._config.store import MemoryConfigStore
+    from marimo._session.notebook import AppFileManager
+
+    bridge, _ = configured
+    await bridge.open()
+    notebook_id = next(
+        record.id
+        for record in bridge.host.notebooks.values()
+        if record.path == "a.py"
+    )
+    path = bridge.index.file_of(notebook_id)
+    session = FakeSession(str(path))
+    session.app_file_manager = AppFileManager(path)
+    session.document = session.app_file_manager.app.cell_manager.document
+    session.config_manager = MarimoConfigManager(
+        MemoryConfigStore({}, source_id="user", label="User")
+    ).with_partial(session.app_file_manager.config_store)
+    bridge._manager.sessions["editor"] = session
+    await bridge._manager.event_bus.emit_session_created(session)
+    handlers = (await bridge.extensions(notebook_id))._configuration
+    store = session.app_file_manager.config_store
+    assert session.config_manager.stores["notebook"] is store
+    activated = []
+    handlers.activate = activated.append
+    session.app_file_manager.save_app_config({"width": "full"})
+    assert (
+        handlers.snapshot().source_values["notebook"]["display"][
+            "notebook_width"
+        ]
+        == "full"
+    )
+    assert activated == []
+    status, record = await update(
+        bridge,
+        [{"path": ["display", "notebook_width"], "value": "columns"}],
+        source="notebook",
+        key="width",
+        notebook_id=notebook_id,
+    )
+    assert status == 200
+    assert record.effective_config["display"]["notebook_width"] == "columns"
+    assert (await bridge.host.notebook(notebook_id)).document.app_config == {}
+    assert activated == []
+    status, _ = await update(
+        bridge,
+        [{"path": ["runtime", "sql_output"], "value": "native"}],
+        source="notebook",
+        key="sql",
+        notebook_id=notebook_id,
+    )
+    assert status == 200
+    assert activated == []
+    status, _ = await update(
+        bridge,
+        [
+            {"path": ["display", "notebook_width"], "value": "full"},
+            {"path": ["runtime", "on_cell_change"], "value": "lazy"},
+        ],
+        source="notebook",
+        key="mixed",
+        notebook_id=notebook_id,
+    )
+    assert status == 200
+    assert activated == []
+    assert (await bridge.host.notebook(notebook_id)).saved_etag == (
+        await bridge.host.notebook(notebook_id)
+    ).document.etag
+
+
+async def test_file_watch_refreshes_configuration_snapshot(configured):
+    from marimo._session.notebook import AppFileManager
+
+    bridge, _ = configured
+    await bridge.open()
+    notebook_id = next(
+        record.id
+        for record in bridge.host.notebooks.values()
+        if record.path == "a.py"
+    )
+    path = bridge.index.file_of(notebook_id)
+    handlers = (await bridge.extensions(notebook_id))._configuration
+    file_manager = AppFileManager(path)
+    store = bridge._notebook_configs[notebook_id]
+    store.bind(file_manager)
+    path.write_text('import marimo\napp = marimo.App(width="full")\n')
+    file_manager.reload()
+    assert handlers.snapshot().source_values["notebook"] == {
+        "display": {"notebook_width": "full"}
+    }
 
 
 @pytest.mark.parametrize("tiered", [False, True])

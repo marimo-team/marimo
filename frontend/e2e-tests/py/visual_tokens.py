@@ -1,3 +1,8 @@
+# /// marimo
+# [display]
+# notebook_width = "compact"
+# ///
+
 # /// script
 # [tool.marimo.runtime]
 # auto_instantiate = true

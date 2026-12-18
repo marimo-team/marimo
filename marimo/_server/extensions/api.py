@@ -26,4 +26,10 @@ KINDS = frozenset(
 
 async def handle(call: Call, bridge: SessionBridge) -> protocol.api.Result:
     extensions = await bridge.extensions(call.params.notebook_id)
+    if (
+        isinstance(call, configuration.Set.Call)
+        and call.body.source_id == "notebook"
+    ):
+        async with bridge.edit_notebook_file(call.params.notebook_id):
+            return await extensions.handle(call)
     return await extensions.handle(call)

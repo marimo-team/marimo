@@ -4,11 +4,15 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from contextlib import nullcontext
-from typing import TYPE_CHECKING, Any
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any, TypeAlias
 
 from marimo import _loggers
 from marimo._ast.names import DEFAULT_CELL_NAME
+from marimo._config.settings import GLOBAL_SETTINGS
+from marimo._environments import script_metadata
 from marimo._environments.script_metadata import (
     notebook_file_lock,
     with_python_version_requirement,
@@ -36,6 +40,10 @@ if TYPE_CHECKING:
     from marimo._messaging.notebook.document import NotebookCell
 
 LOGGER = _loggers.marimo_logger()
+
+NotebookConfigTransform: TypeAlias = Callable[
+    [str, dict[str, Any]], tuple[str, dict[str, Any]]
+]
 
 
 def cells_to_ir(
@@ -76,19 +84,23 @@ class NotebookWriter:
         # section while each write re-acquires for direct callers.
         self.lock = threading.RLock()
         self.last_content: str | None = None
+        self.last_header: str | None = None
 
     def write_ir(
         self,
         path: Path,
         *,
-        notebook: NotebookSerializationV1,
+        notebook: NotebookSerializationV1 | None,
         persist: bool,
         previous_path: Path | None = None,
         infer_types: TypeInferenceMode = "off",
         line_length: int = 79,
+        config_patch: dict[str, Any] | None = None,
+        config_transform: NotebookConfigTransform | None = None,
     ) -> str:
         """Serialize `notebook` for `path` and, if `persist`, write it.
 
+        If `notebook` is None, read its cells and options under the file lock.
         The file's header is kept, read from `previous_path` when the file
         is being renamed. Returns the text written, or the text already on
         disk when the serialization matches the last write.
@@ -101,6 +113,10 @@ class NotebookWriter:
         with self.lock, file_lock:
             # Get the header in case it was modified by the user (e.g. package installation)
             handler = get_notebook_serializer(path)
+            if notebook is None:
+                notebook = handler.deserialize(
+                    self.storage.read(path), str(path)
+                )
             header: str | None = None
             if previous_path and previous_path.exists():
                 header = handler.extract_header(previous_path)
@@ -110,24 +126,42 @@ class NotebookWriter:
             if header is None and notebook.header is not None:
                 header = notebook.header.value
 
-            # For new .py files in sandbox mode, generate header with marimo
-            if header is None and str(path).endswith(".py"):
-                from marimo._config.settings import GLOBAL_SETTINGS
+            if path.suffix == ".py" and GLOBAL_SETTINGS.MANAGE_SCRIPT_METADATA:
+                from marimo._ast.codegen import _extract_header_comments
 
-                if GLOBAL_SETTINGS.MANAGE_SCRIPT_METADATA:
-                    from marimo._environments import script_metadata
-
-                    header = script_metadata.dumps(
-                        with_python_version_requirement(
-                            {
-                                "dependencies": ["marimo"],
-                            }
-                        )
+                header = _extract_header_comments(
+                    replace(notebook, header=Header(value=header or ""))
+                )
+                if (
+                    script_metadata.loads(header or "", block_type="script")
+                    is None
+                ):
+                    project = with_python_version_requirement(
+                        {"dependencies": ["marimo"]}
                     )
+                    header = script_metadata.prepend_block(
+                        header or "", script_metadata.dumps(project)
+                    )
+
+            if config_patch:
+                from marimo._config.notebook import update_config_header
+
+                header = update_config_header(
+                    header or "",
+                    config_patch,
+                    markdown=path.suffix in (".md", ".qmd"),
+                )
+
+            app = notebook.app
+            if config_transform is not None:
+                header, options = config_transform(
+                    header or "", dict(app.options)
+                )
+                app = AppInstantiation(options=options)
 
             # Rewrap with header if relevant and set filename.
             notebook = NotebookSerializationV1(
-                app=notebook.app,
+                app=app,
                 header=Header(value=header) if header else notebook.header,
                 cells=notebook.cells,
                 violations=notebook.violations,
@@ -138,6 +172,7 @@ class NotebookWriter:
                 notebook, infer_types=infer_types, line_length=line_length
             )
 
+            self.last_header = header
             if persist:
                 if self.content_matches_last_save(contents):
                     return self.last_content or contents

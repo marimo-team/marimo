@@ -20,6 +20,7 @@ import pytest
 from marimo._ast.app import App, InternalApp
 from marimo._ast.load import load_app
 from marimo._config.config import DEFAULT_CONFIG
+from marimo._config.config_schema import MarimoConfig
 from marimo._dependencies.dependencies import Dependency, DependencyManager
 from marimo._dependencies.errors import ManyModulesNotFoundError
 from marimo._export._status import PDFExportStatusEvent
@@ -110,13 +111,12 @@ def _html_export_request(
             drop_virtual_file_outputs=False,
             include_model_notifications=True,
         ),
-        display_config=display_config,
+        config=MarimoConfig(display=display_config, sharing=sharing_config),
         options=HTMLExportOptions(
             files=tuple(request.files),
             include_code=request.include_code,
             asset_url=request.asset_url,
         ),
-        sharing_config=sharing_config,
     )
 
 
@@ -136,7 +136,7 @@ def _wasm_export_request(
     return WASMExportRequest(
         filename=filename,
         app_config=app.config,
-        display_config=display_config,
+        config=MarimoConfig(display=display_config, sharing=sharing_config),
         code=code,
         options=WASMExportOptions(
             mode=mode,
@@ -145,7 +145,6 @@ def _wasm_export_request(
         ),
         session_snapshot=session_snapshot,
         notebook_snapshot=notebook_snapshot,
-        sharing_config=sharing_config,
     )
 
 
@@ -3158,3 +3157,113 @@ async def test_export_wasm_offline_resolves_header_as_written(
     assert result.did_error is False
     bundled_code = bundle_wasm_runtime.await_args.args[0]
     assert 'dependencies = ["numpy", "pandas>=2"]' in bundled_code
+
+
+@pytest.mark.parametrize("kind", ["html", "wasm"])
+def test_exports_use_resolved_hierarchy_without_reinterpreting_legacy_args(
+    kind,
+):
+    from marimo._config.config_schema import DisplayConfig, RuntimeConfig
+
+    app = InternalApp(
+        App(width="full", sql_output="pandas", app_title="Notebook")
+    )
+    app._app._header = '# /// script\n# [tool.marimo.runtime]\n# sql_output = "lazy-polars"\n# ///\n'
+    config = MarimoConfig(
+        display=DisplayConfig(notebook_width="columns"),
+        runtime=RuntimeConfig(sql_output="native", auto_download=["html"]),
+    )
+    original = deepcopy(config)
+    code = app.to_py()
+    if kind == "html":
+        request = HTMLExportRequest(
+            filename="notebook.py",
+            app_code=code,
+            app_config=app.config,
+            snapshot=serialize_notebook_snapshot(
+                app, SessionView(), drop_virtual_file_outputs=False
+            ),
+            config=config,
+            options=HTMLExportOptions(files=(), include_code=True),
+        )
+        html, _ = Exporter().export_as_html(request)
+    else:
+        request = WASMExportRequest(
+            filename="notebook.py",
+            code=code,
+            app_config=app.config,
+            config=config,
+            options=WASMExportOptions(mode="run", show_code=True),
+        )
+        html, _ = Exporter().export_as_wasm(request)
+    mounted = parse_mount_config(html)
+    assert mounted["resolvedConfig"]["display"]["notebook_width"] == "columns"
+    assert mounted["resolvedConfig"]["runtime"]["sql_output"] == "native"
+    assert mounted["resolvedConfig"]["runtime"]["auto_download"] == ["html"]
+    assert mounted["appConfig"] == {"app_title": "Notebook"}
+    assert config == original
+
+
+@pytest.mark.parametrize("mode", ["edit", "run"])
+@pytest.mark.parametrize("source", ["app", "script", "marimo"])
+async def test_wasm_export_choices_survive_runtime_bootstrap(
+    tmp_path: Path, mode: str, source: str
+) -> None:
+    from marimo._config.config import parse_config
+    from marimo._config.config_schema import DisplayConfig, RuntimeConfig
+    from marimo._pyodide.bootstrap import create_session
+    from tests._server.templates.utils import parse_mount_config
+
+    header = ""
+    options = (
+        'width="full", sql_output="lazy-polars"' if source == "app" else ""
+    )
+    if source != "app":
+        prefix = "tool.marimo." if source == "script" else ""
+        header = (
+            f'# /// {source}\n# [{prefix}runtime]\n# sql_output = "lazy-polars"\n'
+            f'# [{prefix}display]\n# notebook_width = "full"\n'
+            f'# [{prefix}save]\n# autosave = "after_delay"\n# ///\n'
+        )
+    code = header + f"import marimo\napp = marimo.App({options})\n"
+    path = tmp_path / "notebook.py"
+    path.write_text(code)
+    app = load_app(path)
+    assert app is not None
+    request = WASMExportRequest(
+        filename=str(path),
+        app_config=InternalApp(app).config,
+        config=MarimoConfig(
+            display=DisplayConfig(notebook_width="full"),
+            runtime=RuntimeConfig(sql_output="native"),
+        ),
+        code=code,
+        options=WASMExportOptions(mode=mode, show_code=True),
+    )
+    html, _ = Exporter().export_as_wasm(request)
+    mounted = parse_mount_config(html)
+    expected_overrides = {"runtime": {"sql_output": "native"}}
+    if source != "app":
+        expected_overrides["save"] = {"autosave": "off"}
+    assert mounted["wasmConfigOverrides"] == expected_overrides
+    session, bridge = create_session(
+        str(path),
+        {},
+        parse_config(mounted["config"]),
+        config_overrides=mounted["wasmConfigOverrides"],
+    )
+    try:
+        assert session._initial_user_config.runtime.sql_output == "native"
+        assert session._initial_user_config.save.autosave == "off"
+        store = session.app_manager.config_store
+        store.edit(
+            lambda values: values["display"].update(notebook_width="medium"),
+            paths=(("display", "notebook_width"),),
+        )
+        resolved = session.config_manager.get_config()
+        assert (
+            resolved.runtime.sql_output,
+            resolved.display.notebook_width,
+        ) == ("native", "medium")
+    finally:
+        bridge.close()

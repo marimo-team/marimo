@@ -2,11 +2,7 @@
 // @vitest-environment jsdom
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  type AppConfig,
-  defaultUserConfig,
-  parseAppConfig,
-} from "@/core/config/config-schema";
+import { type AppConfig, defaultUserConfig } from "@/core/config/config-schema";
 import {
   appConfigAtom,
   configOverridesAtom,
@@ -131,7 +127,11 @@ describe("main", () => {
     expect(error).toBeUndefined();
     expect(store.get(userConfigAtom)).toEqual(defaultUserConfig());
     expect(store.get(configOverridesAtom)).toEqual({});
-    expect(store.get(appConfigAtom)).toEqual(parseAppConfig({}));
+    expect(store.get(appConfigAtom)).toEqual({
+      width: "medium",
+      sql_output: "auto",
+      auto_download: [],
+    });
     expect(store.get(viewStateAtom).mode).toBe("edit");
     expect(store.get(showCodeInRunModeAtom)).toBe(true);
   });
@@ -149,7 +149,7 @@ describe("main", () => {
           code_editor_font_size: 99,
           dataframes: "rich",
           default_table_page_size: 10,
-          default_width: "medium",
+          notebook_width: "medium",
           theme: "light",
         },
       },

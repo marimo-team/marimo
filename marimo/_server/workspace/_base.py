@@ -7,7 +7,7 @@ import abc
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from marimo._server.app_defaults import AppDefaults
+from marimo._config.manager import MarimoConfigManager
 from marimo._session.notebook import AppFileManager
 from marimo._utils.http import HTTPException, HTTPStatus
 from marimo._utils.marimo_path import MarimoPath
@@ -74,18 +74,17 @@ class NotebookWorkspace(abc.ABC):
     def load(
         self,
         key: MarimoFileKey,
-        defaults: AppDefaults | None = None,
+        config_manager: MarimoConfigManager | None = None,
     ) -> AppFileManager:
         """Load the notebook for the given key into an `AppFileManager`.
 
         Built on top of :meth:`resolve` — subclasses customize `resolve` and
         inherit the right `load` semantics for free.
         """
-        defaults = defaults or AppDefaults()
         resolved = self.resolve(key)
         if resolved is None:
-            return AppFileManager(None, defaults=defaults)
-        return AppFileManager(resolved, defaults=defaults)
+            return AppFileManager(None, config_manager=config_manager)
+        return AppFileManager(resolved, config_manager=config_manager)
 
     # Optional capabilities — subclasses override only when supported.
 
