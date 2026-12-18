@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -46,7 +47,7 @@ from marimo._utils.generated_with import (
 from marimo._utils.http import HTTPException, HTTPStatus
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 
     from marimo._core.backend import Message
     from marimo._core.stream import RoutedEvent, Sink
@@ -307,7 +308,7 @@ class SessionBridge(SessionEventListener):
         notebook.mark_saved(
             Document(cells, options).etag, request_id=request_id
         )
-        self._file_texts[notebook_id] = _read_text(Path(store.filename))
+        self._file_texts[notebook_id] = store.last_content
 
     async def _restore(
         self, file: Path | None, cells: Sequence[DocumentCell]
@@ -532,6 +533,31 @@ class SessionBridge(SessionEventListener):
                 cells=response.cells, document=mirrored.document
             )
         )
+
+    @asynccontextmanager
+    async def edit_notebook_file(
+        self, notebook_id: protocol.NotebookId
+    ) -> AsyncIterator[None]:
+        """Guard file edits with the host's external-change baseline."""
+        notebook = await self.host.notebook(notebook_id)
+        async with self._files_lock:
+            if self.host.peek_notebook(notebook_id) is not notebook:
+                raise NotFound(f"no notebook {notebook_id}")
+            file = (
+                self._index.file_of(notebook_id)
+                if self._index is not None
+                else None
+            )
+            if (
+                file is not None
+                and self.session_for_notebook(notebook_id) is None
+                and await self._file_changed(notebook_id, file)
+            ):
+                raise Conflict(
+                    "The notebook file changed outside marimo. "
+                    "Save or reload the notebook before changing its settings."
+                )
+            yield
 
     async def extensions(
         self, notebook_id: protocol.NotebookId
