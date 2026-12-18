@@ -513,7 +513,6 @@ async def execute_scratchpad(
                             object_ids=[], values=[], auto_run=False
                         ),
                         http_request=http_req,
-                        require_queue=True,
                     )
                 session.put_control_request(
                     command, from_consumer_id=None, require_queue=True

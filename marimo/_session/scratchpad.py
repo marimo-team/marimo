@@ -112,8 +112,8 @@ class ScratchpadRuns(EventAwareExtension):
             LOGGER.exception("Failed to cancel queued scratchpad")
 
     def _cancel_running(self, run_id: str, run: _Run) -> None:
-        if run.caller == "mcp":
-            # Once MCP work starts it can no longer be withdrawn.
+        if run.caller not in ("pair", "sidebar"):
+            # Only these callers opt in to a process-wide interrupt.
             self.discard(run_id)
             return
         # Let completions from the same batch run first. A later batch
