@@ -254,7 +254,6 @@ class Session(Protocol):
         http_request: commands.HTTPRequest | None,
         execution_requests: Sequence[commands.ExecuteCellCommand]
         | None = None,
-        require_queue: bool = False,
     ) -> None:
         """Instantiate the app."""
         ...

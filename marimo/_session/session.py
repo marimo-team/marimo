@@ -551,12 +551,8 @@ class SessionImpl(Session):
         *,
         http_request: HTTPRequest | None,
         execution_requests: Sequence[ExecuteCellCommand] | None = None,
-        require_queue: bool = False,
     ) -> None:
-        """Initialize once per kernel.
-
-        With `require_queue`, a queue failure leaves initialization retryable.
-        """
+        """Initialize once per kernel. Retry if queue submission failed."""
         if self._instantiated:
             return
         app = self.app_file_manager.app
@@ -584,7 +580,7 @@ class SessionImpl(Session):
                 request=http_request,
             ),
             from_consumer_id=None,
-            require_queue=require_queue,
+            require_queue=True,
         )
 
         self._instantiated = True

@@ -256,9 +256,7 @@ class _FakeSession:
         request: InstantiateNotebookRequest,
         *,
         http_request: HTTPRequest | None,
-        require_queue: bool = False,
     ) -> None:
-        del require_queue
         self.instantiate_calls.append((request, http_request))
 
     def put_control_request(
@@ -1374,10 +1372,12 @@ class TestRunScratchpadCode:
         assert not session.scratchpad_runs._runs
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("caller", ["pair", "sidebar", "mcp"])
+    @pytest.mark.parametrize(
+        ("caller", "interrupts"), [("pair", 1), ("sidebar", 1), ("mcp", 0)]
+    )
     @pytest.mark.parametrize("late", [True, False])
     async def test_cancel_racing_start(
-        self, caller: Caller, late: bool
+        self, caller: Caller, interrupts: int, late: bool
     ) -> None:
         session = _FakeSession(auto_complete=False)
         async with execute_scratchpad(
@@ -1399,7 +1399,7 @@ class TestRunScratchpadCode:
         session.start(session.run_id)
         assert session.interrupt_count == 0
         await asyncio.sleep(0)
-        assert session.interrupt_count == (0 if caller == "mcp" else 1)
+        assert session.interrupt_count == interrupts
         session.notify(_completed_run(session.run_id))
         assert not session.attached
         assert not session.scratchpad_runs._runs
