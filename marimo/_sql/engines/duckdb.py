@@ -81,7 +81,8 @@ def _unique_columns(
     columns = relation.columns
     if len(columns) == len(set(columns)):
         return relation
-    # Let DuckDB disambiguate duplicate names before Polars conversion.
+    # Polars rejects duplicate column names, which can arise from SELECT * joins.
+    # Projecting the relation lets DuckDB disambiguate them (id, id_1, ...).
     return relation.project("*")
 
 
