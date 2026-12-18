@@ -1626,16 +1626,22 @@ const ConfigurationEditor = ({
                 ))}
               </TabsList>
               <div className="mt-auto hidden px-3 pt-6 text-xs text-muted-foreground sm:block">
-                <div className="mb-2 flex flex-col gap-1">
+                <div className="mb-2 flex flex-col items-start gap-2">
                   <ExternalLink href="https://docs.marimo.io/guides/configuration/">
-                    Configuration guide
-                    <ArrowUpRightIcon
-                      className="ml-0.5 inline size-3"
-                      aria-hidden={true}
-                    />
+                    <span className="whitespace-nowrap text-sm">
+                      Configuration guide
+                      <ArrowUpRightIcon
+                        className="ml-0.5 inline size-3"
+                        aria-hidden={true}
+                      />
+                    </span>
                     <span className="sr-only"> (opens in a new tab)</span>
                   </ExternalLink>
-                  {!isWasmRuntime && <code>marimo config show</code>}
+                  {!isWasmRuntime && (
+                    <code className="whitespace-nowrap rounded border border-foreground/15 bg-muted px-1 py-0.5 font-mono text-foreground">
+                      marimo config show
+                    </code>
+                  )}
                 </div>
                 marimo {marimoVersion} · {locale}
               </div>
@@ -1654,9 +1660,22 @@ const ConfigurationEditor = ({
                       >
                         <span
                           aria-hidden="true"
-                          className="inline-flex size-3.5 items-center justify-center rounded-full border border-muted-foreground/50 font-sans text-[10px] font-bold leading-none lowercase"
+                          className="inline-flex size-3.5 items-center justify-center rounded-full border border-muted-foreground/50"
                         >
-                          i
+                          <svg
+                            className="size-3"
+                            viewBox="0 0 12 12"
+                            fill="currentColor"
+                          >
+                            <circle cx="6" cy="3" r="0.8" />
+                            <rect
+                              x="5.4"
+                              y="5.5"
+                              width="1.2"
+                              height="4"
+                              rx="0.6"
+                            />
+                          </svg>
                         </span>
                       </Button>
                     </PopoverTrigger>
