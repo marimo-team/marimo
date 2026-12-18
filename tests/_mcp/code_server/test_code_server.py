@@ -202,11 +202,14 @@ class TestExecuteCode:
             )
         )
 
-    @pytest.mark.parametrize("state", ["queued", "running", "late-start"])
+    @pytest.mark.parametrize(
+        "state", ["queued", "running", "late-start", "legacy"]
+    )
     async def test_execute_code_timeout(
         self, monkeypatch, scratchpad_app, state
     ):
         app, session = scratchpad_app
+        session.supports_scratchpad_cancellation = state != "legacy"
         if state == "running":
             session.emit(
                 ExecutionNotification("exec", SCRATCH_CELL_ID, None, "running")
@@ -229,11 +232,14 @@ class TestExecuteCode:
         command, *rest = session.control_requests
         assert isinstance(command, ExecuteScratchpadCommand)
         assert command.code == "2 + 2"
-        if state == "running":
+        init, http = session.instantiate_calls[0]
+        assert not init.auto_run
+        assert http is None
+        if state in ("running", "legacy"):
             assert not rest
         else:
             assert rest == [CancelRunCommand(run_id=command.run_id)]
-            assert session.run_id in session.scratchpad_runs._runs
+            assert not session.scratchpad_runs._runs
             if state == "late-start":
                 session.start(session.run_id)
                 await asyncio.sleep(0)
@@ -247,7 +253,8 @@ class TestExecuteCode:
         assert session.interrupt_count == 0
         assert not session.attached
 
-    async def test_cancel_in_flight_tool_call(self, scratchpad_app):
+    @pytest.mark.parametrize("running", [True, False])
+    async def test_cancel_in_flight_tool_call(self, scratchpad_app, running):
         app, session = scratchpad_app
         async with Client(app.state.code_mcp) as client:
             call = asyncio.create_task(
@@ -256,6 +263,8 @@ class TestExecuteCode:
                 )
             )
             await asyncio.wait_for(session.submitted.wait(), timeout=3)
+            if running:
+                session.start(session.run_id)
             call.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await call
@@ -267,7 +276,9 @@ class TestExecuteCode:
             session.scratchpad_lock.release()
 
         _, *rest = session.control_requests
-        assert rest == [CancelRunCommand(run_id=session.run_id)]
+        assert rest == (
+            [] if running else [CancelRunCommand(run_id=session.run_id)]
+        )
         assert not session.attached
         session.notify(
             CompletedRunNotification(
