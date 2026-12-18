@@ -92,9 +92,15 @@ def _pandas_comparison_literal(value: object) -> str:
 
 
 def python_print_pandas(
-    df_name: str, all_columns: list[str], transform: Transform
+    df_name: str,
+    all_columns: list[str],
+    transform: Transform,
+    *,
+    nullable_columns: frozenset[str] = frozenset(),
 ) -> str:
-    def generate_where_clause(df_name: str, where: FilterCondition) -> str:
+    def generate_where_clause(
+        df_name: str, where: FilterCondition, operation: str = "keep_rows"
+    ) -> str:
         column_id, operator, value = (
             where.column_id,
             where.operator,
@@ -146,7 +152,14 @@ def python_print_pandas(
 
         if where.negate and operator not in _NULL_AWARE_OPERATORS:
             result = f"~({result})"
-            if operator in _NEGATED_EXCLUDES_NULLS:
+            # A nullable dtype yields `NA` for the null rows, and the `~(...)`
+            # that removes the matching rows drops them; on a plain dtype the
+            # comparison is `False`, so the nulls have to be excluded by hand.
+            if operator in _NEGATED_EXCLUDES_NULLS and not (
+                operation == "remove_rows"
+                and column_id in nullable_columns
+                and operator in {"is_true", "is_false"}
+            ):
                 result = f"({result} & {col}.notna())"
 
         return result
@@ -184,7 +197,7 @@ def python_print_pandas(
         if not group.children:
             return df_name
         where_clauses = [
-            generate_where_clause(df_name, condition)
+            generate_where_clause(df_name, condition, operation)
             for condition in group.children
             if isinstance(
                 condition, FilterCondition
