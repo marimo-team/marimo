@@ -1,4 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { getNotebookActionsForStore } from "../cells";
+import { showFixtureDocument } from "@/__mocks__/editor";
 
 import { act, render, screen } from "@testing-library/react";
 import { createStore, Provider } from "jotai";
@@ -17,12 +19,7 @@ import {
 } from "@/core/notebook/document/__tests__/fixtures";
 import { createReplicaFrame } from "@/core/notebook/replica";
 import { activeNotebookFrameAtom } from "@/core/session/active-notebook";
-import {
-  cellErrorCount,
-  cellErrorsAtom,
-  getNotebookActionsForStore,
-  useCellErrors,
-} from "../cells";
+import { cellErrorCount, cellErrorsAtom, useCellErrors } from "../cells";
 
 const first = cellId("c1");
 const second = cellId("c2");
@@ -38,21 +35,21 @@ const ancestorError = MockExecutions.completed(second, {
 
 function setup(size: number, ...entries: ExecutionEntries) {
   const store = createStore();
-  const actions = getNotebookActionsForStore(store);
+
   const order = Array.from({ length: size }, (_, i) => cellId(`c${i + 1}`));
   const confirmed = withCells(
     documentOf(),
     Object.fromEntries(order.map((id) => [id, cell(id, "pass", { name: id })])),
   );
   const cells = new Map(confirmed.cells);
-  actions.reconcileDocument({ order, cells });
+  showFixtureDocument(store, { order, cells });
   const replica = MockExecutions.seed(store, entries, null, confirmed);
   const receive = (records: ExecutionEntries) => {
     const next = MockExecutions.inputs(records);
     store.set(replica.executionsAtom, next.executions);
     store.set(replica.resultsAtom, next.results);
   };
-  return { store, actions, order, cells, replica, receive };
+  return { store, order, cells, replica, receive };
 }
 
 function ErrorNames() {
@@ -62,10 +59,7 @@ function ErrorNames() {
 
 describe("cellErrorsAtom", () => {
   it.each([5, 500])("skips unrelated updates with %i cells", (size) => {
-    const { store, actions, order, cells, replica, receive } = setup(
-      size,
-      firstError,
-    );
+    const { store, order, cells, replica, receive } = setup(size, firstError);
     const advanceFrame = mockAnimationFrames();
     const lifetime = new AbortController();
     onTestFinished(() => lifetime.abort());
@@ -88,10 +82,10 @@ describe("cellErrorsAtom", () => {
     read.mockClear();
 
     act(() => {
-      actions.startCellConsole({ cellId: second });
+      getNotebookActionsForStore(store).startCellConsole({ cellId: second });
       cells.set(first, cell(first, "fixed()", { name: first }));
       cells.set(second, cell(second, "pass", { name: "renamed" }));
-      actions.reconcileDocument({ order, cells });
+      showFixtureDocument(store, { order, cells });
     });
     act(() => {
       receive([
@@ -122,7 +116,7 @@ describe("cellErrorsAtom", () => {
   });
 
   it("tracks order, names, clear, and cell lifetime within each store", () => {
-    const { store, actions, cells, order } = setup(3, firstError, secondError);
+    const { store, cells, order } = setup(3, firstError, secondError);
     const other = setup(2, firstError).store;
     const otherErrors = other.get(cellErrorsAtom);
     const names = () =>
@@ -130,21 +124,21 @@ describe("cellErrorsAtom", () => {
     expect(names()).toEqual([first, second]);
 
     cells.set(first, cell(first, "pass", { name: "renamed" }));
-    actions.reconcileDocument({ order, cells });
+    showFixtureDocument(store, { order, cells });
     expect(names()).toEqual(["renamed", second]);
     const before = store.get(cellErrorsAtom);
-    actions.reconcileDocument({ order: [third, first, second], cells });
+    showFixtureDocument(store, { order: [third, first, second], cells });
     expect(store.get(cellErrorsAtom)).toBe(before);
-    actions.reconcileDocument({ order: [third, second, first], cells });
+    showFixtureDocument(store, { order: [third, second, first], cells });
     expect(names()).toEqual([second, "renamed"]);
     clearCellOutputs(store, [second]);
     expect(store.get(cellErrorCount)).toBe(1);
     cells.delete(first);
-    actions.reconcileDocument({ order: [third, second], cells });
+    showFixtureDocument(store, { order: [third, second], cells });
     expect(names()).toEqual([]);
 
     cells.set(first, cell(first, "pass", { name: "restored" }));
-    actions.reconcileDocument({ order, cells });
+    showFixtureDocument(store, { order, cells });
     expect(names()).toEqual(["restored"]);
     expect(other.get(cellErrorsAtom)).toBe(otherErrors);
     expect(otherErrors.map((error) => error.cellName)).toEqual([first]);

@@ -10,7 +10,7 @@ import type {
   EditableDocument,
 } from "@/core/notebook/document";
 import { arrayMove } from "@/utils/arrays";
-import { notebookAtom, type UndoMoveEntry } from "./cells";
+import { historyAtom, type UndoMoveEntry } from "./cells";
 import { documentOf, focusWhenMounted, modelOf } from "./edit";
 import { CellId } from "./ids";
 import {
@@ -362,10 +362,7 @@ export const moveCellsRelativeToAtom = atom(
         cellIds,
         placements: previousPlacements,
       };
-      set(notebookAtom, (state) => ({
-        ...state,
-        history: [...state.history, entry],
-      }));
+      set(historyAtom, (history) => [...history, entry]);
     }
   },
 );

@@ -74,6 +74,22 @@ async function writeCellsToClipboard(
   await navigator.clipboard.write([clipboardItem]);
 }
 
+/** An unavailable source prevents a partial multi-cell copy or cut. */
+function selectedClipboardCells(ids: readonly CellId[]) {
+  const { cells } = getNotebook();
+  const selected = [];
+  for (const id of ids) {
+    const cell = cells.get(id);
+    if (cell?.code === null) {
+      return [];
+    }
+    if (cell) {
+      selected.push({ ...cell, code: cell.code });
+    }
+  }
+  return selected;
+}
+
 export function useCellClipboard() {
   const actions = useCellActions();
   const { createCell } = actions;
@@ -81,11 +97,7 @@ export function useCellClipboard() {
   const pendingCutState = usePendingCutState();
 
   const copyCells = useEvent(async (cellIds: CellId[]) => {
-    const notebook = getNotebook();
-    const cells = cellIds
-      .map((cellId) => notebook.cellData[cellId])
-      .filter(Boolean);
-
+    const cells = selectedClipboardCells(cellIds);
     if (cells.length === 0) {
       return;
     }
@@ -109,23 +121,20 @@ export function useCellClipboard() {
   });
 
   const cutCells = useEvent(async (cellIds: CellId[]) => {
-    const notebook = getNotebook();
-    const validCellIds = cellIds.filter((cellId) => notebook.cellData[cellId]);
-    const cells = validCellIds.map((cellId) => notebook.cellData[cellId]);
-
+    const cells = selectedClipboardCells(cellIds);
     if (cells.length === 0) {
       return;
     }
 
     try {
       await writeCellsToClipboard(cells);
-      pendingCutActions.markForCut({ cellIds: validCellIds });
+      pendingCutActions.markForCut({ cellIds: cells.map((cell) => cell.id) });
     } catch (error) {
       Logger.error("Failed to cut cells to clipboard", error);
       try {
         await copyToClipboard(toPlainText(cells));
         // Mark cells as pending cut instead of deleting immediately
-        pendingCutActions.markForCut({ cellIds: validCellIds });
+        pendingCutActions.markForCut({ cellIds: cells.map((cell) => cell.id) });
       } catch {
         toastError();
       }

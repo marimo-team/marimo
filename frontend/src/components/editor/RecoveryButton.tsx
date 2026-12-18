@@ -47,10 +47,7 @@ const RecoveryModal = (props: {
           name: cell.name,
           code: cell.code,
           code_hash: null,
-          config: {
-            column: 0,
-            ...cell.config,
-          },
+          config: cell.config,
         };
       }),
     };

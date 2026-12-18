@@ -1,14 +1,17 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import type { NotebookState } from "@/core/cells/cells";
+import { createCell, seedEditor } from "@/__mocks__/editor";
+import { CONFIG } from "@/core/notebook/document/__tests__/fixtures";
+import type { EditableCell } from "@/core/notebook/document";
 
 import type * as Protocol from "@marimo-team/client/protocol";
 import type { createStore } from "jotai";
 import { createRef } from "react";
 import { vi } from "vitest";
 import type { CellActions } from "@/core/cells/actions";
-import { type NotebookState, notebookAtom } from "@/core/cells/cells";
+
 import { CellId } from "@/core/cells/ids";
 import {
-  type CellData,
   type CellRuntimeState,
   createCellRuntimeState,
 } from "@/core/cells/types";
@@ -26,31 +29,34 @@ export const MockNotebook = {
   },
 
   notebookState: (opts?: {
-    cellData: Record<CellId, Partial<CellData>>;
+    cells: Record<
+      CellId,
+      Omit<Partial<EditableCell>, "config"> & {
+        config?: Partial<EditableCell["config"]>;
+      }
+    >;
     cellRuntime?: Record<CellId, Partial<CellRuntimeState>>;
   }): NotebookState => {
-    const cellData = opts?.cellData ?? {};
+    const cells = opts?.cells ?? {};
     const cellRuntime = opts?.cellRuntime ?? {};
+    const ids = Object.keys(cells) as CellId[];
     return {
-      cellData: Objects.mapValues(cellData, (data, cid) => ({
-        id: cid,
-        code: "",
-        name: `cell-${cid}`,
-        config: {
-          hide_code: false,
-          disabled: false,
-          column: null,
-          expand_output: false,
-          ...data.config,
-        },
-        serializedEditorState: null,
-        ...data,
-      })),
-      cellIds: Object.keys(cellData) as CellId[],
-      cellRuntime: Objects.mapValues(cellData, (_data, cid) =>
+      cells: new Map(
+        ids.map((id) => [
+          id,
+          createCell({
+            id,
+            name: `cell-${id}`,
+            ...cells[id],
+            config: { ...CONFIG, ...cells[id].config },
+          }),
+        ]),
+      ),
+      cellIds: ids,
+      cellRuntime: Objects.mapValues(cells, (_data, cid) =>
         createCellRuntimeState({ ...cellRuntime[cid] }),
       ),
-      cellHandles: Objects.mapValues(cellData, (_data) => createRef()),
+      cellHandles: Objects.mapValues(cells, (_data) => createRef()),
       cellLogs: [],
       history: [],
       scrollKey: null,
@@ -152,15 +158,15 @@ export const MockNotebook = {
       consoleTraceback?: string;
     }[],
   ): NotebookState => {
-    const cellData: Record<string, Partial<CellData>> = {};
+    const cells: Record<string, Partial<EditableCell>> = {};
     for (const { cellId, cellName, code } of errors) {
-      cellData[cellId] = {
+      cells[cellId] = {
         name: cellName,
         ...(code === undefined ? {} : { code }),
       };
     }
-    const notebookState = MockNotebook.notebookState({ cellData });
-    store.set(notebookAtom, notebookState);
+    const notebookState = MockNotebook.notebookState({ cells });
+    seedEditor(store, notebookState);
     const records = errors.map(({ cellId, error, consoleTraceback }) => {
       const record = MockExecutions.failed(cellId, error);
       if (consoleTraceback === undefined) {

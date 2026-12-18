@@ -6,6 +6,8 @@ import { cellId } from "@/__tests__/branded";
 import { createStore } from "jotai";
 import { cell, CONFIG } from "@/core/notebook/document/__tests__/fixtures";
 import {
+  addOrAppendSetupCellAtom,
+  setCellCodeAtom,
   addSetupCellAtom,
   collapseAllCellsAtom,
   collapseCellAtom,
@@ -21,12 +23,7 @@ import {
   undoSplitCellAtom,
 } from "../actions";
 import { moveCellAtom, moveCellsRelativeToAtom } from "../arrange";
-import {
-  cellDataAtom,
-  cellHandleAtom,
-  exportedForTesting,
-  notebookAtom,
-} from "../cells";
+import { documentCellAtom, cellHandleAtom, historyAtom } from "../cells";
 import {
   hideShownCodeAtom,
   restoredEditorStatesAtom,
@@ -55,6 +52,22 @@ afterEach(() => {
 
 const setup = (cells?: Record<string, Protocol.CellOutput | null>) =>
   setupNotebook(stops, cells);
+
+it("preserves withheld source across programmatic edits, split, setup append, and undoable delete", () => {
+  const { store, order, notebook } = setup({
+    c1: cell("c1", "", { code: null }),
+    [SETUP_CELL_ID]: cell(SETUP_CELL_ID, "", { code: null }),
+  });
+  const before = order();
+  store.set(setCellCodeAtom, { cellId: c1, code: "replacement" });
+  store.set(addOrAppendSetupCellAtom, { code: "import os" });
+  expect(store.set(splitCellAtom, { cellId: c1 })).toBeNull();
+  expect(store.set(deleteCellsAtom, { cellIds: [c1, c2] })).toBe(false);
+  expect(order()).toEqual(before);
+  expect(notebook().cells.get(c1)?.code).toBeNull();
+  expect(notebook().cells.get(SETUP_CELL_ID)?.code).toBeNull();
+  expect(notebook().history).toEqual([]);
+});
 
 describe("createCellAtom", () => {
   it("creates a cell after another and focuses it once it mounts", () => {
@@ -160,7 +173,6 @@ describe("createCellAtom", () => {
 
   it("refuses without a document", () => {
     const store = createStore();
-    store.set(notebookAtom, exportedForTesting.initialNotebookState());
 
     expect(() => store.set(createCellAtom, {})).toThrow("no document");
   });
@@ -287,7 +299,7 @@ describe("deleteCellsAtom", () => {
     expect(store.set(deleteCellsAtom, { cellIds: [c2] })).toBe(true);
 
     expect(order()).toEqual([c1]);
-    expect(notebook().cellData[c2]).toBeUndefined();
+    expect(notebook().cells.get(c2)).toBeUndefined();
     expect(notebook().scrollKey).toBe(c1);
     expect(notebook().history).toEqual([
       {
@@ -355,14 +367,14 @@ describe("deleteCellsAtom", () => {
       config: { hide_code: true },
     }) as CellId;
     store.set(restoredEditorStatesAtom, new Map([[id, { doc: "" }]]));
-    const dataAtom = cellDataAtom(id);
+    const dataAtom = documentCellAtom(id);
     const handleAtom = cellHandleAtom(id);
 
     store.set(deleteCellsAtom, { cellIds: [id] });
 
     expect(store.get(shownHiddenCodeAtom).has(id)).toBe(false);
     expect(store.get(restoredEditorStatesAtom).has(id)).toBe(false);
-    expect(cellDataAtom(id)).not.toBe(dataAtom);
+    expect(documentCellAtom(id)).not.toBe(dataAtom);
     expect(cellHandleAtom(id)).not.toBe(handleAtom);
   });
 });
@@ -449,21 +461,18 @@ describe("undoDeleteCellAtom", () => {
 
   it("appends a restored cell whose anchor another client removed", () => {
     const { store, order, notebook } = setup();
-    store.set(notebookAtom, (state) => ({
-      ...state,
-      history: [
-        {
-          type: "delete",
-          cells: [
-            {
-              cell: { id: cellId("c9"), code: "q = 9", name: "_" },
-              placement: { after: cellId("gone") },
-              serializedEditorState: null,
-            },
-          ],
-        },
-      ],
-    }));
+    store.set(historyAtom, [
+      {
+        type: "delete",
+        cells: [
+          {
+            cell: { id: cellId("c9"), code: "q = 9", name: "_" },
+            placement: { after: cellId("gone") },
+            serializedEditorState: null,
+          },
+        ],
+      },
+    ]);
 
     store.set(undoDeleteCellAtom);
 

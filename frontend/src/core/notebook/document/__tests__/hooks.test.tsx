@@ -296,12 +296,13 @@ describe("document hooks", () => {
       order: ["c1", "c2"],
       edit,
     });
-    act(() => edit((tx) => tx.setCode(C1, "")));
+    expect(() => edit((tx) => tx.setCode(C1, ""))).toThrow("withheld");
+    act(() => store.set(source, withCells(hidden, { c1: cell("c1", "") })));
     expect(result.current.code).toBe("");
     act(() => store.set(source, null));
     expect(result.current).toEqual({ ...absent, order: null });
     act(() => store.set(source, hidden));
-    expect(result.current.code).toBe("");
+    expect(result.current.code).toBeNull();
     act(() =>
       edit((tx) => {
         tx.deleteCell(C1);

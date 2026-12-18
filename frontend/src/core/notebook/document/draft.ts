@@ -118,7 +118,7 @@ function applyEdit(cell: EditableCell, edit: CellEdit): EditableCell;
 function applyEdit(cell: EditableCell, edit: CellEdit): EditableCell {
   return {
     id: cell.id,
-    code: edit.code ?? cell.code,
+    code: cell.code === null ? null : (edit.code ?? cell.code),
     name: edit.name ?? cell.name,
     config:
       edit.config === undefined
@@ -482,6 +482,9 @@ export function toChanges(
         hasAnchoredCreate = true;
       }
     } else if (base !== undefined) {
+      if (base.code === null && local.edit.code !== undefined) {
+        return null;
+      }
       const cell = applyEdit(base, local.edit);
       if (!sameCell(base, cell)) {
         const { code } = cell;

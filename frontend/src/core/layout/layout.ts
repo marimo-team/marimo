@@ -7,7 +7,7 @@ import {
 import type { ICellRendererPlugin } from "@/components/editor/renderers/types";
 import { Logger } from "@/utils/Logger";
 import { getNotebook } from "../cells/cells";
-import type { CellData } from "../cells/types";
+import type { EditableCell } from "@/core/notebook/document";
 import { notebookCells } from "../cells/utils";
 import { store } from "../state/jotai";
 import {
@@ -19,7 +19,7 @@ import {
 
 export function deserializeLayoutState(
   layout: SerializedLayout | null | undefined,
-  cells: CellData[],
+  cells: EditableCell[],
 ): LayoutState {
   if (layout == null) {
     return initialLayoutState();
@@ -52,7 +52,7 @@ export function resolveLayoutData<S, L>({
 }: {
   state: LayoutState;
   plugin: ICellRendererPlugin<S, L>;
-  cells: CellData[];
+  cells: EditableCell[];
 }): L {
   const materialized = state.layoutData[plugin.type];
   if (materialized != null) {

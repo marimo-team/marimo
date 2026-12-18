@@ -2,18 +2,23 @@
 
 import { describe, it, expect, vi } from "vitest";
 import { SlidesLayoutPlugin } from "../plugin";
-import type { CellData } from "@/core/cells/types";
+import type { EditableCell } from "@/core/notebook/document";
 import type { CellId } from "@/core/cells/ids";
 import { cellId } from "@/__tests__/branded";
 import { deserializeLayout } from "../../plugins";
 import { Logger } from "@/utils/Logger";
 
-function makeCell(id: string, code = "print('hi')"): CellData {
+function makeCell(id: string, code = "print('hi')"): EditableCell {
   return {
     id: cellId(id),
     name: id,
     code,
-    config: { hide_code: false, disabled: false, column: null },
+    config: {
+      hide_code: false,
+      disabled: false,
+      expand_output: false,
+      column: null,
+    },
   };
 }
 

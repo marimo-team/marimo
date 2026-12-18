@@ -1,4 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { seedEditor, initialEditorFixture } from "@/__mocks__/editor";
 
 import { python } from "@codemirror/lang-python";
 import { EditorState } from "@codemirror/state";
@@ -10,7 +11,7 @@ import { MockNotebook } from "@/__mocks__/notebook";
 import { cellId, variableName } from "@/__tests__/branded";
 import type { CellHandle } from "@/components/editor/notebook-cell";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { initialNotebookState, notebookAtom } from "@/core/cells/cells";
+
 import { HTMLCellId } from "@/core/cells/ids";
 import { editorMountScheduler } from "@/core/codemirror/editor-mount-scheduler";
 import { store } from "@/core/state/jotai";
@@ -31,7 +32,7 @@ afterEach(() => {
   for (const element of elements.splice(0)) {
     element.remove();
   }
-  store.set(notebookAtom, initialNotebookState());
+  seedEditor(store, initialEditorFixture());
 });
 
 describe("VariableTable cell links", () => {
@@ -49,7 +50,7 @@ describe("VariableTable cell links", () => {
     views.push(definingView);
 
     const notebook = MockNotebook.notebookState({
-      cellData: {
+      cells: {
         [usageCell]: { name: "usage_cell" },
         [definingCell]: { name: "defining_cell" },
       },
@@ -63,7 +64,7 @@ describe("VariableTable cell links", () => {
         editorView: definingView,
       };
     });
-    store.set(notebookAtom, notebook);
+    seedEditor(store, notebook);
 
     // The link's click handler requires the target cell's element on the page.
     const cellElement = document.createElement("div");
@@ -113,10 +114,10 @@ describe("VariableTable search", () => {
   const summaryCell = cellId("Xref");
 
   const renderTable = () => {
-    store.set(
-      notebookAtom,
+    seedEditor(
+      store,
       MockNotebook.notebookState({
-        cellData: {
+        cells: {
           [importCell]: { name: "_" },
           [summaryCell]: { name: "report" },
         },

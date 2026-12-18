@@ -2,8 +2,8 @@
 import type { LayoutType } from "@/components/editor/renderers/types";
 import { Objects } from "@/utils/objects";
 import type { UIElementId } from "../cells/ids";
-import type { ReducerCellActions } from "../cells/cells";
-import type { CellData } from "../cells/types";
+import type { CellActions } from "../cells/actions";
+import type { EditableCell } from "@/core/notebook/document";
 import { UI_ELEMENT_REGISTRY } from "../dom/uiregistry";
 import { deserializeLayoutState } from "../layout/layout";
 import type { LayoutData, LayoutState } from "../layout/state";
@@ -17,7 +17,7 @@ type KernelReadyData = NotificationMessageData<"kernel-ready">;
  */
 export function buildLayoutState(
   data: KernelReadyData,
-  cells: CellData[],
+  cells: EditableCell[],
   setLayoutData: (payload: {
     layoutView: LayoutType;
     data: LayoutData;
@@ -40,8 +40,8 @@ export function handleKernelReady(
   data: KernelReadyData,
   opts: {
     /** The notebook's cells, as the host document provided them. */
-    cells: CellData[];
-    resetCellRuntimes: ReducerCellActions["resetCellRuntimes"];
+    cells: EditableCell[];
+    resetCellRuntimes: CellActions["resetCellRuntimes"];
     setLayoutData: (payload: {
       layoutView: LayoutType;
       data: LayoutData;

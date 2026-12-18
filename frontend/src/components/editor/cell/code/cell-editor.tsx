@@ -1,4 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { RedactedCode } from "@/components/editor/code/redacted-code";
 import { historyField } from "@codemirror/commands";
 import { EditorState, type Extension, StateEffect } from "@codemirror/state";
 import { EditorView, ViewPlugin } from "@codemirror/view";
@@ -18,7 +19,7 @@ import {
   useNotebookDocumentEdit,
 } from "@/core/notebook/document";
 import { usePendingDeleteService } from "@/core/cells/pending-delete-service";
-import type { CellData } from "@/core/cells/types";
+import type { EditableCell } from "@/core/notebook/document";
 import type { CellRunStatus } from "@/core/executions";
 import { setupCodeMirror } from "@/core/codemirror/cm";
 import { acceptCompletionOnEnterAtom } from "@/core/codemirror/completion/accept-on-enter-atom";
@@ -57,7 +58,7 @@ import { CodePlaceholder } from "./code-placeholder";
 import { LanguageToggles } from "./language-toggle";
 
 export interface CellEditorProps extends Pick<
-  CellData,
+  EditableCell,
   "id" | "code" | "config"
 > {
   status: CellRunStatus;
@@ -120,7 +121,7 @@ const CellEditorInternal = ({
   outputArea,
   tooltipParentSelector,
   extensions: extraExtensions,
-}: CellEditorProps) => {
+}: CellEditorProps & { code: string }) => {
   const aiCompletionCell = useAiCompletionCell(cellId);
   const setAiCompletionCell = useSetAtom(aiCompletionCellAtom);
   const serializedEditorState = useRestoredEditorState(cellId);
@@ -517,4 +518,9 @@ const CellCodeMirrorEditor = React.forwardRef(
 );
 CellCodeMirrorEditor.displayName = "CellCodeMirrorEditor";
 
-export const CellEditor = memo(CellEditorInternal);
+export const CellEditor = memo(function CellEditor(props: CellEditorProps) {
+  if (props.code === null) {
+    return props.hidden ? null : <RedactedCode />;
+  }
+  return <CellEditorInternal {...props} code={props.code} />;
+});

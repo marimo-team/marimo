@@ -205,21 +205,17 @@ describe("toChanges", () => {
   );
 
   it.each(["replacement", ""])(
-    "uses explicitly supplied source %j when the host withholds it",
+    "keeps withheld source unavailable when a draft contains %j",
     (code) => {
       const hidden = withCells(confirmed, {
         c1: cell("c1", "", { code: null }),
       });
-      const draft = editCell(hidden, EMPTY_DRAFT, C1, {
-        name: "renamed",
-        code,
-      });
-      expect(toChanges(hidden, draft)).toEqual([
-        {
-          kind: "replace_cell",
-          base_etag: "c1-etag",
-          cell: { id: "c1", code, name: "renamed", config: CONFIG },
-        },
+      const draft = editCell(confirmed, EMPTY_DRAFT, C1, { code });
+      expect(viewDocument(hidden, draft).cells.get(C1)?.code).toBeNull();
+      expect(toChanges(hidden, draft)).toBeNull();
+      expect(viewDocument(confirmed, draft).cells.get(C1)?.code).toBe(code);
+      expect(toChanges(confirmed, draft)).toMatchObject([
+        { kind: "replace_cell", cell: { id: C1, code } },
       ]);
     },
   );

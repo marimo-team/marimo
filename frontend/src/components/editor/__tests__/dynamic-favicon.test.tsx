@@ -1,4 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { seedEditor } from "@/__mocks__/editor";
 
 import {
   act,
@@ -11,7 +12,7 @@ import type { ReactNode } from "react";
 import { MockExecutions } from "@/__mocks__/executions";
 import { MockNotebook } from "@/__mocks__/notebook";
 import { cellId } from "@/__tests__/branded";
-import { notebookAtom } from "@/core/cells/cells";
+
 import { DynamicFavicon } from "../dynamic-favicon";
 
 describe("DynamicFavicon", () => {
@@ -50,10 +51,10 @@ describe("DynamicFavicon", () => {
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
 
     store = createStore();
-    store.set(
-      notebookAtom,
+    seedEditor(
+      store,
       MockNotebook.notebookState({
-        cellData: { [id]: { code: "x = 1" } },
+        cells: { [id]: { code: "x = 1" } },
       }),
     );
   });
@@ -181,12 +182,12 @@ describe("DynamicFavicon", () => {
     const write = vi.spyOn(favicon, "href", "set");
 
     await act(async () => {
-      store.set(notebookAtom, (state) => ({
+      seedEditor(store, (state) => ({
         ...state,
-        cellData: {
-          ...state.cellData,
-          [id]: { ...state.cellData[id], code: "x = 2" },
-        },
+        cells: new Map([
+          ...state.cells,
+          [id, { ...state.cells.get(id)!, code: "x = 2" }],
+        ]),
       }));
     });
 

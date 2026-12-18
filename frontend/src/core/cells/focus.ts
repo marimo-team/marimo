@@ -10,7 +10,7 @@ import {
   cellOutputAtom,
 } from "@/core/executions";
 import type { CellConfig } from "../network/types";
-import { cellRuntimeAtom, notebookAtom } from "./cells";
+import { cellRuntimeAtom, readNotebook } from "./cells";
 import type { CellId } from "./ids";
 import { SCRATCH_CELL_ID } from "./ids";
 export interface CellFocusState {
@@ -104,8 +104,8 @@ export function cellFocusDetailsAtom(cellId: CellId) {
 }
 
 function cellFocusDetails(get: Getter, cellId: CellId) {
-  const { cellData, cellHandles } = get(notebookAtom);
-  const data = cellData[cellId];
+  const { cells, cellHandles } = readNotebook(get);
+  const data = cells.get(cellId);
   const handle = cellHandles[cellId]?.current;
   if (!data || !handle) {
     return null;

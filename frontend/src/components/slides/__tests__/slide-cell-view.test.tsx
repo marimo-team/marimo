@@ -5,7 +5,8 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { SetupMocks } from "@/__mocks__/common";
 import { cellId } from "@/__tests__/branded";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { createCell } from "@/core/cells/types";
+import { createCell } from "@/__mocks__/editor";
+
 import { SlideCellReadOnlyView } from "../slide-cell-view";
 
 beforeAll(() => {

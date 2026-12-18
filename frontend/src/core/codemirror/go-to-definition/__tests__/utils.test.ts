@@ -1,4 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { seedEditor, initialEditorFixture } from "@/__mocks__/editor";
 
 import { python } from "@codemirror/lang-python";
 import { EditorState } from "@codemirror/state";
@@ -7,7 +8,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { setNotebookAnalysis } from "@/__tests__/notebook-analysis";
 import { cellId } from "@/__tests__/branded";
 import type { CellHandle } from "@/components/editor/notebook-cell";
-import { initialNotebookState, notebookAtom } from "@/core/cells/cells";
+
 import { editorMountScheduler } from "@/core/codemirror/editor-mount-scheduler";
 import { activeNotebookReplicaAtom } from "@/core/session/active-notebook";
 import { store } from "@/core/state/jotai";
@@ -41,7 +42,7 @@ afterEach(() => {
     view.destroy();
   }
 
-  store.set(notebookAtom, initialNotebookState());
+  seedEditor(store, initialEditorFixture());
   store.set(activeNotebookReplicaAtom, null);
 });
 
@@ -56,7 +57,7 @@ describe("goToDefinitionAtCursorPosition", () => {
     const usageView = createEditor(usageCode, usageCode.indexOf("a"));
     views.push(definingView, usageView);
 
-    const notebook = initialNotebookState();
+    const notebook = initialEditorFixture();
     notebook.cellHandles[definingCell] = {
       current: { editorView: definingView },
     };
@@ -64,7 +65,7 @@ describe("goToDefinitionAtCursorPosition", () => {
       current: { editorView: usageView },
     };
 
-    store.set(notebookAtom, notebook);
+    seedEditor(store, notebook);
     setNotebookAnalysis(store, {
       [definingCell]: { defs: ["a"] },
       [usageCell]: { refs: ["a"] },
@@ -93,7 +94,7 @@ def test():
     const localView = createEditor(localCode, localCode.lastIndexOf("a"));
     views.push(globalView, localView);
 
-    const notebook = initialNotebookState();
+    const notebook = initialEditorFixture();
     notebook.cellHandles[globalCell] = {
       current: { editorView: globalView },
     };
@@ -101,7 +102,7 @@ def test():
       current: { editorView: localView },
     };
 
-    store.set(notebookAtom, notebook);
+    seedEditor(store, notebook);
     setNotebookAnalysis(store, {
       [globalCell]: { defs: ["a"] },
       [localCell]: { refs: ["a"] },
@@ -149,7 +150,7 @@ print(mymodule)`;
     );
     views.push(moduleView, usageView);
 
-    const notebook = initialNotebookState();
+    const notebook = initialEditorFixture();
     notebook.cellHandles[moduleCell] = {
       current: { editorView: moduleView },
     } as never;
@@ -157,7 +158,7 @@ print(mymodule)`;
       current: { editorView: usageView },
     } as never;
 
-    store.set(notebookAtom, notebook);
+    seedEditor(store, notebook);
     setNotebookAnalysis(store, {
       [moduleCell]: { defs: ["mymodule"] },
       [usageCell]: { refs: ["mymodule"] },
@@ -192,13 +193,13 @@ print(mymodule)`;
       };
     });
 
-    const notebook = initialNotebookState();
+    const notebook = initialEditorFixture();
     notebook.cellHandles[definingCell] = handle;
     notebook.cellHandles[usageCell] = {
       current: { editorView: usageView },
     };
 
-    store.set(notebookAtom, notebook);
+    seedEditor(store, notebook);
     setNotebookAnalysis(store, {
       [definingCell]: { defs: ["a"] },
       [usageCell]: { refs: ["a"] },

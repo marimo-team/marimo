@@ -12,11 +12,7 @@ import { throwNotImplemented } from "@/utils/functions";
 import { Logger } from "@/utils/Logger";
 import { jsonParseWithSpecialChar } from "@/utils/json/json-parser";
 import { generateUUID } from "@/utils/uuid";
-import {
-  initialNotebookState,
-  notebookAtom,
-  notebookReducer,
-} from "../cells/cells";
+import { resetEditorAtom, notebookAtom, notebookReducer } from "../cells/cells";
 import type { CellId } from "../cells/ids";
 import { getCellLogsForMessage } from "../cells/logs";
 import type { NotebookBackend } from "../notebook/replica";
@@ -299,7 +295,7 @@ export class IslandsPyodideBridge implements RunRequests, EditRequests {
       this.activeSessions.set(request.sessionGeneration, new Map());
       if (replacesSession) {
         this.resetNotebookStream();
-        this.store.set(notebookAtom, initialNotebookState());
+        this.store.set(resetEditorAtom);
       }
       if (managesSingleApp || !previousSession) {
         if (managesSingleApp && this.sessionReady.status !== "pending") {
@@ -366,7 +362,7 @@ export class IslandsPyodideBridge implements RunRequests, EditRequests {
       this.session = undefined;
       this.sessionReady = new Deferred<AppSession>();
       this.resetNotebookStream();
-      this.store.set(notebookAtom, initialNotebookState());
+      this.store.set(resetEditorAtom);
     });
   }
 

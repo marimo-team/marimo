@@ -5,7 +5,7 @@ import { type Edge, MarkerType, type Node, type NodeProps } from "reactflow";
 import type { Analysis } from "@marimo-team/client/protocol";
 import { reusableDefinition } from "@/core/cells/reusable-definition";
 import type { CellId } from "@/core/cells/ids";
-import type { CellData } from "@/core/cells/types";
+import type { EditableCell } from "@/core/notebook/document";
 import { store } from "@/core/state/jotai";
 import type { Variable, VariableName, Variables } from "@/core/variables/types";
 import { Arrays } from "@/utils/arrays";
@@ -35,7 +35,7 @@ export function isStateFlowVariable(variable: Variable): boolean {
 }
 
 export interface NodeData {
-  atom: Atom<CellData>;
+  atom: Atom<EditableCell | undefined>;
   /** Variables this cell defines — the node's primary identity when collapsed. */
   defs: VariableName[];
   /** When true the node renders its full code instead of the compact ref list. */
@@ -45,7 +45,7 @@ export type CustomNodeProps = NodeProps<NodeData>;
 
 interface CreateElementsOptions {
   cellIds: CellId[];
-  cellAtoms: Atom<CellData>[];
+  cellAtoms: Atom<EditableCell | undefined>[];
   variables: Variables;
   hidePureMarkdown: boolean;
   hiddenReusable: ReadonlySet<CellId>;
@@ -124,7 +124,7 @@ export function nodeBodyLines(data: NodeData): string[] {
   if (data.defs.length > 0) {
     return wrapDefs(data.defs);
   }
-  const preview = extractCellPreview(store.get(data.atom).code).text;
+  const preview = extractCellPreview(store.get(data.atom)?.code ?? "").text;
   return preview ? [preview] : [];
 }
 
@@ -133,7 +133,7 @@ export function nodeDimensions(data: NodeData): {
   height: number;
 } {
   if (data.expanded) {
-    const lines = store.get(data.atom).code.trim().split("\n").length;
+    const lines = (store.get(data.atom)?.code ?? "").trim().split("\n").length;
     return { width: EXPANDED_NODE_WIDTH, height: getNodeHeight(lines) };
   }
   const lines = nodeBodyLines(data);
@@ -209,7 +209,7 @@ export class VerticalElementsBuilder implements ElementsBuilder {
 
   private createNode(
     id: string,
-    atom: Atom<CellData>,
+    atom: Atom<EditableCell | undefined>,
     defs: VariableName[],
     prevY: number,
   ): Node<NodeData> {
@@ -294,7 +294,7 @@ export class TreeElementsBuilder implements ElementsBuilder {
 
   private createNode(
     id: string,
-    atom: Atom<CellData>,
+    atom: Atom<EditableCell | undefined>,
     defs: VariableName[],
   ): Node<NodeData> {
     const data: NodeData = { atom, defs };
@@ -362,7 +362,7 @@ export class TreeElementsBuilder implements ElementsBuilder {
     const defsByCell = computeDefsByCell(variables);
 
     for (const [cellId, cellAtom] of Arrays.zip(cellIds, cellAtoms)) {
-      const code = store.get(cellAtom).code.trim();
+      const code = (store.get(cellAtom)?.code ?? "").trim();
       const hasEdge = nodesWithEdges.has(cellId);
       const isMarkdown = code.startsWith("mo.md");
 

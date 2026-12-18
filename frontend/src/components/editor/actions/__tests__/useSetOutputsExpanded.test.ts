@@ -16,7 +16,7 @@ describe("outputExpansionConfigs", () => {
   const [withOutput, withoutOutput, expanded, expandedWithoutOutput] =
     MockNotebook.cellIds();
   const notebook = MockNotebook.notebookState({
-    cellData: {
+    cells: {
       [withOutput]: {},
       [withoutOutput]: {},
       [expanded]: { config: { expand_output: true } },

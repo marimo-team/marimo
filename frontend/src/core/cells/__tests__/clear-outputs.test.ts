@@ -1,4 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { editorFixtureAtom, seedEditor } from "@/__mocks__/editor";
 
 import { createStore } from "jotai";
 import { describe, expect, it } from "vitest";
@@ -13,7 +14,7 @@ import {
 } from "@/core/notebook/document/__tests__/fixtures";
 import { executions } from "@/core/notebook/replica/resources/executions";
 import { clearAllCellOutputsAtom, clearCellOutputAtom } from "../actions";
-import { cellRuntimeAtom, notebookAtom } from "../cells";
+import { cellRuntimeAtom } from "../cells";
 import { EMBEDDED } from "../session";
 import type { ConsoleOutputMessage } from "../types";
 
@@ -43,10 +44,10 @@ const PROMPT: ConsoleOutputMessage = {
 
 function setup() {
   const store = createStore();
-  store.set(
-    notebookAtom,
+  seedEditor(
+    store,
     MockNotebook.notebookState({
-      cellData: { [A]: {}, [B]: {} },
+      cells: { [A]: {}, [B]: {} },
       cellRuntime: {
         [A]: { embeddedConsole: [STDOUT, PROMPT] },
         [B]: { embeddedConsole: [STDOUT] },
@@ -90,10 +91,7 @@ describe("clearCellOutputAtom", () => {
 describe("clearing a running cell", () => {
   it("hides what it shows until it shows something new", () => {
     const store = createStore();
-    store.set(
-      notebookAtom,
-      MockNotebook.notebookState({ cellData: { [A]: {} } }),
-    );
+    seedEditor(store, MockNotebook.notebookState({ cells: { [A]: {} } }));
     const running = MockExecutions.running(A);
     const soFar = MockExecutions.output(running, {
       mimetype: "text/plain",
@@ -140,14 +138,14 @@ describe("clearing a running cell", () => {
 describe("clearAllCellOutputsAtom", () => {
   it("clears every cell", () => {
     const store = setup();
-    const before = store.get(notebookAtom);
+    const before = store.get(editorFixtureAtom);
     Object.freeze(before.cellRuntime);
     Object.values(before.cellRuntime).forEach(Object.freeze);
     store.set(clearAllCellOutputsAtom);
 
     expect(store.get(cellOutputAtom(A))).toBeNull();
     expect(store.get(cellOutputAtom(B))).toBeNull();
-    const { cellRuntime } = store.get(notebookAtom);
+    const { cellRuntime } = store.get(editorFixtureAtom);
     expect(cellRuntime[A].embeddedConsole).toEqual([PROMPT]);
     expect(cellRuntime[B].embeddedConsole).toEqual([]);
     expect(before.cellRuntime[A].embeddedConsole).toEqual([STDOUT, PROMPT]);

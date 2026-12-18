@@ -1,7 +1,8 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import type { EditableCell } from "@/core/notebook/document";
 
 import type { ZodType } from "zod";
-import type { CellData, RuntimeCell } from "@/core/cells/types";
+import type { RuntimeCell } from "@/core/cells/types";
 import type { AppConfig } from "@/core/config/config-schema";
 import type { AppMode } from "@/core/mode";
 
@@ -67,11 +68,11 @@ export interface ICellRendererPlugin<S, L> {
   validator: ZodType<S>;
 
   // Take a serialized layout and a list of cells, and return a layout object.
-  deserializeLayout: (layout: S, cells: CellData[]) => L;
+  deserializeLayout: (layout: S, cells: EditableCell[]) => L;
   // Take the in-memory layout object and a list of cells, and return a serialized layout.
-  serializeLayout: (layout: L, cells: CellData[]) => S;
+  serializeLayout: (layout: L, cells: EditableCell[]) => S;
 
   Component: React.FC<ICellRendererProps<L>>;
 
-  getInitialLayout: (cells: CellData[]) => L;
+  getInitialLayout: (cells: EditableCell[]) => L;
 }

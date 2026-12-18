@@ -1,4 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { seedEditor } from "@/__mocks__/editor";
 
 import type * as Protocol from "@marimo-team/client/protocol";
 import { act, renderHook } from "@testing-library/react";
@@ -8,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MockExecutions } from "@/__mocks__/executions";
 import { MockNotebook } from "@/__mocks__/notebook";
 import { cellId, runId } from "@/__tests__/branded";
-import { notebookAtom } from "@/core/cells/cells";
+
 import type { DocumentModel } from "@/core/notebook/document";
 import {
   cell,
@@ -77,7 +78,8 @@ describe("useRunStaleCells", () => {
   function model(sync: () => Promise<Protocol.Document>) {
     store.set(activeDocumentModelAtom, {
       retry: sync,
-      documentAtom: atom(null),
+      documentAtom:
+        store.get(activeDocumentModelAtom)?.documentAtom ?? atom(null),
     } as unknown as DocumentModel);
   }
 
@@ -86,10 +88,10 @@ describe("useRunStaleCells", () => {
       { ...MockExecutions.completed(C1), code_fingerprint: "c1-hash" },
       { ...MockExecutions.completed(C2), code_fingerprint: "c2-hash" },
     ]);
-    store.set(
-      notebookAtom,
+    seedEditor(
+      store,
       MockNotebook.notebookState({
-        cellData: { [C1]: { code: "x = 2" }, [C2]: { code: "y = 2" } },
+        cells: { [C1]: { code: "x = 2" }, [C2]: { code: "y = 2" } },
       }),
     );
     // The edit to c1 is still in flight: the host confirms it on sync.
@@ -112,9 +114,9 @@ describe("useRunStaleCells", () => {
 
   it("does nothing when the notebook changed while the flush was pending", async () => {
     seed([{ ...MockExecutions.completed(C1), code_fingerprint: "stale" }]);
-    store.set(
-      notebookAtom,
-      MockNotebook.notebookState({ cellData: { [C1]: { code: "x = 1" } } }),
+    seedEditor(
+      store,
+      MockNotebook.notebookState({ cells: { [C1]: { code: "x = 1" } } }),
     );
     model(async () => {
       store.set(activeDocumentModelAtom, null);
@@ -130,9 +132,9 @@ describe("useRunStaleCells", () => {
 
   it("runs nothing while edits cannot reach the host", async () => {
     seed([{ ...MockExecutions.completed(C1), code_fingerprint: "stale" }]);
-    store.set(
-      notebookAtom,
-      MockNotebook.notebookState({ cellData: { [C1]: { code: "x = 1" } } }),
+    seedEditor(
+      store,
+      MockNotebook.notebookState({ cells: { [C1]: { code: "x = 1" } } }),
     );
     model(async () => {
       throw new Error("offline");

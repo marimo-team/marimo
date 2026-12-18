@@ -1,9 +1,11 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { seedEditor, initialEditorFixture } from "@/__mocks__/editor";
 import { EditorView } from "@codemirror/view";
 import { afterEach, expect, it, vi } from "vitest";
 import { cellId } from "@/__tests__/branded";
-import { initialNotebookState, notebookAtom } from "@/core/cells/cells";
-import { createCell } from "@/core/cells/types";
+
+import { createCell } from "@/__mocks__/editor";
+
 import { store } from "@/core/state/jotai";
 import { getCellDocuments, writeCellCode } from "../cell-documents";
 
@@ -16,10 +18,10 @@ vi.mock("@/core/cells/actions", async () => {
 const id = cellId("cell");
 
 function setNotebook(code: string, view: EditorView | null) {
-  store.set(notebookAtom, {
-    ...initialNotebookState(),
+  seedEditor(store, {
+    ...initialEditorFixture(),
     cellIds: [id],
-    cellData: { [id]: createCell({ id, code }) },
+    cells: new Map([[id, createCell({ id, code })]]),
     cellHandles: {
       [id]: {
         current: { editorView: view },
@@ -30,7 +32,7 @@ function setNotebook(code: string, view: EditorView | null) {
 
 afterEach(() => {
   writes.mockClear();
-  store.set(notebookAtom, initialNotebookState());
+  seedEditor(store, initialEditorFixture());
 });
 
 it("derives a document from the stored code when the cell has no editor", () => {

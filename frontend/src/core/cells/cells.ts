@@ -3,9 +3,8 @@
 import type { EditorView } from "@codemirror/view";
 import type * as Protocol from "@marimo-team/client/protocol";
 import { dequal } from "dequal";
-import { type Atom, atom, useAtom, useAtomValue } from "jotai";
-import { atomFamily, selectAtom, splitAtom } from "jotai/utils";
-import { createRef, type ReducerWithoutAction } from "react";
+import { type Atom, atom, type Getter, useAtomValue } from "jotai";
+import { atomFamily, selectAtom } from "jotai/utils";
 import type { CellHandle } from "@/components/editor/notebook-cell";
 import type { EditableDocument, Placement } from "@/core/notebook/document";
 import {
@@ -20,15 +19,20 @@ import {
 import type { CellColumnId } from "./layout";
 import { arrayShallowEquals } from "@/utils/arrays";
 import { Functions } from "@/utils/functions";
+import { Objects } from "@/utils/objects";
 import { invariant } from "@/utils/invariant";
 import { Logger } from "@/utils/Logger";
-import { Objects } from "@/utils/objects";
 import { extractAllTracebackInfo, type TracebackInfo } from "@/utils/traceback";
+import type { ReducerWithoutAction } from "react";
 import { createReducerAndAtoms } from "../../utils/createReducer";
+import { selectCell } from "@/core/notebook/document";
 import { foldAllBulk, unfoldAllBulk } from "../codemirror/editing/commands";
 import { editorMountScheduler } from "../codemirror/editor-mount-scheduler";
 import type { SerializedEditorState } from "../codemirror/types";
-import { activeNotebookFrameAtom } from "../session/active-notebook";
+import {
+  editableDocumentAtom,
+  activeNotebookFrameAtom,
+} from "../session/active-notebook";
 import { isErrorMime } from "../mime";
 import { createDeepEqualAtom, store } from "../state/jotai";
 import { isWasm } from "../wasm/utils";
@@ -38,22 +42,16 @@ import {
 } from "./command-console";
 import { createKeyedAtomHook } from "@/core/state/create-keyed-atom-hook";
 import { consoleExecution, consoleView } from "./execution-console";
-import { applyDocument } from "./document";
-import { isCodeHidden, shownHiddenCodeAtom } from "./editor";
 import { type CellId, SCRATCH_CELL_ID } from "./ids";
 import { appendCellLogs, type CellLogChunks } from "./cell-log-chunks";
 import { type CellLog, getCellLogsForMessage } from "./logs";
 import type { NotebookOutlineItem, Outline } from "./outline";
-import { focusAndScrollCellIntoView } from "./scrollCellIntoView";
 import {
-  type CellData,
   type CellRuntimeState,
-  createCell,
   createCellRuntimeState,
   type RuntimeCell,
 } from "./types";
 import {
-  canUndoDeletes,
   disabledCellIds,
   enabledCellIds,
   getUndoLabel,
@@ -88,211 +86,256 @@ export interface UndoMoveEntry {
 
 export type HistoryEntry = UndoDeleteEntry | UndoMoveEntry;
 
-/**
- * The state of the notebook.
- */
-export interface NotebookState {
-  /**
-   * Order of cells on the page.
-   */
-  /** The cells in document order. */
-  cellIds: CellId[];
-  /**
-   * Map of cells to their view state
-   */
-  cellData: Record<CellId, CellData>;
-  /**
-   * Map of cells to their runtime state
-   */
+const EMPTY_CELLS: EditableDocument["cells"] = new Map();
+const EMPTY_ORDER: CellId[] = [];
+
+const documentOrderAtom = selectAtom(
+  editableDocumentAtom,
+  (document) => document?.order ?? EMPTY_ORDER,
+  arrayShallowEquals,
+);
+export const cellIdsAtom = atom((get) => {
+  const order = get(documentOrderAtom);
+  return [...order];
+});
+export const documentCellAtom = atomFamily((id: CellId) =>
+  selectCell(editableDocumentAtom, id),
+);
+
+interface ConsoleState {
   cellRuntime: Record<CellId, CellRuntimeState>;
-  /**
-   * Cell handlers
-   */
-  cellHandles: Record<CellId, React.RefObject<CellHandle | null>>;
-  /**
-   * Undo stack: deleted cells and cut-paste moves, in chronological order.
-   */
-  history: HistoryEntry[];
-  /**
-   * Key of cell to scroll to; typically set by actions that re-order the cell
-   * array. Call the SCROLL_TO_TARGET action to scroll to the specified cell
-   * and clear this field.
-   */
-  scrollKey: CellId | null;
-  /**
-   * Logs of all cell messages
-   */
   cellLogs: CellLogChunks;
 }
 
-function withScratchCell(notebookState: NotebookState): NotebookState {
-  const config = {
-    column: 0,
-    hide_code: false,
-    disabled: false,
-    expand_output: false,
-  };
+export const {
+  reducer: notebookReducer,
+  getActionsForStore: getNotebookActionsForStore,
+  valueAtom: notebookAtom,
+} = createReducerAndAtoms(
+  (): ConsoleState => ({ cellRuntime: {}, cellLogs: [] }),
+  {
+    startCellConsole: (state, { cellId }: { cellId: CellId }) =>
+      updateCellRuntimeState({
+        state,
+        cellId,
+        cellReducer: (cell) => ({
+          ...cell,
+          embeddedConsole: [],
+          commandConsole: undefined,
+          answers: undefined,
+          clearedConsoleInputs: undefined,
+        }),
+      }),
+    showCommandOutput: (state, message: CommandOutputMessage) => {
+      const { cell_id, entries, replace } = message;
+      const next = updateCellRuntimeState({
+        state,
+        cellId: cell_id,
+        cellReducer: (cell) => ({
+          ...cell,
+          commandConsole: updateCommandConsole(
+            cell.commandConsole,
+            message,
+            cell.clearedCommandIds?.[message.op],
+          ),
+        }),
+      });
+      // The debugger transcript belongs only to the editor that can see it.
+      return replace || message.op === "pdb-output"
+        ? next
+        : {
+            ...next,
+            cellLogs: appendCellLogs(
+              next.cellLogs,
+              getCellLogsForMessage({ cell_id, console: entries }),
+            ),
+          };
+    },
+    hideConsoleInputs: (
+      state,
+      {
+        cellId,
+        executionId,
+        inputIds,
+      }: { cellId: CellId; executionId: string; inputIds: string[] },
+    ) => {
+      const ids = new Set(inputIds);
+      return updateCellRuntimeState({
+        state,
+        cellId,
+        cellReducer: (cell) => ({
+          ...cell,
+          clearedConsoleInputs: { executionId, ids },
+        }),
+      });
+    },
+    clearDebuggerOutput: (state) => {
+      const cellRuntime = { ...state.cellRuntime };
+      for (const cellId of Object.keys(cellRuntime) as CellId[]) {
+        const cell = cellRuntime[cellId];
+        if (
+          cell.commandConsole?.entries.some(
+            (entry) => entry.source === "pdb-output",
+          )
+        ) {
+          cellRuntime[cellId] = {
+            ...cell,
+            commandConsole: updateCommandConsole(cell.commandConsole, {
+              op: "pdb-output",
+              cell_id: cellId,
+              entries: [],
+              replace: true,
+            }),
+          };
+        }
+      }
+      return { ...state, cellRuntime };
+    },
+    addLogs: (state, action: { logs: CellLog[] }) => {
+      if (action.logs.length === 0) {
+        return state;
+      }
+      return {
+        ...state,
+        cellLogs: appendCellLogs(state.cellLogs, action.logs),
+      };
+    },
+    setStdinResponse: (
+      state,
+      action: { cellId: CellId; response: string; inputId: string },
+    ) => {
+      const { cellId, response, inputId } = action;
+      return updateCellRuntimeState({
+        state,
+        cellId,
+        cellReducer: (cell) => ({
+          ...cell,
+          answers: new Map(cell.answers).set(inputId, response),
+        }),
+      });
+    },
+    clearLogs: (state) => {
+      return {
+        ...state,
+        cellLogs: [],
+      };
+    },
+    clearCellConsole: (
+      state,
+      action: {
+        cellId: CellId;
+        clearedConsole?: CellRuntimeState["clearedConsole"];
+      },
+    ) =>
+      updateCellRuntimeState({
+        state,
+        cellId: action.cellId,
+        cellReducer: (cell) => {
+          const clearedCommandIds = { ...cell.clearedCommandIds };
+          for (const entry of cell.commandConsole?.entries ?? []) {
+            if (entry.command_id !== undefined) {
+              clearedCommandIds[entry.source] = entry.command_id;
+            }
+          }
+          return {
+            ...cell,
+            commandConsole: undefined,
+            clearedCommandIds,
+            clearedConsole: action.clearedConsole,
+            embeddedConsole: cell.embeddedConsole.filter(
+              (output) =>
+                output.channel === "stdin" && output.response === undefined,
+            ),
+          };
+        },
+      }),
+  },
+);
+
+function updateCellRuntimeState({
+  state,
+  cellId,
+  cellReducer,
+}: {
+  state: ConsoleState;
+  cellId: CellId;
+  cellReducer: ReducerWithoutAction<CellRuntimeState>;
+}) {
+  if (!(cellId in state.cellRuntime) && cellId !== SCRATCH_CELL_ID) {
+    Logger.warn(`Cell ${cellId} not found in state`);
+    return state;
+  }
+
   return {
-    ...notebookState,
-    cellData: {
-      [SCRATCH_CELL_ID]: createCell({ id: SCRATCH_CELL_ID, config: config }),
-      ...notebookState.cellData,
-    },
+    ...state,
     cellRuntime: {
-      [SCRATCH_CELL_ID]: createCellRuntimeState(),
-      ...notebookState.cellRuntime,
-    },
-    cellHandles: {
-      [SCRATCH_CELL_ID]: createRef(),
-      ...notebookState.cellHandles,
+      ...state.cellRuntime,
+      [cellId]: cellReducer(
+        state.cellRuntime[cellId] ?? createCellRuntimeState(),
+      ),
     },
   };
 }
 
-/**
- * Initial state of the notebook.
- */
-export function initialNotebookState(): NotebookState {
-  return withScratchCell({
-    cellIds: [],
-    cellData: {},
-    cellRuntime: {},
-    cellHandles: {},
-    history: [],
-    scrollKey: null,
+export const runtimesAtom = atom((get) => get(notebookAtom).cellRuntime);
+export const logsAtom = atom((get) => get(notebookAtom).cellLogs);
+
+export const handlesAtom = atom<
+  Record<CellId, React.RefObject<CellHandle | null>>
+>({});
+export const historyAtom = atom<HistoryEntry[]>([]);
+export const scrollKeyAtom = atom<CellId | null>(null);
+
+export function readDocumentCells(get: Getter) {
+  return {
+    cells: get(editableDocumentAtom)?.cells ?? EMPTY_CELLS,
+    cellIds: get(cellIdsAtom),
+  };
+}
+
+/** A point-in-time view for commands that need both document and editor state. */
+export function readNotebook(get: Getter) {
+  return {
+    ...readDocumentCells(get),
+    cellRuntime: get(runtimesAtom),
+    cellHandles: get(handlesAtom),
+    history: get(historyAtom),
+    scrollKey: get(scrollKeyAtom),
+    cellLogs: get(logsAtom),
+  };
+}
+export type NotebookState = ReturnType<typeof readNotebook>;
+
+export const resetEditorAtom = atom(null, (get, set) => {
+  // A reconnect may keep showing the same cells. Their mounted refs remain valid.
+  const visible = new Set([...get(cellIdsAtom), SCRATCH_CELL_ID]);
+  const handles = Objects.filter(get(handlesAtom), (_, id) => {
+    if (visible.has(id)) {
+      return true;
+    }
+    releaseCellAtoms(id);
+    return false;
+  });
+  set(handlesAtom, handles);
+  set(notebookAtom, {
+    cellRuntime: Objects.mapValues(handles, () => createCellRuntimeState()),
     cellLogs: [],
   });
-}
+  set(historyAtom, []);
+  set(scrollKeyAtom, null);
+});
 
-/**
- * Actions and reducer for the notebook state.
- */
-const {
-  reducer,
-  createActions,
-  getActionsForStore,
-  useActions,
-  valueAtom: notebookAtom,
-} = createReducerAndAtoms(initialNotebookState, {
-  startCellConsole: (state, { cellId }: { cellId: CellId }) =>
-    updateCellRuntimeState({
-      state,
-      cellId,
-      cellReducer: (cell) => ({
-        ...cell,
-        embeddedConsole: [],
-        commandConsole: undefined,
-        answers: undefined,
-        clearedConsoleInputs: undefined,
-      }),
-    }),
-  showCommandOutput: (state, message: CommandOutputMessage) => {
-    const { cell_id, entries, replace } = message;
-    const next = updateCellRuntimeState({
-      state,
-      cellId: cell_id,
-      cellReducer: (cell) => ({
-        ...cell,
-        commandConsole: updateCommandConsole(
-          cell.commandConsole,
-          message,
-          cell.clearedCommandIds?.[message.op],
-        ),
-      }),
-    });
-    // The debugger transcript belongs only to the editor that can see it.
-    return replace || message.op === "pdb-output"
-      ? next
-      : {
-          ...next,
-          cellLogs: appendCellLogs(
-            next.cellLogs,
-            getCellLogsForMessage({ cell_id, console: entries }),
-          ),
-        };
-  },
-  hideConsoleInputs: (
-    state,
-    {
-      cellId,
-      executionId,
-      inputIds,
-    }: { cellId: CellId; executionId: string; inputIds: string[] },
-  ) => {
-    const ids = new Set(inputIds);
-    return updateCellRuntimeState({
-      state,
-      cellId,
-      cellReducer: (cell) => ({
-        ...cell,
-        clearedConsoleInputs: { executionId, ids },
-      }),
-    });
-  },
-  clearDebuggerOutput: (state) => {
-    const cellRuntime = { ...state.cellRuntime };
-    for (const cellId of Object.keys(cellRuntime) as CellId[]) {
-      const cell = cellRuntime[cellId];
-      if (
-        cell.commandConsole?.entries.some(
-          (entry) => entry.source === "pdb-output",
-        )
-      ) {
-        cellRuntime[cellId] = {
-          ...cell,
-          commandConsole: updateCommandConsole(cell.commandConsole, {
-            op: "pdb-output",
-            cell_id: cellId,
-            entries: [],
-            replace: true,
-          }),
-        };
-      }
-    }
-    return { ...state, cellRuntime };
-  },
-  addLogs: (state, action: { logs: CellLog[] }) => {
-    if (action.logs.length === 0) {
-      return state;
-    }
-    return {
-      ...state,
-      cellLogs: appendCellLogs(state.cellLogs, action.logs),
-    };
-  },
-  /** Follow the host document's cells and order. */
-  reconcileDocument: (state, document: EditableDocument) => {
-    const nextState = applyDocument(state, document);
-    for (const cellId of state.cellIds) {
-      if (!(cellId in nextState.cellData)) {
-        releaseCellAtoms(cellId);
-      }
-    }
-    return nextState;
-  },
-  setStdinResponse: (
-    state,
-    action: { cellId: CellId; response: string; inputId: string },
-  ) => {
-    const { cellId, response, inputId } = action;
-    return updateCellRuntimeState({
-      state,
-      cellId,
-      cellReducer: (cell) => ({
-        ...cell,
-        answers: new Map(cell.answers).set(inputId, response),
-      }),
-    });
-  },
-  /**
-   * WASM keeps its mount-time snapshot. A resumed kernel replays execution
-   * items, so the browser also keeps the watermark for rows it hid.
-   */
-  resetCellRuntimes: (state, resumed?: boolean) => {
+export const addLogs = (payload: { logs: CellLog[] }) =>
+  getNotebookActionsForStore(store).addLogs(payload);
+
+export const resetCellRuntimesAtom = atom(
+  null,
+  (get, set, resumed?: boolean) => {
     const preserveSnapshot = isWasm();
-    const cellRuntime = { ...state.cellRuntime };
-    for (const cellId of [...state.cellIds, SCRATCH_CELL_ID]) {
-      const previous = state.cellRuntime[cellId];
+    const previousRuntimes = get(runtimesAtom);
+    const cellRuntime = { ...previousRuntimes };
+    for (const cellId of [...get(cellIdsAtom), SCRATCH_CELL_ID]) {
+      const previous = previousRuntimes[cellId];
       const hasSnapshot =
         preserveSnapshot &&
         previous !== undefined &&
@@ -306,144 +349,37 @@ const {
               : undefined,
           });
     }
-    return { ...state, cellRuntime };
+    set(notebookAtom, (state) => ({ ...state, cellRuntime }));
   },
-  scrollToTarget: (state) => {
-    // Scroll to the specified cell and clear the scroll key.
-    const scrollKey = state.scrollKey;
-    if (scrollKey === null) {
-      return state;
-    }
-
-    const cellId = scrollKey;
-    focusAndScrollCellIntoView({
-      cellId: cellId,
-      cell: state.cellHandles[cellId],
-      isCodeHidden: isCodeHidden(
-        state.cellData[cellId]?.config.hide_code,
-        store.get(shownHiddenCodeAtom),
-        cellId,
-      ),
-      codeFocus: undefined,
-      variableName: undefined,
-    });
-
-    return {
-      ...state,
-      scrollKey: null,
-    };
-  },
-  foldAll: (state) => {
-    // A cell without an editor starts unfolded, so folding needs every editor.
-    const targets = Object.keys(state.cellHandles).map((cellId) =>
-      ensureCellEditorView(cellId as CellId),
-    );
-    foldAllBulk(targets);
-    return state;
-  },
-  unfoldAll: (state) => {
-    const targets = Object.values(state.cellHandles).map(
-      (handle) => handle.current?.editorView,
-    );
-    unfoldAllBulk(targets);
-    return state;
-  },
-  clearLogs: (state) => {
-    return {
-      ...state,
-      cellLogs: [],
-    };
-  },
-  clearCellConsole: (
-    state,
-    action: {
-      cellId: CellId;
-      clearedConsole?: CellRuntimeState["clearedConsole"];
-    },
-  ) =>
-    updateCellRuntimeState({
-      state,
-      cellId: action.cellId,
-      cellReducer: (cell) => {
-        const clearedCommandIds = { ...cell.clearedCommandIds };
-        for (const entry of cell.commandConsole?.entries ?? []) {
-          if (entry.command_id !== undefined) {
-            clearedCommandIds[entry.source] = entry.command_id;
-          }
-        }
-        return {
-          ...cell,
-          commandConsole: undefined,
-          clearedCommandIds,
-          clearedConsole: action.clearedConsole,
-          embeddedConsole: cell.embeddedConsole.filter(
-            (output) =>
-              output.channel === "stdin" && output.response === undefined,
-          ),
-        };
-      },
-    }),
+);
+export const foldAllAtom = atom(null, (get) => {
+  // A cell without an editor starts unfolded, so folding needs every editor.
+  const targets = Object.keys(get(handlesAtom)).map((cellId) =>
+    ensureCellEditorView(cellId as CellId, get),
+  );
+  foldAllBulk(targets);
 });
-
-// Helper function to update a cell in the array
-function updateCellRuntimeState({
-  state,
-  cellId,
-  cellReducer,
-}: {
-  state: NotebookState;
-  cellId: CellId;
-  cellReducer: ReducerWithoutAction<CellRuntimeState>;
-}) {
-  if (!(cellId in state.cellRuntime)) {
-    Logger.warn(`Cell ${cellId} not found in state`);
-    return state;
-  }
-
-  return {
-    ...state,
-    cellRuntime: {
-      ...state.cellRuntime,
-      [cellId]: cellReducer(state.cellRuntime[cellId]),
-    },
-  };
-}
-
-export {
-  createActions as createNotebookActions,
-  getActionsForStore as getNotebookActionsForStore,
-  reducer as notebookReducer,
-  notebookAtom,
-};
-
-/** Actions for dispatching outside of React. */
-const imperativeActions = createActions((action) => {
-  store.set(notebookAtom, (state) => reducer(state, action));
+export const unfoldAllAtom = atom(null, (get) => {
+  const targets = Object.values(get(handlesAtom)).map(
+    (handle) => handle.current?.editorView,
+  );
+  unfoldAllBulk(targets);
 });
-
-export const addLogs = imperativeActions.addLogs;
-
-/// ATOMS
-
-export const cellIdsAtom = atom((get) => get(notebookAtom).cellIds);
-
 export const hasOnlyOneCellAtom = atom((get) => get(cellIdsAtom).length === 1);
 
 export const hasDisabledCellsAtom = atom(
-  (get) => disabledCellIds(get(notebookAtom)).length > 0,
+  (get) => disabledCellIds(readDocumentCells(get)).length > 0,
 );
 export const hasEnabledCellsAtom = atom(
-  (get) => enabledCellIds(get(notebookAtom)).length > 0,
+  (get) => enabledCellIds(readDocumentCells(get)).length > 0,
 );
-export const canUndoDeletesAtom = atom((get) =>
-  canUndoDeletes(get(notebookAtom)),
-);
+export const canUndoDeletesAtom = atom((get) => get(historyAtom).length > 0);
 
-export const undoLabelAtom = atom((get) => getUndoLabel(get(notebookAtom)));
+export const undoLabelAtom = atom((get) => getUndoLabel(get(historyAtom)));
 
 export const runReasonAtom = atom((get) =>
   notebookRunReason(
-    get(notebookAtom),
+    readDocumentCells(get),
     get(frameCellExecutionInputsAtom),
     get(frameCellFreshnessAtom),
   ),
@@ -463,7 +399,7 @@ const cellErrorAtom = atomFamily((cellId: CellId) => {
     );
     return data.length > 0 ? { ...output, data } : null;
   });
-  const nameAtom = atom((get) => get(cellDataAtom(cellId))?.name);
+  const nameAtom = atom((get) => get(documentCellAtom(cellId))?.name);
   return atom((get) => {
     const output = get(errorOutputAtom);
     return output && { output, cellId, cellName: get(nameAtom) };
@@ -508,22 +444,13 @@ export const cellErrorCount = atom((get) => get(cellErrorsAtom).length);
 
 export const cellIdToNamesMap = createDeepEqualAtom(
   atom((get) => {
-    const { cellIds, cellData } = get(notebookAtom);
+    const cellIds = get(cellIdsAtom);
     const names: Record<CellId, string | undefined> = Objects.fromEntries(
-      cellIds.map((cellId) => [cellId, cellData[cellId]?.name]),
+      cellIds.map((cellId) => [cellId, get(documentCellAtom(cellId))?.name]),
     );
     return names;
   }),
 );
-
-const scrollKeyAtom = atom((get) => get(notebookAtom).scrollKey);
-
-/// HOOKS
-
-/**
- * React-hook for the array of cells.
- */
-export const useNotebook = () => useAtomValue(notebookAtom);
 
 /**
  * React-hook for the array of cell IDs.
@@ -543,7 +470,7 @@ export const useCellErrors = () => useAtomValue(cellErrorsAtom);
 /**
  * React-hook for the cell logs.
  */
-export const useCellLogs = () => useAtomValue(notebookAtom).cellLogs;
+export const useCellLogs = () => useAtomValue(logsAtom);
 
 /**
  * React-hook for the notebook scrollKey
@@ -555,40 +482,32 @@ export const useScrollKey = () => useAtomValue(scrollKeyAtom);
 /**
  * Get the array of cell IDs.
  */
-export const getNotebook = () => store.get(notebookAtom);
+export const getNotebook = () => readNotebook(store.get);
 
 /**
  * Get the array of cell IDs.
  */
-export const getCells = () => store.get(notebookAtom).cellIds;
+export const getCells = () => store.get(cellIdsAtom);
 
 /**
  * Get the array of cell names
  */
 export const getCellNames = () => {
-  const { cellIds, cellData } = store.get(notebookAtom);
-  return cellIds.map((id) => cellData[id]?.name).filter(Boolean);
+  const { cellIds, cells } = readNotebook(store.get);
+  return cellIds.map((id) => cells.get(id)?.name).filter(Boolean);
 };
 
-const cellDataAtoms = splitAtom(
-  selectAtom(notebookAtom, (cells) =>
-    cells.cellIds.map((id) => cells.cellData[id]),
-  ),
+const orderedCellAtoms = atom((get) =>
+  get(cellIdsAtom).map((id) => documentCellAtom(id)),
 );
-export const useCellDataAtoms = () => useAtom(cellDataAtoms);
-
-export const hasCellsAtom = atom((get) => get(notebookAtom).cellIds.length > 0);
-export const cellDataAtom = atomFamily((cellId: CellId) =>
-  atom((get) => get(notebookAtom).cellData[cellId]),
-);
+export const useDocumentCellAtoms = () => useAtomValue(orderedCellAtoms);
+export const hasCellsAtom = atom((get) => get(cellIdsAtom).length > 0);
 const EMPTY_RUNTIME = createCellRuntimeState();
 export const cellRuntimeAtom = atomFamily((cellId: CellId) => {
   const executionAtom = atom((get) =>
     consoleExecution(get, cellId, get(activeNotebookFrameAtom)),
   );
-  const localAtom = atom(
-    (get) => get(notebookAtom).cellRuntime[cellId] ?? EMPTY_RUNTIME,
-  );
+  const localAtom = atom((get) => get(runtimesAtom)[cellId] ?? EMPTY_RUNTIME);
   const inputs = atom((get) => {
     const execution = get(executionAtom);
     const frame = get(activeNotebookFrameAtom);
@@ -603,7 +522,7 @@ export const cellRuntimeAtom = atomFamily((cellId: CellId) => {
   return atom((get) => get(view).rendered);
 });
 export const cellHandleAtom = atomFamily((cellId: CellId) =>
-  atom((get) => get(notebookAtom).cellHandles[cellId]),
+  atom((get) => get(handlesAtom)[cellId]),
 );
 /**
  * Cleans up atomFamily cache entries for the given cell.
@@ -617,32 +536,36 @@ export const cellHandleAtom = atomFamily((cellId: CellId) =>
  */
 export function releaseCellAtoms(cellId: CellId) {
   cellErrorAtom.remove(cellId);
-  cellDataAtom.remove(cellId);
+  documentCellAtom.remove(cellId);
   cellRuntimeAtom.remove(cellId);
   cellHandleAtom.remove(cellId);
   releaseCellOutputAtoms(cellId);
 }
 
 /** Subscribes to reactive updates of the cell's data. */
-export const useCellData = createKeyedAtomHook(cellDataAtom);
+export const useDocumentCell = createKeyedAtomHook(documentCellAtom);
 /** Subscribes to reactive updates of the cell's runtime info. */
 export const useCellRuntime = createKeyedAtomHook(cellRuntimeAtom);
 /** Subscribes to reactive updates of the cell's handle (e.g. refs or UI bindings). */
 export const useCellHandle = createKeyedAtomHook(cellHandleAtom);
 
 /**
- * Get mounted editor views only. Read cellData for cells without an editor.
+ * Get mounted editor views. The document also has the source for unmounted editors.
  */
 export const getAllEditorViews = () => {
-  const { cellIds, cellHandles } = store.get(notebookAtom);
+  const cellIds = store.get(cellIdsAtom);
+  const cellHandles = store.get(handlesAtom);
   return cellIds
     .map((cellId) => cellHandles[cellId]?.current?.editorView)
     .filter(Boolean);
 };
 
 /** The cell's editor if it has been built; never builds one. */
-export const getCellEditorView = (cellId: CellId): EditorView | undefined => {
-  const { cellHandles } = store.get(notebookAtom);
+export const getCellEditorView = (
+  cellId: CellId,
+  get: Getter = store.get,
+): EditorView | undefined => {
+  const cellHandles = get(handlesAtom);
   return cellHandles[cellId]?.current?.editorView ?? undefined;
 };
 
@@ -653,18 +576,26 @@ export const getCellEditorView = (cellId: CellId): EditorView | undefined => {
  */
 export const ensureCellEditorView = (
   cellId: CellId,
+  get: Getter = store.get,
 ): EditorView | undefined => {
   editorMountScheduler.promote(cellId);
-  return getCellEditorView(cellId);
+  return getCellEditorView(cellId, get);
 };
 
 /** The document's cells with their runtime state and what each shows. */
 export const renderedNotebookCellsAtom = atom((get): RuntimeCell[] =>
-  get(cellIdsAtom).map((cellId) => ({
-    ...get(cellDataAtom(cellId)),
-    ...get(cellRuntimeAtom(cellId)),
-    output: get(cellOutputAtom(cellId)),
-  })),
+  get(cellIdsAtom).flatMap((cellId) => {
+    const cell = get(documentCellAtom(cellId));
+    return cell
+      ? [
+          {
+            ...cell,
+            ...get(cellRuntimeAtom(cellId)),
+            output: get(cellOutputAtom(cellId)),
+          },
+        ]
+      : [];
+  }),
 );
 
 export function createTracebackInfoAtom(
@@ -730,24 +661,4 @@ export function createTracebackInfoAtom(
   });
 }
 
-/** The reducer's actions. Components use `useCellActions` from `./actions`. */
-export function useReducerActions(): ReducerCellActions {
-  return useActions();
-}
-
-/** The actions the reducer still handles. */
-export type ReducerCellActions = ReturnType<typeof createActions>;
-
-/**
- * This is exported for testing purposes only.
- */
-export const exportedForTesting = {
-  reducer,
-  createActions,
-  initialNotebookState,
-  // Export atom families for testing cleanup
-  cellDataAtom,
-  cellRuntimeAtom,
-  cellHandleAtom,
-  createTracebackInfoAtom,
-};
+export const exportedForTesting = { createTracebackInfoAtom };

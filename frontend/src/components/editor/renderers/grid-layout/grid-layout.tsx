@@ -1,4 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { RedactedCode } from "@/components/editor/code/redacted-code";
 import React, {
   memo,
   type PropsWithChildren,
@@ -371,7 +372,7 @@ export const GridLayoutRenderer: React.FC<Props> = ({
 
 interface GridCellProps {
   className?: string;
-  code: string;
+  code: string | null;
   cellId: CellId;
   mode: AppMode;
   /** Whether a cell whose last run ended without a value keeps its place but shows nothing. */
@@ -402,7 +403,11 @@ const GridCell = memo(
     const isOutputEmpty = output == null || output.data === "";
     // If not reading, show code when there is no output
     if (isOutputEmpty && mode !== "read") {
-      return <TinyCode className={className} code={code} />;
+      return code === null ? (
+        <RedactedCode />
+      ) : (
+        <TinyCode className={className} code={code} />
+      );
     }
 
     return (

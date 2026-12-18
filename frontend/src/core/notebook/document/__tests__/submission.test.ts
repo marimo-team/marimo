@@ -45,9 +45,9 @@ function setup() {
 }
 
 describe("document submissions", () => {
-  it.each(["host source", "replacement code"] as const)(
-    "retains an unsendable draft until it receives %s",
-    (recovery) => {
+  it.each(["revealed", ""])(
+    "retains an unsendable draft until the host reveals source %j",
+    (code) => {
       const {
         store,
         source,
@@ -69,12 +69,7 @@ describe("document submissions", () => {
       expect(store.set(submitAtom)).toBeNull();
       expect(store.set(submitAtom)).toBeNull();
 
-      const code = recovery === "host source" ? "revealed" : "";
-      if (recovery === "host source") {
-        store.set(source, withCells(hidden, { c1: cell("c1", code) }));
-      } else {
-        store.set(editAtom, (tx) => tx.setCode(C1, code));
-      }
+      store.set(source, withCells(hidden, { c1: cell("c1", code) }));
       const sent = submit();
       expect(sent.changes).toEqual([
         {

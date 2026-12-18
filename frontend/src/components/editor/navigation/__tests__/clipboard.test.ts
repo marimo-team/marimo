@@ -6,7 +6,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { asMock, MockModules, Mocks, SetupMocks } from "@/__mocks__/common";
 import { cellId } from "@/__tests__/branded";
 import type { CellActions } from "@/core/cells/actions";
-import type { NotebookState } from "@/core/cells/cells";
 import { useCellClipboard } from "../clipboard";
 
 // Mock dependencies
@@ -60,23 +59,40 @@ describe("useCellClipboard", () => {
     mockClipboard.readText.mockResolvedValue("");
 
     // Setup default mocks
-    asMock(getNotebook).mockReturnValue({
-      cellData: {
-        [mockCellId1]: {
-          code: mockCellCode1,
-          name: "test-cell-1",
+    asMock(getNotebook).mockReturnValue(
+      MockNotebook.notebookState({
+        cells: {
+          [mockCellId1]: {
+            code: mockCellCode1,
+            name: "test-cell-1",
+          },
+          [mockCellId2]: {
+            code: mockCellCode2,
+            name: "test-cell-2",
+          },
         },
-        [mockCellId2]: {
-          code: mockCellCode2,
-          name: "test-cell-2",
-        },
-      },
-    } as NotebookState);
+      }),
+    );
 
     asMock(useCellActions).mockReturnValue({
       createCell: mockCreateCell,
     } as unknown as CellActions);
   });
+
+  it.each(["copyCells", "cutCells"] as const)(
+    "%s leaves the clipboard alone when any selected source is withheld",
+    async (operation) => {
+      asMock(getNotebook).mockReturnValue(
+        MockNotebook.notebookState({
+          cells: { [mockCellId1]: { code: "" }, [mockCellId2]: { code: null } },
+        }),
+      );
+      const { result } = renderHook(() => useCellClipboard());
+      await act(() => result.current[operation]([mockCellId1, mockCellId2]));
+      expect(mockClipboard.write).not.toHaveBeenCalled();
+      expect(mockClipboard.writeText).not.toHaveBeenCalled();
+    },
+  );
 
   describe("copyCells", () => {
     it("should copy single cell to clipboard with custom mimetype and plain text", async () => {
