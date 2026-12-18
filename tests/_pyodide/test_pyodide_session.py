@@ -841,9 +841,15 @@ async def test_pyodide_bridge_format(pyodide_bridge: PyodideBridge) -> None:
     assert "cell-1" in response["codes"]
 
 
+@pytest.mark.parametrize("empty_saved_file", [False, True])
 async def test_pyodide_bridge_document_export(
     pyodide_bridge: PyodideBridge,
+    pyodide_app_file: Path,
+    empty_saved_file: bool,
 ) -> None:
+    if empty_saved_file:
+        await asyncio.to_thread(pyodide_app_file.write_text, "")
+    saved_source = await asyncio.to_thread(pyodide_app_file.read_text)
     result = json.loads(
         await pyodide_bridge.notebook.call(
             json.dumps(
@@ -871,8 +877,13 @@ async def test_pyodide_bridge_document_export(
     request = json.dumps({"download": False})
     script = json.loads(pyodide_bridge.export_script(request))
     markdown = json.loads(pyodide_bridge.export_markdown(request))
+    source = json.loads(pyodide_bridge.read_code())
     assert 'message = "NEW"' in script["contents"]
     assert 'message = "NEW"' in markdown["contents"]
+    assert 'message = "NEW"' in source["contents"]
+    assert "app = marimo.App()" in source["contents"]
+    assert "@app.cell" in source["contents"]
+    assert await asyncio.to_thread(pyodide_app_file.read_text) == saved_source
 
 
 def test_pyodide_bridge_save_user_config(

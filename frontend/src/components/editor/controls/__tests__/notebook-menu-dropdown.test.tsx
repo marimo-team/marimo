@@ -11,6 +11,11 @@ import { Provider } from "jotai";
 import type React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { requestId } from "@/__tests__/branded";
+import {
+  configurationRecord,
+  seedConfiguration,
+} from "@/__mocks__/configuration";
+import { ConfigButton } from "@/components/app-config/app-config-button";
 import { mockDocumentModel } from "@/__mocks__/document";
 import { MockExecutions } from "@/__mocks__/executions";
 import { MockRequestClient } from "@/__mocks__/requests";
@@ -148,6 +153,38 @@ describe("NotebookMenuDropdown", () => {
     vi.restoreAllMocks();
   });
 
+  it("updates only the app title and retains failed drafts", async () => {
+    const replica = MockExecutions.seed(store, []);
+    store.set(replica.notebookAtom, {
+      ...MockExecutions.notebook(),
+      operations: ["notebook.edit"],
+    });
+    const client = MockRequestClient.create();
+    client.saveAppConfig.mockRejectedValueOnce(new Error("Cannot save title"));
+    store.set(requestClientAtom, client);
+    renderNotebookControls();
+    openNotebookMenu();
+    fireEvent.click(await screen.findByText("Update app title"));
+    expect(
+      await screen.findByRole("dialog", { name: "Update app title" }),
+    ).toBeVisible();
+    const title = await screen.findByLabelText("App title");
+    expect(title).toHaveAttribute("placeholder", "notebook.py");
+    fireEvent.change(title, { target: { value: "Sales report" } });
+    const save = screen.getByRole("button", { name: "Save" });
+    fireEvent.click(save);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Cannot save title",
+    );
+    expect(title).toHaveValue("Sales report");
+    fireEvent.click(save);
+    await waitFor(() => expect(title).not.toBeInTheDocument());
+    expect(client.saveAppConfig).toHaveBeenLastCalledWith({
+      config: { app_title: "Sales report" },
+    });
+    expect(store.get(filenameAtom)).toBe("/project/notebook.py");
+  });
+
   it("discovers sources only once the open notebook has a ready runtime", async () => {
     const replica = MockExecutions.seed(store, []);
     render(<NotebookMenuDropdown />, { wrapper });
@@ -245,6 +282,38 @@ describe("NotebookMenuDropdown", () => {
 
     await waitFor(() => expect(menuButton).toHaveFocus());
   });
+
+  it.each(["User", "Project", "Notebook"])(
+    "opens %s settings from the command palette",
+    async (source) => {
+      const replica = seedConfiguration(store);
+      const record = configurationRecord();
+      record.sources.push(
+        { id: "project", label: "Project", writable: true },
+        { id: "notebook", label: "Notebook", writable: true },
+      );
+      store.set(replica.configurationAtom, record);
+      render(
+        <>
+          <ConfigButton />
+          <CommandPalette />
+        </>,
+        { wrapper },
+      );
+      act(() => store.set(commandPaletteAtom, true));
+      fireEvent.click(await screen.findByText(`${source} settings`));
+      expect(
+        await screen.findByRole("tab", { name: source, selected: true }),
+      ).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      fireEvent.click(screen.getByTestId("app-config-button"));
+      expect(
+        await screen.findByRole("tab", { name: "Notebook", selected: true }),
+      ).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    },
+  );
 
   it("hides the download menu but keeps its command palette actions", async () => {
     renderNotebookControls();

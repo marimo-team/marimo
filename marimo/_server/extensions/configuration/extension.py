@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 from contextlib import ExitStack, contextmanager
 from functools import partial
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import msgspec
@@ -14,7 +15,12 @@ from marimo._config.config import (
     parse_config,
 )
 from marimo._config.config_schema import MarimoConfig
-from marimo._config.manager import MarimoConfigManager
+from marimo._config.manager import (
+    MarimoConfigManager,
+    ProjectConfigReader,
+    UserConfigStore,
+)
+from marimo._config.notebook_store import NotebookConfigStore
 from marimo._config.provenance import ConfigPath
 from marimo._config.resolver import config_paths
 from marimo._config.schema_utils import config_leaf_types
@@ -28,6 +34,7 @@ from marimo._core.errors import Forbidden, NotFound
 from marimo._core.result import Err, Ok
 from marimo._runtime.commands import UpdateUserConfigCommand
 from marimo._server.extensions.configuration import _generated as api
+from marimo._utils.diagnostics import abbreviate_home
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -92,6 +99,20 @@ class Configuration(api.Handlers):
                 store.subscribe(partial(self._store_changed, store))
             )
 
+    def _source_label(self, store: ConfigStore) -> str:
+        if self._writable:
+            if isinstance(store, NotebookConfigStore):
+                return (
+                    abbreviate_home(store.filename)
+                    if store.filename
+                    else "Unsaved notebook"
+                )
+            if isinstance(store, (UserConfigStore, ProjectConfigReader)):
+                path = store.source
+                if isinstance(path, Path):
+                    return abbreviate_home(str(path))
+        return store.label
+
     def _read(self) -> api.Configuration:
         resolved = self.manager.get_config_with_sources(hide_secrets=False)
         effective = parse_config(resolved.config).to_dict()
@@ -110,7 +131,7 @@ class Configuration(api.Handlers):
         sources = {
             store.id: api.ConfigurationSource(
                 id=store.id,
-                label=store.label,
+                label=self._source_label(store),
                 writable=self._writable,
             )
             for store in self._stores.values()
@@ -144,16 +165,19 @@ class Configuration(api.Handlers):
             origins.append(
                 api.ConfigurationOrigin(path=path, source_id=source_id)
             )
+        source_values = {
+            store.id: redact_secrets_partial(
+                store.read_layer().config, mask_collections=True
+            )
+            for store in self._stores.values()
+        }
+        defaults["keymap"].setdefault("destructive_delete", True)
+        source_values["default"] = redact_secrets_partial(
+            defaults, mask_collections=True
+        )
         return api.Configuration(
-            effective_config=redact_secrets_partial(
-                effective, mask_collections=True
-            ),
-            source_values={
-                store.id: redact_secrets_partial(
-                    store.read(), mask_collections=True
-                )
-                for store in self._stores.values()
-            },
+            effective_config=redacted_effective,
+            source_values=source_values,
             provenance=tuple(origins),
             sources=tuple(sources.values()),
         )

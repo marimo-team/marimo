@@ -36,21 +36,6 @@ export const ViewerBanner = () => {
     return null;
   }
 
-  const handleTakeover = async () => {
-    try {
-      const searchParams = new URL(window.location.href).searchParams;
-      // No reload: the server replies with consumer-capabilities
-      // (edit: true), which flips kiosk mode off and hides this banner.
-      await API.post(`/kernel/takeover?${searchParams.toString()}`, {});
-    } catch (error) {
-      toast({
-        title: "Failed to take over session",
-        description: prettyError(error),
-        variant: "danger",
-      });
-    }
-  };
-
   // A zero-height sticky row pins the banner to the top-left of the notebook
   // scroll area, so it stays visible while scrolling without reserving space in
   // the flow. Because it reserves no space, the banner visually overlaps the
@@ -66,22 +51,47 @@ export const ViewerBanner = () => {
           <EyeIcon className="w-3.5 h-3.5 shrink-0" />
           You are currently connected as a reader.
         </span>
-        <Tooltip
-          content="Switch editing to this tab. The current editor becomes read-only."
-          side="bottom"
-        >
-          <Button
-            onClick={handleTakeover}
-            variant="outline"
-            size="xs"
-            data-testid="takeover-button"
-            className="shrink-0"
-          >
-            <ArrowRightSquareIcon className="w-3 h-3 mr-1" />
-            Take over
-          </Button>
-        </Tooltip>
+        <TakeoverButton />
       </Banner>
     </div>
   );
 };
+
+export function TakeoverButton() {
+  if (new URL(window.location.href).searchParams.has(KnownQueryParams.kiosk)) {
+    return null;
+  }
+  const handleTakeover = async () => {
+    try {
+      const searchParams = new URL(window.location.href).searchParams;
+      // No reload: the server replies with consumer-capabilities
+      // (edit: true), which flips kiosk mode off and hides this banner.
+      await API.post(`/kernel/takeover?${searchParams.toString()}`, {});
+    } catch (error) {
+      toast({
+        title: "Failed to take over session",
+        description: prettyError(error),
+        variant: "danger",
+      });
+    }
+  };
+
+  return (
+    <Tooltip
+      content="Switch editing to this tab. The current editor becomes read-only."
+      side="bottom"
+    >
+      <Button
+        type="button"
+        onClick={handleTakeover}
+        variant="outline"
+        size="xs"
+        data-testid="takeover-button"
+        className="shrink-0"
+      >
+        <ArrowRightSquareIcon className="w-3 h-3 mr-1" />
+        Take over
+      </Button>
+    </Tooltip>
+  );
+}

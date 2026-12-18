@@ -360,7 +360,7 @@ class PyodideBridge:
         self.session.put_completion_request(parsed)
 
     def read_code(self) -> str:
-        contents: str = self.session.app_manager.read_file()
+        contents = self.session.app_manager.app.to_py()
         response = ReadCodeResponse(contents=contents)
         return self._dump(response)
 
