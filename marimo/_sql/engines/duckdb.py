@@ -78,17 +78,10 @@ class _CatalogSchema:
 def _unique_columns(
     relation: duckdb.DuckDBPyRelation,
 ) -> duckdb.DuckDBPyRelation:
-    """Alias repeated column names so the result can be converted to polars.
-
-    A join over tables that share a column name returns that name more than
-    once. DuckDB keeps both, while polars rejects the frame with a
-    DuplicateError, so the relation is projected first: DuckDB's own projection
-    renames the repeats (id, id_1, ...), which keeps the frame's column names
-    identical to `relation.pl()`.
-    """
     columns = relation.columns
     if len(columns) == len(set(columns)):
         return relation
+    # Let DuckDB disambiguate duplicate names before Polars conversion.
     return relation.project("*")
 
 

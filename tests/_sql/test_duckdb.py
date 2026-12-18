@@ -101,72 +101,25 @@ def test_duckdb_engine_execute(
 )
 @pytest.mark.parametrize("output_format", ["auto", "polars", "lazy-polars"])
 def test_duckdb_engine_duplicate_columns(
-    duckdb_connection: duckdb.DuckDBPyConnection, output_format: str
+    duckdb_connection: duckdb.DuckDBPyConnection, output_format: SqlOutputType
 ) -> None:
-    """Repeated column names are aliased the way DuckDB names them."""
     import polars as pl
 
-    engine = DuckDBEngine(duckdb_connection, engine_name=None)
+    engine = DuckDBEngine(duckdb_connection)
     with mock.patch.object(
-        DuckDBEngine, "sql_output_format", return_value=output_format
+        engine, "sql_output_format", return_value=output_format
     ):
-        result = engine.execute("SELECT 1 AS id, 2 AS id, 3 AS id_1")
+        result = engine.execute("""
+            SELECT * FROM (SELECT 1 AS id)
+            CROSS JOIN (SELECT 2 AS id, 3 AS id_1)
+        """)
 
     if isinstance(result, pl.LazyFrame):
         result = result.collect()
+
     assert isinstance(result, pl.DataFrame)
-    # The same names `relation.pl()` gives: the second column takes `id_1`,
-    # so the column already called `id_1` becomes `id_1_1`.
     assert result.columns == ["id", "id_1", "id_1_1"]
     assert result.rows() == [(1, 2, 3)]
-
-
-@pytest.mark.skipif(
-    not HAS_DUCKDB or not HAS_POLARS,
-    reason="DuckDB and Polars not installed",
-)
-@pytest.mark.parametrize("output_format", ["auto", "polars", "lazy-polars"])
-def test_duckdb_engine_duplicate_columns_from_join(
-    duckdb_connection: duckdb.DuckDBPyConnection, output_format: str
-) -> None:
-    """A join that repeats a column name should still convert to polars."""
-    import polars as pl
-
-    duckdb_connection.execute(
-        """
-        CREATE TABLE store (
-            name VARCHAR(255),
-            id INTEGER
-        );
-        """
-    )
-    duckdb_connection.execute(
-        "INSERT INTO store VALUES ('Alice', 10), ('Bob', 20);"
-    )
-
-    engine = DuckDBEngine(duckdb_connection, engine_name=None)
-    with mock.patch.object(
-        DuckDBEngine, "sql_output_format", return_value=output_format
-    ):
-        result = engine.execute(
-            """
-            SELECT * FROM test
-            JOIN store ON test.name = store.name
-            ORDER BY test.id
-            """
-        )
-
-    # A lazy frame runs the query on collect, so the table has to outlive it.
-    if isinstance(result, pl.LazyFrame):
-        result = result.collect()
-    duckdb_connection.execute("DROP TABLE store")
-
-    assert isinstance(result, pl.DataFrame)
-    assert result.columns == ["id", "name", "name_1", "id_1"]
-    assert result.rows() == [
-        (1, "Alice", "Alice", 10),
-        (2, "Bob", "Bob", 20),
-    ]
 
 
 expected_databases_with_conn = [
