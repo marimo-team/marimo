@@ -18,11 +18,17 @@ from marimo._code_mode.screenshot_meta import (
     SCREENSHOT_SERVER_URL_KEY,
 )
 from marimo._messaging.cell_output import CellChannel, CellOutput
-from marimo._messaging.errors import MarimoExceptionRaisedError
+from marimo._messaging.errors import (
+    MarimoAncestorStoppedError,
+    MarimoExceptionRaisedError,
+    MarimoInterruptionError,
+    MarimoSyntaxError,
+)
 from marimo._messaging.notification import (
     CellNotification,
     CompletedRunNotification,
     ExecutionNotification,
+    InterruptedNotification,
     NotificationMessage,
 )
 from marimo._messaging.serde import serialize_kernel_message
@@ -36,7 +42,6 @@ from marimo._runtime.commands import (
 from marimo._runtime.scratch import SCRATCH_CELL_ID
 from marimo._server.scratchpad import (
     ScratchCellListener,
-    _format_console,
     _format_sse,
     build_done_event,
     execute_scratchpad,
@@ -51,6 +56,7 @@ from marimo._session.requests import InstantiateNotebookRequest
 from marimo._session.scratchpad import Caller, ScratchpadRuns
 from marimo._session.state.session_view import SessionView
 from marimo._session.types import KernelState
+from marimo._types.ids import CellId_t
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -66,14 +72,14 @@ def _completed_run(run_id: str = _TEST_RUN_ID) -> CompletedRunNotification:
     return CompletedRunNotification(run_id=run_id)
 
 
-def _make_session(
-    notification: CellNotification | None = None,
-) -> MagicMock:
+def _send(
+    listener: ScratchCellListener, *notifications: NotificationMessage
+) -> None:
     session = MagicMock()
-    session.session_view = SessionView()
-    if notification is not None:
-        session.session_view.cell_notifications[SCRATCH_CELL_ID] = notification
-    return session
+    for notification in notifications:
+        listener.on_notification_sent(
+            session, serialize_kernel_message(notification)
+        )
 
 
 def _parse_sse(sse: str) -> tuple[str, dict[str, object]]:
@@ -96,7 +102,6 @@ class TestSnapshotForScratchpad:
         from marimo._messaging.notebook.document import (
             NotebookCell as DocCell,
         )
-        from marimo._types.ids import CellId_t
 
         cell = DocCell(
             id=CellId_t("a"),
@@ -283,160 +288,6 @@ class _FakeSession:
         self.interrupt_count += 1
 
 
-class TestExtractResult:
-    def test_no_notification(self) -> None:
-        result = extract_result(_make_session())
-        assert result == CodeExecutionResult(success=True)
-
-    def test_string_output(self) -> None:
-        notif = CellNotification(
-            cell_id=SCRATCH_CELL_ID,
-            output=CellOutput(
-                channel=CellChannel.OUTPUT,
-                mimetype="text/plain",
-                data="hello",
-            ),
-            console=None,
-            status="idle",
-        )
-        result = extract_result(_make_session(notif))
-        assert result.success is True
-        assert result.output == "hello"
-
-    def test_dict_output_text_plain(self) -> None:
-        notif = CellNotification(
-            cell_id=SCRATCH_CELL_ID,
-            output=CellOutput(
-                channel=CellChannel.OUTPUT,
-                mimetype="text/plain",
-                data={"text/plain": "value", "text/html": "<b>value</b>"},
-            ),
-            console=None,
-            status="idle",
-        )
-        result = extract_result(_make_session(notif))
-        assert result.output == "value"
-
-    def test_dict_output_html_fallback(self) -> None:
-        notif = CellNotification(
-            cell_id=SCRATCH_CELL_ID,
-            output=CellOutput(
-                channel=CellChannel.OUTPUT,
-                mimetype="text/html",
-                data={"text/html": "<b>hi</b>"},
-            ),
-            console=None,
-            status="idle",
-        )
-        result = extract_result(_make_session(notif))
-        assert result.output == "<b>hi</b>"
-
-    def test_stdout_stderr(self) -> None:
-        notif = CellNotification(
-            cell_id=SCRATCH_CELL_ID,
-            output=None,
-            console=[
-                CellOutput(
-                    channel=CellChannel.STDOUT,
-                    mimetype="text/plain",
-                    data="out1",
-                ),
-                CellOutput(
-                    channel=CellChannel.STDERR,
-                    mimetype="text/plain",
-                    data="err1",
-                ),
-                CellOutput(
-                    channel=CellChannel.STDOUT,
-                    mimetype="text/plain",
-                    data="out2",
-                ),
-            ],
-            status="idle",
-        )
-        result = extract_result(_make_session(notif))
-        assert result.stdout == ["out1", "out2"]
-        assert result.stderr == ["err1"]
-
-    def test_listener_stderr_preserves_cross_cell_order(self) -> None:
-        notif = CellNotification(
-            cell_id=SCRATCH_CELL_ID,
-            output=None,
-            console=[
-                CellOutput.stderr("scratch before\n"),
-                CellOutput.stderr("scratch after\n"),
-            ],
-            status="idle",
-        )
-        listener = ScratchCellListener(run_id=_TEST_RUN_ID)
-        listener.stderr.extend(
-            ["scratch before\n", "child\n", "scratch after\n"]
-        )
-
-        result = extract_result(_make_session(notif), listener)
-
-        assert result.stderr == [
-            "scratch before\n",
-            "child\n",
-            "scratch after\n",
-        ]
-
-    def test_errors(self) -> None:
-        err_obj = MagicMock()
-        err_obj.msg = "NameError: x is not defined"
-        notif = CellNotification(
-            cell_id=SCRATCH_CELL_ID,
-            output=CellOutput(
-                channel=CellChannel.MARIMO_ERROR,
-                mimetype="application/vnd.marimo+error",
-                data=[err_obj],
-            ),
-            console=None,
-            status="idle",
-        )
-        result = extract_result(_make_session(notif))
-        assert result.success is False
-        assert len(result.errors) == 1
-        assert "NameError" in result.errors[0]
-
-    def test_child_cell_errors_included(self) -> None:
-        """extract_result reports failure when listener saw child errors."""
-        notif = CellNotification(
-            cell_id=SCRATCH_CELL_ID,
-            output=CellOutput(
-                channel=CellChannel.OUTPUT,
-                mimetype="text/plain",
-                data="summary",
-            ),
-            console=None,
-            status="idle",
-        )
-        listener = ScratchCellListener(run_id=_TEST_RUN_ID)
-        listener.child_error_summaries.append(
-            "cell 'abc12345' raised ZeroDivisionError"
-        )
-        result = extract_result(_make_session(notif), listener)
-        assert result.success is False
-        assert result.errors == ["cell 'abc12345' raised ZeroDivisionError"]
-
-    def test_none_console_entries_skipped(self) -> None:
-        notif = CellNotification(
-            cell_id=SCRATCH_CELL_ID,
-            output=None,
-            console=[
-                None,
-                CellOutput(  # type: ignore[list-item]
-                    channel=CellChannel.STDOUT,
-                    mimetype="text/plain",
-                    data="ok",
-                ),
-            ],
-            status="idle",
-        )
-        result = extract_result(_make_session(notif))
-        assert result.stdout == ["ok"]
-
-
 class TestFormatSse:
     def test_json_payload(self) -> None:
         result = _format_sse("done", {"success": True})
@@ -451,429 +302,675 @@ class TestFormatSse:
         assert payload["data"] == "line1\nline2\n"
 
 
-class TestFormatConsole:
-    def test_stdout(self) -> None:
-        msg = CellNotification(
+async def test_stream_preserves_console_chunks_and_escapes_newlines() -> None:
+    listener = ScratchCellListener(run_id=_TEST_RUN_ID, streaming=True)
+    _send(
+        listener,
+        ExecutionNotification(
+            "root", SCRATCH_CELL_ID, _TEST_RUN_ID, "planned"
+        ),
+        CellNotification(
             cell_id=SCRATCH_CELL_ID,
-            console=CellOutput.stdout("hello world\n"),
-        )
-        events = _format_console(msg)
-        assert len(events) == 1
-        event, payload = _parse_sse(events[0])
-        assert event == "stdout"
-        assert payload["data"] == "hello world\n"
-
-    def test_stderr(self) -> None:
-        msg = CellNotification(
-            cell_id=SCRATCH_CELL_ID,
-            console=CellOutput.stderr("warning\n"),
-        )
-        events = _format_console(msg)
-        assert len(events) == 1
-        event, payload = _parse_sse(events[0])
-        assert event == "stderr"
-        assert payload["data"] == "warning\n"
-
-    def test_list_of_outputs(self) -> None:
-        msg = CellNotification(
-            cell_id=SCRATCH_CELL_ID,
+            run_id=_TEST_RUN_ID,
             console=[
-                CellOutput.stdout("line1\n"),
-                CellOutput.stderr("err1\n"),
+                CellOutput.stdout("a\nb\n"),
+                CellOutput.stderr("warning\n"),
             ],
-        )
-        events = _format_console(msg)
-        assert len(events) == 2
-        assert _parse_sse(events[0])[0] == "stdout"
-        assert _parse_sse(events[1])[0] == "stderr"
-
-    def test_none_console(self) -> None:
-        msg = CellNotification(cell_id=SCRATCH_CELL_ID)
-        assert _format_console(msg) == []
-
-    def test_none_entries_skipped(self) -> None:
-        msg = CellNotification(
-            cell_id=SCRATCH_CELL_ID,
-            console=[
-                None,  # type: ignore[list-item]
-                CellOutput.stdout("ok\n"),
-            ],
-        )
-        events = _format_console(msg)
-        assert len(events) == 1
-
-    def test_multiline_data_stays_single_sse_line(self) -> None:
-        msg = CellNotification(
-            cell_id=SCRATCH_CELL_ID,
-            console=CellOutput.stdout("a\nb\nc\n"),
-        )
-        events = _format_console(msg)
-        assert len(events) == 1
-        # Should be exactly one data: line (newlines escaped in JSON)
-        assert events[0].count("\ndata: ") == 1
-        _, payload = _parse_sse(events[0])
-        assert payload["data"] == "a\nb\nc\n"
-
-
-class TestBuildDoneEvent:
-    # `done` shape is uniform `{success, output}`. Failures always
-    # carry an empty output — the actual error detail was streamed via
-    # preceding `stderr` events.
-    _EMPTY = {"mimetype": "text/plain", "data": ""}
-
-    def test_quiet_rerun_has_no_previous_result(self) -> None:
-        session = _make_session(
-            CellNotification(
-                SCRATCH_CELL_ID,
-                output=CellOutput(
-                    channel=CellChannel.OUTPUT,
-                    mimetype="text/plain",
-                    data="previous",
-                ),
-            )
-        )
-        session.session_view.add_notification(
-            ExecutionNotification("second", SCRATCH_CELL_ID, "run", "planned")
-        )
-        assert extract_result(session) == CodeExecutionResult(success=True)
-        _, data = _parse_sse(build_done_event(session))
-        assert data == {"success": True, "output": self._EMPTY}
-
-    def test_no_notification(self) -> None:
-        event, data = _parse_sse(build_done_event(_make_session()))
-        assert event == "done"
-        assert data == snapshot({"success": True, "output": self._EMPTY})
-
-    def test_success_with_output(self) -> None:
-        notif = CellNotification(
-            cell_id=SCRATCH_CELL_ID,
-            output=CellOutput(
-                channel=CellChannel.OUTPUT,
-                mimetype="text/plain",
-                data="42",
-            ),
-            status="idle",
-        )
-        _, data = _parse_sse(build_done_event(_make_session(notif)))
-        assert data == snapshot(
-            {
-                "success": True,
-                "output": {"mimetype": "text/plain", "data": "42"},
-            }
-        )
-
-    def test_success_with_dict_output(self) -> None:
-        notif = CellNotification(
-            cell_id=SCRATCH_CELL_ID,
-            output=CellOutput(
-                channel=CellChannel.OUTPUT,
-                mimetype="text/plain",
-                data={"text/plain": "value", "text/html": "<b>v</b>"},
-            ),
-            status="idle",
-        )
-        _, data = _parse_sse(build_done_event(_make_session(notif)))
-        assert data == snapshot(
-            {
-                "success": True,
-                "output": {"mimetype": "text/plain", "data": "value"},
-            }
-        )
-
-    def test_scratch_cell_error(self) -> None:
-        """Scratch cell's own MARIMO_ERROR marks the done event as failed;
-        the traceback itself is in preceding stderr events, not here."""
-        err = MarimoExceptionRaisedError(
-            msg="NameError: x is not defined",
-            exception_type="NameError",
-            raising_cell=None,
-        )
-        notif = CellNotification(
-            cell_id=SCRATCH_CELL_ID,
-            output=CellOutput.errors([err]),
-            status="idle",
-        )
-        _, data = _parse_sse(build_done_event(_make_session(notif)))
-        assert data == snapshot({"success": False, "output": self._EMPTY})
-
-    def test_child_cell_error_reports_failure(self) -> None:
-        """done event reports failure when listener saw child errors."""
-        notif = CellNotification(
-            cell_id=SCRATCH_CELL_ID,
-            output=CellOutput(
-                channel=CellChannel.OUTPUT,
-                mimetype="text/plain",
-                data="summary",
-            ),
-            status="idle",
-        )
-        listener = ScratchCellListener(run_id=_TEST_RUN_ID)
-        listener.child_error_summaries.append(
-            "cell 'abc12345' raised ZeroDivisionError"
-        )
-        _, data = _parse_sse(build_done_event(_make_session(notif), listener))
-        assert data == snapshot({"success": False, "output": self._EMPTY})
-
-    def test_no_child_errors_still_succeeds(self) -> None:
-        """done event succeeds when listener has no child errors."""
-        listener = ScratchCellListener(run_id=_TEST_RUN_ID)
-        notif = CellNotification(
-            cell_id=SCRATCH_CELL_ID,
-            output=CellOutput(
-                channel=CellChannel.OUTPUT,
-                mimetype="text/plain",
-                data="42",
-            ),
-            status="idle",
-        )
-        _, data = _parse_sse(build_done_event(_make_session(notif), listener))
-        assert data == snapshot(
-            {
-                "success": True,
-                "output": {"mimetype": "text/plain", "data": "42"},
-            }
-        )
+        ),
+        _completed_run(),
+    )
+    events = [event async for event in listener.stream()]
+    assert all(event.count("\ndata: ") == 1 for event in events)
+    assert [_parse_sse(event) for event in events] == [
+        ("stdout", {"data": "a\nb\n"}),
+        ("stderr", {"data": "warning\n"}),
+    ]
 
 
 class TestScratchCellListener:
-    @pytest.mark.asyncio
-    async def test_stream_basic(self) -> None:
-        from marimo._messaging.serde import serialize_kernel_message
+    _EMPTY = {"mimetype": "text/plain", "data": ""}
 
+    @pytest.mark.parametrize(
+        ("data", "display"),
+        [
+            ("hello", "hello"),
+            ({"text/plain": "plain", "text/html": "<b>html</b>"}, "plain"),
+            ({"text/html": "<b>html</b>"}, "<b>html</b>"),
+        ],
+    )
+    def test_returns_output_in_both_wire_formats(
+        self, data: str | dict[str, str], display: str
+    ) -> None:
         listener = ScratchCellListener(run_id=_TEST_RUN_ID)
-        event_bus = MagicMock()
-        session = MagicMock()
-        listener.on_attach(session, event_bus)
-
-        running = CellNotification(cell_id=SCRATCH_CELL_ID, status="running")
-        console = CellNotification(
-            cell_id=SCRATCH_CELL_ID,
-            console=CellOutput.stdout("hello\n"),
-        )
-        idle = CellNotification(cell_id=SCRATCH_CELL_ID, status="idle")
-
-        for notif in [running, console, idle, _completed_run()]:
-            listener.on_notification_sent(
-                session, serialize_kernel_message(notif)
-            )
-
-        events: list[str] = []
-        async for event in listener.stream():
-            events.append(event)
-
-        # running has no console → no events; console has stdout; idle has no console
-        assert len(events) == 1
-        name, payload = _parse_sse(events[0])
-        assert name == "stdout"
-        assert payload["data"] == "hello\n"
-
-    @pytest.mark.asyncio
-    async def test_ignores_unrelated_completed_run(self) -> None:
-        """CompletedRun with a different run_id must NOT fire the sentinel."""
-        import asyncio
-
-        from marimo._messaging.serde import serialize_kernel_message
-
-        listener = ScratchCellListener(run_id=_TEST_RUN_ID)
-        event_bus = MagicMock()
-        session = MagicMock()
-        listener.on_attach(session, event_bus)
-
-        # A CompletedRun from an unrelated command (e.g. session.instantiate)
-        listener.on_notification_sent(
-            session, serialize_kernel_message(_completed_run("other-run-id"))
-        )
-
-        # Consumer should still be blocked — no sentinel fired.
-        got_event = asyncio.Event()
-
-        async def consume() -> None:
-            async for _ in listener.stream():
-                got_event.set()
-
-        task = asyncio.create_task(consume())
-        try:
-            await asyncio.wait_for(got_event.wait(), timeout=0.1)
-            raise AssertionError("listener exited on wrong run_id")
-        except TimeoutError:
-            pass
-        finally:
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await task
-
-    @pytest.mark.asyncio
-    async def test_ignores_other_cell_status(self) -> None:
-        """Status-only notifications from non-scratch cells are ignored."""
-        from marimo._messaging.serde import serialize_kernel_message
-
-        listener = ScratchCellListener(run_id=_TEST_RUN_ID)
-        event_bus = MagicMock()
-        session = MagicMock()
-        listener.on_attach(session, event_bus)
-
-        other_cell = CellNotification(
-            cell_id="other_cell_id",
-            status="running",  # type: ignore[arg-type]
-        )
-        listener.on_notification_sent(
-            session, serialize_kernel_message(other_cell)
-        )
-        assert listener._queue.empty()
-
-    @pytest.mark.asyncio
-    async def test_captures_other_cell_console(self) -> None:
-        """Console output from non-scratch cells is captured."""
-        from marimo._messaging.serde import serialize_kernel_message
-
-        listener = ScratchCellListener(run_id=_TEST_RUN_ID)
-        event_bus = MagicMock()
-        session = MagicMock()
-        listener.on_attach(session, event_bus)
-
-        listener.on_notification_sent(
-            session,
-            serialize_kernel_message(
-                CellNotification(cell_id=SCRATCH_CELL_ID, status="running")
-            ),
-        )
-        other_console = CellNotification(
-            cell_id="other_cell_id",
-            console=CellOutput.stderr("error trace\n"),
-        )
-        listener.on_notification_sent(
-            session, serialize_kernel_message(other_console)
-        )
-        assert not listener._queue.empty()
-
-        listener.on_notification_sent(
-            session, serialize_kernel_message(_completed_run())
-        )
-
-        events: list[str] = []
-        async for event in listener.stream():
-            events.append(event)
-
-        assert len(events) == 1
-        name, payload = _parse_sse(events[0])
-        assert name == "stderr"
-        assert payload["data"] == "error trace\n"
-
-        assert listener.stderr == ["error trace\n"]
-
-    @pytest.mark.asyncio
-    async def test_captures_stderr_in_emission_order(self) -> None:
-        """Scratch and child stderr retain their notification order."""
-        from marimo._messaging.serde import serialize_kernel_message
-
-        listener = ScratchCellListener(run_id=_TEST_RUN_ID)
-        session = MagicMock()
-
-        notifications = [
-            CellNotification(
-                cell_id=SCRATCH_CELL_ID,
-                console=CellOutput.stderr("scratch before\n"),
-            ),
-            CellNotification(
-                cell_id="other_cell_id",
-                console=[
-                    CellOutput.stderr("first child error\n"),
-                    CellOutput.stdout("ordinary output\n"),
-                    CellOutput.stderr("second child error\n"),
-                ],
+        _send(
+            listener,
+            ExecutionNotification(
+                "scratch", SCRATCH_CELL_ID, _TEST_RUN_ID, "planned"
             ),
             CellNotification(
                 cell_id=SCRATCH_CELL_ID,
-                console=CellOutput.stderr("scratch after\n"),
+                output=CellOutput(CellChannel.OUTPUT, "text/html", data),
+                run_id=_TEST_RUN_ID,
+                execution_id="scratch",
             ),
-        ]
-        for notification in notifications:
-            listener.on_notification_sent(
-                session, serialize_kernel_message(notification)
-            )
+            _completed_run(),
+        )
 
-        assert listener.stderr == [
-            "scratch before\n",
-            "first child error\n",
-            "second child error\n",
-            "scratch after\n",
-        ]
+        assert extract_result(listener) == CodeExecutionResult(
+            success=True, output=display, output_mimetype="text/html"
+        )
+        assert _parse_sse(build_done_event(listener)) == (
+            "done",
+            {
+                "success": True,
+                "output": {"mimetype": "text/html", "data": display},
+            },
+        )
 
-    @pytest.mark.asyncio
-    async def test_ignores_stderr_outside_scratch_run(self) -> None:
-        """Unrelated stderr before or after the scratch run is ignored."""
-        from marimo._messaging.serde import serialize_kernel_message
-
+    def test_new_attempt_clears_previous_scratch_output_and_stdout(
+        self,
+    ) -> None:
         listener = ScratchCellListener(run_id=_TEST_RUN_ID)
-        session = MagicMock()
-
-        notifications: list[NotificationMessage] = [
-            CellNotification(
-                cell_id="browser-cell",
-                console=CellOutput.stderr("before\n"),
+        _send(
+            listener,
+            ExecutionNotification(
+                "first", SCRATCH_CELL_ID, _TEST_RUN_ID, "planned"
             ),
-            CellNotification(cell_id=SCRATCH_CELL_ID, status="running"),
             CellNotification(
-                cell_id="child-cell",
-                console=CellOutput.stderr("during\n"),
+                cell_id=SCRATCH_CELL_ID,
+                output=CellOutput(
+                    CellChannel.OUTPUT, "text/plain", "previous"
+                ),
+                console=CellOutput.stdout("first stdout"),
+                run_id=_TEST_RUN_ID,
+                execution_id="first",
+            ),
+            ExecutionNotification(
+                "second", SCRATCH_CELL_ID, _TEST_RUN_ID, "planned"
+            ),
+            CellNotification(
+                cell_id=SCRATCH_CELL_ID,
+                output=CellOutput(
+                    CellChannel.OUTPUT, "text/plain", "late previous"
+                ),
+                console=CellOutput.stdout("late first stdout"),
+                run_id=_TEST_RUN_ID,
+                execution_id="first",
+            ),
+            _completed_run(),
+        )
+
+        assert extract_result(listener) == CodeExecutionResult(success=True)
+        assert _parse_sse(build_done_event(listener)) == (
+            "done",
+            {"success": True, "output": self._EMPTY},
+        )
+
+    def test_successful_retry_keeps_the_first_scratch_error(self) -> None:
+        listener = ScratchCellListener(run_id=_TEST_RUN_ID)
+        _send(
+            listener,
+            ExecutionNotification(
+                "one", SCRATCH_CELL_ID, _TEST_RUN_ID, "planned"
+            ),
+            CellNotification(
+                cell_id=SCRATCH_CELL_ID,
+                execution_id="one",
+                run_id=_TEST_RUN_ID,
+                output=CellOutput.errors(
+                    [MarimoSyntaxError("Invalid syntax")]
+                ),
+            ),
+            ExecutionNotification(
+                "two", SCRATCH_CELL_ID, _TEST_RUN_ID, "planned"
+            ),
+            CellNotification(
+                cell_id=SCRATCH_CELL_ID,
+                execution_id="two",
+                run_id=_TEST_RUN_ID,
+                output=CellOutput(CellChannel.OUTPUT, "text/plain", "latest"),
+            ),
+            _completed_run(),
+        )
+        result = extract_result(listener)
+        assert not result.success
+        assert result.errors == ["Invalid syntax"]
+        assert result.output == "latest"
+
+    def test_nested_scratch_execution_preserves_root_output_and_stdout(
+        self,
+    ) -> None:
+        listener = ScratchCellListener(run_id=_TEST_RUN_ID)
+        _send(
+            listener,
+            ExecutionNotification(
+                "root", SCRATCH_CELL_ID, _TEST_RUN_ID, "planned"
+            ),
+            CellNotification(
+                cell_id=SCRATCH_CELL_ID,
+                output=CellOutput(CellChannel.OUTPUT, "text/plain", "root"),
+                console=CellOutput.stdout("before nested run"),
+                run_id=_TEST_RUN_ID,
+                execution_id="root",
+            ),
+            ExecutionNotification(
+                "nested",
+                SCRATCH_CELL_ID,
+                _TEST_RUN_ID,
+                "planned",
+                caused_by="root",
+            ),
+            CellNotification(
+                cell_id=SCRATCH_CELL_ID,
+                output=CellOutput(CellChannel.OUTPUT, "text/plain", "nested"),
+                console=CellOutput.stdout("nested stdout"),
+                run_id=_TEST_RUN_ID,
+                execution_id="nested",
+            ),
+            CellNotification(
+                cell_id=SCRATCH_CELL_ID,
+                console=CellOutput.stdout("after nested run"),
+                run_id=_TEST_RUN_ID,
+                execution_id="root",
+            ),
+            _completed_run(),
+        )
+
+        assert extract_result(listener) == CodeExecutionResult(
+            success=True,
+            output="root",
+            output_mimetype="text/plain",
+            stdout=["before nested run", "after nested run"],
+        )
+
+    def test_child_error_survives_nested_rerun_of_same_cell(self) -> None:
+        listener = ScratchCellListener(run_id=_TEST_RUN_ID)
+        child = CellId_t("child")
+        _send(
+            listener,
+            ExecutionNotification(
+                "root", SCRATCH_CELL_ID, _TEST_RUN_ID, "planned"
+            ),
+            ExecutionNotification("outer", child, _TEST_RUN_ID, "planned"),
+            ExecutionNotification(
+                "nested", child, _TEST_RUN_ID, "planned", caused_by="outer"
+            ),
+            ExecutionNotification("nested", child, _TEST_RUN_ID, "completed"),
+            CellNotification(
+                cell_id=child,
+                output=CellOutput.errors(
+                    [
+                        MarimoExceptionRaisedError(
+                            "Bad value", "ValueError", None
+                        )
+                    ]
+                ),
+                run_id=_TEST_RUN_ID,
+                execution_id="outer",
+            ),
+            _completed_run(),
+        )
+
+        assert extract_result(listener) == CodeExecutionResult(
+            success=False, errors=["cell 'child' raised ValueError: Bad value"]
+        )
+        assert _parse_sse(build_done_event(listener)) == (
+            "done",
+            {"success": False, "output": self._EMPTY},
+        )
+
+    @pytest.mark.parametrize(
+        ("completion", "interruption", "error"),
+        [
+            (_completed_run(), None, None),
+            (
+                CompletedRunNotification(
+                    run_id=_TEST_RUN_ID,
+                    outcome="failed",
+                    error="Kernel rejected command",
+                ),
+                None,
+                "Kernel rejected command",
+            ),
+            (
+                CompletedRunNotification(
+                    run_id=_TEST_RUN_ID, outcome="failed"
+                ),
+                None,
+                "Execution failed",
+            ),
+            (
+                CompletedRunNotification(
+                    run_id=_TEST_RUN_ID, outcome="interrupted"
+                ),
+                None,
+                "Execution was interrupted",
+            ),
+            (
+                _completed_run(),
+                InterruptedNotification(run_id=_TEST_RUN_ID),
+                "Execution was interrupted",
+            ),
+            (_completed_run(), InterruptedNotification(run_id="other"), None),
+            (_completed_run(), InterruptedNotification(run_id=None), None),
+        ],
+    )
+    async def test_command_outcomes(
+        self,
+        completion: CompletedRunNotification,
+        interruption: InterruptedNotification | None,
+        error: str | None,
+    ) -> None:
+        structured = ScratchCellListener(run_id=_TEST_RUN_ID)
+        streaming = ScratchCellListener(run_id=_TEST_RUN_ID, streaming=True)
+        for listener in (structured, streaming):
+            _send(
+                listener,
+                ExecutionNotification(
+                    "root", SCRATCH_CELL_ID, _TEST_RUN_ID, "planned"
+                ),
+            )
+            if interruption is not None:
+                _send(listener, interruption)
+            _send(listener, completion)
+
+        errors = [error] if error else []
+        assert extract_result(structured) == CodeExecutionResult(
+            success=not errors, errors=errors
+        )
+        awaitable = streaming.stream()
+        assert [_parse_sse(event) async for event in awaitable] == [
+            ("stderr", {"data": error + "\n"}) for error in errors
+        ]
+        assert _parse_sse(build_done_event(streaming)) == (
+            "done",
+            {"success": not errors, "output": self._EMPTY},
+        )
+
+    async def test_command_failure_preserves_earlier_cell_error(self) -> None:
+        for streaming in (False, True):
+            listener = ScratchCellListener(
+                run_id=_TEST_RUN_ID, streaming=streaming
+            )
+            _send(
+                listener,
+                CellNotification(
+                    cell_id=SCRATCH_CELL_ID,
+                    output=CellOutput.errors(
+                        [MarimoSyntaxError("Cell failed")]
+                    ),
+                    run_id=_TEST_RUN_ID,
+                ),
+                CompletedRunNotification(
+                    run_id=_TEST_RUN_ID,
+                    outcome="failed",
+                    error="Command failed",
+                ),
+            )
+            assert extract_result(listener).errors == [
+                "Cell failed",
+                "Command failed",
+            ]
+            if streaming:
+                assert [
+                    _parse_sse(event) async for event in listener.stream()
+                ] == [("stderr", {"data": "Command failed\n"})]
+
+    async def test_interrupt_after_cell_error_explains_failure_to_pair(
+        self,
+    ) -> None:
+        for streaming in (True, False):
+            listener = ScratchCellListener(
+                run_id=_TEST_RUN_ID, streaming=streaming
+            )
+            _send(
+                listener,
+                ExecutionNotification(
+                    "root", SCRATCH_CELL_ID, _TEST_RUN_ID, "planned"
+                ),
+                CellNotification(
+                    cell_id=SCRATCH_CELL_ID,
+                    execution_id="root",
+                    run_id=_TEST_RUN_ID,
+                    output=CellOutput.errors([MarimoInterruptionError()]),
+                ),
+                InterruptedNotification(run_id=_TEST_RUN_ID),
+                _completed_run(),
+            )
+            if streaming:
+                assert [
+                    _parse_sse(event) async for event in listener.stream()
+                ] == [("stderr", {"data": "Execution was interrupted\n"})]
+            assert extract_result(listener).errors == [
+                "This cell was interrupted and needs to be re-run"
+            ]
+
+    def test_interruption_after_child_error_preserves_both(self) -> None:
+        listener = ScratchCellListener(run_id=_TEST_RUN_ID)
+        _send(
+            listener,
+            CellNotification(
+                cell_id=CellId_t("child"),
+                output=CellOutput.errors(
+                    [MarimoSyntaxError("Invalid syntax")]
+                ),
+                run_id=_TEST_RUN_ID,
+            ),
+            CompletedRunNotification(
+                run_id=_TEST_RUN_ID, outcome="interrupted"
+            ),
+        )
+        assert extract_result(listener).errors == [
+            "cell 'child' raised MarimoSyntaxError: Invalid syntax",
+            "Execution was interrupted",
+        ]
+
+    async def test_successful_command_requires_root_scratch_attempt(
+        self,
+    ) -> None:
+        listener = ScratchCellListener(run_id=_TEST_RUN_ID, streaming=True)
+        _send(
+            listener,
+            ExecutionNotification(
+                "nested",
+                SCRATCH_CELL_ID,
+                _TEST_RUN_ID,
+                "planned",
+                caused_by="child",
+            ),
+            _completed_run(),
+        )
+
+        error = (
+            "Scratchpad execution completed without reporting a scratch "
+            "cell attempt. Check before retrying."
+        )
+        assert extract_result(listener) == CodeExecutionResult(
+            success=False, errors=[error]
+        )
+        assert [_parse_sse(event) async for event in listener.stream()] == [
+            ("stderr", {"data": error + "\n"})
+        ]
+
+    async def test_failure_before_submission_finishes_stream(self) -> None:
+        listener = ScratchCellListener(run_id=_TEST_RUN_ID, streaming=True)
+        listener.fail("Failed to submit execution")
+        _send(listener, _completed_run())
+        listener.fail("Later failure")
+
+        assert extract_result(listener) == CodeExecutionResult(
+            success=False, errors=["Failed to submit execution"]
+        )
+        with patch(
+            "marimo._server.scratchpad.asyncio", wraps=asyncio
+        ) as clock:
+            assert [
+                _parse_sse(event) async for event in listener.stream()
+            ] == [("stderr", {"data": "Failed to submit execution\n"})]
+            clock.sleep.assert_not_called()
+
+    @pytest.mark.parametrize("streaming", [False, True])
+    async def test_session_close_preserves_prior_diagnostics(
+        self, streaming: bool
+    ) -> None:
+        listener = ScratchCellListener(
+            run_id=_TEST_RUN_ID, streaming=streaming
+        )
+        session = MagicMock()
+        session.connection_state.return_value = ConnectionState.CLOSED
+        listener.on_attach(session, SessionEventBus())
+        _send(
+            listener,
+            CellNotification(
+                cell_id=CellId_t("child"),
+                output=CellOutput.errors(
+                    [MarimoSyntaxError("Invalid syntax")]
+                ),
+                console=CellOutput.stderr("Earlier stderr"),
+                run_id=_TEST_RUN_ID,
+            ),
+        )
+        listener.on_detach()
+
+        warning = (
+            "Session closed before execution finished. Check before retrying."
+        )
+        await listener.wait(timeout=0.01)
+        assert extract_result(listener) == CodeExecutionResult(
+            success=False,
+            stderr=[] if streaming else ["Earlier stderr"],
+            errors=[
+                "cell 'child' raised MarimoSyntaxError: Invalid syntax",
+                warning,
+            ],
+        )
+        if streaming:
+            assert [
+                _parse_sse(event) async for event in listener.stream()
+            ] == [
+                ("stderr", {"data": "Earlier stderr"}),
+                ("stderr", {"data": "\n" + warning + "\n"}),
+            ]
+
+    @pytest.mark.parametrize(
+        ("error", "expected"),
+        [
+            (
+                MarimoExceptionRaisedError("Bad value", "ValueError", None),
+                "Bad value",
+            ),
+            (MarimoSyntaxError("Invalid syntax"), "Invalid syntax"),
+            (
+                MarimoInterruptionError(),
+                "This cell was interrupted and needs to be re-run",
+            ),
+        ],
+    )
+    def test_scratch_error_survives_successful_command_outcome(
+        self,
+        error: MarimoExceptionRaisedError
+        | MarimoSyntaxError
+        | MarimoInterruptionError,
+        expected: str,
+    ) -> None:
+        listener = ScratchCellListener(run_id=_TEST_RUN_ID)
+        _send(
+            listener,
+            ExecutionNotification(
+                "scratch", SCRATCH_CELL_ID, _TEST_RUN_ID, "planned"
+            ),
+            CellNotification(
+                cell_id=SCRATCH_CELL_ID,
+                output=CellOutput.errors([error]),
+                run_id=_TEST_RUN_ID,
+                execution_id="scratch",
+            ),
+            ExecutionNotification(
+                "scratch", SCRATCH_CELL_ID, _TEST_RUN_ID, "completed"
             ),
             _completed_run(),
             CellNotification(
-                cell_id="child-cell",
-                console=CellOutput.stderr("trailing\n"),
+                cell_id=SCRATCH_CELL_ID,
+                output=CellOutput(CellChannel.OUTPUT, "text/plain", "222"),
+                run_id="editor-run",
+                execution_id="editor",
+            ),
+        )
+
+        assert extract_result(listener) == CodeExecutionResult(
+            success=False,
+            errors=[expected],
+            output_mimetype="application/vnd.marimo+error",
+        )
+        assert _parse_sse(build_done_event(listener)) == (
+            "done",
+            {"success": False, "output": self._EMPTY},
+        )
+
+    async def test_ignores_other_run_completion(self) -> None:
+        listener = ScratchCellListener(run_id=_TEST_RUN_ID)
+        _send(listener, _completed_run("other-run-id"))
+
+        await listener.wait(timeout=0.001)
+        assert listener.timed_out
+        assert listener.result is None
+
+    async def test_structured_console_and_diagnostics_freeze_on_completion(
+        self,
+    ) -> None:
+        listener = ScratchCellListener(run_id=_TEST_RUN_ID)
+        child = CellId_t("child")
+        _send(
+            listener,
+            ExecutionNotification(
+                "scratch", SCRATCH_CELL_ID, _TEST_RUN_ID, "planned"
             ),
             CellNotification(
-                cell_id="browser-cell",
-                console=CellOutput.stderr("after\n"),
+                cell_id=SCRATCH_CELL_ID,
+                console=[
+                    CellOutput.stdout("cleared stdout"),
+                    CellOutput.stderr("scratch before"),
+                ],
+                run_id=_TEST_RUN_ID,
+                execution_id="scratch",
             ),
+            CellNotification(
+                cell_id=SCRATCH_CELL_ID,
+                console=[],
+                run_id=_TEST_RUN_ID,
+                execution_id="scratch",
+            ),
+            ExecutionNotification("child", child, _TEST_RUN_ID, "planned"),
+            CellNotification(
+                cell_id=child,
+                output=CellOutput.errors(
+                    [
+                        MarimoAncestorStoppedError(
+                            "Intentional mo.stop", SCRATCH_CELL_ID
+                        ),
+                    ]
+                ),
+                console=[
+                    CellOutput.stderr("child stderr"),
+                    CellOutput.stdout("child stdout"),
+                ],
+                run_id=_TEST_RUN_ID,
+                execution_id="child",
+            ),
+            CellNotification(
+                cell_id=SCRATCH_CELL_ID,
+                console=CellOutput.stderr("unrelated scratch stderr"),
+                run_id="editor-run",
+                execution_id="editor",
+            ),
+            CellNotification(
+                cell_id=child,
+                console=CellOutput.stderr("unattributed child stderr"),
+            ),
+            CellNotification(
+                cell_id=SCRATCH_CELL_ID,
+                console=[
+                    CellOutput.stdout("kept stdout"),
+                    CellOutput.stderr("scratch after"),
+                ],
+                run_id=_TEST_RUN_ID,
+                execution_id="scratch",
+            ),
+            _completed_run(),
+            CellNotification(
+                cell_id=SCRATCH_CELL_ID,
+                output=CellOutput.errors([MarimoInterruptionError()]),
+                console=[
+                    CellOutput.stdout("late stdout"),
+                    CellOutput.stderr("late stderr"),
+                ],
+                run_id=_TEST_RUN_ID,
+                execution_id="scratch",
+            ),
+        )
+
+        await listener.wait()
+        assert extract_result(listener) == CodeExecutionResult(
+            success=True,
+            stdout=["kept stdout"],
+            stderr=["scratch before", "child stderr", "scratch after"],
+        )
+
+    async def test_streams_only_owned_console_including_trailing_output(
+        self,
+    ) -> None:
+        listener = ScratchCellListener(run_id=_TEST_RUN_ID, streaming=True)
+        child = CellId_t("child")
+        _send(
+            listener,
+            ExecutionNotification(
+                "scratch", SCRATCH_CELL_ID, _TEST_RUN_ID, "planned"
+            ),
+            CellNotification(
+                cell_id=SCRATCH_CELL_ID,
+                console=CellOutput.stdout("scratch"),
+                run_id=_TEST_RUN_ID,
+                execution_id="scratch",
+            ),
+            ExecutionNotification("child", child, _TEST_RUN_ID, "planned"),
+            CellNotification(
+                cell_id=child,
+                console=CellOutput.stderr("child stderr"),
+                run_id=_TEST_RUN_ID,
+                execution_id="child",
+            ),
+            CellNotification(
+                cell_id=child,
+                console=CellOutput.stderr("other run during execution"),
+                run_id="other",
+            ),
+            _completed_run(),
+            CellNotification(
+                cell_id=SCRATCH_CELL_ID,
+                console=CellOutput.stderr("editor's scratchpad"),
+                run_id="editor-run",
+                execution_id="editor",
+            ),
+            CellNotification(
+                cell_id=SCRATCH_CELL_ID,
+                console=CellOutput.stderr("unattributed scratch stderr"),
+            ),
+            CellNotification(
+                cell_id=child,
+                console=CellOutput.stdout("late child stdout"),
+                run_id=_TEST_RUN_ID,
+                execution_id="child",
+            ),
+        )
+
+        assert [_parse_sse(event) async for event in listener.stream()] == [
+            ("stdout", {"data": "scratch"}),
+            ("stderr", {"data": "child stderr"}),
+            ("stdout", {"data": "late child stdout"}),
         ]
-        for notification in notifications:
-            listener.on_notification_sent(
-                session, serialize_kernel_message(notification)
-            )
+        assert extract_result(listener) == CodeExecutionResult(success=True)
 
-        assert listener.stderr == ["during\n"]
-
-    @pytest.mark.asyncio
-    async def test_stream_cancelled_on_disconnect(self) -> None:
-        """stream() can be cancelled externally (simulating client disconnect)."""
-        import asyncio
-
-        from marimo._messaging.serde import serialize_kernel_message
-
-        listener = ScratchCellListener(run_id=_TEST_RUN_ID)
-        event_bus = MagicMock()
-        session = MagicMock()
-        listener.on_attach(session, event_bus)
-
-        # Send one stdout event but no sentinel — stream would block forever
-        console = CellNotification(
-            cell_id=SCRATCH_CELL_ID,
-            console=CellOutput.stdout("partial\n"),
-        )
-        listener.on_notification_sent(
-            session, serialize_kernel_message(console)
+    async def test_stream_can_be_cancelled_before_completion(self) -> None:
+        listener = ScratchCellListener(run_id=_TEST_RUN_ID, streaming=True)
+        _send(
+            listener,
+            CellNotification(
+                cell_id=SCRATCH_CELL_ID,
+                console=CellOutput.stdout("partial"),
+                run_id=_TEST_RUN_ID,
+            ),
         )
 
-        events: list[str] = []
-        got_first_event = asyncio.Event()
-
-        async def consume() -> None:
-            async for event in listener.stream():
-                events.append(event)
-                got_first_event.set()
-
-        task = asyncio.create_task(consume())
-        await got_first_event.wait()
-        task.cancel()
+        stream = listener.stream()
+        assert _parse_sse(await anext(stream)) == (
+            "stdout",
+            {"data": "partial"},
+        )
+        pending = asyncio.create_task(anext(stream))
+        await asyncio.sleep(0)
+        pending.cancel()
         with pytest.raises(asyncio.CancelledError):
-            await task
-
-        # Got the partial event before cancellation
-        assert len(events) == 1
-        name, payload = _parse_sse(events[0])
-        assert name == "stdout"
-        assert payload["data"] == "partial\n"
+            await pending
 
 
 class TestRunScratchpadCode:
@@ -931,7 +1028,6 @@ class TestRunScratchpadCode:
         `/execute` endpoint and MCP code server. Without this, code-mode
         invoked by the AI `execute_code` tool sees every `cell.output`
         as `None` while the other entry points expose them."""
-        from marimo._types.ids import CellId_t
 
         session = _FakeSession()
         output = CellOutput(
@@ -1102,7 +1198,7 @@ class TestRunScratchpadCode:
                     session.as_session(), code="pass", caller="pair"
                 ) as listener:
                     return [event async for event in listener.stream()] + [
-                        build_done_event(session, listener)
+                        build_done_event(listener)
                     ]
 
             task = asyncio.create_task(collect())
@@ -1314,36 +1410,16 @@ class TestRunScratchpadCode:
     async def test_child_cell_diagnostics_flow_into_result(
         self, message: str, expected_error: str
     ) -> None:
-        """End-to-end: child-cell errors captured by the listener during
-        execution must surface in the result with their message and traceback.
-        Otherwise the AI learns only the exception type, not what failed or
-        where. This also pins down the `extract_result(session, listener)`
-        plumbing; dropping the listener silently loses every child-cell error.
-        """
-        from marimo._types.ids import CellId_t
-
         session = _FakeSession()
-        # Real scratch cell runs emit an idle notification even when
-        # their own output is empty; without one, extract_result
-        # short-circuits before consulting the listener.
-        session.session_view.cell_notifications[SCRATCH_CELL_ID] = (
-            CellNotification(
-                cell_id=SCRATCH_CELL_ID,
-                output=CellOutput(
-                    channel=CellChannel.OUTPUT,
-                    mimetype="text/plain",
-                    data="",
-                ),
-                console=None,
-                status="idle",
-            )
-        )
         session.emit(
-            CellNotification(cell_id=SCRATCH_CELL_ID, status="running")
+            ExecutionNotification(
+                "child-attempt", CellId_t("child-cell"), None, "planned"
+            )
         )
         session.emit(
             CellNotification(
                 cell_id=CellId_t("child-cell"),
+                execution_id="child-attempt",
                 console=CellOutput.stderr(
                     "Traceback (most recent call last):\n"
                     '  File "<cell-child-cell>", line 2, in <module>\n'
@@ -1356,6 +1432,7 @@ class TestRunScratchpadCode:
         session.emit(
             CellNotification(
                 cell_id=CellId_t("child-cell"),
+                execution_id="child-attempt",
                 output=CellOutput.errors(
                     [
                         MarimoExceptionRaisedError(

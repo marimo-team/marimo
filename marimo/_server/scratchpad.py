@@ -18,12 +18,17 @@ from marimo._code_mode.screenshot_meta import (
     SCREENSHOT_FILE_KEY,
     SCREENSHOT_SERVER_URL_KEY,
 )
-from marimo._messaging.cell_output import CellChannel
-from marimo._messaging.errors import MarimoAncestorStoppedError
+from marimo._messaging.cell_output import CellChannel, CellOutput
+from marimo._messaging.errors import (
+    MarimoAncestorStoppedError,
+    MarimoInterruptionError,
+)
 from marimo._messaging.notebook.outputs import CellOutputs, scratchpad_snapshot
 from marimo._messaging.notification import (
     CellNotification,
     CompletedRunNotification,
+    ExecutionNotification,
+    InterruptedNotification,
 )
 from marimo._messaging.serde import deserialize_kernel_message
 from marimo._runtime.commands import ExecuteScratchpadCommand, HTTPRequest
@@ -35,10 +40,11 @@ from marimo._session.requests import InstantiateNotebookRequest
 from marimo._session.scratchpad import Caller
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, AsyncIterator
+    from collections.abc import AsyncGenerator, AsyncIterator, Iterator
 
     from starlette.requests import Request
 
+    from marimo._messaging.errors import Error
     from marimo._messaging.notebook.document import (
         NotebookCell,
     )
@@ -46,12 +52,11 @@ if TYPE_CHECKING:
     from marimo._messaging.types import KernelMessage
     from marimo._session.session import Session
     from marimo._types.encodable import Encodable
+    from marimo._types.ids import CellId_t
 
 LOGGER = _loggers.marimo_logger()
 
-EXECUTION_TIMEOUT = (
-    30.0  # seconds — used only by wait(); stream() has no timeout
-)
+EXECUTION_TIMEOUT = 30.0  # seconds — applies to wait()
 # Channel name constants for SSE events
 _CHANNEL_MAP = {
     CellChannel.STDOUT: "stdout",
@@ -101,39 +106,25 @@ def _failure_event(message: str, *, partial_line: bool) -> str:
 
 
 class ScratchCellListener(EventAwareExtension):
-    """Listens for scratch cell notifications via an asyncio.Queue.
+    """Capture one run's result and optionally stream its console output."""
 
-    Supports both SSE streaming (via `stream()`) and simple blocking
-    wait (via `wait()`) so the same listener works for the HTTP
-    `/execute` endpoint and the MCP `execute_code` tool.
-
-    In addition to the scratch cell's own output, the listener captures
-    console output (stdout/stderr) from *other* cells that execute while
-    the scratchpad is active — e.g. cells created and run by
-    `_code_mode`.  The done sentinel fires on the
-    `CompletedRunNotification` whose `run_id` matches this
-    listener's `run_id` — other completion events (e.g. from the
-    `session.instantiate` that happens before the scratchpad runs, or
-    from concurrent browser activity) are ignored, so we can't
-    misidentify someone else's completion as ours.
-    """
-
-    def __init__(self, *, run_id: str) -> None:
+    def __init__(self, *, run_id: str, streaming: bool = False) -> None:
         super().__init__()
-        self._queue: asyncio.Queue[CellNotification | None] = asyncio.Queue()
         self._run_id = run_id
-        self._scratch_started = False
-        self._completed = False
-        self.failure: str | None = None
+        self._queue: asyncio.Queue[str | None] | None = (
+            asyncio.Queue() if streaming else None
+        )
+        self._completed = asyncio.Event()
+        self._scratch_execution_id: str | None = None
+        self._interrupted = False
+        self._has_interruption_error = False
+        self._partial_stderr = False
+        self._output: CellOutput | None = None
+        self._stdout: list[str] = []
+        self._stderr: list[str] = []
+        self._errors: list[str] = []
+        self.result: CodeExecutionResult | None = None
         self.timed_out = False
-        self.child_error_summaries: list[str] = []
-        self.stderr: list[str] = []
-
-    def fail(self, message: str) -> None:
-        if not self._completed:
-            self._completed = True
-            self.failure = message
-            self._queue.put_nowait(None)
 
     def on_detach(self) -> None:
         if (
@@ -157,131 +148,175 @@ class ScratchCellListener(EventAwareExtension):
     ) -> None:
         del session, raw
 
-        # Completion sentinel: the `CompletedRunNotification` tagged
-        # with OUR run_id means the scratchpad's full cascade (including
-        # any `state_updates` flushed after the scratch cell goes
-        # idle) has settled. `CompletedRun`s with other ids belong to
-        # unrelated commands — skip them.
+        if (
+            not isinstance(
+                msg,
+                (
+                    CellNotification,
+                    ExecutionNotification,
+                    InterruptedNotification,
+                    CompletedRunNotification,
+                ),
+            )
+            or msg.run_id != self._run_id
+        ):
+            return
+
+        # The stream can still forward console output after the result freezes.
+        if isinstance(msg, CellNotification) and self._queue is not None:
+            for channel, text in _console_chunks(msg):
+                if channel == "stderr" and text:
+                    self._partial_stderr = not text.endswith("\n")
+                self._queue.put_nowait(
+                    _format_sse(channel, ConsoleEvent(data=text))
+                )
+
+        if self._completed.is_set():
+            return
+
         if isinstance(msg, CompletedRunNotification):
-            if msg.run_id == self._run_id:
-                self._completed = True
-                self._queue.put_nowait(None)
-            return
-
-        if not isinstance(msg, CellNotification):
-            return
-
-        if msg.cell_id == SCRATCH_CELL_ID:
-            self._scratch_started = True
-            self._queue.put_nowait(msg)
-        else:
-            # Ignore notifications from an execution that was already active
-            # when this listener was attached. Child cells run by _code_mode
-            # cannot execute before the scratch cell itself starts.
-            if not self._scratch_started:
-                return
-            if msg.console is not None:
-                # Stream console output from cells run by _code_mode
-                # during this scratchpad execution.
-                self._queue.put_nowait(msg)
-
-        # Keep the existing SSE grace period for trailing console output, but
-        # freeze structured diagnostics at this request's completion boundary.
-        if self._completed:
-            return
-
-        if msg.cell_id != SCRATCH_CELL_ID:
+            self._on_completed(msg)
+        elif isinstance(msg, InterruptedNotification):
+            self._interrupted = True
+        elif isinstance(msg, ExecutionNotification):
             if (
-                msg.output is not None
-                and msg.output.channel == CellChannel.MARIMO_ERROR
-                and isinstance(msg.output.data, list)
-                and msg.output.data
+                msg.phase == "planned"
+                and msg.cell_id == SCRATCH_CELL_ID
+                and msg.caused_by is None
             ):
-                for err in msg.output.data:
-                    # `mo.stop` is intentional control flow. The runtime marks
-                    # cells downstream of the stopped cell with this structured
-                    # error so the frontend can explain why they did not run,
-                    # but it must not turn a successful scratchpad edit into a
-                    # failed code-mode request.
-                    if isinstance(err, MarimoAncestorStoppedError):
-                        continue
-                    exc_type = (
-                        getattr(err, "exception_type", None)
-                        or type(err).__name__
-                    )
-                    raw_detail = getattr(err, "msg", "")
-                    detail = str(raw_detail or "").strip()
-                    empty_detail = f"This cell raised an exception: {exc_type}"
-                    if detail == empty_detail:
-                        detail = ""
-                    if detail == exc_type or detail.startswith(f"{exc_type}:"):
-                        diagnostic = detail
-                    elif detail:
-                        diagnostic = f"{exc_type}: {detail}"
-                    else:
-                        diagnostic = exc_type
-                    self.child_error_summaries.append(
-                        f"cell '{msg.cell_id}' raised {diagnostic}"
-                    )
+                self._scratch_execution_id = msg.execution_id
+                self._output = None
+                self._stdout.clear()
+        else:
+            self._record_cell_notification(msg)
 
-        if msg.console is not None:
-            console_outputs = (
-                msg.console if isinstance(msg.console, list) else [msg.console]
+    def _record_cell_notification(self, msg: CellNotification) -> None:
+        root_scratch = (
+            msg.cell_id == SCRATCH_CELL_ID
+            and msg.execution_id is not None
+            and msg.execution_id == self._scratch_execution_id
+        )
+        if msg.output is not None:
+            if root_scratch:
+                self._output = msg.output
+            if msg.output.channel == CellChannel.MARIMO_ERROR:
+                self._record_errors(msg.cell_id, msg.output)
+
+        if self._queue is not None or msg.console is None:
+            return
+
+        # A new attempt or console clear resets the scratch stdout. Keep
+        # stderr in delivery order across all cells that took part in the run.
+        if root_scratch and msg.console == []:
+            self._stdout.clear()
+        for channel, text in _console_chunks(msg):
+            if channel == "stderr":
+                self._stderr.append(text)
+            elif root_scratch and channel == "stdout":
+                self._stdout.append(text)
+
+    def _record_errors(self, cell_id: CellId_t, output: CellOutput) -> None:
+        errors = output.data
+        if not isinstance(errors, list) or not errors:
+            self._errors.append(f"Execution failed in cell '{cell_id}'")
+            return
+
+        for error in errors:
+            if isinstance(error, MarimoInterruptionError):
+                self._has_interruption_error = True
+            if cell_id == SCRATCH_CELL_ID:
+                self._errors.append(error.describe() or str(error))
+            # mo.stop deliberately prevents dependent cells from running.
+            elif not isinstance(error, MarimoAncestorStoppedError):
+                self._errors.append(
+                    f"cell '{cell_id}' raised {_child_error_detail(error)}"
+                )
+
+    def _on_completed(self, msg: CompletedRunNotification) -> None:
+        interrupted = self._interrupted or msg.outcome == "interrupted"
+        # Pair streams console events, so a structured cell error alone
+        # cannot tell the client why the run stopped.
+        if msg.outcome == "failed":
+            self.fail(msg.error or "Execution failed")
+        elif interrupted:
+            self.fail(
+                msg.error or "Execution was interrupted",
+                already_reported=self._has_interruption_error,
             )
-            # `wait()` consumes queued notifications without formatting them,
-            # so retain stderr in notification order for the structured tool
-            # result.
-            self.stderr.extend(
-                str(output.data)
-                for output in console_outputs
-                if output is not None and output.channel == CellChannel.STDERR
+        elif not self._errors and self._scratch_execution_id is None:
+            self.fail(
+                "Scratchpad execution completed without reporting a scratch "
+                "cell attempt. Check before retrying."
             )
+        else:
+            self._finish()
+
+    def fail(self, message: str, *, already_reported: bool = False) -> None:
+        """Finish with a terminal failure and keep earlier diagnostics."""
+        if self._completed.is_set():
+            return
+        if not already_reported:
+            self._errors.append(message)
+        if self._queue is not None:
+            self._queue.put_nowait(
+                _failure_event(message, partial_line=self._partial_stderr)
+            )
+        self._finish()
+
+    def _finish(self) -> None:
+        output = self._output
+        data = output.data if output is not None else None
+        if isinstance(data, dict):
+            data = data.get("text/plain", data.get("text/html", str(data)))
+        self.result = CodeExecutionResult(
+            success=not self._errors,
+            output=data if isinstance(data, str) else None,
+            output_mimetype=output.mimetype if output is not None else None,
+            stdout=self._stdout,
+            stderr=self._stderr,
+            errors=self._errors,
+        )
+        self._completed.set()
+        if self._queue is not None:
+            self._queue.put_nowait(None)
 
     async def stream(self) -> AsyncGenerator[str, None]:
-        """Stream console output until completion or client disconnect."""
-        while True:
-            msg = await self._queue.get()
+        """Yield SSE events through completion and the trailing console flush."""
+        queue = self._queue
+        assert queue is not None
+        while (event := await queue.get()) is not None:
+            yield event
 
-            if msg is None:
-                # Done sentinel — but stdout/stderr are flushed every
-                # 10ms by the buffered writer thread. Wait 50ms so
-                # trailing console output arrives before we finish.
-                if self.failure:
-                    last = next(
-                        (text for text in reversed(self.stderr) if text), ""
-                    )
-                    yield _failure_event(
-                        self.failure,
-                        partial_line=bool(last and not last.endswith("\n")),
-                    )
-                    return
-                await asyncio.sleep(0.05)
-                while not self._queue.empty():
-                    trailing = self._queue.get_nowait()
-                    if trailing is not None:
-                        for event_str in _format_console(trailing):
-                            yield event_str
-                return
-
-            for event_str in _format_console(msg):
-                yield event_str
+        # The buffered writer can still deliver output from this run.
+        if (
+            self._scratch_execution_id is not None
+            and self._session is not None
+        ):
+            await asyncio.sleep(0.05)
+        while not queue.empty():
+            event = queue.get_nowait()
+            if event is not None:
+                yield event
 
     async def wait(self, timeout: float = EXECUTION_TIMEOUT) -> None:
-        """Block until execution completes, discarding streamed events.
-
-        Sets `self.timed_out` if the deadline is exceeded.
-        """
-        if self.failure is not None:
-            return
+        """Wait for the run to complete, or set `timed_out` at the deadline."""
         try:
-            async with asyncio.timeout(timeout):
-                while await self._queue.get() is not None:
-                    pass
+            await asyncio.wait_for(self._completed.wait(), timeout=timeout)
         except TimeoutError:
-            self.timed_out = not self._completed
-            return
-        if self.failure is None:
-            await asyncio.sleep(0.05)
+            self.timed_out = not self._completed.is_set()
+
+
+def _child_error_detail(error: Error) -> str:
+    exc_type = getattr(error, "exception_type", None) or type(error).__name__
+    detail = error.describe().strip()
+    if not detail or detail == f"This cell raised an exception: {exc_type}":
+        return exc_type
+    if detail == exc_type or detail.startswith(f"{exc_type}:"):
+        return detail
+    return f"{exc_type}: {detail}"
+
+
+# -- Helpers ------------------------------------------------------------------
 
 
 def build_scratchpad_request(
@@ -338,110 +373,37 @@ def snapshot_for_scratchpad(
     return scratchpad_snapshot(session.document, session.session_view)
 
 
-def _format_console(msg: CellNotification) -> list[str]:
-    """Extract SSE-formatted stdout/stderr events from a CellNotification."""
+def _console_chunks(msg: CellNotification) -> Iterator[tuple[str, str]]:
     if msg.console is None:
-        return []
-    console_list = (
-        msg.console if isinstance(msg.console, list) else [msg.console]
-    )
-    return [
-        _format_sse(channel, ConsoleEvent(data=str(out.data)))
-        for out in console_list
-        if out is not None
-        for channel in (_CHANNEL_MAP.get(out.channel),)
-        if channel is not None
-    ]
+        return
+    outputs = msg.console if isinstance(msg.console, list) else [msg.console]
+    for output in outputs:
+        if output is not None and (
+            channel := _CHANNEL_MAP.get(output.channel)
+        ):
+            yield channel, str(output.data)
 
 
 _EMPTY_OUTPUT = OutputData(mimetype="text/plain", data="")
 
 
-def build_done_event(
-    session: Session,
-    listener: ScratchCellListener | None = None,
-) -> str:
-    """Build the terminal `done` SSE event.
-
-    `success` is false when the scratch cell itself errored OR any
-    downstream cell captured by the listener errored. The actual error
-    detail was already streamed via `stderr` events earlier in the
-    response — `done` carries only the success bit plus the scratch
-    cell's rendered output on success (empty on failure).
-    """
-    if listener and listener.failure:
-        return _format_sse("done", Done(success=False, output=_EMPTY_OUTPUT))
-    output = session.session_view.current_execution_output(SCRATCH_CELL_ID)
-
-    scratch_errored = (
-        output is not None and output.channel == CellChannel.MARIMO_ERROR
-    )
-    has_child_errors = bool(listener and listener.child_error_summaries)
-    success = not (scratch_errored or has_child_errors)
-
-    if success and output is not None and output.channel == CellChannel.OUTPUT:
-        data = output.data
-        if isinstance(data, dict):
-            data = data.get("text/plain", data.get("text/html", str(data)))
-        output_data = OutputData(mimetype=str(output.mimetype), data=str(data))
-    else:
-        output_data = _EMPTY_OUTPUT
-
-    return _format_sse("done", Done(success=success, output=output_data))
+def build_done_event(listener: ScratchCellListener) -> str:
+    """Build the terminal SSE event from the completed run."""
+    result = extract_result(listener)
+    output = _EMPTY_OUTPUT
+    if result.success and result.output is not None:
+        output = OutputData(
+            mimetype=result.output_mimetype or "text/plain",
+            data=result.output,
+        )
+    return _format_sse("done", Done(success=result.success, output=output))
 
 
-def extract_result(
-    session: Session,
-    listener: ScratchCellListener | None = None,
-) -> CodeExecutionResult:
-    """Read the scratch cell's final state from the session view."""
-    if listener and listener.failure:
-        return CodeExecutionResult(success=False, errors=[listener.failure])
-    cell_notif = session.session_view.cell_notifications.get(SCRATCH_CELL_ID)
-    if cell_notif is None:
-        return CodeExecutionResult(success=True)
-
-    output = session.session_view.current_execution_output(SCRATCH_CELL_ID)
-    output_data = None
-    if output is not None:
-        data = output.data
-        if isinstance(data, str):
-            output_data = data
-        elif isinstance(data, dict):
-            output_data = data.get(
-                "text/plain", data.get("text/html", str(data))
-            )
-
-    stdout: list[str] = []
-    stderr: list[str] = []
-    for out in (
-        cell_notif.console if isinstance(cell_notif.console, list) else []
-    ):
-        if out is None:
-            continue
-        if out.channel == CellChannel.STDOUT:
-            stdout.append(str(out.data))
-        elif out.channel == CellChannel.STDERR and listener is None:
-            stderr.append(str(out.data))
-
-    errors: list[str] = []
-    if output is not None and isinstance(output.data, list):
-        for err in output.data:
-            errors.append(str(getattr(err, "msg", None) or err))
-
-    # Include child cell error summaries.
-    if listener:
-        stderr.extend(listener.stderr)
-        errors.extend(listener.child_error_summaries)
-
-    return CodeExecutionResult(
-        success=len(errors) == 0,
-        output=output_data,
-        output_mimetype=output.mimetype if output is not None else None,
-        stdout=stdout,
-        stderr=stderr,
-        errors=errors,
-    )
+def extract_result(listener: ScratchCellListener) -> CodeExecutionResult:
+    """Return the result that the listener captured at completion."""
+    result = listener.result
+    assert result is not None
+    return result
 
 
 async def run_scratchpad_code(
@@ -467,7 +429,7 @@ async def run_scratchpad_code(
             return CodeExecutionResult(
                 success=False, errors=[timeout_message(timeout)]
             )
-        return extract_result(session, listener)
+        return extract_result(listener)
 
 
 @asynccontextmanager
@@ -492,7 +454,9 @@ async def execute_scratchpad(
         # The lock and a disconnect can become ready in the same turn.
         await checkpoint()
         run_id = str(uuid4())
-        listener = ScratchCellListener(run_id=run_id)
+        listener = ScratchCellListener(
+            run_id=run_id, streaming=caller == "pair"
+        )
         if session.connection_state() == ConnectionState.CLOSED:
             listener.fail("Session closed before the code could run.")
             yield listener

@@ -133,7 +133,7 @@ def setup_code_mcp_server(
                     error=timeout_message(EXECUTION_TIMEOUT),
                 )
 
-            return extract_result(session, listener)
+            return extract_result(listener)
 
     # Build the streamable HTTP app
     mcp_app = mcp.streamable_http_app(

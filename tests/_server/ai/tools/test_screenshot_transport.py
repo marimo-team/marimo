@@ -12,11 +12,14 @@ from marimo._code_mode.screenshot import (
     _to_data_url,
 )
 from marimo._messaging.cell_output import CellChannel, CellOutput
-from marimo._messaging.notification import CellNotification
+from marimo._messaging.notification import (
+    CellNotification,
+    CompletedRunNotification,
+    ExecutionNotification,
+)
 from marimo._output.formatting import try_format
 from marimo._runtime.scratch import SCRATCH_CELL_ID
-from marimo._server.scratchpad import extract_result
-from marimo._session.state.session_view import SessionView
+from marimo._server.scratchpad import ScratchCellListener, extract_result
 
 
 @pytest.mark.requires("pydantic_ai")
@@ -47,8 +50,11 @@ async def test_screenshot_reaches_model_as_image(as_data_url: bool) -> None:
     assert formatted.data == _to_data_url(png)
     assert base64.b64decode(formatted.data.split(",", 1)[1]) == png
     session = MagicMock()
-    session.session_view = SessionView()
-    session.session_view.add_notification(
+    listener = ScratchCellListener(run_id="screenshot-run")
+    notifications = (
+        ExecutionNotification(
+            "screenshot", SCRATCH_CELL_ID, "screenshot-run", "planned"
+        ),
         CellNotification(
             cell_id=SCRATCH_CELL_ID,
             output=CellOutput(
@@ -56,11 +62,14 @@ async def test_screenshot_reaches_model_as_image(as_data_url: bool) -> None:
                 mimetype=formatted.mimetype,
                 data=formatted.data,
             ),
-            console=None,
-            status="idle",
-        )
+            run_id="screenshot-run",
+            execution_id="screenshot",
+        ),
+        CompletedRunNotification(run_id="screenshot-run"),
     )
-    result = extract_result(session)
+    for notification in notifications:
+        listener.on_notification_decoded(session, MagicMock(), notification)
+    result = extract_result(listener)
     calls = 0
 
     def model(messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:

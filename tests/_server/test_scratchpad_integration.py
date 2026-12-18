@@ -35,12 +35,15 @@ import subprocess
 import sys
 import time
 import uuid
+from contextlib import closing
 from typing import TYPE_CHECKING, Any
 
 import pytest
 import websockets.sync.client
 from inline_snapshot import snapshot
 
+from marimo._cli.pair.client import iter_sse
+from tests._cli._pair_server import pair_test_server, wait_for_path
 from tests._server.api.endpoints.ws_helpers import is_completed_run
 
 if TYPE_CHECKING:
@@ -376,6 +379,74 @@ def session(_server: str) -> Generator[_Session, None, None]:
 # -- Tests --------------------------------------------------------------
 
 
+@pytest.mark.parametrize("case", ["value", "error", "console"])
+def test_editor_scratchpad_does_not_change_pair_result(
+    tmp_path: Path, case: str
+) -> None:
+    fails = case == "error"
+    editor = "print('editor output')\n222" if case == "console" else "222"
+    code = "print('pair output')\n" + (
+        "raise ValueError('pair failed')" if fails else "111"
+    )
+    (tmp_path / "pair.hold").touch()
+    with (
+        pair_test_server(tmp_path, gate_execution=True) as server,
+        closing(server.open_execute(code, name="pair")) as stream,
+    ):
+        try:
+            wait_for_path(tmp_path / "pair.flushing")
+            server.post(
+                "/api/kernel/scratchpad/run",
+                {"code": editor},
+            )
+            # Wait for all editor output before letting Pair drain its queue.
+            saw_output = False
+            saw_console = case != "console"
+            deadline = time.monotonic() + 10
+            while not (saw_output and saw_console):
+                event = json.loads(
+                    server._websocket.recv(
+                        timeout=max(0, deadline - time.monotonic())
+                    )
+                )
+                if event["event"] == "output":
+                    saw_output |= "222" in str(
+                        event["data"]["output"]["media"]
+                    )
+                if event["event"] == "console":
+                    saw_console |= (
+                        "editor output"
+                        in event["data"]["console"]["content"]["text"]
+                    )
+        finally:
+            (tmp_path / "pair.release").touch()
+        events = list(iter_sse(stream))
+
+    assert (
+        "".join(
+            json.loads(event.data)["data"]
+            for event in events
+            if event.name == "stdout"
+        )
+        == "pair output\n"
+    )
+    assert events[-1].name == "done"
+    result = json.loads(events[-1].data)
+    assert result["success"] is not fails
+    if fails:
+        assert result["output"] == {"mimetype": "text/plain", "data": ""}
+        assert any(
+            "ValueError: pair failed" in json.loads(event.data)["data"]
+            for event in events
+            if event.name == "stderr"
+        )
+    else:
+        assert result["output"] == {
+            "mimetype": "text/html",
+            "data": "<pre class='text-xs'>111</pre>",
+        }
+
+
 @pytest.mark.parametrize(
     ("headers", "expect_warning"),
     [
@@ -410,6 +481,27 @@ def test_scratchpad_success(
             "",
         ]
     )
+
+
+def test_scratchpad_streams_native_and_threaded_output(
+    session: _Session,
+) -> None:
+    lines = session.execute(
+        """
+import os, sys, threading
+worker = threading.Thread(target=print, args=("from worker",))
+worker.start()
+worker.join()
+_ = os.write(sys.stdout.fileno(), b"native")
+"""
+    )
+    stdout = "".join(
+        json.loads(lines[i + 1].removeprefix("data: "))["data"]
+        for i, line in enumerate(lines)
+        if line == "event: stdout"
+    )
+    assert "from worker" in stdout
+    assert "native" in stdout
 
 
 def test_scratchpad_compile_error(session: _Session) -> None:
@@ -641,6 +733,29 @@ def test_scratchpad_raises_after_triggering_cascade(
             "",
         ]
     )
+
+
+def test_nested_rerun_does_not_hide_outer_child_error(
+    session: _Session,
+) -> None:
+    inner = """
+import marimo._code_mode as cm
+async with cm.get_context() as ctx:
+    _ = ctx.cells["child"].code
+    ctx.edit_cell("child", code="1 + 1")
+    ctx.run_cell("child")
+raise ValueError("outer child failed")
+"""
+    lines = session.execute(f"""
+import marimo._code_mode as cm
+async with cm.get_context() as ctx:
+    cid = ctx.create_cell({inner!r}, name="child")
+    ctx.run_cell(cid)
+33
+""")
+    assert any("outer child failed" in line for line in lines)
+    assert lines[-3] == "event: done"
+    assert json.loads(lines[-2].removeprefix("data: "))["success"] is False
 
 
 def test_ctx_run_cell_cascade_error(session: _Session) -> None:

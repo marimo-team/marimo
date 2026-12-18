@@ -319,7 +319,7 @@ async def execute_code(
                 )
             async for event in listener.stream():
                 yield event
-            yield build_done_event(session, listener)
+            yield build_done_event(listener)
 
     return _ScratchpadResponse(request, sse_generator())
 
