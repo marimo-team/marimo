@@ -7,6 +7,7 @@ import asyncio
 import json
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from time import monotonic
 from typing import TYPE_CHECKING, Any, TypedDict
 from uuid import uuid4
 
@@ -58,6 +59,7 @@ if TYPE_CHECKING:
 LOGGER = _loggers.marimo_logger()
 
 EXECUTION_TIMEOUT = 30.0  # seconds — applies to wait()
+_CONSOLE_FLUSH_WINDOW = 0.05
 # Channel name constants for SSE events
 _CHANNEL_MAP = {
     CellChannel.STDOUT: "stdout",
@@ -115,6 +117,7 @@ class ScratchCellListener(EventAwareExtension):
         self._queue: asyncio.Queue[str | None] | None = (
             asyncio.Queue() if streaming else None
         )
+        self._console_deadline: float | None = None
         self._completed = asyncio.Event()
         self._scratch_execution_id: str | None = None
         self._interrupted = False
@@ -124,8 +127,14 @@ class ScratchCellListener(EventAwareExtension):
         self._stdout: list[str] = []
         self._stderr: list[str] = []
         self._errors: list[str] = []
-        self.result: CodeExecutionResult | None = None
+        self._result: CodeExecutionResult | None = None
         self.timed_out = False
+
+    @property
+    def result(self) -> CodeExecutionResult:
+        result = self._result
+        assert result is not None
+        return result
 
     def on_detach(self) -> None:
         if (
@@ -164,7 +173,14 @@ class ScratchCellListener(EventAwareExtension):
             return
 
         # The stream can still forward console output after the result freezes.
-        if isinstance(msg, CellNotification) and self._queue is not None:
+        if (
+            isinstance(msg, CellNotification)
+            and self._queue is not None
+            and (
+                self._console_deadline is None
+                or monotonic() < self._console_deadline
+            )
+        ):
             for channel, text in _console_chunks(msg):
                 if channel == "stderr" and text:
                     self._partial_stderr = not text.endswith("\n")
@@ -269,7 +285,7 @@ class ScratchCellListener(EventAwareExtension):
         data = output.data if output is not None else None
         if isinstance(data, dict):
             data = data.get("text/plain", data.get("text/html", str(data)))
-        self.result = CodeExecutionResult(
+        self._result = CodeExecutionResult(
             success=not self._errors,
             output=data if isinstance(data, str) else None,
             output_mimetype=output.mimetype if output is not None else None,
@@ -279,6 +295,12 @@ class ScratchCellListener(EventAwareExtension):
         )
         self._completed.set()
         if self._queue is not None:
+            self._console_deadline = monotonic()
+            if (
+                self._scratch_execution_id is not None
+                and self._session is not None
+            ):
+                self._console_deadline += _CONSOLE_FLUSH_WINDOW
             self._queue.put_nowait(None)
 
     async def stream(self) -> AsyncGenerator[str, None]:
@@ -288,25 +310,27 @@ class ScratchCellListener(EventAwareExtension):
         while (event := await queue.get()) is not None:
             yield event
 
-        # The buffered writer can still deliver output from this run.
-        if (
-            self._scratch_execution_id is not None
-            and self._session is not None
-        ):
-            await asyncio.sleep(0.05)
-        # Stop accepting writes before yielding to a slow reader.
+        # A slow reader may reach the sentinel after the flush window closed.
+        assert self._console_deadline is not None
+        remaining = self._console_deadline - monotonic()
+        if remaining > 0 and self._session is not None:
+            await asyncio.sleep(remaining)
         self._queue = None
         while not queue.empty():
             event = queue.get_nowait()
             if event is not None:
                 yield event
 
-    async def wait(self, timeout: float = EXECUTION_TIMEOUT) -> None:
-        """Wait for the run to complete, or set `timed_out` at the deadline."""
-        try:
-            await asyncio.wait_for(self._completed.wait(), timeout=timeout)
-        except TimeoutError:
-            self.timed_out = not self._completed.is_set()
+    async def wait(
+        self, timeout: float = EXECUTION_TIMEOUT
+    ) -> CodeExecutionResult | None:
+        """Return the result, or `None` if the run exceeds the timeout."""
+        if not self._completed.is_set():
+            try:
+                await asyncio.wait_for(self._completed.wait(), timeout=timeout)
+            except TimeoutError:
+                self.timed_out = self._result is None
+        return self._result
 
 
 def _child_error_detail(error: Error) -> str:
@@ -368,7 +392,7 @@ _EMPTY_OUTPUT = OutputData(mimetype="text/plain", data="")
 
 def build_done_event(listener: ScratchCellListener) -> str:
     """Build the terminal SSE event from the completed run."""
-    result = extract_result(listener)
+    result = listener.result
     output = _EMPTY_OUTPUT
     if result.success and result.output is not None:
         output = OutputData(
@@ -376,13 +400,6 @@ def build_done_event(listener: ScratchCellListener) -> str:
             data=result.output,
         )
     return _format_sse("done", Done(success=result.success, output=output))
-
-
-def extract_result(listener: ScratchCellListener) -> CodeExecutionResult:
-    """Return the result that the listener captured at completion."""
-    result = listener.result
-    assert result is not None
-    return result
 
 
 async def run_scratchpad_code(
@@ -403,12 +420,12 @@ async def run_scratchpad_code(
         auth_token=auth_token,
         caller="sidebar",
     ) as listener:
-        await listener.wait(timeout=timeout)
-        if listener.timed_out:
+        result = await listener.wait(timeout=timeout)
+        if result is None:
             return CodeExecutionResult(
                 success=False, errors=[timeout_message(timeout)]
             )
-        return extract_result(listener)
+        return result
 
 
 @asynccontextmanager
@@ -438,6 +455,13 @@ async def execute_scratchpad(
         )
         if session.connection_state() == ConnectionState.CLOSED:
             listener.fail("Session closed before the code could run.")
+            yield listener
+            return
+        if not session.supports_scratchpad_results:
+            listener.fail(
+                "Code was not submitted. Upgrade marimo in the kernel environment "
+                "to 0.25.2 or later and restart the kernel to use scratchpad execution."
+            )
             yield listener
             return
         http_req = (

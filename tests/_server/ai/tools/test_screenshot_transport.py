@@ -19,7 +19,7 @@ from marimo._messaging.notification import (
 )
 from marimo._output.formatting import try_format
 from marimo._runtime.scratch import SCRATCH_CELL_ID
-from marimo._server.scratchpad import ScratchCellListener, extract_result
+from marimo._server.scratchpad import ScratchCellListener
 
 
 @pytest.mark.requires("pydantic_ai")
@@ -69,7 +69,8 @@ async def test_screenshot_reaches_model_as_image(as_data_url: bool) -> None:
     )
     for notification in notifications:
         listener.on_notification_decoded(session, MagicMock(), notification)
-    result = extract_result(listener)
+    result = await listener.wait()
+    assert result is not None
     calls = 0
 
     def model(messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:

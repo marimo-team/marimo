@@ -21,7 +21,6 @@ from marimo._mcp.dependencies import require_mcp_dependencies
 from marimo._server.scratchpad import (
     EXECUTION_TIMEOUT,
     execute_scratchpad,
-    extract_result,
     timeout_message,
 )
 from marimo._types.ids import SessionId
@@ -125,15 +124,15 @@ def setup_code_mcp_server(
         async with execute_scratchpad(
             session, code=code, caller="mcp"
         ) as listener:
-            await listener.wait(timeout=EXECUTION_TIMEOUT)
+            result = await listener.wait(timeout=EXECUTION_TIMEOUT)
 
-            if listener.timed_out:
+            if result is None:
                 return CodeExecutionResult(
                     success=False,
                     error=timeout_message(EXECUTION_TIMEOUT),
                 )
 
-            return extract_result(listener)
+            return result
 
     # Build the streamable HTTP app
     mcp_app = mcp.streamable_http_app(

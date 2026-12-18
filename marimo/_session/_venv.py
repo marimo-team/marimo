@@ -14,7 +14,7 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from marimo import _loggers
 from marimo._cli.print import echo
@@ -125,27 +125,31 @@ def get_kernel_pythonpath() -> str:
     return os.pathsep.join(paths)
 
 
-async def has_marimo_installed(venv_python: str) -> bool:
-    """Check if marimo and its IPC deps are installed in the venv.
+class MarimoInstallation(NamedTuple):
+    version: str
+    supports_scratchpad_results: bool
 
-    Args:
-        venv_python: Path to the venv's Python interpreter.
 
-    Returns:
-        True if marimo, msgspec, and zmq can all be imported.
-    """
+async def get_marimo_installation(
+    venv_python: str,
+) -> MarimoInstallation | None:
+    """Check the kernel's IPC imports and scratchpad event support together."""
     result = await run_command(
         [
             venv_python,
             "-P",
             "-c",
-            "import marimo, msgspec, zmq; print(marimo.__version__)",
+            (
+                "import marimo, msgspec, zmq\n"
+                "from marimo._messaging import notification\n"
+                "print(marimo.__version__, hasattr(notification, 'ExecutionNotification'))"
+            ),
         ],
     )
     if result.returncode != 0:
-        return False
+        return None
 
-    venv_version = result.stdout.strip()
+    venv_version, _, tagged = result.stdout.strip().rpartition(" ")
     if venv_version != __version__:
         LOGGER.warning(
             f"marimo version mismatch: venv has {venv_version}, "
@@ -155,7 +159,7 @@ async def has_marimo_installed(venv_python: str) -> bool:
             f"uv pip install --upgrade marimo"
         )
 
-    return True
+    return MarimoInstallation(venv_version, tagged == "True")
 
 
 async def check_python_version_compatibility(venv_python: str) -> bool:
@@ -186,8 +190,8 @@ async def check_python_version_compatibility(venv_python: str) -> bool:
 
 async def install_marimo_into_venv(
     venv_python: str, *, on_output: Callable[[str], None] | None = None
-) -> None:
-    """Install marimo into a venv.
+) -> bool:
+    """Return whether the requested marimo installation succeeded.
 
     Args:
         venv_python: Path to the venv's Python interpreter.
@@ -206,3 +210,5 @@ async def install_marimo_into_venv(
         LOGGER.warning(
             f"Failed to install marimo into configured venv: {e.stderr}"
         )
+        return False
+    return True

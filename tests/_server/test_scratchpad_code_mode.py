@@ -13,6 +13,8 @@ from tests._server.test_scratchpad import _build_request
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from marimo._ai._tools.types import CodeExecutionResult
+
 
 async def test_editor_does_not_replace_code_mode_result_or_stdout(
     tmp_path: Path,
@@ -37,9 +39,9 @@ async def test_editor_does_not_replace_code_mode_result_or_stdout(
 
         async def wait_for_both(
             listener: ScratchCellListener, timeout: float
-        ) -> None:
-            await wait(listener, timeout)
-            # Replace the shared scratch cell before the sidebar reads its result.
+        ) -> CodeExecutionResult | None:
+            result = await wait(listener, timeout)
+            # Replace the shared scratch cell while the sidebar is still waiting.
             editor = ScratchCellListener(run_id="editor")
             with session.scoped(editor):
                 session.put_control_request(
@@ -48,9 +50,10 @@ async def test_editor_does_not_replace_code_mode_result_or_stdout(
                     ),
                     from_consumer_id=None,
                 )
-                await wait(editor, timeout=5)
-            assert editor.result is not None
-            assert "".join(editor.result.stdout) == "editor\n"
+                editor_result = await wait(editor, timeout=5)
+            assert editor_result is not None
+            assert "".join(editor_result.stdout) == "editor\n"
+            return result
 
         with patch.object(ScratchCellListener, "wait", wait_for_both):
             result = await run_scratchpad_code(

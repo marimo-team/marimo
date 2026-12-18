@@ -109,6 +109,8 @@ class KernelManagerImpl(KernelManager):
         self._read_conn: TypedConnection[KernelMessage] | None = None
         self._virtual_file_storage = virtual_file_storage
 
+    supports_scratchpad_results = True
+
     @property
     def supports_scratchpad_cancellation(self) -> bool:
         return True
