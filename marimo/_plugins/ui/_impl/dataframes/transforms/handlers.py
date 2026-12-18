@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime
 import decimal
+import math
 from dataclasses import replace
 from functools import reduce
 from typing import TYPE_CHECKING, Any, assert_never, overload
@@ -689,7 +690,10 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
             mask = reduce(
                 lambda x, y: x & y,
                 [
-                    nw.col(on_col) == on_val
+                    nw.col(on_col).is_null()
+                    if on_val is None
+                    or (isinstance(on_val, float) and math.isnan(on_val))
+                    else nw.col(on_col) == on_val
                     for on_col, on_val in zip(
                         transform.column_ids, raw_pivot_column, strict=False
                     )
@@ -717,9 +721,37 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
                     )
             dfs.append(df.filter(mask).group_by(*index_columns).agg(*aggs))
 
-        result = df.select(*index_columns).unique()
+        # Joins never match null keys, so join on null-safe surrogate keys:
+        # a stringified copy of each index column plus a null indicator.
+        key_columns = [f"__marimo_key_{i}" for i in range(len(index_columns))]
+        null_columns = [
+            f"__marimo_null_{i}" for i in range(len(index_columns))
+        ]
+
+        def with_keys(frame: DataFrame) -> DataFrame:
+            return frame.with_columns(
+                *[
+                    nw.col(col).cast(nw.String).fill_null("").alias(key)
+                    for col, key in zip(
+                        index_columns, key_columns, strict=True
+                    )
+                ],
+                *[
+                    nw.col(col).is_null().alias(is_null)
+                    for col, is_null in zip(
+                        index_columns, null_columns, strict=True
+                    )
+                ],
+            )
+
+        result = with_keys(df.select(*index_columns).unique())
         for df_ in dfs:
-            result = result.join(df_, on=index_columns, how="left")
+            result = result.join(
+                with_keys(df_).drop(*index_columns),
+                on=[*key_columns, *null_columns],
+                how="left",
+            )
+        result = result.drop(*key_columns, *null_columns)
         if transform.aggregation in {"count", "sum"}:
             result = result.with_columns(
                 nw.exclude(*index_columns).fill_null(0)

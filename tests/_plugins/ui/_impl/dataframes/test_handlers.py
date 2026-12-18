@@ -2225,6 +2225,84 @@ class TestTransformHandler:
 
     @staticmethod
     @pytest.mark.parametrize(
+        "df",
+        create_test_dataframes(
+            {
+                "store": ["a", None, "a"],
+                "quarter": ["q1", "q1", "q2"],
+                "amount": [80.0, 7.0, 1.0],
+            }
+        ),
+    )
+    def test_pivot_keeps_rows_with_null_index_key(
+        df: DataFrameType,
+    ) -> None:
+        transform = PivotTransform(
+            type=TransformType.PIVOT,
+            column_ids=["quarter"],
+            index_column_ids=["store"],
+            value_column_ids=["amount"],
+            aggregation="sum",
+        )
+
+        result = collect_df(apply(df, transform)).to_dict(as_series=False)
+
+        # Compare the null-key row explicitly: a null key is None or NaN
+        # depending on the backend.
+        rows = {
+            ("null" if store is None or pd.isna(store) else store): (q1, q2)
+            for store, q1, q2 in zip(
+                result["store"],
+                result["amount_q1_sum"],
+                result["amount_q2_sum"],
+                strict=True,
+            )
+        }
+        assert rows == {"a": (80.0, 1.0), "null": (7.0, 0.0)}
+
+    @staticmethod
+    @pytest.mark.parametrize(
+        "df",
+        create_test_dataframes(
+            {
+                "store": ["a", "a", "b"],
+                "quarter": [None, "q1", "q1"],
+                "amount": [5.0, 10.0, 20.0],
+            }
+        ),
+    )
+    def test_pivot_keeps_columns_with_null_pivot_value(
+        df: DataFrameType,
+    ) -> None:
+        transform = PivotTransform(
+            type=TransformType.PIVOT,
+            column_ids=["quarter"],
+            index_column_ids=["store"],
+            value_column_ids=["amount"],
+            aggregation="sum",
+        )
+
+        result = collect_df(apply(df, transform)).to_dict(as_series=False)
+
+        null_column = next(
+            name
+            for name in result
+            if name.startswith("amount_")
+            and name.endswith("_sum")
+            and "q1" not in name
+        )
+        assert dict(
+            zip(result["store"], result[null_column], strict=True)
+        ) == {
+            "a": 5.0,
+            "b": 0.0,
+        }
+        assert dict(
+            zip(result["store"], result["amount_q1_sum"], strict=True)
+        ) == {"a": 10.0, "b": 20.0}
+
+    @staticmethod
+    @pytest.mark.parametrize(
         ("df", "expected", "expected2"),
         list(
             zip(
