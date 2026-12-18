@@ -16,6 +16,7 @@ from starlette.routing import Route
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from marimo._client import Err, HostClient, Ok, UnexpectedProblemError
 from marimo._core import backend as be, protocol
 from marimo._core.host import Host
 from marimo._core.notebook import Notebook
@@ -42,6 +43,7 @@ from tests._server.host.drive import (
     PORT,
     Response,
     finished,
+    host_transport,
     position,
     request,
     socket_snapshot,
@@ -157,6 +159,46 @@ def harness(
     context.mutations.clock = lambda: harness.now
     app.state.host_context = context
     return harness
+
+
+async def test_client_submits_a_run_once(harness: Harness) -> None:
+    async with HostClient.connect(
+        f"http://{AUTHORITY}{HOST_API_PATH}",
+        token=TOKEN,
+        transport=host_transport(harness.app),
+    ) as host:
+        notebook = host.notebook(harness.notebook_id)
+        invalid = await notebook.run([])
+        assert isinstance(invalid, Err)
+        assert isinstance(invalid.error, protocol.InvalidRequestProblem)
+        initial = await notebook.execute("1 + 1")
+        assert isinstance(initial, Err)
+        assert isinstance(initial.error, protocol.NoRuntimeProblem)
+        status, runtime = (await notebook.start()).unwrap()
+        assert status == 202
+        assert (await notebook.start()).unwrap() == (200, runtime)
+        (await harness.host.notebook(notebook.id)).observe(
+            be.Running(runtime.id, "0.25.0")
+        )
+        result = await notebook.execute("1 + 1", idempotency_key="one")
+        assert isinstance(result, Ok)
+        assert result.value.runtime_id == runtime.id
+        assert await notebook.execute("1 + 1", idempotency_key="one") == result
+        assert await notebook.emit("example.test", None) == Ok(None)
+        stale = await notebook.save(if_match="stale")
+        assert isinstance(stale, Err)
+        assert isinstance(stale.error, protocol.PreconditionFailedProblem)
+
+
+async def test_client_rejects_an_undeclared_problem(harness: Harness) -> None:
+    async with HostClient.connect(
+        f"http://{AUTHORITY}{HOST_API_PATH}",
+        token="wrong",
+        transport=host_transport(harness.app),
+    ) as host:
+        with pytest.raises(UnexpectedProblemError) as exc:
+            await host.create("project")
+        assert isinstance(exc.value.problem, protocol.UnauthorizedProblem)
 
 
 async def test_the_token_the_address_and_the_name_are_all_checked(
