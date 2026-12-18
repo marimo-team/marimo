@@ -5693,7 +5693,7 @@ components:
       description: "Represents a single SQL parse error.\n\nAttributes:\n    message\
         \ (str): Description of the error.\n    line (int): Line number where the\
         \ error occurred (1-based).\n    column (int): Column number where the error\
-        \ occurred (1-based).\n    severity (Literal[\"error\", \"warning\"]): Severity\
+        \ occurred (0-based).\n    severity (Literal[\"error\", \"warning\"]): Severity\
         \ of the error."
       properties:
         column:
