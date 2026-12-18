@@ -1,8 +1,9 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import { dequal } from "dequal";
-import { useAtom, useAtomValue } from "jotai";
+import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import {
+  ArrowUpRightIcon,
   BotIcon,
   BrainIcon,
   ChevronRightIcon,
@@ -96,6 +97,7 @@ import {
   useConfigOverride,
 } from "./is-overridden";
 import { MCPConfig } from "./mcp-config";
+import { SettingSourceContext } from "./setting-source";
 import { aiSettingsSubTabAtom, pendingConfigSavesAtom } from "./state";
 
 interface AiConfigProps {
@@ -1995,6 +1997,24 @@ const AiEnabledConfig: React.FC<AiConfigProps> = ({ form }) => {
   );
 };
 
+export function UserAiProvidersLink() {
+  const editor = React.useContext(SettingSourceContext);
+  const setActiveTab = useSetAtom(aiSettingsSubTabAtom);
+  return (
+    <button
+      type="button"
+      className="mt-1 flex items-center gap-1 text-left text-link hover:underline"
+      onClick={() => {
+        setActiveTab("ai-providers");
+        editor?.navigate("user");
+      }}
+    >
+      Edit AI providers in User settings
+      <ArrowUpRightIcon aria-hidden={true} className="size-3.5 shrink-0" />
+    </button>
+  );
+}
+
 export const AiConfig: React.FC<AiConfigProps> = ({
   form,
   config,
@@ -2009,10 +2029,9 @@ export const AiConfig: React.FC<AiConfigProps> = ({
     name: "ai.enabled",
   });
   const { value: aiEnabled } = getOverride("ai.enabled", watchedAiEnabled);
-  const activeVisibleTab =
-    aiEnabled === false && activeTab !== "ai-features"
-      ? "ai-features"
-      : activeTab;
+  const isProject =
+    React.useContext(SettingSourceContext)?.source === "project";
+  const activeVisibleTab = aiEnabled === false ? "ai-features" : activeTab;
 
   return (
     <Tabs
@@ -2046,11 +2065,20 @@ export const AiConfig: React.FC<AiConfigProps> = ({
       {aiEnabled !== false && (
         <>
           <TabsContent value="ai-providers">
-            <AiProvidersConfig
-              form={form}
-              config={config}
-              onSubmit={onSubmit}
-            />
+            {isProject ? (
+              <p>
+                marimo reads provider settings from project files. To keep API
+                keys private, this editor only lets you change providers in User
+                settings.
+                <UserAiProvidersLink />
+              </p>
+            ) : (
+              <AiProvidersConfig
+                form={form}
+                config={config}
+                onSubmit={onSubmit}
+              />
+            )}
           </TabsContent>
           <TabsContent value="ai-models">
             <AiModelDisplayConfig

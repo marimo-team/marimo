@@ -67,7 +67,7 @@ import { Badge } from "../ui/badge";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { ExternalLink } from "../ui/links";
 import { Tooltip } from "../ui/tooltip";
-import { AiConfig } from "./ai-config";
+import { AiConfig, UserAiProvidersLink } from "./ai-config";
 import { pendingConfigSavesAtom } from "./state";
 import { formItemClasses, SettingGroup } from "./common";
 import { DataForm } from "./data-form";
@@ -1466,24 +1466,12 @@ const ConfigurationEditor = ({
         if (source === "notebook") {
           return (
             <p>
-              Notebook settings are saved in the notebook file. To avoid sharing
-              API keys with the notebook, the editor only lets you configure AI
-              in User or Project settings. Keep private API keys in User
-              settings.
+              AI settings aren’t stored in notebooks because notebook files can
+              be shared. <UserAiProvidersLink />
             </p>
           );
         }
-        return (
-          <>
-            {source === "project" && (
-              <Banner kind="info">
-                Project settings are written to the project file. Keep private
-                API keys in User settings.
-              </Banner>
-            )}
-            <AiConfig form={form} config={config} onSubmit={onSubmit} />
-          </>
-        );
+        return <AiConfig form={form} config={config} onSubmit={onSubmit} />;
       case "optionalDeps":
         return <OptionalFeatures />;
       case "labs":

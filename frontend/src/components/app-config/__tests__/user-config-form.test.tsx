@@ -14,6 +14,7 @@ import {
   seedConfiguration,
 } from "@/__mocks__/configuration";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { aiSettingsSubTabAtom } from "../state";
 import { ConfigButton } from "../app-config-button";
 import { MockRequestClient } from "@/__mocks__/requests";
 import { resolvedMarimoConfigAtom } from "@/core/config/config";
@@ -172,6 +173,7 @@ it("edits shadowed values, flushes to the original source and resets only the se
       "user",
     ),
   );
+  await screen.findByRole("tab", { name: "Notebook", selected: true });
   bounds.mockRestore();
   expect(theme().closest('[role="tabpanel"]')?.scrollTop).toBe(180);
   expect(theme()).toHaveValue("dark");
@@ -299,3 +301,60 @@ it("tracks editing access when another tab takes over and returns control", () =
   expect(screen.queryByRole("button", { name: "Take over" })).toBeNull();
   expect(client.saveUserConfig).not.toHaveBeenCalled();
 });
+
+async function openAiSettings(source: string) {
+  const { store, replica } = setup();
+  if (!replica) {
+    throw new Error("Expected notebook");
+  }
+  const record = configurationRecord();
+  record.sources.push(
+    { id: "project", label: "marimo.toml", writable: true },
+    { id: "notebook", label: "demo.py", writable: true },
+  );
+  act(() => {
+    store.set(replica.configurationAtom, record);
+    store.set(activeUserConfigCategoryAtom, "ai");
+    store.set(
+      aiSettingsSubTabAtom,
+      source === "Project" ? "ai-providers" : "ai-features",
+    );
+  });
+  fireEvent.mouseDown(screen.getByRole("tab", { name: source }), {
+    button: 0,
+  });
+  await screen.findByRole("tab", { name: source, selected: true });
+}
+
+it("shows provider guidance only inside the project AI providers tab", async () => {
+  await openAiSettings("Project");
+  const link = "Edit AI providers in User settings";
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "AI features" }), {
+    button: 0,
+  });
+  expect(screen.queryByRole("button", { name: link })).toBeNull();
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "AI providers" }), {
+    button: 0,
+  });
+  expect(screen.getByRole("button", { name: link })).toBeVisible();
+  expect(screen.getByRole("tab", { name: "AI models" })).toBeEnabled();
+});
+
+it.each(["Project", "Notebook"])(
+  "opens User AI providers from %s settings",
+  async (source) => {
+    await openAiSettings(source);
+    expect(screen.queryByRole("button", { name: "Add provider" })).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Edit AI providers in User settings",
+      }),
+    );
+    await screen.findByRole("tab", { name: "User", selected: true });
+    expect(
+      screen.getByRole("tab", { name: "AI providers", selected: true }),
+    ).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: /OpenAI$/ }));
+    expect(screen.getByTestId("ai-openai-api-key-input")).toBeEnabled();
+  },
+);

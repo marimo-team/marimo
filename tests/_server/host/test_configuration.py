@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import msgspec
@@ -18,8 +19,6 @@ from tests._server.host.conftest import FakeSession
 from tests._server.host.test_host_bridge import prepare
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from tests._server.host.conftest import FakeManager
 
 
@@ -820,11 +819,12 @@ async def test_cache_store_arguments_survive_configuration_round_trip(
 
 @pytest.mark.parametrize("filename", ["marimo.toml", "pyproject.toml"])
 async def test_project_edits_preserve_other_sources_and_tables(
-    configured, filename: str
+    configured, filename: str, monkeypatch: pytest.MonkeyPatch
 ):
     from marimo._config.manager import ProjectConfigReader
 
     bridge, user = configured
+    monkeypatch.setattr(Path, "home", lambda: user.parent)
     project = user.parent / filename
     prefix = "tool.marimo." if filename == "pyproject.toml" else ""
     unrelated = '# Keep this comment\n[project]\nname = "demo"\n'
@@ -843,8 +843,9 @@ async def test_project_edits_preserve_other_sources_and_tables(
     assert status == 200
     assert record.effective_config["display"]["theme"] == "system"
     labels = {source.id: source.label for source in record.sources}
-    assert labels["project"] == str(project)
-    assert labels["user"] == str(user)
+    assert labels["project"] == f"~/{filename}"
+    assert labels["user"] == "~/user.toml"
+    assert labels["notebook"] == "~/a.py"
     assert record.source_values["project"]["display"]["theme"] == "system"
     assert project.read_text().startswith(unrelated)
     assert 'theme = "system"' in project.read_text()
@@ -858,3 +859,36 @@ async def test_project_edits_preserve_other_sources_and_tables(
     assert record.effective_config["display"]["theme"] == "light"
     assert "theme" not in project.read_text()
     assert user.read_text() == before
+
+
+async def test_project_provider_keys_are_saved_and_redacted(configured):
+    from marimo._config.manager import ProjectConfigReader
+
+    bridge, user = configured
+    project = user.parent / "marimo.toml"
+    project.write_text("")
+    reader = ProjectConfigReader(str(user.parent))
+    bridge._configuration_manager = bridge._configuration_manager.with_partial(
+        reader
+    )
+    status, record = await update(
+        bridge,
+        [
+            {"path": ["ai", "open_ai", "api_key"], "value": "example-key"},
+            {
+                "path": ["ai", "custom_providers"],
+                "value": {"example": {"api_key": "custom-key"}},
+            },
+        ],
+        source="project",
+    )
+    assert status == 200
+    saved = reader.read()["ai"]
+    assert saved["open_ai"]["api_key"] == "example-key"
+    assert saved["custom_providers"]["example"]["api_key"] == "custom-key"
+    for config in (record.effective_config, record.source_values["project"]):
+        assert config["ai"]["open_ai"]["api_key"] == "********"
+        assert (
+            config["ai"]["custom_providers"]["example"]["api_key"]
+            == "********"
+        )

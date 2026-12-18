@@ -34,6 +34,7 @@ from marimo._core.errors import Forbidden, NotFound
 from marimo._core.result import Err, Ok
 from marimo._runtime.commands import UpdateUserConfigCommand
 from marimo._server.extensions.configuration import _generated as api
+from marimo._utils.diagnostics import abbreviate_home
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -101,11 +102,15 @@ class Configuration(api.Handlers):
     def _source_label(self, store: ConfigStore) -> str:
         if self._writable:
             if isinstance(store, NotebookConfigStore):
-                return store.filename or "Unsaved notebook"
+                return (
+                    abbreviate_home(store.filename)
+                    if store.filename
+                    else "Unsaved notebook"
+                )
             if isinstance(store, (UserConfigStore, ProjectConfigReader)):
                 path = store.source
                 if isinstance(path, Path):
-                    return str(path)
+                    return abbreviate_home(str(path))
         return store.label
 
     def _read(self) -> api.Configuration:
