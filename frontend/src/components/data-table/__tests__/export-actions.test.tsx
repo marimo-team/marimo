@@ -9,6 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import { createStore, Provider } from "jotai";
+import { I18nProvider } from "react-aria";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { toast } from "@/components/ui/use-toast";
@@ -50,8 +51,10 @@ vi.mock("@/components/ui/use-toast", () => ({
 
 const downloadAs = vi.fn<ExportActionProps["downloadAs"]>();
 
+type RenderProps = Partial<ExportActionProps> & { locale?: string };
+
 function renderExportActions(
-  props: Partial<ExportActionProps> = {},
+  props: RenderProps = {},
   sizeLimit: { limitBytes: number; unavailableMessage: string } | null = null,
   mode: AppMode = "edit",
   strictMode = false,
@@ -60,17 +63,19 @@ function renderExportActions(
   store.set(downloadSizeLimitAtom, sizeLimit);
   store.set(viewStateAtom, { mode, cellAnchor: null });
 
-  const view = (nextProps: Partial<ExportActionProps>) => (
+  const view = ({ locale = "en-US", ...nextProps }: RenderProps) => (
     <Provider store={store}>
-      <TooltipProvider delayDuration={0}>
-        <ExportActions downloadAs={downloadAs} {...nextProps} />
-      </TooltipProvider>
+      <I18nProvider locale={locale}>
+        <TooltipProvider delayDuration={0}>
+          <ExportActions downloadAs={downloadAs} {...nextProps} />
+        </TooltipProvider>
+      </I18nProvider>
     </Provider>
   );
   const result = render(view(props), { reactStrictMode: strictMode });
   return {
     ...result,
-    rerenderExportActions: (nextProps: Partial<ExportActionProps>) =>
+    rerenderExportActions: (nextProps: RenderProps) =>
       result.rerender(view(nextProps)),
   };
 }
@@ -112,6 +117,93 @@ describe("ExportActions dialog", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it.each([
+    {
+      format: "csv",
+      options: { separator: ";", decimal_comma: true },
+      text: "a;3,14",
+    },
+    { format: "tsv", options: { decimal_comma: true }, text: "a\t3,14" },
+    { format: "json", text: "[]" },
+  ])(
+    "uses pt-BR defaults for $format downloads and copies",
+    async ({ text, ...request }) => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(text)));
+      renderExportActions({ locale: "pt-BR" });
+      await openDialog();
+      const label = request.format.toUpperCase();
+      fireEvent.click(
+        screen.getByRole("button", { name: `Download ${label}` }),
+      );
+      await waitFor(() => expect(downloadByURL).toHaveBeenCalled());
+      expect(downloadAs).toHaveBeenCalledWith(request);
+      downloadAs.mockClear();
+      fireEvent.click(screen.getByRole("button", { name: `Copy ${label}` }));
+      await waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith(text));
+      expect(downloadAs).toHaveBeenCalledWith(request);
+    },
+  );
+
+  it("keeps the widget delimiter until explicitly overridden", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("3.14")));
+    renderExportActions({ locale: "pt-BR", downloadCsvSeparator: "\t" });
+    await openDialog();
+    fireEvent.click(screen.getByRole("button", { name: "CSV options" }));
+    const delimiter = screen.getByRole("combobox", { name: "Delimiter" });
+    expect(delimiter).toHaveDisplayValue("Tab");
+    fireEvent.click(screen.getByRole("button", { name: "Download CSV" }));
+    await waitFor(() => expect(downloadByURL).toHaveBeenCalled());
+    expect(downloadAs).toHaveBeenCalledWith({
+      format: "csv",
+      options: { decimal_comma: true },
+    });
+
+    fireEvent.change(delimiter, { target: { value: "," } });
+    fireEvent.change(
+      screen.getByRole("combobox", { name: "Decimal separator" }),
+      {
+        target: { value: "point" },
+      },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Copy CSV" }));
+    await waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith("3.14"));
+    expect(downloadAs).toHaveBeenLastCalledWith({
+      format: "csv",
+      options: { separator: ",", decimal_comma: false },
+    });
+  });
+
+  it("updates untouched defaults on locale change and resets edits on reopen", async () => {
+    const { rerenderExportActions } = renderExportActions();
+    const dialog = await openDialog();
+    fireEvent.click(screen.getByRole("button", { name: "CSV options" }));
+    const delimiter = screen.getByRole("combobox", { name: "Delimiter" });
+    expect(delimiter).toHaveValue(",");
+    fireEvent.change(delimiter, { target: { value: "|" } });
+    rerenderExportActions({ locale: "pt-BR" });
+    expect(delimiter).toHaveValue("|");
+    expect(
+      screen.getByRole("combobox", { name: "Decimal separator" }),
+    ).toHaveValue("comma");
+    expect(screen.getByTestId("export-summary-tsv")).toHaveTextContent(
+      "Decimal comma",
+    );
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    await openDialog();
+    expect(screen.getByTestId("export-summary-csv")).toHaveTextContent(
+      "Semicolon · UTF-8 · Decimal comma",
+    );
+    rerenderExportActions({ locale: "en-US" });
+    fireEvent.click(screen.getByRole("button", { name: "Download CSV" }));
+    await waitFor(() =>
+      expect(downloadAs).toHaveBeenCalledWith({ format: "csv" }),
+    );
   });
 
   it.each(["CSV", "TSV"])(

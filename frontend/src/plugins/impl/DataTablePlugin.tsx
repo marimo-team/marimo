@@ -190,6 +190,7 @@ interface Data<T> {
   maxHeight?: number;
   selection: DataTableSelection;
   showDownload: boolean;
+  downloadCsvSeparator?: string | null;
   showSearch: boolean;
   showFilters: boolean;
   showColumnSummaries: boolean | "stats" | "chart";
@@ -894,6 +895,7 @@ const DataTableComponent = ({
   paginationState,
   setPaginationState,
   download_as,
+  downloadCsvSeparator,
   download_geojson,
   get_export_metadata: getExportMetadata,
   columnSummaries,
@@ -1234,6 +1236,7 @@ const DataTableComponent = ({
             hoverTemplate={hoverTemplate}
             cellHoverTexts={cellHoverTexts}
             downloadAs={showDownload ? downloadAs : undefined}
+            downloadCsvSeparator={downloadCsvSeparator}
             getExportMetadata={showDownload ? getExportMetadata : undefined}
             showSearch={showSearch}
             searchQuery={searchQuery}

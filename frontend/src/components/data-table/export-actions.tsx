@@ -14,6 +14,7 @@ import {
   TableIcon,
 } from "lucide-react";
 import React from "react";
+import { useNumberFormatter } from "react-aria";
 import useEvent from "react-use-event-hook";
 import { downloadSizeLimitAtom } from "./download-policy/atoms";
 import type {
@@ -149,25 +150,58 @@ const ENCODINGS = [
   { value: "latin-1", label: "Latin-1" },
 ] as const;
 
-type Separator = (typeof SEPARATORS)[number]["value"];
 type Encoding = (typeof ENCODINGS)[number]["value"];
 
 interface DelimitedSettings {
   encoding: Encoding;
-  decimalComma: boolean;
+  decimalComma?: boolean;
 }
 
-interface ExportSettings {
-  csv: DelimitedSettings & { separator: Separator };
+interface ExportOverrides {
+  csv: DelimitedSettings & { separator?: string };
   tsv: DelimitedSettings;
   json: { ensureAscii: boolean };
 }
 
-const DEFAULT_SETTINGS: ExportSettings = {
-  csv: { separator: ",", encoding: "utf-8", decimalComma: false },
-  tsv: { encoding: "utf-8", decimalComma: false },
+interface ExportSettings extends ExportOverrides {
+  csv: DelimitedSettings & { separator: string };
+}
+
+const DEFAULT_SETTINGS: ExportOverrides = {
+  csv: { encoding: "utf-8" },
+  tsv: { encoding: "utf-8" },
   json: { ensureAscii: true },
 };
+
+function useExportSettings(downloadCsvSeparator: string | null | undefined) {
+  const [overrides, setOverrides] = React.useState(DEFAULT_SETTINGS);
+  const formatter = useNumberFormatter();
+  const decimalComma = React.useMemo(
+    () =>
+      formatter
+        .formatToParts(1.1)
+        .some((part) => part.type === "decimal" && part.value === ","),
+    [formatter],
+  );
+
+  // Keep widget defaults out of the request so the backend can apply them.
+  const requestSettings = decimalComma
+    ? {
+        csv: {
+          decimalComma,
+          ...(downloadCsvSeparator == null && { separator: ";" }),
+          ...overrides.csv,
+        },
+        tsv: { decimalComma, ...overrides.tsv },
+        json: overrides.json,
+      }
+    : overrides;
+  const settings: ExportSettings = {
+    ...requestSettings,
+    csv: { separator: downloadCsvSeparator ?? ",", ...requestSettings.csv },
+  };
+  return { settings, requestSettings, setOverrides };
+}
 
 type ConfigurableFormat = keyof ExportSettings;
 
@@ -175,14 +209,14 @@ const isConfigurable = (format: ExportFormat): format is keyof ExportSettings =>
   format in DEFAULT_SETTINGS;
 
 /**
- * Build the request options for one action. Only settings that differ from
- * the defaults are sent, so the backend keeps its own defaults otherwise.
+ * Leave unset fields to the widget. Explicit commas and decimal points
+ * must still override the widget and locale defaults.
  *
  * Clipboard copies never send an encoding. The browser decodes the fetched
  * payload as UTF-8, so any other encoding would corrupt the copied text.
  */
 function requestOptions(
-  settings: ExportSettings,
+  settings: ExportOverrides,
   format: DownloadFormat,
   destination: ExportAction["destination"],
 ): DownloadAsOptions | undefined {
@@ -191,14 +225,11 @@ function requestOptions(
     case "csv":
     case "tsv": {
       const delimited = settings[format];
-      if (
-        format === "csv" &&
-        settings.csv.separator !== DEFAULT_SETTINGS.csv.separator
-      ) {
+      if (format === "csv" && settings.csv.separator !== undefined) {
         options.separator = settings.csv.separator;
       }
-      if (delimited.decimalComma) {
-        options.decimal_comma = true;
+      if (delimited.decimalComma !== undefined) {
+        options.decimal_comma = delimited.decimalComma;
       }
       if (
         destination === "download" &&
@@ -227,6 +258,16 @@ const labelForValue = (
   value: string,
 ): string => items.find((item) => item.value === value)?.label ?? value;
 
+function separatorLabel(separator: string): string {
+  if (separator === "\t") {
+    return "Tab";
+  }
+  if (separator === " ") {
+    return "Space";
+  }
+  return labelForValue(SEPARATORS, separator);
+}
+
 /** Short summary of the current settings, shown next to the format label. */
 function settingsSummary(
   settings: ExportSettings,
@@ -237,9 +278,7 @@ function settingsSummary(
     case "tsv": {
       const delimited = settings[format];
       return [
-        ...(format === "csv"
-          ? [labelForValue(SEPARATORS, settings.csv.separator)]
-          : []),
+        ...(format === "csv" ? [separatorLabel(settings.csv.separator)] : []),
         labelForValue(ENCODINGS, delimited.encoding),
         ...(delimited.decimalComma ? ["Decimal comma"] : []),
       ].join(" · ");
@@ -260,6 +299,7 @@ function settingsSummary(
 
 export interface ExportActionProps {
   downloadAs: DownloadAsArgs;
+  downloadCsvSeparator?: string | null;
   getExportMetadata?: GetExportMetadata;
   metadataSource?: unknown;
   // JSON-serialized size of the currently-rendered data. Used together with
@@ -363,10 +403,10 @@ interface ExportContext {
 }
 
 export const ExportActions: React.FC<ExportActionProps> = (props) => {
-  const { getExportMetadata, metadataSource } = props;
+  const { getExportMetadata, metadataSource, downloadCsvSeparator } = props;
   const [exportDialogOpen, setExportDialogOpen] = React.useState(false);
-  const [settings, setSettings] =
-    React.useState<ExportSettings>(DEFAULT_SETTINGS);
+  const { settings, requestSettings, setOverrides } =
+    useExportSettings(downloadCsvSeparator);
   const [exportContext, setExportContext] = React.useState<ExportContext>(
     () => ({ source: metadataSource }),
   );
@@ -466,7 +506,7 @@ export const ExportActions: React.FC<ExportActionProps> = (props) => {
     if (!open) {
       latestActionId.current += 1;
       setExpandedFormat(null);
-      setSettings(DEFAULT_SETTINGS);
+      setOverrides(DEFAULT_SETTINGS);
       setGeometryColumn(null);
       setExportContext({ source: metadataSource });
     }
@@ -493,7 +533,7 @@ export const ExportActions: React.FC<ExportActionProps> = (props) => {
     url: string;
     filename: string;
   } | null> => {
-    const options = requestOptions(settings, format, action.destination);
+    const options = requestOptions(requestSettings, format, action.destination);
     const request = {
       format,
       ...(options ? { options } : {}),
@@ -993,7 +1033,8 @@ export const ExportActions: React.FC<ExportActionProps> = (props) => {
                       <ExportSettingsFields
                         format={configurableFormat}
                         settings={settings}
-                        onChange={setSettings}
+                        downloadCsvSeparator={downloadCsvSeparator}
+                        onChange={setOverrides}
                       />
                     )}
                   </fieldset>
@@ -1066,12 +1107,14 @@ export const ExportActions: React.FC<ExportActionProps> = (props) => {
 interface ExportSettingsFieldsProps {
   format: ConfigurableFormat;
   settings: ExportSettings;
-  onChange: React.Dispatch<React.SetStateAction<ExportSettings>>;
+  downloadCsvSeparator?: string | null;
+  onChange: React.Dispatch<React.SetStateAction<ExportOverrides>>;
 }
 
 const ExportSettingsFields: React.FC<ExportSettingsFieldsProps> = ({
   format,
   settings,
+  downloadCsvSeparator,
   onChange,
 }) => {
   const id = React.useId();
@@ -1141,7 +1184,7 @@ const ExportSettingsFields: React.FC<ExportSettingsFieldsProps> = ({
               className="mb-0 w-full"
               value={settings.csv.separator}
               onChange={(event) => {
-                const next = event.target.value as Separator;
+                const next = event.target.value;
                 onChange((current) => ({
                   ...current,
                   csv: { ...current.csv, separator: next },
@@ -1153,6 +1196,14 @@ const ExportSettingsFields: React.FC<ExportSettingsFieldsProps> = ({
                   {item.label}
                 </option>
               ))}
+              {downloadCsvSeparator != null &&
+                !SEPARATORS.some(
+                  (item) => item.value === downloadCsvSeparator,
+                ) && (
+                  <option value={downloadCsvSeparator}>
+                    {separatorLabel(downloadCsvSeparator)}
+                  </option>
+                )}
             </NativeSelect>
           </SettingField>
           {encodingField(settings.csv.encoding, "csv")}
