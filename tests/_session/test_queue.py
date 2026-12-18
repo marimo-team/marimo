@@ -1,10 +1,14 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+
+import msgspec
+import pytest
 
 from marimo._runtime.commands import (
     CodeCompletionCommand,
+    CommandMessage,
     ModelCommand,
     ModelUpdateMessage,
     SetBreakpointsCommand,
@@ -63,6 +67,30 @@ class TestRouteControlRequest:
         control.put.assert_called_once_with(cmd)
         ui_element.put.assert_called_once_with(cmd)
         completion.put.assert_not_called()
+
+    @pytest.mark.requires("opentelemetry")
+    @pytest.mark.parametrize("raises", [False, True])
+    def test_broken_injector_cannot_corrupt_ipc(self, raises: bool) -> None:
+        def inject(carrier: dict[str, object]) -> None:
+            carrier["baggage"] = "partial=value"
+            if raises:
+                raise RuntimeError("propagation failed")
+            carrier["invalid"] = b"not a string"
+
+        control, completion, ui = self._make_queues()
+        command = StopKernelCommand(trace_context={"baggage": "stale=value"})
+        with (
+            patch("marimo._tracer._TRACING_AVAILABLE", True),
+            patch("opentelemetry.propagate.inject", inject),
+        ):
+            route_control_request(command, control, completion, ui)
+
+        payload = msgspec.msgpack.encode(control.put.call_args.args[0])
+        assert (
+            msgspec.msgpack.decode(payload, type=CommandMessage)
+            == StopKernelCommand()
+        )
+        assert command.trace_context == {"baggage": "stale=value"}
 
     def test_regular_command_goes_to_control_queue_only(self) -> None:
         control, completion, ui_element = self._make_queues()

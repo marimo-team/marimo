@@ -19,7 +19,10 @@ if TYPE_CHECKING:
     from typing import Self
 
     from opentelemetry import trace
+    from opentelemetry.context import Context
     from opentelemetry.sdk.resources import Resource
+    from opentelemetry.sdk.trace import ReadableSpan, Span
+    from opentelemetry.sdk.trace.export import SpanExporter
 
 _F = TypeVar("_F", bound="Callable[..., Any]")
 
@@ -103,6 +106,7 @@ class MockTracer:
         return _MockSpanContext()
 
 
+_KERNEL_TRACER_NAME = "marimo.kernel"
 TRACE_FILENAME = os.path.join("traces", "spans.jsonl")
 OTLPProtocol = Literal["grpc", "http/protobuf"]
 # OTEL SDK default when service.name is unset (Resource.create in
@@ -118,25 +122,19 @@ def _is_otel_sdk_default_service_name(service_name: str) -> bool:
     )
 
 
-def _otlp_endpoint_configured() -> bool:
-    return bool(
+def _otlp_protocol() -> OTLPProtocol | None:
+    if not (
         os.environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
         or os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT")
+    ):
+        return None
+
+    raw = (
+        os.environ.get("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL")
+        or os.environ.get("OTEL_EXPORTER_OTLP_PROTOCOL")
+        or ""
     )
-
-
-def _otlp_protocol() -> OTLPProtocol | None:
-    protocol = (
-        (
-            os.environ.get("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL")
-            or os.environ.get("OTEL_EXPORTER_OTLP_PROTOCOL")
-            or "http/protobuf"
-        )
-        .strip()
-        .lower()
-    )
-    protocol = protocol or "http/protobuf"
-
+    protocol = raw.strip().lower() or "http/protobuf"
     if protocol in ("grpc", "http/protobuf"):
         return cast(OTLPProtocol, protocol)
 
@@ -163,99 +161,115 @@ def _tracer_resource() -> Resource:
     return resource
 
 
-def _set_tracer_provider() -> None:
-    if is_pyodide() or GLOBAL_SETTINGS.TRACING is False:
+def _configure_baggage(provider: trace.TracerProvider) -> None:
+    raw_keys = os.environ.get("MARIMO_TRACING_BAGGAGE_KEYS", "")
+    keys = {key.strip() for key in raw_keys.split(",") if key.strip()}
+    if not keys:
         return
 
-    from opentelemetry import trace
-    from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
-    from opentelemetry.sdk.trace.export import (
-        BatchSpanProcessor,
-        SpanExporter,
-        SpanExportResult,
-    )
-
-    # If one already exists, return
     try:
-        trace.get_tracer_provider()
-    except Exception:
+        from opentelemetry import baggage
+        from opentelemetry.sdk.trace import SpanProcessor, TracerProvider
+    except ImportError:
+        LOGGER.warning("Install marimo[otel] to enable baggage attributes")
         return
 
-    otlp_protocol = _otlp_protocol() if _otlp_endpoint_configured() else None
-    OTLPSpanExporter: Any | None = None
-    if otlp_protocol == "grpc":
-        try:
+    if not isinstance(provider, TracerProvider):
+        LOGGER.warning(
+            "Baggage attributes require an OpenTelemetry SDK TracerProvider"
+        )
+        return
+
+    class KernelBaggageProcessor(SpanProcessor):
+        def on_start(
+            self, span: Span, parent_context: Context | None = None
+        ) -> None:
+            scope = span.instrumentation_scope
+            if scope is None or scope.name != _KERNEL_TRACER_NAME:
+                return
+            for key in keys:
+                value = baggage.get_baggage(key, context=parent_context)
+                if isinstance(value, str):
+                    span.set_attribute(f"baggage.{key}", value)
+
+    provider.add_span_processor(KernelBaggageProcessor())
+
+
+def _file_exporter() -> SpanExporter:
+    from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
+
+    class FileExporter(SpanExporter):
+        def __init__(self, file_path: Path) -> None:
+            self.file_path = file_path
+            self.file_path.write_bytes(b"")
+
+        def export(
+            self,
+            spans: Sequence[ReadableSpan],
+        ) -> SpanExportResult:
+            try:
+                with self.file_path.open("a", encoding="utf-8") as f:
+                    for span in spans:
+                        f.write(span.to_json(cast(Any, None)))
+                        f.write("\n")
+                return SpanExportResult.SUCCESS
+            except Exception:
+                LOGGER.exception("Failed to write trace spans")
+                return SpanExportResult.FAILURE
+
+        def shutdown(self) -> None:
+            pass
+
+    filepath = ConfigReader.for_filename(TRACE_FILENAME).filepath
+    filepath.parent.mkdir(parents=True, exist_ok=True)
+    LOGGER.debug("OTel tracer: file export to %s", filepath)
+    return FileExporter(filepath)
+
+
+def _create_exporter() -> SpanExporter:
+    protocol = _otlp_protocol()
+    if protocol is None:
+        return _file_exporter()
+
+    exporter: type[SpanExporter]
+    try:
+        if protocol == "grpc":
             from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import (
-                OTLPSpanExporter as GrpcOTLPSpanExporter,
+                OTLPSpanExporter as GrpcExporter,
             )
 
-            OTLPSpanExporter = GrpcOTLPSpanExporter
-        except ImportError:
-            LOGGER.warning(
-                "opentelemetry-exporter-otlp-proto-grpc not installed; "
-                "install marimo[otel] for OTLP export. Falling back to file export.",
-            )
-    elif otlp_protocol == "http/protobuf":
-        try:
+            exporter = GrpcExporter
+        else:
             from opentelemetry.exporter.otlp.proto.http.trace_exporter import (
-                OTLPSpanExporter as HttpOTLPSpanExporter,
+                OTLPSpanExporter as HttpExporter,
             )
 
-            OTLPSpanExporter = HttpOTLPSpanExporter
-        except ImportError:
-            LOGGER.warning(
-                "opentelemetry-exporter-otlp-proto-http not installed; "
-                "install marimo[otel] for OTLP export. Falling back to file export.",
-            )
-
-    resource = _tracer_resource()
-
-    if OTLPSpanExporter is not None:
-        provider = TracerProvider(resource=resource)
-        provider.add_span_processor(
-            BatchSpanProcessor(
-                OTLPSpanExporter(),
-            ),
+            exporter = HttpExporter
+    except ImportError:
+        LOGGER.warning(
+            "OTLP exporter for %s unavailable. Install marimo[otel] for "
+            "OTLP export. Falling back to file export.",
+            protocol,
         )
-        LOGGER.debug(
-            "OTel tracer: OTLP export via %s",
-            otlp_protocol,
-        )
-    else:
+        return _file_exporter()
 
-        class FileExporter(SpanExporter):
-            def __init__(self, file_path: Path) -> None:
-                self.file_path = file_path
-                self.file_path.write_bytes(b"")
+    LOGGER.debug("OTel tracer: OTLP export via %s", protocol)
+    return exporter()
 
-            def export(
-                self,
-                spans: Sequence[ReadableSpan],
-            ) -> SpanExportResult:
-                try:
-                    with self.file_path.open("a", encoding="utf-8") as f:
-                        for span in spans:
-                            f.write(span.to_json(cast(Any, None)))
-                            f.write("\n")
-                    return SpanExportResult.SUCCESS
-                except Exception:
-                    LOGGER.exception("Failed to write trace spans")
-                    return SpanExportResult.FAILURE
 
-            def shutdown(self) -> None:
-                pass
+def _set_tracer_provider() -> None:
+    from opentelemetry import trace
 
-        config_ready = ConfigReader.for_filename(TRACE_FILENAME)
-        filepath = config_ready.filepath
-        filepath.parent.mkdir(parents=True, exist_ok=True)
+    provider = trace.get_tracer_provider()
+    if isinstance(provider, trace.ProxyTracerProvider):
+        from opentelemetry.sdk.trace import TracerProvider
+        from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
-        provider = TracerProvider(resource=resource)
-        provider.add_span_processor(BatchSpanProcessor(FileExporter(filepath)))
-        LOGGER.debug("OTel tracer: file export to %s", filepath)
+        provider = TracerProvider(resource=_tracer_resource())
+        provider.add_span_processor(BatchSpanProcessor(_create_exporter()))
+        trace.set_tracer_provider(provider)
 
-    # Sets the global default tracer provider
-    trace.set_tracer_provider(provider)
-
+    _configure_baggage(provider)
     _instrument_ai(provider)
 
 
@@ -331,33 +345,79 @@ def is_tracing_enabled() -> bool:
     return _TRACING_AVAILABLE
 
 
+def capture_trace_context() -> dict[str, str] | None:
+    """Serialize the current span and baggage before crossing a queue."""
+    if not is_tracing_enabled():
+        return None
+
+    try:
+        from opentelemetry.propagate import inject
+
+        carrier: dict[str, str] = {}
+        inject(carrier)
+        # A faulty custom propagator must not make the command undecodable.
+        if not all(
+            isinstance(k, str) and isinstance(v, str)
+            for k, v in carrier.items()
+        ):
+            LOGGER.debug("Discarding invalid trace carrier")
+            return None
+        return carrier or None
+    except Exception as e:
+        LOGGER.debug("Failed to inject trace context", exc_info=e)
+        return None
+
+
+def _extract_context(headers: Mapping[str, str], base: Context) -> Context:
+    from opentelemetry.propagate import extract
+
+    try:
+        return extract(carrier=dict(headers), context=base)
+    except Exception as e:
+        LOGGER.debug("Failed to extract trace context", exc_info=e)
+        return base
+
+
 @contextmanager
 def attach_trace_context(
     headers: Mapping[str, str] | None,
+    *,
+    fallback_headers: Mapping[str, str] | None = None,
+    inherit_current: bool = False,
 ) -> Iterator[None]:
-    """Attach the W3C trace context from incoming request headers.
+    """Attach context from a queued command or incoming request headers.
 
-    Extracts a `traceparent`/`tracestate` (or any configured propagator's)
-    context from `headers` and installs it as the current context for the
-    duration of the block. This links kernel spans to the trace of the
-    originating HTTP request, so a distributed trace (e.g. from an upstream
-    FastAPI/Starlette app) can span both the marimo server and the kernel,
-    even though the kernel runs in a separate process.
-
-    No-op when there are no headers, tracing is disabled, or opentelemetry
-    is unavailable.
+    A request can inherit the ASGI host's baggage. Queued commands start
+    from a fresh context so unrelated worker baggage cannot cross requests.
     """
+    if not headers:
+        headers, fallback_headers = fallback_headers, None
     if not headers or not is_tracing_enabled():
         yield
         return
 
     try:
-        from opentelemetry import context as otel_context
-        from opentelemetry.propagate import extract
+        from opentelemetry import context as otel_context, trace
 
-        token = otel_context.attach(extract(carrier=dict(headers)))
+        base = (
+            otel_context.get_current()
+            if inherit_current
+            else otel_context.Context()
+        )
+        ctx = _extract_context(headers, base)
+        # WebSocket middleware may supply baggage without starting a span.
+        if (
+            fallback_headers
+            and not trace.get_current_span(ctx).get_span_context().is_valid
+        ):
+            fallback = _extract_context(
+                fallback_headers, otel_context.Context()
+            )
+            ctx = trace.set_span_in_context(
+                trace.get_current_span(fallback), ctx
+            )
+        token = otel_context.attach(ctx)
     except Exception as e:
-        # A missing dependency or malformed header must never break dispatch.
         LOGGER.debug("Failed to attach trace context", exc_info=e)
         yield
         return
@@ -371,4 +431,4 @@ def attach_trace_context(
 _TRACING_AVAILABLE = _initialize_tracing()
 
 server_tracer = create_tracer("marimo.server")
-kernel_tracer = create_tracer("marimo.kernel")
+kernel_tracer = create_tracer(_KERNEL_TRACER_NAME)

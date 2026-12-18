@@ -1,262 +1,157 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import asyncio
 import os
 import subprocess
 import sys
+from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+if TYPE_CHECKING:
+    from marimo._runtime.runtime import Kernel
 
-def _reset_otel() -> None:
-    """Reset the global OTel tracer provider so each test starts clean."""
+
+@pytest.fixture
+def isolated_otel(monkeypatch: pytest.MonkeyPatch) -> None:
     from opentelemetry import trace
 
-    trace._TRACER_PROVIDER_SET_ONCE._done = False
-    trace._TRACER_PROVIDER = None
+    monkeypatch.setattr(trace._TRACER_PROVIDER_SET_ONCE, "_done", False)
+    monkeypatch.setattr(trace, "_TRACER_PROVIDER", None)
 
 
 @pytest.mark.requires("opentelemetry")
+@pytest.mark.usefixtures("isolated_otel")
 class TestSetTracerProvider:
-    """Tests for _set_tracer_provider() exporter selection."""
-
-    def setup_method(self) -> None:
-        _reset_otel()
-
-    def teardown_method(self) -> None:
-        _reset_otel()
-
-    def test_http_otlp_exporter_when_generic_endpoint_set(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        try:
-            import opentelemetry.exporter.otlp.proto.http.trace_exporter  # noqa: F401
-        except ImportError:
-            pytest.skip("opentelemetry-exporter-otlp-proto-http not installed")
-
-        monkeypatch.setenv(
-            "OTEL_EXPORTER_OTLP_ENDPOINT",
-            "http://localhost:4318",
-        )
-        monkeypatch.delenv("OTEL_EXPORTER_OTLP_PROTOCOL", raising=False)
-        monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", raising=False)
-        monkeypatch.setenv("OTEL_SERVICE_NAME", "test-marimo")
-
-        mock_exporter_cls = MagicMock()
-        mock_exporter_cls.return_value = MagicMock()
-
+    @pytest.fixture(autouse=True)
+    def configure_tracing(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from marimo._config.settings import GLOBAL_SETTINGS
 
         monkeypatch.setattr(GLOBAL_SETTINGS, "TRACING", True)
-
-        with patch(
-            "opentelemetry.exporter.otlp.proto.http.trace_exporter.OTLPSpanExporter",
-            mock_exporter_cls,
+        for suffix in (
+            "ENDPOINT",
+            "TRACES_ENDPOINT",
+            "PROTOCOL",
+            "TRACES_PROTOCOL",
         ):
-            from marimo._tracer import _set_tracer_provider
+            monkeypatch.delenv(f"OTEL_EXPORTER_OTLP_{suffix}", raising=False)
 
-            _set_tracer_provider()
+    def test_reuses_host_provider_without_creating_exporter(self) -> None:
+        from opentelemetry import trace
+        from opentelemetry.sdk.trace import TracerProvider
 
-        mock_exporter_cls.assert_called_once_with()
+        from marimo import _tracer
 
-    def test_http_otlp_exporter_when_trace_endpoint_set(
+        provider = TracerProvider()
+        trace.set_tracer_provider(provider)
+        with (
+            patch.object(trace, "set_tracer_provider") as install,
+            patch.object(_tracer, "_create_exporter") as exporter,
+            patch.object(_tracer, "_instrument_ai") as instrument,
+        ):
+            _tracer._set_tracer_provider()
+
+        install.assert_not_called()
+        exporter.assert_not_called()
+        instrument.assert_called_once_with(provider)
+
+    def test_host_tracing_survives_missing_baggage_sdk(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from opentelemetry import trace
+
+        from marimo import _tracer
+
+        provider = trace.NoOpTracerProvider()
+        trace.set_tracer_provider(provider)
+        monkeypatch.setenv("MARIMO_TRACING_BAGGAGE_KEYS", "workflow")
+        monkeypatch.setitem(sys.modules, "opentelemetry.sdk.trace", None)
+        with patch.object(_tracer, "_instrument_ai"):
+            assert _tracer._initialize_tracing()
+        assert trace.get_tracer_provider() is provider
+
+    @pytest.mark.parametrize(
+        ("endpoint", "protocol", "transport"),
+        [
+            ("ENDPOINT", None, "http"),
+            ("TRACES_ENDPOINT", None, "http"),
+            ("ENDPOINT", "grpc", "grpc"),
+        ],
+    )
+    def test_otlp_exporter(
         self,
         monkeypatch: pytest.MonkeyPatch,
+        endpoint: str,
+        protocol: str | None,
+        transport: str,
     ) -> None:
-        try:
-            import opentelemetry.exporter.otlp.proto.http.trace_exporter  # noqa: F401
-        except ImportError:
-            pytest.skip("opentelemetry-exporter-otlp-proto-http not installed")
+        from marimo._tracer import _set_tracer_provider
 
-        monkeypatch.setenv(
-            "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
-            "http://localhost:4318/v1/traces",
+        module = pytest.importorskip(
+            f"opentelemetry.exporter.otlp.proto.{transport}.trace_exporter"
         )
-        monkeypatch.delenv("OTEL_EXPORTER_OTLP_PROTOCOL", raising=False)
-        monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", raising=False)
-        mock_exporter_cls = MagicMock()
-        mock_exporter_cls.return_value = MagicMock()
-
-        from marimo._config.settings import GLOBAL_SETTINGS
-
-        monkeypatch.setattr(GLOBAL_SETTINGS, "TRACING", True)
-
-        with patch(
-            "opentelemetry.exporter.otlp.proto.http.trace_exporter.OTLPSpanExporter",
-            mock_exporter_cls,
-        ):
-            from marimo._tracer import _set_tracer_provider
-
-            _set_tracer_provider()
-
-        mock_exporter_cls.assert_called_once_with()
-
-    def test_grpc_otlp_exporter_when_protocol_set(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        try:
-            import opentelemetry.exporter.otlp.proto.grpc.trace_exporter  # noqa: F401
-        except ImportError:
-            pytest.skip("opentelemetry-exporter-otlp-proto-grpc not installed")
-
         monkeypatch.setenv(
-            "OTEL_EXPORTER_OTLP_ENDPOINT",
-            "http://localhost:4317",
+            f"OTEL_EXPORTER_OTLP_{endpoint}", "http://localhost:4318"
         )
-        monkeypatch.setenv("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc")
-        mock_exporter_cls = MagicMock()
-        mock_exporter_cls.return_value = MagicMock()
+        if protocol:
+            monkeypatch.setenv("OTEL_EXPORTER_OTLP_PROTOCOL", protocol)
 
-        from marimo._config.settings import GLOBAL_SETTINGS
-
-        monkeypatch.setattr(GLOBAL_SETTINGS, "TRACING", True)
-
-        with patch(
-            "opentelemetry.exporter.otlp.proto.grpc.trace_exporter.OTLPSpanExporter",
-            mock_exporter_cls,
-        ):
-            from marimo._tracer import _set_tracer_provider
-
+        with patch.object(module, "OTLPSpanExporter") as exporter:
             _set_tracer_provider()
+        exporter.assert_called_once_with()
 
-        mock_exporter_cls.assert_called_once_with()
-
-    def test_file_exporter_when_no_endpoint(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
+    @pytest.mark.parametrize(
+        "reason", ["no_endpoint", "missing_exporter", "unsupported_protocol"]
+    )
+    def test_file_exporter(
+        self, monkeypatch: pytest.MonkeyPatch, reason: str
     ) -> None:
-        monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
-        monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", raising=False)
-        monkeypatch.delenv("OTEL_EXPORTER_OTLP_PROTOCOL", raising=False)
-        monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", raising=False)
-
         from opentelemetry import trace
         from opentelemetry.sdk.trace import TracerProvider
         from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
-        from marimo._config.settings import GLOBAL_SETTINGS
-
-        monkeypatch.setattr(GLOBAL_SETTINGS, "TRACING", True)
-
         from marimo._tracer import _set_tracer_provider
+
+        if reason != "no_endpoint":
+            monkeypatch.setenv(
+                "OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4318"
+            )
+        if reason == "missing_exporter":
+            monkeypatch.setitem(
+                sys.modules,
+                "opentelemetry.exporter.otlp.proto.http.trace_exporter",
+                None,
+            )
+        if reason == "unsupported_protocol":
+            monkeypatch.setenv("OTEL_EXPORTER_OTLP_PROTOCOL", "http/json")
 
         _set_tracer_provider()
 
         provider = trace.get_tracer_provider()
         assert isinstance(provider, TracerProvider)
-
-        processors = provider._active_span_processor._span_processors  # type: ignore[attr-defined]
-        assert len(processors) > 0
-        processor = processors[0]
-        assert isinstance(processor, BatchSpanProcessor)
-        assert type(processor.span_exporter).__name__ == "FileExporter"
-
-    def test_otlp_fallback_to_file_when_selected_exporter_missing(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        monkeypatch.setenv(
-            "OTEL_EXPORTER_OTLP_ENDPOINT",
-            "http://localhost:4318",
-        )
-
-        from marimo._config.settings import GLOBAL_SETTINGS
-
-        monkeypatch.setattr(GLOBAL_SETTINGS, "TRACING", True)
-
-        # Import these BEFORE entering patch.dict("sys.modules", ...).
-        # On exit, patch.dict clears sys.modules and restores the snapshot
-        # taken at entry, which wipes any modules first loaded inside the
-        # block. If opentelemetry.sdk.trace is only imported inside, the
-        # post-block re-import creates a new TracerProvider class and
-        # isinstance() against the provider built inside the block fails.
-        from opentelemetry import trace
-        from opentelemetry.sdk.trace import TracerProvider
-        from opentelemetry.sdk.trace.export import BatchSpanProcessor
-
-        with patch.dict(
-            "sys.modules",
-            {"opentelemetry.exporter.otlp.proto.http.trace_exporter": None},
-        ):
-            from marimo._tracer import _set_tracer_provider
-
-            _set_tracer_provider()
-
-        provider = trace.get_tracer_provider()
-        assert isinstance(provider, TracerProvider)
-        processors = provider._active_span_processor._span_processors  # type: ignore[attr-defined]
-        assert len(processors) > 0
-        processor = processors[0]
-        assert isinstance(processor, BatchSpanProcessor)
-        assert type(processor.span_exporter).__name__ == "FileExporter"
-
-    def test_otlp_fallback_to_file_when_protocol_unsupported(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        monkeypatch.setenv(
-            "OTEL_EXPORTER_OTLP_ENDPOINT",
-            "http://localhost:4318",
-        )
-        monkeypatch.setenv("OTEL_EXPORTER_OTLP_PROTOCOL", "http/json")
-
-        from marimo._config.settings import GLOBAL_SETTINGS
-
-        monkeypatch.setattr(GLOBAL_SETTINGS, "TRACING", True)
-
-        from marimo._tracer import _set_tracer_provider
-
-        _set_tracer_provider()
-
-        from opentelemetry import trace
-        from opentelemetry.sdk.trace import TracerProvider
-        from opentelemetry.sdk.trace.export import BatchSpanProcessor
-
-        provider = trace.get_tracer_provider()
-        assert isinstance(provider, TracerProvider)
-        processors = provider._active_span_processor._span_processors  # type: ignore[attr-defined]
-        assert len(processors) > 0
-        processor = processors[0]
+        processor = provider._active_span_processor._span_processors[0]  # type: ignore[attr-defined]
         assert isinstance(processor, BatchSpanProcessor)
         assert type(processor.span_exporter).__name__ == "FileExporter"
 
     def test_noop_when_tracing_disabled(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
+        self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         from opentelemetry import trace
 
-        from marimo._config.settings import GLOBAL_SETTINGS
+        from marimo import _tracer
 
-        monkeypatch.setattr(GLOBAL_SETTINGS, "TRACING", False)
+        monkeypatch.setattr(_tracer.GLOBAL_SETTINGS, "TRACING", False)
+        assert not _tracer._initialize_tracing()
+        assert isinstance(
+            trace.get_tracer_provider(), trace.ProxyTracerProvider
+        )
 
-        from marimo._tracer import _set_tracer_provider
-
-        _set_tracer_provider()
-
-        # Provider should still be the default proxy (nothing was set)
-        provider = trace.get_tracer_provider()
-        assert not hasattr(provider, "_active_span_processor")
-
-    def test_instruments_ai_with_built_provider(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        # Guards against dropping the _instrument_ai() call in
-        # _set_tracer_provider().
-        monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
-        monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", raising=False)
-
+    def test_instruments_ai_with_built_provider(self) -> None:
         from opentelemetry import trace
 
-        # Import while tracing is disabled to avoid import-time instrumentation.
         import marimo._tracer as tracer_module
-        from marimo._config.settings import GLOBAL_SETTINGS
-
-        monkeypatch.setattr(GLOBAL_SETTINGS, "TRACING", True)
 
         with patch.object(tracer_module, "_instrument_ai") as mock_instrument:
             tracer_module._set_tracer_provider()
@@ -265,13 +160,8 @@ class TestSetTracerProvider:
 
 
 @pytest.mark.requires("opentelemetry")
+@pytest.mark.usefixtures("isolated_otel")
 class TestTracerResource:
-    def setup_method(self) -> None:
-        _reset_otel()
-
-    def teardown_method(self) -> None:
-        _reset_otel()
-
     def test_default_service_name(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -641,14 +531,9 @@ class TestInstrumentAI:
 
 
 @pytest.mark.requires("opentelemetry")
+@pytest.mark.usefixtures("isolated_otel")
 class TestAttachTraceContext:
     """Tests for attach_trace_context() cross-process propagation."""
-
-    def setup_method(self) -> None:
-        _reset_otel()
-
-    def teardown_method(self) -> None:
-        _reset_otel()
 
     def _traceparent_for(self, trace_id: int, span_id: int) -> str:
         return f"00-{trace_id:032x}-{span_id:016x}-01"
@@ -679,6 +564,55 @@ class TestAttachTraceContext:
                 assert ctx.trace_id == trace_id
                 assert span.parent is not None
                 assert span.parent.span_id == span_id
+
+    @pytest.mark.parametrize("failure", [RuntimeError, asyncio.CancelledError])
+    async def test_failed_dispatch_isolates_and_restores_context(
+        self,
+        k: Kernel,
+        monkeypatch: pytest.MonkeyPatch,
+        failure: type[BaseException],
+    ) -> None:
+        from opentelemetry import baggage, context, trace
+
+        from marimo import _tracer
+        from marimo._runtime.commands import GetCacheInfoCommand
+
+        monkeypatch.setattr(_tracer, "_TRACING_AVAILABLE", True)
+        seen = []
+
+        async def handler(_command: GetCacheInfoCommand) -> None:
+            span = trace.get_current_span().get_span_context()
+            seen.append((span.span_id, dict(baggage.get_all())))
+            if len(seen) == 1:
+                raise failure()
+
+        k.router.register(GetCacheInfoCommand, handler)
+        outer = baggage.set_baggage("tenant", "unrelated")
+        token = context.attach(outer)
+        try:
+            with pytest.raises(failure):
+                await k.handle_message(
+                    GetCacheInfoCommand(
+                        trace_context={
+                            "traceparent": self._traceparent_for(1, 2),
+                            "baggage": "workflow=first",
+                        }
+                    )
+                )
+            assert context.get_current() is outer
+            await k.handle_message(
+                GetCacheInfoCommand(
+                    trace_context={
+                        "traceparent": "malformed",
+                        "baggage": "invalid",
+                    }
+                )
+            )
+            assert context.get_current() is outer
+        finally:
+            context.detach(token)
+
+        assert seen == [(2, {"workflow": "first"}), (0, {})]
 
     def test_noop_when_no_headers(self) -> None:
         from marimo._tracer import attach_trace_context
