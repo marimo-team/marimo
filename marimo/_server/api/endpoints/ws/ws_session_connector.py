@@ -186,6 +186,10 @@ class SessionConnector:
         try:
             self._instantiate(new_session)
         except Exception as exc:
+            LOGGER.exception(
+                "Failed to initialize notebook session %s",
+                self.params.session_id,
+            )
             # Reconnect skips initialization, so discard this failed startup.
             self.handler.status = ConnectionState.CLOSED
             self.manager.close_session(self.params.session_id)

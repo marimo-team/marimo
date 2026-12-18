@@ -256,7 +256,10 @@ class _ScratchpadResponse(StreamingResponse):
         with CancelScope() as scope:
 
             async def watch_disconnect() -> None:
-                await wait_for_http_disconnect(self._request)
+                try:
+                    await wait_for_http_disconnect(self._request)
+                except Exception:
+                    LOGGER.exception("Failed to read the Pair connection")
                 scope.cancel()
 
             # A failed send leaves the generator suspended at yield.

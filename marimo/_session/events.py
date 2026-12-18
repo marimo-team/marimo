@@ -106,18 +106,19 @@ class SessionEventBus:
     ) -> None:
         """Dispatch a synchronous event to all listeners."""
         listeners = list(self._listeners)
-        if required is not None and not any(
-            item is required for item in listeners
-        ):
-            raise RuntimeError(
-                "The required session listener is not subscribed"
-            )
+        if required is not None:
+            if not any(item is required for item in listeners):
+                raise RuntimeError(
+                    "The required session listener is not subscribed"
+                )
+            # Observers should only see commands the queue accepted.
+            call(required)
         for listener in listeners:
+            if listener is required:
+                continue
             try:
                 call(listener)
             except Exception as e:
-                if listener is required:
-                    raise
                 LOGGER.error(
                     "Error handling %s for listener %s: %s",
                     event_name,

@@ -1026,6 +1026,45 @@ class TestScratchCellListener:
             ("stderr", {"data": "Execution was interrupted\n"})
         ]
 
+    async def test_interruption_message_follows_buffered_output(self) -> None:
+        session = _FakeSession(auto_complete=False)
+        async with execute_scratchpad(
+            session.as_session(), code="pass", caller="pair"
+        ) as listener:
+            session.notify(
+                ExecutionNotification(
+                    "root", SCRATCH_CELL_ID, session.run_id, "planned"
+                )
+            )
+            session.notify(
+                CellNotification(
+                    SCRATCH_CELL_ID,
+                    run_id=session.run_id,
+                    output=CellOutput.errors([MarimoInterruptionError()]),
+                )
+            )
+            session.notify(
+                CompletedRunNotification(
+                    run_id=session.run_id,
+                    outcome="interrupted",
+                    error="Kernel stopped",
+                )
+            )
+            session.notify(
+                CellNotification(
+                    SCRATCH_CELL_ID,
+                    run_id=session.run_id,
+                    console=CellOutput.stderr("buffered"),
+                )
+            )
+            assert listener.result.errors[-1] == "Kernel stopped"
+            assert [
+                _parse_sse(event) async for event in listener.stream()
+            ] == [
+                ("stderr", {"data": "buffered"}),
+                ("stderr", {"data": "\nKernel stopped\n"}),
+            ]
+
     async def test_successful_command_requires_root_scratch_attempt(
         self,
     ) -> None:
@@ -1392,6 +1431,43 @@ class TestRunScratchpadCode:
         assert not session.control_requests
 
     @pytest.mark.asyncio
+    async def test_early_exit_withdraws_unfinished_request(self) -> None:
+        session = _FakeSession(auto_complete=False)
+        async with execute_scratchpad(
+            session.as_session(),
+            code="pass",
+            caller="pair",
+            request=_build_request(),
+            server_url="url",
+            auth_token="token",
+        ):
+            _, initial = session.instantiate_calls[0]
+            assert initial is not None
+            assert SCREENSHOT_AUTH_TOKEN_KEY not in initial.meta
+            assert SCREENSHOT_SERVER_URL_KEY not in initial.meta
+        assert session.control_requests[1:] == [
+            CancelRunCommand(run_id=session.run_id)
+        ]
+
+    @pytest.mark.asyncio
+    async def test_submission_cancellation_releases_tracking(self) -> None:
+        session = _FakeSession()
+        with (
+            patch.object(
+                session,
+                "put_control_request",
+                side_effect=asyncio.CancelledError,
+            ),
+            pytest.raises(asyncio.CancelledError),
+        ):
+            async with execute_scratchpad(
+                session.as_session(), code="pass", caller="pair"
+            ):
+                pytest.fail("Cancelled before submission")
+        assert not session.scratchpad_runs._runs
+        assert not session.attached
+
+    @pytest.mark.asyncio
     async def test_closed_session_finishes_stream(self) -> None:
         session = _FakeSession()
         state = ConnectionState.CLOSED
@@ -1437,6 +1513,26 @@ class TestRunScratchpadCode:
         assert request.meta[SCREENSHOT_FILE_KEY] == "new.py"
 
     @pytest.mark.asyncio
+    async def test_failed_cancel_still_interrupts_a_late_start(self) -> None:
+        session = _FakeSession(auto_complete=False)
+        submit = session.put_control_request
+
+        def put(command: CommandMessage, **_kwargs: object) -> None:
+            if isinstance(command, CancelRunCommand):
+                raise OSError("queue unavailable")
+            submit(command)
+
+        with patch.object(session, "put_control_request", put):
+            async with execute_scratchpad(
+                session.as_session(), code="pass", caller="pair"
+            ):
+                pass
+        session.start(session.run_id)
+        await asyncio.sleep(0)
+        assert session.interrupt_count == 1
+        assert not session.scratchpad_runs._runs
+
+    @pytest.mark.asyncio
     async def test_failed_submission_detaches_before_streaming(self) -> None:
         session = _FakeSession()
         with patch.object(session, "put_control_request", side_effect=OSError):
@@ -1445,6 +1541,7 @@ class TestRunScratchpadCode:
             ) as listener:
                 assert not session.attached
                 assert not session.scratchpad_runs._runs
+                assert not session.scratchpad_lock.locked()
                 assert "Could not submit" in await anext(listener.stream())
 
     @pytest.mark.asyncio
@@ -1453,8 +1550,8 @@ class TestRunScratchpadCode:
         for _ in range(5):
             async with execute_scratchpad(
                 session.as_session(), code="pass", caller="sidebar"
-            ) as listener:
-                listener.timed_out = True
+            ):
+                pass
         assert not session.attached
         assert len(session.scratchpad_runs._runs) == 5
         for command in session.control_requests:
@@ -1467,9 +1564,8 @@ class TestRunScratchpadCode:
         session = _FakeSession(auto_complete=False)
         async with execute_scratchpad(
             session.as_session(), code="pass", caller="sidebar"
-        ) as listener:
+        ):
             session.start(session.run_id)
-            listener.timed_out = True
         session.scratchpad_runs.on_detach()
         await asyncio.sleep(0)
         assert not session.attached
@@ -1487,7 +1583,45 @@ class TestRunScratchpadCode:
         assert result == CodeExecutionResult(
             success=False, errors=["Kernel unavailable"]
         )
-        assert not listener.timed_out
+
+    @pytest.mark.asyncio
+    async def test_completion_at_deadline_returns_the_result(self) -> None:
+        session = _FakeSession(auto_complete=False)
+        async with execute_scratchpad(
+            session.as_session(), code="pass", caller="sidebar"
+        ) as listener:
+            session.notify(
+                ExecutionNotification(
+                    "root", SCRATCH_CELL_ID, session.run_id, "planned"
+                )
+            )
+            asyncio.get_running_loop().call_soon(
+                session.notify, _completed_run(session.run_id)
+            )
+            assert await listener.wait(timeout=0) == CodeExecutionResult(
+                success=True
+            )
+
+    @pytest.mark.asyncio
+    async def test_timeout_interrupts_only_the_running_sidebar_call(
+        self,
+    ) -> None:
+        session = _FakeSession(auto_complete=False)
+        session.emit(
+            ExecutionNotification("exec", SCRATCH_CELL_ID, None, "running")
+        )
+        result = await run_scratchpad_code(
+            session.as_session(),
+            _build_request(),
+            code="pass",
+            server_url="u",
+            auth_token="t",
+            timeout=0,
+        )
+        await asyncio.sleep(0)
+        assert not result.success
+        assert session.interrupt_count == 1
+        assert len(session.control_requests) == 1
 
     @pytest.mark.asyncio
     async def test_timeout_withdraws_queued_code(self) -> None:
@@ -1517,7 +1651,10 @@ class TestRunScratchpadCode:
         assert not session.scratchpad_runs._runs
 
     @pytest.mark.asyncio
-    async def test_cancelled_wait_interrupts_running_code(self) -> None:
+    @pytest.mark.parametrize("running", [True, False])
+    async def test_cancelled_wait_interrupts_running_code(
+        self, running: bool
+    ) -> None:
         session = _FakeSession(auto_complete=False)
         task = asyncio.create_task(
             run_scratchpad_code(
@@ -1529,13 +1666,16 @@ class TestRunScratchpadCode:
             )
         )
         await session.submitted.wait()
-        session.start(session.run_id)
+        if running:
+            session.start(session.run_id)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
         await asyncio.sleep(0)
-        assert session.interrupt_count == 1
-        assert len(session.control_requests) == 1
+        assert session.interrupt_count == int(running)
+        assert session.control_requests[1:] == (
+            [] if running else [CancelRunCommand(run_id=session.run_id)]
+        )
         session.notify(_completed_run(session.run_id))
         assert not session.attached
         assert not session.scratchpad_runs._runs
@@ -1551,17 +1691,16 @@ class TestRunScratchpadCode:
         session = _FakeSession(auto_complete=False)
         async with execute_scratchpad(
             session.as_session(), code="pass", caller=caller
-        ) as listener:
+        ):
             session.start("other")
             session.notify(_completed_run("other"))
             if not late:
                 session.start(session.run_id)
-            listener.timed_out = True
         assert session.control_requests[1:] == (
             [CancelRunCommand(run_id=session.run_id)] if late else []
         )
         assert not session.attached
-        if caller == "mcp" and not late:
+        if caller == "mcp":
             assert not session.scratchpad_runs._runs
         if late:
             session.start(session.run_id)

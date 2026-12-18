@@ -109,7 +109,7 @@ def _failure_event(message: str, *, partial_line: bool) -> str:
 
 
 class ScratchCellListener(EventAwareExtension):
-    """Capture one run's result and optionally stream its console output."""
+    """Capture one run. Pair streams console output instead of storing it in the result."""
 
     def __init__(self, *, run_id: str, streaming: bool = False) -> None:
         super().__init__()
@@ -123,17 +123,18 @@ class ScratchCellListener(EventAwareExtension):
         self._interrupted = False
         self._has_interruption_error = False
         self._partial_stderr = False
+        self._failure: str | None = None
         self._output: CellOutput | None = None
         self._stdout: list[str] = []
         self._stderr: list[str] = []
         self._errors: list[str] = []
         self._result: CodeExecutionResult | None = None
-        self.timed_out = False
 
     @property
     def result(self) -> CodeExecutionResult:
         result = self._result
-        assert result is not None
+        if result is None:
+            raise RuntimeError("Scratchpad execution is still in progress")
         return result
 
     def on_detach(self) -> None:
@@ -258,7 +259,8 @@ class ScratchCellListener(EventAwareExtension):
         elif interrupted:
             self.fail(
                 msg.error or "Execution was interrupted",
-                already_reported=self._has_interruption_error,
+                already_reported=self._has_interruption_error
+                and not msg.error,
             )
         elif not self._errors and self._scratch_execution_id is None:
             self.fail(
@@ -274,10 +276,7 @@ class ScratchCellListener(EventAwareExtension):
             return
         if not already_reported:
             self._errors.append(message)
-        if self._queue is not None:
-            self._queue.put_nowait(
-                _failure_event(message, partial_line=self._partial_stderr)
-            )
+        self._failure = message
         self._finish()
 
     def _finish(self) -> None:
@@ -321,15 +320,20 @@ class ScratchCellListener(EventAwareExtension):
             if event is not None:
                 yield event
 
+        if self._failure:
+            yield _failure_event(
+                self._failure, partial_line=self._partial_stderr
+            )
+
     async def wait(
         self, timeout: float = EXECUTION_TIMEOUT
     ) -> CodeExecutionResult | None:
         """Return the result, or `None` if the run exceeds the timeout."""
-        if not self._completed.is_set():
-            try:
-                await asyncio.wait_for(self._completed.wait(), timeout=timeout)
-            except TimeoutError:
-                self.timed_out = self._result is None
+        try:
+            async with asyncio.timeout(timeout):
+                await self._completed.wait()
+        except TimeoutError:
+            pass
         return self._result
 
 
@@ -428,6 +432,42 @@ async def run_scratchpad_code(
         return result
 
 
+def _submit_scratchpad(
+    session: Session,
+    *,
+    run_id: str,
+    code: str,
+    request: Request | None,
+    server_url: str,
+    auth_token: str,
+) -> None:
+    http_req = (
+        HTTPRequest.from_request(request) if request is not None else None
+    )
+    scratchpad_req = None
+    if http_req is not None:
+        # Keep screenshot credentials out of notebook initialization.
+        metadata = scratchpad_request_metadata(
+            session, server_url=server_url, auth_token=auth_token
+        )
+        scratchpad_req = replace(http_req, meta={**http_req.meta, **metadata})
+    notebook_cells, cell_outputs = snapshot_for_scratchpad(session)
+    command = ExecuteScratchpadCommand(
+        code=code,
+        request=scratchpad_req,
+        notebook_cells=notebook_cells,
+        cell_outputs=cell_outputs,
+        run_id=run_id,
+    )
+    session.instantiate(
+        InstantiateNotebookRequest(object_ids=[], values=[], auto_run=False),
+        http_request=http_req,
+    )
+    session.put_control_request(
+        command, from_consumer_id=None, require_queue=True
+    )
+
+
 @asynccontextmanager
 async def execute_scratchpad(
     session: Session,
@@ -455,69 +495,42 @@ async def execute_scratchpad(
         )
         if session.connection_state() == ConnectionState.CLOSED:
             listener.fail("Session closed before the code could run.")
-            yield listener
-            return
-        if not session.supports_scratchpad_results:
+        elif not session.supports_scratchpad_results:
             listener.fail(
                 "Code was not submitted. Upgrade marimo in the kernel environment "
                 "to 0.25.2 or later and restart the kernel to use scratchpad execution."
             )
-            yield listener
-            return
-        http_req = (
-            HTTPRequest.from_request(request) if request is not None else None
-        )
-        scratchpad_req = None
-        if http_req is not None:
-            # Keep screenshot credentials out of notebook initialization.
-            metadata = scratchpad_request_metadata(
-                session, server_url=server_url, auth_token=auth_token
-            )
-            scratchpad_req = replace(
-                http_req, meta={**http_req.meta, **metadata}
-            )
-        notebook_cells, cell_outputs = snapshot_for_scratchpad(session)
-        command = ExecuteScratchpadCommand(
-            code=code,
-            request=scratchpad_req,
-            notebook_cells=notebook_cells,
-            cell_outputs=cell_outputs,
-            run_id=run_id,
-        )
-        runs = session.scratchpad_runs
-        with session.scoped(listener):
-            runs.track(run_id, caller)
-            try:
-                if http_req is not None:
-                    session.instantiate(
-                        InstantiateNotebookRequest(
-                            object_ids=[], values=[], auto_run=False
-                        ),
-                        http_request=http_req,
-                    )
-                session.put_control_request(
-                    command, from_consumer_id=None, require_queue=True
-                )
-            except Exception:
-                runs.discard(run_id)
-                LOGGER.exception("Failed to submit scratchpad command")
-                listener.fail(
-                    "Could not submit the code to the kernel. Check before retrying."
-                )
-            else:
+        else:
+            runs = session.scratchpad_runs
+            with session.scoped(listener):
+                runs.track(run_id, caller)
                 try:
-                    yield listener
-                except BaseException:
-                    runs.cancel(run_id, "response closed")
-                    raise
-                if listener.timed_out:
-                    runs.cancel(run_id, "timeout")
-                else:
+                    _submit_scratchpad(
+                        session,
+                        run_id=run_id,
+                        code=code,
+                        request=request,
+                        server_url=server_url,
+                        auth_token=auth_token,
+                    )
+                except BaseException as exc:
                     runs.discard(run_id)
-                return
+                    if not isinstance(exc, Exception):
+                        raise
+                    LOGGER.exception("Failed to submit scratchpad command")
+                    listener.fail(
+                        "Could not submit the code to the kernel. Check before retrying."
+                    )
+                else:
+                    try:
+                        yield listener
+                    finally:
+                        # Completion already removed this run from the tracker.
+                        runs.cancel(run_id)
+                    return
 
-        # A failed submission cannot produce more notifications.
-        yield listener
+    # A slow client reading an error must not block the next request.
+    yield listener
 
 
 def timeout_message(timeout: float) -> str:
