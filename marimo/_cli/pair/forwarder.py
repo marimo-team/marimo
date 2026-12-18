@@ -47,6 +47,7 @@ from marimo._cli.pair.target import (
     resolve_inbox_target,
     resolve_target,
 )
+from marimo._core.errors import expect
 from marimo._core.protocol import CustomMessage
 from marimo._messaging.messages import (
     AGENT_MESSAGE_V1,
@@ -106,8 +107,9 @@ def ensure_connection(
             token=selected.token,
             require_notebook=True,
         )
-    assert selected.notebook_id is not None
-    notebook = selected.notebook_id
+    notebook = expect(
+        selected.notebook_id, "Execution target has no notebook ID"
+    )
     identity = connection_identity(notebook, target.kind, target.address)
     with store.locked(identity):
         if automatic and store.attempted(identity, owner):
@@ -184,7 +186,9 @@ def start_forwarder(
 ) -> Connection:
     import psutil
 
-    assert config.target.process is not None
+    owner = expect(
+        config.target.process, "Forwarder target process is not configured"
+    )
     python = sys.executable
     env = None
     base: str = getattr(sys, "_base_executable", python)
@@ -213,21 +217,18 @@ def start_forwarder(
             identity=config.identity,
             notebook=config.notebook,
             harness_kind=config.target.kind,
-            harness_pid=config.target.process.pid,
-            harness_start=config.target.process.started,
+            harness_pid=owner.pid,
+            harness_start=owner.started,
             forwarder_pid=handle.pid,
             forwarder_start=handle.started,
             created_at=time.time(),
         )
         store.save(record)
-        assert process.stdin is not None
-        assert process.stdout is not None
-        output = process.stdout
+        stdin = expect(process.stdin, "Process stdin pipe is not available")
+        output = expect(process.stdout, "Process stdout pipe is not available")
         # Secrets travel through the private pipe, never argv or a state file.
-        process.stdin.write(
-            msgspec.json.encode(_Bootstrap(config, str(store.root)))
-        )
-        process.stdin.close()
+        stdin.write(msgspec.json.encode(_Bootstrap(config, str(store.root))))
+        stdin.close()
         ready: queue.Queue[bytes] = queue.Queue(maxsize=1)
         threading.Thread(
             target=lambda: ready.put(output.readline()), daemon=True

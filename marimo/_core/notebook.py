@@ -20,6 +20,7 @@ from marimo._core.errors import (
     NoRuntime,
     NotFound,
     PreconditionFailed,
+    expect,
 )
 from marimo._core.executions import Executions, InputChanged, Released, Removed
 from marimo._core.ids import mint
@@ -340,12 +341,14 @@ class Notebook:
     async def _analyze(
         self, document: Document, request_id: str | None
     ) -> None:
-        assert self._analyzer is not None
+        analyzer = expect(
+            self._analyzer, "Notebook analyzer is not initialized"
+        )
         try:
             while not self._closed:
                 etag = document.etag
                 try:
-                    cells = await self._analyzer.analyze(document)
+                    cells = await analyzer.analyze(document)
                 except Exception:
                     LOGGER.exception("Could not analyze document %s", etag)
                 else:
