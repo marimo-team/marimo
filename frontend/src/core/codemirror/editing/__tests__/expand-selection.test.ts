@@ -120,6 +120,8 @@ describe("expandSelection / shrinkSelection", () => {
     const elapsed = performance.now() - start;
 
     expect(selected()).toEqual([doc.slice(doc.indexOf("[") + 1, -1)]);
+    // Searching every item for the opening bracket, once per range,
+    // takes seconds here; the fix takes about 10 ms.
     expect(elapsed).toBeLessThan(500);
     shrinkSelection(view);
     shrinkSelection(view);

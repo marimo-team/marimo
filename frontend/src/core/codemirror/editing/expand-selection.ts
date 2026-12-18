@@ -38,7 +38,15 @@ function bracketPair(
   if (!close || !openNames) {
     return undefined;
   }
-  for (let open = close.prevSibling; open; open = open.prevSibling) {
+  // Search from the front: the opening bracket is the first child (`[x, y]`)
+  // or follows a short prefix (`from m import (a, b)`, and `a[i]` before
+  // @lezer/python 1.1.21). Searching back from `close` would visit every
+  // item, for every range of a column selection in a long list.
+  for (
+    let open = node.firstChild;
+    open && open.from < close.from;
+    open = open.nextSibling
+  ) {
     if (openNames.includes(open.name)) {
       return { open, close };
     }
