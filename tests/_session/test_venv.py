@@ -11,10 +11,11 @@ import pytest
 
 from marimo._config.config_schema import VenvConfig
 from marimo._session._venv import (
+    MarimoInstallation,
     check_python_version_compatibility,
     get_configured_venv_python,
     get_kernel_pythonpath,
-    has_marimo_installed,
+    get_marimo_installation,
 )
 
 
@@ -190,10 +191,10 @@ def test_get_kernel_pythonpath_deduplicates(
     assert paths.count(os.path.normpath("/shared/site-packages")) == 1
 
 
-async def test_has_marimo_installed_returns_true_when_imports_succeed(
+async def test_get_marimo_installation_when_imports_succeed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Test returns True when marimo and deps can be imported."""
+    """Read the installed version when imports succeed."""
     import subprocess
 
     from marimo._version import __version__
@@ -204,18 +205,20 @@ async def test_has_marimo_installed_returns_true_when_imports_succeed(
         return subprocess.CompletedProcess(
             args=args[0],
             returncode=0,
-            stdout=f"{__version__}\n",
+            stdout=f"{__version__} True\n",
             stderr="",
         )
 
     monkeypatch.setattr("marimo._session._venv.run_command", mock_run)
-    assert await has_marimo_installed("/fake/python") is True
+    assert await get_marimo_installation("/fake/python") == MarimoInstallation(
+        __version__, True
+    )
 
 
-async def test_has_marimo_installed_returns_false_when_import_fails(
+async def test_get_marimo_installation_when_import_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Test returns False when imports fail."""
+    """Missing dependencies require a fallback."""
     import subprocess
 
     async def mock_run(
@@ -229,13 +232,13 @@ async def test_has_marimo_installed_returns_false_when_import_fails(
         )
 
     monkeypatch.setattr("marimo._session._venv.run_command", mock_run)
-    assert await has_marimo_installed("/fake/python") is False
+    assert await get_marimo_installation("/fake/python") is None
 
 
-async def test_has_marimo_installed_returns_true_on_version_mismatch(
+async def test_get_marimo_installation_on_version_mismatch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Test returns True even when venv has different marimo version."""
+    """Return the kernel version even when it differs from the server."""
     import subprocess
 
     async def mock_run(
@@ -244,13 +247,14 @@ async def test_has_marimo_installed_returns_true_on_version_mismatch(
         return subprocess.CompletedProcess(
             args=args[0],
             returncode=0,
-            stdout="0.0.1\n",  # Different version
+            stdout="0.25.1 False\n",
             stderr="",
         )
 
     monkeypatch.setattr("marimo._session._venv.run_command", mock_run)
-    # Should return True even with version mismatch (warning is logged)
-    assert await has_marimo_installed("/fake/python") is True
+    assert await get_marimo_installation("/fake/python") == MarimoInstallation(
+        "0.25.1", False
+    )
 
 
 async def test_check_python_version_compatibility_returns_true_when_match(

@@ -70,6 +70,11 @@ class KernelManager(Protocol):
     mode: SessionMode
 
     @property
+    def supports_scratchpad_results(self) -> bool:
+        """Whether the kernel identifies individual scratchpad attempts."""
+        ...
+
+    @property
     def supports_scratchpad_cancellation(self) -> bool:
         """Whether the kernel tags scratchpad events and cancels queued runs by ID.
 
@@ -177,6 +182,11 @@ class Session(Protocol):
     @property
     def document(self) -> NotebookDocument:
         """The notebook document this session reflects."""
+        ...
+
+    @property
+    def supports_scratchpad_results(self) -> bool:
+        """Whether the kernel identifies individual scratchpad attempts."""
         ...
 
     @property

@@ -291,7 +291,34 @@ async def test_failed_initialization_closes_export_session() -> None:
                 options=NotebookExecutionOptions(cli_args={}, argv=None),
             )
         )
-    session.close.assert_called_once()
+    session.close.assert_called_once_with(graceful=False)
+
+
+async def test_cancellation_closes_export_session() -> None:
+    started = asyncio.Event()
+    session = MagicMock()
+    session.instantiate.side_effect = lambda *_args, **_kwargs: started.set()
+    with patch(
+        "marimo._session.session.SessionImpl.create", return_value=session
+    ):
+        export = asyncio.create_task(
+            run_notebook(
+                RunNotebookRequest(
+                    file_manager=AppFileManager.from_app(
+                        _load_fixture_app("with_stop")
+                    ),
+                    options=NotebookExecutionOptions(
+                        cli_args={}, argv=None, cache_export=True
+                    ),
+                )
+            )
+        )
+        await started.wait()
+        export.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await export
+
+    session.close.assert_called_once_with(graceful=False)
 
 
 async def test_run_notebook_with_stop() -> None:

@@ -307,6 +307,10 @@ class SessionImpl(Session):
         return self._notebook_sandbox
 
     @property
+    def supports_scratchpad_results(self) -> bool:
+        return self._kernel_manager.supports_scratchpad_results
+
+    @property
     def supports_scratchpad_cancellation(self) -> bool:
         return self._kernel_manager.supports_scratchpad_cancellation
 

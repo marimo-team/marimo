@@ -305,7 +305,14 @@ class SessionBackend(SessionConsumer):
     def _submit(self, run: _Run, command: CommandMessage) -> None:
         run.submitted = True
         self._translators.add(run.translator)
-        run.session.put_control_request(command, from_consumer_id=None)
+        try:
+            run.session.put_control_request(
+                command, from_consumer_id=None, require_queue=True
+            )
+        except Exception:
+            run.submitted = False
+            self._translators.forget(run.translator.run_id)
+            raise
         self._handover.finish(run.turn)
 
     async def _run_code(
@@ -437,9 +444,15 @@ class SessionBackend(SessionConsumer):
             # The kernel drops a queued run when the cancellation reaches it.
             # One that started first is interrupted on its next report.
             run.interrupt_requested = True
-            run.session.put_control_request(
-                CancelRunCommand(run_id=run_id), from_consumer_id=None
-            )
+            try:
+                run.session.put_control_request(
+                    CancelRunCommand(run_id=run_id),
+                    from_consumer_id=None,
+                    require_queue=True,
+                )
+            except Exception:
+                # Keep watching for the run to start before interrupting it.
+                LOGGER.exception("Failed to cancel queued run %s", run_id)
 
     def forget(self, run_id: protocol.RunId) -> None:
         self._translators.forget(run_id)

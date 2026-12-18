@@ -125,9 +125,7 @@ def setup_code_mcp_server(
         async with execute_scratchpad(
             session, code=code, caller="mcp"
         ) as listener:
-            await listener.wait(timeout=EXECUTION_TIMEOUT)
-
-            if listener.timed_out:
+            if not await listener.wait(timeout=EXECUTION_TIMEOUT):
                 return CodeExecutionResult(
                     success=False,
                     error=timeout_message(EXECUTION_TIMEOUT),

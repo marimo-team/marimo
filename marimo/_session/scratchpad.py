@@ -85,21 +85,25 @@ class ScratchpadRuns(EventAwareExtension):
         ):
             run.running = True
             if run.cancelled:
-                self._cancel_running(msg.run_id, run)
+                self._cancel_running(msg.run_id)
 
-    def cancel(self, run_id: str, reason: str) -> None:
+    def cancel(self, run_id: str) -> None:
         run = self._runs.get(run_id)
         if run is None or run.cancelled:
             return
         run.cancelled = True
         LOGGER.info(
-            "Cancelling %s scratchpad (%s, observed running=%s), outcome unknown",
+            "Cancelling %s scratchpad (observed running=%s), outcome unknown",
             run.caller,
-            reason,
             run.running,
         )
-        if run.running:
-            self._cancel_running(run_id, run)
+        # Only Pair and the sidebar can interrupt a run that beats cancellation.
+        if run.caller not in ("pair", "sidebar"):
+            self.discard(run_id)
+            if run.running:
+                return
+        elif run.running:
+            self._cancel_running(run_id)
             return
         # Older IPC kernels may still start the run. Observe its start
         # without sending a command they cannot decode.
@@ -115,11 +119,7 @@ class ScratchpadRuns(EventAwareExtension):
             # The original command may still start.
             LOGGER.exception("Failed to cancel queued scratchpad")
 
-    def _cancel_running(self, run_id: str, run: _Run) -> None:
-        if run.caller not in ("pair", "sidebar"):
-            # Only these callers opt in to a process-wide interrupt.
-            self.discard(run_id)
-            return
+    def _cancel_running(self, run_id: str) -> None:
         # Let completions from the same batch run first. A later batch
         # can still race a process-wide interrupt.
         asyncio.get_running_loop().call_soon(self._interrupt, run_id)

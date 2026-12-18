@@ -150,12 +150,16 @@ def scratchpad_session(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("spec_version", ["2.3", "2.4"])
+@pytest.mark.parametrize(
+    ("spec_version", "read_error"),
+    [("2.3", False), ("2.4", False), ("2.4", True)],
+)
 @pytest.mark.parametrize("running", [False, True], ids=["queued", "running"])
 async def test_scratchpad_disconnect_cancels_run_once(
     client: TestClient,
     scratchpad_session: tuple[SessionImpl, Mock, Mock],
     spec_version: str,
+    read_error: bool,
     running: bool,
 ) -> None:
     session, kernel, queue = scratchpad_session
@@ -183,6 +187,8 @@ async def test_scratchpad_disconnect_cancels_run_once(
         if reads == 1:
             return {"type": "http.request", "body": b'{"code":"pass"}'}
         await submitted
+        if read_error:
+            raise OSError("connection lost")
         return {"type": "http.disconnect"}
 
     async def send(message: Message) -> None:

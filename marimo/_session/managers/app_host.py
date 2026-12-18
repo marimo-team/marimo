@@ -173,6 +173,8 @@ class AppHostKernelManager(KernelManager):
 
         self.kernel_task: ProcessLike | threading.Thread | None = None
 
+    supports_scratchpad_results = True
+
     @property
     def supports_scratchpad_cancellation(self) -> bool:
         return True
