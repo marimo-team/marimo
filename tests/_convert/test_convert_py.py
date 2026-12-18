@@ -68,6 +68,52 @@ def test_script_export_checks_async_without_ancestor_walks(size: int) -> None:
         convert_from_ir_to_script(_notebook(*codes))
 
 
+def test_script_export_skips_disabled_cells_and_descendants(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    marimo_py = dedent("""\
+        import marimo
+
+        app = marimo.App()
+
+        with app.setup:
+            print("setup ran")
+
+
+        @app.cell(disabled=True)
+        def _():
+            base = 10
+            print("disabled ran")
+            return (base,)
+
+
+        @app.cell
+        def _(base):
+            print("child ran", base * 2)
+            return
+
+
+        @app.cell(disabled=True)
+        def _():
+            print("disabled leaf ran")
+            return
+
+
+        @app.cell
+        def _():
+            print("independent ran")
+            return
+    """)
+    script = convert_from_ir_to_script(MarimoConvert.from_py(marimo_py).ir)
+
+    exec(script, {})
+
+    assert capsys.readouterr().out.splitlines() == [
+        "setup ran",
+        "independent ran",
+    ]
+
+
 def test_basic_marimo_example_jupytext_compatibility():
     """Test a basic marimo example that matches what jupytext would generate."""
     # This is the exact content from the jupytext PR test file
