@@ -18,13 +18,14 @@ type ControlName = "reset" | "notebook" | "notebook.removed";
 /**
  * The events a resource may handle for some kinds.
  *
- * Each kind contributes its record and removal events. `ready` marks the end
- * of the snapshot and belongs to every kind.
+ * Each kind contributes its record event and the events named below it, such
+ * as its removal. `ready` marks the end of the snapshot and belongs to every
+ * kind.
  */
 export type NotebookResourceEvent<K extends NotebookKind = NotebookKind> =
   Extract<
     Exclude<Protocol.NotebookStreamEventOutput, { event: ControlName }>,
-    { event: K | `${K}.removed` | "ready" }
+    { event: K | `${K}.${string}` | "ready" }
   >;
 
 /**

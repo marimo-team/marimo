@@ -78,6 +78,19 @@ describe("host protocol fixtures", () => {
 });
 
 describe("host protocol bindings", () => {
+  it("accepts only JSON values in model records and updates", () => {
+    const state = { value: undefined };
+    const model = { id: "m", contract: "slider", config: {}, state: {} };
+    expect(Protocol.Model.safeParse({ ...model, config: state }).success).toBe(
+      false,
+    );
+    expect(Protocol.Model.safeParse({ ...model, state }).success).toBe(false);
+    expect(
+      Protocol.ModelUpdate.safeParse({ id: "m", outcome: "applied", state })
+        .success,
+    ).toBe(false);
+  });
+
   it("keeps the shared removal decoder compatible with string IDs", () => {
     const input: Protocol.RemovedMessage = { id: "" };
     const removed = Protocol.RemovedMessage.parse(input);
