@@ -12,6 +12,21 @@ test.beforeEach(async ({ page }, info) => {
   }
 });
 
+test("clicking the center of the Scratchpad tab keeps the editor interactive", async ({
+  page,
+}) => {
+  await page.waitForLoadState("networkidle");
+  await page.getByTestId("footer-panel").click();
+  await page.getByText("Scratchpad", { exact: true }).click();
+  const editor = page.locator("#cell-__scratch__ .cm-content").first();
+  await editor.click({ position: { x: 5, y: 10 } });
+  await expect(editor).toBeFocused();
+  await page.keyboard.insertText("22 + 20");
+  await expect(editor).toContainText("22 + 20");
+  await page.getByTestId("scratchpad-run-button").click();
+  await expect(page.locator("#cell-__scratch__")).toContainText("42");
+});
+
 /**
  * This test makes sure that downstream UI elements are re-initialized when
  * upstream source cells are re-run.

@@ -291,7 +291,9 @@ export const ReorderableList = <T extends object>({
   const listBox = (
     <ListBox
       aria-label={ariaLabel}
-      selectionMode="none"
+      // In action-only mode React Aria treats center clicks as virtual drags.
+      selectionMode="single"
+      selectedKeys={[]}
       dragAndDropHooks={dragAndDropHooks}
       className={className}
       onAction={handleAction}
