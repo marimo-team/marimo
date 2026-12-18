@@ -293,12 +293,16 @@ class IPCKernelManagerImpl(KernelManager):
         # The kernel's own pid: a launcher such as uv may sit between the
         # manager and the kernel, so _process.pid is not the kernel.
         self._kernel_pid: int | None = None
-        self.supports_scratchpad_cancellation = False
+        self._supports_scratchpad_cancellation = False
 
     @property
     def notebook_sandbox(self) -> NotebookSandbox | None:
         """The session-owned notebook sandbox, if this kernel uses one."""
         return self._notebook_sandbox
+
+    @property
+    def supports_scratchpad_cancellation(self) -> bool:
+        return self._supports_scratchpad_cancellation
 
     async def start_kernel(self) -> None:
         from marimo._cli.print import echo, muted
@@ -620,15 +624,13 @@ class IPCKernelManagerImpl(KernelManager):
                     f"Stderr:\n{_decode_tail(stderr_tail)}"
                 )
 
-            self.supports_scratchpad_cancellation = (
-                SCRATCHPAD_CANCELLATION in capabilities
-            )
-            # marimo 0.26.0 and 0.26.1 already support cancellation but
-            # still send bare KERNEL_READY. Check the same interpreter.
+            # Configured 0.26.0 and 0.26.1 kernels predate the handshake.
             if configured_python and not capabilities:
-                self.supports_scratchpad_cancellation = (
-                    await probe_scratchpad_cancellation(configured_python, env)
+                supports_cancellation = await probe_scratchpad_cancellation(
+                    configured_python, env
                 )
+            else:
+                supports_cancellation = SCRATCHPAD_CANCELLATION in capabilities
 
             if plan_launched:
                 info = lines[1]
@@ -644,6 +646,7 @@ class IPCKernelManagerImpl(KernelManager):
 
             # Create a ProcessLike wrapper for the subprocess
             self.kernel_task = _SubprocessWrapper(self._process)
+            self._supports_scratchpad_cancellation = supports_cancellation
         except TimeoutError as e:
             raise KernelStartupError(
                 f"Kernel did not become ready within {_startup_timeout():.0f}s "

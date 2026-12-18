@@ -978,6 +978,7 @@ class TestAppHostKernelManager:
         # Check protocol attributes exist
         assert mgr.kernel_task is None
         assert mgr.mode == SessionMode.RUN
+        assert mgr.supports_scratchpad_cancellation is True
         assert mgr.pid is None  # no subprocess started
         assert mgr.profile_path is None
         assert not mgr.is_alive()  # no subprocess started

@@ -84,6 +84,7 @@ class TestIPCKernelManagerImpl:
 
         # venv_python should be None before kernel starts
         assert kernel_manager.venv_python is None
+        assert kernel_manager.supports_scratchpad_cancellation is False
 
 
 class TestSubprocessWrapper:

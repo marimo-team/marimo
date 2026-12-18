@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, TypedDict
 from uuid import uuid4
 
@@ -293,6 +294,8 @@ class ScratchCellListener(EventAwareExtension):
             and self._session is not None
         ):
             await asyncio.sleep(0.05)
+        # Stop accepting writes before yielding to a slow reader.
+        self._queue = None
         while not queue.empty():
             event = queue.get_nowait()
             if event is not None:
@@ -317,30 +320,6 @@ def _child_error_detail(error: Error) -> str:
 
 
 # -- Helpers ------------------------------------------------------------------
-
-
-def build_scratchpad_request(
-    session: Session,
-    request: Request,
-    *,
-    server_url: str,
-    auth_token: str,
-) -> HTTPRequest:
-    """Build kernel request metadata for scratchpad execution.
-
-    Args:
-        session (Session): Notebook that owns the scratchpad.
-        request (Request): HTTP request to serialize.
-        server_url (str): Trusted URL for screenshot callbacks.
-        auth_token (str): Token for screenshot callbacks.
-    """
-    http_req = HTTPRequest.from_request(request)
-    http_req.meta.update(
-        scratchpad_request_metadata(
-            session, server_url=server_url, auth_token=auth_token
-        )
-    )
-    return http_req
 
 
 def scratchpad_request_metadata(
@@ -469,16 +448,22 @@ async def execute_scratchpad(
             yield listener
             return
 
-        http_req = None
-        if request is not None:
-            # A notebook can be renamed while this request waits for the lock.
-            http_req = build_scratchpad_request(
-                session, request, server_url=server_url, auth_token=auth_token
+        http_req = (
+            HTTPRequest.from_request(request) if request is not None else None
+        )
+        scratchpad_req = None
+        if http_req is not None:
+            # Keep screenshot credentials out of notebook initialization.
+            metadata = scratchpad_request_metadata(
+                session, server_url=server_url, auth_token=auth_token
+            )
+            scratchpad_req = replace(
+                http_req, meta={**http_req.meta, **metadata}
             )
         notebook_cells, cell_outputs = snapshot_for_scratchpad(session)
         command = ExecuteScratchpadCommand(
             code=code,
-            request=http_req,
+            request=scratchpad_req,
             notebook_cells=notebook_cells,
             cell_outputs=cell_outputs,
             run_id=run_id,
