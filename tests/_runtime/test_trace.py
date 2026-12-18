@@ -8,12 +8,15 @@ import subprocess
 import sys
 import textwrap
 from typing import TYPE_CHECKING
-from unittest.mock import patch
+
+import msgspec
+import pytest
 
 from marimo._runtime.commands import (
+    CreateNotebookCommand,
     ExecuteCellCommand,
-    ExecuteCellsCommand,
     HTTPRequest,
+    UpdateUIElementCommand,
 )
 from marimo._runtime.runtime import Kernel
 from marimo._utils import async_path
@@ -492,45 +495,57 @@ def _http_request_with_headers(headers: dict[str, str]) -> HTTPRequest:
     )
 
 
-class TestTraceContextPropagation:
-    @staticmethod
-    async def test_handle_message_attaches_request_trace_context(
-        k: Kernel,
-    ) -> None:
-        """The kernel links spans to the trace carried by the request."""
-        headers = {
-            "traceparent": (
-                "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
-            )
-        }
-        command = ExecuteCellsCommand(
-            execution_requests=[
-                ExecuteCellCommand(
-                    cell_id="0",
-                    code="x = 1",
-                    request=_http_request_with_headers(headers),
-                )
-            ],
-            request=_http_request_with_headers(headers),
+_HANDSHAKE_HEADERS = {
+    "traceparent": "00-11111111111111111111111111111111-0000000000000001-01",
+    "baggage": "workflow=handshake",
+}
+_HOST_PARENT = "00-22222222222222222222222222222222-0000000000000002-01"
+
+
+@pytest.mark.requires("opentelemetry")
+@pytest.mark.parametrize(
+    ("headers", "carrier", "expected_parent", "expected_workflow"),
+    [
+        (None, msgspec.UNSET, 0, None),
+        (_HANDSHAKE_HEADERS, msgspec.UNSET, 1, "handshake"),
+        (_HANDSHAKE_HEADERS, {"baggage": "workflow=host"}, 1, "host"),
+        (
+            _HANDSHAKE_HEADERS,
+            {"traceparent": "invalid", "baggage": "workflow=host"},
+            1,
+            "host",
+        ),
+        (_HANDSHAKE_HEADERS, {"traceparent": _HOST_PARENT}, 2, None),
+    ],
+)
+async def test_kernel_startup_trace_context(
+    k: Kernel,
+    monkeypatch: pytest.MonkeyPatch,
+    headers: dict[str, str] | None,
+    carrier: dict[str, str] | msgspec.UnsetType,
+    expected_parent: int,
+    expected_workflow: str | None,
+) -> None:
+    from opentelemetry import baggage, trace
+
+    monkeypatch.setattr("marimo._tracer._TRACING_AVAILABLE", True)
+    command = CreateNotebookCommand(
+        execution_requests=(),
+        cell_ids=(),
+        set_ui_element_value_request=UpdateUIElementCommand(
+            object_ids=[], values=[]
+        ),
+        auto_run=True,
+        request=_http_request_with_headers(headers) if headers else None,
+        trace_context=carrier,
+    )
+
+    async def on_start(_command: CreateNotebookCommand) -> None:
+        assert (
+            trace.get_current_span().get_span_context().span_id
+            == expected_parent
         )
+        assert baggage.get_baggage("workflow") == expected_workflow
 
-        with patch(
-            "marimo._runtime.runtime.attach_trace_context"
-        ) as mock_attach:
-            await k.handle_message(command)
-
-        mock_attach.assert_called_once_with(headers)
-
-    @staticmethod
-    async def test_handle_message_without_request(k: Kernel) -> None:
-        """Commands without a request pass no headers (no-op propagation)."""
-        command = ExecuteCellsCommand(
-            execution_requests=[ExecuteCellCommand(cell_id="0", code="x = 1")]
-        )
-
-        with patch(
-            "marimo._runtime.runtime.attach_trace_context"
-        ) as mock_attach:
-            await k.handle_message(command)
-
-        mock_attach.assert_called_once_with(None)
+    k.router.register(CreateNotebookCommand, on_start)
+    await k.handle_message(command)

@@ -3036,10 +3036,13 @@ class Kernel:
         acquiring an RLock costs ~100ns so the overhead is negligible.
         """
         http_request = getattr(request, "request", None)
-        headers = request.trace_context or getattr(
-            http_request, "headers", None
-        )
-        with self.lock_globals(), attach_trace_context(headers):
+        with (
+            self.lock_globals(),
+            attach_trace_context(
+                request.trace_context or None,
+                fallback_headers=getattr(http_request, "headers", None),
+            ),
+        ):
             LOGGER.debug(
                 "Handling control request: %s", type(request).__name__
             )

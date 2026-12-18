@@ -89,10 +89,10 @@ span. If none is active, it extracts the context from incoming headers (W3C
 `traceparent`, `tracestate`, and `baggage` by default).
 
 `route_control_request` captures the current context on each queued command,
-including those without HTTP headers. If no context was captured, the kernel
-checks the request headers, including WebSocket handshake headers during
-notebook startup. Merged updates use the latest context per UI batch or
-widget model.
+including those without HTTP headers. If the captured context lacks a valid
+parent span, the kernel checks the request headers. This preserves both the
+WebSocket handshake parent and host-supplied baggage during notebook startup.
+Merged updates use the latest context per UI batch or widget model.
 
 See the [FastAPI example](../docs/guides/deploying/programmatically.md#opentelemetry-tracing)
 for provider setup and `MARIMO_TRACING_BAGGAGE_KEYS`.

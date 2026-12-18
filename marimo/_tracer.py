@@ -368,10 +368,21 @@ def capture_trace_context() -> dict[str, str] | None:
         return None
 
 
+def _extract_context(headers: Mapping[str, str], base: Context) -> Context:
+    from opentelemetry.propagate import extract
+
+    try:
+        return extract(carrier=dict(headers), context=base)
+    except Exception as e:
+        LOGGER.debug("Failed to extract trace context", exc_info=e)
+        return base
+
+
 @contextmanager
 def attach_trace_context(
     headers: Mapping[str, str] | None,
     *,
+    fallback_headers: Mapping[str, str] | None = None,
     inherit_current: bool = False,
 ) -> Iterator[None]:
     """Attach context from a queued command or incoming request headers.
@@ -379,23 +390,32 @@ def attach_trace_context(
     A request can inherit the ASGI host's baggage. Queued commands start
     from a fresh context so unrelated worker baggage cannot cross requests.
     """
+    if not headers:
+        headers, fallback_headers = fallback_headers, None
     if not headers or not is_tracing_enabled():
         yield
         return
 
     try:
-        from opentelemetry import context as otel_context
-        from opentelemetry.propagate import extract
+        from opentelemetry import context as otel_context, trace
 
-        ctx = (
+        base = (
             otel_context.get_current()
             if inherit_current
             else otel_context.Context()
         )
-        try:
-            ctx = extract(carrier=dict(headers), context=ctx)
-        except Exception as e:
-            LOGGER.debug("Failed to extract trace context", exc_info=e)
+        ctx = _extract_context(headers, base)
+        # WebSocket middleware may supply baggage without starting a span.
+        if (
+            fallback_headers
+            and not trace.get_current_span(ctx).get_span_context().is_valid
+        ):
+            fallback = _extract_context(
+                fallback_headers, otel_context.Context()
+            )
+            ctx = trace.set_span_in_context(
+                trace.get_current_span(fallback), ctx
+            )
         token = otel_context.attach(ctx)
     except Exception as e:
         LOGGER.debug("Failed to attach trace context", exc_info=e)
