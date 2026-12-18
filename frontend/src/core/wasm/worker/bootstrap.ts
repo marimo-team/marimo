@@ -158,7 +158,7 @@ export class DefaultWasmController implements WasmController {
 
       def create_session_resources():
         session, bridge = create_session(
-          filename="${nbFilename}",
+          filename=${JSON.stringify(nbFilename)},
           query_params=js.query_params.to_py(),
           user_config=js.user_config.to_py(),
         )
@@ -191,7 +191,7 @@ export class DefaultWasmController implements WasmController {
           bridge = None
           gc.collect()
 
-        with open("${nbFilename}", "r") as f:
+        with open(${JSON.stringify(nbFilename)}, "r") as f:
           packages = session.find_packages(f.read())
 
         return bridge, init, packages, stop

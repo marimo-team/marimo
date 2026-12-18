@@ -4,6 +4,7 @@
 
 import { dequal as isEqual } from "dequal";
 import { atom } from "jotai";
+import { workspaceVersionAtom } from "../wasm/state";
 import { type LayoutState, layoutStateAtom } from "../layout/state";
 import {
   activeDocumentModelAtom,
@@ -34,7 +35,10 @@ export const needsSaveAtom = atom((get) => {
   if (document === null) {
     return false;
   }
-  if (document.revision.etag !== document.revision.saved_etag) {
+  if (
+    get(workspaceVersionAtom) !== 0 ||
+    document.revision.etag !== document.revision.saved_etag
+  ) {
     return true;
   }
   const model = get(activeDocumentModelAtom);
