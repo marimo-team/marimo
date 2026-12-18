@@ -4953,6 +4953,18 @@ components:
           enum:
           - relaxed
           - strict
+        gui_event_loop:
+          anyOf:
+          - enum:
+            - qt
+          - type: 'null'
+          default: null
+          description: integrate a GUI toolkit's event loop with the kernel, so that
+            windows opened by GUI libraries (Qt, and libraries built on it such as
+            napari or MNE-Python) stay responsive while the kernel is idle. Currently
+            only `"qt"` is supported; it requires `qasync` and a Qt binding (e.g.
+            PySide6) to be installed in the kernel's environment. Only supported when
+            editing a notebook, not when running as an application.
         on_cell_change:
           default: autorun
           description: if `lazy`, cells will be marked stale when their ancestors
@@ -5027,6 +5039,7 @@ components:
       - default_auto_download
       - default_csv_encoding
       - show_tracebacks
+      - gui_event_loop
       - cache_cells
       - pin_modules
       title: RuntimeConfig

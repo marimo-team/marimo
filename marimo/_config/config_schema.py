@@ -15,6 +15,7 @@ from marimo._config.types import (
     CopilotMode,
     ExecutionType,
     ExportType,
+    GuiEventLoopType,
     OnCellChangeType,
     SqlOutputType,
     StoreKey,
@@ -227,6 +228,12 @@ class RuntimeConfig(Config, kw_only=True):
             extra={"cli_flag": ["--show-tracebacks", "--no-show-tracebacks"]},
         ),
     ] = False
+    gui_event_loop: Annotated[
+        GuiEventLoopType | None,
+        Meta(
+            description="integrate a GUI toolkit's event loop with the kernel, so that windows opened by GUI libraries (Qt, and libraries built on it such as napari or MNE-Python) stay responsive while the kernel is idle. Currently only `\"qt\"` is supported; it requires `qasync` and a Qt binding (e.g. PySide6) to be installed in the kernel's environment. Only supported when editing a notebook, not when running as an application."
+        ),
+    ] = None
     execution_type: Annotated[
         ExecutionType | UnsetType,
         Meta(description="Cell declaration handling: relaxed or strict."),
