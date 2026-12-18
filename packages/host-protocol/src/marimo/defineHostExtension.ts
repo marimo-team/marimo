@@ -21,9 +21,7 @@ export function defineHostExtension<
     name,
     ...defineFeature({
       groups: [group],
-      objects: [
-        { kind: name, schema: record, streams: ["notebook"], removable: false },
-      ],
+      objects: [{ kind: name, put: record, streams: ["notebook"] }],
     }),
   };
 }

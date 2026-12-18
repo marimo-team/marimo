@@ -3,6 +3,7 @@
 import type { Effect, Stream } from "effect";
 import type { HttpApiClient } from "effect/http-api";
 import { expectTypeOf } from "vitest";
+import { defineFeature } from "../experimental/defineFeature.ts";
 import type * as Host from "../Host.ts";
 import type * as Notebook from "../Notebook.ts";
 import * as S from "../Schemas.ts";
@@ -82,3 +83,15 @@ export function checkEventNarrowing(
 void S.ReadyEvent;
 // @ts-expect-error Event envelopes are private.
 void S.HostMessage;
+
+const runtime = {
+  kind: "runtime",
+  streams: ["notebook"],
+  put: S.Runtime,
+} as const;
+// @ts-expect-error A leftover removable flag would silently drop runtime.removed.
+defineFeature({ objects: [{ ...runtime, removable: true }] });
+// @ts-expect-error Removal requires an id on the full record.
+defineFeature({ objects: [{ ...runtime, put: S.Document, delete: true }] });
+// @ts-expect-error A patch must identify the record it changes.
+defineFeature({ objects: [{ ...runtime, patch: S.Document }] });

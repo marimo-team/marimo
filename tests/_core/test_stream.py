@@ -223,21 +223,21 @@ def test_custom_events_are_on_the_notebook_stream_only(
 
 def test_every_body_has_a_kind_a_stream_and_a_typed_event() -> None:
     for body_type in get_args(protocol.events.Body):
-        kind = body_type.__name__.lower()
-        event = Stream().publish(
-            _blank(body_type),
-            notebook_id=protocol.NotebookId("n1"),
-        )
-        assert type(event.event).__name__ == f"{body_type.__name__}Event"
-        assert event_name(event.event) == kind
-        wrapper = type(event.event.data)
-        assert wrapper.__name__ == f"{body_type.__name__}Message"
-        assert kind in {
-            field.name for field in msgspec.structs.fields(wrapper)
-        }
+        body = _blank(body_type)
+        assert isinstance(body, protocol.events.Body)
+        event = Stream().publish(body, notebook_id=protocol.NotebookId("n1"))
+        assert isinstance(event.event, protocol.events.RecordEvent)
+        name = event_name(event.event)
+        kind = name.rsplit(".", 1)[0]
+        if name == kind:
+            assert kind == body_type.__name__.lower()
+            assert type(event.event).__name__ == f"{body_type.__name__}Event"
+            wrapper = type(event.event.data)
+            assert wrapper.__name__ == f"{body_type.__name__}Message"
+            assert getattr(event.event.data, kind) == body
         assert event.wanted({kind})
         assert not event.wanted({"unknown"})
-        assert event.event.record == _blank(body_type)
+        assert event.event.record == body
         assert event.visible_in(None) == (
             kind in {"host", "project", "notebook", "runtime", "attachment"}
         )
@@ -260,6 +260,20 @@ def test_removals_preserve_scope_and_type_filters(
     assert not event.visible_in("n2")
     assert event.wanted({kind})
     assert not event.wanted({"host"})
+
+
+def test_patches_follow_the_object_kind() -> None:
+    class Patched(protocol.RunEvent, frozen=True, tag="run.patched"):
+        pass
+
+    message = _blank(protocol.RunMessage)
+    assert isinstance(message, protocol.RunMessage)
+    event = RoutedEvent(
+        Patched(message), notebook_id=protocol.NotebookId("n1")
+    )
+    assert event.wanted({"run"})
+    assert not event.wanted({"run.patched"})
+    assert not event.wanted({"runtime"})
 
 
 def test_extension_type_filters_preserve_the_full_wire_name() -> None:
