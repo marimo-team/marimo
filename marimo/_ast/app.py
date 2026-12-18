@@ -66,9 +66,6 @@ from marimo._types.ids import CellId_t
 
 if TYPE_CHECKING:
     from types import FrameType, TracebackType
-    from typing import TypeGuard
-
-    from typing_extensions import TypeIs
 
     from marimo._messaging.notebook.document import NotebookCell
     from marimo._messaging.notification import HumanReadableStatus
@@ -78,6 +75,7 @@ if TYPE_CHECKING:
 P = ParamSpec("P")
 R = TypeVar("R")
 Fn: TypeAlias = Callable[P, R]
+F = TypeVar("F", bound=Fn[..., object])
 Cls = TypeVar("Cls", bound=type)
 LOGGER = _loggers.marimo_logger()
 
@@ -406,31 +404,21 @@ class App:
         )
 
     @overload
-    def function(  # type: ignore[overload-overlap]
-        self, func: Callable[P, TypeIs[R]]
-    ) -> Callable[P, TypeIs[R]]: ...
+    def function(self, func: F) -> F: ...
 
     @overload
-    def function(
-        self, func: Callable[P, TypeGuard[R]]
-    ) -> Callable[P, TypeGuard[R]]: ...
-
-    @overload
-    def function(self, func: Fn[P, R]) -> Fn[P, R]: ...
-
-    @overload
-    def function(self, **kwargs: Any) -> Callable[[Fn[P, R]], Fn[P, R]]: ...
+    def function(self, **kwargs: Any) -> Callable[[F], F]: ...
 
     def function(
         self,
-        func: Fn[P, R] | None = None,
+        func: F | None = None,
         *,
         column: int | None = None,
         disabled: bool = False,
         hide_code: bool = False,
         expand_output: bool = False,
         **kwargs: Any,
-    ) -> Fn[P, R] | Callable[[Fn[P, R]], Fn[P, R]]:
+    ) -> F | Callable[[F], F]:
         """A decorator to wrap a callable function into a marimo cell.
 
         This decorator can be called with or without parentheses. Each of the
@@ -465,7 +453,7 @@ class App:
         del kwargs
 
         return cast(
-            Fn[P, R] | Callable[[Fn[P, R]], Fn[P, R]],
+            F | Callable[[F], F],
             self._cell_manager.cell_decorator(
                 func,
                 column,
