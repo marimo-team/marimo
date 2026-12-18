@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from anyio.lowlevel import checkpoint
 
+from marimo import _loggers
 from marimo._ai._tools.types import CodeExecutionResult
 from marimo._code_mode.screenshot_meta import (
     SCREENSHOT_AUTH_TOKEN_KEY,
@@ -47,6 +48,7 @@ if TYPE_CHECKING:
     from marimo._session.session import Session
     from marimo._types.encodable import Encodable
 
+LOGGER = _loggers.marimo_logger()
 
 EXECUTION_TIMEOUT = (
     30.0  # seconds — used only by wait(); stream() has no timeout
@@ -504,19 +506,29 @@ async def execute_scratchpad(
                         ),
                         http_request=http_req,
                     )
-                session.put_control_request(command, from_consumer_id=None)
-            except BaseException:
+                session.put_control_request(
+                    command, from_consumer_id=None, require_queue=True
+                )
+            except Exception:
                 runs.discard(run_id)
-                raise
-            try:
-                yield listener
-            except BaseException:
-                runs.cancel(run_id, "response closed")
-                raise
-            if listener.timed_out:
-                runs.cancel(run_id, "timeout")
+                LOGGER.exception("Failed to submit scratchpad command")
+                listener.fail(
+                    "Could not submit the code to the kernel. Check before retrying."
+                )
             else:
-                runs.discard(run_id)
+                try:
+                    yield listener
+                except BaseException:
+                    runs.cancel(run_id, "response closed")
+                    raise
+                if listener.timed_out:
+                    runs.cancel(run_id, "timeout")
+                else:
+                    runs.discard(run_id)
+                return
+
+        # A failed submission cannot produce more notifications.
+        yield listener
 
 
 def timeout_message(timeout: float) -> str:
