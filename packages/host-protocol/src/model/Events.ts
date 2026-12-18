@@ -130,8 +130,13 @@ const ReadyEvent = event("ready", Schema.Record(Schema.String, Schema.Never), {
 type Changed<O> = O extends ObjectDefinition
   ? ReturnType<typeof changed<O["kind"], O["put"]>>
   : never;
-type Removed<O> = O extends RemovableObjectDefinition
-  ? ReturnType<typeof removed<O["kind"], O["put"]["fields"]["id"]>>
+// A runtime boolean can enable removals. An omitted flag indexes to never.
+type Removed<O> = O extends ObjectDefinition & {
+  readonly put: RemovableObjectDefinition["put"];
+}
+  ? true extends O["delete" & keyof O]
+    ? ReturnType<typeof removed<O["kind"], O["put"]["fields"]["id"]>>
+    : never
   : never;
 type Patched<O> = O extends ObjectDefinition & {
   readonly patch: Schema.Constraint;
