@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Any, cast
+from typing import Any, Literal, cast
 from unittest.mock import Mock
 
 import narwhals.stable.v2 as nw
@@ -1190,82 +1190,40 @@ class TestTransformHandler:
 
     @staticmethod
     @pytest.mark.parametrize(
-        ("df", "expected"),
-        [
-            *zip(
-                create_test_dataframes(
-                    {"A": [1, 2, 3, None], "B": [4, 5, 6, 7]},
-                    exclude=["ibis"],
-                ),
-                create_test_dataframes({"A": [3], "B": [6]}, exclude=["ibis"]),
-                strict=False,
-            ),
-        ],
+        "df",
+        create_dataframes({"A": [1, 2, 3, None], "row_id": [0, 1, 2, 3]}),
     )
-    def test_filter_rows_not_in_operator_with_nulls(
-        df: DataFrameType, expected: DataFrameType
-    ) -> None:
-        # not_in with None in value should exclude rows where A is 1, 2, or null
-        transform = FilterRowsTransform(
-            type=TransformType.FILTER_ROWS,
-            operation="keep_rows",
-            where=FilterGroup(
-                type="group",
-                operator="and",
-                children=[
-                    FilterCondition(
-                        type="condition",
-                        column_id="A",
-                        operator="not_in",
-                        value=[1, 2, None],
-                    )
-                ],
-            ),
-        )
-        result = apply(df, transform)
-        assert_frame_equal(result, expected)
-
-    @staticmethod
     @pytest.mark.parametrize(
-        ("df", "expected"),
+        ("values", "matching", "remaining"),
         [
-            *zip(
-                create_test_dataframes(
-                    {"A": [1, 2, 3, None], "B": [4, 5, 6, 7]},
-                    exclude=["ibis"],
-                ),
-                create_test_dataframes(
-                    {"A": [3, None], "B": [6, 7]}, exclude=["ibis"]
-                ),
-                strict=False,
-            ),
+            ([], [], [0, 1, 2, 3]),
+            ([None], [3], [0, 1, 2]),
+            ([1, 2], [0, 1], [2, 3]),
+            ([1, 2, None], [0, 1, 3], [2]),
         ],
+        ids=["empty", "null-only", "non-null", "mixed"],
     )
-    def test_filter_rows_not_in_operator_keep_nulls(
-        df: DataFrameType, expected: DataFrameType
+    @pytest.mark.parametrize("operator", ["in", "not_in"])
+    @pytest.mark.parametrize("operation", ["keep_rows", "remove_rows"])
+    def test_filter_rows_membership_with_nulls(
+        df: DataFrameType,
+        values: list[int | None],
+        matching: list[int],
+        remaining: list[int],
+        operator: Literal["in", "not_in"],
+        operation: Literal["keep_rows", "remove_rows"],
     ) -> None:
-        # not_in WITHOUT None in value should keep null rows (only exclude 1 and 2)
+        condition = FilterCondition("A", operator, value=values)
         transform = FilterRowsTransform(
             type=TransformType.FILTER_ROWS,
-            operation="keep_rows",
-            where=FilterGroup(
-                type="group",
-                operator="and",
-                children=[
-                    FilterCondition(
-                        type="condition",
-                        column_id="A",
-                        operator="not_in",
-                        value=[1, 2],
-                    )
-                ],
-            ),
+            operation=operation,
+            where=FilterGroup(children=(condition,)),
         )
-        result = apply(df, transform)
-        if nw.dependencies.is_pandas_dataframe(result):
-            assert_frame_equal_with_nans(result, expected)
-        else:
-            assert_frame_equal(result, expected)
+        result = collect_df(apply(df, transform))
+        if operator == "not_in":
+            matching, remaining = remaining, matching
+        expected = matching if operation == "keep_rows" else remaining
+        assert result.get_column("row_id").to_list() == expected
 
     @staticmethod
     @pytest.mark.parametrize(

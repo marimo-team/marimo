@@ -473,11 +473,14 @@ def test_temporal_filter_history_matches_runtime() -> None:
     pd.testing.assert_frame_equal(namespace["df_next"], df)
 
 
+_STRING_FILTER_BACKENDS = ["pandas-object", "pandas-string", "polars", "ibis"]
+
+
 def _assert_string_filter_matches_runtime(
     backend: str,
     strings: list[str | None],
     operator: Operator,
-    value: str,
+    value: str | tuple[str | None, ...] | None,
     negate: bool,
     operation: Literal["keep_rows", "remove_rows"],
 ) -> None:
@@ -507,9 +510,54 @@ def _assert_string_filter_matches_runtime(
     )
 
 
+@pytest.mark.parametrize("backend", _STRING_FILTER_BACKENDS)
+@pytest.mark.parametrize("operator", ["in", "not_in"])
 @pytest.mark.parametrize(
-    "backend", ["pandas-object", "pandas-string", "polars", "ibis"]
+    "value",
+    [(), (None,), ("apple",), ("apple", None)],
+    ids=["empty", "null-only", "non-null", "mixed"],
 )
+@pytest.mark.parametrize("negate", [False, True])
+@pytest.mark.parametrize("operation", ["keep_rows", "remove_rows"])
+def test_print_code_membership_with_nulls(
+    backend: str,
+    operator: Operator,
+    value: tuple[str | None, ...],
+    negate: bool,
+    operation: Literal["keep_rows", "remove_rows"],
+) -> None:
+    _assert_string_filter_matches_runtime(
+        backend,
+        ["apple", None, "", "pear"],
+        operator,
+        value,
+        negate,
+        operation,
+    )
+
+
+def test_print_code_pandas_membership_with_missing_values() -> None:
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame({"x": [1, None, 2]})
+    _assert_filter_matches_runtime(
+        {"pd": pd, "df": df}, FilterCondition("x", "not_in", value=(1, None))
+    )
+
+
+@pytest.mark.parametrize("backend", _STRING_FILTER_BACKENDS)
+@pytest.mark.parametrize("negate", [False, True])
+@pytest.mark.parametrize("operation", ["keep_rows", "remove_rows"])
+def test_print_code_is_empty_with_nulls(
+    backend: str,
+    negate: bool,
+    operation: Literal["keep_rows", "remove_rows"],
+) -> None:
+    _assert_string_filter_matches_runtime(
+        backend, [None, "", "apple"], "is_empty", None, negate, operation
+    )
+
+
+@pytest.mark.parametrize("backend", _STRING_FILTER_BACKENDS)
 @pytest.mark.parametrize(
     "operator", ["contains", "regex", "starts_with", "ends_with"]
 )
@@ -533,9 +581,7 @@ def test_print_code_string_filters_with_nulls(
     )
 
 
-@pytest.mark.parametrize(
-    "backend", ["pandas-object", "pandas-string", "polars", "ibis"]
-)
+@pytest.mark.parametrize("backend", _STRING_FILTER_BACKENDS)
 @given(
     strings=st.lists(
         st.one_of(st.none(), st.text(alphabet="abc .", max_size=10)),
