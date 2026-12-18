@@ -1236,6 +1236,21 @@ class TestRunScratchpadCode:
         assert session.interrupt_count == 0
 
     @pytest.mark.asyncio
+    async def test_completion_at_deadline_still_flushes_console(self) -> None:
+        session = _FakeSession(auto_complete=False)
+        async with execute_scratchpad(
+            session.as_session(), code="pass", caller="sidebar"
+        ) as listener:
+            asyncio.get_running_loop().call_soon(
+                session.notify, _completed_run(session.run_id)
+            )
+            with patch(
+                "marimo._server.scratchpad.asyncio", wraps=asyncio
+            ) as clock:
+                assert await listener.wait(timeout=0)
+                clock.sleep.assert_called_once_with(0.05)
+
+    @pytest.mark.asyncio
     async def test_timeout_interrupts_only_the_running_sidebar_call(
         self,
     ) -> None:
