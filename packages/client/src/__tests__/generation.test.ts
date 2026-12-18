@@ -43,8 +43,12 @@ it.each(["stable", "catalog feature"] as const)(
         import { defineFeature } from "./src/experimental/defineFeature.ts";
         import { features } from "./src/experimental/index.ts";
         import { referencePolicy } from "./src/Host.ts";
-        const badge = Schema.Struct({ label: Schema.String }).annotate({ identifier: "Badge" });
-        const feature = defineFeature({ objects: [{ kind: "badge", schema: badge, streams: ["catalog"], removable: false }] });
+        const id = Schema.String.pipe(Schema.brand("BadgeId")).annotate({ identifier: "BadgeId" });
+        const badge = Schema.Struct({ id, label: Schema.String }).annotate({ identifier: "Badge" });
+        const award = Schema.Struct({ id, recipient: Schema.String }).annotate({ identifier: "Award" });
+        const feature = defineFeature({ objects: [{
+          kind: "project.badge", put: badge, streams: ["catalog"], post: award,
+        }] });
         console.log(JSON.stringify(OpenApi.fromApi(makeHostContract([...features, feature]).Api, { referencePolicy })));
       `,
               ],
@@ -56,6 +60,15 @@ it.each(["stable", "catalog feature"] as const)(
         stdio: "pipe",
       });
       if (selection === "catalog feature") {
+        NodeFs.writeFileSync(
+          NodePath.join(output, "selection.ts"),
+          `
+          import type { StreamEvent } from "./transport/stream.ts";
+          const name = "project.badge.posted" satisfies StreamEvent<"project.badge">["event"];
+          // @ts-expect-error A project subscription excludes project.badge events.
+          name satisfies StreamEvent<"project">["event"];
+          `,
+        );
         NodeFs.copyFileSync(
           NodePath.join(root, "tsconfig.json"),
           NodePath.join(project, "tsconfig.json"),
@@ -67,7 +80,7 @@ it.each(["stable", "catalog feature"] as const)(
             "-p",
             project,
           ],
-          { stdio: "pipe" },
+          { stdio: "inherit" },
         );
       }
       const kinds = NodeUrl.pathToFileURL(
@@ -96,12 +109,23 @@ it.each(["stable", "catalog feature"] as const)(
       const catalogEvents = [];
       catalog.subscribe(event => catalogEvents.push(event.event));
       const stream = new EventStream({}, notebookKinds);
+      const projects = new EventStream({ kinds: ["project"] }, catalogKinds);
+      const projectEvents = [];
+      projects.subscribe(event => projectEvents.push(event.event));
       const received = [];
       stream.subscribe(event => received.push(event));
-      const badge = { event: "badge", data: { badge: { label: "new" } } };
-      catalog.receive(badge);
-      stream.receive(badge);
-      assert.deepEqual(catalogEvents, ${selection === "stable" ? "[]" : '["badge"]'});
+      const badge = { event: "project.badge", data: { "project.badge": { id: "b1", label: "new" } } };
+      const awarded = {
+        event: "project.badge.posted", id: "42",
+        data: { message: { id: "b1", recipient: "A" }, time: "2026-12-18T09:00:00Z" },
+      };
+      for (const target of [catalog, projects, stream]) {
+        target.receive(badge);
+        target.receive(awarded);
+      }
+      assert(!catalogKinds.includes(awarded.event));
+      assert.deepEqual(catalogEvents, ${selection === "stable" ? "[]" : "[badge.event, awarded.event]"});
+      assert.deepEqual(projectEvents, []);
       assert.deepEqual(received, []);
       const unknown = ${selection === "stable" ? '"analysis"' : '"future"'};
       stream.receive({ event: unknown, data: {} });
