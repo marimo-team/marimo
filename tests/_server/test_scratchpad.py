@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 from unittest.mock import MagicMock, patch
 
+import msgspec
 import pytest
 from inline_snapshot import snapshot
 
@@ -237,8 +238,11 @@ class _FakeSession:
 
     @property
     def run_id(self) -> str:
-        command = self.control_requests[0]
-        assert isinstance(command, ExecuteScratchpadCommand)
+        command = next(
+            cmd
+            for cmd in reversed(self.control_requests)
+            if isinstance(cmd, ExecuteScratchpadCommand)
+        )
         assert command.run_id is not None
         return command.run_id
 
@@ -264,12 +268,13 @@ class _FakeSession:
         if not isinstance(req, ExecuteScratchpadCommand):
             return
         self.submitted.set()
-        for notif in self._pre_complete_notifs:
+        pending, self._pre_complete_notifs = self._pre_complete_notifs, []
+        for notif in pending:
             if (
                 isinstance(notif, (CellNotification, ExecutionNotification))
                 and notif.run_id is None
             ):
-                notif.run_id = req.run_id
+                notif = msgspec.structs.replace(notif, run_id=req.run_id)
             self.notify(notif)
         if self._auto_complete:
             self.notify(
@@ -903,10 +908,12 @@ class TestRunScratchpadCode:
         every code-mode tool call hangs ~30s before timing out."""
         session = _FakeSession()
         session.app_file_manager.path = path
+        request = _build_request()
+        request.scope["meta"] = {"trace": "original"}
 
         result = await run_scratchpad_code(
             session.as_session(),
-            _build_request(),
+            request,
             code="x = 1",
             server_url="http://localhost:1234",
             auth_token="fake-token",
@@ -920,6 +927,14 @@ class TestRunScratchpadCode:
             "http://localhost:1234"
         )
         assert cmd.request.meta[SCREENSHOT_AUTH_TOKEN_KEY] == "fake-token"
+        assert cmd.request.meta["trace"] == "original"
+        _, initialization = session.instantiate_calls[0]
+        assert initialization is not None
+        assert (
+            initialization.meta
+            == request.scope["meta"]
+            == {"trace": "original"}
+        )
         assert cmd.request.meta[SCREENSHOT_FILE_KEY] == (
             path or session.initialization_id
         )
@@ -1006,6 +1021,31 @@ class TestRunScratchpadCode:
         )
 
         assert lock_held == [True]
+
+    @pytest.mark.asyncio
+    async def test_slow_reader_does_not_extend_the_console_flush(self) -> None:
+        session = _FakeSession()
+        async with execute_scratchpad(
+            session.as_session(), code="pass", caller="pair"
+        ) as listener:
+
+            def write(text: str) -> None:
+                session.notify(
+                    CellNotification(
+                        cell_id=SCRATCH_CELL_ID,
+                        run_id=session.run_id,
+                        console=CellOutput.stdout(text),
+                    )
+                )
+
+            write("buffered")
+            stream = listener.stream()
+            assert _parse_sse(await anext(stream)) == (
+                "stdout",
+                {"data": "buffered"},
+            )
+            write("after the flush")
+            assert [event async for event in stream] == []
 
     @pytest.mark.asyncio
     async def test_disconnect_and_lock_release_in_same_turn(self) -> None:

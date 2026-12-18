@@ -69,6 +69,14 @@ class KernelManager(Protocol):
     kernel_task: ProcessLike | threading.Thread | None
     mode: SessionMode
 
+    @property
+    def supports_scratchpad_cancellation(self) -> bool:
+        """Whether the kernel tags scratchpad events and cancels queued runs by ID.
+
+        Interrupting running code is a separate operation.
+        """
+        ...
+
     async def start_kernel(self) -> None:
         """Start the kernel process or thread."""
         ...

@@ -308,13 +308,7 @@ class SessionImpl(Session):
 
     @property
     def supports_scratchpad_cancellation(self) -> bool:
-        from marimo._session.managers.ipc import IPCKernelManagerImpl
-
-        manager = self._kernel_manager
-        return (
-            not isinstance(manager, IPCKernelManagerImpl)
-            or manager.supports_scratchpad_cancellation
-        )
+        return self._kernel_manager.supports_scratchpad_cancellation
 
     def _bind_notebook_sandbox(self) -> None:
         from marimo._config.settings import GLOBAL_SETTINGS

@@ -109,6 +109,10 @@ class KernelManagerImpl(KernelManager):
         self._read_conn: TypedConnection[KernelMessage] | None = None
         self._virtual_file_storage = virtual_file_storage
 
+    @property
+    def supports_scratchpad_cancellation(self) -> bool:
+        return True
+
     async def start_kernel(self) -> None:
         # We use a process in edit mode so that we can interrupt the app
         # with a SIGINT; we don't mind the additional memory consumption,

@@ -654,6 +654,7 @@ async def test_session() -> None:
     # Assert startup
     assert session.room.main_consumer == session_consumer
     assert session._kernel_manager == kernel_manager
+    assert session.supports_scratchpad_cancellation is True
     session_consumer.on_attach.assert_called_once()
     assert session_consumer.on_detach.call_count == 0
     assert session.connection_state() == ConnectionState.OPEN
@@ -681,11 +682,13 @@ async def test_session_close_finishes_active_and_cancelled_scratchpads() -> (
     consumer = MagicMock()
     consumer.connection_state.return_value = ConnectionState.OPEN
     queue_manager = MagicMock()
+    kernel_manager = MagicMock(spec=KernelManagerImpl)
+    kernel_manager.supports_scratchpad_cancellation = True
     session = SessionImpl(
         session_view=SessionView(),
         initialization_id=session_id,
         session_consumer=consumer,
-        kernel_manager=MagicMock(spec=KernelManagerImpl),
+        kernel_manager=kernel_manager,
         app_file_manager=AppFileManager.from_app(InternalApp(App())),
         config_manager=get_default_config_manager(current_path=None),
         ttl_seconds=None,
