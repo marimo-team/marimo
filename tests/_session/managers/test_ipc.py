@@ -531,7 +531,6 @@ def test_launch_kernel_handshake_reports_identity(
         ("output", True),
         ("legacy", False),
         ("legacy", True),
-        ("legacy-unsupported", True),
     ],
 )
 async def test_startup_owns_kernel_process_and_pipes(
@@ -597,7 +596,7 @@ async def test_startup_owns_kernel_process_and_pipes(
     )
     output_ready = tmp_path / "output-ready"
     handshake_ready = tmp_path / "handshake-ready"
-    successful_startup = outcome in ("output", "legacy", "legacy-unsupported")
+    successful_startup = outcome in ("output", "legacy")
     if successful_startup:
         child_code = "import sys; sys.stdout.write('x' * 131072)"
         ready = "KERNEL_READY"
@@ -640,11 +639,6 @@ async def test_startup_owns_kernel_process_and_pipes(
             "marimo._session.managers.ipc.has_marimo_installed",
             AsyncMock(return_value=True),
         )
-        if outcome == "legacy-unsupported":
-            monkeypatch.setattr(
-                "marimo._session.managers.ipc.probe_scratchpad_cancellation",
-                AsyncMock(return_value=False),
-            )
         popen = subprocess.Popen
         # Windows cleanup also uses Popen for taskkill; only replace the kernel.
         monkeypatch.setattr(
@@ -692,7 +686,7 @@ async def test_startup_owns_kernel_process_and_pipes(
             handshake_ready.touch()  # noqa: ASYNC240
             await asyncio.wait_for(startup, 5)
             assert manager.supports_scratchpad_cancellation is (
-                outcome == "output" or (configured and outcome == "legacy")
+                outcome == "output"
             )
             output_ready.touch()  # noqa: ASYNC240
             assert manager.kernel_task is not None

@@ -49,7 +49,6 @@ from marimo._server.workspace import SingleFileWorkspace
 from marimo._session import Session
 from marimo._session.consumer import SessionConsumer
 from marimo._session.events import SessionEventBus
-from marimo._session.extensions.extensions import QueueExtension
 from marimo._session.managers import (
     KernelManagerImpl,
     QueueManagerImpl,
@@ -655,7 +654,6 @@ async def test_session() -> None:
     # Assert startup
     assert session.room.main_consumer == session_consumer
     assert session._kernel_manager == kernel_manager
-    assert session.supports_scratchpad_cancellation is True
     session_consumer.on_attach.assert_called_once()
     assert session_consumer.on_detach.call_count == 0
     assert session.connection_state() == ConnectionState.OPEN
@@ -671,50 +669,6 @@ async def test_session() -> None:
     session_consumer.on_attach.assert_called_once()
     session_consumer.on_detach.assert_called_once()
     assert session.connection_state() == ConnectionState.CLOSED
-
-
-async def test_session_close_finishes_active_and_cancelled_scratchpads() -> (
-    None
-):
-    from marimo._runtime.commands import CancelRunCommand
-    from marimo._server.scratchpad import execute_scratchpad
-
-    consumer = MagicMock()
-    consumer.connection_state.return_value = ConnectionState.OPEN
-    queue_manager = MagicMock()
-    kernel_manager = MagicMock(spec=KernelManagerImpl)
-    kernel_manager.supports_scratchpad_cancellation = True
-    session = SessionImpl(
-        session_view=SessionView(),
-        initialization_id=session_id,
-        session_consumer=consumer,
-        kernel_manager=kernel_manager,
-        app_file_manager=AppFileManager.from_app(InternalApp(App())),
-        config_manager=get_default_config_manager(current_path=None),
-        ttl_seconds=None,
-        extensions=[QueueExtension(queue_manager)],
-    )
-    try:
-        session.scratchpad_runs.track("queued", "pair")
-        session.scratchpad_runs.cancel("queued", "response closed")
-        queue_manager.put_control_request.assert_called_once_with(
-            CancelRunCommand(run_id="queued")
-        )
-        assert "queued" in session.scratchpad_runs._runs
-        async with execute_scratchpad(
-            session, code="pass", caller="pair"
-        ) as listener:
-            asyncio.get_running_loop().call_soon(session.close)
-            async with asyncio.timeout(2):
-                events = [event async for event in listener.stream()]
-            assert len(events) == 1
-            assert "Session closed before execution finished" in events[0]
-    finally:
-        session.close()
-
-    assert not session.scratchpad_lock.locked()
-    assert session.connection_state() == ConnectionState.CLOSED
-    assert not session.scratchpad_runs._runs
 
 
 def test_sessions_for_same_file_have_distinct_stable_ids() -> None:
@@ -1880,7 +1834,6 @@ async def test_session_instantiates_only_once_per_kernel(
         object_ids=[], values=[], auto_run=False
     )
     for _ in range(2):
-        queue_manager = MagicMock(spec=QueueManagerImpl)
         session = SessionImpl(
             session_view=SessionView(),
             initialization_id="notebook.py",
@@ -1889,19 +1842,22 @@ async def test_session_instantiates_only_once_per_kernel(
             app_file_manager=AppFileManager.from_app(InternalApp(App())),
             config_manager=get_default_config_manager(current_path=None),
             ttl_seconds=None,
-            extensions=[QueueExtension(queue_manager)],
+            extensions=[],
         )
-        submit = queue_manager.put_control_request
+        received = MagicMock()
+        session._event_bus.emit_received_command = received
         try:
             if fail_first:
-                submit.side_effect = RuntimeError("submission failed")
+                received.side_effect = RuntimeError("submission failed")
                 with pytest.raises(RuntimeError, match="submission failed"):
                     session.instantiate(request, http_request=None)
-                submit.side_effect = None
-                submit.reset_mock()
+                received.side_effect = None
+                received.reset_mock()
             for _ in range(10):
                 session.instantiate(request, http_request=None)
-            submit.assert_called_once()
-            assert isinstance(submit.call_args.args[0], CreateNotebookCommand)
+            received.assert_called_once()
+            assert isinstance(
+                received.call_args.args[1], CreateNotebookCommand
+            )
         finally:
             session.close()

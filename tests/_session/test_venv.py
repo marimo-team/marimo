@@ -15,7 +15,6 @@ from marimo._session._venv import (
     get_configured_venv_python,
     get_kernel_pythonpath,
     has_marimo_installed,
-    probe_scratchpad_cancellation,
 )
 
 
@@ -294,15 +293,3 @@ async def test_check_python_version_compatibility_returns_false_when_mismatch(
 
     monkeypatch.setattr("marimo._session._venv.run_command", mock_run)
     assert await check_python_version_compatibility("/fake/python") is False
-
-
-@pytest.mark.parametrize("error", [OSError, TimeoutError])
-async def test_unavailable_capability_probe_disables_scratchpad(
-    monkeypatch: pytest.MonkeyPatch, error: type[Exception]
-) -> None:
-    from unittest.mock import AsyncMock
-
-    monkeypatch.setattr(
-        "marimo._session._venv.run_command", AsyncMock(side_effect=error)
-    )
-    assert not await probe_scratchpad_cancellation(sys.executable, {})

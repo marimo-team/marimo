@@ -101,23 +101,12 @@ class SessionEventBus:
         self,
         event_name: str,
         call: Callable[[SessionEventListener], None],
-        *,
-        required: SessionEventListener | None = None,
     ) -> None:
         """Dispatch a synchronous event to all listeners."""
-        listeners = list(self._listeners)
-        if required is not None and not any(
-            item is required for item in listeners
-        ):
-            raise RuntimeError(
-                "The required session listener is not subscribed"
-            )
-        for listener in listeners:
+        for listener in list(self._listeners):
             try:
                 call(listener)
             except Exception as e:
-                if listener is required:
-                    raise
                 LOGGER.error(
                     "Error handling %s for listener %s: %s",
                     event_name,
@@ -199,14 +188,11 @@ class SessionEventBus:
         session: Session,
         request: commands.CommandMessage,
         from_consumer_id: ConsumerId | None,
-        *,
-        required: SessionEventListener | None = None,
     ) -> None:
-        """Propagate delivery errors from the required queue to the submitter."""
+        """Emit a received command event."""
         self._emit(
             "received_command",
             lambda listener: listener.on_received_command(
                 session, request, from_consumer_id
             ),
-            required=required,
         )

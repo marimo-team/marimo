@@ -708,14 +708,10 @@ async def run_notebook(
     )
 
     # Run the notebook to completion once
-    try:
-        session.instantiate(
-            InstantiateNotebookRequest(object_ids=[], values=[]),
-            http_request=None,
-        )
-    except Exception:
-        session.close()
-        raise
+    session.instantiate(
+        InstantiateNotebookRequest(object_ids=[], values=[]),
+        http_request=None,
+    )
     await instantiated_event.wait()
     # Hack: yield to give the session view a chance to process the incoming
     # console operations.
