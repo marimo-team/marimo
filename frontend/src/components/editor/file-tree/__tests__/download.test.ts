@@ -3,9 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MockRequestClient } from "@/__mocks__/requests";
 import { requestClientAtom } from "@/core/network/requests";
-import { filenameAtom } from "@/core/saving/file-state";
 import { store } from "@/core/state/jotai";
-import { PyodideRouter } from "@/core/wasm/router";
 import { isWasm } from "@/core/wasm/utils";
 import { downloadBlob, downloadByURL } from "@/utils/download";
 import { downloadFile } from "../download";
@@ -38,10 +36,7 @@ describe("downloadFile", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(isWasm).mockReturnValue(true);
-    vi.spyOn(PyodideRouter, "getFilename").mockReturnValue(null);
     store.set(requestClientAtom, client);
-    store.set(filenameAtom, "notebook.py");
-    client.readCode.mockResolvedValue({ contents: "# current unsaved source" });
     client.sendFileDetails.mockResolvedValue({
       file: {
         id: "file",
@@ -57,39 +52,29 @@ describe("downloadFile", () => {
   });
 
   afterEach(() => {
-    vi.restoreAllMocks();
     store.set(requestClientAtom, null);
-    store.set(filenameAtom, null);
   });
 
-  it.each([
-    ["notebook.py", "/marimo/notebook.py"],
-    ["/marimo/notebook.py", "notebook.py"],
-    ["lessons/example.py", "/marimo/lessons/example.py"],
-    ["/marimo/renamed.py", "/marimo/renamed.py"],
-    [null, "/marimo/notebook.py"],
-  ])("downloads live source for notebook %s at %s", async (filename, path) => {
-    store.set(filenameAtom, filename);
+  it("downloads current notebook contents through the file-details API", async () => {
+    const details = await client.sendFileDetails({
+      path: "/marimo/notebook.py",
+    });
+    client.sendFileDetails.mockClear();
+    client.sendFileDetails.mockResolvedValue({
+      ...details,
+      contents: "# current unsaved source",
+    });
 
-    await downloadFile(path, "download.py");
+    await downloadFile("/marimo/notebook.py", "download.py");
 
-    expect(client.readCode).toHaveBeenCalledOnce();
-    expect(client.sendFileDetails).not.toHaveBeenCalled();
+    expect(client.sendFileDetails).toHaveBeenCalledExactlyOnceWith({
+      path: "/marimo/notebook.py",
+    });
+    expect(client.readCode).not.toHaveBeenCalled();
     expect(downloadBlob).toHaveBeenCalledExactlyOnceWith(
       expect.any(Blob),
       "download.py",
     );
-    expect(await downloadedContents()).toBe("# current unsaved source");
-  });
-
-  it("uses the notebook filename from the WASM URL when unset in state", async () => {
-    store.set(filenameAtom, null);
-    vi.mocked(PyodideRouter.getFilename).mockReturnValue("lesson.py");
-
-    await downloadFile("/marimo/lesson.py", "lesson.py");
-
-    expect(client.readCode).toHaveBeenCalledOnce();
-    expect(client.sendFileDetails).not.toHaveBeenCalled();
     expect(await downloadedContents()).toBe("# current unsaved source");
   });
 
@@ -120,14 +105,15 @@ describe("downloadFile", () => {
     expect(await downloadedContents()).toBe("file contents");
   });
 
-  it("does not fall back to a saved file when reading current source fails", async () => {
-    client.readCode.mockRejectedValueOnce(new Error("Document sync failed"));
+  it("does not download an empty file if fetching contents fails", async () => {
+    client.sendFileDetails.mockRejectedValueOnce(
+      new Error("Document sync failed"),
+    );
 
     await expect(
       downloadFile("/marimo/notebook.py", "notebook.py"),
     ).rejects.toThrow("Document sync failed");
 
-    expect(client.sendFileDetails).not.toHaveBeenCalled();
     expect(downloadBlob).not.toHaveBeenCalled();
   });
 

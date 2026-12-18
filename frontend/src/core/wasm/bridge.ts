@@ -597,6 +597,7 @@ export class PyodideBridge implements RunRequests, EditRequests {
   };
 
   public sendFileDetails: EditRequests["sendFileDetails"] = async (request) => {
+    await flushDocument();
     const response = await this.rpc.proxy.request.bridge({
       functionName: "file_details",
       payload: request,

@@ -192,6 +192,51 @@ describe("PyodideBridge.readCode", () => {
   });
 });
 
+describe("PyodideBridge.sendFileDetails", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("flushes pending edits before requesting file contents", async () => {
+    const flushed = new Deferred<void>();
+    vi.spyOn(document, "flushDocument").mockReturnValue(flushed.promise);
+    const request = { path: "/marimo/notebook.py", maxBytes: 1024 };
+    const details = { contents: "# current unsaved notebook" };
+    mockBridge.mockResolvedValue(details);
+
+    const reading = PyodideBridge.INSTANCE.sendFileDetails(request);
+
+    expect(document.flushDocument).toHaveBeenCalledOnce();
+    expect(mockBridge).not.toHaveBeenCalled();
+    flushed.resolve();
+
+    expect(await reading).toEqual(details);
+    expect(mockBridge).toHaveBeenCalledExactlyOnceWith({
+      functionName: "file_details",
+      payload: request,
+    });
+    expect(mockWriteNotebook).not.toHaveBeenCalled();
+    expect(notebookFileStore.saveFile).not.toHaveBeenCalled();
+    expect(fallbackFileStore.saveFile).not.toHaveBeenCalled();
+  });
+
+  it("does not read stale contents if flushing edits fails", async () => {
+    vi.spyOn(document, "flushDocument").mockRejectedValue(
+      new Error("Document sync failed"),
+    );
+
+    await expect(
+      PyodideBridge.INSTANCE.sendFileDetails({ path: "/marimo/notebook.py" }),
+    ).rejects.toThrow("Document sync failed");
+
+    expect(mockBridge).not.toHaveBeenCalled();
+  });
+});
+
 describe("PyodideBridge.exportAsScript", () => {
   beforeEach(() => {
     vi.clearAllMocks();

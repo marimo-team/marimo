@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 import unittest.mock
 from pathlib import Path
 from textwrap import dedent
@@ -841,15 +842,8 @@ async def test_pyodide_bridge_format(pyodide_bridge: PyodideBridge) -> None:
     assert "cell-1" in response["codes"]
 
 
-@pytest.mark.parametrize("empty_saved_file", [False, True])
-async def test_pyodide_bridge_document_export(
-    pyodide_bridge: PyodideBridge,
-    pyodide_app_file: Path,
-    empty_saved_file: bool,
-) -> None:
-    if empty_saved_file:
-        await asyncio.to_thread(pyodide_app_file.write_text, "")
-    saved_source = await asyncio.to_thread(pyodide_app_file.read_text)
+@pytest.fixture
+async def unsaved_pyodide_source(pyodide_bridge: PyodideBridge) -> str:
     result = json.loads(
         await pyodide_bridge.notebook.call(
             json.dumps(
@@ -863,7 +857,7 @@ async def test_pyodide_bridge_document_export(
                                 "kind": "create_cell",
                                 "cell": {
                                     "id": "test",
-                                    "code": 'message = "NEW"',
+                                    "code": 'message = "NEW 🐍"',
                                 },
                             }
                         ]
@@ -874,15 +868,38 @@ async def test_pyodide_bridge_document_export(
     )
     assert result["status"] == 200, result
 
+    return pyodide_bridge.session.app_manager.app.to_py()
+
+
+@pytest.mark.parametrize("empty_saved_file", [False, True])
+async def test_pyodide_bridge_document_export(
+    pyodide_bridge: PyodideBridge,
+    pyodide_app_file: Path,
+    unsaved_pyodide_source: str,
+    empty_saved_file: bool,
+) -> None:
+    if empty_saved_file:
+        await asyncio.to_thread(pyodide_app_file.write_text, "")
+    saved_source = await asyncio.to_thread(pyodide_app_file.read_text)
     request = json.dumps({"download": False})
     script = json.loads(pyodide_bridge.export_script(request))
     markdown = json.loads(pyodide_bridge.export_markdown(request))
     source = json.loads(pyodide_bridge.read_code())
-    assert 'message = "NEW"' in script["contents"]
-    assert 'message = "NEW"' in markdown["contents"]
-    assert 'message = "NEW"' in source["contents"]
+    assert 'message = "NEW 🐍"' in script["contents"]
+    assert 'message = "NEW 🐍"' in markdown["contents"]
+    assert 'message = "NEW 🐍"' in source["contents"]
     assert "app = marimo.App()" in source["contents"]
     assert "@app.cell" in source["contents"]
+    details = json.loads(
+        pyodide_bridge.file_details(
+            json.dumps({"path": str(pyodide_app_file)})
+        )
+    )
+    assert details["contents"] == source["contents"] == unsaved_pyodide_source
+    assert details["file"]["size"] == len(
+        unsaved_pyodide_source.encode("utf-8")
+    )
+    assert details["file"]["isMarimoFile"] is True
     assert await asyncio.to_thread(pyodide_app_file.read_text) == saved_source
 
 
@@ -1010,6 +1027,137 @@ def test_pyodide_bridge_file_details(
     assert "file" in response
     assert "contents" in response
     assert response["file"]["path"] == str(test_file)
+
+
+@pytest.mark.parametrize("limit_offset", [-1, 0, 1])
+@pytest.mark.parametrize("saved_contents", ["", "# stale source" * 1000])
+def test_pyodide_bridge_file_details_limits_live_source(
+    pyodide_bridge: PyodideBridge,
+    pyodide_app_file: Path,
+    unsaved_pyodide_source: str,
+    saved_contents: str,
+    limit_offset: int,
+) -> None:
+    pyodide_app_file.write_text(saved_contents)
+    size = len(unsaved_pyodide_source.encode("utf-8"))
+    assert size > len(unsaved_pyodide_source)
+
+    response = json.loads(
+        pyodide_bridge.file_details(
+            json.dumps(
+                {
+                    "path": str(pyodide_app_file),
+                    "maxBytes": size + limit_offset,
+                }
+            )
+        )
+    )
+
+    too_large = limit_offset < 0
+    assert (
+        response["contents"],
+        response["isTooLarge"],
+        response["isBase64"],
+    ) == (
+        None if too_large else unsaved_pyodide_source,
+        too_large,
+        False,
+    )
+    assert (response["file"]["size"], response["file"]["isMarimoFile"]) == (
+        size,
+        True,
+    )
+    assert pyodide_app_file.read_text() == saved_contents
+
+
+@pytest.mark.parametrize(
+    "path_kind",
+    [
+        "absolute",
+        "relative",
+        "normalized",
+        pytest.param(
+            "symlink",
+            marks=pytest.mark.skipif(
+                sys.platform == "win32",
+                reason="Symlinks on Windows require Admin privileges",
+            ),
+        ),
+    ],
+)
+def test_pyodide_bridge_file_details_resolves_notebook_path(
+    pyodide_bridge: PyodideBridge,
+    pyodide_app_file: Path,
+    unsaved_pyodide_source: str,
+    monkeypatch: pytest.MonkeyPatch,
+    path_kind: str,
+) -> None:
+    monkeypatch.chdir(pyodide_app_file.parent)
+    if path_kind == "absolute":
+        path = str(pyodide_app_file)
+    elif path_kind == "relative":
+        pyodide_bridge.session.app_manager.filename = pyodide_app_file.name
+        path = "./" + pyodide_app_file.name
+    elif path_kind == "normalized":
+        path = str(
+            pyodide_app_file.parent
+            / ".."
+            / pyodide_app_file.parent.name
+            / pyodide_app_file.name
+        )
+    else:
+        path = str(pyodide_app_file.with_name("alias.py"))
+        Path(path).symlink_to(pyodide_app_file)
+
+    response = json.loads(
+        pyodide_bridge.file_details(json.dumps({"path": path}))
+    )
+
+    assert response["contents"] == unsaved_pyodide_source
+    assert response["file"]["path"] == path
+
+
+def test_pyodide_bridge_file_details_keeps_other_notebook_contents(
+    pyodide_bridge: PyodideBridge,
+    pyodide_app_file: Path,
+    unsaved_pyodide_source: str,
+) -> None:
+    other = pyodide_app_file.parent / "other" / pyodide_app_file.name
+    other.parent.mkdir()
+    other.write_text("# another notebook")
+
+    response = json.loads(
+        pyodide_bridge.file_details(json.dumps({"path": str(other)}))
+    )
+
+    assert response["contents"] == "# another notebook"
+    assert response["contents"] != unsaved_pyodide_source
+
+
+def test_pyodide_bridge_file_details_preserves_read_mode(
+    pyodide_bridge: PyodideBridge,
+    pyodide_app_file: Path,
+) -> None:
+    pyodide_bridge.session.mode = SessionMode.RUN
+    saved_source = pyodide_app_file.read_text()
+
+    response = json.loads(
+        pyodide_bridge.file_details(
+            json.dumps({"path": str(pyodide_app_file)})
+        )
+    )
+
+    assert response["contents"] == saved_source
+
+
+def test_pyodide_bridge_file_details_rejects_negative_notebook_limit(
+    pyodide_bridge: PyodideBridge,
+    pyodide_app_file: Path,
+) -> None:
+    with pytest.raises(ValueError, match="max_bytes must be non-negative"):
+        pyodide_bridge.file_details(
+            json.dumps({"path": str(pyodide_app_file), "maxBytes": -1})
+        )
 
 
 def test_pyodide_bridge_toml_file_details(
