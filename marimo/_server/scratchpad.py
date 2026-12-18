@@ -5,8 +5,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+from contextlib import asynccontextmanager
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, TypedDict
 from uuid import uuid4
+
+from anyio.lowlevel import checkpoint
 
 from marimo._ai._tools.types import CodeExecutionResult
 from marimo._code_mode.screenshot_meta import (
@@ -26,10 +30,11 @@ from marimo._runtime.commands import ExecuteScratchpadCommand, HTTPRequest
 from marimo._runtime.scratch import SCRATCH_CELL_ID
 from marimo._server.sse import format_sse_event
 from marimo._session.extensions.types import EventAwareExtension
+from marimo._session.model import ConnectionState
 from marimo._session.requests import InstantiateNotebookRequest
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator
+    from collections.abc import AsyncGenerator, AsyncIterator
 
     from starlette.requests import Request
 
@@ -40,6 +45,7 @@ if TYPE_CHECKING:
     from marimo._messaging.types import KernelMessage
     from marimo._session.session import Session
     from marimo._types.encodable import Encodable
+
 
 EXECUTION_TIMEOUT = (
     30.0  # seconds — used only by wait(); stream() has no timeout
@@ -81,6 +87,14 @@ def _format_sse(event: str, data: Any) -> str:
     return format_sse_event(json.dumps(data), event=event)
 
 
+def _failure_event(message: str, *, partial_line: bool) -> str:
+    """Put a server diagnostic on its own line without changing user output."""
+    prefix = "\n" if partial_line else ""
+    return _format_sse(
+        "stderr", ConsoleEvent(data=prefix + message.rstrip("\n") + "\n")
+    )
+
+
 # -- Listeners ----------------------------------------------------------------
 
 
@@ -108,9 +122,27 @@ class ScratchCellListener(EventAwareExtension):
         self._run_id = run_id
         self._scratch_started = False
         self._completed = False
+        self.failure: str | None = None
         self.timed_out = False
         self.child_error_summaries: list[str] = []
+        self.stdout: list[str] = []
         self.stderr: list[str] = []
+
+    def fail(self, message: str) -> None:
+        if not self._completed:
+            self._completed = True
+            self.failure = message
+            self._queue.put_nowait(None)
+
+    def on_detach(self) -> None:
+        if (
+            self._session is not None
+            and self.session.connection_state() == ConnectionState.CLOSED
+        ):
+            self.fail(
+                "Session closed before execution finished. Check before retrying."
+            )
+        super().on_detach()
 
     def on_notification_sent(
         self, session: Session, notification: KernelMessage
@@ -135,7 +167,10 @@ class ScratchCellListener(EventAwareExtension):
                 self._queue.put_nowait(None)
             return
 
-        if not isinstance(msg, CellNotification):
+        if not isinstance(msg, CellNotification) or msg.run_id not in (
+            None,
+            self._run_id,
+        ):
             return
 
         if msg.cell_id == SCRATCH_CELL_ID:
@@ -195,6 +230,15 @@ class ScratchCellListener(EventAwareExtension):
             console_outputs = (
                 msg.console if isinstance(msg.console, list) else [msg.console]
             )
+            if msg.cell_id == SCRATCH_CELL_ID and msg.run_id == self._run_id:
+                if msg.console == []:
+                    self.stdout.clear()
+                self.stdout.extend(
+                    str(output.data)
+                    for output in console_outputs
+                    if output is not None
+                    and output.channel == CellChannel.STDOUT
+                )
             # `wait()` consumes queued notifications without formatting them,
             # so retain stderr in notification order for the structured tool
             # result.
@@ -205,12 +249,7 @@ class ScratchCellListener(EventAwareExtension):
             )
 
     async def stream(self) -> AsyncGenerator[str, None]:
-        """Yield SSE-formatted stdout/stderr events until execution completes.
-
-        Streams indefinitely — the caller is responsible for cancellation
-        (e.g. by disconnecting the SSE client, which triggers a kernel
-        interrupt server-side).
-        """
+        """Stream console output until completion or client disconnect."""
         while True:
             msg = await self._queue.get()
 
@@ -218,8 +257,18 @@ class ScratchCellListener(EventAwareExtension):
                 # Done sentinel — but stdout/stderr are flushed every
                 # 10ms by the buffered writer thread. Wait 50ms so
                 # trailing console output arrives before we finish.
+                if self.failure:
+                    last = next(
+                        (text for text in reversed(self.stderr) if text), ""
+                    )
+                    yield _failure_event(
+                        self.failure,
+                        partial_line=bool(last and not last.endswith("\n")),
+                    )
+                    return
                 await asyncio.sleep(0.05)
-                while not self._queue.empty():
+                # New writes during a slow drain must not extend the flush.
+                for _ in range(self._queue.qsize()):
                     trailing = self._queue.get_nowait()
                     if trailing is not None:
                         for event_str in _format_console(trailing):
@@ -250,8 +299,8 @@ class ScratchCellListener(EventAwareExtension):
                 self.timed_out = True
                 return
             if msg is None:
-                # Same flush delay as stream()
-                await asyncio.sleep(0.05)
+                if self.failure is None:
+                    await asyncio.sleep(0.05)
                 return
 
 
@@ -343,6 +392,8 @@ def build_done_event(
     response — `done` carries only the success bit plus the scratch
     cell's rendered output on success (empty on failure).
     """
+    if listener and listener.failure:
+        return _format_sse("done", Done(success=False, output=_EMPTY_OUTPUT))
     output = session.session_view.current_execution_output(SCRATCH_CELL_ID)
 
     scratch_errored = (
@@ -367,6 +418,13 @@ def extract_result(
     listener: ScratchCellListener | None = None,
 ) -> CodeExecutionResult:
     """Read the scratch cell's final state from the session view."""
+    if listener and listener.failure:
+        return CodeExecutionResult(
+            success=False,
+            stdout=listener.stdout,
+            stderr=listener.stderr,
+            errors=[*listener.child_error_summaries, listener.failure],
+        )
     cell_notif = session.session_view.cell_notifications.get(SCRATCH_CELL_ID)
     if cell_notif is None:
         return CodeExecutionResult(success=True)
@@ -465,3 +523,93 @@ async def run_scratchpad_code(
                 )
 
         return extract_result(session, listener)
+
+
+def _submit_scratchpad(
+    session: Session,
+    *,
+    run_id: str,
+    code: str,
+    request: Request | None,
+    server_url: str,
+    auth_token: str,
+) -> None:
+    http_req = (
+        HTTPRequest.from_request(request) if request is not None else None
+    )
+    scratchpad_req = None
+    if http_req is not None:
+        # Keep screenshot credentials out of notebook initialization.
+        metadata = scratchpad_request_metadata(
+            session, server_url=server_url, auth_token=auth_token
+        )
+        scratchpad_req = replace(http_req, meta={**http_req.meta, **metadata})
+    notebook_cells, cell_outputs = snapshot_for_scratchpad(session)
+    command = ExecuteScratchpadCommand(
+        code=code,
+        request=scratchpad_req,
+        notebook_cells=notebook_cells,
+        cell_outputs=cell_outputs,
+        run_id=run_id,
+    )
+    session.instantiate(
+        InstantiateNotebookRequest(object_ids=[], values=[], auto_run=False),
+        http_request=http_req,
+    )
+    session.put_control_request(command, from_consumer_id=None)
+
+
+@asynccontextmanager
+async def execute_scratchpad(
+    session: Session,
+    *,
+    code: str,
+    request: Request | None = None,
+    server_url: str = "",
+    auth_token: str = "",
+) -> AsyncIterator[ScratchCellListener]:
+    """Serialize scratchpad submissions and cancel abandoned requests.
+
+    Pair interrupts only after observing this run start.
+    If the kernel hangs between dequeue and the running event, cancellation
+    cannot stop it. If the server learns of completion too late, a
+    process-wide interrupt can still reach the next run.
+    """
+    async with session.scratchpad_lock:
+        # The lock and a disconnect can become ready in the same turn.
+        await checkpoint()
+        run_id = str(uuid4())
+        listener = ScratchCellListener(run_id=run_id)
+        if session.connection_state() == ConnectionState.CLOSED:
+            listener.fail("Session closed before the code could run.")
+        elif not session.supports_scratchpad_results:
+            listener.fail(
+                "Code was not submitted. Upgrade marimo in the kernel environment "
+                "to 0.25.2 or later and restart the kernel to use scratchpad execution."
+            )
+        else:
+            runs = session.scratchpad_runs
+            with session.scoped(listener):
+                runs.track(run_id)
+                try:
+                    _submit_scratchpad(
+                        session,
+                        run_id=run_id,
+                        code=code,
+                        request=request,
+                        server_url=server_url,
+                        auth_token=auth_token,
+                    )
+                except BaseException:
+                    runs.discard(run_id)
+                    raise
+                else:
+                    try:
+                        yield listener
+                    finally:
+                        # Completion already removed this run from the tracker.
+                        runs.cancel(run_id)
+                    return
+
+    # A slow client reading an error must not block the next request.
+    yield listener

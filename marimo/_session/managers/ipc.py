@@ -34,7 +34,7 @@ from marimo._session._venv import (
     check_python_version_compatibility,
     get_configured_venv_python,
     get_kernel_pythonpath,
-    has_marimo_installed,
+    get_marimo_installation,
     install_marimo_into_venv,
 )
 from marimo._session.model import SessionMode
@@ -292,15 +292,25 @@ class IPCKernelManagerImpl(KernelManager):
         # The kernel's own pid: a launcher such as uv may sit between the
         # manager and the kernel, so _process.pid is not the kernel.
         self._kernel_pid: int | None = None
+        self._supports_scratchpad_cancellation = False
+        self._supports_scratchpad_results = True
 
     @property
     def notebook_sandbox(self) -> NotebookSandbox | None:
         """The session-owned notebook sandbox, if this kernel uses one."""
         return self._notebook_sandbox
 
+    @property
+    def supports_scratchpad_results(self) -> bool:
+        return self._supports_scratchpad_results
+
+    @property
+    def supports_scratchpad_cancellation(self) -> bool:
+        return self._supports_scratchpad_cancellation
+
     async def start_kernel(self) -> None:
         from marimo._cli.print import echo, muted
-        from marimo._ipc.types import KernelArgs
+        from marimo._ipc.types import SCRATCHPAD_CANCELLATION, KernelArgs
 
         resolved = self.config_manager.get_config_with_sources(
             hide_secrets=False
@@ -317,6 +327,7 @@ class IPCKernelManagerImpl(KernelManager):
             redirect_console_to_browser=self.redirect_console_to_browser,
             parent_pid=os.getpid(),
             virtual_file_storage=_virtual_file_storage(),
+            report_capabilities=True,
         )
 
         self._notify(
@@ -350,6 +361,7 @@ class IPCKernelManagerImpl(KernelManager):
             except ValueError as e:
                 raise KernelStartupError(str(e)) from e
 
+            installation = None
             writable = True
             kernel_pythonpath: str | None = None
 
@@ -365,9 +377,10 @@ class IPCKernelManagerImpl(KernelManager):
                 # Configured environments are assumed to be read-only.
                 # If not, then install marimo by default to ensure that the
                 # environment can spawn a marimo kernel.
+                installed = False
                 if writable:
                     try:
-                        await install_marimo_into_venv(
+                        installed = await install_marimo_into_venv(
                             venv_python,
                             on_output=lambda line: operation.update(
                                 {"environment": line}
@@ -377,7 +390,10 @@ class IPCKernelManagerImpl(KernelManager):
                         raise KernelStartupError(
                             f"Failed to install marimo into configured venv.\n\n{e}"
                         ) from e
-                elif not await has_marimo_installed(venv_python):
+                if not installed:
+                    # A failed upgrade can leave an older kernel installed.
+                    installation = await get_marimo_installation(venv_python)
+                if not writable and installation is None:
                     # Check Python version compatibility for binary deps
                     if not await check_python_version_compatibility(
                         venv_python
@@ -607,7 +623,9 @@ class IPCKernelManagerImpl(KernelManager):
                     f"Command: {' '.join(cmd)}\n\n"
                     f"Stderr:\n{_decode_tail(stderr_tail)}"
                 )
-            ready = lines[0]
+            # Configured kernels may only send this first line. Older
+            # kernels ignore report_capabilities and send bare KERNEL_READY.
+            ready, *capabilities = lines[0].split(" ")
             if ready != "KERNEL_READY":
                 raise KernelStartupError(
                     f"Kernel failed to start.\n\n"
@@ -625,10 +643,18 @@ class IPCKernelManagerImpl(KernelManager):
                     # targets it.
                     self._venv_python = kernel_executable
 
+            self._supports_scratchpad_results = (
+                installation is None
+                or installation.supports_scratchpad_results
+            )
+
             LOGGER.debug("Kernel ready")
 
             # Create a ProcessLike wrapper for the subprocess
             self.kernel_task = _SubprocessWrapper(self._process)
+            self._supports_scratchpad_cancellation = (
+                SCRATCHPAD_CANCELLATION in capabilities
+            )
         except TimeoutError as e:
             raise KernelStartupError(
                 f"Kernel did not become ready within {_startup_timeout():.0f}s "

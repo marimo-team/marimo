@@ -12,6 +12,9 @@ from marimo._runtime.commands import AppMetadata
 from marimo._runtime.virtual_file.storage import VirtualFileStorageType
 from marimo._types.ids import CellId_t
 
+# The kernel accepts CancelRunCommand and tags scratchpad results with run IDs.
+SCRATCHPAD_CANCELLATION = "scratchpad-cancellation"
+
 
 class ConnectionInfo(msgspec.Struct):
     """ZeroMQ socket connection info."""
@@ -45,6 +48,8 @@ class KernelArgs(msgspec.Struct):
     virtual_file_storage: VirtualFileStorageType | None = None
 
     config_overrides: tuple[ConfigPath, ...] = ()
+    # Older launchers require the exact line KERNEL_READY.
+    report_capabilities: bool = False
 
     def encode_json(self) -> bytes:
         return encode_json_bytes(self)

@@ -6,22 +6,39 @@ import json
 import sys
 import time
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import pytest
+from starlette.requests import ClientDisconnect
 
+from marimo._ast.app import App, InternalApp
 from marimo._code_mode.screenshot_meta import (
     SCREENSHOT_AUTH_TOKEN_KEY,
     SCREENSHOT_FILE_KEY,
     SCREENSHOT_SERVER_URL_KEY,
 )
-from marimo._messaging.notification import ConsumerCapabilities
+from marimo._config.manager import get_default_config_manager
+from marimo._core.code import code_fingerprint
+from marimo._messaging.cell_output import CellOutput
+from marimo._messaging.notification import (
+    CellNotification,
+    CompletedRunNotification,
+    ConsumerCapabilities,
+    ExecutionNotification,
+)
 from marimo._runtime.commands import (
+    CancelRunCommand,
     ExecuteCellsCommand,
     ExecuteScratchpadCommand,
 )
-from marimo._server import scratchpad as scratchpad_mod
+from marimo._runtime.scratch import SCRATCH_CELL_ID
 from marimo._server.api.utils import enforce_consumer_capability
+from marimo._server.scratchpad import ScratchCellListener
+from marimo._session.extensions.extensions import QueueExtension
+from marimo._session.notebook import AppFileManager
+from marimo._session.session import SessionImpl
+from marimo._session.state.session_view import SessionView
+from marimo._session.types import KernelManager, QueueManager
 from marimo._types.ids import CellId_t, SessionId
 from marimo._utils.http import HTTPException
 from marimo._utils.lists import first
@@ -42,9 +59,13 @@ from tests._server.mocks import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator
+    from collections.abc import Callable, Iterator
 
     from starlette.testclient import TestClient
+    from starlette.types import Message, Scope
+
+    from marimo._runtime.commands import CommandMessage
+    from marimo._session.session import Session
 
 SESSION_ID = SessionId("session-123")
 HEADERS = {
@@ -54,50 +75,190 @@ HEADERS = {
 STABLE_SESSION_HEADER = "Marimo-Stable-Session-Id"
 
 
-def _count_execute_interrupts(
-    client: TestClient, *, watcher_fires: bool, stream_cancelled: bool
-) -> int:
-    """POST `/api/kernel/execute` with a simulated client disconnect and
-    return how many times the session interrupted the kernel.
+def _execute_scope(spec_version: str) -> Scope:
+    return {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": spec_version},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/api/kernel/execute",
+        "query_string": b"",
+        "headers": [
+            (key.lower().encode(), value.encode())
+            for key, value in HEADERS.items()
+        ],
+    }
 
-    Args:
-        client (TestClient): Client with a live session `SESSION_ID`.
-        watcher_fires (bool): The disconnect watcher sees the disconnect.
-        stream_cancelled (bool): The response stream is cancelled.
-    """
 
-    session = get_session_manager(client).get_session(SESSION_ID)
-    assert session is not None
+def _record_scratchpad(
+    session: Session,
+) -> tuple[list[object], Callable[..., None]]:
+    captured: list[object] = []
 
-    async def wait_for_disconnect(request: object) -> None:  # noqa: ARG001
-        if not watcher_fires:
-            await asyncio.Event().wait()
+    def capture(req: object, **_kwargs: object) -> None:
+        captured.append(req)
+        if isinstance(req, ExecuteScratchpadCommand):
+            session.notify(
+                ExecutionNotification(
+                    "attempt",
+                    SCRATCH_CELL_ID,
+                    req.run_id,
+                    "planned",
+                    code_fingerprint=code_fingerprint(req.code),
+                ),
+                from_consumer_id=None,
+            )
+            session.notify(
+                CompletedRunNotification(run_id=req.run_id),
+                from_consumer_id=None,
+            )
 
-    async def stream(self: object):  # noqa: ARG001
-        # Yield to the event loop so the watcher task runs first.
-        await asyncio.sleep(0.05)
-        if stream_cancelled:
-            raise asyncio.CancelledError()
-        if False:
-            yield ""
+    return captured, capture
 
-    with (
-        patch(
-            "marimo._server.api.endpoints.execution.wait_for_http_disconnect",
-            wait_for_disconnect,
-        ),
-        patch.object(scratchpad_mod.ScratchCellListener, "stream", stream),
-        patch.object(session, "put_control_request"),
-        patch.object(session, "try_interrupt") as try_interrupt,
-    ):
-        response = client.post(
-            "/api/kernel/execute",
-            headers=HEADERS,
-            json={"code": "x = 1"},
+
+@pytest.fixture
+def scratchpad_session(
+    client: TestClient,
+) -> Iterator[tuple[SessionImpl, Mock, Mock]]:
+    task = Mock()
+    task.is_alive.return_value = True
+    kernel = Mock(
+        spec=KernelManager,
+        pid=42,
+        kernel_task=task,
+        supports_scratchpad_cancellation=True,
+    )
+    queue = Mock(spec=QueueManager)
+    session = SessionImpl(
+        initialization_id="notebook.py",
+        session_consumer=None,
+        session_view=SessionView(),
+        kernel_manager=kernel,
+        app_file_manager=AppFileManager.from_app(InternalApp(App())),
+        config_manager=get_default_config_manager(current_path=None),
+        ttl_seconds=None,
+        extensions=[QueueExtension(queue)],
+    )
+    try:
+        with patch.object(
+            get_session_manager(client), "get_session", return_value=session
+        ):
+            yield session, kernel, queue
+    finally:
+        session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("spec_version", "read_error"),
+    [("2.3", False), ("2.4", False), ("2.4", True)],
+)
+@pytest.mark.parametrize("running", [False, True], ids=["queued", "running"])
+async def test_scratchpad_disconnect_cancels_run_once(
+    client: TestClient,
+    scratchpad_session: tuple[SessionImpl, Mock, Mock],
+    spec_version: str,
+    read_error: bool,
+    running: bool,
+) -> None:
+    session, kernel, queue = scratchpad_session
+    submitted: asyncio.Future[ExecuteScratchpadCommand] = (
+        asyncio.get_running_loop().create_future()
+    )
+    reads = 0
+    interrupted = asyncio.Event()
+    kernel.interrupt_kernel.side_effect = interrupted.set
+
+    def submit(command: CommandMessage) -> None:
+        if isinstance(command, ExecuteScratchpadCommand):
+            if running:
+                session.notify(
+                    ExecutionNotification(
+                        "exec", SCRATCH_CELL_ID, command.run_id, "running"
+                    ),
+                    from_consumer_id=None,
+                )
+            submitted.set_result(command)
+
+    async def receive() -> Message:
+        nonlocal reads
+        reads += 1
+        if reads == 1:
+            return {"type": "http.request", "body": b'{"code":"pass"}'}
+        await submitted
+        if read_error:
+            raise OSError("connection lost")
+        return {"type": "http.disconnect"}
+
+    async def send(message: Message) -> None:
+        assert message["type"] == "http.response.start"
+        assert message["status"] == 200
+
+    queue.put_control_request.side_effect = submit
+    async with asyncio.timeout(2):
+        await client.app(_execute_scope(spec_version), receive, send)
+        if running:
+            await interrupted.wait()
+
+    assert reads == 2, "Expected one request body read and one disconnect read"
+    run_id = submitted.result().run_id
+    assert run_id is not None
+    assert [
+        call.args[0]
+        for call in queue.put_control_request.call_args_list
+        if isinstance(call.args[0], CancelRunCommand)
+    ] == ([] if running else [CancelRunCommand(run_id=run_id)])
+    assert kernel.interrupt_kernel.call_count == int(running)
+    assert session.extensions.get(ScratchCellListener) is None
+    assert not session.scratchpad_lock.locked()
+
+
+@pytest.mark.asyncio
+async def test_failed_send_cancels_scratchpad(
+    client: TestClient, scratchpad_session: tuple[SessionImpl, Mock, Mock]
+) -> None:
+    session, kernel, queue = scratchpad_session
+
+    def submit(command: CommandMessage) -> None:
+        if not isinstance(command, ExecuteScratchpadCommand):
+            return
+        session.notify(
+            ExecutionNotification(
+                "exec", SCRATCH_CELL_ID, command.run_id, "running"
+            ),
+            from_consumer_id=None,
+        )
+        session.notify(
+            CellNotification(
+                cell_id=SCRATCH_CELL_ID,
+                run_id=command.run_id,
+                console=CellOutput.stdout("hello\n"),
+            ),
+            from_consumer_id=None,
         )
 
-    assert response.status_code == 200, response.text
-    return try_interrupt.call_count
+    incoming: asyncio.Queue[Message] = asyncio.Queue()
+    incoming.put_nowait({"type": "http.request", "body": b'{"code":"pass"}'})
+
+    async def send(message: Message) -> None:
+        if message["type"] == "http.response.body":
+            assert message["body"].startswith(b"event: stdout\n")
+            raise BrokenPipeError("client disconnected")
+
+    queue.put_control_request.side_effect = submit
+    # Older Starlette versions propagate the send error from a task group.
+    with pytest.RaisesGroup(
+        pytest.RaisesExc((ClientDisconnect, BrokenPipeError)),
+        allow_unwrapped=True,
+    ):
+        await asyncio.wait_for(
+            client.app(_execute_scope("2.4"), incoming.get, send), timeout=2
+        )
+
+    kernel.interrupt_kernel.assert_called_once()
+    assert session.extensions.get(ScratchCellListener) is None
+    assert not session.scratchpad_lock.locked()
 
 
 class TestExecutionRoutes_EditMode:
@@ -248,30 +409,12 @@ class TestExecutionRoutes_EditMode:
     @with_session(SESSION_ID)
     def test_execute_with_stable_session_id(client: TestClient) -> None:
 
-        from marimo._server import scratchpad as scratchpad_mod
-
         session = get_session_manager(client).get_session(SESSION_ID)
         assert session is not None
 
-        captured: list[object] = []
+        captured, capture = _record_scratchpad(session)
 
-        def capture(req: object, from_consumer_id: object) -> None:  # noqa: ARG001
-            captured.append(req)
-
-        async def empty_stream(
-            self: object,  # noqa: ARG001
-        ) -> AsyncGenerator[str, None]:
-            if False:
-                yield ""
-
-        with (
-            patch.object(session, "put_control_request", side_effect=capture),
-            patch.object(
-                scratchpad_mod.ScratchCellListener,
-                "stream",
-                empty_stream,
-            ),
-        ):
+        with patch.object(session, "put_control_request", side_effect=capture):
             response = client.post(
                 "/api/kernel/execute",
                 headers={
@@ -342,19 +485,10 @@ class TestExecutionRoutes_EditMode:
         """
         from unittest.mock import PropertyMock
 
-        from marimo._server import scratchpad as scratchpad_mod
-
         session = get_session_manager(client).get_session(SESSION_ID)
         assert session is not None
 
-        captured: list[object] = []
-
-        def capture(req: object, from_consumer_id: object) -> None:  # noqa: ARG001
-            captured.append(req)
-
-        async def empty_stream(self: object):  # noqa: ARG001
-            if False:
-                yield ""  # makes this an async generator that yields nothing
+        captured, capture = _record_scratchpad(session)
 
         for path in [None, "notebooks/my notebook.py"]:
             captured.clear()
@@ -367,11 +501,6 @@ class TestExecutionRoutes_EditMode:
                 ),
                 patch.object(
                     session, "put_control_request", side_effect=capture
-                ),
-                patch.object(
-                    scratchpad_mod.ScratchCellListener,
-                    "stream",
-                    empty_stream,
                 ),
             ):
                 response = client.post(
@@ -410,9 +539,7 @@ class TestExecutionRoutes_EditMode:
         construction line in the endpoint should fail this test.
         """
 
-        from marimo._messaging.cell_output import CellChannel, CellOutput
-        from marimo._messaging.notification import CellNotification
-        from marimo._server import scratchpad as scratchpad_mod
+        from marimo._messaging.cell_output import CellChannel
 
         session = get_session_manager(client).get_session(SESSION_ID)
         assert session is not None
@@ -432,23 +559,9 @@ class TestExecutionRoutes_EditMode:
             console=[sample_console],
         )
 
-        captured: list[object] = []
+        captured, capture = _record_scratchpad(session)
 
-        def capture(req: object, from_consumer_id: object) -> None:  # noqa: ARG001
-            captured.append(req)
-
-        async def empty_stream(self: object):  # noqa: ARG001
-            if False:
-                yield ""
-
-        with (
-            patch.object(session, "put_control_request", side_effect=capture),
-            patch.object(
-                scratchpad_mod.ScratchCellListener,
-                "stream",
-                empty_stream,
-            ),
-        ):
+        with patch.object(session, "put_control_request", side_effect=capture):
             response = client.post(
                 "/api/kernel/execute",
                 headers=HEADERS,
@@ -465,49 +578,6 @@ class TestExecutionRoutes_EditMode:
         assert cell_outputs is not None
         assert cell_outputs.output[cell_id] is sample
         assert cell_outputs.console_outputs[cell_id] == [sample_console]
-
-    @staticmethod
-    @with_session(SESSION_ID)
-    def test_execute_interrupts_kernel_on_watched_disconnect(
-        client: TestClient,
-    ) -> None:
-        """On ASGI spec >= 2.4 servers only the disconnect watcher sees
-        the disconnect. It must interrupt the kernel."""
-        assert (
-            _count_execute_interrupts(
-                client, watcher_fires=True, stream_cancelled=False
-            )
-            == 1
-        )
-
-    @staticmethod
-    @with_session(SESSION_ID)
-    def test_execute_interrupts_kernel_on_cancelled_response(
-        client: TestClient,
-    ) -> None:
-        """On ASGI spec < 2.4 servers the response is cancelled and the
-        watcher never fires. The cancellation must interrupt the kernel."""
-        assert (
-            _count_execute_interrupts(
-                client, watcher_fires=False, stream_cancelled=True
-            )
-            == 1
-        )
-
-    @staticmethod
-    @with_session(SESSION_ID)
-    def test_execute_interrupts_kernel_once_per_disconnect(
-        client: TestClient,
-    ) -> None:
-        """On ASGI spec 2.3 servers both the disconnect watcher and the
-        response cancellation observe one client disconnect. The kernel
-        must receive one interrupt, not two."""
-        assert (
-            _count_execute_interrupts(
-                client, watcher_fires=True, stream_cancelled=True
-            )
-            == 1
-        )
 
     @staticmethod
     @with_session(SESSION_ID)

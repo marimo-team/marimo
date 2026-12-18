@@ -1,12 +1,13 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
-import asyncio
 import json
+from contextlib import aclosing
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
 import msgspec
+from anyio import CancelScope, sleep_forever
 from starlette.authentication import requires
 from starlette.responses import JSONResponse, StreamingResponse
 
@@ -46,12 +47,11 @@ from marimo._session.consumer_policy import (
     can_take_over_editing,
 )
 from marimo._session.requests import (
-    InstantiateNotebookRequest,
     UpdateUIElementValuesRequest,
 )
 from marimo._session.types import KernelState
 from marimo._types.ids import ConsumerId
-from marimo._utils.asyncio_utils import cancel_and_wait
+from marimo._utils.asyncio_utils import running_task
 from marimo._utils.http import HTTPException
 
 if TYPE_CHECKING:
@@ -59,6 +59,7 @@ if TYPE_CHECKING:
 
     from starlette.requests import Request
     from starlette.responses import Response
+    from starlette.types import Receive, Send
 
 LOGGER = _loggers.marimo_logger()
 
@@ -235,6 +236,40 @@ async def kernel_status(
     return KernelStatusResponse(state="running" if is_running else "idle")
 
 
+class _ScratchpadResponse(StreamingResponse):
+    def __init__(
+        self, request: Request, stream: AsyncGenerator[str, None]
+    ) -> None:
+        super().__init__(stream, media_type="text/event-stream")
+        self._request = request
+        self._stream = stream
+
+    async def listen_for_disconnect(self, receive: Receive) -> None:
+        # Older Starlette paths start this listener. Let the scratchpad
+        # watcher be the only reader and wait for the stream to finish.
+        del receive
+        await sleep_forever()
+
+    async def stream_response(self, send: Send) -> None:
+        # Watch even when Starlette relies on send errors to detect a
+        # disconnect. The stream can be waiting for the scratchpad lock.
+        with CancelScope() as scope:
+
+            async def watch_disconnect() -> None:
+                try:
+                    await wait_for_http_disconnect(self._request)
+                except Exception:
+                    LOGGER.exception("Failed to read the Pair connection")
+                scope.cancel()
+
+            # A failed send leaves the generator suspended at yield.
+            async with (
+                running_task(watch_disconnect()),
+                aclosing(self._stream),
+            ):
+                await super().stream_response(send)
+
+
 @router.post("/execute", include_in_schema=False)
 @requires("edit")
 async def execute_code(
@@ -255,12 +290,9 @@ async def execute_code(
                     schema:
                         type: string
     """
-    from marimo._runtime.commands import ExecuteScratchpadCommand
     from marimo._server.scratchpad import (
-        ScratchCellListener,
         build_done_event,
-        build_scratchpad_request,
-        snapshot_for_scratchpad,
+        execute_scratchpad,
     )
 
     app_state = AppState(request)
@@ -269,93 +301,29 @@ async def execute_code(
         allow_notebook_id=True
     )
 
-    # Register cells into the graph without executing them so that
-    # code_mode's run_cell can resolve dependencies. The kernel
-    # no-ops if already instantiated.
-    session.instantiate(
-        InstantiateNotebookRequest(object_ids=[], values=[], auto_run=False),
-        http_request=HTTPRequest.from_request(request),
-    )
-
     async def sse_generator() -> AsyncGenerator[str, None]:
-        interrupt_sent = False
+        server_url, auth_token = get_code_mode_credentials(app_state, request)
+        async with execute_scratchpad(
+            session,
+            code=body.code,
+            request=request,
+            server_url=server_url,
+            auth_token=auth_token,
+        ) as listener:
+            if (
+                "Marimo-Client" not in request.headers
+                and app_state.get_current_session_id() is not None
+                and request.headers.get("user-agent", "").startswith("curl/")
+            ):
+                yield format_sse_event(
+                    json.dumps({"data": _LEGACY_PAIR_WARNING}),
+                    event="stderr",
+                )
+            async for event in listener.stream():
+                yield event
+            yield build_done_event(session, listener)
 
-        def interrupt_once() -> None:
-            # The disconnect watcher and the response cancellation can
-            # both observe one client disconnect. The kernel must get
-            # one interrupt. Both callers run on the event-loop thread,
-            # so a plain flag is enough.
-            nonlocal interrupt_sent
-            if interrupt_sent:
-                return
-            interrupt_sent = True
-            session.try_interrupt()
-
-        async def watch_disconnect() -> None:
-            await wait_for_http_disconnect(request)
-            interrupt_once()
-
-        disconnect_task = asyncio.create_task(watch_disconnect())
-        # Correlation ID: tags both the scratchpad command and the
-        # listener so we wait for *our* completion and ignore
-        # `CompletedRun` events from other commands on this session
-        # (e.g. the `session.instantiate` call above, or concurrent
-        # browser activity).
-        run_id = str(uuid4())
-        try:
-            listener = ScratchCellListener(run_id=run_id)
-            # Ensure we take a lock on the scratchpad before scoping the
-            # listener. See #10035.
-            async with session.scratchpad_lock:
-                with session.scoped(listener):
-                    server_url, auth_token = get_code_mode_credentials(
-                        app_state, request
-                    )
-                    http_req = build_scratchpad_request(
-                        session,
-                        request,
-                        server_url=server_url,
-                        auth_token=auth_token,
-                    )
-                    notebook_cells, cell_outputs = snapshot_for_scratchpad(
-                        session
-                    )
-                    session.put_control_request(
-                        ExecuteScratchpadCommand(
-                            code=body.code,
-                            request=http_req,
-                            notebook_cells=notebook_cells,
-                            cell_outputs=cell_outputs,
-                            run_id=run_id,
-                        ),
-                        from_consumer_id=None,
-                    )
-                    if (
-                        "Marimo-Client" not in request.headers
-                        and app_state.get_current_session_id() is not None
-                        and request.headers.get("user-agent", "").startswith(
-                            "curl/"
-                        )
-                    ):
-                        yield format_sse_event(
-                            json.dumps({"data": _LEGACY_PAIR_WARNING}),
-                            event="stderr",
-                        )
-                    async for event in listener.stream():
-                        yield event
-
-                yield build_done_event(session, listener)
-        except asyncio.CancelledError:
-            # On ASGI spec < 2.4 (uvicorn), Starlette cancels this
-            # generator when the client disconnects. On spec >= 2.4 it
-            # does not, and only the watcher fires. Interrupt here too
-            # so both server kinds stop the kernel.
-            interrupt_once()
-            raise
-        finally:
-            await cancel_and_wait(disconnect_task)
-
-    return StreamingResponse(sse_generator(), media_type="text/event-stream")
+    return _ScratchpadResponse(request, sse_generator())
 
 
 @router.post("/scratchpad/run")

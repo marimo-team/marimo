@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from marimo._session.notebook.file_manager import AppFileManager
     from marimo._session.queue import ProcessLike, QueueType
     from marimo._session.room import Room
+    from marimo._session.scratchpad import ScratchpadRuns
     from marimo._session.state.session_view import SessionView
     from marimo._types.ids import ConsumerId, StableSessionId
     from marimo._utils.typed_connection import TypedConnection
@@ -67,6 +68,19 @@ class KernelManager(Protocol):
 
     kernel_task: ProcessLike | threading.Thread | None
     mode: SessionMode
+
+    @property
+    def supports_scratchpad_results(self) -> bool:
+        """Whether the kernel identifies individual scratchpad attempts."""
+        ...
+
+    @property
+    def supports_scratchpad_cancellation(self) -> bool:
+        """Whether the kernel tags scratchpad events and cancels queued runs by ID.
+
+        Interrupting running code is a separate operation.
+        """
+        ...
 
     async def start_kernel(self) -> None:
         """Start the kernel process or thread."""
@@ -143,6 +157,7 @@ class Session(Protocol):
     ttl_seconds: int
     connection_generation: int
     scratchpad_lock: asyncio.Lock
+    scratchpad_runs: ScratchpadRuns
     room: Room
 
     @property
@@ -167,6 +182,16 @@ class Session(Protocol):
     @property
     def document(self) -> NotebookDocument:
         """The notebook document this session reflects."""
+        ...
+
+    @property
+    def supports_scratchpad_results(self) -> bool:
+        """Whether the kernel identifies individual scratchpad attempts."""
+        ...
+
+    @property
+    def supports_scratchpad_cancellation(self) -> bool:
+        """Whether the kernel identifies scratch attempts and accepts cancellations."""
         ...
 
     def kernel_state(self) -> KernelState:

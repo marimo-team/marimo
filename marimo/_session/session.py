@@ -58,6 +58,7 @@ from marimo._session.managers import (
 from marimo._session.model import ConnectionState, SessionMode
 from marimo._session.notebook import AppFileManager
 from marimo._session.room import Room
+from marimo._session.scratchpad import ScratchpadRuns
 from marimo._session.startup import SessionStartup
 from marimo._session.state.session_view import SessionView
 from marimo._session.types import (
@@ -265,7 +266,8 @@ class SessionImpl(Session):
         self.session_view = session_view
         self.config_manager = config_manager
         self.extensions = ExtensionRegistry()
-        self.extensions.add(*extensions)
+        self.scratchpad_runs = ScratchpadRuns()
+        self.extensions.add(*extensions, self.scratchpad_runs)
         self.scratchpad_lock = asyncio.Lock()
         self._notebook_sandbox: NotebookSandbox | None = None
 
@@ -303,6 +305,14 @@ class SessionImpl(Session):
     def notebook_sandbox(self) -> NotebookSandbox | None:
         """The retained sandbox binding used by this session, if any."""
         return self._notebook_sandbox
+
+    @property
+    def supports_scratchpad_results(self) -> bool:
+        return self._kernel_manager.supports_scratchpad_results
+
+    @property
+    def supports_scratchpad_cancellation(self) -> bool:
+        return self._kernel_manager.supports_scratchpad_cancellation
 
     def _bind_notebook_sandbox(self) -> None:
         from marimo._config.settings import GLOBAL_SETTINGS
