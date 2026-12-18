@@ -35,7 +35,7 @@ jobs:
         id: secrets
         with:
           auth-method: oidc
-          doppler-identity-id: ${{ vars.DOPPLER_CLA_IDENTITY_ID }}
+          doppler-identity-id: ${{ vars.DOPPLER_IDENTITY_ID }}
           doppler-project: marimo-oss
           doppler-config: ci_cla
 
