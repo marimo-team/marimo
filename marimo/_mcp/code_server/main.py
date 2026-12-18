@@ -112,13 +112,26 @@ def setup_code_mcp_server(
             code: Python code to execute.
         """
         state = AppStateBase.from_app(app)
-        session = state.session_manager.get_session(SessionId(session_id))
+        manager = state.session_manager
+        key = SessionId(session_id)
+        session = manager.get_session(key)
 
         if session is None:
             return CodeExecutionResult(
                 success=False,
                 error=f"Session '{session_id}' not found. "
                 "Use list_sessions to find valid session IDs.",
+            )
+
+        # The editor registers the session before applying its auto-run setting.
+        file_key = session.initialization_id
+        if (
+            manager.is_session_starting(key, file_key)
+            or manager.connection_lock(key, file_key).locked()
+        ):
+            return CodeExecutionResult(
+                success=False,
+                error="The notebook is connecting. Retry after it opens.",
             )
 
         async with execute_scratchpad(
