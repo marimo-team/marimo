@@ -8,11 +8,17 @@ import signal
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, closing
 from typing import TYPE_CHECKING, Literal
 
 import pytest
 
-from tests._cli._pair_server import PairTestServer, pair_test_server
+from marimo._cli.pair.client import iter_sse
+from tests._cli._pair_server import (
+    PairTestServer,
+    pair_test_server,
+    wait_for_path,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -250,6 +256,109 @@ def test_interrupt_disconnects_and_kernel_recovers(
     assert payload["stdout"] == "alive\n"
     assert payload["output"] is None
     assert payload["notebook"]["id"] == server.notebook_id
+
+
+def _blocked_code(started: Path, release: Path, finished: Path) -> str:
+    return f"""\
+from pathlib import Path as _Path
+from time import monotonic as _monotonic, sleep as _sleep
+_Path({str(started)!r}).touch()
+_deadline = _monotonic() + 20
+while not _Path({str(release)!r}).exists():
+    if _monotonic() > _deadline:
+        raise TimeoutError("Test did not release the cell")
+    _sleep(0.01)
+_Path({str(finished)!r}).touch()
+"""
+
+
+def _start_notebook_cell(server: PairTestServer, code: str) -> None:
+    notebook = f"/api/marimo/v1/notebooks/{server.notebook_id}"
+    server.post(
+        f"{notebook}/edits",
+        {
+            "changes": [
+                {"kind": "create_cell", "cell": {"id": "gated", "code": code}}
+            ]
+        },
+    )
+    server.post(f"{notebook}/runtime/runs", {"cells": [{"id": "gated"}]})
+
+
+@pytest.mark.parametrize("active", ["scratchpad", "notebook"])
+def test_disconnecting_waiting_pair_request_preserves_active_run(
+    tmp_path: Path, active: str
+) -> None:
+    started = tmp_path / "active.started"
+    release = tmp_path / "active.release"
+    finished = tmp_path / "active.finished"
+    unexpected = tmp_path / "canceled.executed"
+    with (
+        pair_test_server(tmp_path, gate_execution=True) as server,
+        ExitStack() as stack,
+    ):
+        active_response = None
+        code = _blocked_code(started, release, finished)
+        if active == "scratchpad":
+            active_response = stack.enter_context(
+                closing(server.open_execute(code, name="active"))
+            )
+        else:
+            _start_notebook_cell(server, code)
+
+        try:
+            wait_for_path(started)
+            with closing(
+                server.open_execute(
+                    f"__import__('pathlib').Path({str(unexpected)!r}).touch()",
+                    name="canceled",
+                )
+            ):
+                # The other scratchpad holds the lock, or the notebook cell
+                # holds the kernel while this request queues.
+                phase = "waiting" if active == "scratchpad" else "submitted"
+                wait_for_path(tmp_path / f"canceled.{phase}")
+            wait_for_path(tmp_path / "canceled.closed")
+            if active == "scratchpad":
+                assert not (tmp_path / "canceled.submitted").exists()
+        finally:
+            release.touch()
+
+        if active_response is not None:
+            done = list(iter_sse(active_response))[-1]
+            assert done.name == "done"
+            assert json.loads(done.data)["success"]
+        recovered = _run(server, "-c", "print('alive')")
+        assert recovered.returncode == 0, recovered.stderr
+        assert json.loads(recovered.stdout)["stdout"] == "alive\n"
+        assert finished.exists(), "Disconnect interrupted the active run"
+        assert not unexpected.exists(), "Canceled request still executed"
+
+
+def test_disconnecting_completed_pair_stream_preserves_successor(
+    tmp_path: Path,
+) -> None:
+    started = tmp_path / "successor.started"
+    release = tmp_path / "successor.release"
+    finished = tmp_path / "successor.finished"
+    (tmp_path / "completed.hold").touch()
+    with pair_test_server(tmp_path, gate_execution=True) as server:
+        try:
+            with closing(server.open_execute("111", name="completed")):
+                wait_for_path(tmp_path / "completed.flushing")
+                _start_notebook_cell(
+                    server, _blocked_code(started, release, finished)
+                )
+                wait_for_path(started)
+            wait_for_path(tmp_path / "completed.closed")
+        finally:
+            release.touch()
+            (tmp_path / "completed.release").touch()
+
+        recovered = _run(server, "-c", "print('alive')")
+        assert recovered.returncode == 0, recovered.stderr
+        assert json.loads(recovered.stdout)["stdout"] == "alive\n"
+        assert finished.exists(), "Disconnect interrupted the successor"
 
 
 def test_missing_input_does_not_read_stdin_or_execute(

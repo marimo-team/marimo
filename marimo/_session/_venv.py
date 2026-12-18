@@ -158,6 +158,36 @@ async def has_marimo_installed(venv_python: str) -> bool:
     return True
 
 
+async def probe_scratchpad_cancellation(
+    venv_python: str, env: dict[str, str]
+) -> bool:
+    """Check configured kernels that predate the capability handshake."""
+    probe = """
+from marimo._runtime.commands import CancelRunCommand, ExecuteScratchpadCommand
+from marimo._messaging.notification import (
+    CompletedRunNotification,
+    ExecutionNotification,
+)
+
+for message in (
+    CancelRunCommand,
+    ExecuteScratchpadCommand,
+    ExecutionNotification,
+    CompletedRunNotification,
+):
+    if "run_id" not in message.__struct_fields__:
+        raise SystemExit(1)
+"""
+    try:
+        result = await run_command(
+            [venv_python, "-P", "-c", probe], env=env, timeout=10
+        )
+    except (OSError, TimeoutError):
+        LOGGER.warning("Could not check scratchpad support in %s", venv_python)
+        return False
+    return result.returncode == 0
+
+
 async def check_python_version_compatibility(venv_python: str) -> bool:
     """Check if venv Python version matches current Python.
 

@@ -480,7 +480,13 @@ class TestParseKernelInfo:
         assert _parse_kernel_info("KERNEL_INFO 99") == (99, None)
 
 
-def test_launch_kernel_handshake_reports_identity() -> None:
+@pytest.mark.parametrize(
+    ("report_capabilities", "ready"),
+    [(False, "KERNEL_READY"), (True, "KERNEL_READY scratchpad-cancellation")],
+)
+def test_launch_kernel_handshake_reports_identity(
+    report_capabilities: bool, ready: str
+) -> None:
     """The kernel prints KERNEL_READY then KERNEL_INFO <pid> <exe>, so a
     manager separated from the kernel by a launcher can target it."""
     import subprocess
@@ -490,7 +496,8 @@ def test_launch_kernel_handshake_reports_identity() -> None:
         "from unittest.mock import patch, MagicMock\n"
         "import marimo._ipc.launch_kernel as lk\n"
         "with patch.object(\n"
-        "    lk.KernelArgs, 'decode_json', return_value=MagicMock(user_config={})\n"
+        "    lk.KernelArgs, 'decode_json', return_value=MagicMock(user_config={}, "
+        f"report_capabilities={report_capabilities})\n"
         "), patch.object(lk.QueueManager, 'connect', MagicMock()), \\\n"
         "        patch.object(lk.runtime, 'launch_kernel', MagicMock()):\n"
         "    lk.main()\n"
@@ -503,7 +510,7 @@ def test_launch_kernel_handshake_reports_identity() -> None:
     )
     assert completed.returncode == 0, completed.stderr
     lines = completed.stdout.splitlines()
-    assert lines[0] == "KERNEL_READY"
+    assert lines[0] == ready
     from marimo._session.managers.ipc import _parse_kernel_info
 
     pid, exe = _parse_kernel_info(lines[1])
@@ -520,6 +527,10 @@ def test_launch_kernel_handshake_reports_identity() -> None:
         ("cancel", False),
         ("cancel", True),
         ("output", False),
+        ("output", True),
+        ("legacy", False),
+        ("legacy", True),
+        ("legacy-unsupported", True),
     ],
 )
 async def test_startup_owns_kernel_process_and_pipes(
@@ -585,17 +596,23 @@ async def test_startup_owns_kernel_process_and_pipes(
     )
     output_ready = tmp_path / "output-ready"
     handshake_ready = tmp_path / "handshake-ready"
-    if outcome == "output":
+    successful_startup = outcome in ("output", "legacy", "legacy-unsupported")
+    if successful_startup:
         child_code = "import sys; sys.stdout.write('x' * 131072)"
+        ready = "KERNEL_READY"
+        if outcome == "output":
+            ready += " scratchpad-cancellation"
+        handshake = f"print({ready!r}, flush=True)\n"
+        if not configured:
+            handshake += "print(f'KERNEL_INFO {os.getpid()} {sys.executable}', flush=True)\n"
         code = (
-            "import socket, sys, os, subprocess, time\n"
+            "import json, socket, sys, os, subprocess, time\n"
             "from pathlib import Path\n"
-            "sys.stdin.read()\n"
+            "assert json.load(sys.stdin)['report_capabilities']\n"
             f"socket.create_connection(('127.0.0.1', {port})).send(b'x')\n"
             "print('Resolving runtime', file=sys.stderr, flush=True)\n"
             f"while not Path({str(handshake_ready)!r}).exists(): time.sleep(0.01)\n"
-            "print('KERNEL_READY', flush=True)\n"
-            "print(f'KERNEL_INFO {os.getpid()} {sys.executable}', flush=True)\n"
+            f"{handshake}"
             f"while not Path({str(output_ready)!r}).exists(): time.sleep(0.01)\n"
             "print('Runtime output', file=sys.stderr, flush=True)\n"
             # Inherit the kernel's stdout and fill more than the pipe buffer.
@@ -622,6 +639,11 @@ async def test_startup_owns_kernel_process_and_pipes(
             "marimo._session.managers.ipc.has_marimo_installed",
             AsyncMock(return_value=True),
         )
+        if outcome == "legacy-unsupported":
+            monkeypatch.setattr(
+                "marimo._session.managers.ipc.probe_scratchpad_cancellation",
+                AsyncMock(return_value=False),
+            )
         popen = subprocess.Popen
         # Windows cleanup also uses Popen for taskkill; only replace the kernel.
         monkeypatch.setattr(
@@ -657,7 +679,7 @@ async def test_startup_owns_kernel_process_and_pipes(
     startup = asyncio.create_task(manager.start_kernel())
     try:
         await asyncio.wait_for(started.wait(), 5)
-        if outcome == "output":
+        if successful_startup:
             await asyncio.wait_for(output_received.wait(), 5)
             assert not startup.done()
             expected_progress = StartupProgressNotification(
@@ -668,6 +690,9 @@ async def test_startup_owns_kernel_process_and_pipes(
             assert progress.view.startup_progress == expected_progress
             handshake_ready.touch()  # noqa: ASYNC240
             await asyncio.wait_for(startup, 5)
+            assert manager.supports_scratchpad_cancellation is (
+                outcome == "output" or (configured and outcome == "legacy")
+            )
             output_ready.touch()  # noqa: ASYNC240
             assert manager.kernel_task is not None
             await asyncio.to_thread(manager.kernel_task.join, 5)
@@ -684,7 +709,7 @@ async def test_startup_owns_kernel_process_and_pipes(
             with pytest.raises(KernelStartupError, match=message):
                 await asyncio.wait_for(startup, 5)
         assert not manager.is_alive()
-        if outcome != "output":
+        if not successful_startup:
             assert manager.notebook_sandbox is None
     finally:
         startup.cancel()

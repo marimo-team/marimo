@@ -11,20 +11,105 @@ import urllib.request
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from pathlib import Path
+from typing import TYPE_CHECKING, Literal
 
 import msgspec
 import websockets.sync.client
 
-from marimo._cli.pair.client import execute
+from marimo._cli.pair.client import execute, open_response
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
-    from pathlib import Path
+    from collections.abc import AsyncGenerator, Generator
 
+    from starlette.responses import StreamingResponse
+    from starlette.types import Receive, Scope, Send
     from websockets.sync.client import ClientConnection
 
-    from marimo._cli.pair.client import HostEndpoint
+    from marimo._cli.pair.client import EventStream, HostEndpoint
+    from marimo._server.scratchpad import ScratchCellListener
+
+
+def _run_gated_server() -> None:
+    """Gate the same HTTP and listener boundaries on both sides of the fix."""
+    import asyncio
+    from contextvars import ContextVar
+    from unittest.mock import patch
+
+    from starlette.datastructures import Headers
+    from starlette.responses import StreamingResponse
+
+    from marimo._cli.cli import main
+    from marimo._server import scratchpad
+    from marimo._server.scratchpad import ScratchCellListener
+    from marimo._session import session
+
+    current = ContextVar("test_request", default="")
+    respond = StreamingResponse.__call__
+    stream = ScratchCellListener.stream
+
+    def mark(name: str, phase: str) -> None:
+        Path(f"{name}.{phase}").touch()
+
+    def hold(name: str) -> bool:
+        return Path(f"{name}.hold").exists()
+
+    class ScratchpadLock(asyncio.Lock):
+        async def acquire(self) -> Literal[True]:
+            name = current.get()
+            if name and self.locked():
+                # Signal only after acquire() has queued this request.
+                asyncio.get_running_loop().call_soon(mark, name, "waiting")
+            return await super().acquire()
+
+    async def response(
+        self: StreamingResponse, scope: Scope, receive: Receive, send: Send
+    ) -> None:
+        name = Headers(scope=scope).get("x-test-request")
+        if not name:
+            return await respond(self, scope, receive, send)
+        token = current.set(name)
+        try:
+            await respond(self, scope, receive, send)
+        finally:
+            current.reset(token)
+            mark(name, "closed")
+
+    async def gated(self: ScratchCellListener) -> AsyncGenerator[str, None]:
+        name = current.get()
+        if name:
+            mark(name, "submitted")
+        async for event in stream(self):
+            yield event
+
+    async def flush(delay: float) -> None:
+        # Pause inside the listener before it drains trailing console events.
+        name = current.get()
+        if name and hold(name):
+            mark(name, "flushing")
+            await asyncio.to_thread(
+                wait_for_path, Path(f"{name}.release"), timeout=15
+            )
+
+        else:
+            await asyncio.sleep(delay)
+
+    with (
+        patch.object(scratchpad, "asyncio", wraps=asyncio) as clock,
+        patch.object(session, "asyncio", wraps=asyncio) as session_asyncio,
+        patch.object(StreamingResponse, "__call__", response),
+        patch.object(ScratchCellListener, "stream", gated),
+    ):
+        clock.sleep = flush
+        session_asyncio.Lock = ScratchpadLock
+        main(prog_name="marimo")
+
+
+def wait_for_path(path: Path, *, timeout: float = 10) -> None:
+    deadline = time.monotonic() + timeout
+    while not path.exists():
+        assert time.monotonic() < deadline, f"Timed out waiting for {path}"
+        time.sleep(0.01)
 
 
 def emit_agent_message(
@@ -76,6 +161,36 @@ class PairTestServer:
         )
         assert result.success, (result.stdout, result.stderr, result.output)
         return result.stdout
+
+    def open_execute(self, code: str, *, name: str) -> EventStream:
+        return open_response(
+            method="POST",
+            url=f"{self.url}/api/kernel/execute",
+            headers={
+                **self._headers,
+                "Content-Type": "application/json",
+                "Marimo-Client": "marimo-pair-execute",
+                "Marimo-Stable-Session-Id": self.stable_session_id,
+                "X-Test-Request": name,
+            },
+            body=json.dumps({"code": code}).encode(),
+            read_timeout=15,
+        )
+
+    def post(self, path: str, body: dict[str, object]) -> str:
+        request = urllib.request.Request(
+            f"{self.url}{path}",
+            method="POST",
+            data=json.dumps(body).encode(),
+            headers={
+                **self._headers,
+                "Content-Type": "application/json",
+                "Marimo-Session-Id": self.session_id,
+                "Idempotency-Key": uuid.uuid4().hex,
+            },
+        )
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return response.read().decode()
 
     @property
     def _headers(self) -> dict[str, str]:
@@ -223,6 +338,7 @@ def _start_server(
     token: str | None,
     base_url: str,
     skew_protection: bool,
+    gate_execution: bool,
     attempts: int = 3,
 ) -> tuple[subprocess.Popen[bytes], str]:
     for attempt in range(attempts):
@@ -231,8 +347,18 @@ def _start_server(
             process = subprocess.Popen(
                 [
                     sys.executable,
-                    "-m",
-                    "marimo",
+                    *(
+                        [
+                            "-c",
+                            (
+                                "import runpy, sys; "
+                                "runpy.run_path(sys.argv.pop(1))['_run_gated_server']()"
+                            ),
+                            str(Path(__file__).resolve()),
+                        ]
+                        if gate_execution
+                        else ["-m", "marimo"]
+                    ),
                     "edit",
                     str(notebook),
                     "--headless",
@@ -270,6 +396,7 @@ def pair_test_server(
     token: str | None = None,
     base_url: str = "",
     skew_protection: bool = False,
+    gate_execution: bool = False,
 ) -> Generator[PairTestServer, None, None]:
     notebook = tmp_path / "pair-integration.py"
     notebook.write_text("import marimo\napp = marimo.App()\n")
@@ -281,12 +408,15 @@ def pair_test_server(
         token=token,
         base_url=base_url,
         skew_protection=skew_protection,
+        gate_execution=gate_execution,
     )
     try:
         session_id = f"pair_{uuid.uuid4().hex[:8]}"
         websocket = websockets.sync.client.connect(
             f"{url.replace('http://', 'ws://', 1)}/ws?session_id={session_id}",
             open_timeout=5,
+            # Gated tests can emit a burst of events before they read them.
+            **({"max_queue": None} if gate_execution else {}),
             additional_headers={"Authorization": f"Bearer {token}"}
             if token
             else {},

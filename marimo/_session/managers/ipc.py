@@ -36,6 +36,7 @@ from marimo._session._venv import (
     get_kernel_pythonpath,
     has_marimo_installed,
     install_marimo_into_venv,
+    probe_scratchpad_cancellation,
 )
 from marimo._session.model import SessionMode
 from marimo._session.queue import ProcessLike, QueueType, route_control_request
@@ -292,6 +293,7 @@ class IPCKernelManagerImpl(KernelManager):
         # The kernel's own pid: a launcher such as uv may sit between the
         # manager and the kernel, so _process.pid is not the kernel.
         self._kernel_pid: int | None = None
+        self.supports_scratchpad_cancellation = False
 
     @property
     def notebook_sandbox(self) -> NotebookSandbox | None:
@@ -300,7 +302,7 @@ class IPCKernelManagerImpl(KernelManager):
 
     async def start_kernel(self) -> None:
         from marimo._cli.print import echo, muted
-        from marimo._ipc.types import KernelArgs
+        from marimo._ipc.types import SCRATCHPAD_CANCELLATION, KernelArgs
 
         resolved = self.config_manager.get_config_with_sources(
             hide_secrets=False
@@ -317,6 +319,7 @@ class IPCKernelManagerImpl(KernelManager):
             redirect_console_to_browser=self.redirect_console_to_browser,
             parent_pid=os.getpid(),
             virtual_file_storage=_virtual_file_storage(),
+            report_capabilities=True,
         )
 
         self._notify(
@@ -607,12 +610,24 @@ class IPCKernelManagerImpl(KernelManager):
                     f"Command: {' '.join(cmd)}\n\n"
                     f"Stderr:\n{_decode_tail(stderr_tail)}"
                 )
-            ready = lines[0]
+            # Configured kernels may only send this first line. Older
+            # kernels ignore report_capabilities and send bare KERNEL_READY.
+            ready, *capabilities = lines[0].split(" ")
             if ready != "KERNEL_READY":
                 raise KernelStartupError(
                     f"Kernel failed to start.\n\n"
                     f"Command: {' '.join(cmd)}\n\n"
                     f"Stderr:\n{_decode_tail(stderr_tail)}"
+                )
+
+            self.supports_scratchpad_cancellation = (
+                SCRATCHPAD_CANCELLATION in capabilities
+            )
+            # marimo 0.26.0 and 0.26.1 already support cancellation but
+            # still send bare KERNEL_READY. Check the same interpreter.
+            if configured_python and not capabilities:
+                self.supports_scratchpad_cancellation = (
+                    await probe_scratchpad_cancellation(configured_python, env)
                 )
 
             if plan_launched:

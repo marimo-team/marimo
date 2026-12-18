@@ -9,7 +9,7 @@ import sys
 
 from marimo._config.config import parse_config
 from marimo._ipc.queue_manager import QueueManager
-from marimo._ipc.types import KernelArgs
+from marimo._ipc.types import SCRATCHPAD_CANCELLATION, KernelArgs
 from marimo._runtime import runtime
 
 
@@ -33,7 +33,10 @@ def main() -> None:
     args = KernelArgs.decode_json(sys.stdin.buffer.read())
     queue_manager = QueueManager.connect(args.connection_info)
 
-    sys.stdout.write("KERNEL_READY\n")
+    capabilities = (
+        f" {SCRATCHPAD_CANCELLATION}" if args.report_capabilities else ""
+    )
+    sys.stdout.write(f"KERNEL_READY{capabilities}\n")
     # A second line reports the kernel's identity: a launcher such as uv
     # may sit between the manager and this process, so the manager cannot
     # rely on its direct child's pid. Emitted after KERNEL_READY so

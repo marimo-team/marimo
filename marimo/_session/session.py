@@ -58,6 +58,7 @@ from marimo._session.managers import (
 from marimo._session.model import ConnectionState, SessionMode
 from marimo._session.notebook import AppFileManager
 from marimo._session.room import Room
+from marimo._session.scratchpad import ScratchpadRuns
 from marimo._session.startup import SessionStartup
 from marimo._session.state.session_view import SessionView
 from marimo._session.types import (
@@ -265,7 +266,8 @@ class SessionImpl(Session):
         self.session_view = session_view
         self.config_manager = config_manager
         self.extensions = ExtensionRegistry()
-        self.extensions.add(*extensions)
+        self.scratchpad_runs = ScratchpadRuns()
+        self.extensions.add(*extensions, self.scratchpad_runs)
         self.scratchpad_lock = asyncio.Lock()
         self._notebook_sandbox: NotebookSandbox | None = None
 
@@ -303,6 +305,16 @@ class SessionImpl(Session):
     def notebook_sandbox(self) -> NotebookSandbox | None:
         """The retained sandbox binding used by this session, if any."""
         return self._notebook_sandbox
+
+    @property
+    def supports_scratchpad_cancellation(self) -> bool:
+        from marimo._session.managers.ipc import IPCKernelManagerImpl
+
+        manager = self._kernel_manager
+        return (
+            not isinstance(manager, IPCKernelManagerImpl)
+            or manager.supports_scratchpad_cancellation
+        )
 
     def _bind_notebook_sandbox(self) -> None:
         from marimo._config.settings import GLOBAL_SETTINGS
@@ -405,6 +417,8 @@ class SessionImpl(Session):
         self,
         request: commands.CommandMessage,
         from_consumer_id: ConsumerId | None,
+        *,
+        require_queue: bool = False,
     ) -> None:
         """Put a control request in the control queue.
 
@@ -420,7 +434,12 @@ class SessionImpl(Session):
                 required_capability(type(request)).value,
             )
             return
-        self._event_bus.emit_received_command(self, request, from_consumer_id)
+        queue = self.extensions.get(QueueExtension) if require_queue else None
+        if require_queue and (queue is None or self._closed):
+            raise RuntimeError("The kernel queue is unavailable")
+        self._event_bus.emit_received_command(
+            self, request, from_consumer_id, required=queue
+        )
 
     def _consumer_may_issue(
         self,
@@ -538,8 +557,12 @@ class SessionImpl(Session):
         *,
         http_request: HTTPRequest | None,
         execution_requests: Sequence[ExecuteCellCommand] | None = None,
+        require_queue: bool = False,
     ) -> None:
-        """Submit initialization once per kernel. Retry failed submissions."""
+        """Initialize once per kernel.
+
+        With `require_queue`, a queue failure leaves initialization retryable.
+        """
         if self._instantiated:
             return
         app = self.app_file_manager.app
@@ -567,6 +590,7 @@ class SessionImpl(Session):
                 request=http_request,
             ),
             from_consumer_id=None,
+            require_queue=require_queue,
         )
 
         self._instantiated = True

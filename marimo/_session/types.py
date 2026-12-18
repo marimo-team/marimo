@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from marimo._session.notebook.file_manager import AppFileManager
     from marimo._session.queue import ProcessLike, QueueType
     from marimo._session.room import Room
+    from marimo._session.scratchpad import ScratchpadRuns
     from marimo._session.state.session_view import SessionView
     from marimo._types.ids import ConsumerId, StableSessionId
     from marimo._utils.typed_connection import TypedConnection
@@ -143,6 +144,7 @@ class Session(Protocol):
     ttl_seconds: int
     connection_generation: int
     scratchpad_lock: asyncio.Lock
+    scratchpad_runs: ScratchpadRuns
     room: Room
 
     @property
@@ -167,6 +169,11 @@ class Session(Protocol):
     @property
     def document(self) -> NotebookDocument:
         """The notebook document this session reflects."""
+        ...
+
+    @property
+    def supports_scratchpad_cancellation(self) -> bool:
+        """Whether the kernel identifies scratch attempts and accepts cancellations."""
         ...
 
     def kernel_state(self) -> KernelState:
@@ -196,6 +203,8 @@ class Session(Protocol):
         self,
         request: commands.CommandMessage,
         from_consumer_id: ConsumerId | None,
+        *,
+        require_queue: bool = False,
     ) -> None:
         """Put a control request in the control queue."""
         ...
@@ -237,6 +246,7 @@ class Session(Protocol):
         http_request: commands.HTTPRequest | None,
         execution_requests: Sequence[commands.ExecuteCellCommand]
         | None = None,
+        require_queue: bool = False,
     ) -> None:
         """Instantiate the app."""
         ...
