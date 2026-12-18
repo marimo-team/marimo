@@ -700,12 +700,19 @@ def test_print_code_negated_comparisons_with_nulls(
     "backend", ["pandas-object", "pandas-string", "polars", "ibis"]
 )
 @pytest.mark.parametrize("operator", ["is_true", "is_false"])
+@pytest.mark.parametrize("operation", ["keep_rows", "remove_rows"])
 def test_print_code_negated_boolean_filters_with_nulls(
-    backend: str, operator: Operator
+    backend: str,
+    operator: Operator,
+    operation: Literal["keep_rows", "remove_rows"],
 ) -> None:
-    """A negated boolean filter drops null rows in the widget, and in the code."""
+    """A negated boolean filter keeps the widget's rows around nulls.
+
+    The widget drops the nulls for `keep_rows` and keeps them for `remove_rows`
+    on a plain dtype, while a nullable dtype drops them either way.
+    """
     _assert_negated_filter_matches_runtime(
-        backend, "b", operator, None, "keep_rows"
+        backend, "b", operator, None, operation
     )
 
 
