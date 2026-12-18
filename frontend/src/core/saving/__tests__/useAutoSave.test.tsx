@@ -29,18 +29,21 @@ describe("useAutoSave", () => {
     vi.useRealTimers();
   });
 
-  it("waits for the full delay after the latest confirmed change", () => {
-    const initial = options();
-    const { rerender } = renderHook(useAutoSave, { initialProps: initial });
+  it.each(["version", "workspaceVersion"] as const)(
+    "restarts the delay when %s changes",
+    (key) => {
+      const initial = options();
+      const { rerender } = renderHook(useAutoSave, { initialProps: initial });
 
-    act(() => vi.advanceTimersByTime(600));
-    rerender({ ...initial, version: 2 });
-    act(() => vi.advanceTimersByTime(999));
-    expect(initial.onSave).not.toHaveBeenCalled();
+      act(() => vi.advanceTimersByTime(600));
+      rerender({ ...initial, [key]: 2 });
+      act(() => vi.advanceTimersByTime(999));
+      expect(initial.onSave).not.toHaveBeenCalled();
 
-    act(() => vi.advanceTimersByTime(1));
-    expect(initial.onSave).toHaveBeenCalledExactlyOnceWith();
-  });
+      act(() => vi.advanceTimersByTime(1));
+      expect(initial.onSave).toHaveBeenCalledExactlyOnceWith();
+    },
+  );
 
   it("cancels pending saves when editing is disabled or the component unmounts", () => {
     const initial = options();

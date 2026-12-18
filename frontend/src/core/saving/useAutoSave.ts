@@ -7,13 +7,22 @@ import { type ConnectionStatus, ConnectionState } from "../session/types";
 export function useAutoSave(opts: {
   /** The document version, which counts confirmed changes. */
   version: number | null;
+  workspaceVersion?: number;
   config: UserConfig["save"];
   connStatus: ConnectionStatus;
   needsSave: boolean;
   canEdit: boolean;
   onSave: () => void;
 }) {
-  const { version, config, connStatus, needsSave, canEdit, onSave } = opts;
+  const {
+    version,
+    workspaceVersion,
+    config,
+    connStatus,
+    needsSave,
+    canEdit,
+    onSave,
+  } = opts;
 
   useEffect(() => {
     if (
@@ -27,6 +36,13 @@ export function useAutoSave(opts: {
 
     const timeout = setTimeout(onSave, config.autosave_delay);
     return () => clearTimeout(timeout);
-    // `version` restarts the delay on every confirmed change.
-  }, [version, config, connStatus.state, onSave, canEdit, needsSave]);
+  }, [
+    version,
+    workspaceVersion,
+    config,
+    connStatus.state,
+    onSave,
+    canEdit,
+    needsSave,
+  ]);
 }

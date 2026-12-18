@@ -8,11 +8,9 @@ import {
 import { Logger } from "@/utils/Logger";
 import type { WasmRuntimeConfig } from "./runtime-config";
 import { TRANSPORT_ID } from "./worker/constants";
+import type { WasmSnapshot } from "./host";
 
-export interface PersistNotebookRequest {
-  filename: string;
-  contents: string;
-}
+export type PersistNotebookRequest = WasmSnapshot;
 
 export type ParentSchema = RPCSchema<{
   requests: {

@@ -1,9 +1,9 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 import type { PyodideInterface } from "pyodide";
 import { decodeUtf8 } from "@/utils/strings";
+import { NOTEBOOK_FILENAME } from "./constants";
 import { getFS } from "./getFS";
 
-const NOTEBOOK_FILENAME = "notebook.py";
 const HOME_DIR = "/marimo";
 
 export const WasmFileSystem = {

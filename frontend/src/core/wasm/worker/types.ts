@@ -1,5 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 import type { PyodideInterface } from "pyodide";
+import type { MountWorkspace } from "../host";
 import type { WasmRuntimeConfig } from "../runtime-config";
 import type { UserConfig } from "@/core/config/config-schema";
 import type { ClientCommand } from "@/core/kernel/messages";
@@ -35,6 +36,7 @@ import type {
 } from "../../network/types";
 
 export interface WasmController {
+  mountWorkspace?: MountWorkspace;
   /**
    * Prepare the wasm environment
    * @param opts.version - The marimo version
@@ -127,6 +129,7 @@ export type SerializedBridge = {
     call(call: string): Promise<string>;
     transaction(request: string): Promise<void>;
     set_layout(layout: string): Promise<void>;
+    snapshot(layout: string): Promise<string>;
     set_persistence(
       persist: (contents: string, filename: string) => Promise<void>,
     ): void;

@@ -709,3 +709,24 @@ async def test_wasm_configuration_before_kernel_start_and_readonly(bridge):
     request["headers"]["idempotency-key"] = "readonly"
     request["body"]["changes"][0]["value"] = "light"
     assert (await send(bridge, request))["status"] == 403
+
+
+async def test_snapshot_does_not_persist_or_mark_saved(bridge):
+    from pathlib import Path
+
+    await send(bridge, edit(await snapshot(bridge), "x = 42"))
+    notebook = await bridge.notebook.host.notebook(bridge.notebook.id)
+    path = Path(bridge.session.app_manager.filename)
+    original = await asyncio.to_thread(path.read_bytes)
+    revision = notebook.document
+    persisted = AsyncMock()
+    bridge.notebook.set_persistence(persisted)
+    layout = {"type": "grid", "data": {"columns": 4}}
+    contents = await bridge.notebook.snapshot(json.dumps(layout))
+    assert "x = 42" in contents
+    assert "data:application/json;base64," in contents
+    assert "layout_file" not in await bridge.notebook.snapshot("null")
+    assert notebook.document is revision
+    assert notebook.saved_etag != revision.etag
+    assert await asyncio.to_thread(path.read_bytes) == original
+    persisted.assert_not_awaited()

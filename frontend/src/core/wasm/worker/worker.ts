@@ -23,6 +23,7 @@ import { Logger } from "../../../utils/Logger";
 import type { ParentSchema } from "../rpc";
 import type { WasmRuntimeConfig } from "../runtime-config";
 import { TRANSPORT_ID } from "./constants";
+import { mountHostedNotebook } from "./workspace";
 import { WasmFileSystem } from "./fs";
 import { getController } from "./getController";
 import { getPyodideVersion } from "./getPyodideVersion";
@@ -73,15 +74,24 @@ async function loadPyodideAndPackages() {
 const sessionReady = new Deferred<WasmSession>();
 const firstSubscription = new Deferred<void>();
 let started = false;
+let hosted: Awaited<ReturnType<typeof mountHostedNotebook>> | undefined;
 
 // Handle RPC requests
 const notebookSubscriptions = new Map<
   string,
   { promise: Promise<void>; cancel(): void }
 >();
-async function getNotebook() {
+
+async function withNotebook<T>(
+  run: (notebook: WasmSession["bridge"]["notebook"]) => T | Promise<T>,
+): Promise<T> {
   const session = await sessionReady.promise;
-  return session.bridge.notebook;
+  const notebook = session.bridge.notebook;
+  try {
+    return await run(notebook);
+  } finally {
+    notebook.destroy();
+  }
 }
 
 /** Load the packages `code` imports, with marimo's SQL heuristics. */
@@ -113,25 +123,19 @@ async function loadPackagesForCode(code: string) {
 const requestHandler = createRPCRequestHandler({
   notebookSubscribe: (request: { id: string; cursor: string | null }) => {
     let canceled = false;
-    const subscribing = (async () => {
-      const session = await sessionReady.promise;
-      const notebook = session.bridge.notebook;
-      try {
-        await notebook.subscribe(
-          request.id,
-          request.cursor,
-          (event) => {
-            rpc.send.notebookEvent({ id: request.id, event });
-          },
-          EDITOR_EVENT_KINDS.join(","),
-        );
-        if (!canceled) {
-          firstSubscription.resolve();
-        }
-      } finally {
-        notebook.destroy();
+    const subscribing = withNotebook(async (notebook) => {
+      await notebook.subscribe(
+        request.id,
+        request.cursor,
+        (event) => {
+          rpc.send.notebookEvent({ id: request.id, event });
+        },
+        EDITOR_EVENT_KINDS.join(","),
+      );
+      if (!canceled) {
+        firstSubscription.resolve();
       }
-    })();
+    });
     notebookSubscriptions.set(request.id, {
       promise: subscribing,
       cancel: () => {
@@ -145,21 +149,12 @@ const requestHandler = createRPCRequestHandler({
     const pending = notebookSubscriptions.get(id);
     pending?.cancel();
     await pending?.promise.catch(() => undefined);
-    const notebook = await getNotebook();
-    try {
-      notebook.unsubscribe(id);
-    } finally {
-      notebook.destroy();
-    }
+    await withNotebook((notebook) => notebook.unsubscribe(id));
   },
-  notebookCall: async (call: unstable_NotebookCall): Promise<unknown> => {
-    const notebook = await getNotebook();
-    try {
-      return JSON.parse(await notebook.call(JSON.stringify(call)));
-    } finally {
-      notebook.destroy();
-    }
-  },
+  notebookCall: (call: unstable_NotebookCall): Promise<unknown> =>
+    withNotebook(async (notebook) =>
+      JSON.parse(await notebook.call(JSON.stringify(call))),
+    ),
   /**
    * Start the session
    */
@@ -167,6 +162,7 @@ const requestHandler = createRPCRequestHandler({
     queryParameters: Record<string, string | string[]>;
     code: string;
     filename: string | null;
+    hosted?: { workspace?: unknown };
     userConfig: UserConfig;
   }) => {
     await pyodideReadyPromise; // Make sure loading is done
@@ -179,10 +175,23 @@ const requestHandler = createRPCRequestHandler({
     started = true;
     try {
       invariant(self.controller, "Controller not loaded");
-      await self.controller.mountFilesystem?.({
-        code: opts.code,
-        filename: opts.filename,
-      });
+      if (opts.hosted) {
+        hosted = await mountHostedNotebook(
+          self.pyodide,
+          {
+            filename: opts.filename ?? "",
+            contents: opts.code,
+            workspace: opts.hosted.workspace,
+          },
+          self.controller.mountWorkspace?.bind(self.controller),
+          (dirty) => rpc.send.workspaceDirty({ dirty }),
+        );
+      } else {
+        await self.controller.mountFilesystem?.({
+          code: opts.code,
+          filename: opts.filename,
+        });
+      }
       const prepareSession = t.wrapAsync(
         self.controller.prepareSession.bind(self.controller),
       );
@@ -191,13 +200,19 @@ const requestHandler = createRPCRequestHandler({
       });
       const session = await prepareSession({
         code: opts.code,
-        filename: opts.filename,
+        filename: hosted?.path ?? opts.filename,
         queryParameters: opts.queryParameters,
         userConfig: opts.userConfig,
       });
       const notebook = session.bridge.notebook;
       try {
         notebook.set_persistence(async (contents, filename) => {
+          if (hosted) {
+            await hosted.persist(contents, (snapshot) =>
+              rpc.proxy.request.persistNotebook(snapshot),
+            );
+            return;
+          }
           // Keep file operations in the execution worker from syncing stale source.
           self.pyodide.FS.writeFile(filename, contents);
           self.pyodide.FS.writeFile(WasmFileSystem.NOTEBOOK_FILENAME, contents);
@@ -313,14 +328,16 @@ const requestHandler = createRPCRequestHandler({
     };
   },
 
-  setNotebookLayout: async (layout: SaveLayoutRequest["layout"]) => {
-    const notebook = await getNotebook();
-    try {
-      await notebook.set_layout(JSON.stringify(layout));
-    } finally {
-      notebook.destroy();
-    }
+  snapshot: async (layout: SaveLayoutRequest["layout"]) => {
+    invariant(hosted, "No WASM host connected");
+    const contents = await withNotebook((notebook) =>
+      notebook.snapshot(JSON.stringify(layout ?? null)),
+    );
+    return hosted.snapshot(contents);
   },
+
+  setNotebookLayout: (layout: SaveLayoutRequest["layout"]) =>
+    withNotebook((notebook) => notebook.set_layout(JSON.stringify(layout))),
 
   /**
    * Call a function on the bridge
@@ -385,7 +402,7 @@ const requestHandler = createRPCRequestHandler({
           await bridge[functionName](payloadString);
 
     // Sync the filesystem if we're saving, creating, deleting, or renaming a file
-    if (namesThatRequireSync.has(functionName)) {
+    if (!hosted && namesThatRequireSync.has(functionName)) {
       void WasmFileSystem.persistFilesToRemote(self.pyodide);
     }
 
@@ -399,6 +416,7 @@ const requestHandler = createRPCRequestHandler({
 export type WorkerSchema = RPCSchema<
   {
     messages: {
+      workspaceDirty: { dirty: boolean };
       notebookEvent: { id: string; event: string };
       // Emitted when the worker is ready
       ready: {};

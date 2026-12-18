@@ -12,6 +12,7 @@ const {
   mockNotebookCall,
   mockSetNotebookLayout,
   parentRequests,
+  mockStartSession,
   mockBootstrap,
   rpcListeners,
   mockNotebookSubscribe,
@@ -30,6 +31,7 @@ const {
       contents: string;
     }) => Promise<void>;
   },
+  mockStartSession: vi.fn(),
   mockBootstrap: vi.fn(),
   rpcListeners: {} as Record<
     string,
@@ -68,7 +70,7 @@ vi.mock("@/core/wasm/rpc", () => ({
       proxy: {
         request: {
           bridge: mockBridge,
-          startSession: vi.fn(),
+          startSession: mockStartSession,
           readFile: vi.fn(),
           readNotebook: mockReadNotebook,
           writeNotebook: mockWriteNotebook,
@@ -106,6 +108,8 @@ vi.mock("@/core/wasm/store", () => ({
 
 // Import after all mocks are set up
 import { store } from "@/core/state/jotai";
+import { codeAtom, filenameAtom } from "../../saving/file-state";
+import { wasmHostAtom } from "../state";
 import { initialModeAtom } from "@/core/mode";
 import {
   createNotebookReplica,
@@ -630,5 +634,66 @@ it("saves configuration through the WASM notebook command instead of the legacy 
   } finally {
     store.set(activeNotebookReplicaAtom, null);
     store.set(initialModeAtom, undefined);
+  }
+});
+
+it("isolates a hosted notebook from browser storage and waits for its host", async () => {
+  const initial = {
+    filename: "src/report.py",
+    contents: "",
+    workspace: { files: [] },
+  };
+  const durable = new Deferred<void>();
+  const persist = vi
+    .fn()
+    .mockReturnValueOnce(durable.promise)
+    .mockRejectedValueOnce(new Error("conflict"));
+  store.set(initialModeAtom, "edit");
+  store.set(codeAtom, initial.contents);
+  store.set(filenameAtom, initial.filename);
+  store.set(wasmHostAtom, { workspace: initial.workspace, persist });
+  try {
+    vi.clearAllMocks();
+    Reflect.deleteProperty(window, "_marimo_private_PyodideBridge");
+    const bridge = PyodideBridge.INSTANCE;
+    rpcListeners.ready();
+    await vi.waitFor(() =>
+      expect(mockStartSession).toHaveBeenCalledWith(
+        expect.objectContaining({
+          filename: initial.filename,
+          code: "",
+          hosted: { workspace: initial.workspace },
+        }),
+      ),
+    );
+    rpcListeners.initialized();
+    expect(mockBootstrap).toHaveBeenCalledOnce();
+    await expect(bridge.sendRename({ filename: "other.py" })).rejects.toThrow(
+      "host owns",
+    );
+    const snapshot = {
+      filename: initial.filename,
+      contents: "x = 1",
+      workspace: ["delta"],
+    };
+    const saving = parentRequests.persistNotebook!(snapshot);
+    expect(persist).toHaveBeenCalledWith(snapshot);
+    expect(await bridge.readCode()).toEqual({ contents: "" });
+    durable.resolve();
+    await saving;
+    await expect(
+      parentRequests.persistNotebook!({ ...snapshot, contents: "x = 2" }),
+    ).rejects.toThrow("conflict");
+    expect(await bridge.readCode()).toEqual({ contents: "x = 1" });
+    expect(mockWriteNotebook).not.toHaveBeenCalled();
+    for (const storage of [notebookFileStore, fallbackFileStore]) {
+      expect(storage.readFile).not.toHaveBeenCalled();
+      expect(storage.saveFile).not.toHaveBeenCalled();
+    }
+  } finally {
+    store.set(initialModeAtom, undefined);
+    store.set(wasmHostAtom, undefined);
+    store.set(filenameAtom, null);
+    store.set(codeAtom, undefined);
   }
 });

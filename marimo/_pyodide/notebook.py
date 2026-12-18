@@ -698,16 +698,39 @@ class PyodideNotebook:
                 request_id=f"app-config:{uuid.uuid4()}",
             )
 
-    async def set_layout(self, raw: str) -> None:
+    @staticmethod
+    def _layout_file(raw: str) -> str | None:
         layout = msgspec.json.decode(raw, type=LayoutConfig | None)
         # Inline layouts survive URL/local-storage reloads along with the source.
-        await self.update_config(
-            {
-                "layout_file": layout_config_to_data_uri(layout)
-                if layout
-                else None,
-            }
+        return layout_config_to_data_uri(layout) if layout else None
+
+    async def set_layout(self, raw: str) -> None:
+        await self.update_config({"layout_file": self._layout_file(raw)})
+
+    def _serialize(
+        self, revision: Document, layout: str | None = None
+    ) -> tuple[str, str]:
+        manager = self._session.app_manager
+        path = Path(manager.filename or "notebook.py")
+        config = dict(revision.app_config)
+        if layout is not None:
+            value = self._layout_file(layout)
+            if value is None:
+                config.pop("layout_file", None)
+            else:
+                config["layout_file"] = value
+        ir = cells_to_ir(
+            (documents.to_notebook_cell(cell) for cell in revision),
+            config,
+            header=manager.app._app._header,
         )
+        contents = NotebookWriter().write_ir(path, notebook=ir, persist=False)
+        return contents, str(path)
+
+    async def snapshot(self, layout: str) -> str:
+        notebook = await self.host.notebook(self.id)
+        contents, _ = self._serialize(notebook.document, layout)
+        return contents
 
     def set_persistence(
         self, persist: Callable[[str, str], Awaitable[None]]
@@ -733,18 +756,8 @@ class PyodideNotebook:
                 if not current.ok:
                     return current
             revision = notebook.document
-            manager = self._session.app_manager
-            path = Path(manager.filename or "notebook.py")
-            ir = cells_to_ir(
-                (documents.to_notebook_cell(cell) for cell in revision),
-                revision.app_config,
-                header=manager.app._app._header,
-            )
             try:
-                contents = NotebookWriter().write_ir(
-                    path, notebook=ir, persist=False
-                )
-                await self._persist(contents, str(path))
+                await self._persist(*self._serialize(revision))
             except Exception as e:
                 raise Conflict(f"The notebook cannot be saved: {e}") from e
             document = notebook.mark_saved(
