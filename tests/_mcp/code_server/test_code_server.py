@@ -188,6 +188,20 @@ class TestExecuteCode:
         app.state.session_manager._repository._sessions["s1"] = session
         return app, session
 
+    async def test_editor_initializes_the_notebook_first(self, scratchpad_app):
+        app, session = scratchpad_app
+        manager = app.state.session_manager
+        async with manager.connection_lock("s1", session.initialization_id):
+            async with Client(app.state.code_mcp) as client:
+                result = await client.call_tool(
+                    "execute_code", {"session_id": "s1", "code": "pass"}
+                )
+        assert result.structured_content["error"] == (
+            "The notebook is connecting. Retry after it opens."
+        )
+        assert not session.instantiate_calls
+        assert not session.control_requests
+
     async def test_session_not_found(self):
         app = create_test_app()
         async with Client(app.state.code_mcp) as client:
