@@ -48,7 +48,7 @@ from marimo._session.events import SessionEventBus
 from marimo._session.extensions.types import EventAwareExtension
 from marimo._session.model import ConnectionState
 from marimo._session.requests import InstantiateNotebookRequest
-from marimo._session.scratchpad import ScratchpadRuns
+from marimo._session.scratchpad import Caller, ScratchpadRuns
 from marimo._session.state.session_view import SessionView
 from marimo._session.types import KernelState
 
@@ -903,10 +903,12 @@ class TestRunScratchpadCode:
         every code-mode tool call hangs ~30s before timing out."""
         session = _FakeSession()
         session.app_file_manager.path = path
+        request = _build_request()
+        request.scope["meta"] = {"trace": "original"}
 
         result = await run_scratchpad_code(
             session.as_session(),
-            _build_request(),
+            request,
             code="x = 1",
             server_url="http://localhost:1234",
             auth_token="fake-token",
@@ -920,6 +922,14 @@ class TestRunScratchpadCode:
             "http://localhost:1234"
         )
         assert cmd.request.meta[SCREENSHOT_AUTH_TOKEN_KEY] == "fake-token"
+        assert cmd.request.meta["trace"] == "original"
+        _, initialization = session.instantiate_calls[0]
+        assert initialization is not None
+        assert (
+            initialization.meta
+            == request.scope["meta"]
+            == {"trace": "original"}
+        )
         assert cmd.request.meta[SCREENSHOT_FILE_KEY] == (
             path or session.initialization_id
         )
@@ -985,7 +995,10 @@ class TestRunScratchpadCode:
         lock_held: list[bool] = []
         original_put = session.put_control_request
 
-        def spy(req: CommandMessage, from_consumer_id: object = None) -> None:
+        def spy(
+            req: CommandMessage,
+            from_consumer_id: object = None,
+        ) -> None:
             if isinstance(req, ExecuteScratchpadCommand):
                 lock_held.append(session.scratchpad_lock.locked())
             original_put(req, from_consumer_id)
@@ -1090,16 +1103,137 @@ class TestRunScratchpadCode:
         assert not session.scratchpad_runs._runs
 
     @pytest.mark.asyncio
+    async def test_rename_while_waiting_for_scratchpad(self) -> None:
+        session = _FakeSession()
+        session.app_file_manager.path = "old.py"
+        async with session.scratchpad_lock:
+            task = asyncio.create_task(
+                run_scratchpad_code(
+                    session.as_session(),
+                    _build_request(),
+                    code="pass",
+                    server_url="u",
+                    auth_token="t",
+                )
+            )
+            await asyncio.sleep(0)
+            session.app_file_manager.path = "new.py"
+        assert (await task).success
+        request = self._execute_command(session).request
+        assert request is not None
+        assert request.meta[SCREENSHOT_FILE_KEY] == "new.py"
+
+    @pytest.mark.asyncio
+    async def test_waiting_cancellations_share_one_subscription(self) -> None:
+        session = _FakeSession(auto_complete=False)
+        for _ in range(5):
+            async with execute_scratchpad(
+                session.as_session(), code="pass", caller="sidebar"
+            ) as listener:
+                listener.timed_out = True
+        assert not session.attached
+        assert len(session.scratchpad_runs._runs) == 5
+        for command in session.control_requests:
+            if isinstance(command, CancelRunCommand):
+                session.notify(_completed_run(command.run_id))
+        assert not session.scratchpad_runs._runs
+
+    @pytest.mark.asyncio
     async def test_session_close_disarms_pending_interrupt(self) -> None:
         session = _FakeSession(auto_complete=False)
         async with execute_scratchpad(
-            session.as_session(), code="pass", caller="pair"
-        ):
+            session.as_session(), code="pass", caller="sidebar"
+        ) as listener:
             session.start(session.run_id)
-            session.scratchpad_runs.cancel(session.run_id, "disconnect")
-            session.scratchpad_runs.on_detach()
+            listener.timed_out = True
+        session.scratchpad_runs.on_detach()
         await asyncio.sleep(0)
+        assert not session.attached
         assert session.interrupt_count == 0
+
+    @pytest.mark.asyncio
+    async def test_timeout_withdraws_queued_code(self) -> None:
+        session = _FakeSession(auto_complete=False)
+        result = await run_scratchpad_code(
+            session.as_session(),
+            _build_request(),
+            code="pass",
+            server_url="u",
+            auth_token="t",
+            timeout=0.01,
+        )
+        assert not result.success
+        assert result.errors == [
+            "Execution timed out after 0.01s. The code may have run. Check before retrying."
+        ]
+        assert session.control_requests[1:] == [
+            CancelRunCommand(run_id=session.run_id)
+        ]
+        assert session.interrupt_count == 0
+        assert session.run_id in session.scratchpad_runs._runs
+        session.bus.emit_notification_sent(
+            session.as_session(),
+            serialize_kernel_message(_completed_run(session.run_id)),
+        )
+        assert not session.attached
+        assert not session.scratchpad_runs._runs
+
+    @pytest.mark.asyncio
+    async def test_cancelled_wait_interrupts_running_code(self) -> None:
+        session = _FakeSession(auto_complete=False)
+        task = asyncio.create_task(
+            run_scratchpad_code(
+                session.as_session(),
+                _build_request(),
+                code="pass",
+                server_url="u",
+                auth_token="t",
+            )
+        )
+        await session.submitted.wait()
+        session.start(session.run_id)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await asyncio.sleep(0)
+        assert session.interrupt_count == 1
+        assert len(session.control_requests) == 1
+        session.notify(_completed_run(session.run_id))
+        assert not session.attached
+        assert not session.scratchpad_runs._runs
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("caller", "interrupts"), [("pair", 1), ("sidebar", 1), ("mcp", 0)]
+    )
+    @pytest.mark.parametrize("late", [True, False])
+    async def test_cancel_racing_start(
+        self, caller: Caller, interrupts: int, late: bool
+    ) -> None:
+        session = _FakeSession(auto_complete=False)
+        async with execute_scratchpad(
+            session.as_session(), code="pass", caller=caller
+        ) as listener:
+            session.start("other")
+            session.notify(_completed_run("other"))
+            if not late:
+                session.start(session.run_id)
+            listener.timed_out = True
+        assert session.control_requests[1:] == (
+            [CancelRunCommand(run_id=session.run_id)] if late else []
+        )
+        assert not session.attached
+        if caller == "mcp" and not late:
+            assert not session.scratchpad_runs._runs
+        if late:
+            session.start(session.run_id)
+        session.start(session.run_id)
+        assert session.interrupt_count == 0
+        await asyncio.sleep(0)
+        assert session.interrupt_count == interrupts
+        session.notify(_completed_run(session.run_id))
+        assert not session.attached
+        assert not session.scratchpad_runs._runs
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("replacement", [True, False])
@@ -1120,92 +1254,6 @@ class TestRunScratchpadCode:
         assert session.interrupt_count == 0
         assert not session.attached
         assert not session.scratchpad_runs._runs
-
-    @pytest.mark.asyncio
-    async def test_timeout_interrupts_kernel_and_surfaces_in_errors(
-        self,
-    ) -> None:
-        """On timeout the kernel is still running the (likely hung)
-        scratchpad code; `run_scratchpad_code` must interrupt it so the
-        next code-mode call doesn't block on `scratchpad_lock` — and
-        the timeout must be reported in `errors` (plural), matching
-        the success path's shape."""
-        session = _FakeSession(auto_complete=False)
-
-        result = await run_scratchpad_code(
-            session.as_session(),
-            _build_request(),
-            code="while True: pass",
-            server_url="u",
-            auth_token="t",
-            timeout=0.05,
-        )
-
-        assert result == snapshot(
-            CodeExecutionResult(
-                success=False,
-                errors=["Execution timed out after 0.05s"],
-            )
-        )
-        assert session.interrupt_count == 1
-
-    @pytest.mark.asyncio
-    async def test_cancelled_wait_interrupts_kernel(self) -> None:
-        """If the caller cancels mid-tool-call (e.g. the chat session
-        ends or pydantic_ai aborts the run), the kernel is still
-        processing our `ExecuteScratchpadCommand`. We must interrupt
-        before releasing `scratchpad_lock` so the next code-mode
-        call isn't blocked behind the abandoned code, and we must
-        re-raise the cancellation so the caller still observes it."""
-        session = _FakeSession(auto_complete=False)
-
-        async def run() -> None:
-            await run_scratchpad_code(
-                session.as_session(),
-                _build_request(),
-                code="while True: pass",
-                server_url="u",
-                auth_token="t",
-            )
-
-        task = asyncio.create_task(run())
-        # Yield enough for the runner to reach `await listener.wait(...)`.
-        for _ in range(10):
-            await asyncio.sleep(0)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-
-        assert session.interrupt_count == 1
-
-    @pytest.mark.asyncio
-    async def test_timeout_interrupt_happens_while_holding_lock(
-        self,
-    ) -> None:
-        """Regression guard: `try_interrupt()` must run BEFORE releasing
-        `scratchpad_lock`. Otherwise a concurrent code-mode call could
-        acquire the lock and start running between timeout detection and
-        the interrupt — and get its brand-new execution killed by us."""
-        session = _FakeSession(auto_complete=False)
-        lock_held_during_interrupt: list[bool] = []
-        original_interrupt = session.try_interrupt
-
-        def spy() -> None:
-            lock_held_during_interrupt.append(session.scratchpad_lock.locked())
-            original_interrupt()
-
-        session.try_interrupt = spy  # type: ignore[method-assign]
-
-        await run_scratchpad_code(
-            session.as_session(),
-            _build_request(),
-            code="while True: pass",
-            server_url="u",
-            auth_token="t",
-            timeout=0.05,
-        )
-
-        assert lock_held_during_interrupt == [True]
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -1320,8 +1368,8 @@ class TestRunScratchpadCode:
 
         @contextmanager
         def recording_scoped(
-            listener: ScratchCellListener,
-        ) -> Iterator[ScratchCellListener]:
+            listener: EventAwareExtension,
+        ) -> Iterator[EventAwareExtension]:
             locked_when_scoped.append(session.scratchpad_lock.locked())
             with original_scoped(listener) as scoped_listener:
                 yield scoped_listener

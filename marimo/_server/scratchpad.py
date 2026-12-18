@@ -271,52 +271,17 @@ class ScratchCellListener(EventAwareExtension):
 
         Sets `self.timed_out` if the deadline is exceeded.
         """
-        import time
-
-        deadline = time.monotonic() + timeout
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                self.timed_out = True
-                return
-            try:
-                msg = await asyncio.wait_for(
-                    self._queue.get(), timeout=remaining
-                )
-            except TimeoutError:
-                self.timed_out = True
-                return
-            if msg is None:
-                # Same flush delay as stream()
-                await asyncio.sleep(0.05)
-                return
-
-
-# -- Helpers ------------------------------------------------------------------
-
-
-def build_scratchpad_request(
-    session: Session,
-    request: Request,
-    *,
-    server_url: str,
-    auth_token: str,
-) -> HTTPRequest:
-    """Build kernel request metadata for scratchpad execution.
-
-    Args:
-        session (Session): Notebook that owns the scratchpad.
-        request (Request): HTTP request to serialize.
-        server_url (str): Trusted URL for screenshot callbacks.
-        auth_token (str): Token for screenshot callbacks.
-    """
-    http_req = HTTPRequest.from_request(request)
-    http_req.meta.update(
-        scratchpad_request_metadata(
-            session, server_url=server_url, auth_token=auth_token
-        )
-    )
-    return http_req
+        if self.failure is not None:
+            return
+        try:
+            async with asyncio.timeout(timeout):
+                while await self._queue.get() is not None:
+                    pass
+        except TimeoutError:
+            self.timed_out = not self._completed
+            return
+        if self.failure is None:
+            await asyncio.sleep(0.05)
 
 
 def scratchpad_request_metadata(
@@ -465,46 +430,19 @@ async def run_scratchpad_code(
     timeout: float = EXECUTION_TIMEOUT,
 ) -> CodeExecutionResult:
     """Drive the kernel scratchpad on behalf of code-mode"""
-    http_req = build_scratchpad_request(
-        session, request, server_url=server_url, auth_token=auth_token
-    )
-
-    session.instantiate(
-        InstantiateNotebookRequest(object_ids=[], values=[], auto_run=False),
-        http_request=http_req,
-    )
-
-    run_id = str(uuid4())
-    listener = ScratchCellListener(run_id=run_id)
-
-    # Ensure we take a lock on the scratchpad before scoping the listener.
-    # See #10035.
-    async with session.scratchpad_lock:
-        with session.scoped(listener):
-            notebook_cells, cell_outputs = snapshot_for_scratchpad(session)
-            session.put_control_request(
-                ExecuteScratchpadCommand(
-                    code=code,
-                    request=http_req,
-                    notebook_cells=notebook_cells,
-                    cell_outputs=cell_outputs,
-                    run_id=run_id,
-                ),
-                from_consumer_id=None,
+    async with execute_scratchpad(
+        session,
+        code=code,
+        request=request,
+        server_url=server_url,
+        auth_token=auth_token,
+        caller="sidebar",
+    ) as listener:
+        await listener.wait(timeout=timeout)
+        if listener.timed_out:
+            return CodeExecutionResult(
+                success=False, errors=[timeout_message(timeout)]
             )
-            settled = False
-            try:
-                await listener.wait(timeout=timeout)
-                settled = not listener.timed_out
-            finally:
-                if not settled:
-                    session.try_interrupt()
-            if listener.timed_out:
-                return CodeExecutionResult(
-                    success=False,
-                    errors=[f"Execution timed out after {timeout}s"],
-                )
-
         return extract_result(session, listener)
 
 
@@ -520,10 +458,11 @@ async def execute_scratchpad(
 ) -> AsyncIterator[ScratchCellListener]:
     """Serialize scratchpad submissions and cancel abandoned requests.
 
-    Pair interrupts only after observing this run start.
+    Pair and the sidebar interrupt only after observing this run start.
     If the kernel hangs between dequeue and the running event, cancellation
     cannot stop it. If the server learns of completion too late, a
     process-wide interrupt can still reach the next run.
+    MCP only withdraws queued work.
     """
     async with session.scratchpad_lock:
         # The lock and a disconnect can become ready in the same turn.
@@ -574,5 +513,14 @@ async def execute_scratchpad(
             except BaseException:
                 runs.cancel(run_id, "response closed")
                 raise
+            if listener.timed_out:
+                runs.cancel(run_id, "timeout")
             else:
                 runs.discard(run_id)
+
+
+def timeout_message(timeout: float) -> str:
+    return (
+        f"Execution timed out after {timeout}s. "
+        "The code may have run. Check before retrying."
+    )

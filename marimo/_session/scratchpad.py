@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from marimo._session.session import Session
 
 LOGGER = _loggers.marimo_logger()
-Caller = Literal["pair"]
+Caller = Literal["pair", "sidebar", "mcp"]
 
 
 @dataclass
@@ -115,8 +115,8 @@ class ScratchpadRuns(EventAwareExtension):
             LOGGER.exception("Failed to cancel queued scratchpad")
 
     def _cancel_running(self, run_id: str, run: _Run) -> None:
-        if run.caller != "pair":
-            # Only Pair opts in to a process-wide interrupt.
+        if run.caller not in ("pair", "sidebar"):
+            # Only these callers opt in to a process-wide interrupt.
             self.discard(run_id)
             return
         # Let completions from the same batch run first. A later batch
