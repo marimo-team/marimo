@@ -10,19 +10,18 @@ import type {
 import { BrainIcon, ExternalLinkIcon, FileTextIcon } from "lucide-react";
 import React from "react";
 import { renderHTML } from "@/plugins/core/RenderHTML";
+import { partition } from "@/utils/arrays";
 import { logNever } from "@/utils/assertNever";
 import { AgentActivity } from "./agent-activity";
 import { AttachmentRenderer, SourceChip } from "./chat-components";
 import { ChatMarkdown } from "./chat-markdown";
-import { PENDING_TOOL_STATES } from "./tool-call/shared";
+import { PENDING_TOOL_STATES, type ToolState } from "./tool-call/shared";
 import { ToolCallView } from "./tool-call/tool-call-view";
+import { getRunningToolLabel } from "./tool-call/tool-labels";
 import { getTurnTiming } from "./turn-timing";
 
 type Part = UIMessage["parts"][number];
-interface IndexedPart {
-  part: Part;
-  index: number;
-}
+type ToolPart = ToolUIPart | DynamicToolUIPart;
 
 export const renderUIMessage = ({
   message,
@@ -39,13 +38,26 @@ export const renderUIMessage = ({
   addToolApprovalResponse?: ChatAddToolApproveResponseFunction;
 }): React.ReactNode[] => {
   const running = isActive && isLast;
-  const { work, rest } = splitTurn(message.parts);
+  const visible = message.parts
+    .map((part, index) => ({ part, index }))
+    .filter(({ part }) => isVisible(part));
+  const [work, rest] = partition(visible, ({ part }) => isActivityPart(part));
   const content: React.ReactNode[] = [];
 
   if (work.length > 0 || (running && rest.length === 0)) {
     const tools = work.flatMap(({ part }) =>
       isAnyToolPart(part) ? [part] : [],
     );
+    const pendingTool = tools.findLast((part) =>
+      PENDING_TOOL_STATES.has(toolDisplayState(part)),
+    );
+    let runningLabel = rest.length > 0 ? "Working" : "Thinking";
+    if (running && pendingTool) {
+      runningLabel = getRunningToolLabel(
+        toolName(pendingTool),
+        pendingTool.input,
+      );
+    }
     const timing =
       running && turnStartedAt != null
         ? { startedAt: turnStartedAt }
@@ -54,44 +66,39 @@ export const renderUIMessage = ({
       <AgentActivity
         key="activity"
         running={running}
-        thinking={
-          rest.length === 0 &&
-          (work.length === 0 || work.at(-1)?.part.type === "reasoning")
-        }
+        runningLabel={runningLabel}
         interrupted={
-          !running &&
-          (timing?.stopped === true ||
-            tools.some((part) => PENDING_TOOL_STATES.has(part.state)))
+          !running && (timing?.stopped === true || pendingTool != null)
         }
-        defaultOpen={!rest.some(({ part }) => !isPendingApproval(part))}
+        defaultOpen={!running && rest.length === 0}
         timing={timing}
         toolCount={tools.length}
         failedCount={
           tools.filter((part) => part.state === "output-error").length
         }
-        steps={work.map(({ part, index }) => renderPart(part, index, true))}
+        steps={work.map(({ part, index }) => renderPart(part, index))}
       />,
     );
   }
   for (const { part, index } of rest) {
-    content.push(renderPart(part, index, false));
+    content.push(renderPart(part, index));
   }
   return content;
 
-  function renderPart(part: Part, index: number, inActivity: boolean) {
-    if (isToolPart(part) || part.type === "dynamic-tool") {
+  function renderPart(part: Part, index: number) {
+    if (isAnyToolPart(part)) {
       return (
         <ToolCallView
           key={index}
-          toolName={part.type === "dynamic-tool" ? part.toolName : part.type}
+          toolName={toolName(part)}
           result={part.output}
           errorText={part.state === "output-error" ? part.errorText : undefined}
-          state={part.state}
+          state={toolDisplayState(part)}
           input={part.input}
           approval={part.approval}
           onApprove={addToolApprovalResponse}
           isActive={running}
-          className={inActivity ? undefined : "my-1"}
+          className={part.state === "approval-requested" ? "my-1" : undefined}
         />
       );
     }
@@ -111,7 +118,7 @@ export const renderUIMessage = ({
           );
         }
         return (
-          <div key={index} className={inActivity ? "py-1.5" : undefined}>
+          <div key={index}>
             <ChatMarkdown content={part.text} />
           </div>
         );
@@ -179,37 +186,29 @@ export const renderUIMessage = ({
 };
 
 export function getAnswerText(message: UIMessage): string {
-  const textOf = (parts: IndexedPart[]) =>
-    parts.flatMap(({ part }) => (part.type === "text" ? [part.text] : []));
-  const { work, rest } = splitTurn(message.parts);
-  const answer = textOf(rest);
-  return (answer.length > 0 ? answer : textOf(work)).join("\n");
+  const visible = message.parts.filter(isVisible);
+  const lastActivity = visible.findLastIndex(isActivityPart);
+  const textOf = (parts: Part[]) =>
+    parts
+      .flatMap((part) => (part.type === "text" ? [part.text] : []))
+      .join("\n");
+  return textOf(visible.slice(lastActivity + 1)) || textOf(visible);
 }
 
-function splitTurn(parts: UIMessage["parts"]): {
-  work: IndexedPart[];
-  rest: IndexedPart[];
-} {
-  const visible = parts
-    .map((part, index) => ({ part, index }))
-    .filter(({ part }) => isVisible(part));
-  const lastWork = visible.findLastIndex(
-    ({ part }) =>
-      part.type === "reasoning" ||
-      (isAnyToolPart(part) && !isPendingApproval(part)),
+function isActivityPart(part: Part): boolean {
+  return (
+    part.type === "reasoning" ||
+    part.type === "reasoning-file" ||
+    (isAnyToolPart(part) && part.state !== "approval-requested")
   );
-  return {
-    work: visible.filter(
-      ({ part }, i) => i <= lastWork && !isPendingApproval(part),
-    ),
-    rest: visible.filter(
-      ({ part }, i) => i > lastWork || isPendingApproval(part),
-    ),
-  };
 }
 
-function isPendingApproval(part: Part): boolean {
-  return isAnyToolPart(part) && part.state === "approval-requested";
+function toolDisplayState(part: ToolPart): ToolState {
+  // The SDK sends both decisions as approval-responded until the server replies.
+  if (part.state === "approval-responded" && !part.approval.approved) {
+    return "output-denied";
+  }
+  return part.state;
 }
 
 function isVisible(part: Part): boolean {
@@ -226,12 +225,12 @@ function isVisible(part: Part): boolean {
   }
 }
 
-function isAnyToolPart(part: Part): part is ToolUIPart | DynamicToolUIPart {
-  return isToolPart(part) || part.type === "dynamic-tool";
+function toolName(part: ToolPart): string {
+  return part.type === "dynamic-tool" ? part.toolName : part.type;
 }
 
-function isToolPart(part: Part): part is ToolUIPart {
-  return part.type.startsWith("tool-");
+function isAnyToolPart(part: Part): part is ToolPart {
+  return part.type === "dynamic-tool" || part.type.startsWith("tool-");
 }
 
 function isDataPart(part: Part): part is DataUIPart<Record<string, unknown>> {

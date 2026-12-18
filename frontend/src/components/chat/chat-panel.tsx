@@ -1108,7 +1108,6 @@ const ChatPanelBody = () => {
           {isTurnActive && messages.at(-1)?.role === "user" && (
             <AgentActivity
               running={true}
-              thinking={true}
               timing={
                 turn.startedAt == null
                   ? undefined
