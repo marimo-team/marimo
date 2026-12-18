@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import os
 from typing import TYPE_CHECKING
-from uuid import uuid4
 
 from marimo._ai._tools.types import (
     CodeExecutionResult,
@@ -21,9 +20,9 @@ from marimo._loggers import marimo_logger
 from marimo._mcp.dependencies import require_mcp_dependencies
 from marimo._server.scratchpad import (
     EXECUTION_TIMEOUT,
-    ScratchCellListener,
+    execute_scratchpad,
     extract_result,
-    snapshot_for_scratchpad,
+    timeout_message,
 )
 from marimo._types.ids import SessionId
 
@@ -53,7 +52,6 @@ def setup_code_mcp_server(
     from starlette.responses import JSONResponse
     from starlette.routing import Mount
 
-    from marimo._runtime.commands import ExecuteScratchpadCommand
     from marimo._server.api.deps import AppStateBase
     from marimo._session.model import ConnectionState
 
@@ -106,12 +104,18 @@ def setup_code_mcp_server(
         that has access to all variables defined in the notebook but does not
         affect the notebook's cells or dependency graph.
 
+        Check `success` to tell whether the code ran successfully.
+        Session lookup failures and request timeouts use `error`.
+        The scratchpad reports submission and execution diagnostics in `errors`.
+
         Args:
             session_id: The session ID of the notebook (from list_sessions).
             code: Python code to execute.
         """
         state = AppStateBase.from_app(app)
-        session = state.session_manager.get_session(SessionId(session_id))
+        manager = state.session_manager
+        key = SessionId(session_id)
+        session = manager.get_session(key)
 
         if session is None:
             return CodeExecutionResult(
@@ -120,29 +124,24 @@ def setup_code_mcp_server(
                 "Use list_sessions to find valid session IDs.",
             )
 
-        # Correlation ID: see /api/kernel/execute for rationale.
-        run_id = str(uuid4())
-        listener = ScratchCellListener(run_id=run_id)
-        # Ensure we take a lock on the scratchpad before scoping the
-        # listener. See #10035.
-        async with session.scratchpad_lock:
-            with session.scoped(listener):
-                notebook_cells, cell_outputs = snapshot_for_scratchpad(session)
-                session.put_control_request(
-                    ExecuteScratchpadCommand(
-                        code=code,
-                        notebook_cells=notebook_cells,
-                        cell_outputs=cell_outputs,
-                        run_id=run_id,
-                    ),
-                    from_consumer_id=None,
-                )
-                await listener.wait(timeout=EXECUTION_TIMEOUT)
+        # The editor registers the session before applying its auto-run setting.
+        file_key = session.initialization_id
+        if (
+            manager.is_session_starting(key, file_key)
+            or manager.connection_lock(key, file_key).locked()
+        ):
+            return CodeExecutionResult(
+                success=False,
+                error="The notebook is connecting. Retry after it opens.",
+            )
 
-            if listener.timed_out:
+        async with execute_scratchpad(
+            session, code=code, caller="mcp"
+        ) as listener:
+            if not await listener.wait(timeout=EXECUTION_TIMEOUT):
                 return CodeExecutionResult(
                     success=False,
-                    error=f"Execution timed out after {EXECUTION_TIMEOUT}s",
+                    error=timeout_message(EXECUTION_TIMEOUT),
                 )
 
             return extract_result(session, listener)

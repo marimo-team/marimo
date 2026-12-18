@@ -309,6 +309,7 @@ async def execute_code(
             request=request,
             server_url=server_url,
             auth_token=auth_token,
+            caller="pair",
         ) as listener:
             if (
                 "Marimo-Client" not in request.headers

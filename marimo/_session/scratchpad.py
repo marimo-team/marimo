@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from marimo import _loggers
 from marimo._messaging.notification import (
@@ -24,10 +24,12 @@ if TYPE_CHECKING:
     from marimo._session.session import Session
 
 LOGGER = _loggers.marimo_logger()
+Caller = Literal["pair", "sidebar", "mcp"]
 
 
 @dataclass
 class _Run:
+    caller: Caller
     pid: int | None
     running: bool = False
     cancelled: bool = False
@@ -44,8 +46,8 @@ class ScratchpadRuns(EventAwareExtension):
         self._runs.clear()
         super().on_detach()
 
-    def track(self, run_id: str) -> None:
-        self._runs[run_id] = _Run(self.session.kernel_pid())
+    def track(self, run_id: str, caller: Caller) -> None:
+        self._runs[run_id] = _Run(caller, self.session.kernel_pid())
 
     def discard(self, run_id: str) -> None:
         self._runs.pop(run_id, None)
@@ -72,7 +74,8 @@ class ScratchpadRuns(EventAwareExtension):
             self.discard(msg.run_id)
             if run.cancelled:
                 LOGGER.info(
-                    "After Pair scratchpad cancellation request, run finished: %s",
+                    "After %s scratchpad cancellation request, run finished: %s",
+                    run.caller,
                     msg.outcome,
                 )
         elif (
@@ -90,10 +93,16 @@ class ScratchpadRuns(EventAwareExtension):
             return
         run.cancelled = True
         LOGGER.info(
-            "Cancelling Pair scratchpad (observed running=%s), outcome unknown",
+            "Cancelling %s scratchpad (observed running=%s), outcome unknown",
+            run.caller,
             run.running,
         )
-        if run.running:
+        # Only Pair and the sidebar can interrupt a run that beats cancellation.
+        if run.caller not in ("pair", "sidebar"):
+            self.discard(run_id)
+            if run.running:
+                return
+        elif run.running:
             self._cancel_running(run_id)
             return
         # Older IPC kernels may still start the run. Observe its start
@@ -122,5 +131,5 @@ class ScratchpadRuns(EventAwareExtension):
             self.session.kernel_state() == KernelState.RUNNING
             and self.session.kernel_pid() == run.pid
         ):
-            LOGGER.info("Interrupting cancelled Pair scratchpad")
+            LOGGER.info("Interrupting cancelled %s scratchpad", run.caller)
             self.session.try_interrupt()
