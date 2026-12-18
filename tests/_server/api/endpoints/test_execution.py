@@ -221,13 +221,17 @@ async def test_failed_send_cancels_scratchpad(client: TestClient) -> None:
     async def send(message: Message) -> None:
         if message["type"] == "http.response.body":
             assert message["body"].startswith(b"event: stdout\n")
-            raise OSError("client disconnected")
+            raise BrokenPipeError("client disconnected")
 
     with (
         patch.object(
             get_session_manager(client), "get_session", return_value=session
         ),
-        pytest.raises(ClientDisconnect),
+        # Older Starlette versions propagate the send error from a task group.
+        pytest.RaisesGroup(
+            pytest.RaisesExc((ClientDisconnect, BrokenPipeError)),
+            allow_unwrapped=True,
+        ),
     ):
         await asyncio.wait_for(
             client.app(_execute_scope("2.4"), incoming.get, send), timeout=2
