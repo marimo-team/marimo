@@ -95,6 +95,50 @@ def test_duckdb_engine_execute(
     assert len(result) == 4
 
 
+@pytest.mark.skipif(
+    not HAS_DUCKDB or not HAS_POLARS,
+    reason="DuckDB and Polars not installed",
+)
+def test_duckdb_engine_polars_duplicate_columns(
+    duckdb_connection: duckdb.DuckDBPyConnection,
+) -> None:
+    """A join that repeats a column name should still convert to polars."""
+    import polars as pl
+
+    duckdb_connection.execute(
+        """
+        CREATE TABLE city (
+            id INTEGER,
+            city VARCHAR(255)
+        );
+        """
+    )
+    duckdb_connection.execute(
+        "INSERT INTO city VALUES (1, 'Bengaluru'), (2, 'Chennai');"
+    )
+
+    engine = DuckDBEngine(duckdb_connection, engine_name=None)
+    with mock.patch.object(
+        DuckDBEngine, "sql_output_format", return_value="polars"
+    ):
+        result = engine.execute(
+            """
+            SELECT * FROM test
+            JOIN city ON test.id = city.id
+            ORDER BY test.id
+            """
+        )
+
+    duckdb_connection.execute("DROP TABLE city")
+
+    assert isinstance(result, pl.DataFrame)
+    assert result.columns == ["id", "name", "id_1", "city"]
+    assert result.rows() == [
+        (1, "Alice", 1, "Bengaluru"),
+        (2, "Bob", 2, "Chennai"),
+    ]
+
+
 expected_databases_with_conn = [
     Database(
         name="memory",
