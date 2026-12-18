@@ -27,6 +27,7 @@ class FakeSession:
 
     def __init__(self, path: str | None = "/ws/forecasts.py") -> None:
         self.scratchpad_lock = asyncio.Lock()
+        self.supports_scratchpad_cancellation = True
         self.event_bus = SessionEventBus()
         self.consumers: list[tuple[SessionConsumer, bool]] = []
         self.commands: list[Any] = []

@@ -485,6 +485,10 @@ async def execute_scratchpad(
     cannot stop it. If the server learns of completion too late, a
     process-wide interrupt can still reach the next run.
     MCP only withdraws queued work.
+
+    Cancellation can release the lock before the kernel confirms completion.
+    The next request snapshots the notebook at submission, so it can miss
+    edits or output from a run that is still finishing.
     """
     async with session.scratchpad_lock:
         # The lock and a disconnect can become ready in the same turn.
