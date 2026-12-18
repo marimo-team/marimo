@@ -8,10 +8,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from marimo._ast.load import load_notebook_ir
 from marimo._convert.ipynb.to_ir import (
     CellsTransform,
     CodeCell,
-    PrivateRenamer,
     Transform,
     _rename_in_scope,
     convert_from_ipynb_to_notebook_ir,
@@ -824,19 +824,158 @@ def test_transform_remove_duplicate_imports_single():
     ]
 
 
-# This test currently fails because import deduplication doesn't handle
-# multiple imports on one line
-@pytest.mark.xfail(
-    reason="import deduplication doesn't handle multiple imports on one line"
-)
-def test_transform_remove_duplicate_imports_with_multiple_on_one_line():
-    sources = ["import getpass\nimport os", "import os, import getpass"]
-
-    result = transform_remove_duplicate_imports(sources)
-    assert result == [
+def test_remove_only_duplicate_aliases() -> None:
+    sources = [
+        "import getpass\nimport os",
+        "import os, getpass",
+        "import os, sys",
+        "from os import path, sep",
+        "from os import path, name",
+    ]
+    assert transform_remove_duplicate_imports(sources) == [
         "import getpass\nimport os",
         "",
+        "import sys",
+        "from os import path, sep",
+        "from os import name",
     ]
+
+
+def test_keep_imports_with_unknown_or_distinct_origins() -> None:
+    sources = [
+        "from .utils import join",
+        "from utils import join",
+        "from other import *",
+        "from utils import join",
+    ]
+    assert transform_remove_duplicate_imports(sources) == sources
+
+
+@pytest.mark.parametrize(
+    "sources",
+    [
+        [
+            "from math import floor as f",
+            "before = [f(x) for x in [1.5, 2.5]]\nfrom math import ceil as f\nresult = before, f(1.5)",
+        ],
+        [
+            dedent("""
+                from math import ceil as round
+                class Options:
+                    round: int
+                    value = round(1.1)
+                result = Options.value
+            """),
+            "round = 0",
+        ],
+        [
+            dedent("""
+                from datetime import date
+                from typing import get_type_hints
+                def f(x: "date"): pass
+                result = get_type_hints(f)["x"]
+            """),
+            "date = 0",
+        ],
+        [
+            dedent("""
+                from builtins import ValueError as err
+                try:
+                    int("x")
+                except err as err:
+                    result = str(err)
+            """),
+            "err = 0",
+        ],
+        [
+            "import math as m",
+            dedent("""
+                def update():
+                    global m
+                    import cmath as m
+                update()
+                result = m.__name__
+            """),
+        ],
+        [
+            "m = 5",
+            "if False:\n    m = None\nif False:\n    import cmath as m",
+            "result = m",
+        ],
+        [
+            "from math import sqrt",
+            "def sqrt(x, impl=sqrt): return impl(x)",
+            "result = sqrt(4)",
+        ],
+        ["import math as m", "[(m := i) for i in range(3)]", "result = m"],
+        [
+            "from math import floor as f\na = f(1.5)",
+            "from math import ceil as f\nresult = a, f(1.5)",
+        ],
+        [
+            "path = 'data.csv'",
+            "from os import path",
+            "result = path.join('a', 'b')",
+        ],
+        [
+            "from datetime import date\nresult = date.min.year",
+            "date = '2024-01-01'",
+        ],
+        ["import math", "math = 0", "import math\nresult = math.sqrt(4)"],
+        [
+            "import math as _m\na = _m.pi",
+            "import math as _m\nresult = a, _m.sqrt(4)",
+        ],
+        [
+            "import math as m",
+            "if False:\n    import cmath as m",
+            "result = m.__name__",
+        ],
+        ["import xml.etree", "import xml.etree as xml\nresult = xml.__name__"],
+        ["os = 1", "import os.path", "result = os.path.basename('a/b')"],
+        [
+            "_f = round\nfrom math import floor as f\nresult = _f(1.9), f(1.9)",
+            "f = abs",
+        ],
+        [
+            "import math as m",
+            "import cmath as m",
+            "result = [m.pi for m_1 in range(2)]",
+        ],
+        [
+            dedent("""
+                import math as m
+                def outer(m):
+                    class Options:
+                        m = m
+                    return Options.m.pi
+                result = outer(None)
+            """),
+            "m = 0",
+        ],
+        [
+            "import math as m",
+            "import cmath as m",
+            dedent("""
+                def outer():
+                    def inner():
+                        return m.__name__
+                    import os as m
+                    return inner()
+                result = m.__name__, outer()
+            """),
+        ],
+    ],
+)
+def test_converted_import_bindings(sources: list[str]) -> None:
+    namespace: dict[str, object] = {}
+    for source in sources:
+        exec(source, namespace)  # noqa: S102
+
+    cells = [{"cell_type": "code", "source": source} for source in sources]
+    notebook = convert_from_ipynb_to_notebook_ir(json.dumps({"cells": cells}))
+    _, definitions = load_notebook_ir(notebook).run()
+    assert definitions["result"] == namespace["result"]
 
 
 def test_transform_duplicate_definitions_with_re_def():
@@ -915,8 +1054,8 @@ def func():
     return x
 """,
             """
-x_1 = func()
-print(x_1)
+x_2 = func()
+print(x_2)
 """,
             """
 def another_func():
@@ -924,8 +1063,8 @@ def another_func():
    return x
 """,
             """
-x_2 = another_func()
-print(x_2)
+x_3 = another_func()
+print(x_3)
 """,
         ]
     )
@@ -1793,9 +1932,7 @@ def test_convert_privatization_keeps_parameter_and_body_consistent():
 def test_rename_in_scope(
     source: str, mapping: dict[str, str], expected: str
 ) -> None:
-    renamer = PrivateRenamer(mapping)
-    result = _rename_in_scope(dedent(source), 0, renamer)
-    assert renamer.made_changes
+    result = _rename_in_scope(dedent(source), mapping)
     assert_sources_equal([result], [expected])
 
 
@@ -1806,6 +1943,4 @@ def test_rename_in_scope_returns_source_verbatim_when_unchanged(
     mapping: dict[str, str],
 ) -> None:
     source = "x = 1  # keep this comment\n\n\ndef func():\n    return x\n"
-    renamer = PrivateRenamer(mapping)
-    assert _rename_in_scope(source, 0, renamer) is source
-    assert not renamer.made_changes
+    assert _rename_in_scope(source, mapping) is source

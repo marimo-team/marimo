@@ -83,8 +83,8 @@ def _(x, y_1):
 def _():
     # Cell 9: Augmented assignment with comments
     counter = 0  # Initialize counter
+    counter += 1  # Increment counter (this will be transformed)
     # This should preserve comments during aug assign transformation
-    counter = counter + 1  # Increment counter (this will be transformed)
 
 
 @app.cell

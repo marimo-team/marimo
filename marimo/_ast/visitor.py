@@ -232,6 +232,7 @@ NamedNode = Union[
     ast.FunctionDef,
     ast.AsyncFunctionDef,
     ast.arg,
+    ast.alias,
     ast.Global,
     "ast.MatchAs",  # type: ignore
     "ast.MatchMapping",  # type: ignore
@@ -389,7 +390,7 @@ class ScopedVisitor(ast.NodeVisitor):
             node.asname = self._if_local_then_mangle(node.asname)
             return node.asname
 
-    def _visible_blocks(self) -> Iterator[Block]:
+    def visible_blocks(self) -> Iterator[Block]:
         """Yield scopes from inner to outer, skipping enclosing classes."""
         class_visible = True
         for block in reversed(self.block_stack):
@@ -402,7 +403,7 @@ class ScopedVisitor(ast.NodeVisitor):
     def _is_defined(self, identifier: str) -> bool:
         """Check if `identifier` is defined in a visible scope."""
         return any(
-            block.is_defined(identifier) for block in self._visible_blocks()
+            block.is_defined(identifier) for block in self.visible_blocks()
         )
 
     def _add_ref(
@@ -419,7 +420,7 @@ class ScopedVisitor(ast.NodeVisitor):
 
         # Register the ref if it doesn't already exist
         current_block = self.block_stack[-1]
-        parents = list(self._visible_blocks())[1:]
+        parents = list(self.visible_blocks())[1:]
         found_ref: RefData | None = None
 
         for ref in self._refs[name]:
@@ -565,6 +566,15 @@ class ScopedVisitor(ast.NodeVisitor):
                 if default is not None:
                     self.visit(default)
 
+            # Defaults and decorators see the previous binding. Only the
+            # body can recurse. Methods skip the enclosing class namespace.
+            if (
+                not isinstance(node, ast.Lambda)
+                and node.body
+                and self.block_stack[-1].scope_kind is not LexicalScope.CLASS
+            ):
+                self.block_stack[-1].defs.add(node.name)
+
             # Annotations can capture names defined later, including the
             # function itself when annotations are deferred.
             if not isinstance(node, ast.Lambda):
@@ -600,7 +610,7 @@ class ScopedVisitor(ast.NodeVisitor):
             first = node.generators[0]
             has_class_scope = any(
                 block.scope_kind is LexicalScope.CLASS
-                for block in self._visible_blocks()
+                for block in self.visible_blocks()
             )
             if has_class_scope:
                 self.visit(first.iter)
@@ -708,19 +718,6 @@ class ScopedVisitor(ast.NodeVisitor):
         # Collect the unbounded refs
         unbounded_refs |= set(self.ref_stack[-1])
 
-        # Process the function body
-        if (
-            isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef))
-            and self.block_stack[-1].scope_kind is not LexicalScope.CLASS
-        ):
-            # A function body can refer to the function's binding in the
-            # enclosing scope. Register the name before visiting the body so
-            # a nested private function's self-references are not mistaken
-            # for cell-local references. Class namespaces are excluded because
-            # methods do not resolve bare names through their class. Variable
-            # metadata is attached after the body has been visited and its
-            # references are known.
-            self.block_stack[-1].defs.add(node.name)
         self.generic_visit(node)
         refs = self.ref_stack.pop()
         # The scope a level up from the one just investigated also is dependent
@@ -1074,6 +1071,11 @@ class ScopedVisitor(ast.NodeVisitor):
                         VariableData(kind="variable"),
                         block_idx=block_idx,
                     )
+                    self._on_def(
+                        node.target,
+                        node.target.id,
+                        self.block_stack[: block_idx + 1],
+                    )
                     break
         else:
             # NB: only visit the target — value was already visited above.
@@ -1133,7 +1135,7 @@ class ScopedVisitor(ast.NodeVisitor):
             mangled_name = self._if_local_then_mangle(
                 node.id, ignore_scope=True
             )
-            for block in self._visible_blocks():
+            for block in self.visible_blocks():
                 if block == self.block_stack[0]:
                     # A local (underscore-prefixed) reference resolves
                     # against the top-level block. Leave it raw only when
@@ -1161,7 +1163,7 @@ class ScopedVisitor(ast.NodeVisitor):
                         ):
                             scopes = [
                                 enclosing
-                                for enclosing in self._visible_blocks()
+                                for enclosing in self.visible_blocks()
                                 if enclosing.scope_kind
                                 in (LexicalScope.FUNCTION, LexicalScope.CLASS)
                             ]
@@ -1197,7 +1199,7 @@ class ScopedVisitor(ast.NodeVisitor):
                 # are still tracked as refs, but function params aren't
                 not any(
                     node.id in block.defs
-                    for block in self._visible_blocks()
+                    for block in self.visible_blocks()
                     if block is not self.block_stack[0]
                 )
                 or len(self.block_stack) == 1
@@ -1237,7 +1239,7 @@ class ScopedVisitor(ast.NodeVisitor):
         for alias_node in node.names:
             variable_name = self._get_alias_name(alias_node)
             self._define(
-                None,
+                alias_node,
                 variable_name,
                 VariableData(
                     kind="import",
@@ -1260,7 +1262,7 @@ class ScopedVisitor(ast.NodeVisitor):
             variable_name = self._get_alias_name(alias_node, import_node=node)
             original_name = alias_node.name
             self._define(
-                None,
+                alias_node,
                 variable_name,
                 VariableData(
                     kind="import",
