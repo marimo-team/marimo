@@ -36,7 +36,6 @@ from marimo._session._venv import (
     get_kernel_pythonpath,
     has_marimo_installed,
     install_marimo_into_venv,
-    probe_scratchpad_cancellation,
 )
 from marimo._session.model import SessionMode
 from marimo._session.queue import ProcessLike, QueueType, route_control_request
@@ -624,14 +623,6 @@ class IPCKernelManagerImpl(KernelManager):
                     f"Stderr:\n{_decode_tail(stderr_tail)}"
                 )
 
-            # Configured 0.26.0 and 0.26.1 kernels predate the handshake.
-            if configured_python and not capabilities:
-                supports_cancellation = await probe_scratchpad_cancellation(
-                    configured_python, env
-                )
-            else:
-                supports_cancellation = SCRATCHPAD_CANCELLATION in capabilities
-
             if plan_launched:
                 info = lines[1]
                 kernel_pid, kernel_executable = _parse_kernel_info(info)
@@ -646,7 +637,9 @@ class IPCKernelManagerImpl(KernelManager):
 
             # Create a ProcessLike wrapper for the subprocess
             self.kernel_task = _SubprocessWrapper(self._process)
-            self._supports_scratchpad_cancellation = supports_cancellation
+            self._supports_scratchpad_cancellation = (
+                SCRATCHPAD_CANCELLATION in capabilities
+            )
         except TimeoutError as e:
             raise KernelStartupError(
                 f"Kernel did not become ready within {_startup_timeout():.0f}s "

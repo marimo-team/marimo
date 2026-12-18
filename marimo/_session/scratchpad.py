@@ -101,6 +101,10 @@ class ScratchpadRuns(EventAwareExtension):
         if run.running:
             self._cancel_running(run_id, run)
             return
+        # Older IPC kernels may still start the run. Observe its start
+        # without sending a command they cannot decode.
+        if not self.session.supports_scratchpad_cancellation:
+            return
         try:
             self.session.put_control_request(
                 CancelRunCommand(run_id=run_id),

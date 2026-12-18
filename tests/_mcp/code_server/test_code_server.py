@@ -202,26 +202,6 @@ class TestExecuteCode:
             )
         )
 
-    async def test_unsupported_kernel_reports_diagnostic(self, scratchpad_app):
-        app, session = scratchpad_app
-        session.supports_scratchpad_cancellation = False
-        async with Client(app.state.code_mcp) as client:
-            result = await client.call_tool(
-                "execute_code", {"session_id": "s1", "code": "2 + 2"}
-            )
-        assert result.structured_content == asdict(
-            CodeExecutionResult(
-                success=False,
-                errors=[
-                    (
-                        "The kernel does not support run-specific scratchpad events and cancellation. "
-                        "Update marimo in the kernel environment to match the server and restart the kernel."
-                    )
-                ],
-            )
-        )
-        assert not session.control_requests
-
     @pytest.mark.parametrize("state", ["queued", "running", "late-start"])
     async def test_execute_code_timeout(
         self, monkeypatch, scratchpad_app, state

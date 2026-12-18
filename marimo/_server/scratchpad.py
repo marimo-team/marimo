@@ -440,14 +440,6 @@ async def execute_scratchpad(
             listener.fail("Session closed before the code could run.")
             yield listener
             return
-        if not session.supports_scratchpad_cancellation:
-            listener.fail(
-                "The kernel does not support run-specific scratchpad events and cancellation. "
-                "Update marimo in the kernel environment to match the server and restart the kernel."
-            )
-            yield listener
-            return
-
         http_req = (
             HTTPRequest.from_request(request) if request is not None else None
         )
