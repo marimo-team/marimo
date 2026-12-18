@@ -3,7 +3,7 @@
 import type { EditorView } from "@codemirror/view";
 import type * as Protocol from "@marimo-team/client/protocol";
 import { dequal } from "dequal";
-import { type Atom, atom, type Getter, useAtomValue } from "jotai";
+import { type Atom, atom, type Getter, type Setter, useAtomValue } from "jotai";
 import { atomFamily, selectAtom } from "jotai/utils";
 import type { CellHandle } from "@/components/editor/notebook-cell";
 import type { EditableDocument, Placement } from "@/core/notebook/document";
@@ -23,8 +23,6 @@ import { Objects } from "@/utils/objects";
 import { invariant } from "@/utils/invariant";
 import { Logger } from "@/utils/Logger";
 import { extractAllTracebackInfo, type TracebackInfo } from "@/utils/traceback";
-import type { ReducerWithoutAction } from "react";
-import { createReducerAndAtoms } from "../../utils/createReducer";
 import { selectCell } from "@/core/notebook/document";
 import { foldAllBulk, unfoldAllBulk } from "../codemirror/editing/commands";
 import { editorMountScheduler } from "../codemirror/editor-mount-scheduler";
@@ -102,189 +100,13 @@ export const documentCellAtom = atomFamily((id: CellId) =>
   selectCell(editableDocumentAtom, id),
 );
 
-interface ConsoleState {
-  cellRuntime: Record<CellId, CellRuntimeState>;
-  cellLogs: CellLogChunks;
-}
-
-export const {
-  reducer: notebookReducer,
-  getActionsForStore: getNotebookActionsForStore,
-  valueAtom: notebookAtom,
-} = createReducerAndAtoms(
-  (): ConsoleState => ({ cellRuntime: {}, cellLogs: [] }),
-  {
-    startCellConsole: (state, { cellId }: { cellId: CellId }) =>
-      updateCellRuntimeState({
-        state,
-        cellId,
-        cellReducer: (cell) => ({
-          ...cell,
-          embeddedConsole: [],
-          commandConsole: undefined,
-          answers: undefined,
-          clearedConsoleInputs: undefined,
-        }),
-      }),
-    showCommandOutput: (state, message: CommandOutputMessage) => {
-      const { cell_id, entries, replace } = message;
-      const next = updateCellRuntimeState({
-        state,
-        cellId: cell_id,
-        cellReducer: (cell) => ({
-          ...cell,
-          commandConsole: updateCommandConsole(
-            cell.commandConsole,
-            message,
-            cell.clearedCommandIds?.[message.op],
-          ),
-        }),
-      });
-      // The debugger transcript belongs only to the editor that can see it.
-      return replace || message.op === "pdb-output"
-        ? next
-        : {
-            ...next,
-            cellLogs: appendCellLogs(
-              next.cellLogs,
-              getCellLogsForMessage({ cell_id, console: entries }),
-            ),
-          };
-    },
-    hideConsoleInputs: (
-      state,
-      {
-        cellId,
-        executionId,
-        inputIds,
-      }: { cellId: CellId; executionId: string; inputIds: string[] },
-    ) => {
-      const ids = new Set(inputIds);
-      return updateCellRuntimeState({
-        state,
-        cellId,
-        cellReducer: (cell) => ({
-          ...cell,
-          clearedConsoleInputs: { executionId, ids },
-        }),
-      });
-    },
-    clearDebuggerOutput: (state) => {
-      const cellRuntime = { ...state.cellRuntime };
-      for (const cellId of Object.keys(cellRuntime) as CellId[]) {
-        const cell = cellRuntime[cellId];
-        if (
-          cell.commandConsole?.entries.some(
-            (entry) => entry.source === "pdb-output",
-          )
-        ) {
-          cellRuntime[cellId] = {
-            ...cell,
-            commandConsole: updateCommandConsole(cell.commandConsole, {
-              op: "pdb-output",
-              cell_id: cellId,
-              entries: [],
-              replace: true,
-            }),
-          };
-        }
-      }
-      return { ...state, cellRuntime };
-    },
-    addLogs: (state, action: { logs: CellLog[] }) => {
-      if (action.logs.length === 0) {
-        return state;
-      }
-      return {
-        ...state,
-        cellLogs: appendCellLogs(state.cellLogs, action.logs),
-      };
-    },
-    setStdinResponse: (
-      state,
-      action: { cellId: CellId; response: string; inputId: string },
-    ) => {
-      const { cellId, response, inputId } = action;
-      return updateCellRuntimeState({
-        state,
-        cellId,
-        cellReducer: (cell) => ({
-          ...cell,
-          answers: new Map(cell.answers).set(inputId, response),
-        }),
-      });
-    },
-    clearLogs: (state) => {
-      return {
-        ...state,
-        cellLogs: [],
-      };
-    },
-    clearCellConsole: (
-      state,
-      action: {
-        cellId: CellId;
-        clearedConsole?: CellRuntimeState["clearedConsole"];
-      },
-    ) =>
-      updateCellRuntimeState({
-        state,
-        cellId: action.cellId,
-        cellReducer: (cell) => {
-          const clearedCommandIds = { ...cell.clearedCommandIds };
-          for (const entry of cell.commandConsole?.entries ?? []) {
-            if (entry.command_id !== undefined) {
-              clearedCommandIds[entry.source] = entry.command_id;
-            }
-          }
-          return {
-            ...cell,
-            commandConsole: undefined,
-            clearedCommandIds,
-            clearedConsole: action.clearedConsole,
-            embeddedConsole: cell.embeddedConsole.filter(
-              (output) =>
-                output.channel === "stdin" && output.response === undefined,
-            ),
-          };
-        },
-      }),
-  },
-);
-
-function updateCellRuntimeState({
-  state,
-  cellId,
-  cellReducer,
-}: {
-  state: ConsoleState;
-  cellId: CellId;
-  cellReducer: ReducerWithoutAction<CellRuntimeState>;
-}) {
-  if (!(cellId in state.cellRuntime) && cellId !== SCRATCH_CELL_ID) {
-    Logger.warn(`Cell ${cellId} not found in state`);
-    return state;
-  }
-
-  return {
-    ...state,
-    cellRuntime: {
-      ...state.cellRuntime,
-      [cellId]: cellReducer(
-        state.cellRuntime[cellId] ?? createCellRuntimeState(),
-      ),
-    },
-  };
-}
-
-export const runtimesAtom = atom((get) => get(notebookAtom).cellRuntime);
-export const logsAtom = atom((get) => get(notebookAtom).cellLogs);
-
+export const runtimesAtom = atom<Record<CellId, CellRuntimeState>>({});
 export const handlesAtom = atom<
   Record<CellId, React.RefObject<CellHandle | null>>
 >({});
 export const historyAtom = atom<HistoryEntry[]>([]);
 export const scrollKeyAtom = atom<CellId | null>(null);
+export const logsAtom = atom<CellLogChunks>([]);
 
 export function readDocumentCells(get: Getter) {
   return {
@@ -317,17 +139,121 @@ export const resetEditorAtom = atom(null, (get, set) => {
     return false;
   });
   set(handlesAtom, handles);
-  set(notebookAtom, {
-    cellRuntime: Objects.mapValues(handles, () => createCellRuntimeState()),
-    cellLogs: [],
-  });
+  set(
+    runtimesAtom,
+    Objects.mapValues(handles, () => createCellRuntimeState()),
+  );
   set(historyAtom, []);
   set(scrollKeyAtom, null);
+  set(logsAtom, []);
 });
 
-export const addLogs = (payload: { logs: CellLog[] }) =>
-  getNotebookActionsForStore(store).addLogs(payload);
+function updateRuntime(
+  set: Setter,
+  id: CellId,
+  update: (cell: CellRuntimeState) => CellRuntimeState,
+) {
+  set(runtimesAtom, (runtimes) => {
+    const cell = runtimes[id];
+    if (!cell && id !== SCRATCH_CELL_ID) {
+      Logger.warn(`Cell ${id} not found in state`);
+      return runtimes;
+    }
+    return { ...runtimes, [id]: update(cell ?? createCellRuntimeState()) };
+  });
+}
 
+export const startCellConsoleAtom = atom(
+  null,
+  (_get, set, { cellId }: { cellId: CellId }) =>
+    updateRuntime(set, cellId, (cell) => ({
+      ...cell,
+      embeddedConsole: [],
+      commandConsole: undefined,
+      answers: undefined,
+      clearedConsoleInputs: undefined,
+    })),
+);
+export const addLogsAtom = atom(
+  null,
+  (_get, set, { logs }: { logs: CellLog[] }) =>
+    set(logsAtom, (previous) => appendCellLogs(previous, logs)),
+);
+export const addLogs = (payload: { logs: CellLog[] }) =>
+  store.set(addLogsAtom, payload);
+export const showCommandOutputAtom = atom(
+  null,
+  (_get, set, message: CommandOutputMessage) => {
+    const { cell_id, entries, replace } = message;
+    updateRuntime(set, cell_id, (cell) => ({
+      ...cell,
+      commandConsole: updateCommandConsole(
+        cell.commandConsole,
+        message,
+        cell.clearedCommandIds?.[message.op],
+      ),
+    }));
+    if (!replace && message.op !== "pdb-output") {
+      set(addLogsAtom, {
+        logs: getCellLogsForMessage({ cell_id, console: entries }),
+      });
+    }
+  },
+);
+export const hideConsoleInputsAtom = atom(
+  null,
+  (
+    _get,
+    set,
+    {
+      cellId,
+      executionId,
+      inputIds,
+    }: { cellId: CellId; executionId: string; inputIds: string[] },
+  ) =>
+    updateRuntime(set, cellId, (cell) => ({
+      ...cell,
+      clearedConsoleInputs: { executionId, ids: new Set(inputIds) },
+    })),
+);
+export const setStdinResponseAtom = atom(
+  null,
+  (
+    _get,
+    set,
+    {
+      cellId,
+      response,
+      inputId,
+    }: { cellId: CellId; response: string; inputId: string },
+  ) =>
+    updateRuntime(set, cellId, (cell) => ({
+      ...cell,
+      answers: new Map(cell.answers).set(inputId, response),
+    })),
+);
+export const clearDebuggerOutputAtom = atom(null, (get, set) => {
+  const cellRuntime = { ...get(runtimesAtom) };
+  for (const cellId of Object.keys(cellRuntime) as CellId[]) {
+    const cell = cellRuntime[cellId];
+    if (
+      cell.commandConsole?.entries.some(
+        (entry) => entry.source === "pdb-output",
+      )
+    ) {
+      cellRuntime[cellId] = {
+        ...cell,
+        commandConsole: updateCommandConsole(cell.commandConsole, {
+          op: "pdb-output",
+          cell_id: cellId,
+          entries: [],
+          replace: true,
+        }),
+      };
+    }
+  }
+  set(runtimesAtom, cellRuntime);
+});
 export const resetCellRuntimesAtom = atom(
   null,
   (get, set, resumed?: boolean) => {
@@ -349,7 +275,7 @@ export const resetCellRuntimesAtom = atom(
               : undefined,
           });
     }
-    set(notebookAtom, (state) => ({ ...state, cellRuntime }));
+    set(runtimesAtom, cellRuntime);
   },
 );
 export const foldAllAtom = atom(null, (get) => {
@@ -365,6 +291,37 @@ export const unfoldAllAtom = atom(null, (get) => {
   );
   unfoldAllBulk(targets);
 });
+export const clearLogsAtom = atom(null, (_get, set) => set(logsAtom, []));
+export const clearCellConsoleAtom = atom(
+  null,
+  (
+    _get,
+    set,
+    action: {
+      cellId: CellId;
+      clearedConsole?: CellRuntimeState["clearedConsole"];
+    },
+  ) =>
+    updateRuntime(set, action.cellId, (cell) => {
+      const clearedCommandIds = { ...cell.clearedCommandIds };
+      for (const entry of cell.commandConsole?.entries ?? []) {
+        if (entry.command_id !== undefined) {
+          clearedCommandIds[entry.source] = entry.command_id;
+        }
+      }
+      return {
+        ...cell,
+        commandConsole: undefined,
+        clearedCommandIds,
+        clearedConsole: action.clearedConsole,
+        embeddedConsole: cell.embeddedConsole.filter(
+          (output) =>
+            output.channel === "stdin" && output.response === undefined,
+        ),
+      };
+    }),
+);
+
 export const hasOnlyOneCellAtom = atom((get) => get(cellIdsAtom).length === 1);
 
 export const hasDisabledCellsAtom = atom(

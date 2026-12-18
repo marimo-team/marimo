@@ -6,12 +6,7 @@ import { type DocumentModel, selectOrder } from "../notebook/document";
 import { Objects } from "@/utils/objects";
 import { store, type JotaiStore } from "../state/jotai";
 import { activeDocumentModelAtom } from "../session/active-notebook";
-import {
-  handlesAtom,
-  runtimesAtom,
-  notebookAtom,
-  releaseCellAtoms,
-} from "./cells";
+import { handlesAtom, runtimesAtom, releaseCellAtoms } from "./cells";
 import { type CellId, SCRATCH_CELL_ID } from "./ids";
 import { followColumnsAtom } from "./layout";
 import { createCellRuntimeState } from "./types";
@@ -40,7 +35,7 @@ const syncEditorCellsAtom = atom(null, (get, set, order: readonly CellId[]) => {
     releaseCellAtoms(id);
   }
   set(handlesAtom, handles);
-  set(notebookAtom, (state) => ({ ...state, cellRuntime: runtimes }));
+  set(runtimesAtom, runtimes);
 });
 
 /** Maintain editor resources and column identities for this session's document. */

@@ -12,7 +12,7 @@ import { throwNotImplemented } from "@/utils/functions";
 import { Logger } from "@/utils/Logger";
 import { jsonParseWithSpecialChar } from "@/utils/json/json-parser";
 import { generateUUID } from "@/utils/uuid";
-import { resetEditorAtom, notebookAtom, notebookReducer } from "../cells/cells";
+import { resetEditorAtom, addLogsAtom } from "../cells/cells";
 import type { CellId } from "../cells/ids";
 import { getCellLogsForMessage } from "../cells/logs";
 import type { NotebookBackend } from "../notebook/replica";
@@ -226,9 +226,7 @@ export class IslandsPyodideBridge implements RunRequests, EditRequests {
                 : Date.now() / 1000,
             },
           });
-          this.store.set(notebookAtom, (state) =>
-            notebookReducer(state, { type: "addLogs", payload: { logs } }),
-          );
+          this.store.set(addLogsAtom, { logs });
         }
         break;
       }
