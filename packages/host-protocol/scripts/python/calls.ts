@@ -107,6 +107,7 @@ interface Operation {
   readonly headers: ReadonlyArray<Field>;
   readonly body: string | undefined;
   readonly success: string;
+  readonly responses: ReadonlyArray<string>;
   readonly problems: ReadonlyArray<string>;
 }
 
@@ -143,9 +144,9 @@ export function operation(
       [
         `"""${op.summary}"""`,
         "",
-        `ID: Final = "${op.id}"`,
-        `METHOD: Final = "${op.method}"`,
-        `PATH: Final = "${op.path}"`,
+        `ID: ClassVar[str] = "${op.id}"`,
+        `METHOD: ClassVar[str] = "${op.method}"`,
+        `PATH: ClassVar[str] = "${op.path}"`,
         "",
         ...(op.params.length > 0 ? [part("Params", op.params)] : []),
         ...(op.headers.length > 0 ? [part("Headers", op.headers)] : []),
@@ -159,7 +160,9 @@ export function operation(
           1,
         ),
         "",
-        `Result: TypeAlias = result.Result[${op.success}, ${problemUnion(op.problems)}]`,
+        `Problem: TypeAlias = ${problemUnion(op.problems)}`,
+        `Result: TypeAlias = result.Result[${op.success}, Problem]`,
+        `RESPONSES: ClassVar[Responses[Call, Result]] = Responses({ ${op.responses.join(", ")} }, Problem)`,
       ].join("\n"),
       1,
     ),
@@ -195,11 +198,16 @@ export function operations(reflect: Reflect, local?: ReadonlySet<string>) {
         throw new Error(`${endpoint.identifier} takes more than one body`);
       }
       const replies = new Map<string, Array<number>>();
+      const responses: Array<string> = [];
       for (const [status, schemas] of successes) {
-        for (const schema of schemas) {
-          const body = type(wire(schema), local);
-          replies.set(body, [...(replies.get(body) ?? []), status]);
+        if (schemas.length !== 1) {
+          throw new Error(
+            `${endpoint.identifier} has multiple bodies for ${status}`,
+          );
         }
+        const body = type(wire(schemas[0]), local);
+        replies.set(body, [...(replies.get(body) ?? []), status]);
+        responses.push(`${status}: ${body}`);
       }
       const statuses = [...replies.values()].flat();
       groups.get(group.identifier)?.push({
@@ -224,6 +232,7 @@ export function operations(reflect: Reflect, local?: ReadonlySet<string>) {
                     `tuple[Literal[${of.toSorted((a, b) => a - b).join(", ")}], ${body}]`,
                 )
                 .join(" | "),
+        responses,
         // The endpoint's own problems, without those its middleware answers with.
         problems: [...endpoint.error].map((schema) =>
           type(wire(schema), local),
@@ -256,8 +265,10 @@ export function calls(
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import (
-    Final,
+    TYPE_CHECKING,
+    ClassVar,
     Generic,
     Literal,${served.some(({ operations }) => operations.some((op) => op.problems.length === 0)) ? "\n    Never," : ""}
     Protocol,
@@ -271,6 +282,10 @@ import msgspec
 
 from marimo._core import protocol, result
 
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from types import UnionType
+
 # What a host passes each handler besides the call, such as who sent it.
 _ContextT_contra = TypeVar("_ContextT_contra", contravariant=True)
 
@@ -281,6 +296,18 @@ ${problemSets
       `${name}: TypeAlias = ${problemUnion(members, name)}`,
   )
   .join("\n")}
+
+_CallT = TypeVar("_CallT")
+_ResultT = TypeVar("_ResultT")
+
+
+@dataclass(frozen=True)
+class Responses(Generic[_CallT, _ResultT]):
+    """Success and error response types for a host operation."""
+
+    success: Mapping[int, type[msgspec.Struct] | None]
+    problems: type[msgspec.Struct] | UnionType
+
 
 ${served
   .map(({ name, operations }) =>
