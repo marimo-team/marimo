@@ -190,6 +190,32 @@ async def test_client_submits_a_run_once(harness: Harness) -> None:
         assert isinstance(stale.error, protocol.PreconditionFailedProblem)
 
 
+async def test_client_follows_an_attached_notebook(harness: Harness) -> None:
+    async with HostClient.connect(
+        f"http://{AUTHORITY}{HOST_API_PATH}",
+        token=TOKEN,
+        transport=host_transport(harness.app),
+    ) as host:
+        async with host.events(kinds=["notebook"]) as catalog:
+            entry = await anext(catalog)
+            assert isinstance(entry, protocol.NotebookEvent)
+            notebook = host.notebook(entry.record)
+            assert isinstance(await anext(catalog), protocol.ReadyEvent)
+        loaded = await harness.host.notebook(notebook.id)
+        async with notebook.events(kinds=["custom"]) as events:
+            (await notebook.emit("example.message", "hello")).unwrap()
+            assert isinstance(await anext(events), protocol.ReadyEvent)
+            event = await anext(events)
+            assert isinstance(event, protocol.CustomEvent)
+            assert event.record.data == "hello"
+        assert not loaded.attachments
+
+        with pytest.raises(UnexpectedProblemError) as exc:
+            async with host.notebook("missing").events():
+                pytest.fail("A missing notebook must fail on entry")
+        assert isinstance(exc.value.problem, protocol.NotFoundProblem)
+
+
 async def test_client_rejects_an_undeclared_problem(harness: Harness) -> None:
     async with HostClient.connect(
         f"http://{AUTHORITY}{HOST_API_PATH}",
