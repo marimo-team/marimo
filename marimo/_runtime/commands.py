@@ -397,8 +397,12 @@ class ExecuteScratchpadCommand(Command):
             expose `cell.output` and `cell.console_outputs`. Frozen at
             scratchpad start — not refreshed when `ctx.run_cell` produces
             new outputs in the same batch.
-        run_id: Correlates the command with its execution, output and
-            completion notifications and identifies queued work to cancel.
+        run_id: Optional correlation ID. When set, the
+            `CompletedRunNotification` emitted at the end of this command
+            carries the same `run_id` so a caller holding a
+            `ScratchCellListener` can filter for *its* completion and
+            ignore `CompletedRun` events from unrelated commands on the
+            same session.
         allow_stdin: Whether code may request interactive input. When false,
             input reads receive EOF for the duration of this command.
     """
