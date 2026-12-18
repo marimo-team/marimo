@@ -16,6 +16,10 @@ from marimo._plugins.ui._impl.tables.table_manager import regex_literal
 
 POLARS_EXPLICIT_EXPLODE_MIN_VERSION = "1.36.0"
 
+# Filters whose widget semantics depend on nulls, so the printers build the
+# negated form themselves instead of wrapping the positive one in `~`.
+_NULL_AWARE_OPERATORS = frozenset({"in", "not_in", "is_empty"})
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -91,8 +95,14 @@ def python_print_pandas(
         elif operator == "ends_with":
             result = f'{col}.fillna("").str.endswith({_as_literal(value)})'
         elif operator == "in" or operator == "not_in":
-            expr = f"{col}.isin({_list_of_strings(value)})"
-            result = expr if operator == "in" else f"~{expr}"
+            result = _in_clause(
+                operator,
+                where.negate,
+                value,
+                lambda values: f"{col}.isin({_list_of_strings(values)})",
+                f"{col}.isna()",
+                f"{col}.notna()",
+            )
         elif operator == "is_null":
             result = f"{col}.isna()"
         elif operator == "is_not_null":
@@ -105,11 +115,17 @@ def python_print_pandas(
             args = _range_args(value, _pandas_comparison_literal)
             result = f"{col}.between({args})"
         elif operator == "is_empty":
-            result = f"({col} == '')"
+            result = _is_empty_clause(
+                where.negate,
+                f"({col} == '')",
+                f"({col} != '')",
+                f"{col}.isna()",
+                f"{col}.notna()",
+            )
         else:
             raise ValueError(f"Unknown operator: {operator}")
 
-        if where.negate:
+        if where.negate and operator not in _NULL_AWARE_OPERATORS:
             result = f"~({result})"
             if operator in {"contains", "regex", "starts_with", "ends_with"}:
                 result = f"({result} & {col}.notna())"
@@ -369,8 +385,14 @@ def python_print_polars(
         elif operator == "ends_with":
             result = f'{col}.fill_null("").str.ends_with({_as_literal(value)})'
         elif operator == "in" or operator == "not_in":
-            expr = f"{col}.is_in({_list_of_strings(value)})"
-            result = expr if operator == "in" else f"~{expr}"
+            result = _in_clause(
+                operator,
+                where.negate,
+                value,
+                lambda values: f"{col}.is_in({_list_of_strings(values)})",
+                f"{col}.is_null()",
+                f"{col}.is_not_null()",
+            )
         elif operator == "is_null":
             result = f"{col}.is_null()"
         elif operator == "is_not_null":
@@ -383,11 +405,17 @@ def python_print_polars(
             args = _range_args(value, _polars_comparison_literal)
             result = f"{col}.is_between({args})"
         elif operator == "is_empty":
-            result = f'({col} == "")'
+            result = _is_empty_clause(
+                where.negate,
+                f'({col} == "")',
+                f'({col} != "")',
+                f"{col}.is_null()",
+                f"{col}.is_not_null()",
+            )
         else:
             raise ValueError(f"Unknown operator: {operator}")
 
-        if where.negate:
+        if where.negate and operator not in _NULL_AWARE_OPERATORS:
             result = f"~({result})"
             if operator in {"contains", "regex", "starts_with", "ends_with"}:
                 result = f"({result} & {col}.is_not_null())"
@@ -708,8 +736,14 @@ def python_print_ibis(
         elif operator == "ends_with":
             result = f'({col}.fill_null("").endswith({_as_literal(value)}))'
         elif operator == "in" or operator == "not_in":
-            expr = f"({col}.isin({_list_of_strings(value)}))"
-            result = expr if operator == "in" else f"~{expr}"
+            result = _in_clause(
+                operator,
+                where.negate,
+                value,
+                lambda values: f"({col}.isin({_list_of_strings(values)}))",
+                f"({col}.isnull())",
+                f"({col}.notnull())",
+            )
         elif operator == "is_null":
             result = f"({col}.isnull())"
         elif operator == "is_not_null":
@@ -726,11 +760,17 @@ def python_print_ibis(
                     f"between requires RangeValue, got {type(value)}"
                 )
         elif operator == "is_empty":
-            result = f'({col} == "")'
+            result = _is_empty_clause(
+                where.negate,
+                f'({col} == "")',
+                f'({col} != "")',
+                f"({col}.isnull())",
+                f"({col}.notnull())",
+            )
         else:
             raise ValueError(f"Unknown operator: {operator}")
 
-        if where.negate:
+        if where.negate and operator not in _NULL_AWARE_OPERATORS:
             result = f"~({result})"
             if operator in {"contains", "regex", "starts_with", "ends_with"}:
                 result = f"({result} & {col}.notnull())"
@@ -906,3 +946,44 @@ def _list_of_strings(value: list[Any] | Any) -> str:
 
 def _args_list(*args: str) -> str:
     return ", ".join(arg for arg in args if arg)
+
+
+def _in_clause(
+    operator: str,
+    negate: bool,
+    value: Any,
+    membership: Callable[[list[Any]], str],
+    is_null: str,
+    not_null: str,
+) -> str:
+    """Match the widget's null handling for the `in` and `not_in` filters.
+
+    The widget keeps null rows for `not in [...]`, and matches them for
+    `in [..., null]`, so a bare membership test does not line up with it.
+    """
+    values = list(value) if isinstance(value, list | tuple) else []
+    has_null = None in values
+    members = membership([item for item in values if item is not None])
+    keep = (operator == "in") != negate
+    if keep:
+        return f"({members} | {is_null})" if has_null else members
+    if has_null:
+        return f"(~{members} & {not_null})"
+    return f"(~{members} | {is_null})"
+
+
+def _is_empty_clause(
+    negate: bool,
+    empty: str,
+    not_empty: str,
+    is_null: str,
+    not_null: str,
+) -> str:
+    """Match the widget's null handling for the `is empty` filter.
+
+    The widget does not treat a null as empty, so the negated form has to keep
+    the null rows instead of relying on `~(...)`.
+    """
+    if negate:
+        return f"(({not_empty}) | {is_null})"
+    return f"(({empty}) & {not_null})"
