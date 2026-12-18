@@ -2,25 +2,19 @@
 # AUTO-GENERATED FILE — DO NOT EDIT.
 # Regenerate with `make host-protocol-codegen`.
 # ruff: noqa: TC003 - msgspec resolves annotations at runtime
-"""Python bindings for the `marimo.configuration` notebook extension.
-
-Each operation defines a `Call` type for its decoded request and a
-`Result` type for its handler's response. The host uses `event`
-to publish the extension's record and `handle` to dispatch a call to
-the handlers for one notebook.
-"""
+"""Python bindings for the `marimo.configuration` notebook extension."""
 
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Final, Protocol, TypeAlias, assert_never
+from typing import Annotated, ClassVar, Protocol, TypeAlias, assert_never
 
 import msgspec
 from msgspec import UNSET, Meta, Struct, UnsetType
 
 from marimo._core import protocol, result
 from marimo._core.protocol import JsonValue, Timestamp
-from marimo._core.protocol.api import MutationProblem
+from marimo._core.protocol.api import MutationProblem, Responses
 from marimo._core.stream import ExtensionEvent
 
 
@@ -99,9 +93,11 @@ def event(
 class Set:
     """Set configuration values."""
 
-    ID: Final = "notebook.extensions.configuration.set"
-    METHOD: Final = "PATCH"
-    PATH: Final = "/extensions/marimo.configuration/notebooks/{notebook_id}"
+    ID: ClassVar[str] = "notebook.extensions.configuration.set"
+    METHOD: ClassVar[str] = "PATCH"
+    PATH: ClassVar[str] = (
+        "/extensions/marimo.configuration/notebooks/{notebook_id}"
+    )
 
     class Params(msgspec.Struct, frozen=True):
         notebook_id: protocol.NotebookId
@@ -119,7 +115,11 @@ class Set:
         headers: Set.Headers
         body: SetConfigurationRequest
 
-    Result: TypeAlias = result.Result[Configuration, MutationProblem]
+    Problem: TypeAlias = MutationProblem
+    Result: TypeAlias = result.Result[Configuration, Problem]
+    RESPONSES: ClassVar[Responses[Call, Result]] = Responses(
+        {200: Configuration}, Problem
+    )
 
 
 class Handlers(Protocol):
