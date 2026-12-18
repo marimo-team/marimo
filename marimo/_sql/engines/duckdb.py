@@ -75,6 +75,53 @@ class _CatalogSchema:
     path: tuple[str, ...]
 
 
+def _dedupe_columns(columns: list[str]) -> list[str]:
+    """Append `_1`, `_2`, ... to repeated column names, the way DuckDB does."""
+    seen: dict[str, int] = {}
+    taken = set(columns)
+    names: list[str] = []
+    for column in columns:
+        if column in seen:
+            index = seen[column] + 1
+            while f"{column}_{index}" in taken:
+                index += 1
+            seen[column] = index
+            taken.add(f"{column}_{index}")
+            names.append(f"{column}_{index}")
+        else:
+            seen[column] = 0
+            names.append(column)
+    return names
+
+
+def _quote_identifier(identifier: str) -> str:
+    return '"' + identifier.replace('"', '""') + '"'
+
+
+def _unique_columns(
+    relation: duckdb.DuckDBPyRelation,
+) -> duckdb.DuckDBPyRelation:
+    """Alias repeated column names so the result can be converted to polars.
+
+    A join over tables that share a column name returns that name more than
+    once. DuckDB keeps both, while polars rejects the frame with a
+    DuplicateError, so the duplicates are aliased (id, id_1, ...) in a
+    projection before conversion.
+    """
+    columns = list(relation.columns)
+    names = _dedupe_columns(columns)
+    if names == columns:
+        return relation
+
+    # Positional references ("#1", "#2", ...) are used instead of the column
+    # names because a repeated name would be ambiguous inside the projection.
+    projection = ", ".join(
+        f"#{position} AS {_quote_identifier(name)}"
+        for position, name in enumerate(names, start=1)
+    )
+    return relation.project(projection)
+
+
 class DuckDBEngine(SQLConnection[Optional["duckdb.DuckDBPyConnection"]]):
     """DuckDB SQL engine."""
 
@@ -136,7 +183,7 @@ class DuckDBEngine(SQLConnection[Optional["duckdb.DuckDBPyConnection"]]):
 
             # Use the Arrow PyCapsule interface (pl.DataFrame(relation))
             # instead of relation.pl() so that pyarrow is not required.
-            return pl.DataFrame(relation)
+            return pl.DataFrame(_unique_columns(relation))
 
         def to_lazy_polars() -> pl.LazyFrame:
             # `lazy=True` requires DuckDB >= 1.4 and pyarrow. Fall back to the
