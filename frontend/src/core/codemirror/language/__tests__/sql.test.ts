@@ -1,12 +1,18 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { CompletionContext } from "@codemirror/autocomplete";
-import type { CompletionSource } from "@codemirror/autocomplete";
+import {
+  CompletionContext,
+  type CompletionSource,
+  completionStatus,
+  currentCompletions,
+  startCompletion,
+} from "@codemirror/autocomplete";
 import { PostgreSQL, sql } from "@codemirror/lang-sql";
 import { forEachDiagnostic, forceLinting } from "@codemirror/lint";
 import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { DuckDBDialect } from "@marimo-team/codemirror-sql/dialects";
+import { waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { requestId } from "@/__tests__/branded";
 import type { CellId } from "@/core/cells/ids";
@@ -29,14 +35,19 @@ import type { HotkeyProvider } from "@/core/hotkeys/hotkeys";
 import type { DataTable } from "@/core/kernel/messages";
 import { store } from "@/core/state/jotai";
 import type { PlaceholderType } from "../../config/types";
+import { variableCompletionSource } from "../embedded/embedded-python";
 import { SQL_IDENTIFIER } from "../languages/sql/completion-builder";
-import { tablesCompletionSource } from "../languages/sql/completion-sources";
+import {
+  sqlIdentifierCompletionSource,
+  tablesCompletionSource,
+} from "../languages/sql/completion-sources";
 import { TestSQLCompletionStore } from "../languages/sql/completion-store";
 import * as sqlMode from "../languages/sql/sql-mode";
 import {
   exportedForTesting,
   SQLLanguageAdapter,
   type SQLLanguageAdapterMetadata,
+  updateSQLDialectFromConnection,
 } from "../languages/sql/sql";
 import { languageMetadataField, updateLanguageMetadata } from "../metadata";
 
@@ -780,7 +791,10 @@ describe("SQL analysis features", () => {
   const createCompletionContext = (doc: string, pos: number) => {
     const state = EditorState.create({
       doc,
-      extensions: [languageMetadataField.init(() => metadata)],
+      extensions: [
+        languageMetadataField.init(() => metadata),
+        sql({ dialect: PostgreSQL }),
+      ],
     });
     const view = new EditorView({ state });
     return {
@@ -805,6 +819,85 @@ describe("SQL analysis features", () => {
       ]),
       latestEngineSelected: TEST_ENGINE,
     });
+  });
+
+  async function getCompletionMenu(query: string) {
+    const [beforeCursor, afterCursor] = query.split("|");
+    const view = new EditorView({
+      doc: beforeCursor + afterCursor,
+      selection: { anchor: beforeCursor.length },
+      extensions: [
+        languageMetadataField.init(() => metadata),
+        adapter.getExtension(...TEST_EXTENSION_ARGS),
+      ],
+      parent: document.body,
+    });
+    try {
+      updateSQLDialectFromConnection(view, TEST_ENGINE);
+      startCompletion(view);
+      await waitFor(() => expect(completionStatus(view.state)).toBe("active"));
+      return currentCompletions(view.state);
+    } finally {
+      view.destroy();
+    }
+  }
+
+  it("shows each alias column once with its table detail and tooltip", async () => {
+    const menu = await getCompletionMenu("SELECT u.| FROM public.users AS u");
+    expect(menu).toMatchObject([
+      {
+        label: "id",
+        detail: "column of public.users",
+        info: expect.any(Function),
+      },
+      { label: "name", detail: "column of public.users" },
+    ]);
+  });
+
+  it.each([
+    {
+      query: "WITH counts(total) AS (SELECT 1) SELECT u.| FROM counts AS u",
+      expected: ["total"],
+    },
+    {
+      query:
+        "WITH users AS (SELECT *, 1 AS score FROM public.users) SELECT u.| FROM users AS u",
+      expected: ["id", "name", "score"],
+    },
+    { query: "SELECT * FROM public.|", expected: ["users"] },
+  ])(
+    "preserves distinct suggestions for $query",
+    async ({ query, expected }) => {
+      const menu = await getCompletionMenu(query);
+      expect(menu.map((option) => option.label).toSorted()).toEqual(expected);
+    },
+  );
+
+  it("keeps outer columns when a CTE reuses the same alias", async () => {
+    const menu = await getCompletionMenu(
+      "WITH x(total) AS (SELECT 1), y AS (SELECT u.total FROM x AS u) SELECT u.| FROM users AS u",
+    );
+    expect(menu.map((option) => option.label)).toEqual(
+      expect.arrayContaining(["id", "name"]),
+    );
+  });
+
+  it("keeps only alias columns when the schema would insert after the prefix", async () => {
+    const doc = "SELECT u._ FROM public.users AS u";
+    const { context, view } = createCompletionContext(doc, "SELECT u._".length);
+    try {
+      const schema = await tablesCompletionSource()(context);
+      expect(schema?.from).toBe(context.pos);
+
+      const { aliasCompletionSource } = exportedForTesting.createSQLAnalysis();
+      const source = sqlIdentifierCompletionSource(aliasCompletionSource);
+      expect(await source(context)).toMatchObject({
+        from: "SELECT u.".length,
+        options: [{ label: "id" }, { label: "name" }],
+      });
+    } finally {
+      view.destroy();
+    }
   });
 
   it("resolves alias completions from the latest connection schema", async () => {
@@ -2763,10 +2856,9 @@ describe("tablesCompletionSource", () => {
         it("should be included in extension overrides", () => {
           const adapter = new SQLLanguageAdapter();
           const extensions = adapter.getExtension(...TEST_EXTENSION_ARGS);
-          const completion = getCompletionSources(extensions);
-
-          expect(completion).toBeDefined();
-          expect(completion).toHaveLength(6);
+          expect(getCompletionSources(extensions)).toContain(
+            variableCompletionSource,
+          );
         });
       });
     });

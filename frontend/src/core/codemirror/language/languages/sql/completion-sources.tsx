@@ -22,6 +22,36 @@ function getSQLMetadata(state: EditorState): SQLLanguageAdapterMetadata {
   return state.field(languageMetadataField) as SQLLanguageAdapterMetadata;
 }
 
+export function sqlIdentifierCompletionSource(
+  aliasSource: CompletionSource,
+): CompletionSource {
+  const alias = literalSQLCompletions(aliasSource, "query");
+  const schema = literalSQLCompletions(tablesCompletionSource());
+
+  return async (ctx) => {
+    const [aliases, identifiers] = await Promise.all([alias(ctx), schema(ctx)]);
+    if (!aliases?.options.length) {
+      return identifiers;
+    }
+    if (
+      !identifiers ||
+      aliases.from !== identifiers.from ||
+      aliases.to !== identifiers.to
+    ) {
+      return aliases;
+    }
+
+    // Alias analysis can be partial. Keep schema columns it missed.
+    const insertion = (option: Completion) => option.apply ?? option.label;
+    const aliasColumns = new Set(aliases.options.map(insertion));
+    const remaining = identifiers.options.filter(
+      (option) =>
+        option.type !== "column" || !aliasColumns.has(insertion(option)),
+    );
+    return { ...aliases, options: [...aliases.options, ...remaining] };
+  };
+}
+
 /**
  * Custom schema completion source that dynamically gets the Dialect and SQL tables.
  */
@@ -35,12 +65,7 @@ export function tablesCompletionSource(): CompletionSource {
       return null;
     }
 
-    const completions = schemaCompletionSource(config)(ctx);
-    if (!completions) {
-      return null;
-    }
-
-    return completions;
+    return schemaCompletionSource(config)(ctx);
   };
 }
 
