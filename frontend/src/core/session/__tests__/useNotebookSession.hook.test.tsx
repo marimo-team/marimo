@@ -68,6 +68,8 @@ import { generateSessionId } from "../../kernel/session";
 import { RuntimeManager } from "../../runtime/runtime";
 import { WebSocketClosedReason, ConnectionState } from "../types";
 import { classifyCloseEvent } from "../../transports/connection-state";
+import { firstRunAtom } from "../deferred-preview";
+import { liveCells, snapshot } from "./deferred-fixture";
 import { createEditorBackend } from "../backend";
 import {
   fakeBackend,
@@ -221,6 +223,60 @@ describe("useNotebookSession.reconnect()", () => {
       reason: "kernel not found",
     });
     vi.mocked(useRuntimeManager).mockReturnValue(makeRuntimeManager(isHealthy));
+  });
+
+  function autoInstantiate() {
+    const options = vi.mocked(createEditorBackend).mock.calls.at(-1)?.[0];
+    if (!options) {
+      throw new Error("No editor backend");
+    }
+    return new URL(options.url()).searchParams.get("auto_instantiate");
+  }
+
+  it.each([true, false])(
+    "suppresses autorun only for deferred sessions (%s)",
+    async (deferred) => {
+      if (deferred) {
+        store.set(firstRunAtom, { id: C1, snapshot });
+      }
+      const { unmount } = renderConnectionHook(store);
+      await started();
+      expect(autoInstantiate()).toBe(deferred ? "false" : null);
+      unmount();
+    },
+  );
+
+  it("submits one deferred Run through Strict Mode effect replay", async () => {
+    store.set(firstRunAtom, { id: C1, snapshot });
+    const run = vi.fn().mockRejectedValue(new Error("Lost reply"));
+    vi.mocked(createEditorBackend).mockImplementation(() =>
+      fakeBackend({ transport: fake.transport, run }),
+    );
+    const { unmount } = renderConnectionHook(store, { reactStrictMode: true });
+    await started();
+    await act(async () => {
+      connection(fake).open();
+      connection(fake).ready();
+    });
+    expect(run).toHaveBeenCalledExactlyOnceWith(
+      "n1",
+      expect.objectContaining({
+        cells: [{ id: C1, etag: liveCells[0].etag }],
+      }),
+    );
+    unmount();
+  });
+
+  it("discards a pending gesture on unmount and keeps autorun off on remount", async () => {
+    store.set(firstRunAtom, { id: C1, snapshot });
+    const first = renderConnectionHook(store, { reactStrictMode: true });
+    await started();
+    first.unmount();
+    const next = renderConnectionHook(store);
+    await started();
+    expect(autoInstantiate()).toBe("false");
+    expect(store.get(firstRunAtom)).toBe("consumed");
+    next.unmount();
   });
 
   async function renderStopped() {

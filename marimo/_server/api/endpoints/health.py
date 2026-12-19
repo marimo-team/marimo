@@ -12,6 +12,7 @@ from marimo import _loggers
 from marimo._dependencies.dependencies import DependencyManager
 from marimo._server.api.deps import AppState
 from marimo._server.router import APIRouter
+from marimo._session.model import SessionMode
 from marimo._utils.diagnostics import get_system_info
 from marimo._utils.health import (
     get_cgroup_cpu_percent,
@@ -35,7 +36,13 @@ router = APIRouter()
 
 
 def health_check(request: Request) -> JSONResponse:
-    del request  # Unused
+    if request.query_params.get("deferred") == "1":
+        return JSONResponse(
+            {
+                "status": "healthy",
+                "deferred": AppState(request).mode == SessionMode.EDIT,
+            }
+        )
     return JSONResponse({"status": "healthy"})
 
 
