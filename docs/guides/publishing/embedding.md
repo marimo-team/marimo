@@ -71,7 +71,13 @@ nondefault port. For a custom WASM editor deployment, set
 export over HTTP(S). If you sandbox the iframe, include `allow-scripts` and
 `allow-same-origin`.
 
-After the editor is ready, send a request to the iframe's window with
+Listen for `marimo:editor-ready` before adding the iframe to the page. The
+iframe can finish loading while Pyodide is still starting. Once the initial
+notebook snapshot is available, the editor tells the authorized parent which
+exports it supports. Refresh your available actions on each ready event,
+including after a reconnect.
+
+To request an advertised export, send a message to the iframe's window with
 `postMessage`. Use the iframe's origin as the target origin. Check the origin,
 source window, message type, version, and request ID on the reply. The editor
 accepts requests only from its direct parent at the configured origin.
@@ -82,6 +88,20 @@ const notebookUrl = new URL("https://notebooks.example.org/my-notebook/index.htm
 const iframe = document.createElement("iframe");
 iframe.src = notebookUrl.href;
 iframe.title = "Notebook editor";
+
+let capabilities = new Set();
+window.addEventListener("message", (event) => {
+  const ready = event.data;
+  if (
+    event.origin === notebookUrl.origin &&
+    event.source === iframe.contentWindow &&
+    ready?.type === "marimo:editor-ready" &&
+    ready.version === 1 &&
+    Array.isArray(ready.capabilities)
+  ) {
+    capabilities = new Set(ready.capabilities);
+  }
+});
 document.body.append(iframe);
 
 let nextRequestId = 0;
@@ -89,8 +109,8 @@ let nextRequestId = 0;
 // Call from a host action after the editor is ready.
 function exportNotebookSource() {
   const editor = iframe.contentWindow;
-  if (!editor) {
-    return Promise.reject(new Error("The notebook iframe is unavailable"));
+  if (!editor || !capabilities.has("export-notebook-source")) {
+    return Promise.reject(new Error("Notebook source export is unavailable"));
   }
   const requestId = String(++nextRequestId);
   const listener = new AbortController();
@@ -133,6 +153,12 @@ function exportNotebookSource() {
 Version 1 uses these message shapes.
 
 ```typescript
+type EditorReadyEvent = {
+  type: "marimo:editor-ready";
+  version: 1;
+  capabilities: ("export-notebook-source" | "export-notebook-workspace")[];
+};
+
 type NotebookSourceExportRequest = {
   type: "marimo:export-notebook-source";
   version: 1;
@@ -186,7 +212,9 @@ in the editor's mount configuration. Use paths relative to the notebook's
 original directory in `exclude`. Custom WASM controllers must mount the
 `workspaceDirectory` passed to `mountFilesystem` in both workers.
 
-Use the same `postMessage` flow and reply checks as for source export. Send
+Offer a workspace copy only when the ready event includes
+`export-notebook-workspace`. Use the same `postMessage` flow and reply checks
+as for source export. Send
 `marimo:export-notebook-workspace` as the request type and expect
 `marimo:export-notebook-workspace:response` as the response type.
 

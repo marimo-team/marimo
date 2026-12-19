@@ -8,6 +8,7 @@ import { EditApp } from "@/core/edit-app";
 import { getSessionId } from "@/core/kernel/session";
 import { DocumentProvider } from "@/core/notebook/document";
 import { runtimeAdapterAtom } from "@/core/runtime/adapter";
+import { ConnectionState } from "@/core/session/types";
 import { useNotebookSession } from "@/core/session/useNotebookSession";
 import { PyodideBridge } from "@/core/wasm/bridge";
 import {
@@ -39,7 +40,7 @@ const EditPage = ({
   });
   const { kind } = useAtomValue(runtimeAdapterAtom);
   useEffect(() => {
-    if (kind === "wasm") {
+    if (kind === "wasm" && connection.state === ConnectionState.OPEN) {
       return registerNotebookSourceExport({
         frame: window,
         allowedOrigin: sourceExportParentOrigin,
@@ -54,7 +55,13 @@ const EditPage = ({
           : undefined,
       });
     }
-  }, [kind, documentModel, sourceExportParentOrigin, workspaceExport]);
+  }, [
+    kind,
+    connection.state,
+    documentModel,
+    sourceExportParentOrigin,
+    workspaceExport,
+  ]);
 
   const app = (
     <EditApp

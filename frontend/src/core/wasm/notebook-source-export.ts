@@ -22,6 +22,12 @@ export interface WorkspaceExportOptions {
   exclude: string[];
 }
 
+export interface EditorReadyEvent {
+  type: "marimo:editor-ready";
+  version: 1;
+  capabilities: ("export-notebook-source" | "export-notebook-workspace")[];
+}
+
 export interface NotebookSourceExportRequest {
   type: typeof REQUEST_TYPE;
   version: 1;
@@ -154,6 +160,14 @@ export function registerNotebookSourceExport({
   }
 
   frame.addEventListener("message", onMessage);
+  const ready: EditorReadyEvent = {
+    type: "marimo:editor-ready",
+    version: 1,
+    capabilities: exportWorkspace
+      ? ["export-notebook-source", "export-notebook-workspace"]
+      : ["export-notebook-source"],
+  };
+  parent.postMessage(ready, parentOrigin);
   return () => {
     disposed = true;
     frame.removeEventListener("message", onMessage);
