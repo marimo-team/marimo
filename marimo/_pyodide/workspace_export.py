@@ -18,6 +18,18 @@ if TYPE_CHECKING:
 _EXCLUDED_NAMES = frozenset(
     {".venv", ".cache", "node_modules", "__pycache__", ".git"}
 )
+_CREDENTIAL_NAMES = frozenset(
+    {
+        ".aws",
+        ".env",
+        ".envrc",
+        ".git-credentials",
+        ".netrc",
+        ".npmrc",
+        ".pypirc",
+        ".ssh",
+    }
+)
 _MAX_BYTES = 32 * 1024 * 1024
 _MAX_ENTRIES = 2048
 
@@ -44,6 +56,11 @@ def normalize_workspace_path(value: str) -> str:
     ):
         raise ValueError("Expected a path relative to the notebook directory")
     return path.as_posix()
+
+
+def _is_credential_path(name: str) -> bool:
+    name = name.casefold()
+    return name in _CREDENTIAL_NAMES or name.startswith(".env.")
 
 
 def bundle_workspace(
@@ -84,6 +101,7 @@ def bundle_workspace(
                     if (
                         relative == notebook_file
                         or entry.name in _EXCLUDED_NAMES
+                        or _is_credential_path(entry.name)
                         or name in excluded
                         or (
                             entry.name == "cache"

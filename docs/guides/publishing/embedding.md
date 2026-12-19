@@ -201,11 +201,17 @@ The ZIP contains the live notebook source and files from the notebook's
 original directory in the WASM filesystem. Added and modified files are
 included with their relative paths. The editor skips symbolic links and entries
 named `.venv`, `.cache`, `node_modules`, `__pycache__`, or `.git` anywhere in the
-workspace, along with marimo's cache and saved source mirror. Repeat
-`--workspace-export-exclude` for additional files or directories.
+workspace, along with marimo's cache and saved source mirror.
+
+The editor also skips common credential files and directories at any depth.
+It matches `.env`, `.env.*`, `.envrc`, `.aws`, `.ssh`, `.git-credentials`,
+`.netrc`, `.npmrc`, and `.pypirc` case-insensitively. These filters only check
+names. Secrets in the notebook or other files can still reach the authorized
+parent. Repeat `--workspace-export-exclude` for additional files or directories.
 
 Workspace-enabled exports use a new browser storage area for each notebook page
-path. Serve each notebook at a distinct path. Files from the older shared
+path. Serve each notebook at a distinct path. Changing only the query string
+or fragment reuses the same workspace. Files from the older shared
 browser workspace need to be copied into the new workspace separately.
 For a custom WASM editor deployment, set `workspaceExport: { exclude: [] }`
 in the editor's mount configuration. Use paths relative to the notebook's

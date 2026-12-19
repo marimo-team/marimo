@@ -455,11 +455,24 @@ async def test_export_workspace_includes_unrun_edits_and_new_files(
             "node_modules",
             "__pycache__",
             ".git",
+            ".ssh",
+            "data/.aws",
             "scratch",
         ):
             (tmp_path / directory).mkdir(parents=True)
             (tmp_path / directory / "new.bin").write_bytes(b"\x00\xff\x80")
-        (tmp_path / ".gitignore").write_text("/scratch/\n", encoding="utf-8")
+        for name in (
+            ".env",
+            ".env.local",
+            "data/.ENV.production",
+            ".envrc",
+            ".git-credentials",
+            ".netrc",
+            ".npmrc",
+            ".pypirc",
+        ):
+            (tmp_path / name).write_bytes(b"private")
+        (tmp_path / ".gitignore").write_bytes(b"/scratch/\n")
         (tmp_path / ".marimo-saved-notebook.py").write_text(
             "stale code", encoding="utf-8"
         )
