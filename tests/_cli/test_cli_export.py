@@ -424,6 +424,48 @@ class TestExportHTML:
         assert not out_dir.exists()
 
     @staticmethod
+    @pytest.mark.parametrize(
+        ("mode", "origin", "error"),
+        [
+            ("edit", "https://host.example:8443", None),
+            ("run", "https://host.example", "requires --mode edit"),
+            ("edit", "*", "Expected an HTTP(S) origin"),
+        ],
+    )
+    def test_cli_export_html_wasm_source_export_parent_origin(
+        tmp_path: Path, mode: str, origin: str, error: str | None
+    ) -> None:
+        notebook = tmp_path / "notebook.py"
+        _write_minimal_wasm_notebook(notebook, '    "hello"\n    return\n')
+        output = tmp_path / "notebook.html"
+        with mock.patch(
+            "marimo._cli.export.commands.resolve_notebook_local_modules",
+            return_value=[],
+        ):
+            result = _run_export(
+                "html-wasm",
+                str(notebook),
+                "--output",
+                str(output),
+                "--single-file",
+                "--no-sandbox",
+                "--mode",
+                mode,
+                "--source-export-parent-origin",
+                origin,
+            )
+        if error is None:
+            _assert_success(result)
+            mount_config = parse_mount_config(
+                output.read_text(encoding="utf-8")
+            )
+            assert mount_config["sourceExportParentOrigin"] == origin
+        else:
+            assert result.exit_code == 2
+            assert error in result.output
+            assert not output.exists()
+
+    @staticmethod
     @pytest.mark.parametrize("playwright_installed", [False, True])
     def test_cli_offline_requires_browser_before_export(
         tmp_path: Path, playwright_installed: bool

@@ -926,6 +926,34 @@ def _source_url(
     return value
 
 
+def _source_export_parent_origin(
+    ctx: click.Context, param: click.Parameter, value: str | None
+) -> str | None:
+    del ctx, param
+    if value is None:
+        return None
+    message = "Expected an HTTP(S) origin, such as https://example.com."
+    try:
+        url = urlparse(value)
+        host, port = url.hostname, url.port
+    except ValueError:
+        raise click.BadParameter(message) from None
+    if (
+        url.scheme not in ("http", "https")
+        or not host
+        or url.username is not None
+        or any(char.isspace() for char in value)
+        or "\\" in value
+    ):
+        raise click.BadParameter(message)
+    origin = f"{url.scheme}://{url.netloc}"
+    if value != origin:
+        raise click.BadParameter(message)
+    if port == (443 if url.scheme == "https" else 80):
+        origin = origin.rsplit(":", 1)[0]
+    return origin
+
+
 @click.command(
     cls=ColoredCommand,
     help="""Export a notebook as a WASM-powered standalone HTML file.
@@ -965,6 +993,12 @@ assets from a CDN and open the HTML file directly. Internet access is required.
     default="run",
     help="Whether the notebook code should be editable or readonly.",
     required=True,
+)
+@click.option(
+    "--source-export-parent-origin",
+    metavar="ORIGIN",
+    callback=_source_export_parent_origin,
+    help="Allow the iframe's parent at this origin to request the current notebook source. Requires --mode edit.",
 )
 @click.option(
     "--watch/--no-watch",
@@ -1044,6 +1078,7 @@ def html_wasm(
     output: Path,
     single_file: bool,
     mode: WASMMode,
+    source_export_parent_origin: str | None,
     watch: bool,
     show_code: bool,
     include_cloudflare: bool,
@@ -1059,6 +1094,10 @@ def html_wasm(
     from marimo._export.exporter import Exporter
     from marimo._export.file import export_wasm
 
+    if source_export_parent_origin is not None and mode != "edit":
+        raise click.UsageError(
+            "--source-export-parent-origin requires --mode edit."
+        )
     if single_file and offline:
         raise click.UsageError(
             "--single-file and --offline cannot be used together."
@@ -1206,6 +1245,7 @@ def html_wasm(
     wasm_options = WASMExportOptions(
         mode=mode,
         show_code=show_code,
+        source_export_parent_origin=source_export_parent_origin,
         asset_url=get_default_asset_url() if single_file else None,
         runtime=WASMRuntimeConfig(
             pyodide_index_url=pyodide_index_url,
