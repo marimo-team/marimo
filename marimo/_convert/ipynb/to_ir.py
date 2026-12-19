@@ -1501,6 +1501,21 @@ def _transform_sources(
     return cells, exclamation_metadata
 
 
+def _wrap_raw_cell_as_markdown_fence(source: str) -> str:
+    """Wrap Jupyter raw-cell text in a code fence so it is shown literally.
+
+    Raw cells are not executed in Jupyter and have no counterpart in marimo.
+    Rendering them as markdown would interpret `**`, HTML, or `{braces}`; a
+    fence whose marker is longer than any backtick run in the body keeps the
+    text intact, including triple quotes and nested fences.
+    """
+    guard = "```"
+    while guard in source:
+        guard += "`"
+    body = source if source.endswith("\n") else f"{source}\n"
+    return f"{guard}\n{body}{guard}"
+
+
 def convert_from_ipynb_to_notebook_ir(
     raw_notebook: str,
 ) -> NotebookSerializationV1:
@@ -1526,14 +1541,24 @@ def convert_from_ipynb_to_notebook_ir(
             if isinstance(cell["source"], list)
             else cell["source"]
         )
-        is_markdown: bool = cell["cell_type"] == "markdown"
-        if is_markdown:
+        cell_type = cell["cell_type"]
+        is_markdown = cell_type in ("markdown", "raw")
+        if cell_type == "markdown":
             source = _strip_paragraph_tags(source)
             cell_meta = cell.get("metadata", {})
             md_prefix = cell_meta.get("marimo", {}).get(
                 "md_prefix", DEFAULT_MARKDOWN_PREFIX
             )
             source = markdown_to_marimo(source, prefix=md_prefix)
+        elif cell_type == "raw":
+            # Empty raw cells have nothing to preserve; drop them like empty
+            # code cells so they cannot become `_unparsable_cell`.
+            if source.strip():
+                source = markdown_to_marimo(
+                    _wrap_raw_cell_as_markdown_fence(source)
+                )
+            else:
+                source = ""
         elif inline_meta is None:
             # Eagerly find PEP 723 metadata, first match wins
             inline_meta, source = extract_inline_meta(source)
