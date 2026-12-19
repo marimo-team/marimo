@@ -1021,6 +1021,19 @@ $$"""
         result = _convert_marimo_tex_to_latex(html)
         assert "$$" in result
         assert r"\begin{align}" in result
+        assert "a &= b" in result
+        assert "c &= d" in result
+        assert "&amp;" not in result
+        assert "marimo-tex" not in result
+
+    def test_html_entities_unescaped_in_math(self) -> None:
+        """Test HTML entities like <, >, and & are unescaped in math."""
+        html = _md(r"Compare $x < y$ and $y > z$.").text
+        result = _convert_marimo_tex_to_latex(html)
+        assert "$x < y$" in result
+        assert "$y > z$" in result
+        assert "&lt;" not in result
+        assert "&gt;" not in result
         assert "marimo-tex" not in result
 
     def test_nested_md_with_inline_math(self) -> None:
