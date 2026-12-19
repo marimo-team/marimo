@@ -6,7 +6,7 @@ import { createRPCRequestHandler } from "rpc-anywhere";
 import { toast } from "@/components/ui/use-toast";
 import { saveConfiguration } from "@/core/config/configuration";
 import { userConfigAtom } from "@/core/config/config";
-import { serializeBlob } from "@/utils/blob";
+import { fileDetailsToBlob, serializeBlob } from "@/utils/blob";
 import { Deferred } from "@/utils/Deferred";
 import { throwNotImplemented } from "@/utils/functions";
 import { Logger } from "@/utils/Logger";
@@ -129,9 +129,13 @@ export class PyodideBridge implements RunRequests, EditRequests {
           if (!this.saveRpc) {
             throw new Error("Notebook storage is not initialized");
           }
-          await this.saveRpc.writeNotebook(snapshot);
+          if (!runtimeConfig.workspaceDirectory) {
+            await this.saveRpc.writeNotebook(snapshot);
+          }
           notebookFileStore.saveFile(snapshot.contents);
-          fallbackFileStore.saveFile(snapshot.contents);
+          if (!runtimeConfig.workspaceDirectory) {
+            fallbackFileStore.saveFile(snapshot.contents);
+          }
           return null;
         },
       }),
@@ -190,7 +194,9 @@ export class PyodideBridge implements RunRequests, EditRequests {
     // If no filename is provided, the file will not be saved
 
     const code = await notebookFileStore.readFile();
-    const fallbackCode = await fallbackFileStore.readFile();
+    const fallbackCode = getWasmRuntimeConfig().workspaceDirectory
+      ? null
+      : await fallbackFileStore.readFile();
     const filename = store.get(filenameAtom) ?? PyodideRouter.getFilename();
     const userConfig = store.get(userConfigAtom);
 
@@ -455,7 +461,9 @@ export class PyodideBridge implements RunRequests, EditRequests {
     const code = await this.readCode();
     if (code.contents) {
       notebookFileStore.saveFile(code.contents);
-      fallbackFileStore.saveFile(code.contents);
+      if (!getWasmRuntimeConfig().workspaceDirectory) {
+        fallbackFileStore.saveFile(code.contents);
+      }
     }
     reloadSafe();
     return null;
@@ -483,6 +491,37 @@ export class PyodideBridge implements RunRequests, EditRequests {
       throw new Error("Invalid notebook source from the WASM worker");
     }
     return { filename: response.filename, contents: response.contents };
+  }
+
+  public async exportNotebookWorkspace(
+    notebookId: NotebookId,
+    exclude: string[],
+  ) {
+    const { workspaceDirectory } = getWasmRuntimeConfig();
+    if (!workspaceDirectory) {
+      throw new Error("Workspace export requires isolated notebook storage");
+    }
+    const response = await this.rpc.proxy.request.bridge({
+      functionName: "export_notebook_workspace",
+      payload: { notebookId, exclude, workspaceDirectory },
+    });
+    if (
+      !isRecord(response) ||
+      typeof response.filename !== "string" ||
+      typeof response.notebookPath !== "string" ||
+      typeof response.contents !== "string"
+    ) {
+      throw new Error("Invalid notebook workspace from the WASM worker");
+    }
+    return {
+      filename: response.filename,
+      notebookPath: response.notebookPath,
+      archive: fileDetailsToBlob({
+        contents: response.contents,
+        mimeType: "application/zip",
+        isBase64: true,
+      }),
+    };
   }
 
   public readSnippets: EditRequests["readSnippets"] = async () => {

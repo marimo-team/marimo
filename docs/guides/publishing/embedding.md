@@ -156,7 +156,7 @@ Version 1 uses these message shapes.
 type EditorReadyEvent = {
   type: "marimo:editor-ready";
   version: 1;
-  capabilities: "export-notebook-source"[];
+  capabilities: ("export-notebook-source" | "export-notebook-workspace")[];
 };
 
 type NotebookSourceExportRequest = {
@@ -185,6 +185,67 @@ The editor ignores unauthorized and malformed requests. A request sent before
 the editor is ready may time out or return `export-failed`. A busy WASM worker
 can delay the reply. Read-only WASM exports and server-backed editors leave this
 API disabled.
+
+## Export a WASM notebook and its workspace as a ZIP
+
+To include data files and helper modules in a copy, opt in to workspace export
+when you publish the editor. The same parent origin authorizes both requests.
+
+```bash
+marimo export html-wasm notebook.py --mode edit -o my-notebook \
+  --source-export-parent-origin https://host.example.org --workspace-export \
+  --workspace-export-exclude data/private
+```
+
+The ZIP contains the live notebook source and files from the notebook's
+original directory in the WASM filesystem. Added and modified files are
+included with their relative paths. The editor skips symbolic links and entries
+named `.venv`, `.cache`, `node_modules`, `__pycache__`, or `.git` anywhere in the
+workspace, along with marimo's cache and saved source mirror.
+
+The editor also skips common credential files and directories at any depth.
+It matches `.env`, `.env.*`, `.envrc`, `.aws`, `.ssh`, `.git-credentials`,
+`.netrc`, `.npmrc`, and `.pypirc` case-insensitively. These filters only check
+names. Secrets in the notebook or other files can still reach the authorized
+parent. Repeat `--workspace-export-exclude` for additional files or directories.
+
+Workspace-enabled exports use a new browser storage area for each notebook page
+path. Serve each notebook at a distinct path. Changing only the query string
+or fragment reuses the same workspace. Files from the older shared
+browser workspace need to be copied into the new workspace separately.
+For a custom WASM editor deployment, set `workspaceExport: { exclude: [] }`
+in the editor's mount configuration. Use paths relative to the notebook's
+original directory in `exclude`. Custom WASM controllers must mount the
+`workspaceDirectory` passed to `mountFilesystem` in both workers.
+
+Offer a workspace copy only when the ready event includes
+`export-notebook-workspace`. Use the same `postMessage` flow and reply checks
+as for source export. Send
+`marimo:export-notebook-workspace` as the request type and expect
+`marimo:export-notebook-workspace:response` as the response type.
+
+```typescript
+type NotebookWorkspaceExportRequest = {
+  type: "marimo:export-notebook-workspace";
+  version: 1;
+  requestId: string;
+};
+
+type NotebookWorkspaceExportResponse = {
+  type: "marimo:export-notebook-workspace:response";
+  version: 1;
+  requestId: string;
+} & (
+  | { ok: true; filename: string; notebookPath: string; archive: Blob }
+  | { ok: false; error: "export-failed" }
+);
+```
+
+On success, use `archive` as an `application/zip` Blob. `notebookPath` gives
+the editable notebook's relative path inside the ZIP. The editor returns
+`export-failed` if an export exceeds 32 MiB before compression or visits more
+than 2,048 workspace entries. An editor configured for source export
+alone ignores workspace requests.
 
 ## Iframe sandbox configuration
 

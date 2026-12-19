@@ -60,6 +60,10 @@ import {
   isStaticNotebook,
 } from "./core/static/static-state";
 import { maybeRegisterVSCodeBindings } from "./core/vscode/vscode-bindings";
+import {
+  wasmWorkspaceDirectoryAtom,
+  workspaceDirectoryForPage,
+} from "./core/wasm/runtime-config";
 import type { FileStore } from "./core/wasm/store";
 import { notebookFileStore } from "./core/wasm/store";
 import { embeddedSnapshotAtom } from "./core/session/embedded";
@@ -104,12 +108,15 @@ export function mount(options: unknown, el: Element): Error | undefined {
     }
 
     // Init store
-    const { sourceExportParentOrigin } = initStore(options);
+    const { sourceExportParentOrigin, workspaceExport } = initStore(options);
 
     root.render(
       <Provider store={store}>
         <ThemeProvider>
-          <MarimoApp sourceExportParentOrigin={sourceExportParentOrigin} />
+          <MarimoApp
+            sourceExportParentOrigin={sourceExportParentOrigin}
+            workspaceExport={workspaceExport}
+          />
         </ThemeProvider>
       </Provider>,
     );
@@ -203,6 +210,10 @@ const mountOptionsSchema = z.object({
     }),
   /** The parent origin authorized to export source from a WASM editor. */
   sourceExportParentOrigin: z.string().nullish(),
+  /** Authorize the same parent to export the workspace with these exclusions. */
+  workspaceExport: z
+    .object({ exclude: z.array(z.string()).default([]) })
+    .nullish(),
   /**
    * marimo config
    */
@@ -316,6 +327,14 @@ function initStore(options: unknown) {
   }
 
   // Configure networking layer
+  store.set(
+    wasmWorkspaceDirectoryAtom,
+    mode === "edit" &&
+      parsedOptions.data.workspaceExport &&
+      parsedOptions.data.sourceExportParentOrigin
+      ? workspaceDirectoryForPage(window.location.pathname)
+      : undefined,
+  );
   store.set(requestClientAtom, resolveRequestClient());
 
   // Files
@@ -385,6 +404,7 @@ function initStore(options: unknown) {
   }
   return {
     sourceExportParentOrigin: parsedOptions.data.sourceExportParentOrigin,
+    workspaceExport: parsedOptions.data.workspaceExport,
   };
 }
 

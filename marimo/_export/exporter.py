@@ -458,6 +458,7 @@ class Exporter:
             asset_url=request.options.asset_url,
             show_code=request.options.show_code,
             source_export_parent_origin=request.options.source_export_parent_origin,
+            workspace_export_excludes=request.options.workspace_export_excludes,
             pyodide_index_url=request.options.runtime.pyodide_index_url,
             pyodide_lockfile_url=request.options.runtime.pyodide_lockfile_url,
             pypi_index_url=request.options.runtime.pypi_index_url,

@@ -460,6 +460,63 @@ class TestExportHTML:
                 output.read_text(encoding="utf-8")
             )
             assert mount_config["sourceExportParentOrigin"] == origin
+            assert "workspaceExport" not in mount_config
+        else:
+            assert result.exit_code == 2
+            assert error in result.output
+            assert not output.exists()
+
+    @staticmethod
+    @pytest.mark.parametrize(
+        ("options", "error"),
+        [
+            (
+                (
+                    "--source-export-parent-origin",
+                    "https://host.example",
+                    "--workspace-export-exclude",
+                    "data/private",
+                ),
+                None,
+            ),
+            ((), "--workspace-export requires --source-export-parent-origin"),
+            (
+                (
+                    "--source-export-parent-origin",
+                    "https://host.example",
+                    "--workspace-export-exclude",
+                    "../other",
+                ),
+                "Expected a path relative to the notebook directory",
+            ),
+        ],
+    )
+    def test_cli_export_html_wasm_workspace_export(
+        tmp_path: Path, options: tuple[str, ...], error: str | None
+    ) -> None:
+        notebook = tmp_path / "notebook.py"
+        _write_minimal_wasm_notebook(notebook, '    "hello"\n    return\n')
+        output = tmp_path / "notebook.html"
+        with mock.patch(
+            "marimo._cli.export.commands.resolve_notebook_local_modules",
+            return_value=[],
+        ):
+            result = _run_export(
+                "html-wasm",
+                str(notebook),
+                "--output",
+                str(output),
+                "--single-file",
+                "--no-sandbox",
+                "--mode",
+                "edit",
+                "--workspace-export",
+                *options,
+            )
+        if error is None:
+            _assert_success(result)
+            config = parse_mount_config(output.read_text(encoding="utf-8"))
+            assert config["workspaceExport"] == {"exclude": ["data/private"]}
         else:
             assert result.exit_code == 2
             assert error in result.output

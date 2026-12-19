@@ -54,6 +54,7 @@ class WASMExportOptions:
     show_code: bool
     asset_url: str | None = None
     source_export_parent_origin: str | None = None
+    workspace_export_excludes: tuple[str, ...] | None = None
     runtime: WASMRuntimeConfig = field(default_factory=WASMRuntimeConfig)
 
 

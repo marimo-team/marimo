@@ -1001,6 +1001,18 @@ assets from a CDN and open the HTML file directly. Internet access is required.
     help="Allow the iframe's parent at this origin to request the current notebook source. Requires --mode edit.",
 )
 @click.option(
+    "--workspace-export",
+    is_flag=True,
+    help="Allow the authorized parent to export a ZIP of the live notebook and its workspace.",
+)
+@click.option(
+    "--workspace-export-exclude",
+    "workspace_export_excludes",
+    metavar="PATH",
+    multiple=True,
+    help="Exclude a file or directory relative to the notebook. Repeat to exclude more paths.",
+)
+@click.option(
     "--watch/--no-watch",
     default=False,
     help=("Whether to watch the original file and export upon change"),
@@ -1079,6 +1091,8 @@ def html_wasm(
     single_file: bool,
     mode: WASMMode,
     source_export_parent_origin: str | None,
+    workspace_export: bool,
+    workspace_export_excludes: tuple[str, ...],
     watch: bool,
     show_code: bool,
     include_cloudflare: bool,
@@ -1098,6 +1112,28 @@ def html_wasm(
         raise click.UsageError(
             "--source-export-parent-origin requires --mode edit."
         )
+    if workspace_export and source_export_parent_origin is None:
+        raise click.UsageError(
+            "--workspace-export requires --source-export-parent-origin."
+        )
+    if workspace_export_excludes and not workspace_export:
+        raise click.UsageError(
+            "--workspace-export-exclude requires --workspace-export."
+        )
+    if workspace_export_excludes:
+        from marimo._pyodide.workspace_export import (
+            normalize_workspace_path,
+        )
+
+        try:
+            workspace_export_excludes = tuple(
+                normalize_workspace_path(path)
+                for path in workspace_export_excludes
+            )
+        except ValueError as error:
+            raise click.BadParameter(
+                str(error), param_hint="--workspace-export-exclude"
+            ) from error
     if single_file and offline:
         raise click.UsageError(
             "--single-file and --offline cannot be used together."
@@ -1246,6 +1282,9 @@ def html_wasm(
         mode=mode,
         show_code=show_code,
         source_export_parent_origin=source_export_parent_origin,
+        workspace_export_excludes=workspace_export_excludes
+        if workspace_export
+        else None,
         asset_url=get_default_asset_url() if single_file else None,
         runtime=WASMRuntimeConfig(
             pyodide_index_url=pyodide_index_url,

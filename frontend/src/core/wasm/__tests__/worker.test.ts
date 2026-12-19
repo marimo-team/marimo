@@ -26,6 +26,7 @@ const { rpc, handlers } = vi.hoisted(() => ({
     bootstrap: (config: WasmRuntimeConfig) => void;
   },
   rpc: {
+    proxy: { request: { persistNotebook: vi.fn() } },
     send: Object.assign(vi.fn(), {
       initialized: vi.fn(),
       initializedError: vi.fn(),
@@ -63,7 +64,10 @@ afterEach(() => {
   vi.resetModules();
 });
 
-async function startWorker(subscribing = Promise.resolve()) {
+async function startWorker(
+  subscribing = Promise.resolve(),
+  workspaceDirectory?: string,
+) {
   const subscribers = new Map<string, (event: string) => void>();
   const event = JSON.stringify({
     event: "marimo",
@@ -77,7 +81,10 @@ async function startWorker(subscribing = Promise.resolve()) {
       },
     ),
     unsubscribe: (id: string) => subscribers.delete(id),
-    set_persistence: vi.fn(),
+    set_persistence:
+      vi.fn<
+        (save: (contents: string, filename: string) => Promise<void>) => void
+      >(),
     set_package_loader: vi.fn(),
     allow_input: vi.fn(),
     destroy: vi.fn(),
@@ -98,6 +105,12 @@ async function startWorker(subscribing = Promise.resolve()) {
     destroy: vi.fn(),
   });
   const pyodide = {
+    FS: {
+      writeFile: vi.fn(),
+      syncfs: vi.fn<(populate: boolean, cb: (error?: Error) => void) => void>(
+        (_populate, cb) => cb(),
+      ),
+    },
     runPython: vi.fn(() => resources),
     loadPackagesFromImports: vi.fn(async () => undefined),
     loadedPackages: {},
@@ -108,11 +121,13 @@ async function startWorker(subscribing = Promise.resolve()) {
   const controller = new DefaultWasmController();
   vi.spyOn(controller, "mountFilesystem").mockResolvedValue({
     code: "",
-    filename: "notebook.py",
+    filename: workspaceDirectory
+      ? `${workspaceDirectory}/notebook.py`
+      : "notebook.py",
   });
   vi.mocked(getController).mockResolvedValue(controller);
   await import("../worker/worker");
-  handlers.bootstrap({ version: "0.25.1" });
+  handlers.bootstrap({ version: "0.25.1", workspaceDirectory });
   const startup = handlers.requests.startSession({
     code: "",
     filename: "notebook.py",
@@ -122,6 +137,45 @@ async function startWorker(subscribing = Promise.resolve()) {
   await vi.waitFor(() => expect(rpc.send.initialized).toHaveBeenCalled());
   return { controller, init, notebook, event, pyodide, startup };
 }
+
+it("persists the isolated workspace before notifying the editor of a save", async () => {
+  const workspaceDirectory = "/marimo-workspaces/page-notebook";
+  const { controller, notebook, pyodide, startup } = await startWorker(
+    Promise.resolve(),
+    workspaceDirectory,
+  );
+  expect(controller.mountFilesystem).toHaveBeenCalledExactlyOnceWith({
+    code: "",
+    filename: "notebook.py",
+    workspaceDirectory,
+  });
+  await handlers.requests.notebookSubscribe({ id: "reader", cursor: null });
+  await startup;
+
+  const syncStarted = new Deferred<(error?: Error) => void>();
+  pyodide.FS.syncfs.mockImplementationOnce((_populate, cb) =>
+    syncStarted.resolve(cb),
+  );
+  const [persist] = notebook.set_persistence.mock.calls[0];
+  const filename = `${workspaceDirectory}/notebook.py`;
+  const save = persist("edited source", filename);
+  const finishSync = await syncStarted.promise;
+  expect(pyodide.FS.writeFile.mock.calls).toEqual([
+    [filename, "edited source"],
+    [`${workspaceDirectory}/.marimo-saved-notebook.py`, "edited source"],
+  ]);
+  expect(pyodide.FS.syncfs).toHaveBeenCalledExactlyOnceWith(
+    false,
+    expect.any(Function),
+  );
+  expect(rpc.proxy.request.persistNotebook).not.toHaveBeenCalled();
+  finishSync();
+  await save;
+  expect(rpc.proxy.request.persistNotebook).toHaveBeenCalledExactlyOnceWith({
+    filename,
+    contents: "edited source",
+  });
+});
 
 it("delivers startup notifications after a delayed first subscription, without rerunning on resubscribe", async () => {
   const { controller, init, notebook, event, pyodide, startup } =
