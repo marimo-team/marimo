@@ -142,6 +142,19 @@ def _strip_paragraph_tags(source: str) -> str:
 CellsTransform = Callable[[list[CodeCell]], list[CodeCell]]
 
 
+def _collect_global_names(sources: list[str]) -> set[str]:
+    names: set[str] = set()
+    for source in sources:
+        try:
+            tree = ast.parse(source)
+        except SyntaxError:
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Global):
+                names.update(node.names)
+    return names
+
+
 def transform_fixup_multiple_definitions(sources: list[str]) -> list[str]:
     """
     Fixup multiple definitions of the same name in different cells,
@@ -166,12 +179,21 @@ def transform_fixup_multiple_definitions(sources: list[str]) -> list[str]:
     if not multiply_defined_names:
         return sources
 
+    # Names bound with `global` cannot be made cell-private (`_name`): in
+    # marimo, `_name` is local to the cell function while `global _name` binds
+    # in module globals, and a `global` update may also read an earlier cell.
+    global_names = _collect_global_names(sources)
     name_transformations: dict[str, str] = {}
     for name in multiply_defined_names:
-        if not graph.get_referring_cells(name, language="python"):
+        if name not in global_names and not graph.get_referring_cells(
+            name, language="python"
+        ):
             name_transformations[name] = (
                 "_" + name if not name.startswith("_") else name
             )
+
+    if not name_transformations:
+        return sources
 
     return [
         _rename_in_scope(source, i, PrivateRenamer(name_transformations))
@@ -999,16 +1021,17 @@ class Renamer:
         else:
             return name
 
+    def rename_name(self, cell: int, name: str, is_reference: bool) -> str:
+        new_name = self._maybe_rename(cell, name, is_reference)
+        if not self.made_changes:
+            self.made_changes = name != new_name
+        return new_name
+
     def rename_named_node(
         self, cell: int, node: NamedNode, is_reference: bool
     ) -> None:
-        name: str | None = None
-        new_name: str | None = None
-
         if isinstance(node, ast.Name):
-            name = node.id
-            new_name = self._maybe_rename(cell, name, is_reference)
-            node.id = new_name
+            node.id = self.rename_name(cell, node.id, is_reference)
         elif isinstance(
             node,
             (
@@ -1017,30 +1040,19 @@ class Renamer:
                 ast.AsyncFunctionDef,
             ),
         ):
-            name = node.name
-            new_name = self._maybe_rename(cell, name, is_reference)
-            node.name = new_name
+            node.name = self.rename_name(cell, node.name, is_reference)
 
         if isinstance(node, (ast.MatchAs, ast.MatchStar)):
-            name = node.name
-            if name is not None:
-                new_name = self._maybe_rename(cell, name, is_reference)
-                node.name = new_name
+            if node.name is not None:
+                node.name = self.rename_name(cell, node.name, is_reference)
         elif isinstance(node, ast.MatchMapping):
-            name = node.rest
-            if name is not None:
-                new_name = self._maybe_rename(cell, name, is_reference)
-                node.rest = new_name
+            if node.rest is not None:
+                node.rest = self.rename_name(cell, node.rest, is_reference)
         if sys.version_info >= (3, 12):
             if isinstance(
                 node, (ast.TypeVar, ast.ParamSpec, ast.TypeVarTuple)
             ):
-                name = node.name
-                new_name = self._maybe_rename(cell, name, is_reference)
-                node.name = new_name
-
-        if not self.made_changes:
-            self.made_changes = name != new_name
+                node.name = self.rename_name(cell, node.name, is_reference)
 
 
 class PrivateRenamer(Renamer):
@@ -1087,6 +1099,16 @@ def _rename_in_scope(source: str, cell_idx: int, renamer: Renamer) -> str:
         # NB. the visitor raises on constructs marimo rejects, such as
         # `import *`. Keep the cell as-is.
         return source
+
+    top_defs = visitor.defs
+    for node in ast.walk(new_tree):
+        if isinstance(node, ast.Global):
+            node.names = [
+                renamer.rename_name(
+                    cell_idx, name, is_reference=name not in top_defs
+                )
+                for name in node.names
+            ]
 
     if not renamer.made_changes:
         return source
