@@ -135,6 +135,29 @@ describe("NotebookReplica lifetime", () => {
     expect(store.get(client.configurationAtom)).toEqual(record);
   });
 
+  it("requires a fresh session attachment on each connection", async () => {
+    vi.useFakeTimers();
+    const { connect, opened, client, store } = setup();
+    connect(lifetime().signal);
+    const first = await opened();
+    const waiting = { event: "marimo.session", data: { attached: false } };
+    const attached = { event: "marimo.session", data: { attached: true } };
+    first.receive(waiting);
+    fixtureMessages("notebook-events.sse").forEach(first.receive);
+    expect(store.get(client.runtimeAtom)).not.toBeNull();
+    expect(store.get(client.sessionAttachedAtom)).toBe(false);
+    first.receive(attached);
+    expect(store.get(client.sessionAttachedAtom)).toBe(true);
+    first.drop();
+    await backoff();
+    const second = await opened();
+    second.receive(waiting);
+    second.receive({ event: "ready", id: "2", data: {} });
+    expect(store.get(client.sessionAttachedAtom)).toBe(false);
+    second.receive(attached);
+    expect(store.get(client.sessionAttachedAtom)).toBe(true);
+  });
+
   it("ends the previous connection when it connects again", async () => {
     const { attempts, backend, client, opened, store } = setup();
     const first = client.connect(backend, { onNotification: vi.fn() });

@@ -4,7 +4,7 @@
 
 import type * as Protocol from "@marimo-team/client/protocol";
 import { dequal } from "dequal";
-import { atom, type Atom, type createStore } from "jotai";
+import { atom, type Atom, type createStore, type Getter } from "jotai";
 import { atomFamily, selectAtom } from "jotai/utils";
 import type { CellId } from "@/core/cells/ids";
 import { parseOutline } from "@/core/dom/outline";
@@ -21,6 +21,7 @@ import { atomWithSelectedInputs } from "@/core/state/atom-with-selected-inputs";
 import {
   activeNotebookReplicaAtom,
   activeNotebookFrameAtom,
+  awaitingSessionAtom,
 } from "@/core/session/active-notebook";
 import { Functions } from "@/utils/functions";
 import { type CellFreshnessInputs, freshnessOf } from "./freshness";
@@ -478,27 +479,35 @@ export const notebookQueuedOrRunningCountAtom = atom((get) =>
   queuedOrRunningCount(get(cellExecutionInputsAtom)),
 );
 
-type RuntimeReadiness = "running" | "waiting" | { refused: string };
+type RuntimeRequirement = "attached" | "ready";
+type RuntimeReadiness = "ready" | "waiting" | { refused: string };
 
-/**
- * Whether a run can go to the host now, should wait, or has nothing to wait for.
- *
- * A runtime that is starting, or a stream that has not reported yet, will
- * settle one way or the other. An ended or absent runtime, or a connection
- * that has closed, will not, so a run waiting on it is refused instead.
- */
-const runtimeReadinessAtom = atom((get): RuntimeReadiness => {
+/** Whether the original notebook can accept an edit or a run. */
+function runtimeReadiness(
+  get: Getter,
+  notebook: ShownNotebook | null,
+  until: RuntimeRequirement,
+): RuntimeReadiness {
   const replica = get(activeNotebookReplicaAtom);
   if (replica === null) {
     return { refused: "No notebook is connected" };
   }
-  if (get(replica.connectionAtom).state === ConnectionState.CLOSED) {
+  const shown = get(shownNotebookAtom);
+  const backend = get(replica.backendAtom);
+  if (
+    backend === null ||
+    get(replica.connectionAtom).state === ConnectionState.CLOSED ||
+    (notebook !== null && !sameNotebook(notebook, shown))
+  ) {
     return { refused: "The notebook is disconnected" };
   }
-  // Until the stream's snapshot is complete there is no notebook to speak
-  // of, and nothing it reports about the runtime counts yet.
-  if (get(replica.notebookAtom) === null) {
+  // A run requested during reconnect still needs its first snapshot.
+  if (shown === null || get(awaitingSessionAtom)) {
     return "waiting";
+  }
+  // Editing needs the session, even when its kernel has stopped.
+  if (until === "attached") {
+    return "ready";
   }
   const runtime = get(replica.runtimeAtom);
   if (runtime === null) {
@@ -506,7 +515,7 @@ const runtimeReadinessAtom = atom((get): RuntimeReadiness => {
   }
   switch (runtime.state.status) {
     case "ready":
-      return "running";
+      return "ready";
     case "ended": {
       const { outcome } = runtime.state;
       return {
@@ -519,23 +528,40 @@ const runtimeReadinessAtom = atom((get): RuntimeReadiness => {
     default:
       return "waiting";
   }
-});
+}
 
-/** Resolve once the host reports the runtime running; reject once it cannot. */
-export function waitForRuntimeRunning(store: Store): Promise<void> {
+/** Wait for the runtime, rejecting if the stream ends or changes. */
+export function waitForRuntime(
+  store: Store,
+  until: RuntimeRequirement,
+  signal?: AbortSignal,
+): Promise<void> {
+  const notebook = store.get(shownNotebookAtom);
+  if (
+    !signal?.aborted &&
+    runtimeReadiness(store.get, notebook, until) === "ready"
+  ) {
+    return Promise.resolve();
+  }
+  const runtimeReadinessAtom = atom((get) =>
+    runtimeReadiness(get, notebook, until),
+  );
   return new Promise((resolve, reject) => {
     const unsubscribe = store.sub(runtimeReadinessAtom, check);
+    signal?.addEventListener("abort", check);
     function check() {
       const readiness = store.get(runtimeReadinessAtom);
-      if (readiness === "waiting") {
+      if (signal?.aborted) {
+        reject(signal.reason);
+      } else if (readiness === "waiting") {
         return;
-      }
-      unsubscribe();
-      if (readiness === "running") {
+      } else if (readiness === "ready") {
         resolve();
       } else {
         reject(new Error(readiness.refused));
       }
+      unsubscribe();
+      signal?.removeEventListener("abort", check);
     }
     check();
   });

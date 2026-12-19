@@ -312,6 +312,7 @@ export const MockExecutions = {
       // backend to command.
       connectionAtom: atom<ConnectionStatus>({ state: ConnectionState.OPEN }),
       generationAtom: atom(1),
+      sessionAttachedAtom: atom(true),
       backendAtom: atom<NotebookBackend | null>(null),
       notebookAtom: atom<Protocol.Notebook | null>(MockExecutions.notebook()),
       analysisAtom: atom(null),

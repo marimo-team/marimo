@@ -25,6 +25,8 @@ from marimo._server.codes import WebSocketCloseReason, WebSocketCodes
 from marimo._server.host.events import (
     EditorNotifications,
     MarimoEvent,
+    SessionEvent,
+    SessionStatus,
     serialize_event,
     serialize_sse_event,
 )
@@ -140,35 +142,28 @@ class SessionEventStream(SessionHandler):
         notebook = await self.bridge.notebook_at(self.params.file_key)
         if notebook is None:
             return
-        if self.cursor is not None:
-            # The client's cursor predates the session it is about to get.
-            self._events.put_nowait(RoutedEvent(protocol.ResetEvent(data={})))
-            self.cursor = None
-        self._subscribe(notebook)
+        self._subscribe(notebook, new_session=True)
         # A starting session loads the file on the event loop, which would
         # hold back the rest of the snapshot.
         await self._ready_sent.wait()
 
     async def _prepare_session(self, session: Session) -> None:
         if self.notebook is None:
-            if (
-                self.cursor is not None
-                and self.bridge.notebook_for_session(session) is None
-            ):
-                self._events.put_nowait(
-                    RoutedEvent(protocol.ResetEvent(data={}))
-                )
-                self.cursor = None
+            new_session = self.bridge.notebook_for_session(session) is None
             notebook = await self.bridge.adopt(session)
             if notebook is None:
                 raise WebSocketDisconnect(
                     WebSocketCodes.UNEXPECTED_ERROR, "Notebook unavailable"
                 )
-            self._subscribe(notebook)
+            self._subscribe(notebook, new_session=new_session)
         else:
             await self.bridge.bind(self.notebook.id, session)
 
-    def _subscribe(self, notebook: Notebook) -> None:
+    def _subscribe(self, notebook: Notebook, *, new_session: bool) -> None:
+        if new_session and self.cursor is not None:
+            # Replaying the old session could make it look ready to edit.
+            self._events.put_nowait(RoutedEvent(protocol.ResetEvent(data={})))
+            self.cursor = None
         self.notebook = notebook
         self._attachment = notebook.attach(identity=self.params.session_id)
         self._unsubscribe = self.bridge.host.subscribe(
@@ -178,11 +173,28 @@ class SessionEventStream(SessionHandler):
             self.cursor, notebook_id=notebook.id, kinds=self.kinds
         )
         for event in initial:
+            # Hosts without sessions can act at ready. Advertise our extra
+            # wait before publishing the snapshot, including on reconnect.
+            if isinstance(event.event, protocol.ReadyEvent):
+                self._queue_session_status(attached=False)
             self._queue_host_event(event)
+
+    def _queue_session_status(self, *, attached: bool) -> None:
+        # The connection owns this state. Never put it in the replay log.
+        if self.notebook is None:
+            return
+        event = RoutedEvent(
+            SessionEvent(SessionStatus(attached=attached)),
+            notebook_id=self.notebook.id,
+        )
+        if event.wanted(self.kinds):
+            self._events.put_nowait(event)
 
     async def _listen(self, startup: asyncio.Task[None]) -> None:
         try:
             await startup
+            if self._session is not None:
+                self._queue_session_status(attached=True)
             self._check_status_update()
             await self._wait_for_disconnect()
         except asyncio.CancelledError:
@@ -206,7 +218,8 @@ class SessionEventStream(SessionHandler):
         """Broker the session and deliver its host events until disconnect."""
         try:
             if self.notebook is not None:
-                self._subscribe(self.notebook)
+                session = self.bridge.session_for_notebook(self.notebook.id)
+                self._subscribe(self.notebook, new_session=session is None)
             async with (
                 self._connection_lifetime(self.connection) as startup,
                 running_task(self._listen(startup)) as listening,
