@@ -11,6 +11,12 @@ const RESPONSE_TYPE = "marimo:export-notebook-source:response";
 
 type NotebookSource = Pick<ExportedFile<string>, "filename" | "contents">;
 
+export interface EditorReadyEvent {
+  type: "marimo:editor-ready";
+  version: 1;
+  capabilities: "export-notebook-source"[];
+}
+
 export interface NotebookSourceExportRequest {
   type: typeof REQUEST_TYPE;
   version: 1;
@@ -100,6 +106,12 @@ export function registerNotebookSourceExport({
   }
 
   frame.addEventListener("message", onMessage);
+  const ready: EditorReadyEvent = {
+    type: "marimo:editor-ready",
+    version: 1,
+    capabilities: ["export-notebook-source"],
+  };
+  parent.postMessage(ready, parentOrigin);
   return () => {
     disposed = true;
     frame.removeEventListener("message", onMessage);

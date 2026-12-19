@@ -402,7 +402,12 @@ async def test_export_source_round_trips_an_unrun_edit(bridge):
     await asyncio.to_thread(path.write_text, original, encoding="utf-8")
     persist = AsyncMock()
     bridge.notebook.set_persistence(persist)
-    reply = await send(bridge, edit(events, 'x = "edited before running"'))
+    await bridge.notebook.update_config(
+        {"width": "full", "app_title": "Field notes"}
+    )
+    request = edit(events, 'x = "edited before running"')
+    request["body"]["changes"][0]["cell"]["config"]["hide_code"] = True
+    reply = await send(bridge, request)
     assert reply["status"] == 200
 
     exported = json.loads(
@@ -414,6 +419,9 @@ async def test_export_source_round_trips_an_unrun_edit(bridge):
     assert parsed is not None
     assert parsed.header is not None
     assert 'dependencies = ["marimo"]' in parsed.header.value
+    assert parsed.app.options["width"] == "full"
+    assert parsed.app.options["app_title"] == "Field notes"
+    assert parsed.cells[0].options["hide_code"] is True
     assert [cell.code for cell in parsed.cells] == [
         'x = "edited before running"'
     ]

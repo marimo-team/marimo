@@ -61,6 +61,15 @@ describe("WASM notebook source export", () => {
       exportSource,
     });
     assertExists(cleanup);
+    expect(postMessage).toHaveBeenCalledExactlyOnceWith(
+      {
+        type: "marimo:editor-ready",
+        version: 1,
+        capabilities: ["export-notebook-source"],
+      },
+      parentOrigin,
+    );
+    postMessage.mockClear();
 
     user.changeCode(cell, "answer = 42");
     expect(notebook.edit).not.toHaveBeenCalled();
@@ -100,7 +109,6 @@ describe("WASM notebook source export", () => {
     undefined,
     "*",
     "null",
-    "https://other.example",
     `${parentOrigin}/path`,
     "https://user@host.example",
   ])(
@@ -125,7 +133,9 @@ describe("WASM notebook source export", () => {
     },
   );
 
-  test("ignores other windows and unsupported messages", async ({ expect }) => {
+  test("ignores other origins, windows and unsupported messages", async ({
+    expect,
+  }) => {
     const { frame, postMessage } = embed();
     const otherFrame = embed().frame;
     const flush = vi.fn();
@@ -137,6 +147,8 @@ describe("WASM notebook source export", () => {
       exportSource,
     });
 
+    postMessage.mockClear();
+    sendRequest(frame, "https://other.example");
     sendRequest(frame, parentOrigin, otherFrame);
     sendRequest(frame, parentOrigin, frame.parent, { ...request, version: 2 });
     await Promise.resolve();
