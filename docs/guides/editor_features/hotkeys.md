@@ -12,6 +12,7 @@ You can find a list of available hotkeys below:
 | `cell.createAbove`                            |
 | `cell.createBelow`                            |
 | `cell.delete`                                 |
+| `cell.expandSelection`                        |
 | `cell.findAndReplace`                         |
 | `cell.focusDown`                              |
 | `cell.focusUp`                                |
@@ -31,6 +32,7 @@ You can find a list of available hotkeys below:
 | `cell.selectNextOccurrence`                   |
 | `cell.sendToBottom`                           |
 | `cell.sendToTop`                              |
+| `cell.shrinkSelection`                        |
 | `cell.splitCell`                              |
 | `cell.undo`                                   |
 | `cell.unfold`                                 |
