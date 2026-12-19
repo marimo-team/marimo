@@ -3,15 +3,19 @@ from __future__ import annotations
 import ast
 import json
 import shutil
+import subprocess
+import sys
 from textwrap import dedent
 from typing import TYPE_CHECKING
 
 import pytest
 
+from marimo._convert.converters import MarimoConvert
 from marimo._convert.ipynb.to_ir import (
     CellsTransform,
     CodeCell,
     PrivateRenamer,
+    Renamer,
     Transform,
     _rename_in_scope,
     convert_from_ipynb_to_notebook_ir,
@@ -1809,3 +1813,116 @@ def test_rename_in_scope_returns_source_verbatim_when_unchanged(
     renamer = PrivateRenamer(mapping)
     assert _rename_in_scope(source, 0, renamer) is source
     assert not renamer.made_changes
+
+
+def test_rename_in_scope_renames_global_statement() -> None:
+    source = dedent(
+        """
+        def bump():
+            global count
+            count = count + 1
+
+        def shadow():
+            count = 99
+            return count
+
+        print(count)
+        """
+    )
+    expected = dedent(
+        """
+        def bump():
+            global count_1
+            count_1 = count + 1
+
+        def shadow():
+            count = 99
+            return count
+        print(count_1)
+        """
+    )
+    renamer = Renamer({1: {"count": "count_1"}})
+    result = _rename_in_scope(source, 1, renamer)
+    assert renamer.made_changes
+    assert_sources_equal([result], [expected])
+
+    read_only = "def show():\n    global count\n    return count\n"
+    read_renamer = Renamer({1: {"count": "count_1"}})
+    assert_sources_equal(
+        [_rename_in_scope(read_only, 2, read_renamer)],
+        ["def show():\n    global count_1\n    return count_1\n"],
+    )
+    assert read_renamer.made_changes
+
+
+def test_transform_fixup_multiple_definitions_skips_global() -> None:
+    sources = dd(
+        [
+            "count = 0",
+            """
+            def bump():
+                global count
+                count += 1
+            bump()
+            print('count', count)
+            """,
+        ]
+    )
+    assert transform_fixup_multiple_definitions(sources) == sources
+
+
+def test_convert_ipynb_with_global_statement(tmp_path: Path) -> None:
+    notebook = {
+        "cells": [
+            {
+                "cell_type": "code",
+                "metadata": {},
+                "source": "count = 0",
+                "outputs": [],
+                "execution_count": None,
+            },
+            {
+                "cell_type": "code",
+                "metadata": {},
+                "source": (
+                    "def bump():\n"
+                    "    global count\n"
+                    "    count += 1\n"
+                    "bump()\n"
+                    "print('count', count)"
+                ),
+                "outputs": [],
+                "execution_count": None,
+            },
+            {
+                "cell_type": "code",
+                "metadata": {},
+                "source": (
+                    "def read():\n"
+                    "    global count\n"
+                    "    return count\n"
+                    "print('read', read())"
+                ),
+                "outputs": [],
+                "execution_count": None,
+            },
+        ],
+        "metadata": {},
+        "nbformat": 4,
+        "nbformat_minor": 5,
+    }
+
+    py_src = MarimoConvert.from_ipynb(json.dumps(notebook)).to_py()
+    assert "global count_1" in py_src
+    assert "_count" not in py_src
+
+    script = tmp_path / "counter.py"
+    script.write_text(py_src)
+    proc = subprocess.run(
+        [sys.executable, str(script)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "count 1\n" in proc.stdout
+    assert "read 1\n" in proc.stdout
