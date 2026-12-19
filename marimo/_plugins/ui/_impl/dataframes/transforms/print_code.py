@@ -396,34 +396,84 @@ def python_print_polars(
 
     if transform.type == TransformType.COLUMN_CONVERSION:
         column_id, data_type = transform.column_id, transform.data_type
+        normalized_dtype = data_type.replace("_", "").lower()
+        column = repr(column_id)
+        selector = repr(f"^{regex_literal(column_id)}$")
+        strict = transform.errors == "raise"
+
         temporal_parsers = {
             "date": ("Date", "to_date"),
             "datetime64": ("Datetime", "to_datetime"),
         }
-        temporal_parser = temporal_parsers.get(
-            data_type.replace("_", "").lower()
-        )
+        temporal_parser = temporal_parsers.get(normalized_dtype)
         if temporal_parser is not None:
             dtype, parser = temporal_parser
-            column = repr(column_id)
-            selector = repr(f"^{regex_literal(column_id)}$")
-            strict = transform.errors == "raise"
+            cast_expr = f"pl.col({selector}).cast(pl.{dtype}, strict={strict})"
+            if strict:
+                return "\n".join(
+                    [
+                        df_name,
+                        f"if {df_name}.collect_schema()[{column}] == pl.String:",
+                        f"    {df_name} = {df_name}.with_columns(pl.col({selector}).str.{parser}(strict=True))",
+                        "else:",
+                        f"    {df_name} = {df_name}.with_columns({cast_expr})",
+                    ]
+                )
             return "\n".join(
                 [
                     df_name,
                     f"if {df_name}.collect_schema()[{column}] == pl.String:",
-                    f"    {df_name} = {df_name}.with_columns(pl.col({selector}).str.{parser}(strict={strict}))",
+                    f"    {df_name} = {df_name}.with_columns(pl.col({selector}).str.{parser}(strict=False))",
                     "else:",
-                    f"    {df_name} = {df_name}.cast({{{column}: pl.{dtype}}}, strict={strict})",
+                    "    try:",
+                    f"        if {df_name}.lazy().select(pl.col({selector})).drop_nulls().head(1).with_columns({cast_expr}).collect().schema[{column}] == pl.{dtype}:",
+                    f"            {df_name} = {df_name}.with_columns({cast_expr})",
+                    "    except (Exception, pl.exceptions.PanicException):",
+                    "        pass",
                 ]
             )
-        try:
-            import polars.datatypes as pl_datatypes
 
-            data_type = str(pl_datatypes.numpy_char_code_to_dtype(data_type))
-        except Exception:
-            pass
-        return f"{df_name}.cast({{{_as_literal(column_id)}: pl.{data_type}}}, strict={transform.errors == 'raise'})"
+        polars_dtype_names = {
+            "int8": "Int8",
+            "int16": "Int16",
+            "int32": "Int32",
+            "int64": "Int64",
+            "uint8": "UInt8",
+            "uint16": "UInt16",
+            "uint32": "UInt32",
+            "uint64": "UInt64",
+            "float32": "Float32",
+            "float64": "Float64",
+            "bool": "Boolean",
+            "str": "String",
+            "string": "String",
+        }
+        pl_dtype_name = polars_dtype_names.get(normalized_dtype)
+        if pl_dtype_name is None:
+            try:
+                import polars.datatypes as pl_datatypes
+
+                pl_dtype_name = str(
+                    pl_datatypes.numpy_char_code_to_dtype(normalized_dtype)
+                )
+            except Exception:
+                pl_dtype_name = data_type
+
+        cast_expr = (
+            f"pl.col({selector}).cast(pl.{pl_dtype_name}, strict={strict})"
+        )
+        if strict:
+            return f"{df_name}.with_columns({cast_expr})"
+        return "\n".join(
+            [
+                df_name,
+                "try:",
+                f"    if {df_name}.lazy().select(pl.col({selector})).drop_nulls().head(1).with_columns({cast_expr}).collect().schema[{column}] == pl.{pl_dtype_name}:",
+                f"        {df_name} = {df_name}.with_columns({cast_expr})",
+                "except (Exception, pl.exceptions.PanicException):",
+                "    pass",
+            ]
+        )
 
     elif transform.type == TransformType.RENAME_COLUMN:
         column_id, new_column_id = (

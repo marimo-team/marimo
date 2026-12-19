@@ -117,22 +117,67 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
         if narwhals_dtype is None:
             raise ValueError(f"Unsupported dtype: {transform.data_type}")
 
-        # Narwhals' temporal parsers do not expose Polars' strict option.
+        # Narwhals' cast and temporal parsers do not expose Polars' strict option.
         native_df = df.to_native()
-        if (
-            nw.dependencies.is_polars_lazyframe(native_df)
-            and data_type_str in {"date", "datetime64"}
-            and df.collect_schema()[transform.column_id] == nw.String
-        ):
+        if _is_polars_dataframe_or_lazyframe(native_df):
             import polars as pl
 
+            polars_dtype_map = {
+                "int8": pl.Int8,
+                "int16": pl.Int16,
+                "int32": pl.Int32,
+                "int64": pl.Int64,
+                "uint8": pl.UInt8,
+                "uint16": pl.UInt16,
+                "uint32": pl.UInt32,
+                "uint64": pl.UInt64,
+                "float32": pl.Float32,
+                "float64": pl.Float64,
+                "bool": pl.Boolean,
+                "str": pl.String,
+                "string": pl.String,
+                "datetime64": pl.Datetime,
+                "date": pl.Date,
+            }
             column = pl.col(f"^{regex_literal(transform.column_id)}$")
             strict = transform.errors == "raise"
-            if data_type_str == "date":
-                parsed = column.str.to_date(strict=strict)
-            else:
-                parsed = column.str.to_datetime(strict=strict)
-            return nw.from_native(native_df.with_columns(parsed))
+            if (
+                data_type_str in {"date", "datetime64"}
+                and native_df.collect_schema().get(transform.column_id)
+                == pl.String
+            ):
+                parsed = (
+                    column.str.to_date(strict=strict)
+                    if data_type_str == "date"
+                    else column.str.to_datetime(strict=strict)
+                )
+                return nw.from_native(native_df.with_columns(parsed))
+
+            pl_dtype = polars_dtype_map[data_type_str]
+            casted_expr = column.cast(pl_dtype, strict=strict)
+            if not strict:
+                # Some dtype-to-dtype casts (e.g. String -> Boolean) are
+                # unsupported even with strict=False and fail lazily on collect.
+                # Others (e.g. Struct -> scalar) cast inner fields on a non-null
+                # slice and panic on full collect with nulls. Probe a single
+                # non-null row and verify the resulting dtype matches target.
+                try:
+                    probe = (
+                        native_df.select(column)
+                        .drop_nulls()
+                        .head(1)
+                        .with_columns(casted_expr)
+                    )
+                    probe_result = (
+                        probe.collect()
+                        if nw.dependencies.is_polars_lazyframe(probe)
+                        else probe
+                    )
+                    if probe_result.schema[transform.column_id] != pl_dtype:
+                        return df
+                except (Exception, pl.exceptions.PanicException):
+                    return df
+            return nw.from_native(native_df.with_columns(casted_expr))
 
         if transform.errors == "ignore":
             # For ignore mode, wrap cast in a try-except at the expression level
