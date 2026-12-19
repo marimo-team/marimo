@@ -2558,7 +2558,9 @@ def test_comments_survive_save_and_reload(
     tmp_path: Path, code: str, name: str
 ) -> None:
     path = tmp_path / "notebook.py"
-    path.write_text(wrap_generate_filecontents([code], [name]))
+    path.write_text(
+        wrap_generate_filecontents([code], [name]), encoding="utf-8"
+    )
     app = load.load_app(path)
     assert app is not None
     assert list(app._cell_manager.codes()) == [code]
