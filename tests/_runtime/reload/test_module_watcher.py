@@ -984,6 +984,48 @@ class TestDependsOn:
         )
         assert result is True
 
+    def test_depends_on_imported_package_submodule(self):
+        """Test _depends_on detects when a dependency (not src itself) is a
+        package whose submodule was modified.
+
+        Regression: previously is_submodule checked src_module.__name__
+        instead of found_module.__name__, so the package check only worked
+        when src_module itself was the package.
+        """
+        # src_module is a plain module that imports mypkg
+        src_module = types.ModuleType("myapp")
+        src_module.__file__ = "/path/to/myapp.py"
+        src_module.__name__ = "myapp"
+
+        # mypkg is a package that src_module depends on
+        pkg_module = types.ModuleType("mypkg")
+        pkg_module.__file__ = "/path/to/mypkg/__init__.py"
+        pkg_module.__name__ = "mypkg"
+
+        # The modified target is a submodule of mypkg
+        target_module = types.ModuleType("mypkg.utils")
+        target_module.__name__ = "mypkg.utils"
+        target_module.__file__ = "/path/to/mypkg/utils.py"
+
+        target_modules = {target_module}
+        # target filename differs from pkg __init__, so the easy path misses
+        target_filenames = {"/path/to/mypkg/utils.py"}
+
+        reloader = ModuleReloader()
+        # Mock get_module_dependencies to return mypkg as a dependency
+        reloader.get_module_dependencies = (  # type: ignore[assignment]
+            lambda mod, excludes: {"mypkg": pkg_module}
+        )
+
+        result = _depends_on(
+            src_module,
+            target_modules,
+            target_filenames,
+            set(),
+            reloader,
+        )
+        assert result is True
+
     def test_depends_on_no_dependency(self):
         """Test _depends_on returns False when no dependency"""
         src_module = types.ModuleType("src")
