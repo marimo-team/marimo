@@ -437,7 +437,13 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
             else:
                 assert_never(agg_func)
 
-        return df.group_by(transform.column_ids).agg(aggs)
+        drop_null_keys = transform.drop_na and bool(transform.column_ids)
+        if drop_null_keys and not aggs:
+            df = df.drop_nulls(subset=transform.column_ids)
+        return df.group_by(
+            transform.column_ids,
+            drop_null_keys=drop_null_keys,
+        ).agg(aggs)
 
     @staticmethod
     def handle_aggregate(

@@ -2085,3 +2085,131 @@ class TestCombinedTransforms:
 
         self._test_transforms(pd_df, transforms)
         self._test_transforms(pl_df, transforms)
+
+    @pytest.mark.parametrize("drop_na", [True, False])
+    def test_group_by_drop_na(self, drop_na: bool):
+        import pandas as pd
+        import polars as pl
+
+        pd_df = pd.DataFrame(
+            {
+                "group": ["a", "a", None, None, "b"],
+                "val": [1, 2, 10, 20, 5],
+            }
+        )
+        pl_df = pl.DataFrame(
+            {
+                "group": ["a", "a", None, None, "b"],
+                "val": [1, 2, 10, 20, 5],
+            }
+        )
+        transforms = Transformations(
+            [
+                GroupByTransform(
+                    type=TransformType.GROUP_BY,
+                    column_ids=["group"],
+                    drop_na=drop_na,
+                    aggregation="sum",
+                    aggregation_column_ids=["val"],
+                )
+            ]
+        )
+        self._test_transforms(pd_df, transforms)
+        self._test_transforms(pl_df, transforms)
+
+    def test_group_by_drop_na_all_columns_as_keys(self):
+        import pandas as pd
+        import polars as pl
+
+        pd_df = pd.DataFrame({"group": ["a", "a", None, "b"]})
+        pl_df = pl.DataFrame({"group": ["a", "a", None, "b"]})
+        transforms = Transformations(
+            [
+                GroupByTransform(
+                    type=TransformType.GROUP_BY,
+                    column_ids=["group"],
+                    drop_na=True,
+                    aggregation="count",
+                    aggregation_column_ids=[],
+                )
+            ]
+        )
+        self._test_transforms(pd_df, transforms)
+        self._test_transforms(pl_df, transforms)
+
+    @pytest.mark.parametrize("drop_na", [True, False])
+    def test_group_by_drop_na_multi_column_all_keys(self, drop_na: bool):
+        import pandas as pd
+        import polars as pl
+
+        data = {
+            "k1": ["a", "a", None, "b"],
+            "k2": ["x", None, "y", "z"],
+        }
+        pd_df = pd.DataFrame(data)
+        pl_df = pl.DataFrame(data)
+        transforms = Transformations(
+            [
+                GroupByTransform(
+                    type=TransformType.GROUP_BY,
+                    column_ids=["k1", "k2"],
+                    drop_na=drop_na,
+                    aggregation="count",
+                    aggregation_column_ids=[],
+                )
+            ]
+        )
+        self._test_transforms(pd_df, transforms)
+        self._test_transforms(pl_df, transforms)
+
+
+def test_print_code_group_by_drop_na() -> None:
+    transform_drop = GroupByTransform(
+        type=TransformType.GROUP_BY,
+        column_ids=["group"],
+        drop_na=True,
+        aggregation="sum",
+        aggregation_column_ids=["val"],
+    )
+    transform_keep = GroupByTransform(
+        type=TransformType.GROUP_BY,
+        column_ids=["group"],
+        drop_na=False,
+        aggregation="sum",
+        aggregation_column_ids=["val"],
+    )
+
+    pd_drop = python_print_pandas("df", ["group", "val"], transform_drop)
+    pd_keep = python_print_pandas("df", ["group", "val"], transform_keep)
+    assert "dropna=True" in pd_drop
+    assert "dropna=False" in pd_keep
+    _validate_code(pd_drop)
+    _validate_code(pd_keep)
+
+    pd_only_keys = python_print_pandas(
+        "df",
+        ["group"],
+        GroupByTransform(
+            type=TransformType.GROUP_BY,
+            column_ids=["group"],
+            drop_na=True,
+            aggregation="count",
+            aggregation_column_ids=[],
+        ),
+    )
+    assert ".dropna().drop_duplicates()" in pd_only_keys
+    _validate_code(pd_only_keys)
+
+    pl_drop = python_print_polars("df", ["group", "val"], transform_drop)
+    pl_keep = python_print_polars("df", ["group", "val"], transform_keep)
+    assert 'df.drop_nulls(subset=["group"]).group_by(' in pl_drop
+    assert "drop_nulls" not in pl_keep
+    _validate_code(pl_drop)
+    _validate_code(pl_keep)
+
+    ibis_drop = python_print_ibis("df", ["group", "val"], transform_drop)
+    ibis_keep = python_print_ibis("df", ["group", "val"], transform_keep)
+    assert 'df.drop_null(["group"])' in ibis_drop
+    assert "drop_null" not in ibis_keep
+    _validate_code(ibis_drop)
+    _validate_code(ibis_keep)

@@ -1247,3 +1247,268 @@ def test_dataframe_get_size_bytes_rpc_returns_none_on_serialization_failure() ->
 
     assert isinstance(resp, GetSizeBytesResponse)
     assert resp.size_bytes is None
+
+
+@pytest.mark.parametrize(
+    "backend", ["pandas", "polars", "polars_lazy", "pyarrow", "duckdb"]
+)
+@pytest.mark.parametrize("drop_na", [True, False])
+def test_dataframe_group_by_drop_na(backend: str, drop_na: bool) -> None:
+    import math
+
+    data = {"group": ["a", "a", None, None, "b"], "val": [1, 2, 10, 20, 5]}
+    if backend == "pandas":
+        pd = pytest.importorskip("pandas")
+        df: Any = pd.DataFrame(data)
+    elif backend == "polars":
+        pl = pytest.importorskip("polars")
+        df = pl.DataFrame(data)
+    elif backend == "polars_lazy":
+        pl = pytest.importorskip("polars")
+        df = pl.LazyFrame(data)
+    elif backend == "pyarrow":
+        pa = pytest.importorskip("pyarrow")
+        df = pa.table(data)
+    elif backend == "duckdb":
+        duckdb = pytest.importorskip("duckdb")
+        pa = pytest.importorskip("pyarrow")
+        df = duckdb.from_arrow(pa.table(data))
+    else:
+        raise AssertionError(backend)
+
+    subject = ui.dataframe(df)
+    subject._update(
+        {
+            "transforms": [
+                {
+                    "type": "group_by",
+                    "column_ids": ["group"],
+                    "drop_na": drop_na,
+                    "aggregation": "sum",
+                    "aggregation_column_ids": ["val"],
+                }
+            ]
+        }
+    )
+    result = nw.from_native(subject.value).lazy().collect()
+    groups = result.get_column("group").to_list()
+    sums = result.get_column("val_sum").to_list()
+    # Normalize pandas NaN / None keys for comparison
+    rows = {
+        (
+            None
+            if (g is None or (isinstance(g, float) and math.isnan(g)))
+            else g
+        ): int(v)
+        for g, v in zip(groups, sums, strict=True)
+    }
+    if drop_na:
+        assert rows == {"a": 3, "b": 5}
+    else:
+        assert rows == {"a": 3, "b": 5, None: 30}
+
+
+@pytest.mark.parametrize(
+    "backend", ["pandas", "polars", "polars_lazy", "pyarrow", "duckdb"]
+)
+def test_dataframe_group_by_drop_na_multi_column(backend: str) -> None:
+    data = {
+        "k1": ["a", "a", None, "b"],
+        "k2": ["x", None, "y", "z"],
+        "val": [1, 2, 3, 4],
+    }
+    if backend == "pandas":
+        pd = pytest.importorskip("pandas")
+        df: Any = pd.DataFrame(data)
+    elif backend == "polars":
+        pl = pytest.importorskip("polars")
+        df = pl.DataFrame(data)
+    elif backend == "polars_lazy":
+        pl = pytest.importorskip("polars")
+        df = pl.LazyFrame(data)
+    elif backend == "pyarrow":
+        pa = pytest.importorskip("pyarrow")
+        df = pa.table(data)
+    elif backend == "duckdb":
+        duckdb = pytest.importorskip("duckdb")
+        pa = pytest.importorskip("pyarrow")
+        df = duckdb.from_arrow(pa.table(data))
+    else:
+        raise AssertionError(backend)
+
+    subject = ui.dataframe(df)
+    subject._update(
+        {
+            "transforms": [
+                {
+                    "type": "group_by",
+                    "column_ids": ["k1", "k2"],
+                    "drop_na": True,
+                    "aggregation": "sum",
+                    "aggregation_column_ids": ["val"],
+                }
+            ]
+        }
+    )
+    result = nw.from_native(subject.value).lazy().collect()
+    rows = {
+        (k1, k2): int(v)
+        for k1, k2, v in zip(
+            result.get_column("k1").to_list(),
+            result.get_column("k2").to_list(),
+            result.get_column("val_sum").to_list(),
+            strict=True,
+        )
+    }
+    assert rows == {("a", "x"): 1, ("b", "z"): 4}
+
+
+def test_dataframe_group_by_drop_na_float_nan() -> None:
+    import math
+
+    pd = pytest.importorskip("pandas")
+    pl = pytest.importorskip("polars")
+
+    data = {"k": [1.0, 1.0, None, float("nan"), 2.0], "v": [1, 2, 10, 20, 5]}
+
+    # Pandas treats both None and float('nan') as NA, so both are dropped
+    pd_subject = ui.dataframe(pd.DataFrame(data))
+    pd_subject._update(
+        {
+            "transforms": [
+                {
+                    "type": "group_by",
+                    "column_ids": ["k"],
+                    "drop_na": True,
+                    "aggregation": "sum",
+                    "aggregation_column_ids": ["v"],
+                }
+            ]
+        }
+    )
+    pd_res = pd_subject.value.sort_values("k").reset_index(drop=True)
+    assert pd_res["k"].tolist() == [1.0, 2.0]
+    assert pd_res["v_sum"].tolist() == [3, 5]
+
+    # Polars distinguishes null (None, dropped) from IEEE NaN (kept)
+    pl_subject = ui.dataframe(pl.DataFrame(data))
+    pl_subject._update(
+        {
+            "transforms": [
+                {
+                    "type": "group_by",
+                    "column_ids": ["k"],
+                    "drop_na": True,
+                    "aggregation": "sum",
+                    "aggregation_column_ids": ["v"],
+                }
+            ]
+        }
+    )
+    pl_res = pl_subject.value
+    keys = pl_res["k"].to_list()
+    assert None not in keys
+    assert 1.0 in keys
+    assert 2.0 in keys
+    assert any(isinstance(k, float) and math.isnan(k) for k in keys)
+
+
+def test_dataframe_group_by_drop_na_empty_column_ids() -> None:
+    pa = pytest.importorskip("pyarrow")
+    pl = pytest.importorskip("polars")
+
+    from marimo._plugins.ui._impl.dataframes.transforms.apply import (
+        apply_transforms_to_df,
+    )
+    from marimo._plugins.ui._impl.dataframes.transforms.types import (
+        GroupByTransform,
+        TransformType,
+    )
+
+    transform = GroupByTransform(
+        type=TransformType.GROUP_BY,
+        column_ids=[],
+        drop_na=True,
+        aggregation="sum",
+        aggregation_column_ids=["v"],
+    )
+    for df in (
+        pl.DataFrame({"k": ["a", None], "v": [1, 2]}),
+        pl.LazyFrame({"k": ["a", None], "v": [1, 2]}),
+        pa.table({"k": ["a", None], "v": [1, 2]}),
+    ):
+        res = (
+            nw.from_native(apply_transforms_to_df(df, transform))
+            .lazy()
+            .collect()
+        )
+        assert res.get_column("v_sum").to_list() == [3]
+
+
+@pytest.mark.parametrize(
+    "backend", ["pandas", "polars", "polars_lazy", "pyarrow", "duckdb"]
+)
+@pytest.mark.parametrize("drop_na", [True, False])
+def test_dataframe_group_by_drop_na_multi_column_all_keys(
+    backend: str, drop_na: bool
+) -> None:
+    import math
+
+    data = {
+        "k1": ["a", "a", None, "b"],
+        "k2": ["x", None, "y", "z"],
+    }
+    if backend == "pandas":
+        pd = pytest.importorskip("pandas")
+        df: Any = pd.DataFrame(data)
+    elif backend == "polars":
+        pl = pytest.importorskip("polars")
+        df = pl.DataFrame(data)
+    elif backend == "polars_lazy":
+        pl = pytest.importorskip("polars")
+        df = pl.LazyFrame(data)
+    elif backend == "pyarrow":
+        pa = pytest.importorskip("pyarrow")
+        df = pa.table(data)
+    elif backend == "duckdb":
+        duckdb = pytest.importorskip("duckdb")
+        pa = pytest.importorskip("pyarrow")
+        df = duckdb.from_arrow(pa.table(data))
+    else:
+        raise AssertionError(backend)
+
+    subject = ui.dataframe(df)
+    subject._update(
+        {
+            "transforms": [
+                {
+                    "type": "group_by",
+                    "column_ids": ["k1", "k2"],
+                    "drop_na": drop_na,
+                    "aggregation": "count",
+                    "aggregation_column_ids": [],
+                }
+            ]
+        }
+    )
+    result = nw.from_native(subject.value).lazy().collect()
+
+    def _norm(v: Any) -> Any:
+        return (
+            None
+            if (v is None or (isinstance(v, float) and math.isnan(v)))
+            else v
+        )
+
+    rows = {
+        (_norm(k1), _norm(k2))
+        for k1, k2 in zip(
+            result.get_column("k1").to_list(),
+            result.get_column("k2").to_list(),
+            strict=True,
+        )
+    }
+    if drop_na:
+        assert rows == {("a", "x"), ("b", "z")}
+    else:
+        assert rows == {("a", "x"), ("a", None), (None, "y"), ("b", "z")}
