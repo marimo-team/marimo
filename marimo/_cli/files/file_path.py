@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import abc
+import ast
 import io
 import os
 import re
@@ -137,19 +138,30 @@ class GitHubIssueReader(FileReader):
 
         fence = opening[1]
         code = body[opening.end() :]
-        # Markdown cells can contain entire fenced blocks inside strings.
+        closing = re.search(rf"(?m)^[ \t]*({fence}`*)[ \t]*\r?$", code)
         source = io.StringIO(code)
+
+        def readline() -> str:
+            # The closing fence need not align with a Python indentation level.
+            return source.readline().lstrip(" \t")
+
+        # Markdown cells can contain entire fenced blocks inside strings.
         try:
-            for token in tokenize.generate_tokens(source.readline):
+            for token in tokenize.generate_tokens(readline):
                 column = token.start[1]
                 if token.string == "`" and token.line.startswith(
                     fence, column
                 ):
-                    return code[: source.tell() - len(token.line) + column]
-        except (tokenize.TokenError, SyntaxError):
-            # Bug reports may contain incomplete Python.
-            return code.partition(fence)[0]
-        return code
+                    end = source.tell() - len(token.line) + column
+                    if closing and closing.start(1) < end:
+                        # A traceback can echo an unmatched triple quote and
+                        # make the tokenizer read past the real closing fence.
+                        ast.parse(code[:end])
+                    return code[:end]
+        except (tokenize.TokenError, SyntaxError, RecursionError):
+            # Fall back to the first standalone fence for incomplete Python.
+            pass
+        return code[: closing.start(1)] if closing else code
 
 
 class StaticNotebookReader(FileReader):

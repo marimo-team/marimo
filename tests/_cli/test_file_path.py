@@ -242,6 +242,31 @@ def test_github_issue_preserves_fences_in_markdown_cell(fence: str) -> None:
     assert GitHubIssueReader._find_python_code_in_github_issue(body) == code
 
 
+@pytest.mark.parametrize(
+    "statement", ['print("```")', 'mo.md("""\n```python\nx = 1\n```\n""")']
+)
+def test_github_issue_indented_fence_after_python_suite(
+    statement: str,
+) -> None:
+    code = f"\nif True:\n    {statement}\n  "
+    body = f"```python{code}```"
+
+    assert GitHubIssueReader._find_python_code_in_github_issue(body) == code
+
+
+def test_github_issue_ignores_traceback_repeating_unclosed_string() -> None:
+    code = '\nx = """\n'
+    body = f'''```python{code}```
+```python
+  File "example.py", line 2
+    x = """
+        ^
+SyntaxError: unterminated triple-quoted string literal (detected at line 2)
+```'''
+
+    assert GitHubIssueReader._find_python_code_in_github_issue(body) == code
+
+
 def test_validate_name_with_invalid_extension():
     with pytest.raises(click.ClickException):
         validate_name(
