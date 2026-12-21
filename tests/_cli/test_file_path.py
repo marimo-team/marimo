@@ -485,6 +485,21 @@ def test_get_gist_src_url_success():
         assert get_gist_src_url(url) == expected_raw_url
 
 
+def test_get_gist_src_url_without_user():
+    raw_url = "https://gist.githubusercontent.com/user/id/raw/rev/notebook.py"
+    mock_response = Mock()
+    mock_response.json.return_value = {
+        "files": {"notebook.py": {"raw_url": raw_url}}
+    }
+    mock_response.raise_for_status = Mock()
+
+    with patch(
+        "marimo._utils.requests.get", return_value=mock_response
+    ) as mock_get:
+        assert get_gist_src_url("https://gist.github.com/12345") == raw_url
+    assert mock_get.call_args.args[0] == "https://api.github.com/gists/12345"
+
+
 def test_get_gist_src_url_no_files_found():
     mock_response = Mock()
     mock_response.json.return_value = {"files": {}}

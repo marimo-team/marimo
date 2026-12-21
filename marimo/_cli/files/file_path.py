@@ -58,7 +58,8 @@ def get_gist_src_url(url: str) -> str:
             raise ValueError("No python or markdown files found in the Gist")
         return url
     else:
-        gist_id = path_parts[1]
+        # gist.github.com/<id> or gist.github.com/<user>/<id>
+        gist_id = path_parts[1] if len(path_parts) > 1 else path_parts[0]
         api_url = f"https://api.github.com/gists/{gist_id}"
         api_response = requests.get(api_url, headers=USER_AGENT_HEADER)
         api_response.raise_for_status()
