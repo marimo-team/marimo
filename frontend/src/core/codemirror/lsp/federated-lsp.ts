@@ -16,31 +16,80 @@ function mergeDictsIgnoreFalsey<T extends object>(dicts: T[]): T {
 
 export class FederatedLanguageServerClient implements ILanguageServerClient {
   private readonly clients: ILanguageServerClient[] = [];
+  private readonly cellUri?: LSP.DocumentUri;
+  private readonly subscriptions = new Map<
+    () => boolean,
+    Map<LSP.DocumentUri, LSP.PublishDiagnosticsParams>[]
+  >();
   public readonly documentUri: string;
 
-  public constructor(clients: ILanguageServerClient[]) {
+  public constructor(
+    clients: ILanguageServerClient[],
+    cellUri?: LSP.DocumentUri,
+  ) {
+    this.cellUri = cellUri;
     this.clients = clients;
     this.documentUri = getLspDocumentUri();
   }
 
   public onNotification(
-    listener: (n: {
-      jsonrpc: "2.0";
-      id?: null | undefined;
-      method: "textDocument/publishDiagnostics";
-      params: LSP.PublishDiagnosticsParams;
-    }) => void,
+    listener: Parameters<ILanguageServerClient["onNotification"]>[0],
   ): () => boolean {
-    const callbacks: (() => boolean)[] = [];
-    for (const client of this.clients) {
-      callbacks.push(client.onNotification(listener));
+    if (this.clients.length === 1) {
+      return this.clients[0].onNotification(listener);
     }
-    return () => {
-      for (const cb of callbacks) {
-        cb();
+
+    // Notebook clients publish every cell independently. CodeMirror expects
+    // a complete list and one increasing version per editor.
+    const latest = this.clients.map(
+      () => new Map<LSP.DocumentUri, LSP.PublishDiagnosticsParams>(),
+    );
+    let forwardedVersion = 0;
+    const callbacks = this.clients.map((client, index) =>
+      client.onNotification((notification) => {
+        if (notification.method !== "textDocument/publishDiagnostics") {
+          return listener(notification);
+        }
+        const { params } = notification;
+        if (!params || !Array.isArray(params.diagnostics)) {
+          return;
+        }
+        const { uri, version } = params;
+        if (this.cellUri !== undefined && uri !== this.cellUri) {
+          return;
+        }
+
+        const previous = latest[index].get(uri)?.version;
+        if (previous != null && (version == null || version < previous)) {
+          return;
+        }
+        latest[index].set(uri, params);
+        listener({
+          ...notification,
+          params: {
+            ...params,
+            version: ++forwardedVersion,
+            diagnostics: latest.flatMap(
+              (server) => server.get(uri)?.diagnostics ?? [],
+            ),
+          },
+        });
+      }),
+    );
+    const dispose = () => {
+      if (!this.subscriptions.delete(dispose)) {
+        return false;
+      }
+      for (const server of latest) {
+        server.clear();
+      }
+      for (const callback of callbacks) {
+        callback();
       }
       return true;
     };
+    this.subscriptions.set(dispose, latest);
+    return dispose;
   }
 
   public get clientCapabilities(): LSP.ClientCapabilities | undefined {
@@ -113,6 +162,9 @@ export class FederatedLanguageServerClient implements ILanguageServerClient {
   }
 
   public async close(): Promise<void> {
+    for (const dispose of this.subscriptions.keys()) {
+      dispose();
+    }
     await Promise.all(this.clients.map((client) => client.close()));
   }
 
@@ -216,6 +268,11 @@ export class FederatedLanguageServerClient implements ILanguageServerClient {
   public async textDocumentDidClose(
     params: LSP.DidCloseTextDocumentParams,
   ): Promise<void> {
+    for (const servers of this.subscriptions.values()) {
+      for (const server of servers) {
+        server.delete(params.textDocument.uri);
+      }
+    }
     await Promise.all(
       this.clients.map((client) => client.textDocumentDidClose(params)),
     );
