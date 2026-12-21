@@ -610,16 +610,19 @@ def python_print_polars(
         return "\n".join(
             [
                 df_name,
-                f"_rows = {df_name}.select({labels}).unique().sort({labels}).rows()",
+                f"_keys = {df_name}.select({labels}).unique().sort({labels})",
+                f"_rows = [(_col, *_row) for _row in _keys.rows() for _col in {value_column_ids}]",
                 _PIVOT_NAMES,
+                "_names = iter(_names)",
                 "_aggs = []",
-                "for _row, _name in zip(_rows, _names):",
+                "for _i in range(_keys.height):",
                 "    _mask = pl.lit(True)",
-                f"    for _key, _value in zip({labels}, _row):",
-                "        _mask &= pl.col(_key).eq_missing(pl.lit(_value))",
+                f"    for _key in {labels}:",
+                "        _value = pl.lit(_keys[_key]).get(_i)",
+                "        _mask &= pl.col(_key).eq_missing(_value)",
                 f"    for _col in {value_column_ids}:",
                 f"        _expr = pl.col(_col).filter(_mask).{agg}()",
-                f'        _aggs.append(_expr.alias(f"{{_col}}_{{_name}}_{transform.aggregation}"))',
+                f'        _aggs.append(_expr.alias(next(_names) + "_{transform.aggregation}"))',
                 f"{df_name} = {df_name}.group_by({index_column_ids}).agg(_aggs).sort({index_column_ids})",
             ]
         )

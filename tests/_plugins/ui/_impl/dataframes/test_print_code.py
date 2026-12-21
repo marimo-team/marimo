@@ -2125,6 +2125,49 @@ class TestCombinedTransforms:
         )
         self._test_transforms(df, Transformations([pivot, select]))
 
+    @pytest.mark.parametrize("backend", ["pandas", "polars"])
+    def test_pivot_value_column_collision(self, backend: str):
+        import pandas as pd
+        import polars as pl
+
+        data = {
+            "i": [1, 1],
+            "k": ["net_None", None],
+            "sales": [10, 7],
+            "sales_net": [30, 40],
+        }
+        df = pd.DataFrame(data) if backend == "pandas" else pl.DataFrame(data)
+        pivot = PivotTransform(
+            TransformType.PIVOT, ["k"], ["i"], ["sales", "sales_net"], "sum"
+        )
+        select = SelectColumnsTransform(
+            TransformType.SELECT_COLUMNS,
+            ["sales_net_None_sum", "sales_net_None__sum"],
+        )
+        transforms = Transformations([pivot, select])
+        result = _apply_transforms(
+            nw.from_native(df).lazy(), NarwhalsTransformHandler(), transforms
+        )
+        assert result.collect().rows() == [(10, 40)]
+        self._test_transforms(df, transforms)
+
+    def test_polars_pivot_nanosecond_keys(self):
+        import polars as pl
+
+        df = pl.DataFrame(
+            {
+                "i": [1, 1, 1],
+                "k": pl.Series([1, 2, None], dtype=pl.Datetime("ns")),
+                "v": [10, 7, 4],
+            }
+        )
+        pivot = PivotTransform(TransformType.PIVOT, ["k"], ["i"], ["v"], "sum")
+        result = NarwhalsTransformHandler.handle_pivot(
+            nw.from_native(df.lazy()), pivot
+        )
+        assert result.collect().rows() == [(1, 4, 10, 7)]
+        self._test_transforms(df, Transformations([pivot]))
+
     def test_polars_pivot_index_named_none(self):
         import polars as pl
 

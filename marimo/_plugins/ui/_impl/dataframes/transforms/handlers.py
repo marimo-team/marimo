@@ -755,22 +755,39 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
                 temporary.append(key)
 
         result = df.select(*index_columns, *temporary).unique(subset=join_keys)
-        for row, label in zip(rows, _pivot_names(rows), strict=True):
+        fields = [(col, *row) for row in rows for col in value_columns]
+        names = iter(_pivot_names(fields))
+
+        # Python datetimes truncate nanoseconds. Use the original precision for
+        # comparisons and the Python values only for display names.
+        keys = [nw.col(key) for key in transform.column_ids]
+        if df.implementation.is_polars():
+            ns_keys = {
+                key
+                for key, dtype in raw_pivot_columns.schema.items()
+                if isinstance(dtype, nw.Datetime) and dtype.time_unit == "ns"
+            }
+            if ns_keys:
+                keys = [
+                    nw.col(key).cast(nw.Int64)
+                    if key in ns_keys
+                    else nw.col(key)
+                    for key in transform.column_ids
+                ]
+                rows = raw_pivot_columns.select(*keys).rows()
+
+        for row in rows:
             mask = nw.all_horizontal(
                 [
-                    nw.col(key).is_null()
-                    if value is None
-                    else nw.col(key) == value
-                    for key, value in zip(
-                        transform.column_ids, row, strict=True
-                    )
+                    key.is_null() if value is None else key == value
+                    for key, value in zip(keys, row, strict=True)
                 ],
                 ignore_nulls=False,
             )
             aggs = []
             for value_column in value_columns:
                 expr = nw.col(value_column).alias(
-                    f"{value_column}_{label}_{transform.aggregation}"
+                    f"{next(names)}_{transform.aggregation}"
                 )
                 if transform.aggregation == "count":
                     aggs.append(expr.len())
