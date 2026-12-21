@@ -95,6 +95,33 @@ def test_duckdb_engine_execute(
     assert len(result) == 4
 
 
+@pytest.mark.skipif(
+    not HAS_DUCKDB or not HAS_POLARS,
+    reason="DuckDB and Polars not installed",
+)
+@pytest.mark.parametrize("output_format", ["auto", "polars", "lazy-polars"])
+def test_duckdb_engine_duplicate_columns(
+    duckdb_connection: duckdb.DuckDBPyConnection, output_format: SqlOutputType
+) -> None:
+    import polars as pl
+
+    engine = DuckDBEngine(duckdb_connection)
+    with mock.patch.object(
+        engine, "sql_output_format", return_value=output_format
+    ):
+        result = engine.execute("""
+            SELECT * FROM (SELECT 1 AS id)
+            CROSS JOIN (SELECT 2 AS id, 3 AS id_1)
+        """)
+
+    if isinstance(result, pl.LazyFrame):
+        result = result.collect()
+
+    assert isinstance(result, pl.DataFrame)
+    assert result.columns == ["id", "id_1", "id_1_1"]
+    assert result.rows() == [(1, 2, 3)]
+
+
 expected_databases_with_conn = [
     Database(
         name="memory",
