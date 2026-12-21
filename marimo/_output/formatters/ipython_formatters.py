@@ -107,25 +107,23 @@ class IPythonFormatter(FormatterFactory):
             _output.replace(display_objects[display_id])
 
         # display_functions also backs helpers like display_markdown.
+        patches = {"display": display, "update_display": update_display}
+        missing = object()
         originals = {}
         for module in (ipython_display, display_functions):
             if module is None:
                 continue
-            originals[module] = (
-                module.display,
-                getattr(module, "update_display", None),
-            )
-            module.display = display
-            module.update_display = update_display
+            for name, replacement in patches.items():
+                originals[module, name] = getattr(module, name, missing)
+                setattr(module, name, replacement)
 
         def unpatch() -> None:
             clear_display_objects()
-            for module, (old_display, old_update_display) in originals.items():
-                module.display = old_display
-                if old_update_display is None:
-                    del module.update_display
+            for (module, name), original in originals.items():
+                if original is missing:
+                    delattr(module, name)
                 else:
-                    module.update_display = old_update_display
+                    setattr(module, name, original)
 
         @formatting.formatter(HTML)
         def _format_html(html: HTML) -> tuple[KnownMimeType, str]:
