@@ -540,6 +540,10 @@ def test_transform_exclamation_mark_pip_variants():
         ("pip install -r requirements.txt", []),
         ("pip install -e . numpy", ["numpy"]),
         (
+            "pip install -e demo[foo]@git+ssh://git@host/demo.git@main numpy",
+            ["demo[foo] @ git+ssh://git@host/demo.git@main", "numpy"],
+        ),
+        (
             "pip install -e demo@git+https://git/internal/demo numpy",
             ["demo @ git+https://git/internal/demo", "numpy"],
         ),

@@ -504,7 +504,12 @@ def _editable_requirement(value: str) -> str | None:
         requirement = Requirement(value)
     except InvalidRequirement:
         return value if _is_git_url(value) else None
-    return str(requirement) if requirement.url else None
+    if not requirement.url:
+        return None
+
+    # The spacing around @ in str(requirement) varies by packaging version.
+    name, _, reference = value.partition("@")
+    return f"{name.rstrip()} @ {reference.lstrip()}"
 
 
 def _normalize_git_url_package(package: str) -> str:
