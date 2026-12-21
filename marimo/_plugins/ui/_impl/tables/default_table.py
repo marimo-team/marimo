@@ -97,7 +97,7 @@ class DefaultTableManager(TableManager[JsonTableData]):
 
         formatted = self.apply_formatting(format_mapping)
         rows = self._normalize_data(formatted.data)
-        columns = self.get_column_names()
+        columns = self._get_column_names(scan_limit=None)
         buf = io.StringIO()
 
         writer = csv.DictWriter(
@@ -237,8 +237,23 @@ class DefaultTableManager(TableManager[JsonTableData]):
 
     def drop_columns(self, columns: list[str]) -> DefaultTableManager:
         to_drop = set(columns)
+        if not to_drop:
+            return self
+        if isinstance(self.data, list) and (
+            not self.data or isinstance(self.data[0], dict)
+        ):
+            return DefaultTableManager(
+                [
+                    {k: v for k, v in row.items() if k not in to_drop}
+                    if isinstance(row, dict)
+                    else row
+                    for row in self.data
+                ]
+            )
         new_cols = [
-            col for col in self.get_column_names() if col not in to_drop
+            col
+            for col in self._get_column_names(scan_limit=None)
+            if col not in to_drop
         ]
         return self.select_columns(new_cols)
 
@@ -379,7 +394,9 @@ class DefaultTableManager(TableManager[JsonTableData]):
     def get_num_columns(self) -> int:
         return len(self.data) if isinstance(self.data, dict) else 1
 
-    def get_column_names(self) -> list[str]:
+    def _get_column_names(
+        self, *, scan_limit: int | None = MAX_ROWS_TO_SCAN
+    ) -> list[str]:
         if isinstance(self.data, dict):
             if not self.is_column_oriented:
                 # i.e. the dict is a mapping of key-value pairs, not column-oriented data
@@ -390,13 +407,16 @@ class DefaultTableManager(TableManager[JsonTableData]):
             return ["value"]
 
         seen: dict[str, None] = {}
-        # iterate on first 1000 rows to find column names
-        for row in self.data[:MAX_ROWS_TO_SCAN]:
+        rows = self.data[:scan_limit] if scan_limit is not None else self.data
+        for row in rows:
             if isinstance(row, dict):
                 for key in row:
                     seen.setdefault(key)
 
         return list(seen)
+
+    def get_column_names(self) -> list[str]:
+        return self._get_column_names(scan_limit=MAX_ROWS_TO_SCAN)
 
     def get_unique_column_values(self, column: str) -> list[str | int | float]:
         return sorted(

@@ -1424,3 +1424,27 @@ def test_select_columns_preserves_caller_order_column_major(
     )
     mgr = DefaultTableManager({c: [i, i + 1] for i, c in enumerate(cols)})
     assert mgr.select_columns(subset).get_column_names() == subset
+
+
+def test_drop_columns_and_download_preserve_columns_past_scan_limit() -> None:
+    import base64
+    import csv
+    import io
+    import json
+    from marimo._plugins.ui._impl.utils.dataframe import download_as
+
+    rows = [{"id": i} for i in range(1000)]
+    rows.append({"id": 1000, "note": "later-column"})
+    mgr = DefaultTableManager(rows)
+
+    csv_url, _ = download_as(mgr, "csv", drop_marimo_index=True)
+    csv_text = base64.b64decode(csv_url.split(",", 1)[1]).decode("utf-8")
+    csv_records = list(csv.DictReader(io.StringIO(csv_text)))
+    assert len(csv_records) == 1001
+    assert csv_records[-1] == {"id": "1000", "note": "later-column"}
+
+    json_url, _ = download_as(mgr, "json", drop_marimo_index=True)
+    json_text = base64.b64decode(json_url.split(",", 1)[1]).decode("utf-8")
+    json_records = json.loads(json_text)
+    assert len(json_records) == 1001
+    assert json_records[-1] == {"id": 1000, "note": "later-column"}
