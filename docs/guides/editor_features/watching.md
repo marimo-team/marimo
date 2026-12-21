@@ -131,8 +131,7 @@ if __name__ == "__main__":
     app.run()
 ```
 
-For type checker commands, Ruff settings, and annotation inference, see
-[Using Python linters and type checkers](../linting_and_type_checking.md).
+For guidance on how to work with Python linters and type checkers when editing the Python file, see the [associated guide](../linting_and_type_checking.md).
 
 ### As markdown
 
