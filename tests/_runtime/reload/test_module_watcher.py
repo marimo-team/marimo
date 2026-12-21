@@ -1001,6 +1001,32 @@ class TestDependsOn:
         )
         assert result is False
 
+    def test_depends_on_imported_package_submodule(self):
+        """Test _depends_on checks discovered dependency package names (#12404)."""
+        src_module = types.ModuleType("myapp")
+        src_module.__file__ = "/path/to/myapp.py"
+
+        dep_pkg = types.ModuleType("mypkg")
+        dep_pkg.__name__ = "mypkg"
+        dep_pkg.__file__ = "/path/to/mypkg/__init__.py"
+
+        target_module = types.ModuleType("mypkg.utils")
+        target_module.__name__ = "mypkg.utils"
+        target_module.__file__ = "/path/to/mypkg/utils.py"
+
+        class _StubReloader(ModuleReloader):
+            def get_module_dependencies(self, module, excludes=()):  # type: ignore[override]
+                return {"mypkg": dep_pkg}
+
+        result = _depends_on(
+            src_module,
+            {target_module},
+            {"/path/to/mypkg/utils.py"},
+            set(),
+            _StubReloader(),
+        )
+        assert result is True
+
     def test_depends_on_module_without_file(self):
         """Test _depends_on with module without __file__"""
         src_module = types.ModuleType("src")
