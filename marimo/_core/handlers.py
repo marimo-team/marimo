@@ -90,6 +90,45 @@ class NotebookHandlers(api.Notebook.Handlers[_ContextT], Generic[_ContextT]):
             )
         )
 
+    async def write(
+        self, call: api.Notebook.Write.Call, context: _ContextT
+    ) -> api.Notebook.Write.Result:
+        notebook = await self._bridge.host.notebook(call.params.notebook_id)
+        return Ok(
+            await notebook.write_model(
+                call.params.model_id,
+                call.body,
+                request_id=call.headers.idempotency_key,
+                request=context.request,
+            )
+        )
+
+    async def invoke(
+        self, call: api.Notebook.Invoke.Call, context: _ContextT
+    ) -> api.Notebook.Invoke.Result:
+        notebook = await self._bridge.host.notebook(call.params.notebook_id)
+        return Ok(
+            await notebook.call_model(
+                call.params.model_id,
+                call.params.function,
+                call.body,
+                request_id=call.headers.idempotency_key,
+                request=context.request,
+            )
+        )
+
+    async def send(
+        self, call: api.Notebook.Send.Call, context: _ContextT
+    ) -> api.Notebook.Send.Result:
+        notebook = await self._bridge.host.notebook(call.params.notebook_id)
+        notebook.send_model_message(
+            call.params.model_id,
+            call.body,
+            request_id=call.headers.idempotency_key,
+            request=context.request,
+        )
+        return Ok(None)
+
     async def emit(
         self, call: api.Notebook.Emit.Call, _context: _ContextT
     ) -> api.Notebook.Emit.Result:

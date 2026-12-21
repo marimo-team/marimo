@@ -67,18 +67,15 @@ def _context(request: HTTPConnection) -> HostContext:
     return context  # type: ignore[no-any-return]
 
 
-def _response(status: int, body: msgspec.Struct | None) -> Response:
-    media_type = (
-        None
-        if body is None
-        else "application/problem+json"
-        if status >= 400
-        else "application/json"
-    )
+def _response(status: int, body: api.ResponseBody) -> Response:
+    if status == 204 or (status == 202 and body is None):
+        return Response(status_code=status)
     return Response(
-        b"" if body is None else msgspec.json.encode(body),
+        msgspec.json.encode(body),
         status_code=status,
-        media_type=media_type,
+        media_type="application/problem+json"
+        if status >= 400
+        else "application/json",
     )
 
 

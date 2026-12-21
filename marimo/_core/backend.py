@@ -19,7 +19,7 @@ unnecessary if marimo adopts the core model directly.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
 
 from marimo._core import protocol
 
@@ -27,6 +27,8 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     from marimo._core.document import Document
+    from marimo._core.errors import HostError, Invalid
+    from marimo._core.result import Result
 
 
 class RequestInfo(Protocol):
@@ -139,6 +141,57 @@ class Backend(Protocol):
         """
 
 
+@dataclass(frozen=True)
+class ModelWrite:
+    """A single write attempt. The client may reuse a rejected request ID."""
+
+    id: str
+    request_id: str
+    model_id: protocol.ModelId
+    state: dict[str, protocol.JsonValue]
+    request: RequestInfo | None
+
+
+@runtime_checkable
+class ModelWriter(Protocol):
+    def write_model(self, write: ModelWrite) -> None:
+        """Report ModelWriteResult in acceptance order, before dependent work.
+
+        Use the write's request_id on any Scheduled report it causes.
+        """
+
+
+@dataclass(frozen=True)
+class ModelCall:
+    """A call to a function registered on one live model."""
+
+    id: str
+    request_id: str
+    model_id: protocol.ModelId
+    function: str
+    args: protocol.ModelCallRequest
+    request: RequestInfo | None
+
+
+@runtime_checkable
+class ModelCaller(Protocol):
+    def call_model(self, call: ModelCall) -> None:
+        """Look up the registered function and report a private ModelCallResult."""
+
+
+@runtime_checkable
+class ModelMessenger(Protocol):
+    def enqueue_model_message(
+        self,
+        model_id: protocol.ModelId,
+        message: protocol.ModelSendRequest,
+        *,
+        request_id: str,
+        request: RequestInfo | None,
+    ) -> bool:
+        """Return true only after the runtime queue accepts the message."""
+
+
 # Runtime reports
 
 
@@ -196,6 +249,33 @@ class ModelPatched:
 
 
 @dataclass(frozen=True)
+class ModelWriteResult:
+    """Confirm all requested fields together, or reject the whole write."""
+
+    runtime_id: protocol.RuntimeId
+    write_id: str
+    result: Result[protocol.ModelWriteResponse, Invalid]
+
+
+@dataclass(frozen=True)
+class ModelCallResult:
+    """A private function result, matched to one invocation."""
+
+    runtime_id: protocol.RuntimeId
+    call_id: str
+    result: Result[protocol.JsonValue, HostError]
+
+
+@dataclass(frozen=True)
+class ModelPosted:
+    """A transient message from the runtime to the model's views."""
+
+    runtime_id: protocol.RuntimeId
+    message: protocol.ModelPost
+    run_id: protocol.RunId | None = None
+
+
+@dataclass(frozen=True)
 class ModelRemoved:
     """The runtime no longer offers this model to clients."""
 
@@ -204,7 +284,14 @@ class ModelRemoved:
     run_id: protocol.RunId | None = None
 
 
-ModelReport = ModelPublished | ModelPatched | ModelRemoved
+ModelReport = (
+    ModelPublished
+    | ModelPatched
+    | ModelWriteResult
+    | ModelCallResult
+    | ModelPosted
+    | ModelRemoved
+)
 
 RuntimeReport = Starting | Running | Stopped | Exited | ModelReport
 
@@ -218,6 +305,7 @@ class Scheduled:
 
     run_id: protocol.RunId
     origin: protocol.RunCodeOrigin | protocol.RunRuntimeOrigin
+    request_id: str | None = None
 
 
 @dataclass(frozen=True)

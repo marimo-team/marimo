@@ -31,6 +31,14 @@ const records = {
   "../experimental/emit/fixtures/emit-request.json":
     ExperimentalSchemas.EmitRequest,
   "../experimental/model/fixtures/model.json": ExperimentalSchemas.Model,
+  "../experimental/model/fixtures/write-request.json":
+    ExperimentalSchemas.ModelWriteRequest,
+  "../experimental/model/fixtures/write-response.json":
+    ExperimentalSchemas.ModelWriteResponse,
+  "../experimental/model/fixtures/call-request.json":
+    ExperimentalSchemas.ModelCallRequest,
+  "../experimental/model/fixtures/send-request.json":
+    ExperimentalSchemas.ModelSendRequest,
   "execution-restored.json": S.Execution,
   "run-cells-request.json": S.RunRequest,
   "execute-request.json": S.ExecuteRequest,

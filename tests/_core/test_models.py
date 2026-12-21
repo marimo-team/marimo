@@ -3,16 +3,21 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 from msgspec import UNSET
 
 from marimo._core import backend as be, protocol
 from marimo._core.document import DocumentCell
+from marimo._core.errors import Conflict, NotFound
 from marimo._core.host import Host
 from marimo._core.notebook import Notebook
+from marimo._core.result import Ok
 from marimo._core.stream import RoutedEvent
 from tests._core.conftest import (
     Clock,
+    ScriptedBackend,
     adopt_runtime,
     current_model,
     finish,
@@ -219,6 +224,44 @@ def test_patch_requires_a_live_model_and_changed_json_values(
     assert names(live)[2:] == ["model.removed"]
 
 
+def test_model_posts_replay_without_changing_snapshots(
+    host: Host, notebook: Notebook, runtime: protocol.RuntimeId
+) -> None:
+    model = slider()
+    notebook.observe(be.ModelPublished(runtime, model))
+    initial, ready = host.events(notebook_id=notebook.id, kinds={"model"})
+    cursor = ready.event.id
+    assert isinstance(cursor, str)
+    first = subscribe_models(host, notebook)
+    second = subscribe_models(host, notebook)
+    content: dict[str, protocol.JsonValue] = {"action": "highlight"}
+    message = protocol.ModelPost(
+        id=model.id, content=content, buffers=(protocol.Base64Buffer("AQID"),)
+    )
+    notebook.observe(be.ModelPosted(protocol.RuntimeId("old"), message))
+    notebook.observe(be.ModelPosted(runtime, message))
+    content["action"] = "changed"
+    assert first == second
+    assert names(first) == ["model.posted"]
+    posted = first[0].event
+    assert isinstance(posted, protocol.ModelPostedEvent)
+    assert posted.data.message.content == {"action": "highlight"}
+    assert posted.data.message.buffers == ("AQID",)
+    assert posted.data.message.id == model.id
+    assert posted.data.request_id is UNSET
+    replay = host.events(cursor, notebook_id=notebook.id, kinds={"model"})
+    assert replay[:-1] == first
+    for start in (None, "expired"):
+        snapshot = host.events(start, notebook_id=notebook.id, kinds={"model"})
+        if start is not None:
+            assert names(snapshot[:1]) == ["reset"]
+            snapshot = snapshot[1:]
+        assert snapshot == [initial, replay[-1]]
+    notebook.observe(be.ModelRemoved(runtime, model.id))
+    notebook.observe(be.ModelPosted(runtime, message))
+    assert names(first) == ["model.posted", "model.removed"]
+
+
 async def test_model_survives_scratch_expiry_until_runtime_stop() -> None:
     clock = Clock()
     host, notebook = await host_at(clock)
@@ -247,3 +290,124 @@ async def test_model_survives_scratch_expiry_until_runtime_stop() -> None:
     assert names(live) == ["model.removed"]
     assert request_ids(live) == ["stop"]
     assert "model" not in names(host.events(notebook_id=notebook.id))
+
+
+async def test_confirmed_write_survives_dependent_run_failure(
+    host: Host,
+    notebook: Notebook,
+    runtime: protocol.RuntimeId,
+    backend: ScriptedBackend,
+) -> None:
+    model = slider()
+    model.state["label"] = "x"
+    notebook.observe(be.ModelPublished(runtime, model))
+    live: list[RoutedEvent] = []
+    host.subscribe(
+        live.append, notebook_id=notebook.id, kinds={"model", "run"}
+    )
+    response = asyncio.create_task(
+        notebook.write_model(
+            model.id,
+            protocol.ModelWriteRequest(state={"value": 4.1, "label": "x"}),
+            request_id="edit",
+            request=None,
+        )
+    )
+    write = await asyncio.wait_for(backend.writes.get(), 2)
+    assert live == []
+    confirmed = protocol.ModelWriteResponse(state={"value": 4, "label": "x"})
+    notebook.observe(be.ModelWriteResult(runtime, write.id, Ok(confirmed)))
+    run = protocol.RunId("dependent")
+    notebook.observe(
+        be.Scheduled(
+            run, protocol.RunRuntimeOrigin(), request_id=write.request_id
+        )
+    )
+    assert await asyncio.wait_for(response, 2) == confirmed
+    assert names(live) == ["model.patched", "run"]
+    assert request_ids(live) == ["edit", "edit"]
+    patch = live[0].event
+    assert isinstance(patch, protocol.ModelPatchedEvent)
+    assert patch.record.state == {"value": 4}
+    assert live[0].run_id is None
+
+    notebook.observe(be.Done(run, "failed", message="dependent cell failed"))
+    assert request_ids(live) == ["edit", "edit", "edit"]
+    assert current_model(host, notebook).state == confirmed.state
+
+
+async def test_concurrent_writes_follow_runtime_order(
+    host: Host,
+    notebook: Notebook,
+    runtime: protocol.RuntimeId,
+    backend: ScriptedBackend,
+) -> None:
+    model = slider()
+    notebook.observe(be.ModelPublished(runtime, model))
+    live = subscribe_models(host, notebook)
+
+    async def write(value: int) -> protocol.ModelWriteResponse:
+        return await notebook.write_model(
+            model.id,
+            protocol.ModelWriteRequest(state={"value": value}),
+            request_id=str(value),
+            request=None,
+        )
+
+    first = asyncio.create_task(write(4))
+    second = asyncio.create_task(write(5))
+    a = await asyncio.wait_for(backend.writes.get(), 2)
+    b = await asyncio.wait_for(backend.writes.get(), 2)
+    for command in (b, a):
+        confirmed = protocol.ModelWriteResponse(state=command.state.copy())
+        notebook.observe(
+            be.ModelWriteResult(runtime, command.id, Ok(confirmed))
+        )
+        confirmed.state["value"] = -1
+
+    assert (await asyncio.wait_for(first, 2)).state == {"value": 4}
+    assert (await asyncio.wait_for(second, 2)).state == {"value": 5}
+    assert request_ids(live) == ["5", "4"]
+    assert current_model(host, notebook).state == {"value": 4}
+
+
+@pytest.mark.parametrize(
+    "withdraw", [True, False], ids=["removal", "runtime-exit"]
+)
+async def test_model_disappears_with_pending_requests(
+    withdraw: bool,
+    host: Host,
+    notebook: Notebook,
+    runtime: protocol.RuntimeId,
+    backend: ScriptedBackend,
+) -> None:
+    model = slider()
+    body = protocol.ModelWriteRequest(state={"value": 4})
+    with pytest.raises(NotFound):
+        await notebook.write_model(
+            model.id, body, request_id="missing", request=None
+        )
+    notebook.observe(be.ModelPublished(runtime, model))
+    response = asyncio.create_task(
+        notebook.write_model(model.id, body, request_id="edit", request=None)
+    )
+    write = await asyncio.wait_for(backend.writes.get(), 2)
+    result = asyncio.create_task(
+        notebook.call_model(
+            model.id, "read", {}, request_id="read", request=None
+        )
+    )
+    call = await asyncio.wait_for(backend.model_calls.get(), 2)
+    notebook.observe(
+        be.ModelRemoved(runtime, model.id) if withdraw else be.Exited(runtime)
+    )
+    with pytest.raises(Conflict):
+        await asyncio.wait_for(response, 2)
+    with pytest.raises(Conflict):
+        await asyncio.wait_for(result, 2)
+    if withdraw:
+        notebook.observe(be.ModelPublished(runtime, model))
+        late = protocol.ModelWriteResponse(state={"value": 4})
+        notebook.observe(be.ModelWriteResult(runtime, write.id, Ok(late)))
+        notebook.observe(be.ModelCallResult(runtime, call.id, Ok(4)))
+        assert current_model(host, notebook) == model

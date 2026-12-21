@@ -222,7 +222,7 @@ describe("NotebookEvents", () => {
     expect(events.status).toBe("closed");
   });
 
-  it("selects full records, patches and removals together for model", async () => {
+  it("selects full records, patches, messages and removals together for model", async () => {
     const stream = body();
     const events = new NotebookEvents(url, {
       kinds: ["model"],
@@ -238,16 +238,17 @@ describe("NotebookEvents", () => {
         "utf8",
       ),
     );
-    await vi.waitFor(() => expect(events.cursor).toBe("43"));
+    await vi.waitFor(() => expect(events.cursor).toBe("44"));
     events.close();
     expect(received.map(({ event }) => event)).toEqual([
       "model",
       "ready",
       "model.patched",
+      "model.posted",
       "model.removed",
     ]);
     expectTypeOf<NotebookResourceEvent<"model">["event"]>().toEqualTypeOf<
-      "model" | "model.patched" | "model.removed" | "ready"
+      "model" | "model.patched" | "model.posted" | "model.removed" | "ready"
     >();
   });
 

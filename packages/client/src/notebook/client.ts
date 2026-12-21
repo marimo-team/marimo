@@ -97,6 +97,46 @@ class NotebookOperations {
     });
   }
 
+  /** Resolve when the runtime confirms all requested model fields. */
+  public writeModel(
+    modelId: Protocol.ModelId,
+    write: Protocol.ModelWriteRequest,
+    options?: MutationOptions,
+  ): Promise<ResultOf<"model.write">> {
+    return this.#send("model.write", {
+      params: { model_id: modelId },
+      body: write,
+      options,
+    });
+  }
+
+  /** Call a registered model function and receive its private JSON result. */
+  public callModel(
+    modelId: Protocol.ModelId,
+    functionName: string,
+    args: Protocol.ModelCallRequest,
+    options?: MutationOptions,
+  ): Promise<ResultOf<"model.call">> {
+    return this.#send("model.call", {
+      params: { model_id: modelId, function: functionName },
+      body: args,
+      options,
+    });
+  }
+
+  /** Resolve once the runtime queue accepts the message. */
+  public sendModelMessage(
+    modelId: Protocol.ModelId,
+    message: Protocol.ModelSendRequest,
+    options?: MutationOptions,
+  ): Promise<ResultOf<"model.send">> {
+    return this.#send("model.send", {
+      params: { model_id: modelId },
+      body: message,
+      options,
+    });
+  }
+
   /** Publish a custom event on the notebook stream. */
   public emit(
     event: Protocol.EmitRequest,

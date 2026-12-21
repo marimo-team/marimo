@@ -1,6 +1,9 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import { Schema } from "effect";
+import { HttpApiEndpoint, HttpApiSchema, OpenApi } from "effect/http-api";
+import * as P from "../../api/Parameters.ts";
+import * as Problems from "../../Problems.ts";
 import { JsonValue } from "../../model/Events.ts";
 import { defineFeature } from "../defineFeature.ts";
 
@@ -39,12 +42,134 @@ export const ModelPatch = Schema.Struct({
   }),
 }).annotate({ identifier: "ModelPatch" });
 
+const Base64Buffer = Schema.String.check(Schema.isBase64()).annotate({
+  identifier: "Base64Buffer",
+});
+
+const MessageFields = {
+  content: JsonValue.annotateKey({
+    description: "Message content defined by the widget contract.",
+  }),
+  buffers: Schema.optionalKey(
+    Schema.Array(Base64Buffer).annotateKey({
+      description: "Base64-encoded binary buffers in message order.",
+    }),
+  ),
+};
+
+export const ModelPost = Schema.Struct({
+  id: ModelId,
+  ...MessageFields,
+}).annotate({ identifier: "ModelPost" });
+
+export const ModelSendRequest = Schema.Struct(MessageFields).annotate({
+  identifier: "ModelSendRequest",
+});
+
+const ModelPath = { notebookId: P.NotebookId, modelId: ModelId };
+const ModelKeys = { notebookId: "notebook_id", modelId: "model_id" } as const;
+const ModelParams = Schema.Struct(ModelPath).pipe(Schema.encodeKeys(ModelKeys));
+const ModelErrors = [
+  ...Problems.Mutation.members,
+  Problems.NoRuntimeProblem,
+] as const;
+
+export const Send = HttpApiEndpoint.post(
+  "send",
+  "/notebooks/:notebook_id/models/:model_id/messages",
+  {
+    params: ModelParams,
+    headers: P.idempotent,
+    payload: ModelSendRequest,
+    success: [
+      Schema.Void.pipe(HttpApiSchema.status(202)).annotateKey({
+        description: "The runtime queue accepted the message.",
+      }),
+    ],
+    error: ModelErrors,
+  },
+)
+  .annotate(OpenApi.Identifier, "model.send")
+  .annotate(OpenApi.Summary, "Queue a message for a model")
+  .annotate(
+    OpenApi.Description,
+    "Return after queue admission. Only messages from the runtime appear on the stream as model.posted.",
+  );
+
+export const ModelCallRequest = Members.annotate({
+  identifier: "ModelCallRequest",
+  description: "Named arguments for the function registered on this model.",
+});
+
+export const Invoke = HttpApiEndpoint.post(
+  "invoke",
+  "/notebooks/:notebook_id/models/:model_id/calls/:function",
+  {
+    params: Schema.Struct({
+      ...ModelPath,
+      function: Schema.NonEmptyString,
+    }).pipe(Schema.encodeKeys(ModelKeys)),
+    headers: P.idempotent,
+    payload: ModelCallRequest,
+    success: [
+      JsonValue.pipe(HttpApiSchema.status(200)).annotateKey({
+        description:
+          "The function's JSON result, returned directly to the caller.",
+      }),
+    ],
+    error: ModelErrors,
+  },
+)
+  .annotate(OpenApi.Identifier, "model.call")
+  .annotate(OpenApi.Summary, "Call a registered model function")
+  .annotate(
+    OpenApi.Description,
+    "Pass the request body as named arguments. The result is private to the caller and does not appear on the notebook stream.",
+  );
+
+export const ModelWriteRequest = Schema.Struct({
+  state: Members.annotateKey({
+    description: "Top-level fields to write together.",
+  }),
+}).annotate({ identifier: "ModelWriteRequest" });
+
+export const ModelWriteResponse = Schema.Struct({
+  state: Members.annotateKey({
+    description:
+      "Confirmed values for all requested fields, including unchanged ones.",
+  }),
+}).annotate({ identifier: "ModelWriteResponse" });
+
+export const Write = HttpApiEndpoint.patch(
+  "write",
+  "/notebooks/:notebook_id/models/:model_id",
+  {
+    params: ModelParams,
+    headers: P.idempotent,
+    payload: ModelWriteRequest,
+    success: [
+      ModelWriteResponse.pipe(HttpApiSchema.status(200)).annotateKey({
+        description: "The runtime accepted the write.",
+      }),
+    ],
+    error: ModelErrors,
+  },
+)
+  .annotate(OpenApi.Identifier, "model.write")
+  .annotate(OpenApi.Summary, "Write model state")
+  .annotate(
+    OpenApi.Description,
+    "Wait for the runtime to accept or reject the write. Only changed fields appear in model.patched. Dependent cells may still be running when the response arrives.",
+  );
+
 export default defineFeature({
+  notebook: { endpoints: [Write, Invoke, Send] },
   objects: [
     {
       kind: "model",
       put: Model,
       patch: ModelPatch,
+      post: ModelPost,
       streams: ["notebook"],
       delete: true,
     },
