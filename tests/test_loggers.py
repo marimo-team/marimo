@@ -135,6 +135,67 @@ def test_marimo_logger(logger: logging.Logger):
     assert isinstance(file_handler, TimedRotatingFileHandler)
 
 
+@pytest.mark.parametrize("rollover", [False, True])
+def test_recreate_deleted_log_directory(
+    logger: logging.Logger, capsys: pytest.CaptureFixture[str], rollover: bool
+):
+    handler = logger.handlers[1]
+    assert isinstance(handler, TimedRotatingFileHandler)
+    # uvicorn's logging configuration closes the still-attached handler.
+    handler.close()
+    log_file = Path(handler.baseFilename)
+    log_file.unlink()
+    log_file.parent.rmdir()
+    if rollover:
+        handler.rolloverAt = 0
+
+    handler.handle(logging.makeLogRecord({"msg": "after deletion"}))
+
+    assert not capsys.readouterr().err
+    assert "after deletion" in log_file.read_text(encoding="utf-8")
+
+
+def test_rollover_permission_error(
+    logger: logging.Logger, capsys: pytest.CaptureFixture[str]
+):
+    handler = logger.handlers[1]
+    assert isinstance(handler, TimedRotatingFileHandler)
+    handler.rolloverAt = 0
+    with patch.object(handler, "rotate", side_effect=PermissionError):
+        handler.handle(logging.makeLogRecord({"msg": "rotation denied"}))
+
+    assert "Logging error" not in capsys.readouterr().err
+    assert "rotation denied" in Path(handler.baseFilename).read_text(
+        encoding="utf-8"
+    )
+
+
+def test_retry_after_reopen_denied(
+    logger: logging.Logger, capsys: pytest.CaptureFixture[str]
+):
+    handler = logger.handlers[1]
+    assert isinstance(handler, logging.FileHandler)
+    handler.close()
+    with patch.object(handler, "_open", side_effect=PermissionError):
+        handler.handle(logging.makeLogRecord({"msg": "unwritable"}))
+
+    assert not capsys.readouterr().err
+    handler.handle(logging.makeLogRecord({"msg": "writable again"}))
+    assert "writable again" in Path(handler.baseFilename).read_text(
+        encoding="utf-8"
+    )
+
+
+def test_unexpected_file_handler_error(
+    logger: logging.Logger, capsys: pytest.CaptureFixture[str]
+):
+    handler = logger.handlers[1]
+    with patch.object(handler, "format", side_effect=ValueError("bad format")):
+        handler.handle(logging.makeLogRecord({"msg": "test"}))
+
+    assert "ValueError: bad format" in capsys.readouterr().err
+
+
 def test_log_directory():
     # Test default directory
     default_dir = Path.home() / ".cache" / "marimo" / "logs"
