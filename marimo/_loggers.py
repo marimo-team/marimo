@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import logging
 import sys
+import time
 from contextlib import contextmanager
 from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
@@ -58,8 +59,8 @@ class _MarimoFileHandler(TimedRotatingFileHandler):
             Path(self.baseFilename).parent.mkdir(parents=True, exist_ok=True)
             super().doRollover()
         except PermissionError:
-            # FileHandler.emit can still append if only the rename was denied.
-            pass
+            # Keep appending without retrying a denied rename on every record.
+            self.rolloverAt = int(time.time()) + min(60, self.interval)
 
     def handleError(self, record: logging.LogRecord) -> None:
         if self.stream is None and isinstance(

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -147,7 +148,7 @@ def test_recreate_deleted_log_directory(
     log_file.unlink()
     log_file.parent.rmdir()
     if rollover:
-        handler.rolloverAt = 0
+        handler.rolloverAt = int(time.time()) - 1
 
     handler.handle(logging.makeLogRecord({"msg": "after deletion"}))
 
@@ -155,19 +156,33 @@ def test_recreate_deleted_log_directory(
     assert "after deletion" in log_file.read_text(encoding="utf-8")
 
 
-def test_rollover_permission_error(
+def test_retry_rollover_after_permission_error(
     logger: logging.Logger, capsys: pytest.CaptureFixture[str]
 ):
     handler = logger.handlers[1]
     assert isinstance(handler, TimedRotatingFileHandler)
-    handler.rolloverAt = 0
-    with patch.object(handler, "rotate", side_effect=PermissionError):
+    now = int(time.time())
+    handler.rolloverAt = now - 1
+    with patch.object(
+        handler, "rotate", side_effect=PermissionError
+    ) as rotate:
         handler.handle(logging.makeLogRecord({"msg": "rotation denied"}))
+        handler.handle(logging.makeLogRecord({"msg": "still appending"}))
 
-    assert "Logging error" not in capsys.readouterr().err
-    assert "rotation denied" in Path(handler.baseFilename).read_text(
-        encoding="utf-8"
-    )
+    rotate.assert_called_once()
+    log_file = Path(handler.baseFilename)
+    contents = log_file.read_text(encoding="utf-8")
+    assert "rotation denied" in contents
+    assert "still appending" in contents
+
+    with patch("logging.handlers.time", wraps=time) as clock:
+        clock.time.return_value = int(time.time()) + 60
+        handler.handle(logging.makeLogRecord({"msg": "rotation recovered"}))
+
+    assert not capsys.readouterr().err
+    (backup,) = log_file.parent.glob("marimo.log.*")
+    assert backup.read_text(encoding="utf-8") == contents
+    assert "rotation recovered" in log_file.read_text(encoding="utf-8")
 
 
 def test_retry_after_reopen_denied(
