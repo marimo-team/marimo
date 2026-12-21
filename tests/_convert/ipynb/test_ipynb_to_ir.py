@@ -947,6 +947,28 @@ def test_transform_duplicate_definitions_with_multiple_variables():
     )
 
 
+def test_rename_ignores_unrelated_parameter() -> None:
+    sources = [
+        "count = 0",
+        "count = 1",
+        (
+            "def other(count_1):\n    return count_1\n"
+            "def get():\n    global count\n    return count"
+        ),
+    ]
+    assert_sources_equal(
+        transform_duplicate_definitions(sources),
+        [
+            "count = 0",
+            "count_1 = 1",
+            (
+                "def other(count_1):\n    return count_1\n"
+                "def get():\n    global count_1\n    return count_1"
+            ),
+        ],
+    )
+
+
 def test_read_only_globals_follow_their_bindings() -> None:
     sources = [
         "x = y = 0",

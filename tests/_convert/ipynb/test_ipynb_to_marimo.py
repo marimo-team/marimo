@@ -87,6 +87,36 @@ def _convert_code_cells(*sources: str) -> str:
         ),
         (
             [
+                "count = 0",
+                "count = 1",
+                "def get(count_1):\n    global count\n    return count\nprint(get(100))",
+            ],
+            "1",
+        ),
+        (
+            [
+                "count = 0",
+                "count = 1\ndef get(_count):\n    global count\n    return count\nprint(get(100))",
+            ],
+            "1",
+        ),
+        (
+            [
+                "count = 0",
+                "count = 1",
+                (
+                    "def get():\n"
+                    "    global count\n"
+                    "    count_1 = 10\n"
+                    "    import math as count_2\n"
+                    "    return count, count_1, count_2.floor(2.5)\n"
+                    "print(get())"
+                ),
+            ],
+            "(1, 10, 2)",
+        ),
+        (
+            [
                 "import math",
                 "import math\ndef f():\n    global math\n    return math.pi\nprint(f())",
             ],

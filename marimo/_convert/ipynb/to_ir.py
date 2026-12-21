@@ -216,6 +216,49 @@ def _combine_global_initializers(
     return sources
 
 
+def _rename_conflicts(source: str, name: str, candidate: str) -> bool:
+    """Check for capture where a notebook binding is used or declared."""
+    if candidate not in source and source.isascii():
+        return False
+    try:
+        module = symtable.symtable(source, "<cell>", "exec")
+    except SyntaxError:
+        return False
+
+    scopes = [(module, False)]
+    while scopes:
+        scope, shadowed = scopes.pop()
+        identifiers = scope.get_identifiers()
+        if candidate in identifiers:
+            if scope.lookup(candidate).is_global():
+                return True
+            shadowed = True
+        if shadowed and name in identifiers and scope.lookup(name).is_global():
+            return True
+        scopes.extend((child, shadowed) for child in scope.get_children())
+    return False
+
+
+def _fresh_name(
+    name: str,
+    sources: list[str],
+    reserved: set[str],
+    *,
+    version: int | None = None,
+) -> str:
+    """Use a private name or a numbered version, skipping existing bindings."""
+    base = f"_{name}" if version is None else name
+    index = version or 0
+    while True:
+        candidate = f"{base}_{index}" if index else base
+        if candidate not in reserved and not any(
+            _rename_conflicts(source, name, candidate) for source in sources
+        ):
+            reserved.add(candidate)
+            return candidate
+        index += 1
+
+
 def transform_fixup_multiple_definitions(sources: list[str]) -> list[str]:
     """
     Fixup multiple definitions of the same name in different cells,
@@ -242,13 +285,20 @@ def transform_fixup_multiple_definitions(sources: list[str]) -> list[str]:
 
     global_writes = _notebook_global_writes(sources)
     name_transformations: dict[str, str] = {}
+    reserved = {f"_{name}" for name in multiply_defined_names}
     for name in multiply_defined_names:
         if name in global_writes:
             continue
-        if not graph.get_referring_cells(name, language="python"):
-            name_transformations[name] = (
-                "_" + name if not name.startswith("_") else name
-            )
+        if name.startswith("_") or graph.get_referring_cells(
+            name, language="python"
+        ):
+            continue
+        reserved.remove(f"_{name}")
+        name_transformations[name] = _fresh_name(
+            name,
+            [sources[int(i)] for i in graph.get_defining_cells(name)],
+            reserved,
+        )
 
     return [
         _rename_in_scope(source, i, PrivateRenamer(name_transformations))
@@ -1387,20 +1437,14 @@ def transform_duplicate_definitions(sources: list[str]) -> list[str]:
     def create_name_mappings(
         duplicates: dict[str, list[int]], definitions: set[str]
     ) -> dict[int, dict[str, str]]:
-        new_definitions: set[str] = set()
         name_mappings: dict[int, dict[str, str]] = defaultdict(dict)
         for name, cells in duplicates.items():
             for i, cell in enumerate(cells[1:], start=1):
-                counter = i
-                new_name = f"{name}_{counter}"
-                while new_name in definitions or new_name in new_definitions:
-                    # handles the user defining variables like df_1 in their
-                    # original notebook
-                    counter += 1
-                    new_name = f"{name}_{counter}"
-                counter += 1
-                name_mappings[cell][name] = new_name
-                new_definitions.add(new_name)
+                # The next redefinition can still read this binding on its RHS.
+                end = cells[i + 1] + 1 if i + 1 < len(cells) else len(sources)
+                name_mappings[cell][name] = _fresh_name(
+                    name, sources[cell:end], definitions, version=i
+                )
         return name_mappings
 
     definitions = get_definitions(sources)
