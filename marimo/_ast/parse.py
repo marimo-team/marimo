@@ -17,6 +17,7 @@ from typing import (
 
 from marimo._ast.dedent import dedent_cell_code, fixed_dedent
 from marimo._ast.names import DEFAULT_CELL_NAME, SETUP_CELL_NAME
+from marimo._core.errors import MarimoBugError, expect
 from marimo._schemas.serialization import (
     AppInstantiation,
     CellDef,
@@ -158,9 +159,10 @@ class Extractor:
         if hasattr(node, "decorator_list"):
             # From the ast, having a decorator list means we are either a
             # function or a class.
-            assert isinstance(
+            if not isinstance(
                 node, (ast.AsyncFunctionDef, ast.FunctionDef, ast.ClassDef)
-            )
+            ):
+                raise MarimoBugError("Expected a function or class definition")
 
             # Scrub past the decorator + 1, lineno 1 index -1
             decorator: ast.expr | None
@@ -273,7 +275,8 @@ class Extractor:
 
         end_lineno = _none_to_0(node.end_lineno)
         end_col_offset = node.end_col_offset
-        assert len(node.body) > 0
+        if not node.body:
+            raise MarimoBugError("Expected a non-empty definition body")
         if node.lineno - node.body[0].lineno == 0:
             # Quirk where the ellipse token seems to have a line index at
             # the end of the dots ...<
@@ -432,9 +435,12 @@ class Extractor:
 
             # switch on app.cell vs app.function
             if attribute == "cell":
-                assert isinstance(
+                if not isinstance(
                     node, (ast.FunctionDef, ast.AsyncFunctionDef)
-                ), "@app.cell cannot be used on classes."
+                ):
+                    raise MarimoFileError(
+                        "@app.cell cannot be used on classes."
+                    )
                 cell_result = self.to_cell_def(node, kwargs)
                 violations.extend(cell_result.violations)
                 return ParseResult(cell_result.unwrap(), violations=violations)
@@ -487,10 +493,8 @@ class Extractor:
             )
 
         raise MarimoFileError(
-            "Unexpected node type for cell extraction. "
-            "Please report this issue to the Marimo team with "
-            "your code if possible: "
-            "github.com/marimo-team/marimo/issues"
+            "Expected a decorated function or class, or an "
+            f"`app._unparsable_cell` call, got {type(node).__name__}."
         )
 
 
@@ -842,7 +846,8 @@ def extract_offsets_post_colon(
         if token.type == token_types.NAME and token.string == block_start:
             def_node = token
             break
-    assert def_node is not None
+    if def_node is None:
+        raise MarimoBugError("Function definition was not found")
 
     paren_counter: int | None = None
     token = tokens.peek()
@@ -850,7 +855,10 @@ def extract_offsets_post_colon(
         if token.type == token_types.OP and token.string == "(":
             paren_counter = 1 if paren_counter is None else paren_counter + 1
         elif token.type == token_types.OP and token.string == ")":
-            assert paren_counter is not None
+            if paren_counter is None:
+                raise MarimoBugError(
+                    "Unexpected closing parenthesis before function parameters"
+                )
             paren_counter -= 1
 
         # NB. Paren counter is initially _None_
@@ -868,27 +876,29 @@ def extract_offsets_post_colon(
                 paren_counter = 0
                 break
 
-    assert paren_counter == 0
+    if paren_counter != 0:
+        raise MarimoBugError("Unbalanced function parameter parentheses")
 
     while token := next(tokens):
         if token.type == token_types.OP and token.string == ":":
             break
 
-    after_colon = next(tokens)
-    assert after_colon
+    after_colon = expect(
+        next(tokens), "Expected a token after the function signature"
+    )
     start_line: int
     start_col: int
     if after_colon.type == token_types.NEWLINE:
-        fn_body_token = next(tokens)
-        assert fn_body_token
+        fn_body_token = expect(next(tokens), "Expected a function body token")
         start_line = fn_body_token.start[0] - 1
         start_col = 0
     elif after_colon.type == token_types.COMMENT:
-        newline_token = next(tokens)
-        assert newline_token
-        assert newline_token.type == token_types.NEWLINE
-        fn_body_token = next(tokens)
-        assert fn_body_token
+        newline_token = expect(next(tokens), "Expected a newline token")
+        if newline_token.type != token_types.NEWLINE:
+            raise MarimoBugError(
+                "Expected a newline after the function signature"
+            )
+        fn_body_token = expect(next(tokens), "Expected a function body token")
         start_line = fn_body_token.start[0] - 1
         start_col = 0
     else:
@@ -920,7 +930,8 @@ def is_equal_ast(
     elif basis is None or other is None:
         return basis == other
     elif isinstance(basis, list):
-        assert isinstance(other, list)
+        if not isinstance(other, list):
+            raise MarimoBugError("Expected matching AST list fields")
         if len(basis) != len(other):
             return False
         return all(

@@ -22,7 +22,7 @@ from marimo._config.secrets import (
     restore_secret_placeholders,
 )
 from marimo._core import protocol
-from marimo._core.errors import Forbidden, NotFound
+from marimo._core.errors import Forbidden, NotFound, expect
 from marimo._core.result import Err, Ok
 from marimo._runtime.commands import UpdateUserConfigCommand
 from marimo._server.extensions.configuration import _generated as api
@@ -155,9 +155,7 @@ class Configuration(api.Handlers):
         )
 
     def snapshot(self) -> api.Configuration:
-        record = self._scope.record
-        assert record is not None
-        return record
+        return expect(self._scope.record, "Configuration was not recorded")
 
     def refresh(
         self, request_id: str | None = None, paths: tuple[ConfigPath, ...] = ()
