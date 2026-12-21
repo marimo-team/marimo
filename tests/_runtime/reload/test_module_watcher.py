@@ -1152,6 +1152,51 @@ class TestGetExcludedModules:
 class TestCheckModules:
     """Unit tests for the _check_modules function"""
 
+    def test_changes_to_sibling_modules(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.syspath_prepend(tmp_path)
+        package = tmp_path / "pkg"
+        package.mkdir()
+        init = package / "__init__.py"
+        init.touch()
+
+        def write_module(name: str, code: str) -> types.ModuleType:
+            path = tmp_path.joinpath(*name.split(".")).with_suffix(".py")
+            path.write_text(code)
+            module = types.ModuleType(name)
+            module.__file__ = str(path)
+            return module
+
+        modules = {
+            "pkg": types.ModuleType("pkg"),
+            "pkg.alpha": write_module("pkg.alpha", "x = 1"),
+            "pkg.beta": write_module("pkg.beta", "y = 1"),
+        }
+        modules["pkg"].__file__ = str(init)
+        wrappers = {
+            name: write_module(name, code)
+            for name, code in {
+                "alphauser": "from pkg.alpha import x",
+                "betauser": "from pkg.beta import y",
+                "childuser": "from pkg import alpha",
+                "both": "import pkg\nimport pkg.alpha",
+            }.items()
+        }
+        reloader = ModuleReloader()
+        reloader.check_for_watcher(modules)
+
+        update_file(package / "beta.py", "y = 2")
+        assert set(_check_modules(wrappers, reloader, modules)) == {
+            "betauser",
+            "both",
+        }
+
+        update_file(init, "z = 3")
+        assert set(_check_modules(wrappers, reloader, modules)) == set(
+            wrappers
+        )
+
     def test_check_modules_detects_stale(self, tmp_path: pathlib.Path):
         """Test _check_modules detects stale modules"""
         import importlib
