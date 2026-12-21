@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from marimo._ast.names import SETUP_CELL_NAME
 from marimo._types.ids import CellId_t
 
 if TYPE_CHECKING:
@@ -370,14 +371,17 @@ def match_cell_ids_by_similarity(
         A map of old ids to new ids, using prev_ids where possible
     """
 
-    prev_ids, prev_codes = zip(*prev_data.items(), strict=False)
-    next_ids, next_codes = zip(*next_data.items(), strict=False)
-
+    # Setup has a reserved id, even when its code moves to a regular cell.
+    setup_id = CellId_t(SETUP_CELL_NAME)
+    prev_ids = [cid for cid in prev_data if cid != setup_id]
+    next_ids = [cid for cid in next_data if cid != setup_id]
     sorted_ids = _match_cell_ids_by_similarity(
         prev_ids,
-        prev_codes,
+        [prev_data[cid] for cid in prev_ids],
         next_ids,
-        next_codes,
+        [next_data[cid] for cid in next_ids],
     )
 
-    return dict(zip(sorted_ids, next_ids, strict=False))
+    if setup_id in next_data:
+        sorted_ids.insert(list(next_data).index(setup_id), setup_id)
+    return dict(zip(sorted_ids, next_data, strict=True))

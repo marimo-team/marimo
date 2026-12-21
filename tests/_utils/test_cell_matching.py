@@ -4,6 +4,9 @@ from __future__ import annotations
 import itertools
 import random
 
+import pytest
+
+from marimo._types.ids import CellId_t
 from marimo._utils.cell_matching import (
     _approximate_assignment,
     _hungarian_algorithm,
@@ -125,3 +128,20 @@ def test_match_cell_ids_prefers_most_similar() -> None:
     }
     mapping = match_cell_ids_by_similarity(dict(prev), dict(nxt))
     assert mapping == {"plt": "n_plt", "tot": "n_tot", "imp": "n_imp"}
+
+
+@pytest.mark.parametrize(
+    ("prev", "nxt", "expected"),
+    [
+        ({"a": "x"}, {"setup": "x", "b": "y"}, {"setup": "setup", "a": "b"}),
+        ({"setup": "x", "b": "y"}, {"a": "x"}, {"b": "a"}),
+        ({"setup": "x"}, {"a": "x"}, {"a": "a"}),
+        ({"a": "x"}, {"setup": "x"}, {"setup": "setup"}),
+    ],
+)
+def test_match_cell_ids_setup_added_or_removed(
+    prev: dict[CellId_t, str],
+    nxt: dict[CellId_t, str],
+    expected: dict[CellId_t, CellId_t],
+) -> None:
+    assert match_cell_ids_by_similarity(prev, nxt) == expected
