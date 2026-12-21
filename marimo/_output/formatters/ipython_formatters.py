@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import functools
+import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
@@ -20,7 +21,7 @@ class IPythonFormatter(FormatterFactory):
         return "IPython"
 
     def register(self) -> Callable[[], None]:
-        import IPython.display  # type:ignore
+        from IPython.display import HTML, Image  # type: ignore
 
         from marimo._output import formatting
         from marimo._runtime.output import _output
@@ -32,8 +33,10 @@ class IPythonFormatter(FormatterFactory):
             """Clear all stored display objects."""
             display_objects.clear()
 
-        old_display = IPython.display.display
-        old_update_display = getattr(IPython.display, "update_display", None)
+        # After an interrupted import, cached submodules may be missing
+        # from the new IPython package.
+        ipython_display = sys.modules["IPython.display"]
+        display_functions = sys.modules.get("IPython.core.display_functions")
 
         # DisplayHandle class to match IPython's API
         class DisplayHandle:
@@ -45,7 +48,7 @@ class IPythonFormatter(FormatterFactory):
 
         # Monkey patch IPython.display.display, which imperatively writes
         # outputs to the frontend
-        @functools.wraps(old_display)
+        @functools.wraps(ipython_display.display)
         def display(*objs: Any, **kwargs: Any) -> DisplayHandle | None:
             # If clear is True, clear the output before displaying
             if kwargs.pop("clear", False):
@@ -103,42 +106,27 @@ class IPythonFormatter(FormatterFactory):
             # Append the updated object to the output
             _output.replace(display_objects[display_id])
 
-        # Patch both display and update_display
-        IPython.display.display = display
-        IPython.display.update_display = update_display
-
-        # Patching display_functions handles display_markdown, display_x, etc.
-        try:
-            IPython.core.display_functions.display = display  # type: ignore
-            IPython.core.display_functions.update_display = update_display  # type: ignore
-        except AttributeError:
-            pass
+        # display_functions also backs helpers like display_markdown.
+        patches = {"display": display, "update_display": update_display}
+        missing = object()
+        originals = {}
+        for module in (ipython_display, display_functions):
+            if module is None:
+                continue
+            for name, replacement in patches.items():
+                originals[module, name] = getattr(module, name, missing)
+                setattr(module, name, replacement)
 
         def unpatch() -> None:
-            clear_display_objects()  # Clean up on unpatch
-            IPython.display.display = old_display  # type: ignore
-            if old_update_display is not None:
-                IPython.display.update_display = old_update_display  # type: ignore
-            else:
-                del IPython.display.update_display
-
-            try:
-                IPython.core.display_functions.display = old_display  # type: ignore
-                if old_update_display is not None:
-                    IPython.core.display_functions.update_display = (
-                        old_update_display  # type: ignore
-                    )
+            clear_display_objects()
+            for (module, name), original in originals.items():
+                if original is missing:
+                    delattr(module, name)
                 else:
-                    del IPython.core.display_functions.update_display
-            except AttributeError:
-                pass
+                    setattr(module, name, original)
 
-        @formatting.formatter(
-            IPython.display.HTML  # type:ignore
-        )
-        def _format_html(
-            html: IPython.display.HTML,  # type:ignore
-        ) -> tuple[KnownMimeType, str]:
+        @formatting.formatter(HTML)
+        def _format_html(html: HTML) -> tuple[KnownMimeType, str]:
             if html.url is not None:
                 # TODO(akshayka): resize iframe not working
                 data = h.iframe(
@@ -151,12 +139,8 @@ class IPythonFormatter(FormatterFactory):
 
             return ("text/html", data)
 
-        @formatting.formatter(
-            IPython.display.Image  # type:ignore
-        )
-        def _format_image(
-            img: IPython.display.Image,  # type:ignore
-        ) -> tuple[KnownMimeType, str]:
+        @formatting.formatter(Image)
+        def _format_image(img: Image) -> tuple[KnownMimeType, str]:
             if img.data is not None:
                 mime_type = img._MIMETYPES.get(
                     img.format, f"image/{img.format}"
