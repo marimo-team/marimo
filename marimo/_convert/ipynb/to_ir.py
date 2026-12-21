@@ -131,12 +131,21 @@ def _strip_paragraph_tags(source: str) -> str:
         removals.append((m.start(), m.end(), "\n"))
     removals.sort(key=lambda t: t[0], reverse=True)
 
-    for start, end, replacement in removals:
-        source = source[:start] + replacement + source[end:]
-
-    # Clean up excessive blank lines introduced by replacements
-    source = re.sub(r"\n{3,}", "\n\n", source)
-    return source.strip()
+    # Use original offsets for both tag replacements and fenced blocks.
+    parts: list[str] = []
+    cursor = 0
+    for start, end in [*protected, (len(source), len(source))]:
+        prose: list[str] = []
+        while removals and removals[-1][0] < start:
+            tag_start, tag_end, replacement = removals.pop()
+            prose.append(source[cursor:tag_start])
+            prose.append(replacement)
+            cursor = tag_end
+        prose.append(source[cursor:start])
+        parts.append(re.sub(r"\n{3,}", "\n\n", "".join(prose)))
+        parts.append(source[start:end])
+        cursor = end
+    return "".join(parts).strip()
 
 
 CellsTransform = Callable[[list[CodeCell]], list[CodeCell]]
@@ -1399,7 +1408,10 @@ def build_metadata(
 
 
 def _transform_sources(
-    sources: list[str], metadata: list[dict[str, Any]], hide_flags: list[bool]
+    sources: list[str],
+    metadata: list[dict[str, Any]],
+    hide_flags: list[bool],
+    raw_sources: dict[int, str],
 ) -> tuple[list[CodeCell], ExclamationMarkResult | None]:
     """
     Process raw sources and metadata into finalized cells.
@@ -1491,6 +1503,9 @@ def _transform_sources(
         transform = comment_preserver(base_transform)
         sources = _run_transform(base_transform.__name__, transform, sources)
 
+    for index, raw in raw_sources.items():
+        sources[index] = "\n".join(f"# {line}" for line in raw.splitlines())
+
     cells = bind_cell_metadata(sources, metadata, hide_flags)
 
     # may change cell count
@@ -1516,6 +1531,7 @@ def convert_from_ipynb_to_notebook_ir(
     stored_header = marimo_nb_meta.get("header")
 
     sources: list[str] = []
+    raw_sources: dict[int, str] = {}
     metadata: list[dict[str, Any]] = []
     hide_flags: list[bool] = []
     inline_meta: str | None = None
@@ -1534,17 +1550,21 @@ def convert_from_ipynb_to_notebook_ir(
                 "md_prefix", DEFAULT_MARKDOWN_PREFIX
             )
             source = markdown_to_marimo(source, prefix=md_prefix)
-        elif inline_meta is None:
+        elif cell["cell_type"] == "code" and inline_meta is None:
             # Eagerly find PEP 723 metadata, first match wins
             inline_meta, source = extract_inline_meta(source)
 
         if source:
+            if cell["cell_type"] == "raw":
+                # Keep the cell's position without tokenizing raw text as Python.
+                raw_sources[len(sources)] = source
+                source = ""
             sources.append(source)
             metadata.append(cell.get("metadata", {}))
             hide_flags.append(is_markdown)
 
     transformed_cells, extra_metadata = _transform_sources(
-        sources, metadata, hide_flags
+        sources, metadata, hide_flags, raw_sources
     )
 
     # Use stored header if available, otherwise build from inline_meta
