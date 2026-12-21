@@ -5,6 +5,7 @@ import { defaultUserConfig } from "@/core/config/config-schema";
 import {
   autocompletion,
   closeCompletion,
+  completionStatus,
   selectedCompletionIndex,
   startCompletion,
 } from "@codemirror/autocomplete";
@@ -206,6 +207,9 @@ test("Ctrl-J and Ctrl-K only consume keydowns during completion", async () => {
   });
   try {
     startCompletion(view);
+    expect(completionStatus(view.state)).toBe("pending");
+    expect.soft(press(view, "j")).toBe(false);
+    expect.soft(press(view, "k")).toBe(false);
     await vi.waitFor(() => expect(selectedCompletionIndex(view.state)).toBe(0));
     expect(press(view, "j")).toBe(true);
     expect(selectedCompletionIndex(view.state)).toBe(1);
@@ -219,13 +223,19 @@ test("Ctrl-J and Ctrl-K only consume keydowns during completion", async () => {
   }
 });
 
-test.each([false, true])(
-  "folds one or all regions (override: %s)",
-  (override) => {
-    const hotkeys = new OverridingHotkeyProvider(
-      override ? { "cell.fold": "Ctrl-q" } : {},
-      { platform: "linux" },
-    );
+test.each([
+  { platform: "linux", overrides: {} },
+  { platform: "linux", overrides: { "cell.fold": "Ctrl-q" } },
+  ...(["linux", "windows"] as const).map((platform) => ({
+    platform,
+    overrides: { "cell.fold": "Ctrl-Shift-{", "cell.unfold": "Ctrl-Shift-}" },
+  })),
+] as const)(
+  "folds one or all regions on $platform with overrides $overrides",
+  ({ platform, overrides }) => {
+    const hotkeys = new OverridingHotkeyProvider(overrides, { platform });
+    const remapped =
+      "cell.fold" in overrides && overrides["cell.fold"] === "Ctrl-q";
     const view = new EditorView({
       doc: "def a():\n    pass\ndef b():\n    pass",
       extensions: setup({ hotkeys }),
@@ -233,9 +243,9 @@ test.each([false, true])(
     });
     try {
       expect(press(view, "{", { shiftKey: true, keyCode: 219 })).toBe(
-        !override,
+        !remapped,
       );
-      if (override) {
+      if (remapped) {
         press(view, "q");
       }
       expect(foldedRanges(view.state).size).toBe(1);

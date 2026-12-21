@@ -49,7 +49,7 @@ import type {
   KeymapConfig,
   LSPConfig,
 } from "../config/config-schema";
-import type { HotkeyProvider } from "../hotkeys/hotkeys";
+import type { HotkeyAction, HotkeyProvider } from "../hotkeys/hotkeys";
 import { requestEditCompletion } from "./ai/request";
 import { cellBundle } from "./cells/extensions";
 import type { CodemirrorCellActions } from "./cells/state";
@@ -240,6 +240,14 @@ export const basicBundle = (opts: CodeMirrorSetupOpts): Extension[] => {
   const placeholderType = getPlaceholderType(opts);
   const autoClosePairs = completionConfig.auto_close_pairs !== false;
 
+  // The recorder stores the shifted character, but CodeMirror expects
+  // the base bracket when Shift is an explicit modifier.
+  const foldKey = (action: HotkeyAction) =>
+    hotkeys
+      .getHotkey(action)
+      .key.replace("Shift-{", "Shift-[")
+      .replace("Shift-}", "Shift-]");
+
   return [
     ///// View
     EditorView.lineWrapping,
@@ -274,10 +282,10 @@ export const basicBundle = (opts: CodeMirrorSetupOpts): Extension[] => {
     indentUnit.of("    "),
     syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
     keymap.of([
-      { key: hotkeys.getHotkey("cell.fold").key, run: foldCode },
-      { key: hotkeys.getHotkey("cell.unfold").key, run: unfoldCode },
-      { key: hotkeys.getHotkey("cell.foldAll").key, run: foldAll },
-      { key: hotkeys.getHotkey("cell.unfoldAll").key, run: unfoldAll },
+      { key: foldKey("cell.fold"), run: foldCode },
+      { key: foldKey("cell.unfold"), run: unfoldCode },
+      { key: foldKey("cell.foldAll"), run: foldAll },
+      { key: foldKey("cell.unfoldAll"), run: unfoldAll },
     ]),
 
     ///// Language Support
@@ -308,7 +316,7 @@ export const basicBundle = (opts: CodeMirrorSetupOpts): Extension[] => {
       {
         key: hotkeys.getHotkey("completion.moveDown").key,
         run: (cm) => {
-          if (completionStatus(cm.state) !== null) {
+          if (completionStatus(cm.state) === "active") {
             moveCompletionSelection(true)(cm);
             return true;
           }
@@ -318,7 +326,7 @@ export const basicBundle = (opts: CodeMirrorSetupOpts): Extension[] => {
       {
         key: hotkeys.getHotkey("completion.moveUp").key,
         run: (cm) => {
-          if (completionStatus(cm.state) !== null) {
+          if (completionStatus(cm.state) === "active") {
             moveCompletionSelection(false)(cm);
             return true;
           }
