@@ -26,13 +26,16 @@ class SQLBinding:
     kind: SQLKind
     ref: SQLRef | None = None
 
-    def matches(self, ref: SQLRef) -> bool:
+    def matches(
+        self, ref: SQLRef, catalogs: frozenset[str] = frozenset()
+    ) -> bool:
         if self.kind == "schema":
             return self.name == ref.qualified_schema
         return ref.matches_definition(
             self.ref.table if self.ref is not None else self.name,
             self.kind,
             self.ref,
+            catalogs,
         )
 
 

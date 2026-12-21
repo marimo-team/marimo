@@ -460,27 +460,32 @@ class SQLRef:
         )
 
     @property
+    def catalog_alias(self) -> str | None:
+        if self.catalog is None and self.schema is not None:
+            return sql_identifier_key(self.schema)
+        return None
+
+    @property
     def catalog_keys(self) -> tuple[str, ...]:
         if self.catalog is not None:
             return (sql_identifier_key(self.catalog),)
-        if self.schema is None:
+        qualifier = self.catalog_alias
+        if qualifier is None:
             return ()
         # USE db; FROM s.t depends on db, and s may itself be a catalog.
-        qualifier = sql_identifier_key(self.schema)
         if self.default_catalog in ("memory", "temp"):
             return (qualifier,)
         return (sql_identifier_key(self.default_catalog), qualifier)
 
-    @property
-    def _namespace(self) -> tuple[str, str | None]:
+    def _namespace(self, catalogs: frozenset[str]) -> tuple[str, str | None]:
+        # An attached catalog takes its own default schema across USE changes.
+        alias = self.catalog_alias
+        if alias is not None and (
+            alias in ("memory", "temp") or alias in catalogs
+        ):
+            assert self.schema is not None
+            return self.schema, "main"
         return self.catalog or self.default_catalog, self.schema
-
-    def _aliases(self, other: SQLRef) -> bool:
-        # Match db.t against a resolved db.main.t, never two guesses.
-        return self.catalog is None and other._namespace == (
-            self.schema,
-            "main",
-        )
 
     def contains_hierarchical_ref(self, ref: str, kind: str) -> bool:
         if kind in ("table", "view"):
@@ -490,7 +495,11 @@ class SQLRef:
         return False
 
     def matches_definition(
-        self, name: str, kind: str, definition: SQLRef | None
+        self,
+        name: str,
+        kind: str,
+        definition: SQLRef | None,
+        catalogs: frozenset[str] = frozenset(),
     ) -> bool:
         """Match a binding without splitting dots inside quoted identifiers."""
         if not self.contains_hierarchical_ref(name, kind):
@@ -501,15 +510,21 @@ class SQLRef:
             or definition.schema is None
         ):
             return True
-        if self._namespace == definition._namespace:
+        source = definition._namespace(catalogs)
+        target = self._namespace(catalogs)
+        if target == source:
             return True
         if (
             self.catalog is None
             and self.schema == "main"
-            and definition._namespace == ("temp", "main")
+            and source == ("temp", "main")
         ):
             return True
-        return self._aliases(definition) or definition._aliases(self)
+        # An unknown qualifier can still alias an explicit catalog.main.
+        return (self.catalog is None and source == (self.schema, "main")) or (
+            definition.catalog is None
+            and target == (definition.schema, "main")
+        )
 
 
 def find_sql_refs(sql_statement: str) -> set[SQLRef]:

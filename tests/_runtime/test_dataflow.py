@@ -715,6 +715,41 @@ class TestSQL:
             assert read in graph.children[attach]
             assert read in graph.children[create]
 
+    @pytest.mark.parametrize("source", ["src", "memory"])
+    def test_copy_from_catalog_shorthand(self, source: str) -> None:
+        attach, create, copy = map(CellId_t, ("attach", "create", "copy"))
+        cells = [
+            (attach, "ATTACH ':memory:' AS src; ATTACH ':memory:' AS dst"),
+            (create, f"CREATE TABLE {source}.orders AS SELECT 1 AS id"),
+            (copy, f"USE dst; CREATE TABLE copied AS FROM {source}.orders"),
+        ]
+        for order in permutations(cells):
+            graph = self._sql_graph(list(order), reverse_order=False)
+            assert graph.parents[copy] == {attach, create}
+            assert graph.children[create] == {copy}
+            assert dataflow.get_ancestors_from_cells(graph.cells, {copy}) == {
+                attach,
+                create,
+            }
+
+    def test_late_attach_updates_shorthand_cycle(self) -> None:
+        attach, create, read = map(CellId_t, ("attach", "create", "read"))
+        graph = self._sql_graph(
+            [
+                (create, "CREATE TABLE src.orders AS FROM copied"),
+                (read, "USE dst; CREATE TABLE copied AS FROM src.orders"),
+                (attach, "ATTACH ':memory:' AS src; ATTACH ':memory:' AS dst"),
+            ],
+            reverse_order=False,
+        )
+        assert graph.parents[read] == {create, attach}
+        assert graph.cycles
+        graph.delete_cell(attach)
+        assert not graph.parents[read]
+        assert not graph.children[create]
+        assert graph.parents[create] == {read}
+        assert not graph.cycles
+
     @pytest.mark.parametrize("reverse_order", [False, True])
     def test_reads_across_catalog_switches(self, reverse_order: bool) -> None:
         graph = self._sql_graph(

@@ -112,6 +112,13 @@ class DirectedGraph(GraphTopology):
                     (cell_id, child_id), self.topology
                 )
 
+            edges.refresh_catalog_dependencies(
+                cell,
+                self.topology,
+                self.definition_registry,
+                self.cycle_tracker,
+            )
+
         LOGGER.debug("Registered cell %s and released graph lock", cell_id)
         if self.is_any_ancestor_stale(cell_id):
             self.set_stale({cell_id})
@@ -220,16 +227,22 @@ class DirectedGraph(GraphTopology):
             )
 
             # Remove cycles that are broken from removing this cell
-            edges = [
+            removed_edges = [
                 (cell_id, child) for child in self.topology.children[cell_id]
             ] + [
                 (parent, cell_id) for parent in self.topology.parents[cell_id]
             ]
-            for e in edges:
+            for e in removed_edges:
                 self.cycle_tracker.remove_cycles_with_edge(e)
 
             # Purge this cell from the graph topology
             self.topology.remove_node(cell_id)
+            edges.refresh_catalog_dependencies(
+                cell,
+                self.topology,
+                self.definition_registry,
+                self.cycle_tracker,
+            )
 
         LOGGER.debug("Deleted cell %s and Released graph lock.", cell_id)
         return children

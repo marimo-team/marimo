@@ -11,8 +11,8 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
 
     from marimo._ast.cell import CellImpl
-    from marimo._ast.sql_visitor import SQLRef
     from marimo._ast.visitor import Name, VariableData
+    from marimo._runtime.dataflow.cycles import CycleTracker
     from marimo._runtime.dataflow.definitions import DefinitionRegistry
     from marimo._runtime.dataflow.topology import (
         GraphTopology,
@@ -42,6 +42,61 @@ def register_cell_dependencies(
     return compute_edges_for_cell(cell_id, cell, topology, definitions)
 
 
+def refresh_catalog_dependencies(
+    cell: CellImpl,
+    topology: MutableGraphTopology,
+    definitions: DefinitionRegistry,
+    cycles: CycleTracker | None = None,
+) -> None:
+    """An ATTACH change can rebind shorthand between two existing cells."""
+    if cell.language != "sql":
+        return
+    changed = {
+        name
+        for name, data in cell.variable_data.items()
+        if data[-1].kind == "catalog"
+    }
+    if not changed:
+        return
+    for cid, other in topology.cells.items():
+        if other is cell or other.language != "sql":
+            continue
+        refs = list(other.sql_refs.values())
+        refs.extend(
+            var.sql_ref
+            for data in other.variable_data.values()
+            for var in data
+            if var.sql_ref is not None
+        )
+        if any(ref.catalog_alias in changed for ref in refs):
+            _update_edges(cid, topology, definitions, cycles)
+
+
+def _update_edges(
+    cell_id: CellId_t,
+    topology: MutableGraphTopology,
+    definitions: DefinitionRegistry,
+    cycles: CycleTracker | None,
+) -> None:
+    parents, children = compute_edges_for_cell(
+        cell_id, topology.cells[cell_id], topology, definitions
+    )
+    previous = {(p, cell_id) for p in topology.parents[cell_id]} | {
+        (cell_id, c) for c in topology.children[cell_id]
+    }
+    current = {(p, cell_id) for p in parents} | {
+        (cell_id, c) for c in children
+    }
+    for edge in previous - current:
+        topology.remove_edge(*edge)
+        if cycles is not None:
+            cycles.remove_cycles_with_edge(edge)
+    for edge in current - previous:
+        topology.add_edge(*edge)
+        if cycles is not None:
+            cycles.detect_cycle_for_edge(edge, topology)
+
+
 def _target_schemas(cell: CellImpl) -> set[Name]:
     """Schemas required before the cell can create its tables and views."""
     return {
@@ -58,6 +113,7 @@ def get_referring_cells(
     language: Literal["python", "sql"],
     topology: GraphTopology,
     variable: VariableData | None = None,
+    catalogs: frozenset[str] = frozenset(),
 ) -> set[CellId_t]:
     """Get all cells that have a ref to `name`.
 
@@ -91,7 +147,9 @@ def get_referring_cells(
                         or name.lower() in sql_ref.parts
                     )
                 else:
-                    matches = _matches_sql_definition(sql_ref, name, variable)
+                    matches = sql_ref.matches_definition(
+                        name, variable.kind, variable.sql_ref, catalogs
+                    )
                 if matches:
                     cells.add(cid)
                     break
@@ -107,12 +165,6 @@ def _binding_definitions(data: list[VariableData]) -> Iterable[VariableData]:
     if len(data) == 1 or data[-1].sql_ref is None:
         return (data[-1],)
     return {v.sql_ref: v for v in data if v.sql_ref is not None}.values()
-
-
-def _matches_sql_definition(
-    ref: SQLRef, name: Name, variable: VariableData
-) -> bool:
-    return ref.matches_definition(name, variable.kind, variable.sql_ref)
 
 
 def _is_valid_cell_reference(
@@ -141,6 +193,7 @@ def resolve_cell_references(
     Unresolved names and references to the cell itself are excluded.
     """
     resolved: dict[Name, set[CellId_t]] = {}
+    catalogs = definitions.sql_catalogs if cell.sql_refs else frozenset()
     if cell.language == "sql":
         for schema in _target_schemas(cell):
             parents = definitions.typed_definitions.get(
@@ -184,8 +237,11 @@ def resolve_cell_references(
                 if variable.language == "sql":
                     if cell.language == "python":
                         continue
-                    if sql_ref and not _matches_sql_definition(
-                        sql_ref, variable_name, variable
+                    if sql_ref and not sql_ref.matches_definition(
+                        variable_name,
+                        variable.kind,
+                        variable.sql_ref,
+                        catalogs,
                     ):
                         continue
                 binding_name = variable.binding_name(variable_name)
@@ -216,6 +272,9 @@ def compute_edges_for_cell(
     parents: set[CellId_t] = set()
     children: set[CellId_t] = set()
 
+    catalogs = (
+        definitions.sql_catalogs if cell.language == "sql" else frozenset()
+    )
     # First, process the variables that this cell defines. Any cell
     # that refers to a defined variable becomes a child of this cell.
     for name, variable_data in cell.variable_data.items():
@@ -225,6 +284,7 @@ def compute_edges_for_cell(
                     name,
                     language=variable.language,
                     variable=variable,
+                    catalogs=catalogs,
                     topology=topology,
                 )
                 - {cell_id}
