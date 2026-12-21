@@ -138,6 +138,7 @@ RunResultStatusType = Literal[
 class RunResultStatus:
     state: RunResultStatusType | None = None
     exception: Exception | None = None
+    cancelled_by: CellId_t | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -414,9 +415,12 @@ class CellImpl:
         self,
         run_result_status: RunResultStatusType,
         exception: Exception | None = None,
+        *,
+        cancelled_by: CellId_t | None = None,
     ) -> None:
         self._run_result_status.state = run_result_status
         self._run_result_status.exception = exception
+        self._run_result_status.cancelled_by = cancelled_by
 
     def set_stale(self, stale: bool) -> None:
         self._stale.state = stale
@@ -427,6 +431,10 @@ class CellImpl:
     @property
     def output(self) -> Any:
         return self._output.output
+
+    @property
+    def cancelled_by(self) -> CellId_t | None:
+        return self._run_result_status.cancelled_by
 
     @property
     def exception(self) -> Exception | None:

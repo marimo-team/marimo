@@ -9,7 +9,12 @@ import pytest
 from marimo._ast.cell import CellImpl
 from marimo._config.config_schema import MarimoConfig
 from marimo._dependencies.dependencies import DependencyManager
-from marimo._messaging.errors import MarimoSQLError
+from marimo._messaging.errors import (
+    ANCESTOR_RAISED,
+    MarimoAncestorStoppedError,
+    MarimoExceptionRaisedError,
+    MarimoSQLError,
+)
 from marimo._messaging.notification import (
     CellNotification,
     InterruptedNotification,
@@ -314,6 +319,63 @@ async def test_ui_element_update_skips_overridden_cells(
     assert embed_result.defs["result"] == 200
     # x should still be the overridden value, not slider.value
     assert embed_result.defs["x"] == 100
+
+
+@pytest.mark.parametrize("failure", ["mo.stop(True)", "raise ValueError()"])
+async def test_cancelled_dependency_in_later_request(
+    mocked_kernel: MockedKernel, exec_req: ExecReqProvider, failure: str
+) -> None:
+    k = mocked_kernel.k
+    await k.run(
+        [
+            exec_req.get("import marimo as mo"),
+            exec_req.get_with_id("gate", f"{failure}; ready = True"),
+            exec_req.get_with_id("middle", "summary = int(ready)"),
+            exec_req.get("other = 2"),
+        ]
+    )
+    assert k.graph.cells["middle"].run_result_status == "cancelled"
+
+    await k.run([exec_req.get_with_id("end", "result = summary + other")])
+
+    assert k.graph.cells["end"].run_result_status == "cancelled"
+    (error,) = [
+        error
+        for op in mocked_kernel.stream.cell_notifications
+        if op.cell_id == "end"
+        and op.output
+        and isinstance(op.output.data, list)
+        for error in op.output.data
+    ]
+    if failure == "mo.stop(True)":
+        assert isinstance(error, MarimoAncestorStoppedError)
+    else:
+        assert isinstance(error, MarimoExceptionRaisedError)
+        assert error.exception_type == ANCESTOR_RAISED
+        assert "ValueError" in error.msg
+    assert error.raising_cell == "gate"
+    assert k.graph.cells["end"].cancelled_by == "gate"
+
+    await k.run([exec_req.get_with_id("gate", "ready = True")])
+    assert k.globals["result"] == 3
+    assert k.graph.cells["end"].run_result_status == "success"
+    assert k.graph.cells["end"].cancelled_by is None
+
+
+async def test_available_ref_from_cancelled_cell(
+    k: Kernel, exec_req: ExecReqProvider
+) -> None:
+    await k.run(
+        [
+            exec_req.get("import marimo as mo"),
+            exec_req.get("mo.stop(True); ready = True"),
+            exec_req.get_with_id("middle", "summary = int(ready)"),
+        ]
+    )
+    assert k.graph.cells["middle"].run_result_status == "cancelled"
+    k.globals["summary"] = 42
+    await k.run([exec_req.get("result = summary")])
+    assert k.globals["result"] == 42
 
 
 async def test_converging_cell_stays_stopped_until_all_branches_trigger(

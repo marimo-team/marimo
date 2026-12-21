@@ -785,6 +785,16 @@ class Runner:
                 defining_cell = self.graph.cells[defining_cell_id]
                 if defining_cell.run_result_status == "exception":
                     return defining_cell_id
+                if defining_cell.run_result_status == "cancelled":
+                    # Report the original failure, not the skipped definer.
+                    cause = defining_cell.cancelled_by
+                    if cause is None:
+                        return defining_cell_id
+                    if cause in self._run_position:
+                        continue
+                    ancestor = self.graph.cells.get(cause)
+                    if ancestor and ancestor.run_result_status == "exception":
+                        return cause
         return None
 
     def _run_post_execution_hooks(
@@ -1027,7 +1037,9 @@ class Runner:
                     if cid in self.cells_to_run
                 }
                 for cid in pending:
-                    self.graph.cells[cid].set_run_result_status("cancelled")
+                    self.graph.cells[cid].set_run_result_status(
+                        "cancelled", cancelled_by=blocked_ancestor_id
+                    )
                 self.cancelled_cells.add(blocked_ancestor_id, pending)
 
             # Update run result status for cells that won't run.
@@ -1036,7 +1048,6 @@ class Runner:
             # set runtime_state to get FE to transition.
             if self.cancelled(cell_id):
                 LOGGER.debug("%s cancelled", cell_id)
-                cell.set_run_result_status("cancelled")
                 cell.set_runtime_state("idle")
                 continue
             if cell.config.disabled:
@@ -1067,9 +1078,7 @@ class Runner:
                 # Re-check: an earlier cell in this run may have
                 # cancelled its descendants while we were dispatching.
                 if self.cancelled(cell_id):
-                    cell = self.graph.cells[cell_id]
-                    cell.set_run_result_status("cancelled")
-                    cell.set_runtime_state("idle")
+                    self.graph.cells[cell_id].set_runtime_state("idle")
                     continue
                 try:
                     await self._run_one(cell_id, pre_exec_ctx, post_exec_ctx)
