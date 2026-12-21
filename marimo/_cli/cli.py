@@ -34,6 +34,7 @@ from marimo._cli.errors import (
     MarimoCLIRuntimeError,
 )
 from marimo._cli.export.commands import export
+from marimo._cli.export2 import export2
 from marimo._cli.files.file_path import validate_name
 from marimo._cli.help_formatter import ColoredGroup, SandboxCommand
 from marimo._cli.pair.commands import pair
@@ -1488,6 +1489,7 @@ def check(
 
 main.command()(convert)
 main.add_command(export)
+main.add_command(export2)
 main.add_command(cache)
 main.add_command(config)
 main.add_command(development)
