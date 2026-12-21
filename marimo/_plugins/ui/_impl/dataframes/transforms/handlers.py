@@ -65,6 +65,21 @@ __all__ = [
 DataFrame = nw.LazyFrame[IntoLazyFrame]
 
 
+def _pivot_names(rows: list[tuple[Any, ...]]) -> list[str]:
+    # Reserve literal names before assigning names to rows with nulls.
+    names = [""] * len(rows)
+    used: set[str] = set()
+    for i, row in sorted(
+        enumerate(rows), key=lambda item: (None in item[1], repr(item[1]))
+    ):
+        name = "_".join(map(str, row))
+        while name in used:
+            name += "_"
+        used.add(name)
+        names[i] = name
+    return names
+
+
 def convert_value(v: Any, converter: Callable[[str], Any]) -> Any:
     """
     Convert a value whether it's a list or single value.
@@ -702,21 +717,19 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
             .collect()
         )
 
-        # pandas can return distinct None, NaN and NA labels for one null group.
-        nulls = raw_pivot_columns.select(nw.all().is_null())
-        labels = dict.fromkeys(
-            tuple(
-                None if missing else value
-                for value, missing in zip(row, flags, strict=True)
+        rows = raw_pivot_columns.rows()
+        if df.implementation.is_pandas():
+            # pandas can return distinct None, NaN and NA labels for one group.
+            nulls = raw_pivot_columns.select(nw.all().is_null())
+            rows = list(
+                dict.fromkeys(
+                    tuple(
+                        None if missing else value
+                        for value, missing in zip(row, flags, strict=True)
+                    )
+                    for row, flags in zip(rows, nulls.rows(), strict=True)
+                )
             )
-            for row, flags in zip(
-                raw_pivot_columns.rows(), nulls.rows(), strict=True
-            )
-        )
-        used = {value for row in labels for value in row}
-        null_label = "None"
-        while null_label in used:
-            null_label += "_"
 
         # Narwhals joins do not match nulls. Dense ranks start at one, so zero
         # can represent missing keys without changing the original index.
@@ -730,20 +743,19 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
                 key = f"__marimo_pivot_{i}"
                 while key in columns:
                     key += "_"
+                index = nw.col(index_columns[i])
+                # pandas 2 can assign nulls the same rank as False.
                 df = df.with_columns(
-                    nw.col(index_columns[i])
-                    .rank("dense")
-                    .fill_null(0)
+                    nw.when(index.is_null())
+                    .then(0)
+                    .otherwise(index.rank("dense"))
                     .alias(key)
                 )
                 join_keys[i] = key
                 temporary.append(key)
 
         result = df.select(*index_columns, *temporary).unique(subset=join_keys)
-        for row in labels:
-            label = "_".join(
-                null_label if value is None else str(value) for value in row
-            )
+        for row, label in zip(rows, _pivot_names(rows), strict=True):
             mask = nw.all_horizontal(
                 [
                     nw.col(key).is_null()

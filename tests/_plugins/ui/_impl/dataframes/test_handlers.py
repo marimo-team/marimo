@@ -2278,6 +2278,35 @@ class TestTransformHandler:
         assert result["v_None__sum"][0] == 7
 
     @staticmethod
+    def test_pivot_nullable_boolean_index() -> None:
+        df = pd.DataFrame(
+            {
+                "i": pd.Series([False, None, True], dtype="boolean"),
+                "k": ["x"] * 3,
+                "v": [10, 7, 30],
+            }
+        )
+        transform = PivotTransform(
+            TransformType.PIVOT, ["k"], ["i"], ["v"], "sum"
+        )
+        result = collect_df(apply(df, transform))
+        assert result["v_x_sum"].to_list() == [7, 10, 30]
+        assert result["i"].is_null().to_list() == [True, False, False]
+
+    @staticmethod
+    @pytest.mark.parametrize("keys", [[["x"], ["y"]], [{"a": 1}, {"a": 2}]])
+    def test_pivot_nested_labels(keys: list[Any]) -> None:
+        import polars as pl
+
+        df = pl.DataFrame({"i": [1, 1], "k": keys, "v": [10, 7]})
+        transform = PivotTransform(
+            TransformType.PIVOT, ["k"], ["i"], ["v"], "sum"
+        )
+        result = collect_df(apply(df, transform))
+        assert result[f"v_{keys[0]}_sum"][0] == 10
+        assert result[f"v_{keys[1]}_sum"][0] == 7
+
+    @staticmethod
     def test_pivot_mixed_missing_labels() -> None:
         df = pd.DataFrame(
             {

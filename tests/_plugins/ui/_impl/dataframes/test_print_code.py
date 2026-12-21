@@ -2105,6 +2105,35 @@ class TestCombinedTransforms:
         )
         self._test_transforms(df, Transformations([transform, select]))
 
+    @pytest.mark.parametrize("backend", ["pandas", "polars"])
+    def test_pivot_composite_null_label_collision(self, backend: str):
+        import pandas as pd
+        import polars as pl
+
+        data = {
+            "i": [1, 1],
+            "k": [None, "None_a"],
+            "l": ["a_b", "b"],
+            "v": [10, 7],
+        }
+        df = pd.DataFrame(data) if backend == "pandas" else pl.DataFrame(data)
+        pivot = PivotTransform(
+            TransformType.PIVOT, ["k", "l"], ["i"], ["v"], "sum"
+        )
+        select = SelectColumnsTransform(
+            TransformType.SELECT_COLUMNS, ["v_None_a_b_sum", "v_None_a_b__sum"]
+        )
+        self._test_transforms(df, Transformations([pivot, select]))
+
+    def test_polars_pivot_index_named_none(self):
+        import polars as pl
+
+        df = pl.DataFrame({"None": [1, 1], "k": [None, "x"], "v": [7, 10]})
+        pivot = PivotTransform(
+            TransformType.PIVOT, ["k"], ["None"], ["v"], "sum"
+        )
+        self._test_transforms(df, Transformations([pivot]))
+
     def test_pivot_datetime_then_select(self):
         import pandas as pd
 
