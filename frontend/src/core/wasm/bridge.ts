@@ -2,14 +2,16 @@
 /* oxlint-disable typescript/no-explicit-any */
 
 import type { RunOutput } from "@marimo-team/client/protocol";
-import { createRPCRequestHandler } from "rpc-anywhere";
+import { createRPCRequestHandler, type RPCSchema } from "rpc-anywhere";
 import { toast } from "@/components/ui/use-toast";
 import { saveConfiguration } from "@/core/config/configuration";
 import { userConfigAtom } from "@/core/config/config";
 import { serializeBlob } from "@/utils/blob";
+import { prettyError } from "@/utils/errors";
 import { Deferred } from "@/utils/Deferred";
 import { throwNotImplemented } from "@/utils/functions";
 import { Logger } from "@/utils/Logger";
+import { isRecord } from "@/utils/records";
 import { reloadSafe } from "@/utils/reload-safe";
 import { once } from "@/utils/once";
 import { generateUUID } from "@/utils/uuid";
@@ -39,15 +41,22 @@ import type {
   FileUpdateResponse,
   FormatResponse,
   RunRequests,
+  SaveLayoutRequest,
   Snippets,
 } from "../network/types";
-import { filenameAtom } from "../saving/file-state";
+import { codeAtom, filenameAtom } from "../saving/file-state";
 import { store } from "../state/jotai";
 import { PyodideRouter } from "./router";
-import { getWorkerRPC, type PersistNotebookRequest } from "./rpc";
+import type { WasmSnapshot } from "./host";
+import { getWorkerRPC } from "./rpc";
 import { getWasmRuntimeConfig } from "./runtime-config";
 import { createShareableLink } from "./share";
-import { wasmInitStateAtom, wasmNotebookInitializedAtom } from "./state";
+import {
+  wasmInitStateAtom,
+  wasmNotebookInitializedAtom,
+  wasmHostAtom,
+  workspaceVersionAtom,
+} from "./state";
 import { fallbackFileStore, notebookFileStore } from "./store";
 import { isWasm } from "./utils";
 import saveWorkerUrl from "./worker/save-worker.ts?worker&url";
@@ -56,9 +65,33 @@ import { CUSTOM_CONTROLLER_SUFFIX } from "./worker/constants";
 import type { SaveWorkerSchema } from "./worker/save-worker";
 import type { WorkerSchema } from "./worker/worker";
 
-type SaveWorker = ReturnType<
+type NotebookStorage = ReturnType<
   typeof getWorkerRPC<SaveWorkerSchema>
 >["proxy"]["request"];
+
+// rpc-anywhere only replies to failures that are local Error instances.
+function toLocalError(cause: unknown): Error {
+  if (cause instanceof Error) {
+    return cause;
+  }
+  const message = isRecord(cause) ? cause.message : cause;
+  return new Error(typeof message === "string" ? message : prettyError(cause), {
+    cause,
+  });
+}
+
+function startWorker<Schema extends RPCSchema>(
+  url: string,
+  handler?: Parameters<typeof getWorkerRPC<Schema>>[1],
+) {
+  const worker = createModuleWorker(new URL(url, import.meta.url), {
+    name: getWasmWorkerName(),
+  });
+  // Synchronous Python execution can block worker requests indefinitely.
+  const rpc = getWorkerRPC<Schema>(worker, handler, Infinity);
+  rpc.send.bootstrap(getWasmRuntimeConfig());
+  return rpc;
+}
 
 export class PyodideBridge implements RunRequests, EditRequests {
   public static get INSTANCE(): PyodideBridge {
@@ -70,7 +103,8 @@ export class PyodideBridge implements RunRequests, EditRequests {
   }
 
   private rpc!: ReturnType<typeof getWorkerRPC<WorkerSchema>>;
-  private saveRpc: SaveWorker | undefined;
+  private storage?: NotebookStorage;
+  private readonly host = store.get(wasmHostAtom);
   private notebookConsumers = new Map<string, (event: unknown) => void>();
   private interruptBuffer?: Uint8Array;
   /** Runs asked to stop before they ran; the buffer is raised once they do. */
@@ -81,30 +115,33 @@ export class PyodideBridge implements RunRequests, EditRequests {
 
   public initialized = new Deferred<void>();
 
-  private getSaveWorker(): SaveWorker {
-    if (getInitialAppMode() === "read") {
-      Logger.debug("Using partially disabled SaveWorker in read-mode");
+  private cacheCode(contents: string) {
+    if (!this.host) {
+      notebookFileStore.saveFile(contents);
+      fallbackFileStore.saveFile(contents);
+    }
+  }
+
+  private createStorage(): NotebookStorage {
+    const host = this.host;
+    if (host) {
+      let saved = store.get(codeAtom) ?? "";
       return {
-        readFile: throwNotImplemented,
+        readNotebook: async () => saved,
+        writeNotebook: async (snapshot) => {
+          await host.persist(snapshot);
+          saved = snapshot.contents;
+        },
+      };
+    }
+    if (getInitialAppMode() === "read") {
+      return {
         readNotebook: async () => (await notebookFileStore.readFile()) ?? "",
         writeNotebook: throwNotImplemented,
       };
     }
 
-    const runtimeConfig = getWasmRuntimeConfig();
-
-    // Create save worker
-    const saveWorker = createModuleWorker(
-      new URL(saveWorkerUrl, import.meta.url),
-      {
-        // Pass the optional custom-controller capability to the worker.
-        name: getWasmWorkerName(),
-      },
-    );
-
-    const rpc = getWorkerRPC<SaveWorkerSchema>(saveWorker, undefined, Infinity);
-    rpc.send.bootstrap(runtimeConfig);
-    return rpc.proxy.request;
+    return startWorker<SaveWorkerSchema>(saveWorkerUrl).proxy.request;
   }
 
   private constructor() {
@@ -112,32 +149,23 @@ export class PyodideBridge implements RunRequests, EditRequests {
       return;
     }
 
-    const runtimeConfig = getWasmRuntimeConfig();
-
-    // Create a worker
-    const worker = createModuleWorker(new URL(workerUrl, import.meta.url), {
-      // Pass the optional custom-controller capability to the worker.
-      name: getWasmWorkerName(),
-    });
-
-    // Create the RPC
-    this.rpc = getWorkerRPC<WorkerSchema>(
-      worker,
+    this.rpc = startWorker<WorkerSchema>(
+      workerUrl,
       createRPCRequestHandler({
-        persistNotebook: async (snapshot: PersistNotebookRequest) => {
-          if (!this.saveRpc) {
+        persistNotebook: async (snapshot: WasmSnapshot) => {
+          if (!this.storage) {
             throw new Error("Notebook storage is not initialized");
           }
-          await this.saveRpc.writeNotebook(snapshot);
-          notebookFileStore.saveFile(snapshot.contents);
-          fallbackFileStore.saveFile(snapshot.contents);
+          try {
+            await this.storage.writeNotebook(snapshot);
+            this.cacheCode(snapshot.contents);
+          } catch (error) {
+            throw toLocalError(error);
+          }
           return null;
         },
       }),
-      // Synchronous Python execution can block worker requests indefinitely.
-      Infinity,
     );
-    this.rpc.send.bootstrap(runtimeConfig);
 
     this.rpc.addMessageListener("notebookEvent", ({ id, event }) => {
       const parsed: unknown = JSON.parse(event);
@@ -145,14 +173,22 @@ export class PyodideBridge implements RunRequests, EditRequests {
       this.notebookConsumers.get(id)?.(parsed);
     });
 
-    // Listeners
+    this.rpc.addMessageListener("workspaceDirty", ({ dirty }) => {
+      store.set(workspaceVersionAtom, (current) => (dirty ? current + 1 : 0));
+    });
+
     this.rpc.addMessageListener("ready", () => {
-      void this.startSession().catch(Logger.error);
+      void this.startSession().catch((error: unknown) => {
+        Logger.error(error);
+        // A structured clone failure never reaches the worker.
+        if (this.initialized.status === "pending") {
+          this.failInitialization(error);
+        }
+      });
     });
     this.rpc.addMessageListener("initialized", () => {
-      // Wait until the worker is ready to create the save worker
-      // By initializing after, we get hits on cached network requests
-      this.saveRpc = this.getSaveWorker();
+      // The storage worker can reuse the execution worker's cached downloads.
+      this.storage = this.createStorage();
       this.setInterruptBuffer();
       store.set(wasmInitStateAtom, { kind: "ready" });
       this.initialized.resolve();
@@ -177,19 +213,23 @@ export class PyodideBridge implements RunRequests, EditRequests {
         });
         return;
       }
-      store.set(wasmInitStateAtom, { kind: "error", message: error });
-      this.initialized.reject(new Error(error));
+      this.failInitialization(error);
     });
+  }
+
+  private failInitialization(cause: unknown) {
+    const error = toLocalError(cause);
+    store.set(wasmInitStateAtom, { kind: "error", message: error.message });
+    this.initialized.reject(error);
   }
 
   private async startSession() {
     store.set(wasmNotebookInitializedAtom, false);
-    // Pass the code to the worker
-    // If a filename is provided, it will be used to save the file
-    // If no filename is provided, the file will not be saved
-
-    const code = await notebookFileStore.readFile();
-    const fallbackCode = await fallbackFileStore.readFile();
+    const code = this.host
+      ? (store.get(codeAtom) ?? "")
+      : (await notebookFileStore.readFile()) ||
+        (await fallbackFileStore.readFile()) ||
+        "";
     const filename = store.get(filenameAtom) ?? PyodideRouter.getFilename();
     const userConfig = store.get(userConfigAtom);
 
@@ -202,7 +242,8 @@ export class PyodideBridge implements RunRequests, EditRequests {
 
     await this.rpc.proxy.request.startSession({
       queryParameters: queryParameters,
-      code: code || fallbackCode || "",
+      code,
+      hosted: this.host && { workspace: this.host.workspace },
       filename,
       userConfig: {
         ...userConfig,
@@ -361,6 +402,9 @@ export class PyodideBridge implements RunRequests, EditRequests {
     if (filename === null) {
       return null;
     }
+    if (this.host) {
+      throw new Error("The host owns the notebook filename");
+    }
     // Set filename in the URL params,
     // so refreshing the page will keep the filename
     PyodideRouter.setFilename(filename);
@@ -450,22 +494,25 @@ export class PyodideBridge implements RunRequests, EditRequests {
   };
 
   public sendRestart = async (): Promise<null> => {
-    // Save first
-    const code = await this.readCode();
-    if (code.contents) {
-      notebookFileStore.saveFile(code.contents);
-      fallbackFileStore.saveFile(code.contents);
+    const { contents } = await this.readCode();
+    if (contents) {
+      this.cacheCode(contents);
     }
     reloadSafe();
     return null;
   };
 
+  public async snapshot(layout: SaveLayoutRequest["layout"]) {
+    await flushDocument();
+    return this.rpc.proxy.request.snapshot(layout);
+  }
+
   public readCode: EditRequests["readCode"] = async () => {
-    if (!this.saveRpc) {
-      Logger.warn("Save RPC not initialized");
+    if (!this.storage) {
+      Logger.warn("Notebook storage is not initialized");
       return { contents: "" };
     }
-    const contents = await this.saveRpc.readNotebook();
+    const contents = await this.storage.readNotebook();
     return { contents };
   };
 
@@ -781,15 +828,12 @@ export class PyodideBridge implements RunRequests, EditRequests {
   }
 }
 
-// Compose the worker name. The optional "::controller" suffix tells
-// getController.ts that the host page provides a custom /wasm/controller.js
-// and that the dynamic import should be attempted. Hosts opt in by setting
-// `window.__MARIMO_HAS_WASM_CONTROLLER__ = true` before
-// PyodideBridge/worker initialization.
+// Only opt in to loading /wasm/controller.js for hosts that supply it.
 export function getWasmWorkerName(): string {
   const hasCustomController =
-    typeof window !== "undefined" &&
-    (window as unknown as { __MARIMO_HAS_WASM_CONTROLLER__?: boolean })
-      .__MARIMO_HAS_WASM_CONTROLLER__ === true;
+    store.get(wasmHostAtom)?.workspace !== undefined ||
+    (typeof window !== "undefined" &&
+      (window as unknown as { __MARIMO_HAS_WASM_CONTROLLER__?: boolean })
+        .__MARIMO_HAS_WASM_CONTROLLER__ === true);
   return `marimo${hasCustomController ? CUSTOM_CONTROLLER_SUFFIX : ""}`;
 }

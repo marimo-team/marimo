@@ -8,15 +8,11 @@ import {
 import { Logger } from "@/utils/Logger";
 import type { WasmRuntimeConfig } from "./runtime-config";
 import { TRANSPORT_ID } from "./worker/constants";
-
-export interface PersistNotebookRequest {
-  filename: string;
-  contents: string;
-}
+import type { WasmSnapshot } from "./host";
 
 export type ParentSchema = RPCSchema<{
   requests: {
-    persistNotebook: { params: PersistNotebookRequest; response: null };
+    persistNotebook: { params: WasmSnapshot; response: null };
   };
   messages: {
     bootstrap: WasmRuntimeConfig;

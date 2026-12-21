@@ -18,6 +18,7 @@ import {
   serverTokenAtom,
   showCodeInRunModeAtom,
 } from "@/core/meta/state";
+import { isRecord } from "@/utils/records";
 import { Logger } from "@/utils/Logger";
 import { ErrorBoundary } from "./components/editor/boundary/ErrorBoundary";
 import { notebookAtom } from "./core/cells/cells";
@@ -60,6 +61,10 @@ import {
   isStaticNotebook,
 } from "./core/static/static-state";
 import { maybeRegisterVSCodeBindings } from "./core/vscode/vscode-bindings";
+import type { WasmHost } from "./core/wasm/host";
+import { wasmHostAtom } from "./core/wasm/state";
+import { isWasm } from "./core/wasm/utils";
+import { NOTEBOOK_FILENAME } from "./core/wasm/worker/constants";
 import type { FileStore } from "./core/wasm/store";
 import { notebookFileStore } from "./core/wasm/store";
 import { embeddedSnapshotAtom } from "./core/session/embedded";
@@ -152,16 +157,7 @@ const mountOptionsSchema = z.object({
   /**
    * filename of the notebook to open
    */
-  filename: z
-    .string()
-    .nullish()
-    .transform((val) => {
-      if (val) {
-        return val;
-      }
-      Logger.warn("No filename provided, using fallback");
-      return getFilenameFromDOM();
-    }),
+  filename: z.string().nullish(),
   /**
    * absolute working directory of the notebook
    */
@@ -243,6 +239,17 @@ const mountOptionsSchema = z.object({
    * File stores for persistence
    */
   fileStores: z.array(z.custom<FileStore>()).optional(),
+  /** In WASM, the host owns storage instead of the browser file stores. */
+  wasmHost: z
+    .custom<WasmHost>(
+      (host) =>
+        isRecord(host) &&
+        typeof host.persist === "function" &&
+        (host.connect === undefined || typeof host.connect === "function") &&
+        (host.onDirtyChange === undefined ||
+          typeof host.onDirtyChange === "function"),
+    )
+    .optional(),
 
   /**
    * Serialized Session["NotebookSessionV1"] snapshot
@@ -313,15 +320,20 @@ function initStore(options: unknown) {
     );
   }
 
-  // Configure networking layer
-  store.set(requestClientAtom, resolveRequestClient());
-
   // Files
-  store.set(filenameAtom, parsedOptions.data.filename);
+  const host = isWasm() ? parsedOptions.data.wasmHost : undefined;
+  const filename =
+    parsedOptions.data.filename ||
+    (host ? NOTEBOOK_FILENAME : getFilenameFromDOM());
+  store.set(filenameAtom, filename);
   store.set(cwdAtom, parsedOptions.data.cwd ?? null);
   store.set(lspWorkspaceAtom, parsedOptions.data.lspWorkspace);
   store.set(codeAtom, parsedOptions.data.code);
   store.set(initialModeAtom, mode);
+
+  // Resolving the WASM request client starts its workers.
+  store.set(wasmHostAtom, host);
+  store.set(requestClientAtom, resolveRequestClient());
 
   // Meta
   store.set(marimoVersionAtom, parsedOptions.data.version);
@@ -369,7 +381,7 @@ function initStore(options: unknown) {
   const { snapshot, cellRuntime } = readExport({
     session: parsedOptions.data.session,
     notebook: parsedOptions.data.notebook,
-    filename: parsedOptions.data.filename,
+    filename,
     appConfig,
   });
   store.set(embeddedSnapshotAtom, snapshot);

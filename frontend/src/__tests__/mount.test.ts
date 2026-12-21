@@ -1,6 +1,10 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MockRequestClient } from "@/__mocks__/requests";
+import * as network from "@/core/network/resolve";
+import { filenameAtom } from "@/core/saving/file-state";
+import { wasmHostAtom } from "@/core/wasm/state";
 import { getSerializedLayout } from "@/core/layout/layout";
 import { initialLayoutState, layoutStateAtom } from "@/core/layout/state";
 import { kioskModeAtom } from "@/core/mode";
@@ -82,6 +86,28 @@ describe("mount", () => {
       { ...baseOptions, mode: "read", runtimeConfig: [], ...options },
       mockElement,
     );
+
+  it("sets up hosted storage before the worker starts and ignores URL filenames", () => {
+    const wasm = document.createElement("marimo-wasm");
+    document.body.append(wasm);
+    window.history.replaceState({}, "", "/?filename=other.py");
+    const host = { persist: vi.fn() };
+    const resolve = vi
+      .spyOn(network, "resolveRequestClient")
+      .mockImplementation(() => {
+        expect(store.get(wasmHostAtom)).toBe(host);
+        expect(store.get(filenameAtom)).toBe("notebook.py");
+        return MockRequestClient.create();
+      });
+    try {
+      expect(mountRead({ filename: null, wasmHost: host })).toBeUndefined();
+      expect(resolve).toHaveBeenCalledOnce();
+    } finally {
+      resolve.mockRestore();
+      wasm.remove();
+      store.set(wasmHostAtom, undefined);
+    }
+  });
 
   it("hydrates the server's Pair configuration", () => {
     const error = mountRead({ pairConfig: PAIR_CONFIG });

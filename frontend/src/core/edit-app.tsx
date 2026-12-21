@@ -10,6 +10,7 @@ import { lazy, useEffect } from "react";
 import { Controls } from "@/components/editor/controls/Controls";
 import { SandboxController } from "@/components/editor/chrome/panels/sandbox-controller";
 import { ConnectionNotice } from "@/components/editor/alerts/connection-notice";
+import { HideInKioskMode } from "@/components/editor/kiosk-mode";
 import { FilenameForm } from "@/components/editor/header/filename-form";
 import { MultiCellActionToolbar } from "@/components/editor/navigation/multi-cell-action-toolbar";
 import { ViewerBanner } from "@/components/editor/viewer-banner";
@@ -36,6 +37,8 @@ import { RuntimeState } from "./kernel/RuntimeState";
 import { useTogglePresenting } from "./layout/useTogglePresenting";
 import { viewStateAtom } from "./mode";
 import { useRequestClient } from "./network/requests";
+import { NotebookPersistence } from "./saving/save-component";
+import { wasmHostAtom } from "./wasm/state";
 import { useFilename } from "./saving/filename";
 import type { ConnectionStatus } from "./session/types";
 
@@ -74,6 +77,7 @@ export const EditApp: React.FC<EditAppProps> = ({
   const viewState = useAtomValue(viewStateAtom);
   const numColumns = useAtomValue(numColumnsAtom);
   const filename = useFilename();
+  const host = useAtomValue(wasmHostAtom);
   const { sendComponentValues } = useRequestClient();
 
   const isEditing = viewState.mode === "edit";
@@ -168,6 +172,11 @@ export const EditApp: React.FC<EditAppProps> = ({
 
   return (
     <>
+      {(!hideControls || host) && (
+        <HideInKioskMode>
+          <NotebookPersistence />
+        </HideInKioskMode>
+      )}
       <SandboxController onReconnect={reconnect} />
       <AppContainer
         connection={connection}
@@ -185,7 +194,11 @@ export const EditApp: React.FC<EditAppProps> = ({
         >
           {!hideControls && isEditing && (
             <div className="flex items-center justify-center container">
-              <FilenameForm filename={filename} />
+              {host ? (
+                <span className="filename">{filename}</span>
+              ) : (
+                <FilenameForm filename={filename} />
+              )}
             </div>
           )}
         </div>

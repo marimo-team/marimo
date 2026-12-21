@@ -1,9 +1,9 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 import type { PyodideInterface } from "pyodide";
 import { decodeUtf8 } from "@/utils/strings";
+import { NOTEBOOK_FILENAME } from "./constants";
 import { getFS } from "./getFS";
 
-const NOTEBOOK_FILENAME = "notebook.py";
 const HOME_DIR = "/marimo";
 
 export const WasmFileSystem = {
@@ -33,6 +33,18 @@ export const WasmFileSystem = {
   },
   persistFilesToRemote: async (pyodide: PyodideInterface) => {
     await syncFileSystem(pyodide, false);
+  },
+  // Browser storage keeps notebook.py as a copy of the last named notebook.
+  writeBrowserNotebook(
+    pyodide: PyodideInterface,
+    filename: string,
+    contents: string,
+  ) {
+    const fs = getFS(pyodide);
+    fs.writeFile(filename, contents);
+    if (filename !== NOTEBOOK_FILENAME) {
+      fs.writeFile(NOTEBOOK_FILENAME, contents);
+    }
   },
   readNotebook: (pyodide: PyodideInterface) => {
     const FS = getFS(pyodide);
