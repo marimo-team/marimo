@@ -13,6 +13,7 @@ from marimo._convert.ipynb.to_ir import (
     CodeCell,
     PrivateRenamer,
     Transform,
+    _handle_exclamation_command,
     _rename_in_scope,
     convert_from_ipynb_to_notebook_ir,
     transform_add_marimo_import,
@@ -531,6 +532,43 @@ def test_transform_exclamation_mark_pip_variants():
     ]
     result = transform_exclamation_mark(sources)
     assert all("# packages" in r for r in result.transformed_sources)
+
+
+@pytest.mark.parametrize(
+    ("command", "packages"),
+    [
+        ("pip install -r requirements.txt", []),
+        (
+            "pip install --trusted-host mirror.org --timeout 30 -q requests",
+            ["requests"],
+        ),
+        (
+            'pip3 install -U numpy -c "my constraints.txt" -t vendor pandas',
+            ["numpy", "pandas"],
+        ),
+        (
+            (
+                "python -m pip install -i https://example.org/simple "
+                "--extra-index-url https://mirror.org -f wheels --no-deps foo[bar]==1"
+            ),
+            ["foo[bar]==1"],
+        ),
+        (
+            "uv pip install --prerelease allow --python 3.12 --upgrade numpy",
+            ["numpy"],
+        ),
+        (
+            (
+                "python -m uv pip install --index-url=https://example.org "
+                "numpy --constraint=constraints.txt --prerelease=allow pandas"
+            ),
+            ["numpy", "pandas"],
+        ),
+    ],
+)
+def test_pip_install_options(command: str, packages: list[str]) -> None:
+    result = _handle_exclamation_command(command)
+    assert result.pip_packages == packages
 
 
 def test_transform_exclamation_mark_pip_non_install():
@@ -1254,7 +1292,7 @@ def test_build_metadata_with_pip_packages():
         "cells": [
             {
                 "cell_type": "code",
-                "source": "!pip install numpy pandas",
+                "source": "!pip install -r requirements.txt numpy pandas",
                 "metadata": {},
             }
         ],
