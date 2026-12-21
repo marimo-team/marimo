@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import abc
+import io
 import os
 import re
+import tokenize
 import urllib.parse
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -129,10 +131,46 @@ class GitHubIssueReader(FileReader):
 
     @staticmethod
     def _find_python_code_in_github_issue(body: str) -> str:
-        if "```python" not in body:
+        opening = re.search(r"(?<!`)(`{3,})python", body)
+        if not opening:
             raise ValueError(f"No Python code found in GitHub issue {body}")
 
-        return body.split("```python")[1].rsplit("```", 1)[0]
+        fence = opening[1]
+        code = body[opening.end() :]
+        fallback_start = 0
+        source = io.StringIO(code)
+
+        def readline() -> str:
+            # The closing fence need not align with a Python indentation level.
+            return source.readline().lstrip(" \t")
+
+        # Markdown cells can contain entire fenced blocks inside strings.
+        string_types = (
+            tokenize.STRING,
+            getattr(tokenize, "FSTRING_MIDDLE", None),
+        )
+        try:
+            for token in tokenize.generate_tokens(readline):
+                if token.type in string_types and fence in token.string:
+                    # A traceback can echo an unmatched triple quote, making
+                    # the source and the traceback look like one string.
+                    if re.search(
+                        r'(?m)^File ".+", line \d+\r?\n[^\n]*\Z', token.string
+                    ):
+                        break
+                    fallback_start = source.tell()
+                column = token.start[1]
+                if token.string == "`" and token.line.startswith(
+                    fence, column
+                ):
+                    return code[: source.tell() - len(token.line) + column]
+        except (tokenize.TokenError, SyntaxError):
+            pass
+        # Skip fences in strings we already finished tokenizing.
+        closing = re.compile(rf"(?m)^[ \t]*({fence}`*)[ \t]*\r?$").search(
+            code, fallback_start
+        )
+        return code[: closing.start(1)] if closing else code
 
 
 class StaticNotebookReader(FileReader):
