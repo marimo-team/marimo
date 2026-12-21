@@ -984,6 +984,34 @@ class TestDependsOn:
         )
         assert result is True
 
+    @pytest.mark.parametrize(
+        ("target_package", "expected"),
+        [("mypkg", True), ("mypkg_extra", False)],
+    )
+    def test_depends_on_imported_package_submodule(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        target_package: str,
+        expected: bool,
+    ):
+        monkeypatch.syspath_prepend(tmp_path)
+        package = tmp_path / "mypkg"
+        package.mkdir()
+        (package / "__init__.py").touch()
+        app = tmp_path / "app.py"
+        app.write_text("import mypkg\n")
+
+        src = types.ModuleType("app")
+        src.__file__ = str(app)
+        target = types.ModuleType(f"{target_package}.utils")
+        target.__file__ = str(tmp_path / target_package / "utils.py")
+
+        result = _depends_on(
+            src, {target}, {target.__file__}, set(), ModuleReloader()
+        )
+        assert result is expected
+
     def test_depends_on_no_dependency(self):
         """Test _depends_on returns False when no dependency"""
         src_module = types.ModuleType("src")
