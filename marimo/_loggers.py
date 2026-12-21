@@ -63,12 +63,15 @@ class _MarimoFileHandler(TimedRotatingFileHandler):
         return super().shouldRollover(record)
 
     def doRollover(self) -> None:
+        rollover_at = self.rolloverAt
         try:
             # Rotation lists old backups before reopening the file.
             Path(self.baseFilename).parent.mkdir(parents=True, exist_ok=True)
             super().doRollover()
         except PermissionError:
-            # Back off without changing rolloverAt, which dates the backup.
+            # Python 3.15 can advance rolloverAt before the rename succeeds.
+            # Retry the original interval so the backup keeps its date.
+            self.rolloverAt = rollover_at
             self._retry_at = int(time.time()) + min(60, self.interval)
 
     def handleError(self, record: logging.LogRecord) -> None:
