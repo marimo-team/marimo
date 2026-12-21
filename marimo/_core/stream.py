@@ -16,6 +16,7 @@ from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from itertools import islice
+from typing import get_args
 
 import msgspec
 from msgspec import UNSET
@@ -23,6 +24,11 @@ from msgspec import UNSET
 from marimo._core import protocol
 
 LOGGER = logging.getLogger(__name__)
+
+# Unwrap the generated Annotated types once, before routing any events.
+_CATALOG_EVENTS = get_args(protocol.CatalogStreamEvent)[0]
+_NOTEBOOK_EVENTS = get_args(protocol.NotebookStreamEvent)[0]
+PROTOCOL_KINDS = frozenset(get_args(get_args(protocol.ObjectKind)[0]))
 
 
 def snapshot_event(
@@ -107,27 +113,9 @@ class RoutedEvent:
         if isinstance(self.event, (protocol.ReadyEvent, protocol.ResetEvent)):
             return False
         if notebook_id is None:
-            return isinstance(
-                self.event,
-                (
-                    protocol.HostEvent,
-                    protocol.ProjectEvent,
-                    protocol.ProjectRemovedEvent,
-                    protocol.NotebookEvent,
-                    protocol.NotebookRemovedEvent,
-                    protocol.RuntimeEvent,
-                    protocol.RuntimeRemovedEvent,
-                    protocol.AttachmentEvent,
-                    protocol.AttachmentRemovedEvent,
-                ),
-            )
-        return self.notebook_id == notebook_id and not isinstance(
-            self.event,
-            (
-                protocol.HostEvent,
-                protocol.ProjectEvent,
-                protocol.ProjectRemovedEvent,
-            ),
+            return isinstance(self.event, _CATALOG_EVENTS)
+        return self.notebook_id == notebook_id and isinstance(
+            self.event, (_NOTEBOOK_EVENTS, ExtensionEvent)
         )
 
     def wanted(
@@ -138,8 +126,10 @@ class RoutedEvent:
             return True
         if kinds is not None:
             kind = event_name(self.event)
-            if isinstance(self.event, protocol.events.RemovalEvent):
-                kind = kind.removesuffix(".removed")
+            if kind not in PROTOCOL_KINDS and not isinstance(
+                self.event, ExtensionEvent
+            ):
+                kind = kind.rsplit(".", 1)[0]
             if kind not in kinds:
                 return False
         return run_id is None or self.run_id == run_id

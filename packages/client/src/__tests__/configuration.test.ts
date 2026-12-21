@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { Client } from "../client.ts";
 import { NotebookClient } from "../notebook/client.ts";
 import { CatalogStreamEvent, NotebookStreamEvent } from "../protocol.ts";
+import { EventStream } from "../transport/stream.ts";
 
 const record = {
   effective_config: { display: { theme: "dark" } },
@@ -17,13 +18,25 @@ const body = {
 };
 
 describe("configuration", () => {
+  const event = {
+    event: "marimo.configuration",
+    data: { "marimo.configuration": record },
+  };
+
   it("publishes configuration only on notebook streams", () => {
-    const event = {
-      event: "marimo.configuration",
-      data: { "marimo.configuration": record },
-    };
     expect(CatalogStreamEvent.safeParse(event).success).toBe(false);
     expect(NotebookStreamEvent.parse(event)).toEqual(event);
+  });
+
+  it.each([
+    ["marimo", 0],
+    ["marimo.configuration", 1],
+  ] as const)("filters configuration events for kinds=%s", (kind, count) => {
+    const stream = new EventStream({ kinds: [kind] }, []);
+    const receive = vi.fn();
+    stream.subscribe(receive);
+    stream.receive(event);
+    expect(receive).toHaveBeenCalledTimes(count);
   });
 
   it("binds notebook updates to the host credentials", async () => {
