@@ -382,7 +382,7 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
                     assert_never(operator)
 
         if filter_expr is not None and group.negate:
-            filter_expr = ~filter_expr
+            filter_expr = ~filter_expr.fill_null(False)
 
         return filter_expr, replace(group, children=tuple(resolved))
 
@@ -398,7 +398,7 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
             return df, transform
 
         if transform.operation == "remove_rows":
-            filter_expr = ~filter_expr
+            filter_expr = ~filter_expr.fill_null(False)
         elif transform.operation != "keep_rows":
             assert_never(transform.operation)
         return df.filter(filter_expr), replace(transform, where=where)

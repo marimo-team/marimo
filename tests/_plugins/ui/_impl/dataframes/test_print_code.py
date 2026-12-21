@@ -2085,3 +2085,47 @@ class TestCombinedTransforms:
 
         self._test_transforms(pd_df, transforms)
         self._test_transforms(pl_df, transforms)
+
+
+def test_remove_rows_preserves_nulls_polars_runtime_and_codegen() -> None:
+    import polars as pl
+    from marimo._plugins.ui._impl.dataframes.transforms.apply import apply_transforms_to_df
+    from marimo._plugins.ui._impl.dataframes.transforms.print_code import python_print_polars
+    from marimo._plugins.ui._impl.dataframes.transforms.types import (
+        FilterCondition,
+        FilterGroup,
+        FilterRowsTransform,
+        TransformType,
+    )
+
+    df = pl.DataFrame(
+        {
+            "customer": ["Ann", "Bob", "Cid", "Dee", "Eve"],
+            "amount": [10.0, None, 20.0, 30.0, 10.0],
+        }
+    )
+    for op, val, expected_customers in [
+        ("==", 10.0, ["Bob", "Cid", "Dee"]),
+        (">", 20.0, ["Ann", "Bob", "Cid", "Eve"]),
+    ]:
+        t = FilterRowsTransform(
+            type=TransformType.FILTER_ROWS,
+            operation="remove_rows",
+            where=FilterGroup(
+                type="group",
+                operator="and",
+                children=(
+                    FilterCondition(
+                        type="condition",
+                        column_id="amount",
+                        operator=op,  # type: ignore[arg-type]
+                        value=val,
+                    ),
+                ),
+            ),
+        )
+        runtime = apply_transforms_to_df(df, t)
+        code = python_print_polars("df", ["customer", "amount"], t)
+        generated = eval(code, {"df": df, "pl": pl})  # noqa: S307
+        assert runtime["customer"].to_list() == expected_customers
+        assert generated["customer"].to_list() == expected_customers
