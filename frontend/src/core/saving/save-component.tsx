@@ -1,6 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { useAtom, useAtomValue, useStore } from "jotai";
+import { useAtomValue, useStore } from "jotai";
 import { SaveIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { FilenameInput } from "@/components/editor/header/filename-input";
@@ -52,26 +52,37 @@ export function enqueueNotebookSave<T>(save: () => Promise<T>): Promise<T> {
   return result;
 }
 
-function useWasmEditor(
-  connected: boolean,
-  save: (userInitiated: boolean) => Promise<boolean>,
-) {
-  const host = useAtomValue(wasmHostAtom);
+/** Keep hosted editors connected even when the embedding page hides the controls. */
+export function NotebookPersistence() {
   const store = useStore();
+  const host = useAtomValue(wasmHostAtom);
+  const connection = useAtomValue(connectionAtom);
+  const connected = connection.state === ConnectionState.OPEN;
+  const needsSave = useAtomValue(needsSaveAtom);
+  const { saveNotebook, saveIfNotebookIsPersistent } = useSaveNotebook();
+
+  useAutoSave({
+    onSave: saveIfNotebookIsPersistent,
+    needsSave,
+    version: useAtomValue(documentVersionAtom),
+    workspaceVersion: useAtomValue(workspaceVersionAtom),
+    connStatus: connection,
+    config: useAtomValue(autoSaveConfigAtom),
+    canEdit: useAtomValue(canEditAtom),
+  });
+
   useEffect(() => {
     if (!host || !connected) {
       return;
     }
     const disconnect = host.connect?.({
       async flush() {
-        if (!(await save(false)) || store.get(needsSaveAtom)) {
+        if (!(await saveNotebook(false)) || store.get(needsSaveAtom)) {
           throw new Error("The latest notebook changes have not been saved");
         }
       },
-      snapshot: () =>
-        enqueueNotebookSave(() =>
-          PyodideBridge.INSTANCE.snapshot(getSerializedLayout()),
-        ),
+      // Recovery must remain available while the host is waiting on storage.
+      snapshot: () => PyodideBridge.INSTANCE.snapshot(getSerializedLayout()),
     });
     const report = () => host.onDirtyChange?.(store.get(needsSaveAtom));
     const unsubscribe = store.sub(needsSaveAtom, report);
@@ -80,32 +91,25 @@ function useWasmEditor(
       unsubscribe();
       disconnect?.();
     };
-  }, [connected, host, save, store]);
+  }, [connected, host, saveNotebook, store]);
+
+  useEventListener(window, "beforeunload", (event) => {
+    if (needsSave) {
+      event.preventDefault();
+      // Older browsers also require returnValue.
+      event.returnValue =
+        "You have unsaved changes. Are you sure you want to leave?";
+    }
+  });
+  return null;
 }
 
 export const SaveComponent = () => {
   const filename = useFilename();
   const needsSave = useAtomValue(needsSaveAtom);
   const connection = useAtomValue(connectionAtom).state;
-  const { saveOrNameNotebook, saveIfNotebookIsPersistent, saveNotebook } =
-    useSaveNotebook();
-  useWasmEditor(connection === ConnectionState.OPEN, saveNotebook);
-  useAutoSaveNotebook({ onSave: saveIfNotebookIsPersistent });
-
+  const { saveOrNameNotebook } = useSaveNotebook();
   useAutoExport();
-
-  // Add beforeunload event listener to prevent accidental closing when there are unsaved changes
-  useEventListener(window, "beforeunload", (event) => {
-    // Only prevent unload if we have unsaved changes
-    if (needsSave) {
-      // Standard way to show a confirmation dialog before closing
-      event.preventDefault();
-      // Required for older browsers
-      event.returnValue =
-        "You have unsaved changes. Are you sure you want to leave?";
-      return event.returnValue;
-    }
-  });
 
   const handleSaveClick = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.preventDefault();
@@ -141,13 +145,11 @@ export function useSaveNotebook() {
   const updateFilename = useUpdateFilename();
   const store = useStore();
 
-  // Save the notebook the host has a file for.
   const saveNotebook = useEvent((userInitiated: boolean) =>
     enqueueNotebookSave(async () => {
       const connection = store.get(connectionAtom);
       const autoSaveConfig = store.get(autoSaveConfigAtom);
 
-      // Don't save if we are not connected to a kernel
       if (connection.state !== ConnectionState.OPEN) {
         openAlert("Failed to save notebook: not connected to a kernel.");
         return false;
@@ -269,25 +271,6 @@ export function isNamedPersistentFile(
     // Windows
     !filename.includes("AppData\\Local\\Temp")
   );
-}
-
-export function useAutoSaveNotebook(opts: { onSave: () => void }) {
-  const autoSaveConfig = useAtomValue(autoSaveConfigAtom);
-  const canEdit = useAtomValue(canEditAtom);
-  const [connection] = useAtom(connectionAtom);
-  const needsSave = useAtomValue(needsSaveAtom);
-  const version = useAtomValue(documentVersionAtom);
-  const workspaceVersion = useAtomValue(workspaceVersionAtom);
-
-  useAutoSave({
-    onSave: opts.onSave,
-    needsSave: needsSave,
-    version,
-    workspaceVersion,
-    connStatus: connection,
-    config: autoSaveConfig,
-    canEdit,
-  });
 }
 
 const SaveDialog = (props: {

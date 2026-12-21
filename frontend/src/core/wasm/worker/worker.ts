@@ -208,14 +208,10 @@ const requestHandler = createRPCRequestHandler({
       try {
         notebook.set_persistence(async (contents, filename) => {
           if (hosted) {
-            await hosted.persist(contents, (snapshot) =>
-              rpc.proxy.request.persistNotebook(snapshot),
-            );
-            return;
+            return hosted.persist(contents, rpc.proxy.request.persistNotebook);
           }
           // Keep file operations in the execution worker from syncing stale source.
-          self.pyodide.FS.writeFile(filename, contents);
-          self.pyodide.FS.writeFile(WasmFileSystem.NOTEBOOK_FILENAME, contents);
+          WasmFileSystem.writeBrowserNotebook(self.pyodide, filename, contents);
           await rpc.proxy.request.persistNotebook({ filename, contents });
         });
         // Host runs name cells, so the worker loads their imports itself.

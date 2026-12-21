@@ -34,6 +34,18 @@ export const WasmFileSystem = {
   persistFilesToRemote: async (pyodide: PyodideInterface) => {
     await syncFileSystem(pyodide, false);
   },
+  // Browser storage keeps notebook.py as a copy of the last named notebook.
+  writeBrowserNotebook(
+    pyodide: PyodideInterface,
+    filename: string,
+    contents: string,
+  ) {
+    const fs = getFS(pyodide);
+    fs.writeFile(filename, contents);
+    if (filename !== NOTEBOOK_FILENAME) {
+      fs.writeFile(NOTEBOOK_FILENAME, contents);
+    }
+  },
   readNotebook: (pyodide: PyodideInterface) => {
     const FS = getFS(pyodide);
     const absPath = `${HOME_DIR}/${NOTEBOOK_FILENAME}`;

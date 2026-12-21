@@ -1,6 +1,7 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { WasmSnapshot } from "../host";
 import { Deferred } from "@/utils/Deferred";
 import { atom } from "jotai";
 
@@ -26,10 +27,7 @@ const {
   mockNotebookCall: vi.fn(),
   mockSetNotebookLayout: vi.fn(),
   parentRequests: {} as {
-    persistNotebook?: (snapshot: {
-      filename: string;
-      contents: string;
-    }) => Promise<void>;
+    persistNotebook?: (snapshot: WasmSnapshot) => Promise<null>;
   },
   mockStartSession: vi.fn(),
   mockBootstrap: vi.fn(),
@@ -144,8 +142,6 @@ describe("PyodideBridge.readCode", () => {
 
   it("reads from notebookFileStore in read mode", async () => {
     store.set(initialModeAtom, "read");
-    // Trigger getSaveWorker — it reads the current mode and returns a stub
-    // whose readNotebook delegates to notebookFileStore.
     rpcListeners.initialized();
     mockNotebookReadFile.mockResolvedValue(
       "import numpy as np\nprint(np.__version__)",
@@ -171,8 +167,6 @@ describe("PyodideBridge.readCode", () => {
 
   it("does not call notebookFileStore in edit mode", async () => {
     store.set(initialModeAtom, "edit");
-    // getSaveWorker in edit mode creates a real worker (mocked); readNotebook
-    // goes to the RPC proxy, not notebookFileStore.
     rpcListeners.initialized();
 
     await PyodideBridge.INSTANCE.readCode();
@@ -647,7 +641,7 @@ it("isolates a hosted notebook from browser storage and waits for its host", asy
   const persist = vi
     .fn()
     .mockReturnValueOnce(durable.promise)
-    .mockRejectedValueOnce(new Error("conflict"));
+    .mockRejectedValueOnce("conflict");
   store.set(initialModeAtom, "edit");
   store.set(codeAtom, initial.contents);
   store.set(filenameAtom, initial.filename);
@@ -683,7 +677,7 @@ it("isolates a hosted notebook from browser storage and waits for its host", asy
     await saving;
     await expect(
       parentRequests.persistNotebook!({ ...snapshot, contents: "x = 2" }),
-    ).rejects.toThrow("conflict");
+    ).rejects.toThrow(new Error("conflict"));
     expect(await bridge.readCode()).toEqual({ contents: "x = 1" });
     expect(mockWriteNotebook).not.toHaveBeenCalled();
     for (const storage of [notebookFileStore, fallbackFileStore]) {
@@ -695,5 +689,21 @@ it("isolates a hosted notebook from browser storage and waits for its host", asy
     store.set(wasmHostAtom, undefined);
     store.set(filenameAtom, null);
     store.set(codeAtom, undefined);
+  }
+});
+
+it("reports startup failures that never reach the execution worker", async () => {
+  store.set(initialModeAtom, "edit");
+  try {
+    const bridge = PyodideBridge.INSTANCE;
+    mockStartSession.mockRejectedValueOnce(
+      new DOMException("Invalid workspace", "DataCloneError"),
+    );
+    rpcListeners.ready();
+    await expect(bridge.initialized.promise).rejects.toThrow(
+      "Invalid workspace",
+    );
+  } finally {
+    store.set(initialModeAtom, undefined);
   }
 });

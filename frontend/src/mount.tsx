@@ -239,6 +239,7 @@ const mountOptionsSchema = z.object({
    * File stores for persistence
    */
   fileStores: z.array(z.custom<FileStore>()).optional(),
+  /** In WASM, the host owns storage instead of the browser file stores. */
   wasmHost: z
     .custom<WasmHost>(
       (host) =>

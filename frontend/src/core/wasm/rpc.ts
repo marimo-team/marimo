@@ -10,11 +10,9 @@ import type { WasmRuntimeConfig } from "./runtime-config";
 import { TRANSPORT_ID } from "./worker/constants";
 import type { WasmSnapshot } from "./host";
 
-export type PersistNotebookRequest = WasmSnapshot;
-
 export type ParentSchema = RPCSchema<{
   requests: {
-    persistNotebook: { params: PersistNotebookRequest; response: null };
+    persistNotebook: { params: WasmSnapshot; response: null };
   };
   messages: {
     bootstrap: WasmRuntimeConfig;

@@ -7,11 +7,11 @@ import {
   createWorkerParentTransport,
   type RPCSchema,
 } from "rpc-anywhere";
-import { decodeUtf8 } from "@/utils/strings";
 import { Deferred } from "../../../utils/Deferred";
 import { prettyError } from "../../../utils/errors";
 import { Logger } from "../../../utils/Logger";
-import type { ParentSchema, PersistNotebookRequest } from "../rpc";
+import type { WasmSnapshot } from "../host";
+import type { ParentSchema } from "../rpc";
 import type { WasmRuntimeConfig } from "../runtime-config";
 import { TRANSPORT_ID } from "./constants";
 import { WasmFileSystem } from "./fs";
@@ -31,11 +31,9 @@ const runtimeConfig = new Deferred<WasmRuntimeConfig>();
 // Initialize
 async function loadPyodideAndPackages() {
   try {
-    // Import pyodide
     const config = await runtimeConfig.promise;
     const pyodideVersion = getPyodideVersion(config.version);
 
-    // Bootstrap the controller
     const controller = await getController(config.version);
     self.controller = controller;
     self.pyodide = await controller.bootstrap({
@@ -43,7 +41,6 @@ async function loadPyodideAndPackages() {
       pyodideVersion: pyodideVersion,
     });
 
-    // Mount the filesystem
     await controller.mountFilesystem?.({
       code: "",
       filename: null,
@@ -60,28 +57,21 @@ const pyodideReadyPromise = loadPyodideAndPackages();
 
 // Handle RPC requests
 const requestHandler = createRPCRequestHandler({
-  readFile: async (filename: string) => {
-    await pyodideReadyPromise; // Make sure loading is done
-    const file = decodeUtf8(self.pyodide.FS.readFile(filename));
-    return file;
-  },
   readNotebook: async () => {
-    await pyodideReadyPromise; // Make sure loading is done
+    await pyodideReadyPromise;
     return WasmFileSystem.readNotebook(self.pyodide);
   },
-  writeNotebook: async ({ filename, contents }: PersistNotebookRequest) => {
+  writeNotebook: async ({ filename, contents }: WasmSnapshot) => {
     await pyodideReadyPromise;
     const directory = filename.substring(0, filename.lastIndexOf("/"));
     if (directory) {
       self.pyodide.FS.mkdirTree(directory);
     }
-    self.pyodide.FS.writeFile(filename, contents);
-    self.pyodide.FS.writeFile(WasmFileSystem.NOTEBOOK_FILENAME, contents);
+    WasmFileSystem.writeBrowserNotebook(self.pyodide, filename, contents);
     await WasmFileSystem.persistFilesToRemote(self.pyodide);
   },
 });
 
-// create the iframe's schema
 export type SaveWorkerSchema = RPCSchema<
   {
     messages: {
