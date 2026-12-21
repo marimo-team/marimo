@@ -6,6 +6,12 @@ marimo is committed to providing a secure environment for notebook development a
 
 We provide security patches for the latest stable release only. We encourage all users to stay on the latest version.
 
+## Opening notebooks and projects
+
+Only open projects you trust. marimo may load [project configuration](https://docs.marimo.io/security/#project-files) and use files included in the project.
+
+When reporting a vulnerability, please provide a reproduction with just the notebook in an otherwise clean directory.
+
 ## Reporting a Vulnerability
 
 To report a security vulnerability, [please draft an advisory through
