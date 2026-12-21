@@ -334,8 +334,6 @@ def sql_type_to_data_type(type_str: str) -> DataType:
         return "time"
     elif "bool" in type_str:
         return "boolean"
-    elif any(x in type_str for x in ("char", "text")):
-        return "string"
     else:
         return "string"
 
