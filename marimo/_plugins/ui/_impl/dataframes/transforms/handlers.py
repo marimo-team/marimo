@@ -668,8 +668,7 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
                 "Pivot transform requires at least one index column and or value column."
             )
 
-        schema = df.collect_schema()
-        columns = schema.names()
+        columns = df.collect_schema().names()
         if not transform.index_column_ids:
             index_columns = list(
                 filter(
@@ -703,46 +702,67 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
             .collect()
         )
 
-        # Use the backend's null semantics (e.g. pandas NA, NaT and NaN).
+        # pandas can return distinct None, NaN and NA labels for one null group.
         nulls = raw_pivot_columns.select(nw.all().is_null())
-        masked_values = []
-        aggs = []
-        for row, is_null in zip(
-            raw_pivot_columns.rows(), nulls.rows(), strict=True
-        ):
+        labels = dict.fromkeys(
+            tuple(
+                None if missing else value
+                for value, missing in zip(row, flags, strict=True)
+            )
+            for row, flags in zip(
+                raw_pivot_columns.rows(), nulls.rows(), strict=True
+            )
+        )
+        used = {value for row in labels for value in row}
+        null_label = "None"
+        while null_label in used:
+            null_label += "_"
+
+        # Narwhals joins do not match nulls. Dense ranks start at one, so zero
+        # can represent missing keys without changing the original index.
+        join_keys = list(index_columns)
+        temporary = []
+        counts = (
+            df.select(nw.col(*index_columns).null_count()).collect().row(0)
+        )
+        for i, count in enumerate(counts):
+            if count:
+                key = f"__marimo_pivot_{i}"
+                while key in columns:
+                    key += "_"
+                df = df.with_columns(
+                    nw.col(index_columns[i])
+                    .rank("dense")
+                    .fill_null(0)
+                    .alias(key)
+                )
+                join_keys[i] = key
+                temporary.append(key)
+
+        result = df.select(*index_columns, *temporary).unique(subset=join_keys)
+        for row in labels:
             label = "_".join(
-                "None" if missing else str(value)
-                for value, missing in zip(row, is_null, strict=True)
+                null_label if value is None else str(value) for value in row
             )
             mask = nw.all_horizontal(
                 [
-                    nw.col(key).is_null() if missing else nw.col(key) == value
-                    for key, value, missing in zip(
-                        transform.column_ids, row, is_null, strict=True
+                    nw.col(key).is_null()
+                    if value is None
+                    else nw.col(key) == value
+                    for key, value in zip(
+                        transform.column_ids, row, strict=True
                     )
                 ],
                 ignore_nulls=False,
             )
+            aggs = []
             for value_column in value_columns:
-                name = f"{value_column}_{label}_{transform.aggregation}"
-                expr = nw.col(name)
+                expr = nw.col(value_column).alias(
+                    f"{value_column}_{label}_{transform.aggregation}"
+                )
                 if transform.aggregation == "count":
-                    # Count matching rows even when the value itself is null.
-                    masked_values.append(nw.when(mask).then(1).alias(name))
-                    aggs.append(expr.count())
-                    continue
-
-                masked = nw.when(mask).then(nw.col(value_column))
-                if (
-                    transform.aggregation == "sum"
-                    and schema[value_column].is_integer()
-                ):
-                    # A null would promote pandas integers to floats before summing.
-                    masked_values.append(masked.otherwise(0).alias(name))
-                else:
-                    masked_values.append(masked.alias(name))
-
-                if transform.aggregation == "sum":
+                    aggs.append(expr.len())
+                elif transform.aggregation == "sum":
                     aggs.append(expr.sum())
                 elif transform.aggregation == "mean":
                     aggs.append(expr.mean())
@@ -757,12 +777,11 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
                         f"Unsupported aggregation function: {transform.aggregation}"
                     )
 
-        # Group once so null index keys never have to match across joins.
-        result = (
-            df.select(*index_columns, *masked_values)
-            .group_by(*index_columns)
-            .agg(*aggs)
-        )
+            part = df.filter(mask).group_by(*join_keys).agg(*aggs)
+            result = result.join(part, on=join_keys, how="left")
+
+        if temporary:
+            result = result.drop(*temporary)
         if transform.aggregation in {"count", "sum"}:
             result = result.with_columns(
                 nw.exclude(*index_columns).fill_null(0)

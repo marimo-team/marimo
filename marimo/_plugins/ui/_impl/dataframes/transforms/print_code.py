@@ -68,6 +68,15 @@ def _pandas_comparison_literal(value: object) -> str:
     return _as_literal(value)
 
 
+def _pivot_null_label(rows: str) -> str:
+    return (
+        f"_pivot_labels = {{v for row in {rows} for v in row if isinstance(v, str)}}\n"
+        '_pivot_null = "None"\n'
+        "while _pivot_null in _pivot_labels:\n"
+        '    _pivot_null += "_"'
+    )
+
+
 def python_print_pandas(
     df_name: str, all_columns: list[str], transform: Transform
 ) -> str:
@@ -303,20 +312,24 @@ def python_print_pandas(
 
         # pivot_table(dropna=False) creates a Cartesian product of multi-key axes.
         pivot_agg = "len" if agg_func == "count" else _as_literal(agg_func)
-        fill = ", fill_value=0" if agg_func in ("count", "sum") else ""
+        fill = ".fillna(0)" if agg_func in ("count", "sum") else ""
         pivot_code = (
             f"{df_name}.groupby({index_columns} + {labels}, dropna=False, observed=True)"
-            f"[{value_columns}].agg({pivot_agg}).unstack({labels}{fill})"
+            f"[{value_columns}].agg({pivot_agg}).unstack({labels}){fill}"
+        )
+        null_label = _pivot_null_label(
+            f"(col[1:] for col in {df_name}.columns)"
         )
         flatten_columns_code = (
-            f"{df_name}.columns = {df_name}.columns.to_frame(index=False)"
-            f'.astype("string").fillna("None").agg("_".join, axis=1) + "_{agg_func}"'
+            f"{df_name}.columns = {df_name}.columns.map("
+            "lambda col, null=_pivot_null, isna=pd.isna: "
+            f'"_".join(null if isna(v) else str(v) for v in col) + "_{agg_func}")'
         )
         reset_index_code = (
             f"{df_name} = {df_name}.reset_index()"
             f'.sort_values({index_columns}, na_position="first", ignore_index=True)'
         )
-        return f"{pivot_code}\n{flatten_columns_code}\n{reset_index_code}"
+        return f"{pivot_code}\n{null_label}\n{flatten_columns_code}\n{reset_index_code}"
 
     assert_never(transform.type)
 
@@ -593,9 +606,14 @@ def python_print_polars(
             f"aggregate_function={_as_literal(transform.aggregation) if transform.aggregation != 'count' else _as_literal('len')}",
         )
         # A null component would otherwise erase the rest of a composite label.
+        null_label = _pivot_null_label(
+            f"{df_name}.select({labels}).unique().rows()"
+        )
         pivot_code = (
-            f"{df_name}.with_columns(pl.col({labels})"
-            f'.cast(pl.String).fill_null("None")).pivot({args}).sort(by={index_column_ids})'
+            f"{df_name}.with_columns(pl.col({labels}).cast(pl.String))\n"
+            f"{null_label}\n"
+            f"{df_name} = {df_name}.with_columns(pl.col({labels}).fill_null(_pivot_null))"
+            f".pivot({args}).sort(by={index_column_ids})"
         )
         # Fill NaN with 0 for count/sum aggregations AFTER pivot to match narwhals behavior
         # Only fill numeric columns (not index columns which retain original types)

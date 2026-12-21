@@ -2090,6 +2090,44 @@ class TestCombinedTransforms:
         )
         self._test_transforms(df, Transformations([transform]))
 
+    @pytest.mark.parametrize("backend", ["pandas", "polars"])
+    def test_pivot_null_label_collision(self, backend: str):
+        import pandas as pd
+        import polars as pl
+
+        data = {"i": [1, 1], "k": [None, "None"], "v": [7, 10]}
+        df = pd.DataFrame(data) if backend == "pandas" else pl.DataFrame(data)
+        transform = PivotTransform(
+            TransformType.PIVOT, ["k"], ["i"], ["v"], "sum"
+        )
+        select = SelectColumnsTransform(
+            TransformType.SELECT_COLUMNS, ["v_None_sum", "v_None__sum"]
+        )
+        self._test_transforms(df, Transformations([transform, select]))
+
+    def test_pivot_datetime_then_select(self):
+        import pandas as pd
+
+        df = pd.DataFrame(
+            {
+                "i": [1, 1],
+                "k": pd.date_range("2020-01-01", periods=2),
+                "v": [1, 2],
+            }
+        )
+        transforms = Transformations(
+            [
+                PivotTransform(
+                    TransformType.PIVOT, ["k"], ["i"], ["v"], "sum"
+                ),
+                SelectColumnsTransform(
+                    TransformType.SELECT_COLUMNS,
+                    ["i", "v_2020-01-01 00:00:00_sum"],
+                ),
+            ]
+        )
+        self._test_transforms(df, transforms)
+
     def test_pivot_count_fills_null_with_zero(self):
         """Test that pivot with count aggregation fills null values with 0.
 

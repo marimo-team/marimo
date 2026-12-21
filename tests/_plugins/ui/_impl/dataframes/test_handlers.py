@@ -2262,6 +2262,73 @@ class TestTransformHandler:
         )
 
     @staticmethod
+    @pytest.mark.parametrize(
+        "df",
+        create_test_dataframes(
+            {"i": [1, 1], "k": ["None", None], "v": [10, 7]},
+            include=["pandas", "polars"],
+        ),
+    )
+    def test_pivot_distinguishes_null_from_literal(df: DataFrameType) -> None:
+        transform = PivotTransform(
+            TransformType.PIVOT, ["k"], ["i"], ["v"], "sum"
+        )
+        result = collect_df(apply(df, transform))
+        assert result["v_None_sum"][0] == 10
+        assert result["v_None__sum"][0] == 7
+
+    @staticmethod
+    def test_pivot_mixed_missing_labels() -> None:
+        df = pd.DataFrame(
+            {
+                "i": [1, 1, 1],
+                "k": pd.Series([None, float("nan"), pd.NA], dtype=object),
+                "v": [1, 2, 3],
+            }
+        )
+        transform = PivotTransform(
+            TransformType.PIVOT, ["k"], ["i"], ["v"], "sum"
+        )
+        result = collect_df(apply(df, transform))
+        assert result.rows() == [(1, 6)]
+
+    @staticmethod
+    @pytest.mark.parametrize("aggregation", ["min", "max"])
+    def test_pivot_preserves_extrema(aggregation: Aggregation) -> None:
+        df = pd.DataFrame(
+            {
+                "i": [1, 1],
+                "k": ["a", "b"],
+                "n": [2**53 + 1, 2**53 + 3],
+                "s": pd.Series(["x", "y"], dtype=object),
+            }
+        )
+        transform = PivotTransform(
+            TransformType.PIVOT, ["k"], ["i"], ["n", "s"], aggregation
+        )
+        result = collect_df(apply(df, transform))
+        for label, number, string in zip(df.k, df.n, df.s, strict=True):
+            assert int(result[f"n_{label}_{aggregation}"][0]) == number
+            assert result[f"s_{label}_{aggregation}"][0] == string
+
+    @staticmethod
+    def test_pivot_boolean_sums_are_integers() -> None:
+        df = pd.DataFrame(
+            {
+                "i": [1, 1, 1, 2, 2],
+                "k": ["a", "b", "a", "b", "a"],
+                "v": [True, True, True, False, True],
+            }
+        )
+        transform = PivotTransform(
+            TransformType.PIVOT, ["k"], ["i"], ["v"], "sum"
+        )
+        result = collect_df(apply(df, transform))
+        assert result.rows() == [(1, 2, 1), (2, 1, 0)]
+        assert result["v_a_sum"].dtype.is_integer()
+        assert result["v_b_sum"].dtype.is_integer()
+
+    @staticmethod
     def test_pivot_count_preserves_boolean_index_dtype() -> None:
         """fill_null(0) on value columns must not alter boolean index dtypes."""
         import polars as pl
