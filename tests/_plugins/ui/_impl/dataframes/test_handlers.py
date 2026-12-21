@@ -36,6 +36,7 @@ from marimo._plugins.ui._impl.dataframes.transforms.types import (
     Transform,
     Transformations,
     TransformType,
+    UniqueKeep,
     UniqueTransform,
 )
 from marimo._plugins.ui._impl.tables.narwhals_table import (
@@ -1609,6 +1610,28 @@ class TestTransformHandler:
         assert_frame_equal(result, expected)
 
     @staticmethod
+    @pytest.mark.parametrize("drop_na", [True, False])
+    @pytest.mark.parametrize(
+        "df",
+        create_test_dataframes(
+            {"A": ["x", None, "y"], "B": ["a", "b", None], "C": [None, 2, 3]},
+            include=["pandas", "polars", "pyarrow", "ibis", "duckdb"],
+        ),
+    )
+    def test_group_by_drop_na(df: DataFrameType, drop_na: bool) -> None:
+        transform = GroupByTransform(
+            type=TransformType.GROUP_BY,
+            column_ids=["A", "B"],
+            drop_na=drop_na,
+            aggregation="count",
+            aggregation_column_ids=["C"],
+        )
+        result = collect_df(apply(df, transform))
+        assert sorted(result["C_count"].to_list()) == (
+            [0] if drop_na else [0, 1, 1]
+        )
+
+    @staticmethod
     @pytest.mark.parametrize(
         ("df", "expected"),
         [
@@ -1919,73 +1942,59 @@ class TestTransformHandler:
 
     @staticmethod
     @pytest.mark.parametrize(
-        (
-            "df",
-            "expected_first",
-            "expected_last",
-            "expected_none",
-            "expected_any",
+        "df",
+        create_test_dataframes(
+            {"A": ["b", "a", "c", "a", "b"], "B": [1, 2, 3, 4, 5]},
         ),
+    )
+    @pytest.mark.parametrize(
+        ("keep", "expected"),
         [
-            *[
-                (df, exp_first, exp_last, exp_none, exp_any)
-                for df, exp_first, exp_last, exp_none, exp_any in zip(
-                    create_test_dataframes(
-                        {"A": ["a", "a", "b", "b", "c"], "B": [1, 2, 3, 4, 5]},
-                    ),
-                    create_test_dataframes(
-                        {"A": ["a", "b", "c"], "B": [1, 3, 5]},
-                    ),
-                    create_test_dataframes(
-                        {"A": ["a", "b", "c"], "B": [2, 4, 5]},
-                    ),
-                    create_test_dataframes(
-                        {"A": ["c"], "B": [5]},
-                    ),
-                    create_test_dataframes(
-                        {"A": ["a", "b", "c"], "B": [1, 3, 5]},
-                    ),
-                    strict=False,
-                )
-            ],
+            ("first", [("b", 1), ("a", 2), ("c", 3)]),
+            ("last", [("c", 3), ("a", 4), ("b", 5)]),
+            ("none", [("c", 3)]),
         ],
     )
     def test_unique(
-        df: DataFrameType,
-        expected_first: DataFrameType,
-        expected_last: DataFrameType,
-        expected_none: DataFrameType,
-        expected_any: DataFrameType,
+        df: DataFrameType, keep: UniqueKeep, expected: list[tuple[str, int]]
     ) -> None:
-        for keep, expected in [
-            ("first", expected_first),
-            ("last", expected_last),
-            ("none", expected_none),
-        ]:
-            transform = UniqueTransform(
-                type=TransformType.UNIQUE, column_ids=["A"], keep=keep
-            )
-            result = apply(df, transform)
-            # Order may not be preserved across backends, sort before comparing
-            nw_result = collect_df(result)
-            nw_expected = collect_df(expected)
-            assert_frame_equal(
-                nw_expected.sort("A"),
-                nw_result.sort("A"),
-            )
+        transform = UniqueTransform(
+            type=TransformType.UNIQUE, column_ids=["A"], keep=keep
+        )
+        rows = collect_df(apply(df, transform)).rows()
+        if nw.dependencies.is_ibis_table(df):
+            # SQL relations have no intrinsic row order.
+            assert sorted(rows) == sorted(expected)
+        else:
+            assert rows == expected
 
+    @staticmethod
+    @pytest.mark.parametrize("keep", ["first", "last"])
+    def test_unique_requests_stable_order(keep: UniqueKeep) -> None:
+        # Unordered Polars results can match input order by chance.
+        df = Mock(spec=nw.LazyFrame)
+        transform = UniqueTransform(
+            type=TransformType.UNIQUE, column_ids=["A"], keep=keep
+        )
+        NarwhalsTransformHandler.handle_unique(df, transform)
+        df.collect.return_value.unique.assert_called_once_with(
+            subset=["A"], keep=keep, maintain_order=True
+        )
+
+    @staticmethod
+    @pytest.mark.parametrize(
+        "df",
+        create_test_dataframes(
+            {"A": ["a", "a", "b", "b", "c"], "B": [1, 2, 3, 4, 5]},
+        ),
+    )
+    def test_unique_any(df: DataFrameType) -> None:
         transform = UniqueTransform(
             type=TransformType.UNIQUE, column_ids=["A"], keep="any"
         )
         result = apply(df, transform)
-        # For "any" mode, order is not guaranteed, so sort both before comparing
-        nw_result = collect_df(result)
-        nw_expected = collect_df(expected_any)
-        assert_frame_equal(
-            nw_expected.sort("A"),
-            nw_result.sort("A"),
-        )
         assert type(result) is type(df)
+        assert sorted(collect_df(result)["A"].to_list()) == ["a", "b", "c"]
 
     @staticmethod
     @pytest.mark.parametrize(

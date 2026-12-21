@@ -222,7 +222,10 @@ def python_print_pandas(
         # If aggregation_columns is empty after filtering, just return unique grouped columns
         # This matches narwhals behavior when agg() is called with empty list
         if not aggregation_columns:
-            return f"{df_name}[{_list_of_strings(column_ids)}].drop_duplicates().reset_index(drop=True)"
+            keys = f"{df_name}[{_list_of_strings(column_ids)}]"
+            if drop_na:
+                keys += ".dropna()"
+            return f"{keys}.drop_duplicates().reset_index(drop=True)"
 
         # If specific aggregation columns are provided, only aggregate those and rename explicitly.
         agg_dict = ", ".join(
@@ -510,6 +513,10 @@ def python_print_polars(
                 aggs.append(
                     f"pl.col({col_ref}).max().alias({_as_literal(agg_alias)})"
                 )
+        if transform.drop_na:
+            df_name = (
+                f"{df_name}.drop_nulls(subset={_list_of_strings(column_ids)})"
+            )
         group_cols = [f"pl.col({_as_literal(col)})" for col in column_ids]
         return f"{df_name}.group_by([{', '.join(group_cols)}], maintain_order=True).agg([{', '.join(aggs)}])"
 
@@ -550,7 +557,14 @@ def python_print_polars(
 
     elif transform.type == TransformType.UNIQUE:
         column_ids = transform.column_ids
-        return f"{df_name}.unique(subset={_list_of_strings(column_ids)}, keep={_as_literal(transform.keep)})"
+        args = _args_list(
+            f"subset={_list_of_strings(column_ids)}",
+            f"keep={_as_literal(transform.keep)}",
+            "maintain_order=True"
+            if transform.keep in ("first", "last")
+            else "",
+        )
+        return f"{df_name}.unique({args})"
 
     elif transform.type == TransformType.PIVOT:
         if not transform.index_column_ids:
@@ -804,6 +818,8 @@ def python_print_ibis(
             aggs.append(
                 f"{_as_literal(agg_alias)} : {df_name}[{_as_literal(column_id)}].{aggregation}()"
             )
+        if transform.drop_na:
+            df_name = f"{df_name}.drop_null({_list_of_strings(column_ids)})"
         return f"{df_name}.group_by({_list_of_strings(column_ids)}).aggregate(**{{{','.join(aggs)}}})"
 
     elif transform.type == TransformType.SELECT_COLUMNS:

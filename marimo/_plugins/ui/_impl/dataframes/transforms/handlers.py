@@ -437,7 +437,9 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
             else:
                 assert_never(agg_func)
 
-        return df.group_by(transform.column_ids).agg(aggs)
+        return df.group_by(
+            transform.column_ids, drop_null_keys=transform.drop_na
+        ).agg(aggs)
 
     @staticmethod
     def handle_aggregate(
@@ -629,10 +631,12 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
         if keep == "any" or keep == "none":
             return df.unique(subset=transform.column_ids, keep=keep)
         if keep == "first" or keep == "last":
-            # Note: narwhals unique requires collecting first for unique with keep "first/last
+            # Narwhals needs an eager frame to preserve input order.
             return (
                 df.collect()
-                .unique(subset=transform.column_ids, keep=keep)
+                .unique(
+                    subset=transform.column_ids, keep=keep, maintain_order=True
+                )
                 .lazy()
             )
         assert_never(keep)
