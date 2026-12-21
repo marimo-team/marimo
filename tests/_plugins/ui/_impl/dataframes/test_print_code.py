@@ -2085,3 +2085,32 @@ class TestCombinedTransforms:
 
         self._test_transforms(pd_df, transforms)
         self._test_transforms(pl_df, transforms)
+
+
+def test_unique_maintains_order_polars_runtime_and_codegen() -> None:
+    import polars as pl
+    from marimo._plugins.ui._impl.dataframes.transforms.apply import apply_transforms_to_df
+    from marimo._plugins.ui._impl.dataframes.transforms.print_code import python_print_polars
+    from marimo._plugins.ui._impl.dataframes.transforms.types import TransformType, UniqueTransform
+
+    df = pl.DataFrame(
+        {
+            "patient": ["p0", "p0", "p1", "p2", "p3"],
+            "visit": ["v0", "v0b", "v1", "v2", "v3"],
+        }
+    )
+    for keep in ("first", "last", "any", "none"):
+        t = UniqueTransform(
+            type=TransformType.UNIQUE,
+            column_ids=["patient"],
+            keep=keep,  # type: ignore[arg-type]
+        )
+        runtime = apply_transforms_to_df(df, t)
+        code = python_print_polars("df", ["patient", "visit"], t)
+        generated = eval(code, {"df": df, "pl": pl})  # noqa: S307
+        assert isinstance(runtime, pl.DataFrame)
+        assert runtime["patient"].to_list() == generated["patient"].to_list()
+        if keep == "none":
+            assert runtime["patient"].to_list() == ["p1", "p2", "p3"]
+        else:
+            assert runtime["patient"].to_list() == ["p0", "p1", "p2", "p3"]

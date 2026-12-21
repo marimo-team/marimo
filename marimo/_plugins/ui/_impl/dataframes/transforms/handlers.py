@@ -626,13 +626,15 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
     @staticmethod
     def handle_unique(df: DataFrame, transform: UniqueTransform) -> DataFrame:
         keep = transform.keep
-        if keep == "any" or keep == "none":
-            return df.unique(subset=transform.column_ids, keep=keep)
-        if keep == "first" or keep == "last":
-            # Note: narwhals unique requires collecting first for unique with keep "first/last
+        if keep in ("any", "none", "first", "last"):
+            # Note: narwhals LazyFrame.unique does not expose maintain_order, so collect first
             return (
                 df.collect()
-                .unique(subset=transform.column_ids, keep=keep)
+                .unique(
+                    subset=transform.column_ids,
+                    keep=keep,
+                    maintain_order=True,
+                )
                 .lazy()
             )
         assert_never(keep)

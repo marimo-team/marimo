@@ -550,7 +550,7 @@ def python_print_polars(
 
     elif transform.type == TransformType.UNIQUE:
         column_ids = transform.column_ids
-        return f"{df_name}.unique(subset={_list_of_strings(column_ids)}, keep={_as_literal(transform.keep)})"
+        return f"{df_name}.unique(subset={_list_of_strings(column_ids)}, keep={_as_literal(transform.keep)}, maintain_order=True)"
 
     elif transform.type == TransformType.PIVOT:
         if not transform.index_column_ids:
