@@ -5,7 +5,7 @@ import io
 import logging
 from contextlib import contextmanager
 from logging.handlers import TimedRotatingFileHandler
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from marimo._utils.log_formatter import LogFormatter
 
@@ -42,33 +42,42 @@ _LOG_FORMATTER = LogFormatter(
 _LOGGERS: dict[str, logging.Logger] = {}
 
 
-class WindowsSafeRotatingFileHandler(TimedRotatingFileHandler):
-    """
-    A Windows-compatible rotating file handler that closes the file
-    before rotation to avoid PermissionError on Windows.
+class ResilientRotatingFileHandler(TimedRotatingFileHandler):
+    """Rotating file handler that creates missing directories and suppresses I/O errors."""
 
-    On Windows, TimedRotatingFileHandler.doRollover() can fail with
-    PermissionError when attempting to rename a file that's still open
-    by another process or handler.
-    """
+    def _open(self) -> Any:  # type: ignore[override]
+        from pathlib import Path
+
+        Path(self.baseFilename).parent.mkdir(parents=True, exist_ok=True)
+        return super()._open()
 
     def doRollover(self) -> None:
-        """
-        Override doRollover to close the stream before rotation on Windows.
-        """
+        from pathlib import Path
+
         if self.stream:
             self.stream.close()
             self.stream = None  # type: ignore[assignment]
         try:
+            Path(self.baseFilename).parent.mkdir(parents=True, exist_ok=True)
             super().doRollover()
-        except PermissionError:
-            # If rotation fails, log the error but don't crash
-            # The log file will continue to grow until the lock is released
+        except OSError:
             pass
         finally:
-            # Reopen the stream
             if self.stream is None:
-                self.stream = self._open()
+                try:
+                    self.stream = self._open()
+                except OSError:
+                    self.stream = None  # type: ignore[assignment]
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            super().emit(record)
+        except OSError:
+            pass
+
+
+class WindowsSafeRotatingFileHandler(ResilientRotatingFileHandler):
+    """Windows-compatible alias preserving SafeRotatingFileHandler behavior."""
 
 
 def log_level_string_to_int(level: str) -> int:
@@ -196,7 +205,7 @@ def _file_handler() -> logging.FileHandler:
     handler_class = (
         WindowsSafeRotatingFileHandler
         if is_windows()
-        else TimedRotatingFileHandler
+        else ResilientRotatingFileHandler
     )
 
     # We log to the same file daily, and keep the last 7 days of logs

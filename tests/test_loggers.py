@@ -220,3 +220,30 @@ def test_file_handler_uses_windows_safe_on_windows(tmp_path: Path):
             # Should not be the Windows-safe subclass on non-Windows
             assert not isinstance(handler, WindowsSafeRotatingFileHandler)
             handler.close()
+
+
+def test_file_handler_recovers_when_log_directory_deleted(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import shutil
+    from marimo._loggers import _file_handler
+
+    log_dir = tmp_path / "vanishing_logs"
+    with patch("marimo._loggers.get_log_directory", return_value=log_dir):
+        handler = _file_handler()
+        try:
+            handler.close()
+            shutil.rmtree(log_dir)
+            assert not log_dir.exists()
+
+            test_log = logging.getLogger("test_missing_log_dir")
+            test_log.addHandler(handler)
+            test_log.setLevel(logging.INFO)
+            test_log.info("Recovered after log directory removal")
+            test_log.removeHandler(handler)
+
+            captured = capsys.readouterr()
+            assert "Logging error" not in captured.err
+            assert (log_dir / "marimo.log").exists()
+        finally:
+            handler.close()
