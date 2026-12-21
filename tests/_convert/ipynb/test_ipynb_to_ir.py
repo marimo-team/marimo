@@ -1372,6 +1372,29 @@ def test_raw_cells_preserved_as_comments() -> None:
     ]
 
 
+@pytest.mark.parametrize("encoding", ["base64", "latin-1"])
+def test_raw_cell_encoding_is_plain_text(encoding: str) -> None:
+    notebook = {
+        "cells": [
+            {"cell_type": "code", "source": "x = 1"},
+            {
+                "cell_type": "raw",
+                "source": f"encoding: {encoding}\ntitle: Café",
+                "metadata": {"tags": ["note"]},
+            },
+            {"cell_type": "code", "source": "print(x)"},
+        ],
+    }
+
+    result = convert_from_ipynb_to_notebook_ir(json.dumps(notebook))
+
+    assert [cell.code for cell in result.cells] == [
+        "x = 1",
+        f"# Cell tags: note\n# encoding: {encoding}\n# title: Café",
+        "print(x)",
+    ]
+
+
 def _convert_code_cells(sources: list[str]) -> list[str]:
     notebook = {
         "cells": [
