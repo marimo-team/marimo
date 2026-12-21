@@ -261,8 +261,12 @@ def find_sql_defs(
             )
         ):
             i += 1
-            target = token_extractor.strip_quotes(token_extractor.token_str(i))
-            use_catalog = default_catalog = target.lower()
+            target = token_extractor.strip_quotes(
+                token_extractor.token_str(i)
+            ).lower()
+            # main is the default schema of the current catalog.
+            if target != "main":
+                use_catalog = default_catalog = target
         elif token_extractor.is_keyword(i, "create"):
             # CREATE TABLE, CREATE VIEW, CREATE SCHEMA have the same syntax
             i += 1
@@ -345,7 +349,9 @@ def find_sql_defs(
                     elif is_schema:
                         catalog = parts[0] if len(parts) == 2 else None
                         created_schemas.append(
-                            qualified_schema_name(parts[-1], catalog)
+                            qualified_schema_name(
+                                parts[-1], catalog or default_catalog
+                            )
                         )
                         if catalog is not None:
                             reffed_catalogs.append(catalog)
@@ -415,23 +421,15 @@ class SQLRef:
         *,
         default_catalog: str = "memory",
     ) -> SQLRef:
-        catalog = None
-        schema = None
-        table = ""
         if len(parts) == 3:
             catalog, schema, table = parts
-            catalog = catalog.lower()
-            schema = schema.lower()
-        elif len(parts) == 2:
+            return cls(table.lower(), schema.lower(), catalog.lower())
+        if len(parts) == 2:
             schema, table = parts
             return cls(
-                table=table.lower(),
-                schema=schema.lower(),
-                default_catalog=default_catalog,
+                table.lower(), schema.lower(), default_catalog=default_catalog
             )
-        elif len(parts) == 1:
-            table = parts[0]
-        return cls(table=table.lower(), schema=schema, catalog=catalog)
+        return cls(parts[0].lower() if len(parts) == 1 else "")
 
     @property
     def parts(self) -> list[str]:
@@ -443,7 +441,13 @@ class SQLRef:
 
     @property
     def qualified_name(self) -> str:
-        """Convert a SQLRef to a fully qualified name for the visitor."""
+        """Index two-part names by the catalog selected in this SQL block."""
+        # Keep the declared spelling for default and temporary bindings.
+        if self.catalog is None and self.default_catalog not in (
+            "memory",
+            "temp",
+        ):
+            return _qualified_name([self.default_catalog, *self.parts])
         return _qualified_name(self.parts)
 
     @property
@@ -459,19 +463,16 @@ class SQLRef:
         catalog = self.catalog or self.schema
         return sql_identifier_key(catalog) if catalog is not None else None
 
-    def _namespaces(self, *, reading: bool) -> set[tuple[str, str]]:
-        """Possible (catalog, schema) pairs for a qualified relation."""
-        assert self.schema is not None
-        if self.catalog is not None:
-            return {(self.catalog, self.schema)}
-        # x.t can name a schema in the current catalog or the catalog x.
-        namespaces = {
-            (self.default_catalog, self.schema),
-            (self.schema, "main"),
-        }
-        if reading and self.schema == "main":
-            namespaces.add(("temp", "main"))
-        return namespaces
+    @property
+    def _namespace(self) -> tuple[str, str | None]:
+        return self.catalog or self.default_catalog, self.schema
+
+    def _aliases(self, other: SQLRef) -> bool:
+        # Match db.t against a resolved db.main.t, never two guesses.
+        return self.catalog is None and other._namespace == (
+            self.schema,
+            "main",
+        )
 
     def contains_hierarchical_ref(self, ref: str, kind: str) -> bool:
         if kind in ("table", "view"):
@@ -493,9 +494,15 @@ class SQLRef:
             or definition.schema is None
         ):
             return True
-        return not self._namespaces(reading=True).isdisjoint(
-            definition._namespaces(reading=False)
-        )
+        if self._namespace == definition._namespace:
+            return True
+        if (
+            self.catalog is None
+            and self.schema == "main"
+            and definition._namespace == ("temp", "main")
+        ):
+            return True
+        return self._aliases(definition) or definition._aliases(self)
 
 
 def find_sql_refs(sql_statement: str) -> set[SQLRef]:

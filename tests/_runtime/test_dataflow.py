@@ -616,6 +616,31 @@ class TestSQL:
             ),
             ("CREATE TABLE main.t (i INT)", "FROM temp.main.t", False),
             ("CREATE TEMP TABLE main.t (i INT)", "FROM main.t", True),
+            ("CREATE TEMP TABLE main.t (i INT)", "FROM temp.t", True),
+            ("USE db; CREATE TABLE main.t (i INT)", "FROM db.t", True),
+            (
+                "CREATE TABLE memory.s.t AS SELECT 1",
+                "USE db; CREATE SCHEMA s; FROM memory.s.t",
+                True,
+            ),
+            (
+                "USE memory; CREATE TABLE memory.main.mid AS FROM S.T",
+                "USE db; CREATE TABLE s.t AS FROM memory.main.mid",
+                True,
+            ),
+            ("USE db; CREATE SCHEMA s", "CREATE TABLE db.s.t (i INT)", True),
+            ("USE main; CREATE TABLE s.t (i INT)", "FROM memory.s.t", True),
+            (
+                "USE db; USE main; CREATE TABLE s.t (i INT)",
+                "FROM db.s.t",
+                True,
+            ),
+            ("USE db.main; CREATE TABLE s.t (i INT)", "FROM db.s.t", True),
+            (
+                "CREATE TABLE memory.s.t (i INT)",
+                "USE db; CREATE TABLE s.t (i INT); USE memory; FROM s.t",
+                True,
+            ),
             ("USE db; CREATE TABLE s.t AS SELECT 1", "FROM db.s.t", True),
             ("CREATE TABLE db.s.t (i INT)", "USE db; FROM s.t", True),
             ("USE db; CREATE TABLE s.t (i INT)", "FROM other.s.t", False),
@@ -650,8 +675,27 @@ class TestSQL:
         cells = [("create", definition), ("read", query)]
         graph = self._sql_graph(cells, reverse_order)
 
-        assert graph.parents["read"] == ({"create"} if depends else set())
-        assert graph.children["create"] == ({"read"} if depends else set())
+        assert graph.parents == {
+            "create": set(),
+            "read": {"create"} if depends else set(),
+        }
+        assert graph.children == {
+            "create": {"read"} if depends else set(),
+            "read": set(),
+        }
+
+    @pytest.mark.parametrize("reverse_order", [False, True])
+    def test_reads_across_catalog_switches(self, reverse_order: bool) -> None:
+        graph = self._sql_graph(
+            [
+                ("local", "CREATE TABLE memory.s.t AS SELECT 1"),
+                ("remote", "CREATE TABLE db.s.t AS SELECT 2"),
+                ("read", "USE db; FROM s.t; USE memory; FROM s.t"),
+            ],
+            reverse_order,
+        )
+        assert graph.parents["read"] == {"local", "remote"}
+        assert graph.children["local"] == graph.children["remote"] == {"read"}
 
     @pytest.mark.parametrize("reverse_order", [False, True])
     def test_copy_to_another_catalog(self, reverse_order: bool) -> None:
