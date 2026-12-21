@@ -488,6 +488,14 @@ def _pass_if_indented(indent_level: int) -> str:
     return ""
 
 
+def _is_git_url(package: str) -> bool:
+    return package.startswith("git+") or (
+        "://" in package
+        and package.rstrip("/").endswith(".git")
+        and " @ " not in package
+    )
+
+
 def _normalize_git_url_package(package: str) -> str:
     """
     Normalize git URL packages to PEP 508 format.
@@ -499,15 +507,7 @@ def _normalize_git_url_package(package: str) -> str:
 
     Returns the package as-is if it's not a git URL.
     """
-    # Check if this looks like a git URL or VCS URL
-    # Common patterns: git+https://, git+ssh://, git+git://, or any URL ending in .git
-    is_git_url = package.startswith("git+") or (
-        "://" in package
-        and package.rstrip("/").endswith(".git")
-        and " @ " not in package
-    )
-
-    if is_git_url:
+    if _is_git_url(package):
         import urllib.parse
 
         # Extract the repo name from the URL
@@ -544,7 +544,6 @@ _PIP_INSTALL_OPTIONS_WITH_VALUE = {
     "-P",
     "-b",
     "-c",
-    "-e",
     "-f",
     "-i",
     "-p",
@@ -562,7 +561,6 @@ _PIP_INSTALL_OPTIONS_WITH_VALUE = {
     "--constraint",
     "--constraints",
     "--default-index",
-    "--editable",
     "--exclude-newer",
     "--extra",
     "--extra-index-url",
@@ -593,9 +591,11 @@ _PIP_INSTALL_OPTIONS_WITH_VALUE = {
     "--resolution",
     "--retries",
     "--root",
+    "--root-user-action",
     "--src",
     "--target",
     "--timeout",
+    "--torch-backend",
     "--trusted-host",
     "--upgrade-package",
     "--upgrade-strategy",
@@ -618,8 +618,14 @@ def _extract_pip_install(
     tokens = iter(command_tokens[install_idx + 1 :])
     for token in tokens:
         if token.startswith("-"):
-            # Flags and --option=value leave the next token untouched.
-            if token in _PIP_INSTALL_OPTIONS_WITH_VALUE:
+            option, sep, value = token.partition("=")
+            if option in ("-e", "--editable"):
+                # Only direct references can be carried over from editable installs.
+                if not sep:
+                    value = next(tokens, "")
+                if " @ " in value or _is_git_url(value):
+                    packages.append(value)
+            elif token in _PIP_INSTALL_OPTIONS_WITH_VALUE:
                 next(tokens, None)
             continue
         # Template placeholders stop package collection

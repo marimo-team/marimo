@@ -538,6 +538,23 @@ def test_transform_exclamation_mark_pip_variants():
     ("command", "packages"),
     [
         ("pip install -r requirements.txt", []),
+        ("pip install -e . numpy", ["numpy"]),
+        (
+            'pip install -e "demo @ git+https://example.org/demo.git" numpy',
+            ["demo @ git+https://example.org/demo.git", "numpy"],
+        ),
+        (
+            "uv pip install --editable git+https://example.org/demo.git numpy",
+            ["demo @ git+https://example.org/demo.git", "numpy"],
+        ),
+        (
+            "pip install --editable=git+https://example.org/demo.git numpy",
+            ["demo @ git+https://example.org/demo.git", "numpy"],
+        ),
+        ("uv pip install --torch-backend auto torch", ["torch"]),
+        ("uv pip install --torch-backend=auto torch", ["torch"]),
+        ("python -m pip install --root-user-action ignore numpy", ["numpy"]),
+        ("python -m pip install --root-user-action=ignore numpy", ["numpy"]),
         (
             "pip install --trusted-host mirror.org --timeout 30 -q requests",
             ["requests"],
