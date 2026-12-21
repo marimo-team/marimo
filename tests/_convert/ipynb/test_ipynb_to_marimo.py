@@ -58,19 +58,43 @@ def _convert_code_cells(*sources: str) -> str:
     return MarimoConvert.from_ipynb(json.dumps({"cells": cells})).to_py()
 
 
-def test_global_counter(tmp_path: Path) -> None:
-    script = tmp_path / "counter.py"
-    script.write_text(
-        _convert_code_cells(
-            "count = 0",
-            "def bump():\n    global count\n    count += 1\nbump()\nprint('count', count)",
-        )
-    )
+@pytest.mark.parametrize(
+    ("sources", "expected"),
+    [
+        (
+            [
+                "count = 0",
+                "def bump():\n    global count\n    count += 1\nbump()\nprint('count', count)",
+            ],
+            "count 1",
+        ),
+        (
+            [
+                "count = 0\ndef get():\n    global count\n    return count\nprint(get())",
+                "count = 1",
+                "print(count)",
+            ],
+            "0\n1",
+        ),
+        (
+            [
+                "import math",
+                "import math\ndef f():\n    global math\n    return math.pi\nprint(f())",
+            ],
+            "3.141592653589793",
+        ),
+    ],
+)
+def test_global_bindings(
+    tmp_path: Path, sources: list[str], expected: str
+) -> None:
+    script = tmp_path / "converted.py"
+    script.write_text(_convert_code_cells(*sources))
     result = subprocess.run(
         [sys.executable, str(script)], capture_output=True, text=True
     )
     assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "count 1"
+    assert result.stdout.strip() == expected
 
 
 @pytest.mark.parametrize("update", ["count += 1", "import math as count"])
@@ -104,10 +128,13 @@ def test_global_update_with_unrelated_redefinition() -> None:
     assert "print(x_1, items)" in py
 
 
+@pytest.mark.parametrize("prefix", [[], ["count = 0"]])
 def test_global_update_keeps_import_binding(
+    prefix: list[str],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     py = _convert_code_cells(
+        *prefix,
         "from math import pi as count",
         "def bump():\n    global count\n    count += 1\nbump()\nprint(count)",
     )
@@ -115,3 +142,18 @@ def test_global_update_keeps_import_binding(
     assert "from math import pi as count" in py
     assert "_count" not in py
     assert "count_1" not in py
+
+
+def test_private_global_update(caplog: pytest.LogCaptureFixture) -> None:
+    _convert_code_cells(
+        "_count = 0",
+        "def bump():\n    global _count\n    _count += 1\nbump()\nprint(_count)",
+    )
+    assert "global _count" in caplog.text
+    assert "cell-private" in caplog.text
+
+
+def test_module_global_import(caplog: pytest.LogCaptureFixture) -> None:
+    py = _convert_code_cells("count = 0", "global count\nimport math as count")
+    assert "import math as count" in py
+    assert "global count" in caplog.text

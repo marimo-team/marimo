@@ -5,6 +5,7 @@ import ast
 import json
 import logging
 import re
+import symtable
 import sys
 from collections import defaultdict
 from collections.abc import Callable
@@ -160,6 +161,40 @@ def _global_names(tree: ast.AST) -> set[str]:
     }
 
 
+def _global_writes(source: str) -> set[str]:
+    """Find assignments and imports through explicit global declarations."""
+    if "global" not in source:
+        return set()
+    try:
+        module = symtable.symtable(source, "<cell>", "exec")
+        body = ast.parse(source).body
+    except SyntaxError:
+        return set()
+
+    # The module table also marks ordinary top-level assignments as
+    # declared global when a nested function only reads the name.
+    module_globals = {
+        name
+        for node in body
+        if isinstance(node, ast.Global)
+        for name in node.names
+    }
+    writes = set()
+    scopes = [module]
+    while scopes:
+        scope = scopes.pop()
+        scopes.extend(scope.get_children())
+        for symbol in scope.get_symbols():
+            if not symbol.is_declared_global():
+                continue
+            name = symbol.get_name()
+            if scope is module and name not in module_globals:
+                continue
+            if symbol.is_assigned() or symbol.is_imported():
+                writes.add(name)
+    return writes
+
+
 def _combine_global_initializers(
     sources: list[str], metadata: list[dict[str, Any]]
 ) -> list[str]:
@@ -169,17 +204,16 @@ def _combine_global_initializers(
         if "global" not in sources[i] or metadata[i - 1] or metadata[i]:
             continue
         try:
-            cell = compile_cell(sources[i], cell_id=CellId_t(str(i)))
-            updates = _global_names(cell.mod) & cell.defs
+            updates = _global_writes(sources[i])
             match ast.parse(sources[i - 1]).body:
                 case [ast.Assign(targets=[ast.Name(id=name)])]:
-                    if name not in updates:
+                    if is_local(name) or name not in updates:
                         continue
                 case _:
                     continue
             combined = sources[i - 1] + "\n" + sources[i]
             # A module-level global after an assignment is invalid Python.
-            compile_cell(combined, cell_id=cell.cell_id)
+            compile_cell(combined, cell_id=CellId_t(str(i)))
         except SyntaxError:
             continue
         # Keep indices aligned with metadata until empty cells are removed.
@@ -1372,9 +1406,16 @@ def transform_duplicate_definitions(sources: list[str]) -> list[str]:
     # A global declaration and its uses must refer to one binding. A
     # read-only declaration before the first redefinition already does.
     for i, names in global_declarations.items():
+        writes = _global_writes(sources[i])
         for name in names:
+            if is_local(name) and name in writes:
+                logging.getLogger(__name__).warning(
+                    "Cannot convert 'global %s' safely because marimo treats "
+                    "it as cell-private. Use a name without a leading underscore.",
+                    name,
+                )
             cells = duplicates.get(name)
-            if cells and (i in cells or i >= cells[1]):
+            if cells and (name in writes or i >= cells[1]):
                 del duplicates[name]
                 logging.getLogger(__name__).warning(
                     "Cannot safely rename 'global %s' defined in multiple "
@@ -1463,6 +1504,11 @@ def transform_remove_duplicate_imports(sources: list[str]) -> list[str]:
     """
     Remove duplicate imports appearing in any cell.
     """
+    # An import may initialize a later global update, even if an earlier
+    # assignment used the same name.
+    global_writes = {
+        name for source in sources for name in _global_writes(source)
+    }
     imports: set[str] = set()
     new_sources: list[str] = []
     for source in sources:
@@ -1472,9 +1518,8 @@ def transform_remove_duplicate_imports(sources: list[str]) -> list[str]:
             new_sources.append(source)
             continue
         scoped = set()
-        global_names = _global_names(cell.mod) if "global" in source else set()
         for var, instances in cell.variable_data.items():
-            if var in global_names:
+            if var in global_writes:
                 continue
             for instance in instances:
                 if (
