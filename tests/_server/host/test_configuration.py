@@ -766,7 +766,7 @@ async def test_settings_write_does_not_adopt_later_external_changes(
     )
     notebook = await bridge.host.notebook(notebook_id)
     store = bridge._notebook_configs[notebook_id]
-    storage = store._writer.storage
+    storage = store._file_editor.writer.storage
     write = storage.write
 
     def external_edit(path, content):
@@ -880,7 +880,7 @@ async def test_file_watch_refreshes_configuration_snapshot(configured):
     handlers = (await bridge.extensions(notebook_id))._configuration
     file_manager = AppFileManager(path)
     store = bridge._notebook_configs[notebook_id]
-    store.bind(file_manager)
+    file_manager.bind_config_store(store)
     path.write_text('import marimo\napp = marimo.App(width="full")\n')
     file_manager.reload()
     assert handlers.snapshot().source_values["notebook"] == {

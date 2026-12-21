@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 from unittest.mock import patch
 
@@ -206,13 +207,15 @@ def test_metadata_edit_reads_latest_cells_under_writer_lock(
         "import marimo\napp = marimo.App()\n@app.cell\ndef _():\n    x = 1\n    return (x,)\n"
     )
     store = NotebookConfigStore(str(path))
-    write = store._writer.write_ir
+    write = store._file_editor.writer.write_ir
 
     def concurrent_write(*args: Any, **kwargs: Any):
         path.write_text(path.read_text().replace("x = 1", "x = 2"))
         return write(*args, **kwargs)
 
-    with patch.object(store._writer, "write_ir", side_effect=concurrent_write):
+    with patch.object(
+        store._file_editor.writer, "write_ir", side_effect=concurrent_write
+    ):
         store.save_config({"display": {"notebook_width": "full"}})
     assert "x = 2" in path.read_text()
     assert store.read() == {"display": {"notebook_width": "full"}}
@@ -288,3 +291,38 @@ def test_file_watch_publishes_reloaded_notebook_settings(
     )
     manager.reload()
     assert notifications == [{"display": {"notebook_width": "full"}}]
+
+
+def test_store_uses_metadata_editor_without_a_file_manager() -> None:
+    import copy
+
+    from marimo._config.notebook_store import NotebookMetadata
+
+    class Editor:
+        path: str | None = None
+
+        def __init__(self) -> None:
+            self.metadata = NotebookMetadata(
+                "# Keep this comment\n",
+                {"width": "full", "app_title": "Title"},
+            )
+
+        def read_metadata(self) -> NotebookMetadata:
+            return copy.deepcopy(self.metadata)
+
+        def edit_metadata(
+            self, transform: Callable[[NotebookMetadata], NotebookMetadata]
+        ) -> str:
+            self.metadata = transform(self.read_metadata())
+            return "saved metadata"
+
+    editor = Editor()
+    store = NotebookConfigStore(None, editor=editor)
+    assert store.read() == {"display": {"notebook_width": "full"}}
+    store.save_config({"display": {"notebook_width": "columns"}})
+    assert editor.metadata.options == {"app_title": "Title"}
+    assert "# Keep this comment" in editor.metadata.header
+    assert store.last_content == "saved metadata"
+    assert store.read() == {"display": {"notebook_width": "columns"}}
+    store.bind(None)
+    assert store.read() == {"display": {"notebook_width": "columns"}}

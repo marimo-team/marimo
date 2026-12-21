@@ -41,6 +41,10 @@ if TYPE_CHECKING:
     from marimo._ast.type_inference import TypeInferenceMode
     from marimo._config.config_schema import MarimoConfig
     from marimo._config.manager import MarimoConfigManager
+    from marimo._config.notebook_store import (
+        NotebookConfigStore,
+        NotebookMetadata,
+    )
     from marimo._server.models.models import (
         CopyNotebookRequest,
     )
@@ -129,7 +133,7 @@ class AppFileManager:
 
         from marimo._config.notebook_store import NotebookConfigStore
 
-        self.config_store = NotebookConfigStore(self.path, file_manager=self)
+        self.config_store = NotebookConfigStore(self.path, editor=self)
         self.config_reader = self.config_reader.with_partial(self.config_store)
         if created:
             from marimo._config.notebook import creation_config
@@ -424,6 +428,80 @@ class AppFileManager:
         if self._filename is None:
             return None
         return os.path.abspath(str(self._filename))
+
+    def bind_config_store(self, store: NotebookConfigStore) -> None:
+        """Attach a shared store to this notebook and its persistence events."""
+        store.bind(self)
+        self.config_store = store
+
+    def read_metadata(self) -> NotebookMetadata:
+        """Snapshot metadata, including settings pending the first save."""
+        from marimo._config.notebook import update_config_header
+        from marimo._config.notebook_store import NotebookMetadata
+
+        with self._save_lock:
+            header = self.app._app._header or ""
+            if self._pending_config:
+                header = update_config_header(
+                    header,
+                    self._pending_config,
+                    markdown=bool(
+                        self._filename
+                        and self._filename.suffix in (".md", ".qmd")
+                    ),
+                )
+            return NotebookMetadata(header, self.app.config.explicit_dict())
+
+    def edit_metadata(
+        self, transform: Callable[[NotebookMetadata], NotebookMetadata]
+    ) -> str:
+        """Apply a metadata edit through the notebook's normal save lifecycle."""
+        from marimo._config.notebook_store import NotebookMetadata
+
+        with self._save_lock:
+            before_content = self.writer.last_content
+            if self._filename is not None and before_content is None:
+                before_content = self.storage.read(self._filename).strip()
+            saved_cells = list(self.app.cell_manager.document.cells)
+            removed_options: set[str] = set()
+            updated_options: dict[str, Any] = {}
+
+            def apply(
+                header: str, options: dict[str, Any]
+            ) -> tuple[str, dict[str, Any]]:
+                nonlocal removed_options, updated_options
+                metadata = transform(NotebookMetadata(header, options))
+                removed_options = options.keys() - metadata.options.keys()
+                updated_options = metadata.options
+                return metadata.header, metadata.options
+
+            if self._filename is None:
+                metadata = self.read_metadata()
+                header, _ = apply(metadata.header, metadata.options)
+                self.app._app._header = header
+                self._pending_config.clear()
+                content = ""
+            else:
+                self._invalidate_autosaves()
+                content = self._save_file(
+                    self._filename,
+                    notebook=self.app.to_ir(),
+                    persist=True,
+                    config_transform=apply,
+                )
+            defaults = _AppConfig()
+            for name in removed_options:
+                setattr(self.app.config, name, getattr(defaults, name))
+                self.app.config._explicit_fields.discard(name)
+            self.app.update_config(updated_options)
+            self._refresh_config()
+            if self.on_config_changed is not None and (
+                before_content is None or content.strip() != before_content
+            ):
+                self.on_config_changed()
+            if self._filename is not None:
+                self._persisted(saved_cells)
+            return content
 
     def save_app_config(self, config: dict[str, Any]) -> str:
         """Adapt the existing settings UI to notebook and App persistence."""

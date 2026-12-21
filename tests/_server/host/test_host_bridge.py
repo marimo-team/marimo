@@ -1616,6 +1616,6 @@ async def test_deleting_notebook_removes_and_unbinds_config_store(
         store.bind(AppFileManager(path))
         await bridge.delete(record.id, request_id="delete")
         assert record.id not in bridge._notebook_configs
-        assert store._file_manager is None
+        assert store._editor is None
     finally:
         bridge.close()

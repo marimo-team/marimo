@@ -270,7 +270,7 @@ class SessionBridge(SessionEventListener):
                 str(file) if file is not None else None
             )
             if session is not None:
-                store.bind(session.app_file_manager)
+                session.app_file_manager.bind_config_store(store)
                 session.config_manager = session.config_manager.with_partial(
                     store
                 )
@@ -647,7 +647,7 @@ class SessionBridge(SessionEventListener):
             return
         store = self._notebook_configs.get(notebook_id)
         if store is not None:
-            store.bind(session.app_file_manager)
+            session.app_file_manager.bind_config_store(store)
             session.config_manager = session.config_manager.with_partial(store)
             session.app_file_manager.config_reader = session.config_manager
         self._follow_config(notebook_id, session)

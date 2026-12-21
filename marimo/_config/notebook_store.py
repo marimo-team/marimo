@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 import copy
-from dataclasses import replace
+from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 import msgspec
 
@@ -13,7 +13,6 @@ from marimo._config.config import merge_config_dict
 from marimo._config.config_schema import MarimoConfig
 from marimo._config.deprecations import (
     legacy_app_settings,
-    reset_legacy_app_settings,
 )
 from marimo._config.manager import ProjectConfigReader, ScriptConfigReader
 from marimo._config.notebook import update_config_header
@@ -32,7 +31,6 @@ from marimo._session.notebook.writer import NotebookWriter
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from marimo._session.notebook.file_manager import AppFileManager
 
 LOGGER = _loggers.marimo_logger()
 
@@ -53,6 +51,75 @@ def _set(config: dict[str, Any], path: ConfigPath, value: Any) -> None:
     current[path[-1]] = value
 
 
+@dataclass(frozen=True)
+class NotebookMetadata:
+    header: str
+    options: dict[str, Any]
+
+
+class NotebookMetadataEditor(Protocol):
+    """Read and atomically edit metadata without exposing notebook cells."""
+
+    @property
+    def path(self) -> str | None: ...
+
+    def read_metadata(self) -> NotebookMetadata: ...
+
+    def edit_metadata(
+        self, transform: Callable[[NotebookMetadata], NotebookMetadata]
+    ) -> str: ...
+
+
+class _FileMetadataEditor:
+    def __init__(self, path: str | None) -> None:
+        self.path = path
+        self.metadata = NotebookMetadata("", {})
+        self.writer = NotebookWriter()
+
+    def read_metadata(self) -> NotebookMetadata:
+        if self.path is not None and Path(self.path).is_file():
+            from marimo._session.notebook.serializer import (
+                get_notebook_serializer,
+            )
+
+            path = Path(self.path)
+            contents = path.read_text(encoding="utf-8")
+            notebook = get_notebook_serializer(
+                path, contents=contents, default=".py"
+            ).deserialize(contents, self.path)
+            return NotebookMetadata(
+                notebook.header.value if notebook.header else "",
+                dict(notebook.app.options),
+            )
+        return copy.deepcopy(self.metadata)
+
+    def edit_metadata(
+        self, transform: Callable[[NotebookMetadata], NotebookMetadata]
+    ) -> str:
+        with self.writer.lock:
+            if self.path is None:
+                self.metadata = transform(self.read_metadata())
+                return ""
+
+            def apply(
+                header: str, options: dict[str, Any]
+            ) -> tuple[str, dict[str, Any]]:
+                metadata = transform(NotebookMetadata(header, options))
+                return metadata.header, metadata.options
+
+            return self.writer.write_ir(
+                Path(self.path),
+                notebook=None
+                if Path(self.path).exists()
+                else NotebookSerializationV1(
+                    header=Header(value=self.metadata.header),
+                    app=AppInstantiation(options=self.metadata.options),
+                ),
+                persist=True,
+                config_transform=apply,
+            )
+
+
 class NotebookConfigStore(ScriptConfigReader, ConfigStore):
     """Persist sparse notebook settings through its shared source writer."""
 
@@ -63,30 +130,26 @@ class NotebookConfigStore(ScriptConfigReader, ConfigStore):
         self,
         filename: str | None,
         *,
-        file_manager: AppFileManager | None = None,
+        editor: NotebookMetadataEditor | None = None,
     ) -> None:
-        self._file_manager = file_manager
+        self._editor = editor
+        self._file_editor = _FileMetadataEditor(filename)
         ScriptConfigReader.__init__(self, filename)
         ConfigStore.__init__(
             self, source_id="notebook", label="Notebook configuration"
-        )
-        self._writer = NotebookWriter()
-        self._memory = NotebookSerializationV1(
-            app=AppInstantiation(options={})
         )
         self.last_content = ""
 
     @property
     def filename(self) -> str | None:
         return (
-            self._file_manager.path
-            if self._file_manager is not None
-            else self._filename
+            self._editor.path if self._editor is not None else self._filename
         )
 
     @filename.setter
     def filename(self, filename: str | None) -> None:
         self._filename = filename
+        self._file_editor.path = filename
         self._read_config.cache_clear()
 
     @property
@@ -95,48 +158,20 @@ class NotebookConfigStore(ScriptConfigReader, ConfigStore):
             Path(self.filename) if self.filename is not None else Path(self.id)
         )
 
-    def bind(self, file_manager: AppFileManager | None) -> None:
-        if self._file_manager is not None:
-            self._filename = self._file_manager.path
-            self._memory = self._file_manager.app.to_ir()
-            if self._file_manager._pending_config:
-                self._memory = replace(
-                    self._memory,
-                    header=Header(
-                        value=update_config_header(
-                            self._memory.header.value
-                            if self._memory.header
-                            else "",
-                            self._file_manager._pending_config,
-                        )
-                    ),
-                )
-        self._file_manager = file_manager
+    def bind(self, editor: NotebookMetadataEditor | None) -> None:
+        if self._editor is not None:
+            self._filename = self._editor.path
+            self._file_editor.path = self._filename
+            self._file_editor.metadata = self._editor.read_metadata()
+        self._editor = editor
         self._read_config.cache_clear()
-        if file_manager is not None:
-            file_manager.config_store = self
-
-    def _notebook(self) -> NotebookSerializationV1:
-        if self._file_manager is not None:
-            return self._file_manager.app.to_ir()
-        return self._memory
 
     def read(self) -> dict[str, Any]:
-        if self._file_manager is None and self.filename is not None:
+        if self._editor is None and self.filename is not None:
             return super().read()
         try:
-            if self._file_manager is not None:
-                header = self._file_manager.app._app._header or ""
-                options = self._file_manager.app.config.explicit_dict()
-                values = self._parse_config(header, options)
-                return merge_config_dict(
-                    values, self._file_manager._pending_config
-                )
-            notebook = self._notebook()
-            return self._parse_config(
-                notebook.header.value if notebook.header else "",
-                notebook.app.options,
-            )
+            metadata = (self._editor or self._file_editor).read_metadata()
+            return self._parse_config(metadata.header, metadata.options)
         except (OSError, ValueError, TypeError) as error:
             LOGGER.error(
                 "Could not load notebook configuration from %s: %s",
@@ -147,7 +182,7 @@ class NotebookConfigStore(ScriptConfigReader, ConfigStore):
 
     def read_layer(self) -> ConfigLayer:
         layer = super().read_layer()
-        if self._file_manager is not None and self.filename is not None:
+        if self._editor is not None and self.filename is not None:
             layer.config = ProjectConfigReader(self.filename)._resolve_dotenv(
                 layer.config
             )
@@ -160,8 +195,6 @@ class NotebookConfigStore(ScriptConfigReader, ConfigStore):
         request_id: str | None = None,
         paths: tuple[ConfigPath, ...] = (),
     ) -> None:
-        manager = self._file_manager
-        writer = manager.writer if manager is not None else self._writer
         applied: tuple[ConfigPath, ...] = ()
         removed_options: set[str] = set()
         markdown = bool(
@@ -217,71 +250,13 @@ class NotebookConfigStore(ScriptConfigReader, ConfigStore):
                 if key not in removed_options
             }
 
-        with writer.lock:
-            before_content = writer.last_content
-            if (
-                manager is not None
-                and manager.filename is not None
-                and before_content is None
-            ):
-                before_content = manager.storage.read(
-                    Path(manager.filename)
-                ).strip()
-            notebook = (
-                self._notebook()
-                if manager is not None or self.filename is None
-                else None
-            )
-            saved_cells = (
-                list(manager.app.cell_manager.document.cells)
-                if manager is not None
-                else []
-            )
-            if self.filename is None:
-                assert notebook is not None
-                header = notebook.header.value if notebook.header else ""
-                if manager is not None and manager._pending_config:
-                    header = update_config_header(
-                        header, manager._pending_config
-                    )
-                header, options = transform(header, dict(notebook.app.options))
-                self._memory = replace(
-                    notebook,
-                    header=Header(value=header),
-                    app=AppInstantiation(options=options),
-                )
-                if manager is not None:
-                    manager.app._app._header = header
-                    manager._pending_config.clear()
-                self.last_content = ""
-            elif manager is not None:
-                assert notebook is not None
-                manager._invalidate_autosaves()
-                self.last_content = manager._save_file(
-                    Path(self.filename),
-                    notebook=notebook,
-                    persist=True,
-                    config_transform=transform,
-                )
-            else:
-                self.last_content = writer.write_ir(
-                    Path(self.filename),
-                    notebook=notebook
-                    if self.filename is None or Path(self.filename).exists()
-                    else self._memory,
-                    persist=True,
-                    config_transform=transform,
-                )
-            self._read_config.cache_clear()
-            if manager is not None:
-                reset_legacy_app_settings(manager.app.config, applied)
-                manager._refresh_config()
-                if manager.on_config_changed is not None and (
-                    before_content is None
-                    or self.last_content.strip() != before_content
-                ):
-                    manager.on_config_changed()
-                if manager.filename is not None:
-                    manager._persisted(saved_cells)
-            if applied:
-                self.changed(request_id, applied)
+        def edit_metadata(metadata: NotebookMetadata) -> NotebookMetadata:
+            header, options = transform(metadata.header, metadata.options)
+            return NotebookMetadata(header, options)
+
+        self.last_content = (self._editor or self._file_editor).edit_metadata(
+            edit_metadata
+        )
+        self._read_config.cache_clear()
+        if applied:
+            self.changed(request_id, applied)

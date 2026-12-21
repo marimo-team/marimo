@@ -86,17 +86,6 @@ def legacy_app_settings(paths: tuple[ConfigPath, ...]) -> set[str]:
     }
 
 
-def reset_legacy_app_settings(
-    config: _AppConfig, paths: tuple[ConfigPath, ...]
-) -> None:
-    from marimo._ast.app_config import _AppConfig
-
-    defaults = _AppConfig()
-    for name in legacy_app_settings(paths):
-        setattr(config, name, getattr(defaults, name))
-        config._explicit_fields.discard(name)
-
-
 def resolve_legacy_notebook_config(
     user_config: MarimoConfig | dict[str, Any],
     overrides: dict[str, Any],
