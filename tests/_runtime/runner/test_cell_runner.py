@@ -11,6 +11,7 @@ from marimo._config.config_schema import MarimoConfig
 from marimo._dependencies.dependencies import DependencyManager
 from marimo._messaging.errors import (
     ANCESTOR_RAISED,
+    Error,
     MarimoAncestorStoppedError,
     MarimoExceptionRaisedError,
     MarimoSQLError,
@@ -321,15 +322,47 @@ async def test_ui_element_update_skips_overridden_cells(
     assert embed_result.defs["x"] == 100
 
 
-@pytest.mark.parametrize("failure", ["mo.stop(True)", "raise ValueError()"])
+def _cell_errors(mocked_kernel: MockedKernel, cell_id: str) -> list[Error]:
+    return [
+        error
+        for op in mocked_kernel.stream.cell_notifications
+        if op.cell_id == cell_id
+        and op.output
+        and isinstance(op.output.data, list)
+        for error in op.output.data
+    ]
+
+
+@pytest.mark.parametrize(
+    ("gate", "exception_type"),
+    [
+        ("mo.stop(True); ready = True", None),
+        ("raise ValueError(); ready = True", "ValueError"),
+        ("ready = x", "MarimoExceptionRaisedError"),
+        (
+            """
+            class MyError(Exception):
+                def __bool__(self):
+                    raise TypeError("cannot test truth")
+            raise MyError()
+            ready = True
+            """,
+            "MyError",
+        ),
+    ],
+)
 async def test_cancelled_dependency_in_later_request(
-    mocked_kernel: MockedKernel, exec_req: ExecReqProvider, failure: str
+    mocked_kernel: MockedKernel,
+    exec_req: ExecReqProvider,
+    gate: str,
+    exception_type: str | None,
 ) -> None:
     k = mocked_kernel.k
     await k.run(
         [
             exec_req.get("import marimo as mo"),
-            exec_req.get_with_id("gate", f"{failure}; ready = True"),
+            exec_req.get("if False: x = 1"),
+            exec_req.get_with_id("gate", gate),
             exec_req.get_with_id("middle", "summary = int(ready)"),
             exec_req.get("other = 2"),
         ]
@@ -339,20 +372,14 @@ async def test_cancelled_dependency_in_later_request(
     await k.run([exec_req.get_with_id("end", "result = summary + other")])
 
     assert k.graph.cells["end"].run_result_status == "cancelled"
-    (error,) = [
-        error
-        for op in mocked_kernel.stream.cell_notifications
-        if op.cell_id == "end"
-        and op.output
-        and isinstance(op.output.data, list)
-        for error in op.output.data
-    ]
-    if failure == "mo.stop(True)":
+    (error,) = _cell_errors(mocked_kernel, "end")
+    assert [error] == _cell_errors(mocked_kernel, "middle")
+    if exception_type is None:
         assert isinstance(error, MarimoAncestorStoppedError)
     else:
         assert isinstance(error, MarimoExceptionRaisedError)
         assert error.exception_type == ANCESTOR_RAISED
-        assert "ValueError" in error.msg
+        assert exception_type in error.msg
     assert error.raising_cell == "gate"
     assert k.graph.cells["end"].cancelled_by == "gate"
 
@@ -360,6 +387,37 @@ async def test_cancelled_dependency_in_later_request(
     assert k.globals["result"] == 3
     assert k.graph.cells["end"].run_result_status == "success"
     assert k.graph.cells["end"].cancelled_by is None
+
+
+async def test_distinct_cancellations_reach_shared_descendant(
+    mocked_kernel: MockedKernel, exec_req: ExecReqProvider
+) -> None:
+    k = mocked_kernel.k
+    await k.run(
+        [
+            exec_req.get("import marimo as mo"),
+            exec_req.get_with_id("stop", "mo.stop(True); a = 1"),
+            exec_req.get_with_id("error", "raise ValueError(); b = 2"),
+        ]
+    )
+    await k.run(
+        [
+            exec_req.get("left = a"),
+            exec_req.get("right = a"),
+            exec_req.get("both = left + right + b"),
+            exec_req.get_with_id("end", "result = both"),
+        ]
+    )
+    errors = _cell_errors(mocked_kernel, "end")
+    assert {type(error) for error in errors} == {
+        MarimoAncestorStoppedError,
+        MarimoExceptionRaisedError,
+    }
+
+    await k.run([exec_req.get_with_id("stop", "a = 1")])
+    assert k.graph.cells["end"].cancelled_by == "error"
+    await k.run([exec_req.get_with_id("error", "b = 2")])
+    assert k.globals["result"] == 4
 
 
 async def test_available_ref_from_cancelled_cell(

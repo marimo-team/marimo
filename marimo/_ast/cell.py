@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from marimo._core.protocol import Revision
     from marimo._messaging.types import Stream
     from marimo._output.hypertext import Html
+    from marimo._runtime.runner.hook_context import ExceptionOrError
 
 
 # TODO: Use rename="camel" for consistency in JSON-encoding
@@ -137,7 +138,7 @@ RunResultStatusType = Literal[
 @dataclasses.dataclass
 class RunResultStatus:
     state: RunResultStatusType | None = None
-    exception: Exception | None = None
+    failure: ExceptionOrError | None = None
     cancelled_by: CellId_t | None = None
 
 
@@ -414,12 +415,12 @@ class CellImpl:
     def set_run_result_status(
         self,
         run_result_status: RunResultStatusType,
-        exception: Exception | None = None,
+        exception: ExceptionOrError | None = None,
         *,
         cancelled_by: CellId_t | None = None,
     ) -> None:
         self._run_result_status.state = run_result_status
-        self._run_result_status.exception = exception
+        self._run_result_status.failure = exception
         self._run_result_status.cancelled_by = cancelled_by
 
     def set_stale(self, stale: bool) -> None:
@@ -437,8 +438,13 @@ class CellImpl:
         return self._run_result_status.cancelled_by
 
     @property
+    def failure(self) -> ExceptionOrError | None:
+        return self._run_result_status.failure
+
+    @property
     def exception(self) -> Exception | None:
-        return self._run_result_status.exception
+        failure = self.failure
+        return failure if isinstance(failure, Exception) else None
 
 
 @dataclasses.dataclass

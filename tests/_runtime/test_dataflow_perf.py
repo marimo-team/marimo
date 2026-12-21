@@ -10,6 +10,8 @@ import pytest
 from marimo._ast.compiler import compile_cell
 from marimo._runtime import dataflow
 from marimo._runtime.dataflow.topology import MutableGraphTopology
+from marimo._runtime.runner.cell_runner import Runner
+from marimo._runtime.runner.hooks import NotebookCellHooks
 from marimo._types.ids import CellId_t
 from tests.performance import (
     LookupOnlyDict,
@@ -39,6 +41,36 @@ def chain(size: int) -> dataflow.DirectedGraph:
     return build_graph(
         ["x_0 = 0", *(f"x_{i} = x_{i - 1}" for i in range(1, size))]
     )
+
+
+@pytest.mark.usefixtures("k")
+async def test_cancelled_chain_walks_descendants_once() -> None:
+    size = 240
+    graph = build_graph(
+        [
+            "ready = True",
+            "summary = ready",
+            "x_0 = summary",
+            *(f"x_{i} = summary + x_{i - 1}" for i in range(1, size)),
+        ]
+    )
+    gate, middle, first = CellId_t("0"), CellId_t("1"), CellId_t("2")
+    graph.cells[gate].set_run_result_status("exception", ValueError())
+    graph.cells[middle].set_run_result_status("cancelled", cancelled_by=gate)
+    runner = Runner(
+        roots={first},
+        graph=graph,
+        glbls={},
+        debugger=None,
+        hooks=NotebookCellHooks(),
+    )
+    children = LookupOnlyDict(graph.children)
+    graph.topology._children = children
+
+    await runner.run_all()
+
+    assert len(runner.cancelled_cells[gate]) == size
+    assert children.lookups <= size
 
 
 @pytest.mark.parametrize("size", SIZES)

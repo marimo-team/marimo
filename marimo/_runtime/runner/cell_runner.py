@@ -1016,7 +1016,12 @@ class Runner:
             cell = self.graph.cells[cell_id]
 
             blocked_ancestor_id = self._find_first_blocked_missing_ref(cell_id)
-            if blocked_ancestor_id is not None:
+            if (
+                blocked_ancestor_id is not None
+                and not self.cancelled_cells.is_cancelled_by(
+                    cell_id, blocked_ancestor_id
+                )
+            ):
                 # Cancel cell_id and descendants before the check below.
                 LOGGER.debug(
                     "%s cancelled: ancestor %s still stopped",
@@ -1024,17 +1029,18 @@ class Runner:
                     blocked_ancestor_id,
                 )
                 if blocked_ancestor_id not in self.exceptions:
-                    # TODO (jlehuen): We wouldn't have to create this MarimoStopError if those were stored directly
-                    # in CellImpl.exception. See: marimo._runtime.runner.hooks_post_execution._set_run_result_status
-                    self.exceptions[blocked_ancestor_id] = self.graph.cells[
-                        blocked_ancestor_id
-                    ].exception or MarimoStopError(None)
-                pending = {cell_id} | {
+                    failure = self.graph.cells[blocked_ancestor_id].failure
+                    self.exceptions[blocked_ancestor_id] = (
+                        failure
+                        if failure is not None
+                        else MarimoStopError(None)
+                    )
+                pending = {
                     cid
                     for cid in dataflow.transitive_closure(
-                        self.graph, {cell_id}, inclusive=False
+                        self.graph, {cell_id}
                     )
-                    if cid in self.cells_to_run
+                    if cid in self._run_position
                 }
                 for cid in pending:
                     self.graph.cells[cid].set_run_result_status(
