@@ -16,6 +16,8 @@ import token as token_types
 import tokenize as tokenize_mod
 from dataclasses import dataclass
 
+from marimo._ast.dedent import fixed_dedent, split_physical_lines
+
 # Cell boundary types
 CELL_TYPES = frozenset({"cell", "function", "class_definition"})
 
@@ -203,17 +205,19 @@ def _try_tokenize(
 ) -> tuple[list[tokenize_mod.TokenInfo], tuple[int, Exception] | None]:
     """Tokenize source, returning tokens produced + optional error info."""
     tokens: list[tokenize_mod.TokenInfo] = []
-    readline = io.StringIO(source).readline
+    readline = io.StringIO(source, newline=None).readline
     try:
         for tok in tokenize_mod.generate_tokens(readline):
             tokens.append(tok)  # noqa: PERF402
     except tokenize_mod.TokenError as e:
         return tokens, (
-            e.args[1][0] if len(e.args) > 1 else len(source.splitlines()),
+            e.args[1][0]
+            if len(e.args) > 1
+            else len(split_physical_lines(source)),
             e,
         )
     except IndentationError as e:
-        line = e.lineno or len(source.splitlines())
+        line = e.lineno or len(split_physical_lines(source))
         return tokens, (line, e)
     return tokens, None
 
@@ -234,7 +238,7 @@ def scan_notebook(source: str) -> ScanResult:
     if not source.strip():
         return ScanResult(preamble="", cells=[], run_guard_line=None)
 
-    lines = source.splitlines(keepends=True)
+    lines = split_physical_lines(source, keepends=True)
     total_lines = len(lines)
 
     # Collect all boundaries by processing chunks
@@ -338,10 +342,8 @@ def scan_notebook(source: str) -> ScanResult:
 
         # Extract source (1-indexed → 0-indexed)
         cell_source = "".join(lines[start_line - 1 : next_start - 1]).rstrip(
-            "\n"
+            "\r\n"
         )
-        if not cell_source:
-            cell_source = ""
 
         end_line = next_start - 1
         # Strip trailing blank lines from end_line
@@ -400,13 +402,11 @@ def _extract_body_code(cell_source: str, kind: str) -> str:
     Strips decorator lines, def/class/with header, and trailing return.
     Used when a cell fails ast.parse() to get the body for UnparsableCell.
     """
-    from marimo._ast.dedent import fixed_dedent
-
     if kind == "unparsable":
         # Already app._unparsable_cell(...) — return as-is
         return cell_source
 
-    lines = cell_source.splitlines(keepends=True)
+    lines = split_physical_lines(cell_source, keepends=True)
     body_start = _find_body_start(lines, kind)
 
     if body_start >= len(lines):

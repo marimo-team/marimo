@@ -5,6 +5,8 @@ import os
 import textwrap
 from pathlib import Path
 
+import pytest
+
 from marimo._ast.load import get_notebook_status
 from marimo._ast.parse import parse_notebook
 from marimo._ast.scanner import scan_notebook, scan_parse_fallback
@@ -13,6 +15,26 @@ from marimo._schemas.serialization import UnparsableCell
 
 
 class TestScanNotebook:
+    @staticmethod
+    @pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"])
+    def test_cell_boundaries_with_unicode_separators(newline: str) -> None:
+        first = newline.join(
+            [
+                "@app.cell",
+                "def one():",
+                '    s = "a\u2028b\u2029c"',
+                "    return (s,)",
+            ]
+        )
+        second = newline.join(["@app.cell", "def two():", "    return"])
+        result = scan_notebook(first + newline * 2 + second + newline)
+
+        assert [cell.source for cell in result.cells] == [first, second]
+        assert [(c.start_line, c.end_line) for c in result.cells] == [
+            (1, 4),
+            (6, 8),
+        ]
+
     @staticmethod
     def test_valid_notebook() -> None:
         source = textwrap.dedent("""\

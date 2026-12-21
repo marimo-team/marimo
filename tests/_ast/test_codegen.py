@@ -1679,12 +1679,14 @@ def test_format_tuple_elements() -> None:
         # Imports - need blank line
         ("import os", True),
         ("from os import path", True),
+        ("x = 1\rimport os\r", True),
         ("from module import (\n    a,\n    b,\n)", True),
         ("from module import (\n    a,\n    b,\n)  # inline comment", True),
         # Multiline import with trailing comment on new line - NO blank line
         ("from module import (\n    a,\n    b,\n)\n# trailing comment", False),
         # Function/class defs - need blank line
         ("def foo():\n    pass", True),
+        ('def foo():\n    return "a\u2028b"', True),
         ("async def foo():\n    pass", True),
         ("class Foo:\n    pass", True),
         # Trailing whitespace still needs blank line
@@ -1703,10 +1705,12 @@ def test_format_tuple_elements() -> None:
     ids=[
         "import",
         "from_import",
+        "import_after_cr",
         "multiline_import",
         "multiline_import_inline_comment",
         "multiline_import_trailing_comment",
         "function_def",
+        "function_with_line_separator",
         "async_function_def",
         "class_def",
         "trailing_whitespace",
