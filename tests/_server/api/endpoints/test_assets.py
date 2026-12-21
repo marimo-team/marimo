@@ -35,6 +35,7 @@ from marimo._session.model import SessionMode
 from marimo._session.virtual_files import SessionVirtualFiles
 from marimo._utils.http import HTTPException
 from marimo._utils.marimo_path import MarimoPath
+from marimo._utils.platform import is_windows
 from tests._server.conftest import get_user_config_manager
 from tests._server.mocks import (
     get_session_manager,
@@ -825,7 +826,8 @@ def test_service_worker_requests(client: TestClient) -> None:
         input=json.dumps({"worker": response.text, "page": script}),
         capture_output=True,
         text=True,
-        timeout=15,
+        # Allow for slow Node startup on Windows CI.
+        timeout=60 if is_windows() else 15,
     )
     assert result.returncode == 0, result.stdout + result.stderr
 
