@@ -44,6 +44,8 @@ from marimo._plugins.ui._impl.dataframes.transforms.types import (
     Transform,
     Transformations,
     TransformType,
+    UniqueKeep,
+    UniqueTransform,
 )
 from marimo._runtime.functions import EmptyArgs
 
@@ -336,6 +338,63 @@ def test_copy_code_negated_comparison_with_nan() -> None:
     _assert_filter_matches_runtime(
         {"df": table}, FilterCondition("x", ">", value=1, negate=True)
     )
+
+
+@pytest.mark.parametrize("backend", ["pandas", "polars", "ibis"])
+@pytest.mark.parametrize("drop_na", [True, False])
+def test_group_by_drop_na(backend: str, drop_na: bool) -> None:
+    module = pytest.importorskip(backend)
+    data = {"a": ["x", None, "y"], "b": ["a", "b", None], "c": [None, 2, 3]}
+    df = module.memtable(data) if backend == "ibis" else module.DataFrame(data)
+    transform = GroupByTransform(
+        type=TransformType.GROUP_BY,
+        column_ids=["a", "b"],
+        drop_na=drop_na,
+        aggregation="count",
+        aggregation_column_ids=["c"],
+    )
+    code = NarwhalsTransformHandler.as_python_code(
+        nw.from_native(df).lazy(), "df", list(data), [transform]
+    )
+    assert code is not None
+    namespace = {"df": df, "pl": module}
+    exec(code, namespace)
+    result = nw.from_native(namespace["df_next"]).lazy().collect()
+    assert sorted(result["c_count"].to_list()) == (
+        [0] if drop_na else [0, 1, 1]
+    )
+
+
+def test_pandas_group_by_only_keys_drop_na() -> None:
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame({"a": ["x", None, "y", "x"], "b": ["a", "b", None, "a"]})
+    transform = GroupByTransform(
+        type=TransformType.GROUP_BY,
+        column_ids=["a", "b"],
+        drop_na=True,
+        aggregation="sum",
+        aggregation_column_ids=[],
+    )
+    result = NarwhalsTransformHandler.handle_group_by(
+        nw.from_native(df).lazy(), transform
+    ).collect()
+    code = python_print_pandas("df", list(df.columns), transform)
+    copied = eval(code, {"df": df})
+    assert result.rows() == nw.from_native(copied).rows() == [("x", "a")]
+
+
+@pytest.mark.parametrize(
+    ("keep", "expected"), [("first", [1, 2, 3]), ("last", [3, 4, 5])]
+)
+def test_polars_unique_order(keep: UniqueKeep, expected: list[int]) -> None:
+    pl = pytest.importorskip("polars")
+    df = pl.DataFrame({"a": ["b", "a", "c", "a", "b"], "b": [1, 2, 3, 4, 5]})
+    transform = UniqueTransform(
+        type=TransformType.UNIQUE, column_ids=["a"], keep=keep
+    )
+    code = python_print_polars("df", df.columns, transform)
+    assert "maintain_order=True" in code
+    assert eval(code, {"df": df})["b"].to_list() == expected
 
 
 def _assert_filter_matches_runtime(

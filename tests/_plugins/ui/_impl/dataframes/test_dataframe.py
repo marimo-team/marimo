@@ -1046,8 +1046,8 @@ class TestDataframes:
             transform_grp,
         )
         assert (
-            'df.group_by(["group"]).aggregate(**{"age_max" : df["age"].max()})'
-            in code
+            'df.drop_null(["group"]).group_by(["group"])'
+            '.aggregate(**{"age_max" : df["age"].max()})' in code
         )
 
 
