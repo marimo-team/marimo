@@ -100,17 +100,18 @@ class DefaultTableManager(TableManager[JsonTableData]):
         columns = self._get_column_names(max_rows=None)
         buf = io.StringIO()
 
-        writer = csv.DictWriter(
-            buf,
-            fieldnames=columns,
-            delimiter=separator or ",",
-            lineterminator="\n",
+        writer = csv.writer(
+            buf, delimiter=separator or ",", lineterminator="\n"
         )
-        writer.writeheader()
-        writer.writerows(
-            {col: _to_csv_cell(row.get(col), decimal_comma) for col in columns}
-            for row in rows
-        )
+        writer.writerow(columns)
+        positions = {col: i for i, col in enumerate(columns)}
+        blank = [""] * len(columns)
+        for row in rows:
+            cells = blank.copy()
+            for col, value in row.items():
+                if value is not None:
+                    cells[positions[col]] = _to_csv_cell(value, decimal_comma)
+            writer.writerow(cells)
         return buf.getvalue()
 
     def to_json_str(
@@ -131,7 +132,8 @@ class DefaultTableManager(TableManager[JsonTableData]):
             return DefaultTableManager(
                 self._normalize_data(self.data)
             ).to_parquet()
-        return self._as_table_manager().to_parquet()
+        # Sparse rows can introduce keys or non-null values after Polars' sample.
+        return self._as_table_manager(infer_schema_length=None).to_parquet()
 
     def _padded_columns(self) -> dict[str, Sequence[Any]]:
         """Column-oriented data with every column padded to the row count.
@@ -237,18 +239,21 @@ class DefaultTableManager(TableManager[JsonTableData]):
 
     def drop_columns(self, columns: list[str]) -> DefaultTableManager:
         to_drop = set(columns)
-        if not isinstance(self.data, dict):
-            # Projecting onto the preview columns would discard late keys.
-            return DefaultTableManager(
-                [
-                    {k: v for k, v in row.items() if k not in to_drop}
-                    for row in self._normalize_data(self.data)
-                ]
-            )
         new_cols = [
             col for col in self.get_column_names() if col not in to_drop
         ]
-        return self.select_columns(new_cols)
+        if isinstance(self.data, dict):
+            return self.select_columns(new_cols)
+
+        # Preserve null padding for preview columns without expanding every
+        # row to include all late keys.
+        defaults = dict.fromkeys(new_cols)
+        return DefaultTableManager(
+            [
+                defaults | {k: v for k, v in row.items() if k not in to_drop}
+                for row in self._normalize_data(self.data)
+            ]
+        )
 
     def take(self, count: int, offset: int) -> DefaultTableManager:
         if count < 0:
@@ -344,7 +349,9 @@ class DefaultTableManager(TableManager[JsonTableData]):
     def get_field_types(self) -> FieldTypes:
         return []
 
-    def _as_table_manager(self) -> TableManager[Any]:
+    def _as_table_manager(
+        self, *, infer_schema_length: int | None = 100
+    ) -> TableManager[Any]:
         if DependencyManager.pandas.has():
             import pandas as pd
 
@@ -358,7 +365,10 @@ class DefaultTableManager(TableManager[JsonTableData]):
                 )
 
             return PolarsTableManagerFactory.create()(
-                pl.DataFrame(cast(Any, self.data))
+                pl.DataFrame(
+                    cast(Any, self.data),
+                    infer_schema_length=infer_schema_length,
+                )
             )
 
         raise ValueError("No supported table libraries found.")

@@ -2091,6 +2091,17 @@ def test_download_as_past_preview(fmt: Literal["csv", "json"]) -> None:
     assert len(records) == len(rows)
 
 
+def test_download_as_json_pads_missing_preview_fields() -> None:
+    rows = [{"id": 0}, {"id": 1, "note": None}, {"id": 2, "note": "ok"}]
+    table = ui.table(rows)
+    url = table._download_as(DownloadAsArgs(format="json")).url
+    assert json.loads(from_data_uri(url)[1]) == [
+        {"id": 0, "note": None},
+        {"id": 1, "note": None},
+        {"id": 2, "note": "ok"},
+    ]
+
+
 def test_download_as_sparse_rows_after_search_and_selection() -> None:
     rows: list[dict[str, Any]] = [{"id": i} for i in range(1000)]
     rows.extend([{"note": "match one"}, {"note": "match two", "other": 1}])
@@ -2166,6 +2177,22 @@ def test_download_as_json_request_options() -> None:
         ).url
     )[1].decode("utf-8")
     assert "こんにちは" in text
+
+
+@pytest.mark.requires("polars")
+@pytest.mark.parametrize(("index", "note"), [(100, None), (1000, "دبي Dubai")])
+def test_download_as_polars_parquet_sparse_rows(
+    monkeypatch: pytest.MonkeyPatch, index: int, note: str | None
+) -> None:
+    import polars as pl
+
+    monkeypatch.setattr(DependencyManager.pandas, "has", lambda: False)
+    rows: list[dict[str, Any]] = [{"id": i} for i in range(index)]
+    rows.append({"id": index, "note": note})
+    response = ui.table(rows)._download_as(DownloadAsArgs(format="parquet"))
+    assert response.error is None
+    result = pl.read_parquet(io.BytesIO(from_data_uri(response.url)[1]))
+    assert result["note"].to_list() == [None] * index + [note]
 
 
 def test_download_as_parquet_without_libs_reports_missing_packages(
