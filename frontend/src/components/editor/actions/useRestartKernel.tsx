@@ -16,8 +16,8 @@ export function useRestartKernel() {
     openConfirm({
       title: "Restart Kernel",
       description: store.get(needsSaveAtom)
-        ? "This will restart the Python kernel. You'll lose all data that's in memory. You will also lose any unsaved changes, so make sure to save your work before restarting."
-        : "This will restart the Python kernel. You'll lose all data that's in memory.",
+        ? "You'll lose your unsaved changes and all data in memory. Save your notebook first to keep your changes."
+        : "Restarting will clear all variables and data from memory.",
       variant: "destructive",
       confirmAction: (
         <AlertDialogDestructiveAction

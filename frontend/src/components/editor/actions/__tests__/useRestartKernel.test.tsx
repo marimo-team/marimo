@@ -30,7 +30,9 @@ it("warns about unsaved changes only when there are some", () => {
   );
 
   fireEvent.click(screen.getByText("open"));
-  expect(screen.getByRole("alertdialog")).toHaveTextContent("data that's in");
+  expect(screen.getByRole("alertdialog")).toHaveTextContent(
+    "clear all variables",
+  );
   expect(screen.getByRole("alertdialog")).not.toHaveTextContent("unsaved");
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
