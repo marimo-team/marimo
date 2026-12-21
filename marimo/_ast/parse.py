@@ -65,6 +65,13 @@ def split_source_lines(text: str) -> list[str]:
     return text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
 
 
+def _character_offset(line: str, byte_offset: int) -> int:
+    # AST columns count UTF-8 bytes, but string slices count characters.
+    return len(
+        line.encode("utf-8")[:byte_offset].decode("utf-8", errors="ignore")
+    )
+
+
 def unwrap_cell_body(formatted: str) -> str:
     """Extract the body of a wrapped `def _():` cell after ruff formatting.
 
@@ -197,11 +204,8 @@ class Extractor:
         )
         last_lineno = _none_to_0(node.end_lineno) - 1
         last_line = self.lines[last_lineno]
-        # AST columns count UTF-8 bytes, but string slices count characters.
-        end_col_offset: int | None = len(
-            last_line.encode("utf-8")[
-                : _none_to_0(node.end_col_offset)
-            ].decode("utf-8", errors="ignore")
+        end_col_offset: int | None = _character_offset(
+            last_line, _none_to_0(node.end_col_offset)
         )
         # The AST end offset stops short of a comment on the last line.
         rest = last_line[end_col_offset:]
@@ -274,18 +278,8 @@ class Extractor:
         end_lineno = _none_to_0(node.end_lineno)
         end_col_offset = node.end_col_offset
         assert len(node.body) > 0
-        if node.lineno - node.body[0].lineno == 0:
-            # Quirk where the ellipse token seems to have a line index at
-            # the end of the dots ...<
-            if _is_ellipsis(getattr(node.body[0], "value", None)):
-                col_offset += node.body[0].col_offset - 3
-            else:
-                col_offset += node.body[0].col_offset - 1
-        else:
-            col_offset = 0
 
         has_return = isinstance(node.body[-1], ast.Return)
-        single_line = node.lineno - node.body[-1].lineno == 0
         if has_return:
             # we need to adjust for the trailing return statement
             # which is not included in the function body
@@ -297,7 +291,9 @@ class Extractor:
                 end_col_offset = len(self.lines[end_lineno - 1]) + 1
                 if node.body[-1].end_lineno == end_lineno:
                     end_lineno = node.body[-1].lineno
-                    end_col_offset = node.body[-1].col_offset
+                    end_col_offset = _character_offset(
+                        self.lines[end_lineno - 1], node.body[-1].col_offset
+                    )
 
             # We're in the case where we have something like
             # @app.cell
@@ -344,14 +340,9 @@ class Extractor:
         first_line = self.lines[node.body[0].lineno - 1]
         indent = first_line[: len(first_line) - len(first_line.lstrip())]
 
-        # NB: Feels pretty hacky, would love if someone had a suggestion for this
-        # But the only other better way (I can see) is to drop down to the
-        # toeknizer lever and handle it there + handle particular edge
-        # cases.
-        #
-        # If the last value is not a return statement, we need to grab
-        # trailing comments.
-        if not has_return and not single_line:
+        # Only indented suites can have trailing comment lines. An inline
+        # body has no indentation to distinguish it from the next cell.
+        if not has_return and col_offset == 0:
             # Attempt to keep adding lines, and ensure it dedents to the correct
             # level
             new_end = end_lineno - 1
@@ -876,38 +867,12 @@ def extract_offsets_post_colon(
 
     after_colon = next(tokens)
     assert after_colon
-    start_line: int
-    start_col: int
-    if after_colon.type == token_types.NEWLINE:
-        fn_body_token = next(tokens)
-        assert fn_body_token
-        start_line = fn_body_token.start[0] - 1
-        start_col = 0
-    elif after_colon.type == token_types.COMMENT:
-        newline_token = next(tokens)
-        assert newline_token
-        assert newline_token.type == token_types.NEWLINE
-        fn_body_token = next(tokens)
-        assert fn_body_token
-        start_line = fn_body_token.start[0] - 1
-        start_col = 0
-    else:
-        # function body starts on same line as definition, such as in
-        # the following examples:
-        #
-        # def foo(): pass
-        #
-        # def foo(): x = 0; return x
-        #
-        # def foo(): x = """
-        #
-        # """; return x
-        fn_body_token = after_colon
-        start_line = fn_body_token.start[0] - 1
-        start_col = fn_body_token.start[1]
+    if after_colon.type in (token_types.COMMENT, token_types.NEWLINE):
+        # Keep the entire next line, including indentation and leading comments.
+        return after_colon.start[0], 0
 
-    col_offset = fn_body_token.end[1] - start_col
-    return start_line, col_offset
+    line, column = after_colon.start
+    return line - 1, column
 
 
 def is_equal_ast(
@@ -1047,14 +1012,6 @@ def is_body_cell(node: Node) -> bool:
             decorator, allowed=("cell", "function", "class_definition")
         )
     ) or is_unparsable_cell(node)
-
-
-def _is_ellipsis(node: Node | None) -> bool:
-    if node is None:
-        return False
-    # ast.Ellipsis is deprecated in 3.12+ and removed in 3.14
-    # Use ast.Constant check which works across all Python versions
-    return isinstance(node, ast.Constant) and node.value is ...
 
 
 def _is_setup_call(node: Node) -> bool:
