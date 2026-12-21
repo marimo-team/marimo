@@ -55,6 +55,7 @@ interface Data {
   dataframeName?: string;
   pageSize: number;
   showDownload: boolean;
+  downloadCsvSeparator?: string | null;
   lazy: boolean;
 }
 
@@ -103,6 +104,7 @@ export const DataFramePlugin = createPlugin<S>("marimo-dataframe")
       label: z.string().nullish(),
       pageSize: z.number().default(5),
       showDownload: z.boolean().default(true),
+      downloadCsvSeparator: z.string().nullish(),
       dataframeName: z.string().optional(),
       columns: z
         .array(z.tuple([z.string().or(z.number()), z.string(), z.string()]))
@@ -194,6 +196,7 @@ export const DataFrameComponent = memo(
     columns,
     pageSize,
     showDownload,
+    downloadCsvSeparator,
     lazy,
     value,
     setValue,
@@ -345,6 +348,7 @@ export const DataFrameComponent = memo(
           fieldTypes={field_types}
           rowHeaders={row_headers || Arrays.EMPTY}
           showDownload={showDownload}
+          downloadCsvSeparator={downloadCsvSeparator}
           download_as={download_as}
           download_geojson={download_geojson}
           get_export_metadata={get_export_metadata}

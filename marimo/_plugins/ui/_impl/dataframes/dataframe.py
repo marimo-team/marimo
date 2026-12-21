@@ -139,7 +139,7 @@ class dataframe(UIElement[dict[str, Any], DataFrameType]):
             Defaults to the runtime config value (or "utf-8" if not configured).
             Set to "utf-8-sig" to include BOM for Excel.
         download_csv_separator (str | None, optional): Separator used in CSV downloads.
-            Defaults to ",".
+            Defaults to `";"` in locales that use a decimal comma and `","` otherwise.
         download_json_ensure_ascii (bool, optional): Whether to escape non-ASCII characters
             in JSON downloads. Defaults to True.
         on_change (Optional[Callable[[DataFrameType], None]], optional): Optional callback
