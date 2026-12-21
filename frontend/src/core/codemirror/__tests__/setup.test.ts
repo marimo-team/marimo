@@ -6,6 +6,7 @@ import {
   autocompletion,
   closeCompletion,
   completionStatus,
+  currentCompletions,
   selectedCompletionIndex,
   startCompletion,
 } from "@codemirror/autocomplete";
@@ -22,6 +23,7 @@ import { invariant } from "@/utils/invariant";
 import { Objects } from "@/utils/objects";
 import type { CodemirrorCellActions } from "../cells/state";
 import { type CodeMirrorSetupOpts, setupCodeMirror } from "../cm";
+import { switchLanguage } from "../language/extension";
 import { PythonLanguageAdapter } from "../language/languages/python";
 
 vi.mock("@/core/config/config", async (importOriginal) => {
@@ -220,6 +222,38 @@ test("Ctrl-J and Ctrl-K only consume keydowns during completion", async () => {
     expect.soft(press(view, "k")).toBe(false);
   } finally {
     view.destroy();
+  }
+});
+
+test("navigates Markdown suggestions while emoji and icon requests are pending", async () => {
+  const requests = Promise.withResolvers<undefined>();
+  const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+    await requests.promise;
+    return Response.json({});
+  });
+  const view = new EditorView({
+    extensions: [
+      autocompletion({ interactionDelay: 0, updateSyncTime: 0 }),
+      ...setup(),
+    ],
+    parent: document.body,
+  });
+  try {
+    switchLanguage(view, { language: "markdown", keepCodeAsIs: true });
+    press(view, " ", { code: "Space", keyCode: 32 });
+    await vi.waitFor(() =>
+      expect(currentCompletions(view.state).length).toBeGreaterThan(1),
+    );
+    expect(completionStatus(view.state)).toBe("pending");
+    expect(selectedCompletionIndex(view.state)).toBe(0);
+    expect.soft(press(view, "j")).toBe(true);
+    expect.soft(selectedCompletionIndex(view.state)).toBe(1);
+    expect.soft(press(view, "k")).toBe(true);
+    expect(selectedCompletionIndex(view.state)).toBe(0);
+  } finally {
+    view.destroy();
+    requests.resolve(undefined);
+    fetch.mockRestore();
   }
 });
 
