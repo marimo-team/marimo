@@ -8,6 +8,7 @@ import hashlib
 import inspect
 import sys
 import types
+from collections import Counter
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from marimo._ast.transformers import DeprivateVisitor
@@ -258,6 +259,29 @@ def _polars_frame_digest(frame: pl.DataFrame, hash_type: str) -> bytes | None:
     digest.update(b"polars.DataFrame\0")
     digest.update(payload)
     return digest.digest()
+
+
+def _without_unused_aliases(
+    context: ast.Module, block_refs: set[Name]
+) -> ast.Module:
+    """Omit only simple, unreferenced aliases from input discovery."""
+    names = Counter(
+        node.id for node in ast.walk(context) if isinstance(node, ast.Name)
+    )
+    body = []
+    for stmt in context.body:
+        # Count stores too, so rebindings and augmented assignments stay in.
+        if (
+            isinstance(stmt, ast.Assign)
+            and len(stmt.targets) == 1
+            and isinstance(stmt.targets[0], ast.Name)
+            and isinstance(stmt.value, ast.Name)
+            and names[stmt.targets[0].id] == 1
+            and stmt.targets[0].id not in block_refs
+        ):
+            continue
+        body.append(stmt)
+    return ast.Module(body=body, type_ignores=context.type_ignores)
 
 
 class BlockHasher:
@@ -1157,7 +1181,7 @@ class BlockHasher:
             # Hash the prefix like a parent cell. This covers control flow
             # without collecting a lazy plan or serializing a large frame.
             prefix = BlockHasher(
-                context,
+                _without_unused_aliases(context, self.visitor.refs),
                 self.graph,
                 self.cell_id,
                 scope,

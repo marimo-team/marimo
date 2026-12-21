@@ -141,8 +141,10 @@ _FRAME = "_partners = pl.DataFrame({'type': [*_types, 'Z']})"
         "for _partners, _ignored in [(pl.DataFrame({'type': [*chosen, 'Z']}), other)]:\n    pass",
         "_partners = pl.DataFrame({'type': [*chosen, 'Z'], 'weight': [1., 2.]})",
         "_partners = pl.DataFrame({'type': [*chosen, 'Z']}, schema={'type': pl.Object})",
+        "_partners = pl.LazyFrame({'type': [*chosen, 'Z']})",
         (
-            "if chosen == ['A']:\n    _partners = pl.DataFrame({'type': ['A', 'Z']}, schema={'type': pl.Object})\n"
+            "_selection = chosen\n"
+            "if _selection == ['A']:\n    _partners = pl.DataFrame({'type': ['A', 'Z']}, schema={'type': pl.Object})\n"
             "else:\n    _partners = pl.DataFrame({'type': ['B', 'Z']}, schema={'type': pl.Object})"
         ),
     ],
@@ -156,6 +158,7 @@ _FRAME = "_partners = pl.DataFrame({'type': [*_types, 'Z']})"
         "frame-loop",
         "direct",
         "object",
+        "lazy",
         "object-conditional",
     ],
 )
@@ -186,6 +189,7 @@ async def _check_frame_cache(tmp_path: Path, definition: str) -> None:
         ("A", 1, ""),
         ("B", 1, ""),
         ("B", 2, ""),
+        ("B", 2, ""),
         ("B", 2, "_partners = _partners.clone()\n"),
     ]:
         with mocked_kernel_session() as tk:
@@ -196,9 +200,11 @@ async def _check_frame_cache(tmp_path: Path, definition: str) -> None:
                     command(2, f"other = {other}"),
                     command(
                         3,
+                        "_unused = other\n"
                         f"{definition}\n{edit}"
                         f"with mo.persistent_cache('partners', save_path={str(tmp_path)!r}) as cache:\n"
-                        "    seen = _partners['type'].to_list()",
+                        "    seen = (_partners.collect() if isinstance(_partners, pl.LazyFrame) "
+                        "else _partners)['type'].to_list()",
                     ),
                 ]
             )
@@ -208,6 +214,7 @@ async def _check_frame_cache(tmp_path: Path, definition: str) -> None:
     assert results == [
         (["A", "Z"], False),
         (["B", "Z"], False),
+        (["B", "Z"], True),
         (["B", "Z"], True),
         (["B", "Z"], False),
     ]
