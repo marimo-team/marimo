@@ -74,7 +74,7 @@ def test_ancestors_from_compiled_cells(
 
 @pytest.mark.skipif(not HAS_DUCKDB, reason="requires duckdb")
 @pytest.mark.parametrize("reverse_order", [False, True])
-def test_ancestor_analysis_preserves_sql_registration_order(
+def test_sql_ancestors_are_independent_of_registration_order(
     reverse_order: bool,
 ) -> None:
     sources = [
@@ -91,7 +91,7 @@ def test_ancestor_analysis_preserves_sql_registration_order(
     graph = dataflow.DirectedGraph()
     for cid, cell in cells.items():
         graph.register_cell(cid, cell)
-    expected = {"0", "1"} if reverse_order else {"1"}
+    expected = {"1"}
     assert graph.ancestors(CellId_t("2")) == expected
     assert (
         dataflow.get_ancestors_from_cells(cells, {CellId_t("2")}) == expected
@@ -570,6 +570,50 @@ def test_topological_sort_complex() -> None:
 
 @pytest.mark.skipif(not HAS_DUCKDB, reason="duckdb is required")
 class TestSQL:
+    @pytest.mark.parametrize("reverse_order", [False, True])
+    @pytest.mark.parametrize(
+        ("definition", "query", "depends"),
+        [
+            ("CREATE TABLE Orders (i INT)", "SELECT * FROM Orders", True),
+            ("CREATE TABLE orders (i INT)", "SELECT * FROM orders", True),
+            ("ATTACH 'x.db' AS MyDb", "SELECT * FROM MyDb.t", True),
+            ("ATTACH 'x.db' AS MyDb", "FROM mydb.main.T", True),
+            ("ATTACH 'x.db' AS MyDb", "FROM other.MyDb.t", False),
+            ("CREATE TABLE a.t (i INT)", "SELECT * FROM b.t", False),
+            ("CREATE TABLE a.t (i INT)", "CREATE TABLE b.t AS FROM a.t", True),
+            ("CREATE TABLE Sales.Orders (i INT)", "FROM SALES.orders", True),
+            ("CREATE TABLE Sales.Orders (i INT)", "FROM Orders", True),
+            ("CREATE TABLE Orders (i INT)", "FROM Sales.Orders", True),
+            ("CREATE TABLE db.s.t (i INT)", "FROM other.s.t", False),
+            ("CREATE TABLE db.s.t (i INT)", "FROM db.other.t", False),
+            ('CREATE VIEW "My View" AS SELECT 1', 'FROM "My View"', True),
+            (
+                'CREATE TABLE "Sales.Orders" (i INT)',
+                'FROM "Sales.Orders"',
+                True,
+            ),
+            (
+                'CREATE TABLE "Sales.Orders" (i INT)',
+                "FROM Sales.Orders",
+                False,
+            ),
+        ],
+    )
+    def test_sql_dependencies(
+        self, definition: str, query: str, depends: bool, reverse_order: bool
+    ) -> None:
+        cells = [("create", definition), ("read", query)]
+        if reverse_order:
+            cells.reverse()
+        graph = dataflow.DirectedGraph()
+        for cid, sql in cells:
+            cell_id = CellId_t(cid)
+            cell = compiler.compile_cell(f"mo.sql(f{sql!r})", cell_id=cell_id)
+            graph.register_cell(cell_id, cell)
+
+        assert graph.parents["read"] == ({"create"} if depends else set())
+        assert graph.children["create"] == ({"read"} if depends else set())
+
     @pytest.mark.parametrize(
         ("code1", "code2"),
         [

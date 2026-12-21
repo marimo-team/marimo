@@ -246,7 +246,10 @@ NamedNode = Union[
 # since this can be called for each SQL cell on save.
 @lru_cache(maxsize=200)
 def find_sql_refs_cached(sql_statement: str) -> set[SQLRef]:
-    return find_sql_refs(sql_statement)
+    # Match the normalization of CREATE targets while preserving quoted parts.
+    return {
+        SQLRef.from_parts(ref.parts) for ref in find_sql_refs(sql_statement)
+    }
 
 
 class ScopedVisitor(ast.NodeVisitor):
@@ -920,9 +923,11 @@ class ScopedVisitor(ast.NodeVisitor):
                         )
                         defined_names.add(_view.qualified_name)
                     for _schema in sql_defs.schemas:
+                        _schema = _schema.lower()
                         self._define(None, _schema, VariableData("schema"))
                         defined_names.add(_schema)
                     for _catalog in sql_defs.catalogs:
+                        _catalog = _catalog.lower()
                         self._define(None, _catalog, VariableData("catalog"))
                         defined_names.add(_catalog)
 

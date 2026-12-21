@@ -3,14 +3,14 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Literal
 
 from marimo import _loggers
 
 if TYPE_CHECKING:
     from marimo._ast.cell import CellImpl
     from marimo._ast.sql_visitor import SQLRef
-    from marimo._ast.visitor import Name
+    from marimo._ast.visitor import Name, VariableData
     from marimo._runtime.dataflow.definitions import DefinitionRegistry
     from marimo._runtime.dataflow.topology import (
         GraphTopology,
@@ -18,7 +18,6 @@ if TYPE_CHECKING:
     )
     from marimo._types.ids import CellId_t
 
-from marimo._ast.sql_visitor import SQLTypes
 
 LOGGER = _loggers.marimo_logger()
 
@@ -45,6 +44,7 @@ def get_referring_cells(
     name: Name,
     language: Literal["python", "sql"],
     topology: GraphTopology,
+    variable: VariableData | None = None,
 ) -> set[CellId_t]:
     """Get all cells that have a ref to `name`.
 
@@ -52,8 +52,8 @@ def get_referring_cells(
     SQL variables don't leak to Python cells, but Python variables do leak
     to SQL.
 
-    Only does a local analysis of refs, without taking into consideration
-    whether refs are defined by other cells.
+    When registering a definition, use its kind and qualification to
+    distinguish SQL objects that share a name.
     """
     if language == "sql":
         # For SQL, only return SQL cells that reference the name
@@ -63,22 +63,14 @@ def get_referring_cells(
                 continue
 
             for ref in cell.refs:
-                # Direct reference match
-                if ref == name:
-                    cells.add(cid)
-                    break
-
                 sql_ref = cell.sql_refs.get(ref)
-
-                kind: SQLTypes = "any"
-                if name in cell.variable_data:
-                    variable_data = cell.variable_data[name][-1]
-                    kind = cast(SQLTypes, variable_data.kind)
-
-                # Hierarchical reference match
-                if sql_ref and sql_ref.matches_hierarchical_ref(
-                    name, ref, kind
-                ):
+                if sql_ref is None:
+                    matches = ref == name
+                elif variable is None:
+                    matches = ref == name or name.lower() in sql_ref.parts
+                else:
+                    matches = _matches_sql_definition(sql_ref, name, variable)
+                if matches:
                     cells.add(cid)
                     break
 
@@ -86,6 +78,12 @@ def get_referring_cells(
     else:
         # For Python, return all cells that reference the name
         return set(topology.referring_cells(name))
+
+
+def _matches_sql_definition(
+    ref: SQLRef, name: Name, variable: VariableData
+) -> bool:
+    return ref.matches_definition(name, variable.kind, variable.sql_ref)
 
 
 def _is_valid_cell_reference(
@@ -159,17 +157,11 @@ def resolve_cell_references(
         if sql_ref:
             sql_matches = definitions.find_sql_hierarchical_matches(sql_ref)
             for matching_cell_ids, _ in sql_matches:
-                if cell_id in matching_cell_ids:
-                    LOGGER.debug("Cell %s is referencing itself", cell_id)
-                    continue
-                other_ids_defining_name.update(matching_cell_ids)
+                other_ids_defining_name.update(matching_cell_ids - {cell_id})
 
         # If other_ids_defining_name is empty, the user will get a
         # NameError at runtime (unless the symbol is a builtin).
         for other_id in other_ids_defining_name:
-            if other_id == cell_id:
-                LOGGER.error("Cell %s is referencing itself", cell_id)
-                continue
             if not _is_valid_cell_reference(other_id, name, topology):
                 continue
             other_cell = topology.cells[other_id]
@@ -192,19 +184,14 @@ def resolve_cell_references(
             if language == "sql" and cell.language == "python":
                 # SQL table/db def -> Python ref is not an edge
                 continue
-            if language == "sql" and cell.language == "sql":
-                # Edges between SQL cells need to respect hierarchy.
-                if sql_ref:
-                    other_sql_ref = other_variable_data.sql_ref
-                    qualified_name = (
-                        other_sql_ref.qualified_name if other_sql_ref else name
-                    )
-                    if not sql_ref.matches_hierarchical_ref(
-                        variable_name,
-                        qualified_name,
-                        kind=cast(SQLTypes, other_variable_data.kind),
-                    ):
-                        continue
+            if (
+                language == "sql"
+                and sql_ref
+                and not _matches_sql_definition(
+                    sql_ref, variable_name, other_variable_data
+                )
+            ):
+                continue
             binding_name = other_variable_data.binding_name(variable_name)
             resolved.setdefault(binding_name, set()).add(other_id)
 
@@ -246,6 +233,7 @@ def compute_edges_for_cell(
         referring_cells = get_referring_cells(
             name,
             language=variable.language,
+            variable=variable,
             topology=topology,
         ) - {cell_id}
 

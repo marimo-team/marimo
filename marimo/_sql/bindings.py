@@ -22,10 +22,12 @@ class SQLBinding:
     ref: SQLRef | None = None
 
     def matches(self, ref: SQLRef) -> bool:
-        return ref.matches_hierarchical_ref(
+        if self.kind == "schema":
+            return self.name == ref.schema
+        return ref.matches_definition(
             self.ref.table if self.ref is not None else self.name,
-            self.name,
             self.kind,
+            self.ref,
         )
 
 
