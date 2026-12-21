@@ -791,7 +791,8 @@ def test_natural_sorting(tmp_path: Path) -> None:
     """Test that files are sorted using natural sort order."""
     # Create test files with names that should be naturally sorted
     test_files = [
-        "file10.txt",
+        "²1.txt",
+        "File10.txt",
         "file2.txt",
         "file1.txt",
         "file20.txt",
@@ -813,11 +814,12 @@ def test_natural_sorting(tmp_path: Path) -> None:
     expected_order = [
         "file1.txt",
         "file2.txt",
-        "file10.txt",
+        "File10.txt",
         "file20.txt",
         "file100.txt",
         "fileA.txt",
         "fileB.txt",
+        "²1.txt",
     ]
 
     assert file_names == expected_order
