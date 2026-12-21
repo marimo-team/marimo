@@ -89,6 +89,17 @@ The `pyproject.toml` settings work with any project manager that marimo supports
     annotations on cell parameters. You can [annotate the variables yourself
     or let marimo infer their types](#adding-annotations).
 
+    If your notebook [declares its own dependencies](#per-notebook-settings),
+    set `script = "uv"` so ty can [use uv to install them](https://docs.astral.sh/ty/reference/configuration/#script)
+    in a separate environment for type checking.
+
+    ```toml title="pyproject.toml"
+    [tool.ty.project-manager]
+    script = "uv"
+    ```
+
+    This integration requires uv 0.13.2 or newer and does not support Pixi.
+
     === "uv"
 
         ```bash
@@ -302,9 +313,3 @@ You can also list the notebook's dependencies in this block. If you use
 a [sandbox](package_management/sandboxes.md), marimo installs them in a
 separate environment. To check the notebook from your project, install
 the same packages in your project environment.
-
-!!! tip
-    ty can [use uv to install the notebook's dependencies](https://docs.astral.sh/ty/reference/configuration/#script)
-    in a separate environment for type checking. Set `script = "uv"` under
-    `[tool.ty.project-manager]` in `pyproject.toml`. This integration
-    requires uv 0.13.2 or newer and does not support Pixi.
