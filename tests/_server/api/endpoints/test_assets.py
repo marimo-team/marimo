@@ -1,6 +1,7 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import html
 import json
 import os
 import shutil
@@ -11,8 +12,11 @@ from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import Mock, patch
 
 import pytest
+from starlette.testclient import TestClient
 
+from marimo._config.manager import OverrideConfigReader
 from marimo._convert.common.filename import parse_title
+from marimo._runtime.virtual_file.storage import FileRegistration
 from marimo._server.api.deps import AppState
 from marimo._server.api.endpoints.assets import (
     DEFAULT_NOTEBOOK_NAME,
@@ -20,6 +24,7 @@ from marimo._server.api.endpoints.assets import (
 )
 from marimo._server.host.bridge import SessionBridge
 from marimo._server.host.context import HostContext
+from marimo._server.main import create_starlette_app
 from marimo._server.workspace import (
     DirectoryWorkspace,
     EmptyWorkspace,
@@ -27,19 +32,23 @@ from marimo._server.workspace import (
     SingleFileWorkspace,
 )
 from marimo._session.model import SessionMode
+from marimo._session.virtual_files import SessionVirtualFiles
 from marimo._utils.http import HTTPException
 from marimo._utils.marimo_path import MarimoPath
 from tests._server.conftest import get_user_config_manager
 from tests._server.mocks import (
+    get_session_manager,
     token_header,
     with_workspace,
     workspace_scope,
 )
 from tests._server.templates.utils import parse_mount_config
-from tests.utils import assert_call_counts
+from tests.performance import assert_no_cell_compilation
 
 if TYPE_CHECKING:
-    from starlette.testclient import TestClient
+    from collections.abc import Iterator
+
+    from starlette.testclient import WebSocketTestSession
 
 
 def test_index(client: TestClient) -> None:
@@ -74,7 +83,7 @@ def test_index_and_public_files_compile_no_cell(client: TestClient) -> None:
     public_dir.mkdir(parents=True, exist_ok=True)
     (public_dir / "served.txt").write_text("served")
 
-    with assert_call_counts({"marimo._ast.compiler.compile_cell": 0}):
+    with assert_no_cell_compilation():
         index = client.get("/", headers=token_header())
         public = client.get(
             "/public/served.txt",
@@ -98,6 +107,28 @@ def test_index_when_empty(client: TestClient) -> None:
     assert "<marimo-filename hidden></marimo-filename>" in content
     assert '"mode": "home"' in content
     assert "<title>marimo</title>" in content
+
+
+@with_workspace(FixedFilesWorkspace([]))
+def test_file_browser_bootstrap_preserves_user_values_and_overrides(
+    client: TestClient,
+) -> None:
+    manager = get_user_config_manager(client)
+    manager.save_config({"display": {"theme": "light"}})
+    with patch.object(
+        manager,
+        "partials",
+        (
+            *manager.partials,
+            OverrideConfigReader({"display": {"theme": "dark"}}),
+        ),
+    ):
+        response = client.get("/", headers=token_header())
+        assert response.status_code == 200
+        bootstrap = parse_mount_config(response.text)
+        assert bootstrap["config"] == manager.get_user_config().to_dict()
+        assert bootstrap["config"]["display"]["theme"] == "light"
+        assert bootstrap["configOverrides"]["display"]["theme"] == "dark"
 
 
 @with_workspace(EmptyWorkspace())
@@ -483,7 +514,25 @@ def test_vfile_auth_enabled_rejects_unauthenticated(
     assert response.status_code == 200, response.text
 
 
-def test_vfile_large_streaming(client: TestClient) -> None:
+@pytest.fixture
+def session_files(client: TestClient) -> Iterator[SessionVirtualFiles]:
+    from marimo._types.ids import SessionId
+    from tests._server.api.endpoints.ws_helpers import receive_until
+
+    with client.websocket_connect(
+        "/ws?session_id=files", headers=token_header()
+    ) as websocket:
+        receive_until("kernel-ready", websocket)
+        session = get_session_manager(client).get_session(SessionId("files"))
+        assert session is not None
+        files = session.extensions.get(SessionVirtualFiles)
+        assert files is not None
+        yield files
+
+
+def test_vfile_large_streaming(
+    client: TestClient, session_files: SessionVirtualFiles
+) -> None:
     """Regression test: large virtual files must stream without
     Content-Length mismatch (h11 LocalProtocolError).
 
@@ -504,6 +553,7 @@ def test_vfile_large_streaming(client: TestClient) -> None:
         data = b"x" * (2 * 1024 * 1024)
         filename = "test-large.js"
         storage.store(filename, data)
+        session_files.apply(FileRegistration(filename, len(data), False))
         byte_length = len(data)
 
         response = client.get(
@@ -523,7 +573,9 @@ def test_vfile_large_streaming(client: TestClient) -> None:
         manager.storage = original_storage
 
 
-def test_vfile_range_requests(client: TestClient) -> None:
+def test_vfile_range_requests(
+    client: TestClient, session_files: SessionVirtualFiles
+) -> None:
     """Virtual files must support HTTP Range requests so that Safari can
     play media (audio/video) — Safari's <audio> element refuses to load
     sources whose server doesn't return 206 Partial Content for range
@@ -545,6 +597,7 @@ def test_vfile_range_requests(client: TestClient) -> None:
         data = bytes(range(256)) * 8  # 2048 bytes of deterministic content
         filename = "test-audio.wav"
         storage.store(filename, data)
+        session_files.apply(FileRegistration(filename, len(data), False))
         byte_length = len(data)
         url = f"/@file/{byte_length}-{filename}"
 
@@ -617,6 +670,7 @@ def test_vfile_range_requests(client: TestClient) -> None:
 
 def test_vfile_download_query_param_sets_content_disposition(
     client: TestClient,
+    session_files: SessionVirtualFiles,
 ) -> None:
     """`?download=1` forces Content-Disposition: attachment so the browser
     saves the response instead of rendering it inline. This covers iframed
@@ -635,6 +689,7 @@ def test_vfile_download_query_param_sets_content_disposition(
         data = b'[{"a": 1}]'
         filename = "data.json"
         storage.store(filename, data)
+        session_files.apply(FileRegistration(filename, len(data), False))
         byte_length = len(data)
 
         # Without ?download=1 — no Content-Disposition.
@@ -668,6 +723,56 @@ def test_vfile_download_query_param_sets_content_disposition(
         assert "my-export.json" in cd
     finally:
         manager.storage = original_storage
+
+
+def test_vfile_registered_reads(
+    client: TestClient, session_files: SessionVirtualFiles
+) -> None:
+    from starlette.testclient import TestClient as Browser
+
+    from marimo._runtime.virtual_file import (
+        SharedMemoryStorage,
+        random_filename,
+    )
+
+    filename = random_filename("long-extension")
+    storage = SharedMemoryStorage()
+    storage.store(filename, b"hello")
+    url = f"/@file/5-{filename}"
+    try:
+        assert client.get(url, headers=token_header()).status_code == 404
+        session_files.apply(FileRegistration(filename, 5, True))
+        assert client.get(url, headers=token_header()).content == b"hello"
+        assert (
+            client.get(
+                f"/@file/4-{filename}", headers=token_header()
+            ).status_code
+            == 404
+        )
+        assert (
+            client.get(url, headers={"Range": "bytes=-0"}).status_code == 416
+        )
+        assert (
+            client.get(
+                url, headers={"Range": "bytes=" + "9" * 5000 + "-"}
+            ).status_code
+            == 416
+        )
+        assert client.get("/@file/" + "9" * 5000 + "-a").status_code == 404
+        assert (
+            client.get(url, headers=token_header()).headers["cache-control"]
+            == "private, no-store"
+        )
+        with Browser(client.app) as other:
+            assert other.get(url).status_code == 401
+            assert other.get(url, headers=token_header()).content == b"hello"
+        storage.remove(filename)
+        assert client.get(url).status_code == 404
+        assert (
+            client.get(url, headers={"Range": "bytes=0-1"}).status_code == 404
+        )
+    finally:
+        storage.shutdown()
 
 
 def test_public_file_serving(client: TestClient) -> None:
@@ -1052,6 +1157,7 @@ def test_index_does_not_provision_a_notebook(
 )
 @pytest.mark.parametrize("encoding", ["gzip", "identity"])
 def test_asset_cache_and_compression(tmp_path, filename, immutable, encoding):
+
     from starlette.applications import Starlette
     from starlette.routing import Mount
     from starlette.testclient import TestClient
@@ -1091,3 +1197,239 @@ def test_asset_cache_and_compression(tmp_path, filename, immutable, encoding):
             "cache-control"
         )
         assert client.get("/assets/missing-Ab12_-Cd.js").status_code == 404
+
+
+@pytest.mark.parametrize("tiered", [False, True])
+@pytest.mark.parametrize("overrides", [False, True])
+def test_anonymous_run_page_redacts_cache_store_arguments(
+    client: TestClient,
+    tiered: bool,
+    overrides: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "marimo._config.manager.is_trusted_user_config_path", lambda _: True
+    )
+    manager = get_user_config_manager(client)
+    stores = [
+        {
+            "type": "rest",
+            "args": {
+                "base_url": "https://cache.invalid",
+                "api_key": "rest-cache-secret",
+            },
+        },
+        {
+            "type": "redis",
+            "args": {"url": "redis://user:redis-cache-secret@cache.invalid"},
+        },
+    ]
+    config = {"cache": {"store": stores if tiered else stores[0]}}
+    if overrides:
+        client.app.state.config_manager = manager.with_overrides(config)
+    else:
+        manager.save_config(config)
+    client.app.state.session_manager.mode = SessionMode.RUN
+    app = create_starlette_app(base_url="", enable_auth=False)
+    app.state = client.app.state
+    template_root = Path(__file__).parents[2] / "templates" / "data"
+    template = (template_root / "index.html").read_text()
+    template += '<marimo-user-config data-config="{{ user_config }}">'
+    (tmp_path / "index.html").write_text(template)
+    with patch("marimo._server.api.endpoints.assets.root", tmp_path):
+        response = TestClient(app).get("/")
+
+    assert response.status_code == 200, response.text
+    assert "rest-cache-secret" not in html.unescape(response.text)
+    assert "redis-cache-secret" not in html.unescape(response.text)
+    assert "cache.invalid" not in html.unescape(response.text)
+    bootstrap = parse_mount_config(response.text)
+    assert bootstrap["mode"] == "read"
+    visible = [
+        {"type": store["type"], **({} if overrides else {"args": {}})}
+        for store in stores
+    ]
+    expected = visible if tiered else visible[0]
+    key = "configOverrides" if overrides else "config"
+    assert bootstrap[key]["cache"]["store"] == expected
+    legacy = response.text.split('data-config="', 1)[1].split('"', 1)[0]
+    assert json.loads(html.unescape(legacy)) == bootstrap["config"]
+
+
+@pytest.mark.timeout(30)
+@pytest.mark.parametrize(
+    "isolated", [False, pytest.param(True, marks=pytest.mark.requires("zmq"))]
+)
+def test_run_app_virtual_file_lifetime(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, isolated: bool
+) -> None:
+    import re
+
+    from starlette.testclient import TestClient as Browser
+
+    from marimo._server.asgi import create_asgi_app
+    from marimo._server.main import create_starlette_app
+    from marimo._types.ids import SessionId
+    from tests._server.conftest import join_kernel_thread_tasks
+    from tests._server.mocks import get_starlette_server_state_init
+
+    def emitted_file(socket: WebSocketTestSession) -> str:
+        while True:
+            match = re.search(
+                r"@file/[0-9]+-[A-Za-z0-9_-]+\.png", socket.receive_text()
+            )
+            if match:
+                return "/" + match[0]
+
+    monkeypatch.setenv(
+        "MARIMO_EXPERIMENTAL_ISOLATE_APPS", str(isolated).lower()
+    )
+    notebook = tmp_path / "files.py"
+    notebook.write_text(
+        "import marimo\napp = marimo.App()\n"
+        "@app.cell\ndef _():\n    import marimo as mo\n"
+        '    mo.image(mo.query_params().get("label", "owner image").encode())\n    return\n'
+    )
+    configured = create_asgi_app()._create_app_for_file("", str(notebook))
+    manager = configured.state.session_manager
+    app = create_starlette_app(base_url="", enable_auth=False)
+    get_starlette_server_state_init(session_manager=manager).apply(app.state)
+    app.state.enable_auth = False
+    with Browser(app) as owner:
+        assert (manager._app_host_pool is not None) == isolated
+        try:
+            page = owner.get("/")
+            page.raise_for_status()
+            assert "set-cookie" not in page.headers
+            with owner.websocket_connect("/ws?session_id=owner") as websocket:
+                url = emitted_file(websocket)
+                assert owner.get(url).content == b"owner image"
+                payload = {
+                    "download": False,
+                    "files": [url],
+                    "includeCode": False,
+                }
+                headers = {
+                    "Marimo-Session-Id": "owner",
+                    "Marimo-Server-Token": str(manager.skew_protection_token),
+                }
+                with Browser(app) as other:
+                    response = other.get(url, headers={"Range": "bytes=0-4"})
+                    assert response.status_code == 206
+                    assert response.content == b"owner"
+                    with other.websocket_connect(
+                        "/ws?session_id=other&query_params=label%3Dsecond"
+                    ) as second:
+                        second_url = emitted_file(second)
+                        assert other.get(second_url).content == b"second"
+                        own_export = other.post(
+                            "/api/export/html",
+                            headers={**headers, "Marimo-Session-Id": "other"},
+                            json=payload,
+                        )
+                        own_export.raise_for_status()
+                        assert "c2Vjb25k" in own_export.text
+                        assert "b3duZXIgaW1hZ2U=" not in own_export.text
+                    assert owner.portal is not None
+                    assert owner.portal.call(
+                        manager.close_session, SessionId("other")
+                    )
+                    assert (
+                        other.get(
+                            second_url, headers={"Range": "bytes=0-0"}
+                        ).status_code
+                        == 404
+                    )
+                    assert other.get(url).content == b"owner image"
+                exported = owner.post(
+                    "/api/export/html", headers=headers, json=payload
+                )
+                exported.raise_for_status()
+                assert "b3duZXIgaW1hZ2U=" in exported.text
+        finally:
+            assert owner.portal is not None
+            owner.portal.call(join_kernel_thread_tasks, manager)
+        assert owner.get(url).status_code == 404
+
+
+@pytest.mark.requires("matplotlib")
+@pytest.mark.timeout(45)
+def test_mpl_assets_across_threaded_app_mounts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import base64
+    import re
+
+    from starlette.applications import Starlette
+    from starlette.routing import Mount
+    from starlette.testclient import TestClient as Browser
+
+    from marimo._server.asgi import create_asgi_app
+    from tests._server.conftest import join_kernel_thread_tasks
+
+    monkeypatch.setenv("MARIMO_EXPERIMENTAL_ISOLATE_APPS", "false")
+    notebook = tmp_path / "plot.py"
+    notebook.write_text(
+        "import marimo\napp = marimo.App()\n"
+        "@app.cell\ndef _():\n    import marimo as mo\n"
+        "    from matplotlib.figure import Figure\n"
+        "    mo.mpl.interactive(Figure())\n    return\n"
+    )
+    builder = create_asgi_app()
+    apps = {
+        path: builder._create_app_for_file(path, str(notebook))
+        for path in ("/first", "/second")
+    }
+    app = Starlette(routes=[Mount(path, app) for path, app in apps.items()])
+    with Browser(app) as client:
+        seen: set[str] = set()
+        try:
+            for path, session in (
+                ("/first", "alice"),
+                ("/first", "bob"),
+                ("/second", "carol"),
+            ):
+                with client.websocket_connect(
+                    f"{path}/ws?session_id={session}"
+                ) as socket:
+                    urls: set[str] = set()
+                    while len(urls) < 2:
+                        message = socket.receive_text()
+                        urls.update(
+                            re.findall(
+                                r"/@file/\d+-[\w-]+\.(?:css|js)", message
+                            )
+                        )
+                        if '"completed-run"' in message:
+                            break
+                    assert len(urls) == 2
+                    assert urls.isdisjoint(seen)
+                    seen.update(urls)
+                    assets = []
+                    for url in urls:
+                        response = client.get(f"{path}{url}")
+                        response.raise_for_status()
+                        assert response.content
+                        assets.append(
+                            base64.b64encode(response.content).decode()
+                        )
+                        other = "/second" if path == "/first" else "/first"
+                        assert client.get(f"{other}{url}").status_code == 404
+                    exported = client.post(
+                        f"{path}/api/export/html",
+                        headers={"Marimo-Session-Id": session},
+                        json={
+                            "download": False,
+                            "includeCode": False,
+                            "files": sorted(urls),
+                        },
+                    )
+                    exported.raise_for_status()
+                    assert all(asset in exported.text for asset in assets)
+        finally:
+            assert client.portal is not None
+            for mounted in apps.values():
+                client.portal.call(
+                    join_kernel_thread_tasks, mounted.state.session_manager
+                )

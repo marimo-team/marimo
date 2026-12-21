@@ -4,13 +4,13 @@ import logging
 import os
 from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
+from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 import pytest
 
+from marimo import _loggers
 from marimo._loggers import (
-    _LOG_LEVEL,
-    _LOGGERS,
     WindowsSafeRotatingFileHandler,
     get_log_directory,
     get_logger,
@@ -19,6 +19,33 @@ from marimo._loggers import (
     set_level,
 )
 from marimo._utils.log_formatter import LogFormatter
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+
+@pytest.fixture(autouse=True)
+def isolate_loggers(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    # The standard library retains named loggers even when marimo's cache is cleared.
+    monkeypatch.setattr(
+        logging.Logger, "manager", logging.Manager(logging.root)
+    )
+    monkeypatch.setattr(_loggers, "_LOGGERS", {})
+    monkeypatch.setattr(_loggers, "_LOG_LEVEL", logging.WARNING)
+    monkeypatch.setattr(_loggers, "has_added_handler", False)
+
+    try:
+        yield
+    finally:
+        for logger in _loggers._LOGGERS.values():
+            for handler in logger.handlers:
+                handler.close()
+
+
+@pytest.fixture
+def logger(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> logging.Logger:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    return marimo_logger()
 
 
 def test_error_format_without_log_prefix():
@@ -50,8 +77,6 @@ def test_error_format_without_log_prefix():
 
 
 def test_set_level():
-    original_level = _LOG_LEVEL
-
     # Test with integer levels
     set_level(logging.DEBUG)
     logger = get_logger("test1")
@@ -75,9 +100,6 @@ def test_set_level():
     with pytest.raises(ValueError):
         set_level(999)
 
-    # Reset the log level
-    set_level(original_level)
-
 
 def test_get_logger():
     # Test basic logger creation
@@ -99,8 +121,7 @@ def test_get_logger():
     assert isinstance(handler, logging.StreamHandler)
 
 
-def test_marimo_logger():
-    logger = marimo_logger()
+def test_marimo_logger(logger: logging.Logger):
     assert logger.name == "marimo"
     first_handler = logger.handlers[0]
     assert isinstance(first_handler, logging.StreamHandler)
@@ -130,8 +151,7 @@ def test_make_log_directory(tmp_path: Path):
     assert test_dir.is_dir()
 
 
-def test_handler_levels():
-    logger = marimo_logger()
+def test_handler_levels(logger: logging.Logger):
     stream_handler = logger.handlers[0]
     file_handler = logger.handlers[1]
     assert isinstance(stream_handler, logging.StreamHandler)
@@ -200,9 +220,3 @@ def test_file_handler_uses_windows_safe_on_windows(tmp_path: Path):
             # Should not be the Windows-safe subclass on non-Windows
             assert not isinstance(handler, WindowsSafeRotatingFileHandler)
             handler.close()
-
-
-@pytest.fixture(autouse=True)
-def clear_loggers():
-    # Clear the logger cache before each test
-    _LOGGERS.clear()

@@ -114,8 +114,7 @@ class MarimoPdb(Pdb):
         self._last_traceback: TracebackType | None = None
 
         # Live breakpoints, keyed by cell id -> set of 1-based line numbers.
-        # Session-scoped (not persisted to the notebook file); updated by the
-        # `SetBreakpointsCommand` handler and read by the frame watcher.
+        # Updated by SetBreakpointsCommand and read by the frame watcher.
         self.breakpoints: dict[CellId_t, set[int]] = {}
 
     def disable_sigint(self) -> None:

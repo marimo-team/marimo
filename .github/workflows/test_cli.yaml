@@ -121,7 +121,7 @@ jobs:
       - name: 📦 Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 24
+          node-version-file: .node-version
 
       - name: Download wheel
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -137,7 +137,7 @@ jobs:
           npm install --ignore-scripts "pyodide@$pyodide_version"
           wheel_file=$(ls dist/*.whl)
           echo "Testing wheel: $wheel_file"
-          node --experimental-wasm-jspi tests/_pyodide/test_pyodide_acceptance.mjs "$wheel_file"
+          node tests/_pyodide/test_pyodide_acceptance.mjs "$wheel_file"
 
   test_cli:
     needs: [changes, build_wheel]

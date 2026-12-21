@@ -12,6 +12,7 @@ overrides:
   "@storybook/react-vite@10.6.2>@joshwooding/vite-plugin-react-docgen-typescript": "0.9.1"
 patchedDependencies:
   html-to-image@1.11.13: patches/html-to-image@1.11.13.patch
+  vega-view@6.2.0: patches/vega-view@6.2.0.patch
 peerDependencyRules:
   allowedVersions:
     vite: "8"

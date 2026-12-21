@@ -18,7 +18,7 @@ from marimo._config.manager import (
     EnvVarReader,
     MarimoConfigManager,
     OverrideConfigReader,
-    PyprojectConfigReader,
+    ProjectConfigReader,
     ScriptConfigReader,
     SecurityConfigReader,
     UserConfigStore,
@@ -101,7 +101,7 @@ def test_leaf_sources_follow_merge_rules() -> None:
 def make_user(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, contents: str = ""
 ) -> UserConfigStore:
-    path = tmp_path / "marimo.toml"
+    path = tmp_path / ".marimo.toml"
     path.write_text(contents)
     user = UserConfigStore()
     monkeypatch.setattr(user, "get_config_path", lambda: str(path))
@@ -146,7 +146,7 @@ def test_environment_output_limits_override_files(
     monkeypatch.setenv("MARIMO_RUNTIME_STD_STREAM_MAX_BYTES", "5678")
     resolved = MarimoConfigManager(
         user,
-        PyprojectConfigReader(str(notebook)),
+        ProjectConfigReader(str(notebook)),
         ScriptConfigReader(str(notebook)),
         EnvVarReader(),
     ).get_config_with_sources()
@@ -248,7 +248,7 @@ def test_project_display_preserves_user_css_unless_explicitly_cleared(
         '[tool.marimo.display]\ntheme = "dark"\n'
         + ("custom_css = []\n" if clear_css else "")
     )
-    reader = PyprojectConfigReader(str(tmp_path))
+    reader = ProjectConfigReader(str(tmp_path))
     resolved = MarimoConfigManager(user, reader).get_config_with_sources()
     assert resolved.config["display"]["custom_css"] == (
         [] if clear_css else ["user.css"]
@@ -280,7 +280,7 @@ def test_empty_dotenv_disables_inferred_paths(
     )
     manager = MarimoConfigManager(
         user,
-        PyprojectConfigReader(str(notebook)),
+        ProjectConfigReader(str(notebook)),
         ScriptConfigReader(str(notebook)),
         OverrideConfigReader(
             {"runtime": {"dotenv": []}} if source == "override" else {}
@@ -314,7 +314,7 @@ def test_empty_dotenv_overrides_inherited_paths(
     override = OverrideConfigReader({"runtime": {"dotenv": []}})
     manager = MarimoConfigManager(
         user,
-        PyprojectConfigReader(str(notebook)),
+        ProjectConfigReader(str(notebook)),
         ScriptConfigReader(str(notebook)),
         override,
     )
@@ -348,7 +348,7 @@ def test_manager_tracks_file_environment_default_and_security_sources(
     (tmp_path / ".env").touch()
     manager = MarimoConfigManager(
         user,
-        PyprojectConfigReader(str(tmp_path)),
+        ProjectConfigReader(str(tmp_path)),
         ScriptConfigReader(str(notebook)),
         EnvVarReader(),
         SecurityConfigReader(),
@@ -370,7 +370,7 @@ def test_manager_tracks_file_environment_default_and_security_sources(
         ("runtime", "dotenv"): "inferred",
         ("server", "transport"): "env_var",
         ("sharing", "html"): "MARIMO_RESTRICT_SHARING",
-        ("ai", "open_ai", "api_key"): tmp_path / "marimo.toml",
+        ("ai", "open_ai", "api_key"): tmp_path / ".marimo.toml",
     }
     assert (
         resolved.config
@@ -438,13 +438,13 @@ def test_parse_errors_identify_the_file(
     user = make_user(tmp_path, monkeypatch)
     readers: list[Any] = []
     if kind == "user":
-        path = tmp_path / "marimo.toml"
+        path = tmp_path / ".marimo.toml"
         contents = "[display\n"
     elif kind == "project":
         path = tmp_path / "pyproject.toml"
         contents = "[tool.marimo.display\n"
         path.write_text(contents)
-        readers.append(PyprojectConfigReader(str(tmp_path)))
+        readers.append(ProjectConfigReader(str(tmp_path)))
     else:
         path = tmp_path / "app.py"
         contents = "# /// script\n# [tool.marimo.display\n# ///\n"
@@ -481,10 +481,10 @@ def test_validation_error_identifies_source_and_field(
     project.write_text('[tool.marimo.display]\ntheme = "dark"\n')
     with _loggers.capture_output(log_level=logging.WARNING) as (_, _, records):
         resolved = MarimoConfigManager(
-            user, PyprojectConfigReader(str(tmp_path))
+            user, ProjectConfigReader(str(tmp_path))
         ).get_config_with_sources()
     assert [record.getMessage() for record in records] == [
-        f"Invalid configuration from {tmp_path / 'marimo.toml'}: Expected `int`, got `str` - at `$.save.autosave_delay`"
+        f"Invalid configuration from {tmp_path / '.marimo.toml'}: Expected `int`, got `str` - at `$.save.autosave_delay`"
     ]
     assert resolved.origins[("save", "autosave_delay")] == user.source
 
@@ -507,7 +507,7 @@ def test_sparse_mcp_overlay_inherits_transport_without_validation_errors(
     )
     project = tmp_path / "pyproject.toml"
     project.write_text(f"[tool.marimo.mcp.mcpServers.example]\n{overlay}\n")
-    reader = PyprojectConfigReader(str(tmp_path))
+    reader = ProjectConfigReader(str(tmp_path))
     manager = MarimoConfigManager(user, reader)
     with _loggers.capture_output(log_level=logging.WARNING) as (_, _, records):
         overrides = manager.get_config_overrides()
@@ -563,7 +563,7 @@ def test_invalid_mcp_overlay_reports_project_source(
     project.write_text(f"[tool.marimo.mcp.mcpServers.example]\n{overlay}\n")
     with _loggers.capture_output(log_level=logging.WARNING) as (_, _, records):
         MarimoConfigManager(
-            user, PyprojectConfigReader(str(tmp_path))
+            user, ProjectConfigReader(str(tmp_path))
         ).get_config_with_sources()
     assert [record.getMessage() for record in records] == [
         f"Invalid configuration from {project}: {error}"

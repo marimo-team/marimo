@@ -37,8 +37,6 @@ if TYPE_CHECKING:
 # transitive references.
 _PRESERVED_GLOBALS: frozenset[str] = frozenset(
     {
-        "_MicropipFinder",
-        "_MicropipLoader",
         "__builtin__",
         "__doc__",
         "__file__",

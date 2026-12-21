@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import copy
-from typing import TYPE_CHECKING, Annotated
+from typing import Annotated, Any
 
+import pytest
 from msgspec import Meta
 
 from marimo._config.config import PartialMarimoConfig
@@ -14,9 +15,6 @@ from marimo._config.secrets import (
     redact_secrets_partial,
     remove_secret_placeholders,
 )
-
-if TYPE_CHECKING:
-    import pytest
 
 
 class _CredentialsConfig(Config, kw_only=True):
@@ -502,3 +500,74 @@ def test_unknown_provider_credentials_remain_redacted() -> None:
         "future_provider"
     ] == {"api_key": "********", "model": "test"}
     assert config["ai"]["future_provider"]["api_key"] == "private-key"
+
+
+def test_mask_sensitive_collections_preserves_legacy_redaction() -> None:
+    config = {
+        "runtime": {"dotenv": ["/private/config.env"]},
+        "mcp": {
+            "mcpServers": {
+                "example": {
+                    "url": "https://example.invalid/mcp",
+                    "headers": {"Authorization": "test-secret"},
+                    "env": {"PRIVATE_KEY": "private-value"},
+                }
+            }
+        },
+    }
+    original = copy.deepcopy(config)
+    legacy = {
+        "runtime": {},
+        "mcp": {
+            "mcpServers": {"example": {"url": "https://example.invalid/mcp"}}
+        },
+    }
+    assert redact_secrets_partial(config) == legacy
+    assert (
+        redact_secrets(MarimoConfig.from_dict(config)).to_dict()["mcp"][
+            "mcpServers"
+        ]
+        == legacy["mcp"]["mcpServers"]
+    )
+    masked = redact_secrets_partial(config, mask_collections=True)
+    assert masked["runtime"]["dotenv"] == SECRET_PLACEHOLDER
+    assert masked["mcp"]["mcpServers"]["example"] == {
+        "url": "https://example.invalid/mcp",
+        "headers": SECRET_PLACEHOLDER,
+        "env": SECRET_PLACEHOLDER,
+    }
+    assert config == original
+
+
+@pytest.mark.parametrize("tiered", [False, True])
+@pytest.mark.parametrize(
+    ("backend", "args"),
+    [
+        (
+            "rest",
+            {"base_url": "https://cache.invalid", "api_key": "rest-secret"},
+        ),
+        ("redis", {"url": "redis://user:redis-secret@cache.invalid"}),
+        ("custom", {"credentials": {"token": "custom-secret"}}),
+    ],
+)
+def test_cache_store_arguments_are_sensitive(
+    backend: str, args: dict[str, Any], tiered: bool
+) -> None:
+    store = {"type": backend, "args": args}
+    config = {"cache": {"store": [store] if tiered else store}}
+    original = copy.deepcopy(config)
+    visible_store = {"type": backend}
+    expected = {
+        "cache": {"store": [visible_store] if tiered else visible_store}
+    }
+
+    assert redact_secrets_partial(config) == expected
+    typed = MarimoConfig.from_dict(config)
+    typed_store = {"type": backend, "args": {}}
+    assert redact_secrets(typed).to_dict()["cache"] == {
+        **typed.cache.to_dict(),
+        "store": [typed_store] if tiered else typed_store,
+    }
+    assert config == original
+    assert typed.cache.to_dict()["store"] == original["cache"]["store"]

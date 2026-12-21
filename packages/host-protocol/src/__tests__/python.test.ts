@@ -6,11 +6,57 @@ import * as Host from "../Host.ts";
 import { calls } from "../../scripts/python/calls.ts";
 import { events } from "../../scripts/python/events.ts";
 import { models } from "../../scripts/python/models.ts";
+import { extensionModule } from "../../scripts/python/extension.ts";
+import { Host as ExperimentalHost } from "../experimental.ts";
+import { notebookTags } from "./notebook-tags.ts";
 
 const options = { command: "make codegen" };
 const component = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 const written = (schemas: Record<string, unknown>) =>
   models({ components: { schemas } }, options);
+
+it("generates distinct calls for multiple endpoints on a notebook extension", () => {
+  const portable = OpenApi.fromApi(ExperimentalHost.Api, {
+    referencePolicy: Host.referencePolicy,
+  });
+  const source = extensionModule(
+    notebookTags,
+    new Set(Object.keys(portable.components.schemas)),
+    options.command,
+  );
+  expect(source).toContain("Call: TypeAlias = Replace.Call | Clear.Call");
+  expect(source).toContain("async def replace(self, call: Replace.Call, /)");
+  expect(source).toContain(
+    "return protocol.api.answered(200, await handlers.clear(call))",
+  );
+  expect(source).toContain(
+    'PATH: Final = "/extensions/marimo.tags/notebooks/{notebook_id}/{tag_set}/clear"',
+  );
+  expect(source).toContain("def event(record: NotebookTags, *, request_id");
+  expect(source).toContain("notebook_id: protocol.NotebookId");
+  expect(source).toContain("tag_set: TagSetId");
+  expect(source).toContain(
+    'tag_revision: TagRevision = msgspec.field(name="tag-revision")',
+  );
+  expect(source).toContain(
+    "result.Result[NotebookTags, MutationProblem | StaleTagsProblem]",
+  );
+  expect(source).toContain("class StaleTagsProblem(Struct");
+});
+
+it("imports msgspec for fields with dotted wire names", () => {
+  const source = written({
+    Record: {
+      type: "object",
+      properties: { "marimo.tags": { type: "string" } },
+      required: ["marimo.tags"],
+    },
+  });
+  expect(source).toContain("\nimport msgspec\n");
+  expect(source).toContain(
+    'marimo_tags: str = msgspec.field(name="marimo.tags")',
+  );
+});
 
 it("writes an object as a frozen struct with required fields first", () => {
   const source = written({
@@ -297,7 +343,7 @@ it("has a handler name the status only where it chooses one", () => {
     "Result: TypeAlias = result.Result[protocol.Runtime, MutationProblem | protocol.NoRuntimeProblem]",
   );
   expect(source).toContain(
-    "case Notebook.Stop.Call():\n                return _answered(202, await self._notebook.stop(call, context))",
+    "case Notebook.Stop.Call():\n                return answered(202, await self._notebook.stop(call, context))",
   );
   // An operation with nothing to answer gives nothing.
   expect(source).toContain(

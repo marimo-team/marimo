@@ -174,6 +174,10 @@ jobs:
     if: ${{ needs.changes.outputs.backend == 'true' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'test-all')) }}
     name: windows-latest / Py ${{ matrix.python-version }} / ${{ matrix.dependencies }} deps
     runs-on: "${{ vars.CI_RUNNER_WINDOWS || 'windows-latest' }}"
+    # Each asyncio loop uses loopback TCP ports on Windows. Limit concurrent
+    # workers to reduce ephemeral port pressure during full-suite runs.
+    env:
+      PYTEST_XDIST_AUTO_NUM_WORKERS: "4"
     timeout-minutes: 25
     strategy:
       # Keep targets aligned with tool.uv.required-environments in pyproject.toml.
@@ -186,6 +190,51 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           dependencies: ${{ matrix.dependencies }}
+
+  test_python_polars:
+    needs: changes
+    if: ${{ needs.changes.outputs.backend == 'true' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'test-all')) }}
+    name: ubuntu-latest / Py 3.13 / Polars ${{ matrix.polars }}
+    runs-on: "${{ vars.CI_RUNNER_LARGE || 'ubuntu-latest' }}"
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - polars: "1.x"
+            requirement: "polars>=1.32.2,<2"
+          - polars: "2.x"
+            requirement: "polars>=2,<3"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: 🐍 Setup uv
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          python-version: "3.13"
+          enable-cache: true
+
+      - name: Create assets directory, copy over index.html
+        run: |
+          mkdir -p marimo/_static/assets
+          cp frontend/index.html marimo/_static/index.html
+          cp frontend/public/favicon.ico marimo/_static/favicon.ico
+
+      - name: Test Polars compatibility
+        env:
+          POLARS_REQUIREMENT: ${{ matrix.requirement }}
+        run: |
+          uv run --python 3.13 --group test-optional --with "$POLARS_REQUIREMENT" pytest \
+            tests/_data \
+            tests/_plugins/ui/_impl/dataframes \
+            tests/_plugins/ui/_impl/tables \
+            tests/_plugins/ui/_impl/test_table.py \
+            tests/_output/formatters/test_formatters.py \
+            tests/_sql \
+            tests/_utils/test_narwhals_utils.py \
+            ${{ !contains(github.event.pull_request.labels.*.name, 'test-serial') && '-n auto' || '-p no:xdist' }} \
+            --durations=10 \
+            --inline-snapshot=disable
 
   # TODO: Remove this job once ibis-framework supports DuckDB 2 and the `test`
   # group can drop its `duckdb<2` pin (#11549); the regular jobs then cover it.
@@ -248,6 +297,8 @@ jobs:
           cp frontend/public/favicon.ico marimo/_static/favicon.ico
 
       - name: Test with optional dependencies
+        env:
+          MARIMO_CI_PYTEST_SHUTDOWN_DUMP: "1"
         run: |
           uv run --group test-optional pytest \
             -v \

@@ -881,7 +881,9 @@ class Runner:
             if run_result is not None:
                 self._finalize_cell(cell, post_exec_ctx, run_result)
 
-    async def run_all(self) -> None:
+    async def run_all(
+        self, disabled_cells: frozenset[CellId_t] | None = None
+    ) -> None:
         from marimo._runtime.runner.hook_context import (
             OnFinishHookContext,
             PostExecutionHookContext,
@@ -889,7 +891,10 @@ class Runner:
             PreparationHookContext,
         )
 
+        if disabled_cells is None:
+            disabled_cells = self.graph.disabled_cells()
         prep_ctx = PreparationHookContext(
+            disabled_cells=disabled_cells,
             graph=self.graph,
             execution_mode=self.execution_mode,
             cells_to_run=self.cells_to_run,
@@ -933,7 +938,9 @@ class Runner:
         # and the kernel control loop doesn't see a `BaseException`.
         async with self._scheduler:
             try:
-                await self._dispatch_runnable(pre_exec_ctx, post_exec_ctx)
+                await self._dispatch_runnable(
+                    pre_exec_ctx, post_exec_ctx, disabled_cells
+                )
             except KeyboardInterrupt:
                 LOGGER.info("Runner interrupted via SIGINT")
 
@@ -975,6 +982,7 @@ class Runner:
         self,
         pre_exec_ctx: Any,
         post_exec_ctx: Any,
+        disabled_cells: frozenset[CellId_t],
     ) -> None:
         """Filter the queue then run each runnable cell.
 
@@ -1036,7 +1044,7 @@ class Runner:
                 cell.set_run_result_status("disabled")
                 cell.set_runtime_state("idle")
                 continue
-            if self.graph.is_disabled(cell_id):
+            if cell_id in disabled_cells:
                 LOGGER.debug("%s disabled transitively", cell_id)
                 cell.set_run_result_status("disabled")
                 cell.set_runtime_state("disabled-transitively")

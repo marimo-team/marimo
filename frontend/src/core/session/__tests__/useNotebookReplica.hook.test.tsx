@@ -5,7 +5,7 @@ import { act, renderHook } from "@testing-library/react";
 import { createStore, Provider } from "jotai";
 import type { PropsWithChildren } from "react";
 import { beforeEach, describe, expect, it, vi, onTestFinished } from "vitest";
-import type { NotebookTransport } from "@marimo-team/client";
+import { type NotebookTransport, StreamStopped } from "@marimo-team/client";
 import type { AttachmentOutput } from "@marimo-team/client/protocol";
 import { ConnectionState } from "../types";
 import { createEditorBackend } from "../backend";
@@ -15,6 +15,11 @@ import {
   fixtureMessages,
 } from "../../notebook/replica/__tests__/fixtures";
 import { mockAnimationFrames } from "@/__mocks__/animation-frames";
+import { runId } from "@/__tests__/branded";
+import {
+  runHistoryAtom,
+  hostTimeOriginAtom,
+} from "@/components/tracing/run-history-store";
 import { useNotebookAttachments } from "@/core/notebook";
 import {
   activeNotebookReplicaAtom,
@@ -34,11 +39,17 @@ function makeTransport() {
   const opened: {
     signal: AbortSignal;
     open(): void;
+    stop(): void;
     receive(message: unknown): void;
   }[] = [];
   const transport: NotebookTransport = ({ signal }, handlers) =>
-    new Promise((resolve) => {
-      opened.push({ signal, open: handlers.open, receive: handlers.message });
+    new Promise((resolve, reject) => {
+      opened.push({
+        signal,
+        open: handlers.open,
+        receive: handlers.message,
+        stop: () => reject(new StreamStopped("closed")),
+      });
       signal.addEventListener("abort", () => resolve(), { once: true });
     });
   return {
@@ -225,9 +236,44 @@ it("publishes views once per frame while delivering notifications immediately", 
   expect(store.get(result.current.executionsAtom)).not.toBe(
     store.get(frame.executionsAtom),
   );
+  expect(
+    store.get(runHistoryAtom).get(runId("run-cells"))?.run?.state.status,
+  ).toBe("completed");
   act(advanceFrame);
   expect(changed).toHaveBeenCalledTimes(1);
   expect(options.onNotification).toHaveBeenCalledExactlyOnceWith({
     data: { op: "reload" },
   });
+});
+
+it("ignores starts delivered in snapshots and replays when calibrating the timeline", async () => {
+  const fake = makeTransport();
+  vi.mocked(createEditorBackend).mockReturnValue(
+    fakeBackend({ transport: fake.transport }),
+  );
+  const { result, store, unmount } = setup();
+  onTestFinished(unmount);
+  await act(async () => Promise.resolve());
+  const [first] = fake.opened;
+  const origin = () => store.get(hostTimeOriginAtom);
+  first.open();
+  fixtureMessages("notebook-events.sse").forEach(first.receive);
+  expect(origin()).toBeNull();
+
+  const events = fixtureMessages("run-cells.sse");
+  // e12 starts live. e13 is queued when this connection closes.
+  events.slice(0, 5).forEach(first.receive);
+  expect(origin()).not.toBeNull();
+  await act(async () => first.stop());
+  expect(origin()).toBeNull();
+  await result.current.reconnect();
+
+  const second = fake.opened[1];
+  second.open();
+  events.slice(5, 8).forEach(second.receive);
+  second.receive({ event: "ready", id: "107", data: {} });
+  expect(origin()).toBeNull();
+  // Re-reporting the same running execution after ready cannot date its start.
+  second.receive({ ...events[7], id: "108" });
+  expect(origin()).toBeNull();
 });

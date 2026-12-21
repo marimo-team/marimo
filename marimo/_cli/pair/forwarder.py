@@ -64,6 +64,7 @@ _LOGGER = logging.getLogger(__name__)
 _LIVENESS_SECONDS = 15.0
 _BURST_SECONDS = 1.0
 _RECONNECT_MAX_SECONDS = 5.0
+_STOPPED = "The agent message forwarder stopped after a malformed stream or I/O error."
 
 
 @dataclass(frozen=True)
@@ -160,6 +161,10 @@ class _Bootstrap(msgspec.Struct):
     root: str
 
 
+def _log_path(store: ConnectionStore, identity: str) -> Path:
+    return store.root.parent / f"forwarder-{store.path(identity).stem}.log"
+
+
 class _DetachedOptions(TypedDict, total=False):
     creationflags: int
     start_new_session: bool
@@ -180,11 +185,23 @@ def start_forwarder(
     import psutil
 
     assert config.target.process is not None
+    python = sys.executable
+    env = None
+    base: str = getattr(sys, "_base_executable", python)
+    if sys.platform == "win32" and os.path.normcase(base) != os.path.normcase(
+        python
+    ):
+        # A Windows venv python.exe is a launcher that runs the base
+        # interpreter as a child, so its PID is not the forwarder's. Like
+        # multiprocessing, start the base interpreter and point it at the venv.
+        env = {**os.environ, "__PYVENV_LAUNCHER__": python}
+        python = base
     process = subprocess.Popen(
-        [sys.executable, "-P", "-m", "marimo._cli.pair.forwarder"],
+        [python, "-P", "-m", "marimo._cli.pair.forwarder"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
+        env=env,
         **detached_options(),
     )
     record = None
@@ -221,12 +238,15 @@ def start_forwarder(
             raise PairError(
                 "The agent message forwarder did not attach within 10 seconds."
             ) from error
-        if (
-            line not in (b"attached\n", b"attached\r\n")
-            or process.poll() is not None
-        ):
+        status = line.decode("utf-8", "replace").rstrip("\r\n")
+        if status != "attached" or process.poll() is not None:
+            reason = (
+                status.removeprefix("failed: ")
+                if status.startswith("failed: ")
+                else "The agent message forwarder exited before it attached."
+            )
             raise PairError(
-                "The agent message forwarder could not attach. Check the server and token."
+                f"{reason} Details: {_log_path(store, config.identity)}"
             )
         return record
     except (OSError, psutil.Error, PairError):
@@ -358,6 +378,8 @@ def run_forwarder(
                     flush()
                     if isinstance(event, StaleNotebookError) and attached:
                         return
+                    if isinstance(event, PairError) and not attached:
+                        raise event
                     if not attached or not isinstance(
                         event,
                         (
@@ -444,6 +466,13 @@ def main() -> None:
         bootstrap = msgspec.json.decode(sys.stdin.read(), type=_Bootstrap)
         config = bootstrap.config
         store = ConnectionStore(root=Path(bootstrap.root))
+        log_path = _log_path(store, config.identity)
+        handler = RotatingFileHandler(
+            log_path, maxBytes=64 * 1024, backupCount=1, encoding="utf-8"
+        )
+        os.chmod(log_path, 0o600)
+        _LOGGER.addHandler(handler)
+        _LOGGER.setLevel(logging.INFO)
         record = store.load(config.identity)
         if record is None or record.forwarder != ProcessHandle.capture(
             os.getpid()
@@ -451,13 +480,6 @@ def main() -> None:
             raise PairError(
                 "The agent message forwarder does not own its connection."
             )
-        log_path = store.root.parent / f"forwarder-{config.identity}.log"
-        handler = RotatingFileHandler(
-            log_path, maxBytes=64 * 1024, backupCount=1, encoding="utf-8"
-        )
-        os.chmod(log_path, 0o600)
-        _LOGGER.addHandler(handler)
-        _LOGGER.setLevel(logging.INFO)
 
         def ready() -> None:
             sys.stdout.write("attached\n")
@@ -465,19 +487,20 @@ def main() -> None:
 
         inbox = harness_for(config.target.kind).open_inbox(config.target)
         run_forwarder(config, inbox, ready=ready)
-    except (PairError, OSError, ValueError, KeyError, TypeError) as error:
+    except Exception as error:
+        # Other exception messages can carry native command output, tokens,
+        # or agent message content, so only their type name is logged.
+        if isinstance(error, PairError):
+            reason = " ".join(str(error).split())
+            _LOGGER.error("%s", reason)
+        else:
+            reason = _STOPPED
+            _LOGGER.error("%s (%s)", reason, type(error).__name__)
         try:
-            sys.stdout.write("failed\n")
+            sys.stdout.write(f"failed: {reason}\n")
             sys.stdout.flush()
         except OSError:
             pass
-        # Native command output can contain tokens or agent message content.
-        _LOGGER.error(
-            "%s",
-            str(error)
-            if isinstance(error, PairError)
-            else "The agent message forwarder stopped after a malformed stream or I/O error.",
-        )
     finally:
         if record is not None and store is not None:
             with store.locked(record.identity):

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createStore, Provider } from "jotai";
 import { SetupMocks } from "@/__mocks__/common";
 import { mockDocumentModel } from "@/__mocks__/document";
+import { MockExecutions } from "@/__mocks__/executions";
 import { MockRequestClient } from "@/__mocks__/requests";
 import * as requests from "@/core/network/requests";
 import { cellId } from "@/__tests__/branded";
@@ -12,6 +13,10 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import type { WithResponse } from "@/core/cells/types";
 import { pendingPdbInputAtom } from "@/core/codemirror/cells/debugger-state";
 import { DocumentProvider } from "@/core/notebook/document";
+import {
+  activeNotebookFrameAtom,
+  activeNotebookReplicaAtom,
+} from "@/core/session/active-notebook";
 import type { OutputMessage } from "@/core/kernel/messages";
 import { CONSOLE_CLEAR_DEBOUNCE_MS, ConsoleOutput } from "../ConsoleOutput";
 
@@ -561,5 +566,38 @@ describe("ConsoleOutput debounced clearing", () => {
 
     // Now the output should be cleared
     expect(screen.queryByText("old output")).not.toBeInTheDocument();
+  });
+
+  it("clears restored outputs at once", () => {
+    MockExecutions.seed(store, [
+      MockExecutions.shown(
+        "cell-1",
+        { mimetype: "text/plain", data: "cached" },
+        { run_id: null, runtime_id: null },
+      ),
+    ]);
+    try {
+      const { rerender } = renderWithProvider(
+        <ConsoleOutput
+          {...defaultProps}
+          consoleOutputs={[createOutput("restored output")]}
+        />,
+      );
+      expect(screen.getByText("restored output")).toBeInTheDocument();
+
+      rerender(
+        <Provider store={store}>
+          <DocumentProvider model={model}>
+            <TooltipProvider>
+              <ConsoleOutput {...defaultProps} consoleOutputs={[]} />
+            </TooltipProvider>
+          </DocumentProvider>
+        </Provider>,
+      );
+      expect(screen.queryByText("restored output")).not.toBeInTheDocument();
+    } finally {
+      store.set(activeNotebookReplicaAtom, null);
+      store.set(activeNotebookFrameAtom, null);
+    }
   });
 });

@@ -41,11 +41,13 @@ const appToOptions = {
   "disabled_cells.py": { command: "edit" },
   "disabled_ancestor_error.py": { command: "edit" },
   "kitchen_sink.py": { command: "edit" },
+  "responsive_chart.py": { command: "edit" },
   "many_cells.py": { command: "edit" },
   "layout_grid.py": { command: "edit" },
   "stdin.py": { command: "edit" },
   "layout_grid_with_sidebar.py": { command: "edit" },
   "slides.py": { command: "edit" },
+  "slides_minimap.py": { command: "edit" },
   "slides_sizing.py": { command: "edit" },
   "visual_tokens.py": { command: "edit" },
   "sliders.py": { command: "edit" },
@@ -125,18 +127,6 @@ export function getTestPorts(): number[] {
     }
   }
   return [...ports].toSorted((a, b) => a - b);
-}
-
-// Start marimo server for the given app
-export function startServer(app: ApplicationNames): void {
-  const options: ServerOptions = appToOptions[app];
-  if (!options) {
-    throw new Error(`No server options for app: ${app}`);
-  }
-  const port = options.port ?? EDIT_PORT;
-  const pathToApp = path.join(pydir, app);
-  const marimoCmd = `uv run marimo -q ${options.command} ${pathToApp} -p ${port} --headless`;
-  exec(marimoCmd);
 }
 
 // const WASM_SERVER = {

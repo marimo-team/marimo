@@ -12,13 +12,11 @@ import type React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { requestId } from "@/__tests__/branded";
 import { mockDocumentModel } from "@/__mocks__/document";
+import { MockExecutions } from "@/__mocks__/executions";
 import { MockRequestClient } from "@/__mocks__/requests";
 import { ModalProvider } from "@/components/modal/ImperativeModal";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import {
-  type DetectedDataSource,
-  invalidateDataSourceDiscovery,
-} from "@/core/datasets/data-source-discovery";
+import type { DetectedDataSource } from "@/core/datasets/data-source-discovery";
 import { DiscoverDataSources } from "@/core/datasets/request-registry";
 import { DocumentProvider } from "@/core/notebook/document";
 import { layoutStateAtom } from "@/core/layout/state";
@@ -112,7 +110,7 @@ async function selectDownloadCommand(name: string) {
 }
 
 describe("NotebookMenuDropdown", () => {
-  beforeEach(() => {
+  beforeEach(({ task }) => {
     vi.clearAllMocks();
     localStorage.clear();
     store.set(requestClientAtom, MockRequestClient.create());
@@ -134,7 +132,10 @@ describe("NotebookMenuDropdown", () => {
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
     }));
-    invalidateDataSourceDiscovery();
+    MockExecutions.seed(store, [], {
+      ...MockExecutions.runtime(),
+      id: task.id,
+    });
     vi.spyOn(DiscoverDataSources, "request").mockResolvedValue({
       request_id: requestId("request-id"),
       sources: [],
@@ -145,6 +146,29 @@ describe("NotebookMenuDropdown", () => {
     document.title = "";
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it("discovers sources only once the open notebook has a ready runtime", async () => {
+    const replica = MockExecutions.seed(store, []);
+    render(<NotebookMenuDropdown />, { wrapper });
+    await act(async () => Promise.resolve());
+    expect(DiscoverDataSources.request).not.toHaveBeenCalled();
+
+    act(() =>
+      store.set(
+        replica.runtimeAtom,
+        MockExecutions.runtime({
+          status: "starting",
+          message: "Starting kernel",
+        }),
+      ),
+    );
+    expect(DiscoverDataSources.request).not.toHaveBeenCalled();
+
+    act(() => store.set(replica.runtimeAtom, MockExecutions.runtime()));
+    await waitFor(() =>
+      expect(DiscoverDataSources.request).toHaveBeenCalledOnce(),
+    );
   });
 
   it("shows detected databases in the add connection submenu", async () => {

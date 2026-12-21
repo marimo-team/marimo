@@ -893,7 +893,8 @@ class StoreConfig(Config, kw_only=True):
     args: Annotated[
         dict[str, Any],
         Meta(
-            description="Keyword arguments passed to the cache store constructor."
+            description="Keyword arguments passed to the cache store constructor.",
+            extra={"sensitive": True},
         ),
     ] = field(default_factory=dict)
 

@@ -96,7 +96,9 @@ export const SlidesLayoutRenderer: React.FC<Props> = ({
   }
 
   return (
-    <div className="flex-1 pr-18 pb-2 flex flex-row gap-2 min-h-0">
+    <div className="flex-1 pr-18 pb-2 flex flex-row-reverse gap-2 min-h-0">
+      {/* Labels resolve the first matching ID, so render the deck before its previews. */}
+      {slides}
       <SlidesMinimap
         cells={slideCells}
         thumbnailWidth={220}
@@ -107,7 +109,6 @@ export const SlidesLayoutRenderer: React.FC<Props> = ({
         slideTypes={slideTypes}
         onSlideClick={handleSlideChange}
       />
-      {slides}
     </div>
   );
 };

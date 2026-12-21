@@ -100,6 +100,18 @@ describe("host protocol bindings", () => {
     expectTypeOf<Protocol.RequestedCell["id"]>().toEqualTypeOf<string>();
   });
 
+  it("decodes breakpoint keys as cell IDs", () => {
+    const set = Protocol.Breakpoints.parse({
+      cells: { a: [1, 3] },
+    });
+    expectTypeOf<keyof typeof set.cells>().toEqualTypeOf<Protocol.CellId>();
+    expect(set.cells).toEqual({ a: [1, 3] });
+    expect(
+      Protocol.ReplaceBreakpointsRequest.safeParse({ cells: { a: [0] } })
+        .success,
+    ).toBe(false);
+  });
+
   it("decodes the same run ID on records and removal events", () => {
     const removed = Protocol.RunRemovedEvent.parse({
       event: "run.removed",

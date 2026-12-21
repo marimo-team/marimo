@@ -27,7 +27,7 @@ from marimo._server.codes import WebSocketCloseReason, WebSocketCodes
 from marimo._session.consumer import SessionConsumer
 from marimo._session.model import ConnectionState, SessionMode
 from marimo._types.ids import ConsumerId
-from marimo._utils.asyncio_utils import cancel_and_wait
+from marimo._utils.asyncio_utils import cancel_and_wait, running_task
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -99,14 +99,13 @@ class SessionHandler(SessionConsumer, abc.ABC):
         self, connection: HTTPConnection
     ) -> AsyncIterator[asyncio.Task[None]]:
         """Own attachment through startup, progress delivery, and streaming."""
-        startup = asyncio.create_task(self._connect_session(connection))
         try:
-            yield startup
+            async with running_task(
+                self._connect_session(connection)
+            ) as startup:
+                yield startup
         finally:
-            try:
-                await cancel_and_wait(startup)
-            finally:
-                self._on_disconnect()
+            self._on_disconnect()
 
     async def _connect_session(self, connection: HTTPConnection) -> None:
         """Connect this handler to a session (new, resume, reconnect, ...).

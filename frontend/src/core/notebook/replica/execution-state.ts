@@ -41,3 +41,21 @@ export function dependsOn(
 ): Protocol.ExecutionCompleted["depends_on"] {
   return record.state.status === "completed" ? record.state.depends_on : {};
 }
+
+/**
+ * The source an execution ran, while the confirmed cell still has it.
+ *
+ * Fingerprints are opaque, so the editor cannot take one of its draft. The
+ * confirmed cell's fingerprint names the source the host holds, which is
+ * the execution's own until an edit is confirmed.
+ */
+export function sourceForCell(
+  record: Protocol.ExecutionOutput,
+  cell: Protocol.Cell | undefined,
+): string | undefined {
+  return cell !== undefined &&
+    cell.code !== null &&
+    cell.code_fingerprint === record.code_fingerprint
+    ? cell.code
+    : undefined;
+}

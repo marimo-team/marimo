@@ -10,7 +10,7 @@ import { createCell } from "@/core/cells/types";
 import { store } from "@/core/state/jotai";
 import { cellIdState } from "../../config/extension";
 import { editorMountScheduler } from "../../editor-mount-scheduler";
-import { findNext, getMatches, replaceAll } from "../navigate";
+import { findNext, findPrev, getMatches, replaceAll } from "../navigate";
 import { findReplaceAtom } from "../state";
 
 const { writes } = vi.hoisted(() => ({ writes: vi.fn() }));
@@ -56,28 +56,59 @@ afterEach(() => {
   writes.mockReset();
   store.set(notebookAtom, initialNotebookState());
   store.set(findReplaceAtom, { type: "clearCurrentView" });
+  store.set(findReplaceAtom, { type: "setRegex", regexp: false });
 });
 
 it("counts matches in cells without editors and builds only the navigation target", () => {
-  const [a, b] = [cellId("a"), cellId("b")];
+  const [a, b, c] = [cellId("a"), cellId("b"), cellId("c")];
   setNotebook([
     [a, "x = 1", withoutEditor],
     [b, 'mo.md(r"""needle""")', withoutEditor],
+    [c, "needle = 2", withoutEditor],
   ]);
-  const view = new EditorView({ state: EditorState.create({ doc: "needle" }) });
+  const views = [
+    new EditorView({ doc: "needle", extensions: cellIdState.of(b) }),
+    new EditorView({ doc: "needle = 2", extensions: cellIdState.of(c) }),
+  ];
+  const [view, otherView] = views;
   const build = vi.fn(() => {
     store.get(notebookAtom).cellHandles[b].current = {
       editorView: view,
     };
   });
+  const buildOther = vi.fn(() => {
+    store.get(notebookAtom).cellHandles[c].current = {
+      editorView: otherView,
+    };
+  });
   editorMountScheduler.register(b, build);
-  store.set(findReplaceAtom, { type: "setFind", find: "needle" });
+  editorMountScheduler.register(c, buildOther);
+  store.set(findReplaceAtom, { type: "setFind", find: "n[e]+dle" });
+  store.set(findReplaceAtom, { type: "setRegex", regexp: true });
 
-  expect(getMatches()).toMatchObject({ count: 1 });
+  expect(getMatches()).toEqual({
+    count: 2,
+    position: new Map([
+      [b, new Map([["0:6", 0]])],
+      [c, new Map([["0:6", 1]])],
+    ]),
+  });
   expect(build).not.toHaveBeenCalled();
+  expect(buildOther).not.toHaveBeenCalled();
   expect(findNext()).toMatchObject({ from: 0, to: 6 });
-  expect(build).toHaveBeenCalledTimes(1);
-  view.destroy();
+  expect(store.get(findReplaceAtom).currentView?.cellId).toBe(b);
+  expect(build).toHaveBeenCalledOnce();
+  expect(buildOther).not.toHaveBeenCalled();
+
+  expect(findNext()).toMatchObject({ from: 0, to: 6 });
+  expect(store.get(findReplaceAtom).currentView?.cellId).toBe(c);
+  expect(buildOther).toHaveBeenCalledOnce();
+  expect(findPrev()).toMatchObject({ from: 0, to: 6 });
+  expect(store.get(findReplaceAtom).currentView?.cellId).toBe(b);
+  expect(build).toHaveBeenCalledOnce();
+  for (const editor of views) {
+    editor.destroy();
+  }
 });
 
 it("moves past a match whose editor cannot be built", () => {
@@ -127,19 +158,22 @@ it("replaces and undoes matches in markdown without building its editor", () => 
   setNotebook([[id, code, withoutEditor]]);
   const build = vi.fn();
   const release = editorMountScheduler.register(id, build);
-  store.set(findReplaceAtom, { type: "setFind", find: "needle" });
-  store.set(findReplaceAtom, { type: "setReplace", replace: "updated" });
+  store.set(findReplaceAtom, { type: "setFind", find: "(need)le" });
+  store.set(findReplaceAtom, { type: "setRegex", regexp: true });
+  store.set(findReplaceAtom, { type: "setReplace", replace: "$1ed" });
 
   const undo = replaceAll();
   expect(writes).toHaveBeenLastCalledWith({
     cellId: id,
-    code: expect.stringContaining("updated"),
+    code: expect.stringContaining("needed"),
   });
+  expect(getMatches()).toMatchObject({ count: 0 });
   expect(typeof undo).toBe("function");
   if (undo) {
     undo();
   }
   expect(writes).toHaveBeenLastCalledWith({ cellId: id, code });
+  expect(getMatches()).toMatchObject({ count: 1 });
   expect(build).not.toHaveBeenCalled();
   release();
 });

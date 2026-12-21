@@ -330,9 +330,9 @@ def execute(
         session_id = target.id if notebook_id is None else None
         try:
             ensure_connection(target, ConnectionStore(), automatic=True)
-        except InboxConnectionError:
+        except InboxConnectionError as error:
             click.echo(
-                "Notebook messaging unavailable. Retry once. "
+                f"Notebook messaging unavailable: {error} Retry once. "
                 "If it fails, continue without messaging.",
                 err=True,
             )

@@ -32,6 +32,7 @@ from marimo._runtime.complete import (
 from marimo._runtime.patches import patch_jedi_parameter_completion
 from marimo._types.ids import CellId_t
 from tests.mocks import snapshotter
+from tests.utils import assert_call_counts
 
 snapshot = snapshotter(__file__)
 HAS_PANDAS = DependencyManager.pandas.has()
@@ -51,6 +52,32 @@ def test_build_docstring_function_no_init():
     assert '<div class="language-python3 codehilite">' in result
     if DependencyManager.docstring_to_markdown.has():
         snapshot("docstrings_function.txt", result)
+
+
+def test_long_overloads_keep_the_docstring_outside_the_disclosure():
+    result = _build_docstring_cached(
+        "function",
+        "func",
+        tuple(f"func(arg{i})" for i in range(8)),
+        "Function documentation.",
+        None,
+    )
+    preview, rest = result.split("<summary>7 more overloads</summary>")
+    hidden, body = rest.split("</details>")
+    assert "arg0" in preview
+    assert "arg1" not in preview
+    assert all(f"arg{i}" in hidden for i in range(1, 8))
+    assert "Function documentation." in body
+
+
+def test_long_single_signature_keeps_all_parameters_together():
+    params = ", ".join(f"keyword_argument_{i}" for i in range(20))
+    result = _build_docstring_cached(
+        "function", "func", (f"func({params})",), None, None
+    )
+    preview, rest = result.split("<summary>Show full signature</summary>")
+    assert "keyword_argument_0" not in preview
+    assert all(f"keyword_argument_{i}" in rest for i in range(20))
 
 
 def test_docstring_function_with_google_style():
@@ -123,6 +150,91 @@ func'''
     # they should still populate the `*args`/`**kwargs` rows.
     assert "<code>Tuple[str]</code>" in result
     assert "<code>Dict[str, float]</code>" in result
+
+
+@pytest.mark.parametrize(
+    ("body", "expected_calls"),
+    [
+        pytest.param(
+            '''"""Do something.
+
+    Args:
+        arg: An argument
+    """''',
+            1,
+            id="google",
+        ),
+        pytest.param('"""Do something with arg."""', 0, id="plain"),
+        pytest.param(
+            '''"""Do something.
+
+    Parameters
+    ----------
+    arg : int
+        An argument
+    """''',
+            0,
+            id="numpy",
+        ),
+        pytest.param("pass", 0, id="none"),
+    ],
+)
+def test_param_types_inferred_only_for_google_docstrings(
+    body: str, expected_calls: int
+) -> None:
+    patch_jedi_parameter_completion()
+    _build_docstring_cached.cache_clear()
+    code = f"def func(arg: int) -> None:\n    {body}\n\nfunc"
+    func_completion = next(
+        c
+        for c in jedi.Script(code).complete(line=code.count("\n") + 1)
+        if c.name == "func"
+    )
+
+    target = "marimo._runtime.complete._param_types_from_signatures"
+    with assert_call_counts({target: expected_calls}):
+        result = _get_docstring(func_completion)
+
+    assert "func" in result
+    if expected_calls:
+        assert "<code>int</code>" in result
+
+
+def test_param_types_inferred_only_for_untyped_args_rows() -> None:
+    patch_jedi_parameter_completion()
+    _build_docstring_cached.cache_clear()
+    code = '''def func(typed: int, untyped: str, *args: float, other: bytes) -> None:
+    """Do something.
+
+    Args:
+        typed (int): has an inline type
+        untyped: has no inline type
+        *args: extra positionals
+
+    Examples:
+        typed: int = 1
+        func(typed, "example")
+    """
+
+func'''
+    func_completion = next(
+        c for c in jedi.Script(code).complete() if c.name == "func"
+    )
+
+    param_name = jedi.api.classes.ParamName
+    with mock.patch.object(
+        param_name,
+        "get_type_hint",
+        autospec=True,
+        side_effect=param_name.get_type_hint,
+    ) as get_type_hint:
+        result = _get_docstring(func_completion)
+
+    inferred = sorted(call.args[0].name for call in get_type_hint.mock_calls)
+    assert inferred == ["args", "untyped"]
+    assert "<code>int</code>" in result
+    assert "<code>str</code>" in result
+    assert "<code>Tuple[float]</code>" in result
 
 
 def test_docstring_math_directive_is_normalized():

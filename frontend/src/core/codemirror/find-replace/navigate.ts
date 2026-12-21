@@ -49,6 +49,7 @@ function findMatch(
     0,
     documents.findIndex((doc) => doc.cellId === startingCellId),
   );
+  const startOfDocument = EditorSelection.single(0);
   for (const document of [...documents, ...documents].slice(start)) {
     const { state } = document;
     const match =
@@ -64,7 +65,9 @@ function findMatch(
       return { view, match };
     }
     position = undefined;
-    document.view?.dispatch({ selection: EditorSelection.single(0) });
+    if (document.view && !state.selection.eq(startOfDocument, true)) {
+      document.view.dispatch({ selection: startOfDocument });
+    }
   }
 }
 

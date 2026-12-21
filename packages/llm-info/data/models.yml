@@ -81,6 +81,7 @@ anthropic:
     release_date: 2026-07-24
     cost: {input: 5, output: 25}
     reasoning_options:
+      - type: toggle
       - type: effort
         values: [low, medium, high, xhigh, max]
     limits: {context: 1000000, output: 128000}
@@ -124,6 +125,7 @@ anthropic:
     release_date: 2026-05-28
     cost: {input: 5, output: 25}
     reasoning_options:
+      - type: toggle
       - type: effort
         values: [low, medium, high, xhigh, max]
     limits: {context: 1000000, output: 128000}
@@ -138,6 +140,7 @@ anthropic:
     release_date: 2026-02-17
     cost: {input: 3, output: 15}
     reasoning_options:
+      - type: toggle
       - type: effort
         values: [low, medium, high, max]
       - type: budget_tokens
@@ -154,11 +157,26 @@ anthropic:
     release_date: 2025-10-15
     cost: {input: 1, output: 5}
     reasoning_options:
+      - type: toggle
       - type: budget_tokens
         min: 1024
     limits: {context: 200000, output: 64000}
 
 openai:
+  - name: GPT-6.3 Astra
+    model: gpt-6.3-astra
+    description: "Flagship OpenAI reasoning model for demanding coding, analysis, and research"
+    roles: [chat, edit]
+    capabilities: [thinking, tool_calling]
+    input_types: [text, image, pdf]
+    output_types: [text]
+    release_date: 2026-12-11
+    cost: {input: 8, output: 40}
+    reasoning_options:
+      - type: effort
+        values: [low, medium, high, xhigh, max]
+    limits: {context: 1050000, output: 128000}
+
   - name: GPT-6.2 Astra
     model: gpt-6.2-astra
     description: "Advanced reasoning model for complex coding, research, and professional work"
@@ -243,34 +261,6 @@ openai:
         values: [none, low, medium, high, xhigh, max]
     limits: {context: 1050000, output: 128000}
 
-  - name: Daybreak Blue
-    model: gpt-daybreak-blue-latest
-    description: "OpenAI model alias for authorized defensive cybersecurity work with reduced refusals"
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text, image, pdf]
-    output_types: [text]
-    release_date: 2026-08-07
-    cost: {input: 4, output: 20}
-    reasoning_options:
-      - type: effort
-        values: [none, low, medium, high, xhigh, max]
-    limits: {context: 1050000, output: 128000}
-
-  - name: Daybreak Red
-    model: gpt-daybreak-red-latest
-    description: "OpenAI model alias for advanced authorized cybersecurity work, including penetration testing and exploit validation"
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text, image]
-    output_types: [text]
-    release_date: 2026-08-07
-    cost: {input: 12.5, output: 75}
-    reasoning_options:
-      - type: effort
-        values: [none, low, medium, high, xhigh, max]
-    limits: {context: 400000, output: 128000}
-
   - name: GPT-6 Astra
     model: gpt-6-astra
     description: "OpenAI model for advanced analysis, software engineering, deep research, scientific work, and document creation"
@@ -293,7 +283,7 @@ openai:
     input_types: [text, image, pdf]
     output_types: [text]
     release_date: 2026-07-09
-    cost: {input: 4, output: 20}
+    cost: {input: 5, output: 30}
     reasoning_options:
       - type: effort
         values: [none, low, medium, high, xhigh, max]
@@ -321,7 +311,7 @@ openai:
     input_types: [text, image, pdf]
     output_types: [text]
     release_date: 2026-07-09
-    cost: {input: 4, output: 20}
+    cost: {input: 5, output: 30}
     reasoning_options:
       - type: effort
         values: [none, low, medium, high, xhigh, max]
@@ -356,6 +346,19 @@ openai:
     limits: {context: 1050000, output: 128000}
 
 google:
+  - name: DeepSeek V4.1 Flash 1017
+    model: deepseek-ai/deepseek-v4.1-flash-1017-maas
+    description: "Vertex AI preview of DeepSeek V4.1 Flash for coding, visual reasoning, and tool use"
+    roles: [chat, edit]
+    capabilities: [thinking, tool_calling]
+    input_types: [text, image]
+    output_types: [text]
+    release_date: 2026-10-17
+    cost: {input: 0.3, output: 1.2}
+    reasoning_options:
+      - type: toggle
+    limits: {context: 1000000, output: 384000}
+
   - name: Gemini 4 Neon
     model: gemini-4-neon
     description: "Multimodal reasoning model balancing depth and efficiency for complex coding, analytical work, and enterprise workflows"
@@ -392,7 +395,7 @@ google:
     input_types: [text, image, pdf]
     output_types: [text]
     release_date: 2026-11-10
-    cost: {input: 2, output: 10}
+    cost: {input: 4, output: 20}
     reasoning_options:
       - type: effort
         values: [low, medium, high]
@@ -420,7 +423,7 @@ google:
     input_types: [text, image, pdf]
     output_types: [text]
     release_date: 2026-10-13
-    cost: {input: 2, output: 10}
+    cost: {input: 4, output: 20}
     reasoning_options:
       - type: effort
         values: [low, medium, high]
@@ -532,21 +535,7 @@ google:
     capabilities: [thinking, tool_calling]
     input_types: [text, image, pdf]
     output_types: [text]
-    release_date: 2026-08-13
-    cost: {input: 0.75, output: 3.75}
-    reasoning_options:
-      - type: effort
-        values: [low, medium, high]
-    limits: {context: 1048576, output: 65536}
-
-  - name: Gemini 3.7 Flash
-    model: gemini-3.7-flash
-    description: "High-efficiency Gemini model for agentic workflows, coding, and multimodal reasoning"
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text, image, pdf]
-    output_types: [text]
-    release_date: 2026-08-13
+    release_date: 2026-09-02
     cost: {input: 0.75, output: 3.75}
     reasoning_options:
       - type: effort
@@ -623,6 +612,34 @@ google:
     limits: {context: 1000000, output: 128000}
 
 bedrock:
+  - name: GPT-6.3 Astra (Global)
+    model: global.openai.gpt-6.3-astra
+    description: "Flagship OpenAI reasoning model for demanding coding, analysis, and research"
+    roles: [chat, edit]
+    capabilities: [thinking, tool_calling]
+    input_types: [text, image]
+    output_types: [text]
+    release_date: 2026-12-11
+    cost: {input: 8, output: 40}
+    reasoning_options:
+      - type: effort
+        values: [low, medium, high, xhigh, max]
+    limits: {context: 1050000, output: 128000}
+
+  - name: Ergo 1.0 (Global)
+    model: global.amazon.ergo-1.0
+    description: "Open-weight reasoning model from Amazon for software engineering and long-running agent tasks"
+    roles: [chat, edit]
+    capabilities: [thinking, tool_calling]
+    input_types: [text]
+    output_types: [text]
+    release_date: 2026-12-01
+    cost: {input: 1, output: 3}
+    reasoning_options:
+      - type: effort
+        values: [low, medium, high, xhigh, max]
+    limits: {context: 1048576, output: 131072}
+
   - name: GPT-6.2 Astra (Global)
     model: global.openai.gpt-6.2-astra
     description: "Advanced reasoning model for complex coding, research, and professional work"
@@ -814,7 +831,7 @@ bedrock:
     input_types: [text, image]
     output_types: [text]
     release_date: 2026-07-09
-    cost: {input: 4, output: 20}
+    cost: {input: 5, output: 30}
     reasoning_options:
       - type: effort
         values: [none, low, medium, high, xhigh, max]
@@ -857,7 +874,7 @@ bedrock:
     input_types: [text, image, pdf]
     output_types: [text]
     release_date: 2026-07-09
-    cost: {input: 4.4, output: 22}
+    cost: {input: 5.5, output: 33}
     reasoning_options:
       - type: effort
         values: [none, low, medium, high, xhigh, max]
@@ -964,6 +981,21 @@ bedrock:
     limits: {context: 1000000, output: 128000}
 
 azure:
+  - name: FW-Kimi-K3.1-Pro
+    model: fw-kimi-k3.1-pro
+    description: "Fireworks-hosted Moonshot AI reasoning model for long coding tasks, image analysis, and tool use"
+    roles: [chat, edit]
+    capabilities: [thinking, tool_calling]
+    input_types: [text, image]
+    output_types: [text]
+    release_date: 2026-10-23
+    cost: {input: 2.5, output: 12.5}
+    reasoning_options:
+      - type: toggle
+      - type: effort
+        values: [low, medium, high, max]
+    limits: {context: 1048576, output: 1048576}
+
   - name: GPT-6.2 Astra
     model: gpt-6.2-astra
     description: "Advanced reasoning model for complex coding, research, and professional work"
@@ -1215,7 +1247,7 @@ azure:
     reasoning_options:
       - type: effort
         values: [medium]
-    limits: {context: 400000, output: 128000}
+    limits: {context: 128000, output: 128000}
 
   - name: Claude Fable 5
     model: claude-fable-5
@@ -1268,7 +1300,7 @@ azure:
     input_types: [text]
     output_types: [text]
     release_date: 2026-04-08
-    cost: {input: 2, output: 6}
+    cost: {input: 1.25, output: 2.5}
     limits: {context: 262000, output: 8192}
 
   - name: Grok 4.20 (Reasoning)
@@ -1279,7 +1311,7 @@ azure:
     input_types: [text]
     output_types: [text]
     release_date: 2026-04-08
-    cost: {input: 2, output: 6}
+    cost: {input: 1.25, output: 2.5}
     reasoning_options: []
     limits: {context: 262000, output: 8192}
 
@@ -1311,7 +1343,7 @@ azure:
         values: [low, medium, high, max]
       - type: budget_tokens
         min: 1024
-    limits: {context: 1000000, output: 64000}
+    limits: {context: 1000000, output: 128000}
 
   - name: DeepSeek-V4-Flash
     model: deepseek-v4-flash
@@ -1342,6 +1374,34 @@ azure:
     limits: {context: 1000000, output: 384000}
 
 ollama:
+  - name: Ergo 1.0
+    model: ergo
+    description: "Open-weight reasoning model from Amazon for software engineering and long-running agent tasks"
+    roles: [chat, edit]
+    capabilities: [thinking, tool_calling]
+    input_types: [text]
+    output_types: [text]
+    release_date: 2026-12-01
+    cost: {input: 1.1, output: 3.3}
+    reasoning_options:
+      - type: effort
+        values: [low, medium, high, max]
+    limits: {context: 1048576, output: 131072}
+
+  - name: GLM-5.4
+    model: glm-5.4
+    description: "Multimodal reasoning model from Z.ai for coding and visual understanding"
+    roles: [chat, edit]
+    capabilities: [thinking, tool_calling]
+    input_types: [text, image]
+    output_types: [text]
+    release_date: 2026-11-23
+    cost: {input: 1.4, output: 4.4}
+    reasoning_options:
+      - type: effort
+        values: [low, high, max]
+    limits: {context: 1048576, output: 131072}
+
   - name: hy4
     model: hy4
     description: "Mixture-of-Experts model from Tencent designed for coding agents, complex tool use, and productivity tasks"
@@ -1369,7 +1429,7 @@ ollama:
       - type: toggle
       - type: effort
         values: [low, medium, high, max]
-    limits: {context: 1048576, output: 131072}
+    limits: {context: 1048576, output: 262144}
 
   - name: Kimi K3.1 Pro
     model: kimi-k3.1-pro
@@ -1398,7 +1458,7 @@ ollama:
     reasoning_options:
       - type: effort
         values: [low, medium, high, xhigh, max]
-    limits: {context: 1000000, output: 512000}
+    limits: {context: 1000000, output: 524288}
 
   - name: Beam 1.0 501B A23B
     model: beam
@@ -1450,7 +1510,7 @@ ollama:
     capabilities: [thinking, tool_calling]
     input_types: [text, image]
     output_types: [text]
-    release_date: 2026-10-06
+    release_date: 2026-10-05
     cost: {input: 0.68, output: 2.09}
     reasoning_options:
       - type: effort
@@ -1459,12 +1519,12 @@ ollama:
 
   - name: DeepSeek V4.1 Flash
     model: deepseek-v4.1-flash
-    description: "Sparse Mixture-of-Experts model from DeepSeek built on a Causal Encoder-Decoder architecture"
+    description: "Open-weight multimodal reasoning model from DeepSeek for coding and multi-step agent workflows"
     roles: [chat, edit]
     capabilities: [thinking, tool_calling]
     input_types: [text, image]
     output_types: [text]
-    release_date: 2026-09-10
+    release_date: 2026-12-14
     reasoning_options:
       - type: toggle
       - type: effort
@@ -1515,21 +1575,6 @@ ollama:
     limits: {context: 1048576, output: 131072}
     cost: {input: 1.4, output: 4.4}
 
-  - name: DeepSeek V4 Flash 0731
-    model: deepseek-v4-flash:0731
-    description: "DeepSeek V4 Flash 0731 is a sparse mixture-of-experts model from DeepSeek, with 13B active parameters out of 284B total"
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text]
-    output_types: [text]
-    release_date: 2026-07-31
-    reasoning_options:
-      - type: toggle
-      - type: effort
-        values: [high, max]
-    limits: {context: 1048576, output: 1048576}
-    cost: {input: 0.22, output: 0.66}
-
   - name: kimi-k3
     model: kimi-k3
     description: "Moonshot AI's 2.8T-parameter open-weight multimodal reasoning model for complex coding, knowledge work, and long-horizon agentic workflows"
@@ -1544,21 +1589,6 @@ ollama:
         values: [low, high, max]
     limits: {context: 1048576, output: 1048576}
     cost: {input: 3, output: 15}
-
-  - name: DeepSeek V4 Flash
-    model: deepseek-v4-flash
-    description: "Efficiency-optimized Mixture-of-Experts model from DeepSeek with 284B total parameters and 13B activated parameters, supporting a 1M-token context window"
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text]
-    output_types: [text]
-    release_date: 2026-04-24
-    reasoning_options:
-      - type: toggle
-      - type: effort
-        values: [high, max]
-    limits: {context: 1048576, output: 1048576}
-    cost: {input: 0.22, output: 0.66}
 
   - name: DeepSeek V4 Pro
     model: deepseek-v4-pro
@@ -1595,7 +1625,7 @@ ollama:
     capabilities: [thinking, tool_calling]
     input_types: [text]
     output_types: [text]
-    release_date: 2026-06-13
+    release_date: 2026-06-16
     reasoning_options:
       - type: toggle
       - type: effort
@@ -1617,18 +1647,6 @@ ollama:
         values: [low, medium, high, max]
     limits: {context: 512000, output: 131072}
     cost: {input: 0.6, output: 2.4}
-
-  - name: MiniMax M2.7
-    model: minimax-m2.7
-    description: "Large language model designed for autonomous, real-world productivity and continuous improvement"
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text]
-    output_types: [text]
-    release_date: 2026-03-18
-    reasoning_options: []
-    limits: {context: 196608, output: 196608}
-    cost: {input: 0.3, output: 1.2}
 
   - name: NVIDIA Nemotron 3 Ultra
     model: nemotron-3-ultra
@@ -1655,19 +1673,6 @@ ollama:
       - type: toggle
     limits: {context: 262144, output: 65536}
     cost: {input: 0.015, output: 0.6}
-
-  - name: Qwen 3.5 397B
-    model: qwen3.5:397b
-    description: "Built on a hybrid architecture that integrates a linear attention mechanism with a sparse mixture-of-experts model, achieving higher inference efficiency"
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text, image]
-    output_types: [text]
-    release_date: 2026-02-15
-    reasoning_options:
-      - type: toggle
-    limits: {context: 262144, output: 65536}
-    cost: {input: 0.6, output: 3.6}
 
 wandb:
   - name: DeepSeek V4.1 Flash 1017
@@ -1718,7 +1723,7 @@ wandb:
     input_types: [text, image]
     output_types: [text]
     release_date: 2026-09-10
-    cost: {input: 0.13, output: 0.65}
+    cost: {input: 0.13, output: 0.59}
     reasoning_options:
       - type: toggle
     limits: {context: 1048576, output: 1048576}
@@ -1782,7 +1787,7 @@ wandb:
     input_types: [text]
     output_types: [text]
     release_date: 2026-08-11
-    cost: {input: 0.07, output: 0.2}
+    cost: {input: 0.05, output: 0.16}
     reasoning_options:
       - type: toggle
     limits: {context: 262144, output: 262144}
@@ -1812,32 +1817,6 @@ wandb:
     reasoning_options: []
     limits: {context: 262144, output: 262144}
 
-  - name: DeepSeek V4-Flash
-    model: deepseek-ai/DeepSeek-V4-Flash
-    description: "DeepSeek V4-Flash is an MoE model with 1M context length great for coding, reasoning, and agentic workloads"
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text]
-    output_types: [text]
-    release_date: 2026-04-24
-    cost: {input: 0.14, output: 0.28}
-    reasoning_options:
-      - type: toggle
-    limits: {context: 1048576, output: 1048576}
-
-  - name: DeepSeek V4 Pro
-    model: deepseek-ai/DeepSeek-V4-Pro
-    description: "DeepSeek V4-Pro is a 1.6T-parameter MoE model with 49B active parameters excelling at advanced reasoning, coding, and complex agentic workloads"
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text]
-    output_types: [text]
-    release_date: 2026-04-24
-    cost: {input: 1.15, output: 2.55}
-    reasoning_options:
-      - type: toggle
-    limits: {context: 1048576, output: 1048576}
-
   - name: GLM 5.2
     model: zai-org/GLM-5.2
     description: "GLM-5.2 is a Mixture-of-Experts language model featuring 40 billion activated parameters and a total of 744 billion parameters"
@@ -1845,7 +1824,7 @@ wandb:
     capabilities: [thinking, tool_calling]
     input_types: [text]
     output_types: [text]
-    release_date: 2026-06-13
+    release_date: 2026-06-16
     cost: {input: 0.62, output: 2.42}
     reasoning_options:
       - type: toggle
@@ -1863,16 +1842,6 @@ wandb:
     reasoning_options:
       - type: toggle
     limits: {context: 262144, output: 262144}
-
-  - name: NVIDIA Nemotron 3 Super 120B
-    model: nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-FP8
-    description: "120B-parameter open hybrid MoE model, activating just 12B parameters for maximum compute efficiency and accuracy in complex multi-agent applications"
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text]
-    output_types: [text]
-    release_date: 2026-03-11
-    cost: {input: 0.2, output: 0.8}
 
   - name: gpt-oss-120b
     model: openai/gpt-oss-120b
@@ -1898,18 +1867,35 @@ wandb:
     reasoning_options: []
     limits: {context: 131072, output: 131072}
 
-  - name: Mellum2 12B A2.5B
-    model: JetBrains/Mellum2-12B-A2.5B-Instruct
-    description: "Mellum2-12B-A2.5B-Instruct is a fast MoE model with 131K context built for coding, tool use, and low-latency AI workflows"
-    roles: [chat, edit]
-    capabilities: [tool_calling]
-    input_types: [text]
-    output_types: [text]
-    release_date: 2026-06-01
-    cost: {input: 0.05, output: 0.1}
-    limits: {context: 131072, output: 131072}
-
 opencode-go:
+  - name: GLM-5.4
+    model: glm-5.4
+    description: "Multimodal reasoning model from Z.ai for coding and visual understanding"
+    roles: [chat, edit]
+    capabilities: [thinking, tool_calling]
+    input_types: [text, image, pdf]
+    output_types: [text]
+    release_date: 2026-12-03
+    cost: {input: 1.4, output: 4.4}
+    reasoning_options:
+      - type: effort
+        values: [low, high, max]
+    limits: {context: 1000000, output: 131072}
+
+  - name: MiniMax M4
+    model: minimax-m4
+    description: "Multimodal reasoning model from MiniMax for complex coding and long-running agent tasks"
+    roles: [chat, edit]
+    capabilities: [thinking, tool_calling]
+    input_types: [text, image]
+    output_types: [text]
+    release_date: 2026-12-03
+    cost: {input: 0.8, output: 3.1}
+    reasoning_options:
+      - type: effort
+        values: [low, medium, high, xhigh, max]
+    limits: {context: 1000000, output: 262144}
+
   - name: LongCat-2.5
     model: longcat-2.5
     description: "Multimodal reasoning model from Meituan for text and image tasks with tool calling"
@@ -1980,39 +1966,11 @@ opencode-go:
     reasoning_options:
       - type: effort
         values: [low, medium, high, xhigh, max]
-    limits: {context: 1000000, output: 512000}
+    limits: {context: 1000000, output: 524288}
 
   - name: Gemini 4 Argon
     model: gemini-4-argon
     description: "Reasoning model for complex software engineering, mathematical and scientific problem solving, and autonomous multi-step agents"
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text, image, pdf]
-    output_types: [text]
-    release_date: 2026-10-13
-    cost: {input: 2, output: 10}
-    reasoning_options:
-      - type: effort
-        values: [low, medium, high]
-    limits: {context: 1048576, output: 65536}
-
-  - name: Beam Free
-    model: beam-free
-    description: "Free access to Reflection's Beam model for coding, reasoning, and long-running agent workflows, available for a limited time in supported regions"
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text]
-    output_types: [text]
-    release_date: 2026-10-05
-    cost: {input: 0, output: 0}
-    reasoning_options:
-      - type: effort
-        values: [low, medium, high, xhigh, max]
-    limits: {context: 1048576, output: 131072}
-
-  - name: Gemini 4 Argon Contributor
-    model: gemini-4-argon-contributor
-    description: "Contributor tier of Gemini 4 Argon for reasoning, coding, and agents, with prompts and completions eligible for model training"
     roles: [chat, edit]
     capabilities: [thinking, tool_calling]
     input_types: [text, image, pdf]
@@ -2038,33 +1996,6 @@ opencode-go:
       - type: effort
         values: [low, medium, high, xhigh, max]
     limits: {context: 1000000, output: 128000}
-
-  - name: LongCat 2.5 Preview Free
-    model: longcat-2.5-preview-free
-    description: "Multimodal reasoning model from Meituan for coding and agentic workflows, with a one-million-token context window"
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text, image]
-    output_types: [text]
-    release_date: 2026-09-25
-    cost: {input: 0, output: 0}
-    reasoning_options:
-      - type: toggle
-    limits: {context: 1000000, output: 131072}
-
-  - name: Space Bunny Free
-    model: space-bunny-free
-    description: "Anonymous model with fast inference, strong coding capabilities, native multimodal input, and adjustable reasoning effort"
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text, image]
-    output_types: [text]
-    release_date: 2026-09-23
-    cost: {input: 0, output: 0}
-    reasoning_options:
-      - type: effort
-        values: [low, medium, high, xhigh, max]
-    limits: {context: 1048576, output: 524288}
 
   - name: GPT-6 Luna
     model: gpt-6-luna
@@ -2132,20 +2063,6 @@ opencode-go:
         values: [minimal, low, medium, high, xhigh]
     limits: {context: 1048576, output: 131072}
 
-  - name: Hy4 preview
-    model: hy4-preview
-    description: "Mixture-of-Experts model from Tencent designed for coding agents, complex tool use, and productivity tasks"
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text]
-    output_types: [text]
-    release_date: 2026-08-28
-    cost: {input: 0.834, output: 2.501}
-    reasoning_options:
-      - type: effort
-        values: [none, high]
-    limits: {context: 1024000, output: 64000}
-
   - name: GLM-5.3-Flash (2x usage)
     model: glm-5.3-flash
     description: "Native multimodal model from Z.ai optimized for efficient coding and long-horizon agent tasks"
@@ -2175,21 +2092,6 @@ opencode-go:
         values: [low, medium, xhigh]
       - type: budget_tokens
     limits: {context: 1000000, output: 131072}
-
-  - name: DeepSeek V4 Flash Vision Exp
-    model: deepseek-v4-flash-vision-exp
-    description: "Experimental multimodal variant of DeepSeek V4 Flash that adds image understanding while retaining its text and agent capabilities"
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text, image]
-    output_types: [text]
-    release_date: 2026-08-21
-    cost: {input: 0.15, output: 0.6}
-    reasoning_options:
-      - type: toggle
-      - type: effort
-        values: [low, high, max]
-    limits: {context: 1000000, output: 384000}
 
   - name: GLM-5.3
     model: glm-5.3
@@ -2250,20 +2152,6 @@ opencode-go:
         values: [max]
     limits: {context: 1048576, output: 1048576}
 
-  - name: DeepSeek V4 Flash
-    model: deepseek-v4-flash
-    description: "Efficiency-optimized Mixture-of-Experts model from DeepSeek with 284B total parameters and 13B activated parameters, supporting a 1M-token context window"
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text]
-    output_types: [text]
-    release_date: 2026-07-31
-    cost: {input: 0.15, output: 0.6}
-    reasoning_options:
-      - type: effort
-        values: [low, high, max]
-    limits: {context: 1000000, output: 384000}
-
   - name: DeepSeek V4 Pro
     model: deepseek-v4-pro
     description: "Large-scale Mixture-of-Experts model from DeepSeek with 1.6T total parameters and 49B activated parameters, supporting a 1M-token context window"
@@ -2278,20 +2166,6 @@ opencode-go:
         values: [high, max]
     limits: {context: 1000000, output: 384000}
 
-  - name: GLM 5.2
-    model: glm-5.2
-    description: "Large-scale reasoning model from Z.ai with a 1M-token context window, suited for long-horizon agent workflows and project-level software engineering"
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text]
-    output_types: [text]
-    release_date: 2026-06-13
-    cost: {input: 1.4, output: 4.4}
-    reasoning_options:
-      - type: effort
-        values: [high, max]
-    limits: {context: 1000000, output: 131072}
-
   - name: Qwen3.7 Plus
     model: qwen3.7-plus
     description: "Cost-effective model in Alibaba's Qwen3.7 series supporting text and image input with upgraded text capabilities"
@@ -2301,21 +2175,6 @@ opencode-go:
     output_types: [text]
     release_date: 2026-06-02
     cost: {input: 0.4, output: 1.6}
-    reasoning_options:
-      - type: toggle
-      - type: budget_tokens
-        max: 262144
-    limits: {context: 1000000, output: 65536}
-
-  - name: Qwen3.7 Max
-    model: qwen3.7-max
-    description: "Capable of writing and debugging code, and sustaining autonomous execution across hundreds or thousands of steps"
-    roles: [chat, edit]
-    capabilities: [thinking, tool_calling]
-    input_types: [text]
-    output_types: [text]
-    release_date: 2026-05-21
-    cost: {input: 2.5, output: 7.5}
     reasoning_options:
       - type: toggle
       - type: budget_tokens

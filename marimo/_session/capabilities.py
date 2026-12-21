@@ -48,8 +48,6 @@ _READ_COMMANDS: frozenset[type] = frozenset(
         commands.ListSQLSchemasCommand,
         commands.ListDataSourceConnectionCommand,
         commands.DiscoverDataSourcesCommand,
-        commands.StorageListEntriesCommand,
-        commands.StorageDownloadCommand,
         commands.ListSecretKeysCommand,
         commands.GetCacheInfoCommand,
     }
@@ -74,6 +72,8 @@ _EDIT_COMMANDS: frozenset[type] = frozenset(
         commands.UpdateCellConfigCommand,
         commands.InstallPackagesCommand,
         commands.ValidateSQLCommand,
+        commands.StorageListEntriesCommand,
+        commands.StorageDownloadCommand,
         commands.UpdateUserConfigCommand,
         commands.UpdateAgentAttachmentsCommand,
         commands.RefreshSecretsCommand,

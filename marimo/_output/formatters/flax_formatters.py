@@ -256,10 +256,9 @@ class FlaxFormatter(FormatterFactory):
 
         from marimo._messaging.mimetypes import KnownMimeType
         from marimo._output import formatting
-        from marimo._output.formatters.flax_formatters import format as fmt
 
         @formatting.formatter(nnx.Module)
         def _format_module(
             module: nnx.Module,
         ) -> tuple[KnownMimeType, str]:
-            return ("text/html", fmt(module).text)
+            return ("text/html", format(module).text)

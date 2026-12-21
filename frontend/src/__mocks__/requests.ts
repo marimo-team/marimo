@@ -44,7 +44,6 @@ export const MockRequestClient = {
       getFileRoots: vi.fn().mockResolvedValue({ roots: [] }),
       sendPdbReply: vi.fn().mockResolvedValue(null),
       sendPdb: vi.fn().mockResolvedValue({}),
-      sendSetBreakpoints: vi.fn().mockResolvedValue({}),
       sendListFiles: vi.fn().mockResolvedValue({ files: [] }),
       sendSearchFiles: vi
         .fn()

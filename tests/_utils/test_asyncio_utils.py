@@ -6,7 +6,6 @@ import gc
 import sys
 import threading
 from typing import TYPE_CHECKING, Any, TypeVar
-from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -17,8 +16,10 @@ from marimo._utils.asyncio_utils import (
     fire_and_forget,
     run_coroutine_blocking,
     run_on_proactor_loop,
+    running_task,
     supervised_task,
 )
+from tests.performance import assert_call_budget
 
 if TYPE_CHECKING:
     from collections.abc import Coroutine
@@ -112,6 +113,22 @@ def test_fire_and_forget_without_running_loop_runs_synchronously() -> None:
     result = fire_and_forget(work(), name="ff")
     assert result is None
     assert ran
+
+
+async def test_running_task_joins_the_child_when_its_owner_exits() -> None:
+    started, released = asyncio.Event(), asyncio.Event()
+
+    async def listen() -> None:
+        try:
+            started.set()
+            await asyncio.Future[None]()
+        finally:
+            released.set()
+
+    async with running_task(listen()) as task:
+        await started.wait()
+    assert released.is_set()
+    assert task.cancelled()
 
 
 async def test_cancel_and_wait_swallows_cancelled_error() -> None:
@@ -307,24 +324,24 @@ def test_proactor_loop_raises_when_its_worker_loop_cannot_start(
         _run_on_selector_loop(main())
 
 
-async def test_queue_reader_drains_without_waiters_or_timers(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_queue_reader_drains_without_waiters_or_timers() -> None:
     queue: asyncio.Queue[int | None] = asyncio.Queue()
     expected = [*range(200), None]
     for item in expected:
         queue.put_nowait(item)
-    wait = AsyncMock(wraps=queue.get)
-    timer = Mock(wraps=asyncio.timeout)
-    create_task = Mock(wraps=asyncio.get_running_loop().create_task)
-    monkeypatch.setattr(queue, "get", wait)
-    monkeypatch.setattr(asyncio, "timeout", timer)
-    monkeypatch.setattr(asyncio.get_running_loop(), "create_task", create_task)
     reader = AsyncQueueReader(queue)
-    assert [await reader.get(timeout=20) for _ in expected] == expected
-    wait.assert_not_called()
-    timer.assert_not_called()
-    create_task.assert_not_called()
+    received = []
+    with assert_call_budget(
+        {
+            queue.get: 0,
+            asyncio.timeout: 0,
+            asyncio.get_running_loop().create_task: 0,
+            queue.get_nowait: len(expected),
+        }
+    ):
+        while not queue.empty():
+            received.append(await reader.get(timeout=20))
+    assert received == expected
 
 
 async def test_queue_reader_yields_between_bursts() -> None:

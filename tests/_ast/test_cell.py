@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
 import os
 import sys
@@ -13,9 +14,11 @@ import pytest
 from marimo import notebook_dir
 from marimo._ast.app import App
 from marimo._ast.cell import CellConfig
+from marimo._ast.compiler import compile_cell
 from marimo._runtime.context import runtime_context_installed
 from marimo._runtime.context.filename import notebook_filename
 from marimo._runtime.exceptions import MarimoRuntimeException
+from marimo._types.ids import CellId_t
 
 
 class TestCellRun:
@@ -623,6 +626,25 @@ def help_smoke() -> None:
 
     assert "Async" in f._help().text
     assert "Async" not in g._help().text
+
+
+def test_as_compiled_drops_config_and_runtime_state() -> None:
+    cell = compile_cell("import math", cell_id=CellId_t("a"))
+    cell.configure({"hide_code": True})
+    cell.set_stale(True)
+    cell.set_output("output")
+    cell.set_run_result_status("success")
+    cell.import_workspace.imported_defs.add("math")
+
+    copy = cell.as_compiled()
+
+    fresh = compile_cell("import math", cell_id=CellId_t("a"))
+    # AST nodes compare by identity, so take the tree from the copy.
+    assert copy == dataclasses.replace(fresh, mod=copy.mod)
+    assert copy.mod is cell.mod
+    copy.set_stale(True)
+    copy.set_stale(False)
+    assert cell.stale
 
 
 def test_cell_config_asdict_without_defaults():

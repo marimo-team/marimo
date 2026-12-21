@@ -15,6 +15,10 @@ from marimo._cli.config.utils import (
     format_config_docs,
     format_config_with_sources,
 )
+from marimo._config import (
+    manager as config_manager_module,
+    utils as config_utils,
+)
 from marimo._config.config import PartialMarimoConfig
 from marimo._config.config_schema import MCPServerStdioConfig, SaveConfig
 from marimo._config.manager import MarimoConfigManager, UserConfigStore
@@ -40,6 +44,25 @@ def test_config_show() -> None:
     assert output.startswith("[ai]")
     assert "sources shown in comments" not in output
     assert "[formatting]" in output
+
+
+@pytest.mark.parametrize("show_sources", [False, True])
+def test_config_show_does_not_create_a_missing_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, show_sources: bool
+) -> None:
+    config_home = tmp_path / "config"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config_home))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        config_manager_module, "get_user_config_path", lambda: None
+    )
+    monkeypatch.setattr(config_utils, "get_user_config_path", lambda: None)
+    result = CliRunner().invoke(
+        config, ["show", *(["--show-sources"] if show_sources else [])]
+    )
+    assert result.exit_code == 0, result.output
+    assert "[display]" in result.output
+    assert not config_home.exists()
 
 
 def test_config_describe_includes_optional_sections() -> None:
@@ -178,7 +201,7 @@ def test_config_show_includes_notebook_sources_and_does_not_save(
     monkeypatch: pytest.MonkeyPatch,
     show_sources: bool,
 ) -> None:
-    user_path = tmp_path / "marimo.toml"
+    user_path = tmp_path / ".marimo.toml"
     contents = (
         '[display]\ntheme = "dark"\n[ai.open_ai]\napi_key = "private-key"\n'
     )
@@ -219,7 +242,7 @@ def test_config_show_relative_notebook_finds_parent_project(
 ) -> None:
     import tomlkit
 
-    user_path = tmp_path / "marimo.toml"
+    user_path = tmp_path / ".marimo.toml"
     user_path.write_text("")
     monkeypatch.setattr(
         UserConfigStore, "get_config_path", lambda _self: str(user_path)
@@ -249,19 +272,19 @@ def test_config_show_reports_malformed_project_file(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    user_path = tmp_path / "marimo.toml"
+    user_path = tmp_path / ".marimo.toml"
     user_path.write_text("")
     project = tmp_path / "pyproject.toml"
     project.write_text("[tool.marimo.display\n")
     user = UserConfigStore()
     monkeypatch.setattr(user, "get_config_path", lambda: str(user_path))
-    from marimo._config.manager import PyprojectConfigReader
+    from marimo._config.manager import ProjectConfigReader
 
     monkeypatch.setattr(
         commands,
         "get_default_config_manager",
         lambda **_: MarimoConfigManager(
-            user, PyprojectConfigReader(str(tmp_path))
+            user, ProjectConfigReader(str(tmp_path))
         ),
     )
     with _loggers.capture_output() as (_, _, records):
@@ -276,8 +299,11 @@ def test_config_show_reports_malformed_project_file(
 
 @pytest.mark.parametrize("show_sources", [False, True])
 def test_config_show_parse_error_is_readable_and_printed_once(
-    tmp_path: Path, show_sources: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, show_sources: bool
 ) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     config_path = tmp_path / ".marimo.toml"
     config_path.write_text('[display]\ntheme = "light\n')
     args = ["marimo", "config", "show"]
@@ -406,7 +432,7 @@ def test_config_show_skips_malformed_environment_values(
 
     import tomlkit
 
-    (tmp_path / ".marimo.toml").write_text(
+    (tmp_path / "marimo.toml").write_text(
         '[save]\nautosave_delay = 777\n[display]\ntheme = "light"\n'
     )
     env = {
@@ -444,7 +470,7 @@ def test_config_show_skips_malformed_environment_values(
             'theme = "dark" # env var: MARIMO_DISPLAY_THEME' in result.stdout
         )
         assert (
-            f"autosave_delay = 777 # {tmp_path / '.marimo.toml'}"
+            f"autosave_delay = 777 # {tmp_path / 'marimo.toml'}"
             in result.stdout
         )
 

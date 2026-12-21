@@ -1,12 +1,24 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import type { Table } from "@tanstack/react-table";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { MockExecutions } from "@/__mocks__/executions";
+import { cellId } from "@/__tests__/branded";
+import { hasRunAnyCellAtom } from "@/components/editor/cell/useRunCells";
+import { userConfigAtom } from "@/core/config/config";
+import { parseUserConfig } from "@/core/config/config-schema";
+import {
+  activeNotebookFrameAtom,
+  activeNotebookReplicaAtom,
+} from "@/core/session/active-notebook";
+import { store } from "@/core/state/jotai";
+import { vegaLoader } from "@/plugins/impl/vega/loader";
 import {
   detectSentinel,
   getClipboardContent,
   getPageIndexForRow,
   getRawValue,
+  loadTableData,
   splitLeadingTrailingWhitespace,
   stringifyUnknownValue,
 } from "../utils";
@@ -461,5 +473,34 @@ describe("splitLeadingTrailingWhitespace", () => {
       middle: "a",
       trailing: "",
     });
+  });
+});
+
+describe("loadTableData", () => {
+  afterEach(() => {
+    store.set(activeNotebookReplicaAtom, null);
+    store.set(activeNotebookFrameAtom, null);
+    store.set(hasRunAnyCellAtom, false);
+    vi.restoreAllMocks();
+  });
+
+  it("loads a same-origin URL for a cell that ran while another is restored", async () => {
+    const config = parseUserConfig({});
+    store.set(userConfigAtom, {
+      ...config,
+      runtime: { ...config.runtime, auto_instantiate: false },
+    });
+    const html = { mimetype: "text/html", data: "<p>out</p>" };
+    MockExecutions.seed(store, [
+      MockExecutions.shown("a", html, { run_id: null, runtime_id: null }),
+      MockExecutions.shown("b", html),
+    ]);
+    store.set(hasRunAnyCellAtom, true);
+    vi.spyOn(vegaLoader, "load").mockResolvedValue("[]");
+
+    await expect(loadTableData("data.json", cellId("b"))).resolves.toEqual([]);
+    await expect(loadTableData("data.json", cellId("a"))).rejects.toThrow(
+      "Run the notebook",
+    );
   });
 });

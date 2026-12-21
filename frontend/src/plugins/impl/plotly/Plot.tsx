@@ -23,6 +23,7 @@ export interface Figure {
 }
 
 export interface PlotProps {
+  mathJaxReady: boolean;
   data: PlotlyTypes.Data[];
   layout: Partial<PlotlyTypes.Layout>;
   frames?: PlotlyTypes.Frame[];
@@ -66,6 +67,8 @@ function plotlyEventName(event: EventName): string {
 
 export const Plot = (props: PlotProps) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const pendingRender = useRef<Promise<boolean> | null>(null);
+  const needsMathRedraw = useRef(!props.mathJaxReady);
 
   const {
     data,
@@ -86,16 +89,43 @@ export const Plot = (props: PlotProps) => {
       return;
     }
 
-    Plotly.react(el, data, layout, config)
+    pendingRender.current = Plotly.react(el, data, layout, config)
       .then(() => {
         if (frames && frames.length > 0) {
           return Plotly.addFrames(el as unknown as PlotlyTypes.Root, frames);
         }
       })
-      .catch((error: Error) => {
-        onError?.(error);
-      });
+      .then(
+        () => true,
+        (error: Error) => {
+          onError?.(error);
+          return false;
+        },
+      );
   }, [data, layout, config, frames, onError]);
+
+  // A new render can replace pendingRender while the redraw is waiting for it.
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || !props.mathJaxReady || !needsMathRedraw.current) {
+      return;
+    }
+    let cancelled = false;
+    void pendingRender.current
+      ?.then((rendered) => {
+        if (cancelled) {
+          return;
+        }
+        needsMathRedraw.current = false;
+        if (rendered) {
+          return Plotly.redraw(el);
+        }
+      })
+      .catch((error: Error) => onError?.(error));
+    return () => {
+      cancelled = true;
+    };
+  });
 
   // Sync event handlers
   useEffect(

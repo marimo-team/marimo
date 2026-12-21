@@ -7,6 +7,7 @@ import { SlotNames, slotsController } from "@/core/slots/slots";
 import { store } from "@/core/state/jotai";
 import { Logger } from "@/utils/Logger";
 import { renderHTML } from "./RenderHTML";
+import { HostOutputCell } from "./host-output-cell";
 
 const createId = init({ length: 6 });
 
@@ -96,7 +97,11 @@ export function initializeSidebarElement(): void {
      * Get the children of the element as React nodes.
      */
     private getContents(): React.ReactNode {
-      return renderHTML({ html: this.innerHTML });
+      return (
+        <HostOutputCell host={this}>
+          {renderHTML({ html: this.innerHTML })}
+        </HostOutputCell>
+      );
     }
   };
 

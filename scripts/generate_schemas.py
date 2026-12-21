@@ -39,7 +39,6 @@ with app.setup:
         o.FunctionCallResultNotification,
         o.RemoveUIElementsNotification,
         o.UIElementMessageNotification,
-        o.CompletedRunNotification,
         o.KernelReadyNotification,
         o.CompletionResultNotification,
         o.AlertNotification,
@@ -62,7 +61,6 @@ with app.setup:
         o.QueryParamsDeleteNotification,
         o.QueryParamsClearNotification,
         o.FocusCellNotification,
-        o.BreakpointsNotification,
         o.SecretKeysResultNotification,
         o.CacheInfoNotification,
     ]

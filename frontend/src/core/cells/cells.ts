@@ -2,6 +2,7 @@
 
 import type { EditorView } from "@codemirror/view";
 import type * as Protocol from "@marimo-team/client/protocol";
+import { dequal } from "dequal";
 import { type Atom, atom, useAtom, useAtomValue } from "jotai";
 import { atomFamily, selectAtom, splitAtom } from "jotai/utils";
 import { createRef, type ReducerWithoutAction } from "react";
@@ -17,6 +18,8 @@ import {
   releaseCellOutputAtoms,
 } from "@/core/executions";
 import type { CellColumnId } from "./layout";
+import { arrayShallowEquals } from "@/utils/arrays";
+import { Functions } from "@/utils/functions";
 import { invariant } from "@/utils/invariant";
 import { Logger } from "@/utils/Logger";
 import { Objects } from "@/utils/objects";
@@ -25,7 +28,6 @@ import { createReducerAndAtoms } from "../../utils/createReducer";
 import { foldAllBulk, unfoldAllBulk } from "../codemirror/editing/commands";
 import { editorMountScheduler } from "../codemirror/editor-mount-scheduler";
 import type { SerializedEditorState } from "../codemirror/types";
-import { mergeOutlines } from "../dom/outline";
 import { activeNotebookFrameAtom } from "../session/active-notebook";
 import { isErrorMime } from "../mime";
 import { createDeepEqualAtom, store } from "../state/jotai";
@@ -39,8 +41,9 @@ import { consoleExecution, consoleView } from "./execution-console";
 import { applyDocument } from "./document";
 import { isCodeHidden, shownHiddenCodeAtom } from "./editor";
 import { type CellId, SCRATCH_CELL_ID } from "./ids";
+import { appendCellLogs, type CellLogChunks } from "./cell-log-chunks";
 import { type CellLog, getCellLogsForMessage } from "./logs";
-import type { Outline } from "./outline";
+import type { NotebookOutlineItem, Outline } from "./outline";
 import { focusAndScrollCellIntoView } from "./scrollCellIntoView";
 import {
   type CellData,
@@ -119,7 +122,7 @@ export interface NotebookState {
   /**
    * Logs of all cell messages
    */
-  cellLogs: CellLog[];
+  cellLogs: CellLogChunks;
 }
 
 function withScratchCell(notebookState: NotebookState): NotebookState {
@@ -167,6 +170,7 @@ export function initialNotebookState(): NotebookState {
 const {
   reducer,
   createActions,
+  getActionsForStore,
   useActions,
   valueAtom: notebookAtom,
 } = createReducerAndAtoms(initialNotebookState, {
@@ -201,10 +205,10 @@ const {
       ? next
       : {
           ...next,
-          cellLogs: [
-            ...next.cellLogs,
-            ...getCellLogsForMessage({ cell_id, console: entries }),
-          ],
+          cellLogs: appendCellLogs(
+            next.cellLogs,
+            getCellLogsForMessage({ cell_id, console: entries }),
+          ),
         };
   },
   hideConsoleInputs: (
@@ -248,9 +252,12 @@ const {
     return { ...state, cellRuntime };
   },
   addLogs: (state, action: { logs: CellLog[] }) => {
+    if (action.logs.length === 0) {
+      return state;
+    }
     return {
       ...state,
-      cellLogs: [...state.cellLogs, ...action.logs],
+      cellLogs: appendCellLogs(state.cellLogs, action.logs),
     };
   },
   /** Follow the host document's cells and order. */
@@ -404,6 +411,7 @@ function updateCellRuntimeState({
 
 export {
   createActions as createNotebookActions,
+  getActionsForStore as getNotebookActionsForStore,
   reducer as notebookReducer,
   notebookAtom,
 };
@@ -443,57 +451,58 @@ export const runReasonAtom = atom((get) =>
 
 export const needsRunAtom = atom((get) => get(runReasonAtom) !== null);
 
-export const cellErrorsAtom = atom((get) => {
-  const { cellIds, cellData } = get(notebookAtom);
-  const errors = cellIds
-    .map((cellId) => {
-      const output = get(cellOutputAtom(cellId));
-      const { name } = cellData[cellId];
-      if (output !== null && isErrorMime(output.mimetype)) {
-        // Filter out ancestor-stopped errors
-        // These are errors that are caused by a cell that was stopped,
-        // but nothing the user can take action on.
-        invariant(Array.isArray(output.data), "Expected array data");
-        const nonAncestorErrors = output.data.filter(
-          (error) => !error.type.includes("ancestor"),
-        );
-
-        if (nonAncestorErrors.length > 0) {
-          return {
-            output: { ...output, data: nonAncestorErrors },
-            cellId: cellId,
-            cellName: name,
-          };
-        }
-      }
-
+const cellErrorAtom = atomFamily((cellId: CellId) => {
+  const errorOutputAtom = atom((get) => {
+    const output = get(cellOutputAtom(cellId));
+    if (output === null || !isErrorMime(output.mimetype)) {
       return null;
-    })
-    .filter(Boolean);
-  return errors;
+    }
+    invariant(Array.isArray(output.data), "Expected array data");
+    const data = output.data.filter(
+      (error) => !error.type.includes("ancestor"),
+    );
+    return data.length > 0 ? { ...output, data } : null;
+  });
+  const nameAtom = atom((get) => get(cellDataAtom(cellId))?.name);
+  return atom((get) => {
+    const output = get(errorOutputAtom);
+    return output && { output, cellId, cellName: get(nameAtom) };
+  });
 });
 
-/**
- * The outline of each cell whose output has a heading. Compared by value, so
- * readers are left alone by the runs that change no heading.
- */
-export const cellOutlinesAtom = createDeepEqualAtom(
-  atom((get) => {
-    const outlines: Partial<Record<CellId, Outline>> = {};
-    for (const cellId of get(cellIdsAtom)) {
-      const outline = get(cellOutlineAtom(cellId));
-      if (outline !== null && outline.items.length > 0) {
-        outlines[cellId] = outline;
-      }
-    }
-    return outlines;
-  }),
+export const cellErrorsAtom = selectAtom(
+  atom((get) => get(cellIdsAtom).map((id) => get(cellErrorAtom(id)))),
+  (entries) => entries.filter(Boolean),
+  arrayShallowEquals,
 );
 
-/** The notebook's table of contents, in document order. */
-export const notebookOutline = atom((get) =>
-  mergeOutlines(get(cellIdsAtom).map((cellId) => get(cellOutlineAtom(cellId)))),
+// Layout needs lookup by cell ID. Navigation needs the same headings in document order.
+const orderedCellOutlines = selectAtom(
+  atom((get) => {
+    const entries: [CellId, Outline][] = [];
+    for (const cellId of get(cellIdsAtom)) {
+      const outline = get(cellOutlineAtom(cellId));
+      if (outline && outline.items.length > 0) {
+        entries.push([cellId, outline]);
+      }
+    }
+    return entries;
+  }),
+  Functions.identity,
+  dequal,
 );
+
+export const cellOutlinesAtom = selectAtom(
+  orderedCellOutlines,
+  (entries): Partial<Record<CellId, Outline>> => Object.fromEntries(entries),
+  dequal,
+);
+
+export const notebookOutline = selectAtom(orderedCellOutlines, (entries) => ({
+  items: entries.flatMap<NotebookOutlineItem>(([cellId, outline]) =>
+    outline.items.map((item) => ({ ...item, cellId })),
+  ),
+}));
 
 export const cellErrorCount = atom((get) => get(cellErrorsAtom).length);
 
@@ -607,6 +616,7 @@ export const cellHandleAtom = atomFamily((cellId: CellId) =>
  * @see https://jotai.org/docs/utilities/family#caveat-memory-leaks
  */
 export function releaseCellAtoms(cellId: CellId) {
+  cellErrorAtom.remove(cellId);
   cellDataAtom.remove(cellId);
   cellRuntimeAtom.remove(cellId);
   cellHandleAtom.remove(cellId);

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import datetime
 import io
 import json
 from typing import TYPE_CHECKING, Any
@@ -15,6 +16,8 @@ from marimo._plugins.ui._impl.dataframes.dataframe import (
     ColumnNotFound,
     GetColumnValuesArgs,
     GetColumnValuesResponse,
+    GetDataFrameError,
+    GetDataFrameResponse,
 )
 from marimo._plugins.ui._impl.table import (
     DownloadAsArgs,
@@ -49,6 +52,129 @@ if HAS_DEPS:
 else:
     pd = Mock()
     pl = Mock()
+
+
+@pytest.mark.parametrize("backend", ["pyarrow", "duckdb"])
+def test_copy_code_filter_before_select(backend: str) -> None:
+    pa = pytest.importorskip("pyarrow")
+    df = pa.table(
+        {"id": [1, 2], "day": [datetime.date(2026, 1, i) for i in (1, 2)]}
+    )
+    if backend == "duckdb":
+        df = pytest.importorskip("duckdb").from_arrow(df)
+    subject = ui.dataframe(df)
+    date_filter = {
+        "type": "filter_rows",
+        "operation": "keep_rows",
+        "where": [
+            {
+                "type": "condition",
+                "column_id": "day",
+                "operator": "==",
+                "value": "2026-01-02",
+            }
+        ],
+    }
+    subject._update({"transforms": [date_filter]})
+    select = {"type": "select_columns", "column_ids": ["id"]}
+    id_filter = {
+        "type": "filter_rows",
+        "operation": "keep_rows",
+        "where": [
+            {
+                "type": "condition",
+                "column_id": "id",
+                "operator": ">",
+                "value": 0,
+            }
+        ],
+    }
+    subject._update({"transforms": [date_filter, select, id_filter]})
+    code = subject._get_dataframe(EmptyArgs()).python_code
+    assert code is not None
+    namespace = {"df": df}
+    exec(code, namespace)
+    actual = nw.from_native(namespace["df_next"]).lazy().collect()
+    expected = nw.from_native(subject.value).lazy().collect()
+    assert (
+        actual.to_dict(as_series=False)
+        == expected.to_dict(as_series=False)
+        == {"id": [2]}
+    )
+
+
+@pytest.mark.parametrize("keep", ["first", "last"])
+def test_ibis_preview_after_filter_and_unique(keep: str) -> None:
+    ibis = pytest.importorskip("ibis")
+    pytest.importorskip("duckdb")
+    df = ibis.memtable({"x": [1, 2, 2, 3]})
+    subject = ui.dataframe(df)
+    subject._update(
+        {
+            "transforms": [
+                {
+                    "type": "filter_rows",
+                    "operation": "keep_rows",
+                    "where": [
+                        {
+                            "type": "condition",
+                            "column_id": "x",
+                            "operator": ">",
+                            "value": 1,
+                        }
+                    ],
+                },
+                {"type": "unique", "column_ids": ["x"], "keep": keep},
+            ]
+        }
+    )
+    response = subject._get_dataframe(EmptyArgs())
+    assert sorted(row["x"] for row in json.loads(response.url)) == [2, 3]
+    assert response.python_code is not None
+    namespace = {"df": df}
+    exec(response.python_code, namespace)
+    assert sorted(namespace["df_next"].execute()["x"]) == [2, 3]
+
+
+@pytest.mark.parametrize("backend", ["pyarrow", "duckdb"])
+@pytest.mark.parametrize("unsupported", ["predicate", "sort"])
+def test_unsupported_pipeline_hides_copy_code(
+    backend: str, unsupported: str
+) -> None:
+    pa = pytest.importorskip("pyarrow")
+    df = pa.table({"x": [0, 1, 2], "name": ["a", None, "c"]})
+    if backend == "duckdb":
+        df = pytest.importorskip("duckdb").from_arrow(df)
+    subject = ui.dataframe(df)
+    conditions = [
+        {"type": "condition", "column_id": "x", "operator": ">", "value": 0}
+    ]
+    transforms = [
+        {"type": "filter_rows", "operation": "keep_rows", "where": conditions}
+    ]
+    if unsupported == "predicate":
+        conditions.append(
+            {
+                "type": "condition",
+                "column_id": "name",
+                "operator": "is_not_null",
+            }
+        )
+    else:
+        transforms.append(
+            {
+                "type": "sort_column",
+                "column_id": "x",
+                "ascending": True,
+                "na_position": "last",
+            }
+        )
+    subject._update({"transforms": transforms})
+    response = subject._get_dataframe(EmptyArgs())
+    assert [row["x"] for row in json.loads(response.url)] == (
+        [2] if unsupported == "predicate" else [1, 2]
+    )
+    assert response.python_code is None
 
 
 def df_length(df: IntoDataFrame | IntoLazyFrame) -> int:
@@ -718,6 +844,46 @@ class TestDataframes:
         assert type(subject.value) is type(df)
 
     @staticmethod
+    def test_dataframe_history_after_failed_append() -> None:
+        df = pd.DataFrame({"a": [2, 1]})
+        subject = ui.dataframe(df)
+
+        def update(*steps: dict[str, Any]) -> GetDataFrameResponse:
+            subject._update({"transforms": list(steps)})
+            return subject._get_dataframe(EmptyArgs())
+
+        initial = subject._get_dataframe(EmptyArgs())
+        rename = {
+            "type": "rename_column",
+            "column_id": "a",
+            "new_column_id": "b",
+        }
+        renamed = update(rename)
+        assert renamed.python_code != initial.python_code
+
+        with pytest.raises(GetDataFrameError):
+            update(
+                rename,
+                {**rename, "column_id": "b", "new_column_id": "c"},
+                {"type": "select_columns", "column_ids": ["b"]},
+            )
+
+        recovered = update(rename)
+        pd.testing.assert_frame_equal(
+            subject.value, df.rename(columns={"a": "b"})
+        )
+        assert [step[0][0] for step in recovered.column_types_per_step] == [
+            "a",
+            "b",
+        ]
+        assert recovered.python_code == renamed.python_code
+
+        reset = update()
+        pd.testing.assert_frame_equal(subject.value, df)
+        assert reset.column_types_per_step == initial.column_types_per_step
+        assert reset.python_code == initial.python_code
+
+    @staticmethod
     @pytest.mark.skipif(not HAS_POLARS, reason="Polars not installed")
     def test_polars_groupby_alias() -> None:
         """Test that group by operations use original column names correctly."""
@@ -754,10 +920,8 @@ class TestDataframes:
             aggregation_column_ids=["age"],
         )
         transformations = Transformations([transform])
-        transformed_df, field_types_at_steps = transform_container.apply(
-            transformations
-        )
-        assert len(field_types_at_steps) == 2  # original + 1 transform
+        transformed_df = transform_container.apply(transformations)
+        assert len(transform_container.column_types_per_step) == 2
 
         # Verify the transformed DataFrame
         df = transformed_df.collect().to_native()
@@ -844,10 +1008,8 @@ class TestDataframes:
         )
 
         transformations = Transformations([transform_grp, transform_sort])
-        transformed_df, field_types_at_steps = transform_container.apply(
-            transformations
-        )
-        assert len(field_types_at_steps) == 3  # original + 2 transforms
+        transformed_df = transform_container.apply(transformations)
+        assert len(transform_container.column_types_per_step) == 3
 
         # from Ibis to Polars
         transformed_df = transformed_df.collect().to_polars()

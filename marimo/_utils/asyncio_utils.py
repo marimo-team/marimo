@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any, Generic, ParamSpec, TypeVar
 from marimo import _loggers
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Coroutine
+    from collections.abc import AsyncIterator, Callable, Coroutine
     from contextlib import AbstractAsyncContextManager
     from types import TracebackType
     from typing import Self
@@ -188,6 +188,18 @@ async def cancel_and_wait(task: asyncio.Task[Any]) -> None:
     task.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await task
+
+
+@contextlib.asynccontextmanager
+async def running_task(
+    coro: Coroutine[Any, Any, T],
+) -> AsyncIterator[asyncio.Task[T]]:
+    """Run a child task for the scope, cancelling and joining it on exit."""
+    task = asyncio.create_task(coro)
+    try:
+        yield task
+    finally:
+        await cancel_and_wait(task)
 
 
 def run_coroutine_blocking(
@@ -393,5 +405,6 @@ __all__ = [
     "initialize_asyncio",
     "run_coroutine_blocking",
     "run_on_proactor_loop",
+    "running_task",
     "supervised_task",
 ]

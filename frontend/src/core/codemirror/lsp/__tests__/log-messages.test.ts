@@ -24,7 +24,7 @@ describe("handleLogMessage", () => {
     handleLogMessage("pylsp", logMessage(2, "plugin not installed"));
     handleLogMessage("pylsp", logMessage(3, "indexing"));
 
-    expect(store.get(notebookAtom).cellLogs).toMatchObject([
+    expect(store.get(notebookAtom).cellLogs.flat()).toMatchObject([
       { level: "stderr", message: "failed to start" },
       { level: "stderr", message: "plugin not installed" },
       {

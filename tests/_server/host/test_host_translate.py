@@ -832,7 +832,8 @@ def test_every_cell_in_a_cycle_describes_it_in_the_same_order() -> None:
 
 def test_a_sql_error_keeps_its_hint_and_counts_its_column_in_utf16() -> None:
     t = RunTranslator(RunId("r1"))
-    t.feed(planned("c", 'x = "𝄞"; mo.sql("select * from t")'))
+    code = 'x = "𝄞"; mo.sql("select * from t")'
+    t.feed(msgspec.structs.replace(planned("c", code), code=None))
     t.feed(running("c"))
     error = MarimoSQLError(
         msg="no such table: t",
@@ -841,9 +842,11 @@ def test_a_sql_error_keeps_its_hint_and_counts_its_column_in_utf16() -> None:
         node_lineno=1,
         node_col_offset=len('x = "𝄞"; '.encode()),
     )
-    t.feed(cell_output("c", CellOutput.errors([error])))
+    t.feed(cell_output("c", CellOutput.errors([error], code=code)))
 
-    completed = t.finish()[0]
+    (completed,) = t.feed(
+        msgspec.structs.replace(running("c"), phase="completed")
+    )
     assert isinstance(completed, Completed)
     assert isinstance(completed.outcome, ExecutionFailedOutcome)
     assert (
@@ -852,6 +855,17 @@ def test_a_sql_error_keeps_its_hint_and_counts_its_column_in_utf16() -> None:
     assert completed.outcome.error.range == _point(
         0, len('x = "𝄞"; '.encode("utf-16-le")) // 2
     )
+    assert t._executions[completed.execution_id].code is None
+
+    assert t.finish() == [Done(RunId("r1"), "failed")]
+    late = CellOutput(
+        channel=CellChannel.OUTPUT, mimetype="text/plain", data="late"
+    )
+    assert t.feed(cell_output("c", late)) == [
+        Displayed(
+            completed.execution_id, Media(mimetype="text/plain", data="late")
+        )
+    ]
 
 
 def test_definers_follow_the_document_when_the_translator_knows_it() -> None:

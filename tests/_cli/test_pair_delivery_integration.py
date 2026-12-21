@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import socket
 import subprocess
 import sys
 import threading
@@ -464,14 +465,56 @@ def test_failed_start_removes_record(tmp_path: Path) -> None:
             process=ProcessHandle.capture(os.getpid()),
         ),
     )
-    store = ConnectionStore(tmp_path)
+    store = ConnectionStore(tmp_path / "connections-v1")
     with store.locked(identity):
-        with pytest.raises(PairError, match="could not attach"):
+        with pytest.raises(PairError) as error:
             start_forwarder(config, store)
+    log = tmp_path / f"forwarder-{identity}.log"
+    reason = log.read_text(encoding="utf-8").removesuffix("\n")
+    assert reason
+    assert str(error.value) == f"{reason} Details: {log}"
     assert store.load(identity) is None
     assert "private-token" not in "".join(
-        path.read_text() for path in tmp_path.glob("*.json")
+        path.read_text() for path in store.root.glob("*.json")
     )
+
+
+def test_started_forwarder_owns_its_record(tmp_path: Path) -> None:
+    from marimo._cli.pair.client import PairError
+    from marimo._cli.pair.forwarder import ForwarderConfig, start_forwarder
+
+    identity = connection_identity("s_one", "codex", "thread")
+    connected = threading.Event()
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        server.settimeout(10)
+
+        def accept() -> None:
+            # The forwarder opens its stream only after it finds itself as
+            # the recorded owner.
+            connection, _ = server.accept()
+            connected.set()
+            connection.close()
+
+        acceptor = threading.Thread(target=accept, daemon=True)
+        acceptor.start()
+        config = ForwarderConfig(
+            f"http://127.0.0.1:{server.getsockname()[1]}",
+            "s_one",
+            identity,
+            "private-token",
+            DeliveryTarget(
+                "codex",
+                "thread",
+                "Codex",
+                process=ProcessHandle.capture(os.getpid()),
+            ),
+        )
+        store = ConnectionStore(tmp_path)
+        with store.locked(identity):
+            with pytest.raises(PairError, match="Could not connect to the server"):
+                start_forwarder(config, store)
+        acceptor.join(timeout=10)
+    assert connected.is_set()
 
 
 def test_subprocess_reconnect_replays_messages_and_server_detach(

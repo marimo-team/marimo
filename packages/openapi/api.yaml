@@ -393,23 +393,6 @@ components:
       required: []
       title: BedrockConfig
       type: object
-    BreakpointsNotification:
-      description: The session's complete breakpoint set, restored on connection.
-      properties:
-        breakpoints:
-          additionalProperties:
-            items:
-              type: integer
-            type: array
-          type: object
-        op:
-          enum:
-          - breakpoints
-      required:
-      - op
-      - breakpoints
-      title: BreakpointsNotification
-      type: object
     CacheConfig:
       description: Configuration for caching.
       properties:
@@ -891,32 +874,6 @@ components:
           default: null
       required: []
       title: ColumnStats
-      type: object
-    CompletedRunNotification:
-      description: The command's reactive cycle ended, after its console was flushed.
-      properties:
-        error:
-          anyOf:
-          - type: string
-          - type: 'null'
-          default: null
-        op:
-          enum:
-          - completed-run
-        outcome:
-          default: succeeded
-          enum:
-          - failed
-          - interrupted
-          - succeeded
-        run_id:
-          anyOf:
-          - type: string
-          - type: 'null'
-          default: null
-      required:
-      - op
-      title: CompletedRunNotification
       type: object
     CompletionConfig:
       description: 'Configuration for code completion.
@@ -4254,7 +4211,6 @@ components:
       - $ref: '#/components/schemas/ModelLifecycleNotification'
       - $ref: '#/components/schemas/RemoveUIElementsNotification'
       - $ref: '#/components/schemas/ReloadNotification'
-      - $ref: '#/components/schemas/CompletedRunNotification'
       - $ref: '#/components/schemas/KernelReadyNotification'
       - $ref: '#/components/schemas/CompletionResultNotification'
       - $ref: '#/components/schemas/AlertNotification'
@@ -4287,7 +4243,6 @@ components:
       - $ref: '#/components/schemas/PdbOutputNotification'
       - $ref: '#/components/schemas/ConsoleInputsClearedNotification'
       - $ref: '#/components/schemas/PdbInputNotification'
-      - $ref: '#/components/schemas/BreakpointsNotification'
       - $ref: '#/components/schemas/ActiveLineNotification'
       - $ref: '#/components/schemas/ConsumerCapabilitiesNotification'
       discriminator:
@@ -4295,10 +4250,8 @@ components:
           active-line: '#/components/schemas/ActiveLineNotification'
           alert: '#/components/schemas/AlertNotification'
           banner: '#/components/schemas/BannerNotification'
-          breakpoints: '#/components/schemas/BreakpointsNotification'
           cache-info: '#/components/schemas/CacheInfoNotification'
           callback-output: '#/components/schemas/CallbackOutputNotification'
-          completed-run: '#/components/schemas/CompletedRunNotification'
           completion-result: '#/components/schemas/CompletionResultNotification'
           console-inputs-cleared: '#/components/schemas/ConsoleInputsClearedNotification'
           consumer-capabilities: '#/components/schemas/ConsumerCapabilitiesNotification'
@@ -6508,6 +6461,7 @@ components:
           - type: 'null'
           default: null
         auto_download:
+          default: []
           items:
             enum:
             - html
@@ -7488,6 +7442,8 @@ paths:
           description: Install missing packages
   /api/kernel/pdb/breakpoints:
     post:
+      deprecated: true
+      description: Use the notebook.extensions.breakpoints.replace operation.
       parameters:
       - in: header
         name: Marimo-Session-Id

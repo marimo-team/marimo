@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { ExternalLink } from "@/components/ui/links";
 import { Tooltip } from "@/components/ui/tooltip";
+import { InlineCode } from "@/components/ui/typography";
 import { buildErrorReport } from "@/core/cells/error-report";
 import type { CellId } from "@/core/cells/ids";
 import { resolvedMarimoConfigAtom } from "@/core/config/config";
@@ -38,6 +39,22 @@ import { MangledSegments } from "../errors/mangled-local-chip";
 import { SendErrorReportButton } from "../errors/send-error-report-button";
 import { CellLinkError } from "../links/cell-link";
 import { processTextForUrls } from "./console/text-rendering";
+
+// The upstream link has its own label, so the stop reason can stand alone.
+function renderStopReason(message: string) {
+  return message
+    .replace(/:\s*$/u, "")
+    .split(/`([^`\n]+)`/u)
+    .map((part, i) =>
+      i % 2 === 0 ? (
+        part
+      ) : (
+        <InlineCode key={i} className="py-0 font-normal">
+          {part}
+        </InlineCode>
+      ),
+    );
+}
 
 const CollapsibleTraceback = ({
   traceback,
@@ -132,8 +149,10 @@ export const MarimoErrorOutput = ({
   const liStyle = "my-0.5 ml-8 text-muted-foreground/40";
 
   // Check for certain error types to adjust title and appearance
-  if (errors.some((e) => e.type === "interruption")) {
-    titleContents = "Interrupted";
+  const interruptionErrors = errors.filter((e) => e.type === "interruption");
+  const [interruption] = interruptionErrors;
+  if (interruption) {
+    titleContents = interruption.label ?? "Interrupted";
   } else if (errors.some((e) => e.type === "internal")) {
     titleContents = "An internal error occurred";
   } else if (errors.some((e) => e.type === "ancestor-prevented")) {
@@ -141,7 +160,7 @@ export const MarimoErrorOutput = ({
     alertVariant = "default";
     titleColor = "text-secondary-foreground";
   } else if (errors.some((e) => e.type === "ancestor-stopped")) {
-    titleContents = "Ancestor stopped";
+    titleContents = "Cell skipped";
     alertVariant = "default";
     titleColor = "text-secondary-foreground";
   } else if (errors.some((e) => e.type === "sql-error")) {
@@ -182,10 +201,6 @@ export const MarimoErrorOutput = ({
   const importStarErrors = errors.filter(
     (e): e is Extract<MarimoError, { type: "import-star" }> =>
       e.type === "import-star",
-  );
-  const interruptionErrors = errors.filter(
-    (e): e is Extract<MarimoError, { type: "interruption" }> =>
-      e.type === "interruption",
   );
   const exceptionErrors = errors.filter(
     (e): e is Extract<MarimoError, { type: "exception" }> =>
@@ -523,11 +538,7 @@ export const MarimoErrorOutput = ({
     if (interruptionErrors.length > 0) {
       messages.push(
         <div key="interruption">
-          {interruptionErrors.map((_, idx) => (
-            <p key={`interruption-${idx}`}>
-              {"This cell was interrupted and needs to be re-run."}
-            </p>
-          ))}
+          <p>Run this cell again to produce a result.</p>
           {cellId && (
             <AutoFixButton errors={interruptionErrors} cellId={cellId} />
           )}
@@ -704,10 +715,17 @@ export const MarimoErrorOutput = ({
     if (ancestorStoppedErrors.length > 0) {
       messages.push(
         <div key="ancestor-stopped">
-          {ancestorStoppedErrors.map((error, idx) => (
-            <div key={`ancestor-stopped-${idx}`}>
-              {error.msg}
-              <CellLinkError cellId={error.raising_cell} />
+          {ancestorStoppedErrors.map((error) => (
+            <div
+              key={`${error.raising_cell}:${error.msg}`}
+              className="space-y-1"
+            >
+              <p>{renderStopReason(error.msg)}</p>
+              {error.raising_cell !== cellId && (
+                <p>
+                  Upstream cell <CellLinkError cellId={error.raising_cell} />
+                </p>
+              )}
             </div>
           ))}
           {cellId && (

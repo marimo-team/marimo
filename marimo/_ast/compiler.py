@@ -35,6 +35,7 @@ from marimo._ast.visitor import (
 from marimo._core.code import ends_with_semicolon
 from marimo._schemas.serialization import CellDef, ClassCell, FunctionCell
 from marimo._types.ids import CellId_t
+from marimo._utils.code import code_key
 from marimo._utils.tmpdir import get_tmpdir
 
 if TYPE_CHECKING:
@@ -64,10 +65,6 @@ def module_compile(code: str) -> ast.Module:
             flags=ast.PyCF_ONLY_AST | ast.PyCF_ALLOW_TOP_LEVEL_AWAIT,
         ),
     )
-
-
-def code_key(code: str) -> int:
-    return hash(code)
 
 
 def cell_id_from_filename(filename: str) -> CellId_t | None:

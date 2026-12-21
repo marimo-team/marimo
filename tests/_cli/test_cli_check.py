@@ -19,7 +19,7 @@ from marimo._session.notebook import load_notebook
 
 
 @pytest.mark.parametrize("inline", [False, True])
-def test_fix_uses_each_notebooks_formatting_config(
+def test_fix_uses_cwd_and_notebook_formatting_config(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, inline: bool
 ) -> None:
     monkeypatch.setattr(UserConfigStore, "read", lambda _self: {})
@@ -72,7 +72,7 @@ def test_fix_uses_each_notebooks_formatting_config(
     for file, contents, (_, _, signature) in zip(
         files, saved, signatures, strict=True
     ):
-        assert signature in contents
+        assert (signature if inline else "def _(x, y):") in contents
         manager = load_notebook(file)
         manager.config_reader = get_default_config_manager(current_path=file)
         manager.save_from_cells(

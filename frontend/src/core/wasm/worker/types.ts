@@ -64,7 +64,7 @@ export interface WasmController {
 
 export interface WasmSession {
   readonly bridge: SerializedBridge;
-  /** Start once dependencies are ready. Repeated calls share the same start. */
+  /** Resolve after the kernel finishes initializing the notebook. Repeated calls share the same start. */
   start(): Promise<void>;
   /** Prevent a pending start and release the session and its bridge. */
   stop(): Promise<void>;

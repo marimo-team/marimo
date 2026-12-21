@@ -47,6 +47,16 @@ export function makeHostContract<const F extends Feature>(
   const catalogEndpoints = features.flatMap<F["catalogEndpoints"][number]>(
     (feature) => feature.catalogEndpoints,
   );
-  const Api = makeApi(events, catalogEndpoints, notebookGroup);
+  const groups = features.flatMap<F["groups"][number]>(
+    (feature) => feature.groups,
+  );
+  const names = new Set(["Host", notebookGroup.identifier]);
+  for (const { identifier } of groups) {
+    if (names.has(identifier)) {
+      throw new Error(`Duplicate endpoint group: ${identifier}`);
+    }
+    names.add(identifier);
+  }
+  const Api = makeApi(events, catalogEndpoints, notebookGroup, ...groups);
   return { Api, events, notebookGroup };
 }

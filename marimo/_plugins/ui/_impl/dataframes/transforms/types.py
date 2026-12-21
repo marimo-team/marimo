@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import abc
+import datetime
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Generic, Literal, TypeVar, Union
 
+import narwhals.stable.v2 as nw
 from narwhals.typing import IntoDataFrame, IntoLazyFrame
 
 # Could be a DataFrame from pandas, polars, pyarrow, DataFrameProtocol, etc.
@@ -64,10 +66,25 @@ class TransformType(Enum):
     PIVOT = "pivot"
 
 
+RangeBound = int | float | str | datetime.date | datetime.time
+
+
 @dataclass(frozen=True)
 class RangeValue:
-    min: int | float | str
-    max: int | float | str
+    min: RangeBound
+    max: RangeBound
+
+
+_INVERSE_COMPARISON: dict[Operator, Operator] = {
+    "==": "!=",
+    "!=": "==",
+    "equals": "does_not_equal",
+    "does_not_equal": "equals",
+    ">": "<=",
+    "<": ">=",
+    ">=": "<",
+    "<=": ">",
+}
 
 
 @dataclass(frozen=True)
@@ -77,6 +94,13 @@ class FilterCondition:
     type: Literal["condition"] = "condition"
     value: Any | None = None
     negate: bool = False
+
+    @property
+    def comparison_operator(self) -> Operator:
+        # For NaN, ~(x > v) and x <= v can select different rows.
+        if self.negate:
+            return _INVERSE_COMPARISON.get(self.operator, self.operator)
+        return self.operator
 
     def __hash__(self) -> int:
         return hash(
@@ -159,6 +183,18 @@ DTYPE_OPERATORS: dict[str, frozenset[Operator]] = {
         {"==", "!=", "<", ">", "<=", ">=", "is_null", "is_not_null", "between"}
     ),
 }
+
+
+def temporal_filter_type(
+    dtype: nw.dtypes.DType | None,
+) -> type[datetime.date | datetime.time] | None:
+    if dtype == nw.Datetime:
+        return datetime.datetime
+    if dtype == nw.Date:
+        return datetime.date
+    if dtype == nw.Time:
+        return datetime.time
+    return None
 
 
 def conditions_to_filter_group(
@@ -345,7 +381,10 @@ class TransformHandler(abc.ABC, Generic[T]):
 
     @staticmethod
     @abc.abstractmethod
-    def handle_filter_rows(df: T, transform: FilterRowsTransform) -> T:
+    def handle_filter_rows(
+        df: T, transform: FilterRowsTransform
+    ) -> tuple[T, FilterRowsTransform]:
+        """Return the filtered frame and the filter with resolved operands."""
         raise NotImplementedError
 
     @staticmethod

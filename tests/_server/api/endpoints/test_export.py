@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from textwrap import dedent
 from typing import TYPE_CHECKING
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 from urllib.parse import quote
 
 import pytest
@@ -41,6 +41,11 @@ from marimo._schemas.export_options import (
 )
 from marimo._session.model import SessionMode
 from marimo._session.notebook.file_manager import AppFileManager
+from marimo._session.session import SessionImpl
+from marimo._session.state.session_view import SessionView
+from marimo._session.types import KernelManager
+from marimo._session.virtual_files import SessionVirtualFiles
+from marimo._templates import get_default_asset_url
 from marimo._types.ids import CellId_t, SessionId
 from marimo._utils.http import HTTPException
 from marimo._utils.platform import is_windows
@@ -1044,13 +1049,28 @@ def test_other_exports_dont_work_in_read(client: TestClient) -> None:
     assert response.status_code == 401
 
 
-@with_session(SESSION_ID)
-def test_auto_export_html(client: TestClient, temp_marimo_file: str) -> None:
-    session = get_session_manager(client).get_session(SESSION_ID)
-    assert session
-    assert temp_marimo_file is not None
-    session.app_file_manager = AppFileManager(temp_marimo_file)
-    session.session_view.add_notification(
+@pytest.fixture
+def export_session(client: TestClient, temp_marimo_file: str) -> SessionImpl:
+    """Keep cached exports stable until the test changes the session."""
+    manager = get_session_manager(client)
+    session = SessionImpl(
+        initialization_id=temp_marimo_file,
+        session_consumer=None,
+        session_view=SessionView(),
+        kernel_manager=Mock(spec=KernelManager, kernel_task=None),
+        app_file_manager=AppFileManager(temp_marimo_file),
+        config_manager=manager.config_manager,
+        ttl_seconds=None,
+        extensions=[SessionVirtualFiles(manager._virtual_files)],
+    )
+    manager._repository.add_sync(SESSION_ID, session)
+    return session
+
+
+def test_auto_export_html(
+    client: TestClient, temp_marimo_file: str, export_session: SessionImpl
+) -> None:
+    export_session.session_view.add_notification(
         CellNotification(
             cell_id=CellId_t("new_cell"),
             output=CellOutput(
@@ -1060,8 +1080,8 @@ def test_auto_export_html(client: TestClient, temp_marimo_file: str) -> None:
             ),
         )
     )
-    cell_id = session.document.cell_ids[0]
-    session.document.apply(
+    cell_id = export_session.document.cell_ids[0]
+    export_session.document.apply(
         Transaction(
             changes=(
                 SetCode(
@@ -1073,47 +1093,66 @@ def test_auto_export_html(client: TestClient, temp_marimo_file: str) -> None:
         )
     )
 
+    # Use a built template so the exporter has relative asset URLs to rewrite.
+    template = (
+        Path(__file__).parents[2] / "templates" / "data" / "index.html"
+    ).read_text(encoding="utf-8")
+
     def auto_export(**overrides: object) -> Response:
-        return client.post(
-            "/api/export/auto_export/html",
-            headers=HEADERS,
-            json={
-                "download": False,
-                "files": [],
-                "includeCode": True,
-                **overrides,
-            },
-        )
+        with patch(
+            "marimo._export.exporter.get_html_contents", return_value=template
+        ):
+            return client.post(
+                "/api/export/auto_export/html",
+                headers=HEADERS,
+                json={
+                    "download": False,
+                    "files": [],
+                    "includeCode": True,
+                    **overrides,
+                },
+            )
 
     response = auto_export()
     assert response.status_code == 200
     assert response.json() == {"success": True}
-    exported_html = (
+    snapshot_path = (
         Path(temp_marimo_file).parent / "__marimo__" / "notebook.html"
-    ).read_text(encoding="utf-8")
+    )
+    exported_html = snapshot_path.read_text(encoding="utf-8")
     assert "export-current-session" in exported_html
-
+    assert f'src="{get_default_asset_url()}/' in exported_html
     assert auto_export().status_code == 304
 
+    with patch.object(
+        client.app.state,
+        "asset_url",
+        "https://hub.example/{version}",
+        create=True,
+    ):
+        assert auto_export().status_code == 200
+        exported_html = snapshot_path.read_text(encoding="utf-8")
+        assert f'src="https://hub.example/{__version__}/' in exported_html
+        assert get_default_asset_url() not in exported_html
+        assert auto_export(assetUrl=None).status_code == 304
+
+        explicit_url = "https://other.example"
+        assert auto_export(assetUrl=explicit_url).status_code == 200
+        exported_html = snapshot_path.read_text(encoding="utf-8")
+        assert f'src="{explicit_url}/' in exported_html
+        assert "https://hub.example/" not in exported_html
+        assert auto_export(assetUrl=explicit_url).status_code == 304
+
+    assert auto_export().status_code == 200
     slides = {"type": "slides", "data": {}}
     assert auto_export(layout=slides).status_code == 200
     assert auto_export(layout=slides).status_code == 304
 
 
-@with_session(SESSION_ID)
-def test_auto_export_html_skips_a_renamed_notebook(
-    client: TestClient, temp_marimo_file: str
-) -> None:
-    session = get_session_manager(client).get_session(SESSION_ID)
-    assert session
-    session.app_file_manager = AppFileManager(temp_marimo_file)
-    session.session_view.add_notification(
-        CellNotification(
-            cell_id=CellId_t("new_cell"),
-            output=CellOutput.stdout("hello"),
-        )
-    )
-
+@pytest.fixture
+def deferred_exports(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[Callable[[], Awaitable[None]]]:
     tasks: list[Callable[[], Awaitable[None]]] = []
 
     class DeferredBackgroundTask:
@@ -1123,35 +1162,100 @@ def test_auto_export_html_skips_a_renamed_notebook(
         async def __call__(self) -> None:
             return
 
-    with patch(
+    monkeypatch.setattr(
         "marimo._server.api.endpoints.export.BackgroundTask",
         DeferredBackgroundTask,
-    ):
-        response = client.post(
-            "/api/export/auto_export/html",
-            headers=HEADERS,
-            json={"download": False, "files": [], "includeCode": True},
+    )
+    return tasks
+
+
+def test_background_html_uses_live_session_files(
+    client: TestClient,
+    temp_marimo_file: str,
+    export_session: SessionImpl,
+    deferred_exports: list[Callable[[], Awaitable[None]]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from marimo._runtime.virtual_file.storage import (
+        FileRegistration,
+        InMemoryStorage,
+        VirtualFileStorageManager,
+    )
+
+    files = export_session.extensions.get(SessionVirtualFiles)
+    assert files is not None
+    storage = InMemoryStorage()
+    monkeypatch.setattr(VirtualFileStorageManager(), "storage", storage)
+    for name in ("owner", "revoked", "unregistered"):
+        storage.store(name + ".txt", name.encode())
+    files.apply(FileRegistration("owner.txt", 5, False))
+    files.apply(FileRegistration("revoked.txt", 7, False))
+    export_session.session_view.add_notification(
+        CellNotification(
+            cell_id=CellId_t("new_cell"), output=CellOutput.stdout("hello")
         )
+    )
+    response = client.post(
+        "/api/export/auto_export/html",
+        headers=HEADERS,
+        json={
+            "download": False,
+            "includeCode": False,
+            "files": [
+                "/@file/5-owner.txt",
+                "/@file/1-owner.txt",
+                "/@file/7-revoked.txt",
+                "/@file/12-unregistered.txt",
+            ],
+        },
+    )
+    response.raise_for_status()
+    files.apply(FileRegistration("revoked.txt", None, False))
+    (task,) = deferred_exports
+    asyncio.run(task())
+    html = (
+        Path(temp_marimo_file).parent / "__marimo__" / "notebook.html"
+    ).read_text(encoding="utf-8")
+    assert '"/@file/5-owner.txt"' in html
+    assert "b3duZXI=" in html
+    for missing in ("1-owner.txt", "7-revoked.txt", "12-unregistered.txt"):
+        assert missing not in html
+
+
+def test_auto_export_html_skips_a_renamed_notebook(
+    client: TestClient,
+    temp_marimo_file: str,
+    export_session: SessionImpl,
+    deferred_exports: list[Callable[[], Awaitable[None]]],
+) -> None:
+    export_session.session_view.add_notification(
+        CellNotification(
+            cell_id=CellId_t("new_cell"),
+            output=CellOutput.stdout("hello"),
+        )
+    )
+
+    response = client.post(
+        "/api/export/auto_export/html",
+        headers=HEADERS,
+        json={"download": False, "files": [], "includeCode": True},
+    )
     assert response.status_code == 200
-    assert len(tasks) == 1
+    assert len(deferred_exports) == 1
 
     old_export = Path(temp_marimo_file).parent / "__marimo__" / "notebook.html"
-    session.app_file_manager.filename = str(
+    export_session.app_file_manager.filename = str(
         Path(temp_marimo_file).with_name("renamed.py")
     )
-    asyncio.run(tasks[0]())
+    asyncio.run(deferred_exports[0]())
 
     assert not old_export.exists()
 
 
-@with_session(SESSION_ID)
 def test_auto_export_html_no_code(
-    client: TestClient, temp_marimo_file: str
+    client: TestClient, temp_marimo_file: str, export_session: SessionImpl
 ) -> None:
-    session = get_session_manager(client).get_session(SESSION_ID)
-    assert session
-    session.app_file_manager.filename = temp_marimo_file
-    session.session_view.add_notification(
+    export_session.session_view.add_notification(
         CellNotification(
             cell_id=CellId_t("new_cell"),
             output=None,
@@ -1189,14 +1293,10 @@ def test_auto_export_html_no_code(
     )
 
 
-@with_session(SESSION_ID)
 def test_auto_export_html_no_operations(
-    client: TestClient, temp_marimo_file: str
+    client: TestClient, export_session: SessionImpl
 ) -> None:
-    session = get_session_manager(client).get_session(SESSION_ID)
-    assert session
-    session.app_file_manager.filename = temp_marimo_file
-    assert session.session_view.is_empty()
+    assert export_session.session_view.is_empty()
 
     response = client.post(
         "/api/export/auto_export/html",
@@ -1211,14 +1311,10 @@ def test_auto_export_html_no_operations(
     assert response.status_code == 304
 
 
-@with_session(SESSION_ID)
+@pytest.mark.usefixtures("export_session")
 def test_auto_export_markdown(
     client: TestClient, *, temp_marimo_file: str
 ) -> None:
-    session = get_session_manager(client).get_session(SESSION_ID)
-    assert session
-    session.app_file_manager.filename = temp_marimo_file
-
     response = client.post(
         "/api/export/auto_export/markdown",
         headers=HEADERS,
@@ -1248,14 +1344,10 @@ def test_auto_export_markdown(
 @pytest.mark.skipif(
     not DependencyManager.nbformat.has(), reason="nbformat not installed"
 )
-@with_session(SESSION_ID)
+@pytest.mark.usefixtures("export_session")
 def test_auto_export_ipynb(
     client: TestClient, *, temp_marimo_file: str
 ) -> None:
-    session = get_session_manager(client).get_session(SESSION_ID)
-    assert session
-    session.app_file_manager.filename = temp_marimo_file
-
     response = client.post(
         "/api/export/auto_export/ipynb",
         headers=HEADERS,
@@ -1637,6 +1729,8 @@ def test_export_pdf_endpoint(client: TestClient) -> None:
         response.headers["content-disposition"]
         == "attachment; filename*=UTF-8''test.pdf"
     )
+    files = session.extensions.get(SessionVirtualFiles)
+    assert files is not None
     render_pdf_mock.assert_awaited_once_with(
         PDFExportRequest(
             app=session.app_file_manager.app,
@@ -1646,7 +1740,8 @@ def test_export_pdf_endpoint(client: TestClient) -> None:
                 preset="document",
                 include_inputs=False,
             ),
-        )
+        ),
+        file_reader=files.read,
     )
 
 
@@ -1677,6 +1772,8 @@ def test_export_pdf_endpoint_uses_requested_options(
         )
 
     assert response.status_code == 200
+    files = session.extensions.get(SessionVirtualFiles)
+    assert files is not None
     render_pdf_mock.assert_awaited_once_with(
         PDFExportRequest(
             app=session.app_file_manager.app,
@@ -1686,7 +1783,8 @@ def test_export_pdf_endpoint_uses_requested_options(
                 preset="slides",
                 include_inputs=False,
             ),
-        )
+        ),
+        file_reader=files.read,
     )
 
 

@@ -14,8 +14,9 @@ from starlette.testclient import TestClient
 from marimo._messaging.cell_output import CellChannel, CellOutput
 from marimo._messaging.notification import (
     CellNotification,
-    CompletedRunNotification,
+    FocusCellNotification,
 )
+from marimo._runtime.commands import SetBreakpointsCommand
 from marimo._server.host import HOST_API_PATH
 from marimo._server.host.bridge import SessionBridge
 from marimo._server.host.context import HostContext
@@ -32,6 +33,7 @@ from tests._server.host.drive import (
     socket_snapshot,
     with_client_address,
 )
+from tests._server.host.test_host_bridge import running
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -79,6 +81,74 @@ def session_host(
     return app, bridge, session
 
 
+def test_host_breakpoint_update_reaches_the_kernel_and_filtered_stream(
+    session_host: tuple[Starlette, SessionBridge, FakeSession],
+    manager: FakeManager,
+) -> None:
+    app, bridge, session = session_host
+    with TestClient(with_client_address(app)) as client:
+        assert client.portal is not None
+        client.portal.call(bridge.open)
+        try:
+            (notebook_id,) = bridge.host.notebooks
+            path = f"{HOST_API_PATH}/extensions/marimo.breakpoints/notebooks/{notebook_id}"
+            url = f"ws://{AUTHORITY}{HOST_API_PATH}/notebooks/{notebook_id}/events/ws?kinds=marimo.breakpoints"
+            with client.websocket_connect(url, headers=AUTH) as socket:
+                initial, ready = socket_snapshot(socket)
+                assert initial["event"] == "marimo.breakpoints"
+                assert ready["event"] == "ready"
+                before = len(session.commands)
+                for invalid in ({"": [1]}, {"cell": [0]}):
+                    refused = client.put(
+                        f"http://{AUTHORITY}{path}",
+                        headers={**AUTH, "Idempotency-Key": "invalid-lines"},
+                        json={"cells": invalid},
+                    )
+                    assert refused.status_code == 400
+                lines = {session.document.cell_ids[0]: [2]}
+                for key in ("set-lines", "same-lines"):
+                    response = client.put(
+                        f"http://{AUTHORITY}{path}",
+                        headers={**AUTH, "Idempotency-Key": key},
+                        json={"cells": lines},
+                    )
+                    assert response.status_code == 200, response.text
+                assert session.commands[before:] == [
+                    SetBreakpointsCommand(breakpoints=lines)
+                ]
+                update = socket.receive_json()
+                data = update["data"]
+                assert data["request_id"] == "set-lines"
+                assert data["marimo.breakpoints"] == response.json()
+            with client.websocket_connect(
+                url, headers={**AUTH, "Last-Event-ID": ready["id"]}
+            ) as resumed:
+                replay, ready = socket_snapshot(resumed)
+                assert replay == update
+                assert ready["event"] == "ready"
+
+            async def restart() -> None:
+                notebook = await bridge.host.notebook(notebook_id)
+                await running(bridge, notebook.restart().unwrap())
+
+            replacement = manager.next_session = FakeSession(
+                session.app_file_manager.path
+            )
+            client.portal.call(restart)
+            assert (
+                SetBreakpointsCommand(breakpoints=lines)
+                in replacement.commands
+            )
+            with client.websocket_connect(url, headers=AUTH) as reconnected:
+                initial, ready = socket_snapshot(reconnected)
+                assert initial["data"] == {
+                    "marimo.breakpoints": {"cells": lines}
+                }
+                assert ready["event"] == "ready"
+        finally:
+            client.portal.call(bridge.close)
+
+
 def test_snapshot_is_private_and_precedes_updates_during_accept(
     session_host: tuple[Starlette, SessionBridge, FakeSession],
 ) -> None:
@@ -93,7 +163,7 @@ def test_snapshot_is_private_and_precedes_updates_during_accept(
             if message["type"] == "websocket.accept":
                 connections += 1
                 if connections == 2:
-                    session.notify(CompletedRunNotification(run_id="live"))
+                    session.notify(FocusCellNotification(cell_id="live"))
             await send(message)
 
         await app(scope, receive, send_with_update)
@@ -122,13 +192,6 @@ def test_snapshot_is_private_and_precedes_updates_during_accept(
                         },
                     }
                     for source in ("kernel", "server")
-                ] + [
-                    {
-                        "event": "marimo",
-                        "data": {
-                            "marimo": {"op": "breakpoints", "breakpoints": {}}
-                        },
-                    },
                 ]
                 with client.websocket_connect(
                     url, headers=dict(AUTH)
@@ -141,10 +204,8 @@ def test_snapshot_is_private_and_precedes_updates_during_accept(
                         "event": "marimo",
                         "data": {
                             "marimo": {
-                                "op": "completed-run",
-                                "run_id": "live",
-                                "outcome": "succeeded",
-                                "error": None,
+                                "op": "focus-cell",
+                                "cell_id": "live",
                             }
                         },
                     }
@@ -152,26 +213,17 @@ def test_snapshot_is_private_and_precedes_updates_during_accept(
             client.portal.call(bridge.close)
 
 
-@pytest.mark.parametrize(
-    ("query", "run_id"),
-    [
-        ("kinds=marimo&run_id=r1", "r1"),
-        ("kinds=marimo&run_id=other", "other"),
-        ("kinds=custom", None),
-    ],
-)
+@pytest.mark.parametrize("query", ["kinds=marimo&run_id=r1", "kinds=custom"])
 def test_snapshot_obeys_type_and_run_filters(
     session_host: tuple[Starlette, SessionBridge, FakeSession],
     query: str,
-    run_id: str | None,
 ) -> None:
-    app, bridge, session = session_host
+    app, bridge, _ = session_host
     with TestClient(with_client_address(app)) as client:
         assert client.portal is not None
         client.portal.call(bridge.open)
         try:
             (notebook_id,) = bridge.host.notebooks
-            notebook = client.portal.call(bridge.host.notebook, notebook_id)
             url = f"ws://{AUTHORITY}{HOST_API_PATH}/notebooks/{notebook_id}/events/ws?{query}"
             with client.websocket_connect(
                 url, headers=dict(AUTH)
@@ -179,19 +231,6 @@ def test_snapshot_obeys_type_and_run_filters(
                 opening = socket_snapshot(websocket)
                 # The kernel's retained cell-op is private to its session view.
                 assert [frame["event"] for frame in opening] == ["ready"]
-                if query == "kinds=custom":
-                    client.portal.call(notebook.emit, "test.marker", {})
-                    assert websocket.receive_json()["event"] == "custom"
-                else:
-                    client.portal.call(
-                        session.notify, CompletedRunNotification(run_id=run_id)
-                    )
-                    assert websocket.receive_json()["data"]["marimo"] == {
-                        "op": "completed-run",
-                        "run_id": run_id,
-                        "outcome": "succeeded",
-                        "error": None,
-                    }
         finally:
             client.portal.call(bridge.close)
 
@@ -243,7 +282,7 @@ def test_reconnect_replays_original_events_then_continues_live(
             with client.websocket_connect(url, headers=dict(AUTH)) as socket:
                 cursor = socket_snapshot(socket)[-1]["id"]
                 client.portal.call(
-                    session.notify, CompletedRunNotification(run_id="missed")
+                    session.notify, FocusCellNotification(cell_id="missed")
                 )
                 missed = socket.receive_json()
             headers = dict(AUTH)
@@ -255,10 +294,10 @@ def test_reconnect_replays_original_events_then_continues_live(
                 replay = socket_snapshot(socket)
                 assert replay[:-1] == [missed]
                 client.portal.call(
-                    session.notify, CompletedRunNotification(run_id="live")
+                    session.notify, FocusCellNotification(cell_id="live")
                 )
                 live = socket.receive_json()
-                assert live["data"]["marimo"]["run_id"] == "live"
+                assert live["data"]["marimo"]["cell_id"] == "live"
                 assert position(bridge.host, live["id"]) > position(
                     bridge.host, replay[-1]["id"]
                 )

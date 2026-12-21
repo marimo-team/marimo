@@ -236,8 +236,9 @@ class TestCompositeLspServer:
         """Mock find_free_port to return incrementing ports."""
         port = [8000]
 
-        def side_effect(_: int, *, addr: str) -> int:
+        def side_effect(_: int, *, addr: str, exclude: set[int]) -> int:
             assert addr == "127.0.0.1"
+            del exclude
             port[0] += 1
             return port[0]
 

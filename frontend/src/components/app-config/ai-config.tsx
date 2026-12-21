@@ -1384,7 +1384,7 @@ export const AiAssistConfig: React.FC<AiConfigProps> = ({
                           // shouldDirty: true forces RHF to keep this in
                           // dirtyFields even when `next` happens to equal the
                           // form's defaultValue (e.g. untick → tick when disk
-                          // started with 32768). Otherwise getDirtyValues
+                          // started with 32768). Otherwise dirty-field extraction
                           // would skip it and the save body would be empty.
                           form.setValue("ai.max_tokens", next, {
                             shouldDirty: true,

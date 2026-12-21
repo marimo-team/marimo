@@ -1477,10 +1477,141 @@ export const AnalysisEvent = zod
 export type AnalysisEvent = zod.input<typeof AnalysisEvent>;
 export type AnalysisEventOutput = zod.output<typeof AnalysisEvent>;
 
+export const BreakpointLine = zod.int().min(1);
+
+export type BreakpointLine = zod.input<typeof BreakpointLine>;
+export type BreakpointLineOutput = zod.output<typeof BreakpointLine>;
+
+export const Breakpoints = zod
+  .object({
+    cells: zod
+      .record(CellId, zod.array(BreakpointLine))
+      .describe("One-based breakpoint lines by cell id."),
+  })
+  .describe(
+    "The loaded notebook's breakpoint set. Each runtime starts with the notebook's current set.",
+  );
+
+export type Breakpoints = zod.input<typeof Breakpoints>;
+export type BreakpointsOutput = zod.output<typeof Breakpoints>;
+
+export const MarimoBreakpointsMessage = zod
+  .object({
+    request_id: zod
+      .string()
+      .optional()
+      .describe(
+        "The `Idempotency-Key` of the request that caused this event. Omitted when no request did, and on snapshots unless that request's work is still in progress.",
+      ),
+    time: Timestamp.optional().describe(
+      "When the host published this event. Present on live and replayed events; omitted on snapshots.",
+    ),
+    "marimo.breakpoints": Breakpoints,
+  })
+  .describe(
+    "The data of the `marimo.breakpoints` event. The marimo.breakpoints as it now is.",
+  );
+
+export type MarimoBreakpointsMessage = zod.input<
+  typeof MarimoBreakpointsMessage
+>;
+export type MarimoBreakpointsMessageOutput = zod.output<
+  typeof MarimoBreakpointsMessage
+>;
+
+export const MarimoBreakpointsEvent = zod
+  .object({
+    event: zod.enum(["marimo.breakpoints"]),
+    id: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe("The resume cursor. Omitted on snapshot and reset events."),
+    data: MarimoBreakpointsMessage,
+  })
+  .describe("The `marimo.breakpoints` event, carried by the notebook stream.");
+
+export type MarimoBreakpointsEvent = zod.input<typeof MarimoBreakpointsEvent>;
+export type MarimoBreakpointsEventOutput = zod.output<
+  typeof MarimoBreakpointsEvent
+>;
+
 export const JsonValue = zod.json();
 
 export type JsonValue = zod.input<typeof JsonValue>;
 export type JsonValueOutput = zod.output<typeof JsonValue>;
+
+export const ConfigurationSource = zod.object({
+  id: zod.string(),
+  label: zod.string(),
+  writable: zod.boolean(),
+});
+
+export type ConfigurationSource = zod.input<typeof ConfigurationSource>;
+export type ConfigurationSourceOutput = zod.output<typeof ConfigurationSource>;
+
+export const ConfigurationOrigin = zod.object({
+  path: zod.array(zod.string()),
+  source_id: zod.string(),
+});
+
+export type ConfigurationOrigin = zod.input<typeof ConfigurationOrigin>;
+export type ConfigurationOriginOutput = zod.output<typeof ConfigurationOrigin>;
+
+export const Configuration = zod.object({
+  effective_config: zod.record(zod.string(), JsonValue),
+  source_values: zod.record(zod.string(), zod.record(zod.string(), JsonValue)),
+  sources: zod.array(ConfigurationSource),
+  provenance: zod.array(ConfigurationOrigin),
+});
+
+export type Configuration = zod.input<typeof Configuration>;
+export type ConfigurationOutput = zod.output<typeof Configuration>;
+
+export const MarimoConfigurationMessage = zod
+  .object({
+    request_id: zod
+      .string()
+      .optional()
+      .describe(
+        "The `Idempotency-Key` of the request that caused this event. Omitted when no request did, and on snapshots unless that request's work is still in progress.",
+      ),
+    time: Timestamp.optional().describe(
+      "When the host published this event. Present on live and replayed events; omitted on snapshots.",
+    ),
+    "marimo.configuration": Configuration,
+  })
+  .describe(
+    "The data of the `marimo.configuration` event. The marimo.configuration as it now is.",
+  );
+
+export type MarimoConfigurationMessage = zod.input<
+  typeof MarimoConfigurationMessage
+>;
+export type MarimoConfigurationMessageOutput = zod.output<
+  typeof MarimoConfigurationMessage
+>;
+
+export const MarimoConfigurationEvent = zod
+  .object({
+    event: zod.enum(["marimo.configuration"]),
+    id: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe("The resume cursor. Omitted on snapshot and reset events."),
+    data: MarimoConfigurationMessage,
+  })
+  .describe(
+    "The `marimo.configuration` event, carried by the notebook stream.",
+  );
+
+export type MarimoConfigurationEvent = zod.input<
+  typeof MarimoConfigurationEvent
+>;
+export type MarimoConfigurationEventOutput = zod.output<
+  typeof MarimoConfigurationEvent
+>;
 
 export const Custom = zod
   .object({
@@ -1926,6 +2057,8 @@ export const Event = zod
     InputEvent,
     VariableEvent,
     AnalysisEvent,
+    MarimoBreakpointsEvent,
+    MarimoConfigurationEvent,
     CustomEvent,
     ProjectRemovedEvent,
     NotebookRemovedEvent,
@@ -1979,6 +2112,8 @@ export const NotebookStreamEvent = zod
     InputEvent,
     VariableEvent,
     AnalysisEvent,
+    MarimoBreakpointsEvent,
+    MarimoConfigurationEvent,
     CustomEvent,
     NotebookRemovedEvent,
     CellRemovedEvent,
@@ -2012,10 +2147,12 @@ export const ObjectKind = zod
     "input",
     "variable",
     "analysis",
+    "marimo.breakpoints",
+    "marimo.configuration",
     "custom",
   ])
   .describe(
-    "The kinds a stream carries, and the values `kinds` accepts. The catalog stream carries host, project, notebook, runtime, and attachment. A notebook's stream carries notebook, document, cell, runtime, attachment, run, execution, output, console, input, variable, analysis, and custom. Custom events describe occurrences rather than object state.",
+    "The kinds a stream carries, and the values `kinds` accepts. The catalog stream carries host, project, notebook, runtime, and attachment. A notebook's stream carries notebook, document, cell, runtime, attachment, run, execution, output, console, input, variable, analysis, marimo.breakpoints, marimo.configuration, and custom. Custom events describe occurrences rather than object state.",
   );
 
 export type ObjectKind = zod.input<typeof ObjectKind>;
@@ -2321,6 +2458,38 @@ export const UnknownProblem = zod
 
 export type UnknownProblem = zod.input<typeof UnknownProblem>;
 export type UnknownProblemOutput = zod.output<typeof UnknownProblem>;
+
+export const ConfigurationChange = zod.strictObject({
+  path: zod.array(zod.string()),
+  value: JsonValue.optional(),
+  unset: zod.boolean().optional(),
+});
+
+export type ConfigurationChange = zod.input<typeof ConfigurationChange>;
+export type ConfigurationChangeOutput = zod.output<typeof ConfigurationChange>;
+
+export const SetConfigurationRequest = zod.strictObject({
+  source_id: zod.string(),
+  changes: zod.array(ConfigurationChange),
+});
+
+export type SetConfigurationRequest = zod.input<typeof SetConfigurationRequest>;
+export type SetConfigurationRequestOutput = zod.output<
+  typeof SetConfigurationRequest
+>;
+
+export const ReplaceBreakpointsRequest = zod.strictObject({
+  cells: zod
+    .record(CellId, zod.array(BreakpointLine))
+    .describe("One-based breakpoint lines by cell id."),
+});
+
+export type ReplaceBreakpointsRequest = zod.input<
+  typeof ReplaceBreakpointsRequest
+>;
+export type ReplaceBreakpointsRequestOutput = zod.output<
+  typeof ReplaceBreakpointsRequest
+>;
 
 export const EmitRequest = zod
   .strictObject({

@@ -203,8 +203,8 @@ hosted, you may need to use a CORS Proxy; see the [Pyodide
 documentation](https://pyodide.org/en/stable/usage/loading-packages.html#installing-wheels-from-arbitrary-urls)
 for more details.
 
-**molab notebooks.** When opening a notebook from GitHub on [molab](molab.md),
-all the files in the GitHub repo are made available to your notebook.
+**Opening GitHub notebooks in molab.** When you open a notebook from GitHub
+in [molab](molab.md), your notebook can access all the files in the repository.
 
 ## Detecting WebAssembly
 

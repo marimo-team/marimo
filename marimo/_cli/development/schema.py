@@ -228,8 +228,14 @@ def _enrich_branded_types(
 
 
 def _enrich_config_types(component_schemas: dict[str, Any]) -> None:
+    from marimo._ast.app_config import _AppConfig
     from marimo._config import config_schema
     from marimo._config.schema_utils import Config
+
+    # msgspec does not consistently export dataclass factory defaults.
+    if app_schema := component_schemas.get("_AppConfig"):
+        for name, default in _AppConfig().asdict().items():
+            app_schema["properties"][name]["default"] = default
 
     for cls in vars(config_schema).values():
         if not isinstance(cls, type) or not issubclass(cls, Config):

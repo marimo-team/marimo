@@ -14,6 +14,7 @@
     "./Events": "./dist/Events.js",
     "./Schemas": "./dist/Schemas.js",
     "./Problems": "./dist/Problems.js",
+    "./marimo": "./dist/marimo.js",
     "./experimental": "./dist/experimental.js"
   },
   "files": [

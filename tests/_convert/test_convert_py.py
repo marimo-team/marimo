@@ -25,8 +25,8 @@ from marimo._schemas.serialization import (
     CellDef,
     NotebookSerialization,
 )
-from tests._runtime._helpers.performance import assert_call_budget
 from tests.mocks import snapshotter
+from tests.performance import assert_call_budget
 
 snapshot = snapshotter(__file__)
 

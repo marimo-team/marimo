@@ -248,7 +248,7 @@ describe("createReducerAndAtoms", () => {
       }),
     };
     const seen: number[] = [];
-    const { valueAtom, useActions } = createReducerAndAtoms(
+    const { valueAtom, useActions, getActionsForStore } = createReducerAndAtoms(
       initialState,
       reducers,
       [(_prev, next) => seen.push(store.get(valueAtom).count, next.count)],
@@ -260,9 +260,10 @@ describe("createReducerAndAtoms", () => {
     const { result } = renderHook(() => useActions(), { wrapper });
 
     result.current.increment(5);
+    getActionsForStore(store).increment(2);
 
-    expect(seen).toEqual([5, 5]);
-    expect(store.get(valueAtom)).toEqual({ count: 5 });
+    expect(seen).toEqual([5, 5, 7, 7]);
+    expect(store.get(valueAtom)).toEqual({ count: 7 });
   });
 
   it("should log an error for non-existent action types", () => {

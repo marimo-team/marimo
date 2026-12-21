@@ -62,7 +62,6 @@ export function createStaticRequests(): EditRequests & RunRequests {
     sendSearchFiles: throwNotInEditMode,
     sendPdbReply: throwNotInEditMode,
     sendPdb: throwNotInEditMode,
-    sendSetBreakpoints: throwNotInEditMode,
     sendCreateFileOrFolder: throwNotInEditMode,
     sendDeleteFileOrFolder: throwNotInEditMode,
     sendCopyFileOrFolder: throwNotInEditMode,

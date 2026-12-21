@@ -35,12 +35,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
-RETRY_NOTICE = (
-    "Notebook messaging unavailable. Retry once. "
-    "If it fails, continue without messaging.\n"
-)
-
-
 @dataclass
 class AutoConnectionSetup:
     owner: ProcessHandle
@@ -275,27 +269,29 @@ def test_nested_detection_does_not_attempt_a_connection(
 
 
 @pytest.mark.parametrize(
-    ("stage", "error", "notice"),
+    ("stage", "error", "retry"),
     [
         (
             "readiness",
             PairInputError("Run connect again with private-token"),
-            "",
+            False,
         ),
         (
             "startup",
-            PairInputError("Run connect again with private-token"),
-            RETRY_NOTICE,
+            PairInputError(
+                "The notebook stream did not confirm its attachment."
+            ),
+            True,
         ),
         (
             "startup",
             "process-exited",
-            RETRY_NOTICE,
+            True,
         ),
         (
             "startup",
             "process-denied",
-            RETRY_NOTICE,
+            True,
         ),
     ],
     ids=["readiness", "startup", "process-exited", "process-denied"],
@@ -305,7 +301,7 @@ def test_cli_preserves_json_and_limits_retry_guidance(
     monkeypatch: pytest.MonkeyPatch,
     stage: str,
     error: Exception | str,
-    notice: str,
+    retry: bool,
 ) -> None:
     import psutil
 
@@ -333,7 +329,12 @@ def test_cli_preserves_json_and_limits_retry_guidance(
     first = runner.invoke(cli_main, arguments)
     assert first.exit_code == 0, first.output
     assert json.loads(first.stdout)["success"] is True
-    assert first.stderr == notice
+    assert first.stderr == (
+        f"Notebook messaging unavailable: {error} Retry once. "
+        "If it fails, continue without messaging.\n"
+        if retry
+        else ""
+    )
     assert "private-token" not in first.output
     second = runner.invoke(cli_main, arguments)
     assert second.exit_code == 0

@@ -12,7 +12,11 @@ import type {
 } from "../Objects.ts";
 
 const list = new Intl.ListFormat("en", { type: "conjunction" });
-const title = (kind: string) => kind[0].toUpperCase() + kind.slice(1);
+const title = (kind: string) =>
+  kind
+    .split(".")
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join("");
 const carriers = (streams: ReadonlyArray<StreamName>) =>
   `carried by the ${list.format(streams)} ${streams.length > 1 ? "streams" : "stream"}`;
 
@@ -66,12 +70,14 @@ function removed<
   });
 }
 
+export const JsonValue = Schema.Json.annotate({ identifier: "JsonValue" });
+
 export const Custom = Schema.Struct({
   type: Schema.String.check(Schema.isMinCodePoints(1)).annotateKey({
     description:
       "A namespaced event type under a namespace the producer controls, such as `marimo.pair.agent-message`. Clients ignore types they do not recognize while retaining the stream cursor.",
   }),
-  data: Schema.Json.annotate({ identifier: "JsonValue" }).annotateKey({
+  data: JsonValue.annotateKey({
     description:
       "Any JSON value, including null. The producer defines its schema and consumers of the type validate it.",
   }),

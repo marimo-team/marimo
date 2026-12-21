@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any, cast
+from unittest.mock import Mock
 
 import narwhals.stable.v2 as nw
 import pytest
@@ -2238,98 +2239,56 @@ class TestTransformHandler:
         df: DataFrameType, expected: DataFrameType, expected2: DataFrameType
     ) -> None:
         nw_df, undo = make_lazy(df)
-        container = TransformsContainer(nw_df, NarwhalsTransformHandler())
+        handler = Mock(wraps=NarwhalsTransformHandler())
+        container = TransformsContainer(nw_df, handler)
 
-        # Define some transformations
-        sort_transform = SortColumnTransform(
+        sort = SortColumnTransform(
             type=TransformType.SORT_COLUMN,
             column_id="B",
             ascending=True,
             na_position="last",
         )
-        filter_transform = FilterRowsTransform(
+        keep = FilterRowsTransform(
             type=TransformType.FILTER_ROWS,
             operation="keep_rows",
             where=FilterGroup(
-                type="group",
-                operator="and",
-                children=[
-                    FilterCondition(
-                        type="condition", column_id="A", operator=">=", value=2
-                    )
-                ],
+                children=(
+                    FilterCondition(column_id="A", operator=">=", value=2),
+                )
             ),
         )
-        transformations = Transformations([sort_transform, filter_transform])
-        # Verify the next transformation
-        assert container._is_superset(transformations) is False
-        assert (
-            container._get_next_transformations(transformations)
-            == transformations
-        )
-
-        # Apply the transformations
-        result, field_types = container.apply(transformations)
-
-        # Verify field_types: original + 2 transforms = 3 entries
-        assert len(field_types) == 3
-        # All steps should have columns A and B
-        for ft in field_types:
-            col_names = [name for name, _ in ft]
-            assert "A" in col_names
-            assert "B" in col_names
-
-        # Get the transformed dataframe
-        # Check that the transformations were applied correctly
-        assert_frame_equal(undo(result), expected)
-
-        # Reapply transforms by adding a new one
-        filter_again_transform = FilterRowsTransform(
+        remove = FilterRowsTransform(
             type=TransformType.FILTER_ROWS,
             operation="remove_rows",
             where=FilterGroup(
-                type="group",
-                operator="and",
-                children=[
-                    FilterCondition(
-                        type="condition", column_id="B", operator="==", value=5
-                    )
-                ],
+                children=(
+                    FilterCondition(column_id="B", operator="==", value=5),
+                )
             ),
         )
-        transformations = Transformations(
-            [sort_transform, filter_transform, filter_again_transform]
-        )
-        # Verify the next transformation
-        assert container._is_superset(transformations) is True
-        assert container._get_next_transformations(
-            transformations
-        ) == Transformations([filter_again_transform])
-        result, field_types = container.apply(
-            transformations,
-        )
-        # Verify field_types: original + 3 transforms = 4 entries
-        assert len(field_types) == 4
+        prefix = Transformations([sort, keep])
+        extended = Transformations([*prefix.transforms, remove])
 
-        # Check that the transformations were applied correctly
-        assert_frame_equal(undo(result), expected2)
+        def check(steps: Transformations, frame: DataFrameType) -> None:
+            handler.reset_mock()
+            result = container.apply(steps)
+            assert_frame_equal(undo(result), frame)
+            schemas = container.column_types_per_step
+            assert len(schemas) == len(steps.transforms) + 1
+            for schema in schemas:
+                assert [name for name, _ in schema] == ["A", "B"]
 
-        transformations = Transformations([sort_transform, filter_transform])
-        # Verify the next transformation
-        assert container._is_superset(transformations) is False
-        assert (
-            container._get_next_transformations(transformations)
-            == transformations
-        )
-        # Reapply by removing the last transform
-        result, field_types = container.apply(
-            transformations,
-        )
-        # Verify field_types: original + 2 transforms = 3 entries
-        assert len(field_types) == 3
+        check(prefix, expected)
+        check(extended, expected2)
+        handler.handle_sort_column.assert_not_called()
+        handler.handle_filter_rows.assert_called_once()
 
-        # Check that the transformations were applied correctly
-        assert_frame_equal(undo(result), expected)
+        check(extended, expected2)
+        assert not handler.method_calls
+
+        check(prefix, expected)
+        handler.handle_sort_column.assert_called_once()
+        handler.handle_filter_rows.assert_called_once()
 
     @staticmethod
     @pytest.mark.parametrize(
@@ -2347,7 +2306,8 @@ class TestTransformHandler:
             new_column_id="C",
         )
         transformations = Transformations([rename_transform])
-        _, field_types = container.apply(transformations)
+        container.apply(transformations)
+        field_types = container.column_types_per_step
 
         # Should have 2 entries: original and after rename
         assert len(field_types) == 2
@@ -2384,7 +2344,8 @@ class TestTransformHandler:
             aggregation_column_ids=[],
         )
         transformations = Transformations([groupby_transform])
-        _, field_types_at_steps = container.apply(transformations)
+        container.apply(transformations)
+        field_types_at_steps = container.column_types_per_step
 
         # Should have 2 entries: original and after group by
         assert len(field_types_at_steps) == 2

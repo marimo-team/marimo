@@ -152,7 +152,7 @@ export class DefaultWasmController implements WasmController {
       import asyncio
       import gc
       import js
-      from marimo._pyodide.bootstrap import create_session, instantiate
+      from marimo._pyodide.bootstrap import create_session
 
       assert js.query_params, "query_params is not defined"
 
@@ -164,10 +164,11 @@ export class DefaultWasmController implements WasmController {
         )
         session_task = None
 
-        def init(auto_instantiate=True):
+        def init(auto_instantiate):
           nonlocal session_task
-          instantiate(session, auto_instantiate)
+          initialized = session.instantiate(auto_run=auto_instantiate)
           session_task = asyncio.create_task(session.start())
+          return initialized
 
         async def stop():
           nonlocal bridge, session, session_task
@@ -241,7 +242,7 @@ export class DefaultWasmController implements WasmController {
           }
           await dependenciesReady;
           if (!isStopped()) {
-            initSession(userConfig.runtime.auto_instantiate);
+            await initSession(userConfig.runtime.auto_instantiate);
           }
         } catch (error) {
           if (!isStopped()) {

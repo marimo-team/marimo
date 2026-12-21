@@ -95,20 +95,35 @@ describe("AttachmentStatus", () => {
       { ...AGENT, id: "c1", kind: "client", name: "Browser" },
     ]);
     expect(screen.getAllByTestId("footer-attachment-status")).toHaveLength(1);
-    expect(screen.getByLabelText("2 agents connected")).toBeInTheDocument();
+    expect(screen.getByLabelText("Paired with 2 agents")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Pi" })).toBeInTheDocument();
     expect(
       screen.getByRole("heading", { name: "Claude Code" }),
     ).toBeInTheDocument();
-    expect(screen.getByText("a1")).toBeInTheDocument();
-    expect(screen.getByText("a2")).toBeInTheDocument();
+    expect(screen.queryByText("a1")).not.toBeInTheDocument();
+    expect(screen.queryByText("a2")).not.toBeInTheDocument();
     expect(screen.queryByText("Browser")).not.toBeInTheDocument();
-    expect(screen.getAllByText(/^Connected /)).toHaveLength(2);
+    expect(screen.getAllByText(/^Paired /, { selector: "p" })).toHaveLength(2);
   });
+
+  it.each(["Pi", null])(
+    "shows connection IDs only for duplicate names: %s",
+    (name) => {
+      const { store } = renderStatus([
+        { ...AGENT, name },
+        { ...AGENT, id: "a2", name },
+      ]);
+      expect(screen.getByText("a1")).toBeVisible();
+      expect(screen.getByText("a2")).toBeVisible();
+      act(() => store.set(attachmentsAtom, [{ ...AGENT, name }]));
+      expect(screen.queryByText("a1")).not.toBeInTheDocument();
+      expect(screen.queryByText("a2")).not.toBeInTheDocument();
+    },
+  );
 
   it("uses Agent when no name was supplied", () => {
     renderStatus([{ ...AGENT, name: null }]);
-    expect(screen.getByLabelText("Agent connected")).toBeInTheDocument();
+    expect(screen.getByLabelText("Paired with Agent")).toBeInTheDocument();
   });
 
   it.each(["{Enter}", " "])("opens from the keyboard with %j", async (key) => {
@@ -117,14 +132,14 @@ describe("AttachmentStatus", () => {
     act(() => vi.advanceTimersByTime(3000));
     vi.useRealTimers();
     const user = userEvent.setup();
-    const button = screen.getByRole("button", { name: "Pi connected" });
+    const button = screen.getByRole("button", { name: "Paired with Pi" });
     expect(button.tagName).toBe("BUTTON");
     expect(button).toHaveAttribute("type", "button");
     await user.tab();
     expect(button).toHaveFocus();
     await user.keyboard(key);
     expect(button).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText(/^Connected /)).toBeInTheDocument();
+    expect(screen.getByText(/^Paired /, { selector: "p" })).toBeInTheDocument();
     await user.keyboard("{Escape}");
     expect(button).toHaveAttribute("aria-expanded", "false");
     expect(button).toHaveFocus();
@@ -137,7 +152,7 @@ describe("AttachmentStatus", () => {
     document.body.append(editor);
     editor.focus();
     act(() => store.set(attachmentsAtom, [AGENT]));
-    const trigger = screen.getByRole("button", { name: "Pi connected" });
+    const trigger = screen.getByRole("button", { name: "Paired with Pi" });
     expect(trigger).toHaveAttribute("aria-expanded", "true");
     expect(editor).toHaveFocus();
     act(() => vi.advanceTimersByTime(3000));
@@ -151,18 +166,18 @@ describe("AttachmentStatus", () => {
     const { store } = renderStatus();
     act(() => vi.advanceTimersByTime(3000));
     act(() => store.set(attachmentsAtom, [{ ...AGENT, name: "New name" }]));
-    expect(screen.getByLabelText("New name connected")).toHaveAttribute(
+    expect(screen.getByLabelText("Paired with New name")).toHaveAttribute(
       "aria-expanded",
       "false",
     );
     act(() => store.set(attachmentsAtom, [AGENT, { ...AGENT, id: "a2" }]));
-    expect(screen.getByLabelText("2 agents connected")).toHaveAttribute(
+    expect(screen.getByLabelText("Paired with 2 agents")).toHaveAttribute(
       "aria-expanded",
       "true",
     );
     act(() => vi.advanceTimersByTime(3000));
     act(() => store.set(attachmentsAtom, [AGENT]));
-    expect(screen.getByLabelText("Pi connected")).toHaveAttribute(
+    expect(screen.getByLabelText("Paired with Pi")).toHaveAttribute(
       "aria-expanded",
       "false",
     );
@@ -171,7 +186,7 @@ describe("AttachmentStatus", () => {
   it("keeps manually opened details open past the automatic timeout", () => {
     vi.useFakeTimers();
     renderStatus();
-    const trigger = screen.getByLabelText("Pi connected");
+    const trigger = screen.getByLabelText("Paired with Pi");
     fireEvent.click(trigger);
     fireEvent.click(trigger);
     act(() => vi.advanceTimersByTime(5000));
@@ -181,7 +196,7 @@ describe("AttachmentStatus", () => {
   it("keeps manual confirmation open when another agent connects", () => {
     vi.useFakeTimers();
     const { store } = renderStatus();
-    const trigger = screen.getByLabelText("Pi connected");
+    const trigger = screen.getByLabelText("Paired with Pi");
     fireEvent.click(trigger);
     fireEvent.click(trigger);
     fireEvent.click(screen.getByRole("button", { name: "Disconnect Pi" }));
@@ -222,13 +237,13 @@ describe("AttachmentStatus", () => {
     const details = screen.getByRole("dialog");
     fireEvent.pointerEnter(details);
     act(() => vi.advanceTimersByTime(5000));
-    expect(screen.getByLabelText("Pi connected")).toHaveAttribute(
+    expect(screen.getByLabelText("Paired with Pi")).toHaveAttribute(
       "aria-expanded",
       "true",
     );
     fireEvent.pointerLeave(details);
     act(() => vi.advanceTimersByTime(3000));
-    expect(screen.getByLabelText("Pi connected")).toHaveAttribute(
+    expect(screen.getByLabelText("Paired with Pi")).toHaveAttribute(
       "aria-expanded",
       "false",
     );
@@ -239,11 +254,11 @@ describe("AttachmentStatus", () => {
       { ...AGENT, identity: "same" },
       { ...AGENT, id: "a2", identity: "same" },
     ]);
-    expect(screen.getByLabelText("Pi connected")).toBeInTheDocument();
+    expect(screen.getByLabelText("Paired with Pi")).toBeInTheDocument();
     expect(
       screen.getAllByRole("button", { name: "Disconnect Pi" }),
     ).toHaveLength(2);
-    for (const text of screen.getAllByText(/^Connected /)) {
+    for (const text of screen.getAllByText(/^Paired /, { selector: "p" })) {
       expect(text).not.toHaveTextContent("Invalid Date");
     }
   });
@@ -256,7 +271,7 @@ describe("AttachmentStatus", () => {
     act(() =>
       store.set(attachmentsAtom, [{ ...AGENT, id: "a2", identity: "same" }]),
     );
-    expect(screen.getByLabelText("Pi connected")).toHaveAttribute(
+    expect(screen.getByLabelText("Paired with Pi")).toHaveAttribute(
       "aria-expanded",
       "false",
     );
@@ -278,11 +293,11 @@ describe("AttachmentStatus", () => {
         { attachment_id: "a1" },
       ),
     );
-    expect(screen.getByLabelText("2 agents connected")).toBeInTheDocument();
+    expect(screen.getByLabelText("Paired with 2 agents")).toBeInTheDocument();
     act(() =>
       store.set(attachmentsAtom, [{ ...AGENT, id: "a2", name: "Codex" }]),
     );
-    expect(screen.getByLabelText("Codex connected")).toBeInTheDocument();
+    expect(screen.getByLabelText("Paired with Codex")).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Disconnect Pi" }),
     ).not.toBeInTheDocument();
@@ -320,7 +335,7 @@ describe("AttachmentStatus", () => {
         duration: 5000,
       }),
     );
-    expect(screen.getByLabelText("Pi connected")).toBeInTheDocument();
+    expect(screen.getByLabelText("Paired with Pi")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Disconnect Pi" })).toBeEnabled();
   });
 

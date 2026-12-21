@@ -63,7 +63,6 @@ import {
 } from "@/core/notebook/document/__tests__/fixtures";
 import { variablesAtom } from "@/core/variables/state";
 import { storageNamespacesAtom } from "@/core/storage/state";
-import { initialRunCompletedAtom } from "../../kernel/state";
 import { connectionAtom, startupProgressAtom } from "../../network/connection";
 import { generateSessionId } from "../../kernel/session";
 import { RuntimeManager } from "../../runtime/runtime";
@@ -646,18 +645,6 @@ describe("useNotebookSession messages", () => {
       x: { name: "x", declaredBy: ["c1"], usedBy: [] },
     });
   });
-
-  it("records completion of the initial run", () => {
-    const notification = {
-      op: "completed-run",
-      run_id: null,
-      outcome: "succeeded",
-      error: null,
-    } satisfies NotificationPayload["data"];
-    expect(store.get(initialRunCompletedAtom)).toBe(false);
-    receive({ id: "42", event: "marimo", data: { marimo: notification } });
-    expect(store.get(initialRunCompletedAtom)).toBe(true);
-  });
 });
 
 it("waits for the stream's snapshot before marking the session connected", async () => {
@@ -1092,6 +1079,12 @@ it.each(["live", "replay", "batched"])(
       }
     });
     expect(rows()).toEqual(["ABC"]);
+    const messages = () =>
+      store
+        .get(notebookAtom)
+        .cellLogs.flat()
+        .map((log) => log.message);
+    expect(messages()).toEqual(mode === "replay" ? [] : ["B", "C"]);
     act(() => {
       conn.receive({ event: "console.removed", data: { id: "line-0" } });
       conn.receive({ event: "console.removed", data: { id: "line-1" } });
@@ -1337,7 +1330,10 @@ it("clears the private debugger prompt and transcript when editing moves to anot
   });
   expect(rows()).toEqual([]);
   expect(
-    store.get(notebookAtom).cellLogs.map((log) => log.message),
+    store
+      .get(notebookAtom)
+      .cellLogs.flat()
+      .map((log) => log.message),
   ).not.toContain("private debugger");
   expect(store.get(pendingPdbInputAtom)).toBeNull();
 });
@@ -1415,27 +1411,30 @@ it("opens and closes the debugger prompt on the failed cell", async () => {
   expect(store.get(pendingPdbInputAtom)).toBeNull();
 });
 
-it("replaces gutter breakpoints with the session's replayed state", async () => {
+it("keeps streamed notebook breakpoints when the runtime is removed", async () => {
   const store = createStore();
-  const staleCell = cellId("stale");
   const currentCell = cellId("current");
-  store.set(breakpointsAtom, new Map([[staleCell, new Set([1])]]));
   const fake = withTransport();
   vi.mocked(useRuntimeManager).mockReturnValue(makeRuntimeManager());
   renderConnectionHook(store);
   await started();
   const conn = connection(fake);
   await act(async () => conn.open());
-
+  act(() => conn.ready());
   act(() =>
-    conn.send({ op: "breakpoints", breakpoints: { [currentCell]: [2, 4] } }),
+    conn.receive({
+      event: "marimo.breakpoints",
+      data: {
+        "marimo.breakpoints": {
+          cells: { [currentCell]: [2, 4] },
+        },
+      },
+    }),
   );
+  act(() => conn.receive({ event: "runtime.removed", data: { id: "r1" } }));
   expect(store.get(breakpointsAtom)).toEqual(
     new Map([[currentCell, new Set([2, 4])]]),
   );
-
-  act(() => conn.send({ op: "breakpoints", breakpoints: {} }));
-  expect(store.get(breakpointsAtom)).toEqual(new Map());
 });
 
 describe("connection notice", () => {

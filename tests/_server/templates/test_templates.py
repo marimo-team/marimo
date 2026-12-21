@@ -5,10 +5,11 @@ import json
 import shutil
 import tempfile
 import unittest
+from contextlib import contextmanager
 from copy import deepcopy
 from functools import partial
 from pathlib import Path
-from typing import Literal, cast
+from typing import TYPE_CHECKING, Literal, cast
 from unittest.mock import patch
 
 import pytest
@@ -40,9 +41,22 @@ from tests._server.templates.utils import (
 )
 from tests.mocks import snapshotter
 
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
 snapshot = snapshotter(__file__)
 default_config = merge_default_config({})
 default_config.package_management.manager = "uv"
+
+
+@contextmanager
+def _patch_template_version(version: str) -> Iterator[None]:
+    templates.get_version.cache_clear()
+    try:
+        with patch.object(templates, "__version__", version):
+            yield
+    finally:
+        templates.get_version.cache_clear()
 
 
 def _assert_no_leftover_replacements(result: str) -> None:
@@ -1360,7 +1374,7 @@ mo.md("<img src=x onerror=alert(1)>")
         # jsdelivr treats `.dev` as a separate path segment, so dev versions
         # like "0.16.5.dev6+gabc" must be normalized to "0.16.5-dev6+gabc"
         # for the CDN URL to resolve.
-        with patch.object(templates, "__version__", "0.16.5.dev6+gabc"):
+        with _patch_template_version("0.16.5.dev6+gabc"):
             result = templates.static_notebook_template(
                 self.html,
                 self.user_config,
@@ -1385,7 +1399,7 @@ mo.md("<img src=x onerror=alert(1)>")
     def test_static_notebook_template_release_version_in_asset_url(
         self,
     ) -> None:
-        with patch.object(templates, "__version__", "0.16.5"):
+        with _patch_template_version("0.16.5"):
             result = templates.static_notebook_template(
                 self.html,
                 self.user_config,

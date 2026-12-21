@@ -19,7 +19,7 @@ import { store } from "@/core/state/jotai";
 import { invariant } from "@/utils/invariant";
 import { Logger } from "@/utils/Logger";
 import { hasFunctionProperty, isRecord } from "@/utils/records";
-import { getCodes } from "./getCodes";
+import { CopilotDocument } from "./document";
 import {
   clearGitHubCopilotLoadingVersion,
   copilotStatusState,
@@ -112,6 +112,7 @@ function isLogMessageParams(
  * A client for the Copilot language server.
  */
 export class CopilotLanguageServerClient extends LanguageServerClient {
+  private document = new CopilotDocument();
   private documentVersion = 0;
   private pendingChange: DidChangeTextDocumentParams | undefined;
   private completionController: AbortController | undefined;
@@ -237,8 +238,7 @@ export class CopilotLanguageServerClient extends LanguageServerClient {
     }
     this.openDocumentCount--;
     if (this.openDocumentCount === 0) {
-      this.pendingChange = undefined;
-      this.completionController?.abort();
+      this.releaseDocument();
     }
     return super.textDocumentDidClose(params);
   }
@@ -309,7 +309,8 @@ export class CopilotLanguageServerClient extends LanguageServerClient {
       return;
     }
     this.pendingChange = undefined;
-    const text = assembledText ?? getCodes(pending.contentChanges[0].text);
+    const text =
+      assembledText ?? this.document.assemble(pending.contentChanges[0].text);
     this.lastOpenedDocument = {
       textDocument: {
         ...pending.textDocument,
@@ -328,7 +329,7 @@ export class CopilotLanguageServerClient extends LanguageServerClient {
     // The focused cell must be last in the shared document for cursor mapping.
     const assembledText =
       currentCode !== undefined && this.lastOpenedDocument
-        ? getCodes(currentCode)
+        ? this.document.assemble(currentCode)
         : undefined;
     if (
       currentCode !== undefined &&
@@ -348,11 +349,14 @@ export class CopilotLanguageServerClient extends LanguageServerClient {
     const pending = this.pendingChange;
     const change = this.applyPendingChange(assembledText);
     if (change) {
+      const document = this.document;
       try {
         await super.textDocumentDidChange(change);
       } catch (error) {
-        // Preserve newer edits if the send failed while another change arrived.
-        this.pendingChange ??= pending;
+        // A failed send can outlive the editor that queued it.
+        if (this.document === document) {
+          this.pendingChange ??= pending;
+        }
         throw error;
       }
     }
@@ -464,9 +468,16 @@ export class CopilotLanguageServerClient extends LanguageServerClient {
     }
   }
 
-  public override close(): void {
+  private releaseDocument(): void {
+    this.document = new CopilotDocument();
+    this.lastOpenedDocument = undefined;
     this.pendingChange = undefined;
     this.completionController?.abort();
+  }
+
+  public override close(): void {
+    this.openDocumentCount = 0;
+    this.releaseDocument();
     super.close();
   }
 

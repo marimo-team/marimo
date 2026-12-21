@@ -92,9 +92,6 @@ def mocked_kernel_session(
     )
 
     saved_main = sys.modules.get("__main__")
-    # Kernel.teardown() clears the kernel module's __dict__, which breaks
-    # any sys.meta_path entries installed by patches.patch_micropip (their
-    # closures reference module globals) for subsequent tests.
     saved_meta_path = sys.meta_path[:]
     virtual_file_storage: VirtualFileStorageType = (
         "shared_memory" if mode == SessionMode.EDIT else "in_memory"

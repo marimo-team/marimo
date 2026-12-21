@@ -9,8 +9,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from marimo import _loggers
-from marimo._config.config import PartialMarimoConfig, merge_config
+from marimo._config.config import PartialMarimoConfig
 from marimo._config.config_schema import MarimoConfig
+from marimo._config.manager import MarimoConfigManager, ScriptConfigReader
+from marimo._config.resolver import config_paths
+from marimo._config.schema_utils import config_leaf_types
+from marimo._config.store import MemoryConfigStore
 from marimo._export.exporter import Exporter, export_markdown, export_script
 from marimo._export.requests import (
     HTMLExportRequest,
@@ -42,7 +46,6 @@ from marimo._runtime.commands import (
     AppMetadata,
     BatchableCommand,
     CommandMessage,
-    OutOfBandCommand,
     UpdateUserConfigCommand,
 )
 from marimo._runtime.marimo_pdb import MarimoPdb
@@ -92,12 +95,10 @@ from marimo._utils.parse_dataclass import parse_raw
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from marimo._ast.cell import CellConfig
     from marimo._messaging.types import KernelMessage
     from marimo._pyodide.notebook import PyodideNotebook
     from marimo._runtime.context.types import RuntimeContext
     from marimo._session.notebook.file_manager import AppFileManager
-    from marimo._types.ids import CellId_t
 
 LOGGER = _loggers.marimo_logger()
 
@@ -136,6 +137,8 @@ class PyodideSession:
         mode: SessionMode,
         app_metadata: AppMetadata,
         user_config: MarimoConfig,
+        *,
+        config_manager: MarimoConfigManager | None = None,
     ) -> None:
         """Initialize kernel and client connection to it."""
         from marimo._runtime.kernel_lifecycle import make_control_enqueuer
@@ -146,12 +149,25 @@ class PyodideSession:
         self._queue_manager = AsyncQueueManager()
         self.session_view = SessionView()
         self.instantiated = False
+        self._initialization: (
+            tuple[commands.CreateNotebookCommand, asyncio.Future[None]] | None
+        ) = None
         self.started = asyncio.Event()
         """Set once the kernel task exists and takes commands."""
         self.stopped = asyncio.Event()
         """Set once the kernel task has ended, with `exit_reason` if it failed."""
         self.exit_reason: str | None = None
-        self._initial_user_config = user_config
+        self.config_manager = config_manager or MarimoConfigManager(
+            MemoryConfigStore(
+                user_config.to_dict(),
+                source_id="user",
+                label="User configuration",
+            ),
+            ScriptConfigReader(app.filename),
+        )
+        self._initial_user_config = self.config_manager.get_config(
+            hide_secrets=False
+        )
         self._enqueue_control_request = make_control_enqueuer(
             self._queue_manager.control_queue,
             self._queue_manager.set_ui_element_queue,
@@ -173,50 +189,53 @@ class PyodideSession:
 
     async def start(self) -> None:
         try:
-            self.kernel_task = _launch_pyodide_kernel(
-                control_queue=self._queue_manager.control_queue,
-                set_ui_element_queue=self._queue_manager.set_ui_element_queue,
-                completion_queue=self._queue_manager.completion_queue,
-                input_queue=self._queue_manager.input_queue,
-                on_message=self._on_message,
-                session_mode=self.mode,
-                configs=self.app_manager.app.cell_manager.config_map(),
-                app_metadata=self.app_metadata,
-                user_config=self._initial_user_config,
-            )
+            self.kernel_task = _launch_pyodide_kernel(self)
             self.started.set()
             await self.kernel_task.start()
         except asyncio.CancelledError:
             raise
         except BaseException as exception:
             self.exit_reason = str(exception) or type(exception).__name__
+            if self._initialization is not None:
+                initialized = self._initialization[1]
+                if not initialized.done():
+                    initialized.set_exception(exception)
             raise
         finally:
             self.stopped.set()
+            if self._initialization is not None:
+                self._initialization[1].cancel()
+                self._initialization = None
 
     def put_control_request(self, request: commands.CommandMessage) -> None:
         self._enqueue_control_request(request)
         self.session_view.add_control_request(request)
 
-    def instantiate(self, *, auto_run: bool) -> None:
-        """Register the notebook's cells with the kernel, running them if `auto_run`."""
+    def instantiate(self, *, auto_run: bool) -> asyncio.Future[None]:
+        """Register the cells and resolve when the kernel finishes initialization."""
+        if self._initialization is not None:
+            return self._initialization[1]
         app = self.app_manager.app
         self.instantiated = True
-        self.put_control_request(
-            commands.CreateNotebookCommand(
-                execution_requests=tuple(
-                    commands.ExecuteCellCommand(
-                        cell_id=cell.cell_id, code=cell.code, request=None
-                    )
-                    for cell in app.cell_manager.cell_data()
-                ),
-                cell_ids=(),
-                set_ui_element_value_request=commands.UpdateUIElementCommand(
-                    object_ids=[], values=[], request=None
-                ),
-                auto_run=auto_run,
-            )
+        request = commands.CreateNotebookCommand(
+            execution_requests=tuple(
+                commands.ExecuteCellCommand(
+                    cell_id=cell.cell_id, code=cell.code, request=None
+                )
+                for cell in app.cell_manager.cell_data()
+            ),
+            cell_ids=(),
+            set_ui_element_value_request=commands.UpdateUIElementCommand(
+                object_ids=[], values=[], request=None
+            ),
+            auto_run=auto_run,
         )
+        self.put_control_request(request)
+        initialized: asyncio.Future[None] = (
+            asyncio.get_running_loop().create_future()
+        )
+        self._initialization = request, initialized
+        return initialized
 
     def put_completion_request(
         self, request: commands.CodeCompletionCommand
@@ -364,13 +383,21 @@ class PyodideBridge:
 
     def save_user_config(self, request: str) -> None:
         parsed = self._parse(request, SaveUserConfigurationRequest)
-        config = merge_config(
-            self.session._initial_user_config,
-            cast(PartialMarimoConfig, parsed.config),
+        self.session.config_manager.save_config(
+            cast(PartialMarimoConfig, parsed.config)
         )
+        config = self.session.config_manager.get_config(hide_secrets=False)
         self.session._initial_user_config = config
         self.session.put_control_request(
-            UpdateUserConfigCommand(config=config.to_dict())
+            UpdateUserConfigCommand(
+                config=config.to_dict(),
+                edited_paths=tuple(
+                    config_paths(
+                        parsed.config,
+                        leaf_paths=frozenset(config_leaf_types(MarimoConfig)),
+                    )
+                ),
+            )
         )
 
     def rename_file(self, filename: str) -> None:
@@ -595,17 +622,7 @@ def _dispose_pyodide_lifecycle_items(ctx: RuntimeContext) -> None:
             del registry.registry[cell_id]
 
 
-def _launch_pyodide_kernel(
-    control_queue: asyncio.Queue[CommandMessage],
-    set_ui_element_queue: asyncio.Queue[BatchableCommand],
-    completion_queue: asyncio.Queue[OutOfBandCommand],
-    input_queue: asyncio.Queue[InputReply],
-    on_message: Callable[[KernelMessage], None],
-    session_mode: SessionMode,
-    configs: dict[CellId_t, CellConfig],
-    app_metadata: AppMetadata,
-    user_config: MarimoConfig,
-) -> RestartableTask:
+def _launch_pyodide_kernel(session: PyodideSession) -> RestartableTask:
     from marimo._output.formatters.formatters import register_formatters
     from marimo._runtime._wasm import (
         shutdown_wasm_runtime_work_async,
@@ -620,6 +637,8 @@ def _launch_pyodide_kernel(
         teardown_kernel,
     )
 
+    queues = session._queue_manager
+    cell_manager = session.app_manager.app.cell_manager
     register_formatters()
     LOGGER.debug("Launching pyodide kernel")
 
@@ -629,9 +648,9 @@ def _launch_pyodide_kernel(
     # a problem when running with Pyodide.
     patches.patch_recursion_limit(limit=1000)
 
-    is_edit_mode = session_mode == SessionMode.EDIT
+    is_edit_mode = session.mode == SessionMode.EDIT
 
-    stream = PyodideStream(on_message, input_queue)
+    stream = PyodideStream(session._on_message, queues.input_queue)
     stdout = PyodideStdout(stream)
     stderr = PyodideStderr(stream)
     stdin = PyodideStdin(stream) if is_edit_mode else None
@@ -643,32 +662,56 @@ def _launch_pyodide_kernel(
                 stream=stream, stdout=stdout, stderr=stderr, stdin=stdin
             ),
             debugger=debugger,
-            configs=configs,
-            app_metadata=app_metadata,
-            user_config=user_config,
-            mode=session_mode,
-            control_queue=control_queue,
-            set_ui_element_queue=set_ui_element_queue,
+            configs=cell_manager.config_map(),
+            app_metadata=session.app_metadata,
+            user_config=session._initial_user_config,
+            mode=session.mode,
+            control_queue=queues.control_queue,
+            set_ui_element_queue=queues.set_ui_element_queue,
             virtual_file_storage=None,
         )
+    )
+
+    kernel.seed_startup_cells(
+        cell._cell for cell in cell_manager.cells() if cell is not None
     )
 
     if is_edit_mode:
         signal.signal(signal.SIGINT, handlers.construct_interrupt_handler())
 
+    async def handle_message(request: CommandMessage) -> None:
+        startup = session._initialization
+        if startup is None or request is not startup[0]:
+            await kernel.handle_message(request)
+            return
+        _, initialized = startup
+        try:
+            await kernel.handle_message(request)
+        except BaseException as exc:
+            if not initialized.done():
+                initialized.set_exception(exc)
+            raise
+        else:
+            if not initialized.done():
+                initialized.set_result(None)
+        finally:
+            session._initialization = None
+
     async def listen_out_of_band() -> None:
         while True:
-            first = await completion_queue.get()
-            for command in collapse_out_of_band(completion_queue, first=first):
+            first = await queues.completion_queue.get()
+            for command in collapse_out_of_band(
+                queues.completion_queue, first=first
+            ):
                 kernel.dispatch_out_of_band(command, docstrings_limit=5)
 
     async def listen() -> None:
         try:
             await asyncio.gather(
                 listen_messages(
-                    kernel,
-                    control_queue,
-                    set_ui_element_queue,
+                    handle_message,
+                    queues.control_queue,
+                    queues.set_ui_element_queue,
                     asyncio_queue_reader,
                 ),
                 listen_out_of_band(),

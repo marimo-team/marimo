@@ -493,7 +493,6 @@ class ProxyMiddleware:
         app: ASGIApp,
         proxy_path: str,
         target_url: str | Callable[[str], str],
-        path_rewrite: Callable[[str], str] | None = None,
         connection_error_handler: Callable[
             [ConnectionRefusedError, str], Response
         ]
@@ -505,7 +504,6 @@ class ProxyMiddleware:
         self.app = app
         self.path = proxy_path.rstrip("/")
         self.target_url = target_url
-        self.path_rewrite = path_rewrite
         self.require_auth = require_auth
         self.websocket_headers = websocket_headers
         self.connection_error_handler = (
@@ -540,7 +538,6 @@ class ProxyMiddleware:
         )
 
     def _get_target_url(self, path: str) -> str:
-        """Get target URL either from rewrite function or default MPL logic."""
         if callable(self.target_url):
             return self.target_url(path)
 
@@ -582,10 +579,7 @@ class ProxyMiddleware:
                 )
 
             ws_target_url = self._get_target_url(scope["path"])
-            ws_path = scope["path"]
-            if self.path_rewrite:
-                ws_path = self.path_rewrite(ws_path)
-            ws_url = urljoin(ws_target_url, ws_path)
+            ws_url = urljoin(ws_target_url, scope["path"])
             if ws_url.startswith("http"):
                 # http -> ws
                 # https -> wss
@@ -617,10 +611,7 @@ class ProxyMiddleware:
             )
 
         target_base = self._get_target_url(request.url.path)
-        # Remove proxy path prefix for proxied request
         target_path = request.url.path
-        if self.path_rewrite:
-            target_path = self.path_rewrite(target_path)
         target_query = request.url.query.encode("utf-8")
 
         # Create client if needed (for dynamic target URLs)
@@ -648,10 +639,7 @@ class ProxyMiddleware:
                 background=BackgroundTask(rp_resp.aclose),
             )
         except ConnectionRefusedError as e:
-            if self.connection_error_handler is not None:
-                response = self.connection_error_handler(e, request.url.path)
-            else:
-                raise
+            response = self.connection_error_handler(e, request.url.path)
 
         await response(scope, receive, send)
 
@@ -679,21 +667,19 @@ class ProxyMiddleware:
                 raise
 
         try:
-            original_params = websocket.query_params
-            if original_params:
-                # Re-encode query params from Starlette's already-decoded
-                # values so spaces become %20 while preserving literal plus
-                # signs instead of incorrectly treating them as spaces.
-                # Strip the access_token param — it's only used by marimo
-                # for authentication and should not be forwarded to
-                # upstream LSP servers.
-                encoded_params = [
-                    (k, quote(v))
-                    for k, v in original_params.items()
-                    if k != TOKEN_QUERY_PARAM
-                ]
-                if encoded_params:
-                    ws_url = f"{ws_url}?{'&'.join(f'{k}={v}' for k, v in encoded_params)}"
+            # Re-encode query params from Starlette's already-decoded
+            # values so spaces become %20 while preserving literal plus
+            # signs instead of incorrectly treating them as spaces.
+            # Strip the access_token param — it's only used by marimo
+            # for authentication and should not be forwarded to
+            # upstream LSP servers.
+            encoded_params = [
+                f"{k}={quote(v)}"
+                for k, v in websocket.query_params.items()
+                if k != TOKEN_QUERY_PARAM
+            ]
+            if encoded_params:
+                ws_url = f"{ws_url}?{'&'.join(encoded_params)}"
             await websocket.accept()
 
             # Try to connect to the upstream WebSocket with retries

@@ -20,10 +20,10 @@ import { Logger } from "./simple_logger.ts";
 import {
   type ExistingByProvider,
   type ExistingEntry,
+  deriveMetadataUpdates,
+  getModelsDevProviderIds,
   MAX_MODELS_PER_PROVIDER,
   mergeModels,
-  deriveMetadataUpdates,
-  PROVIDER_MAP,
 } from "./sources/merge.ts";
 import { fetchModelsDev, type ModelsDevApi } from "./sources/models-dev.ts";
 
@@ -55,6 +55,8 @@ export interface SyncResult {
   added: number;
   preserved: number;
   updated: number;
+  removed: string[];
+  unlisted: string[];
   yaml: string;
 }
 
@@ -197,6 +199,7 @@ function updateDocument(
   newEntries: ModelsByProvider,
   modelsDev: ModelsDevApi,
   providers: readonly string[] | undefined,
+  retiredModels: ReadonlySet<string>,
 ): { yaml: string; updated: number } {
   const doc = parseDocument(yamlText);
   if (doc.contents == null) {
@@ -209,6 +212,18 @@ function updateDocument(
     );
   }
   const root = doc.contents as unknown as YAMLMap;
+  for (const pair of root.items) {
+    const provider = isScalar(pair.key) ? pair.key.value : undefined;
+    if (typeof provider !== "string" || !isSeq(pair.value)) {
+      continue;
+    }
+    pair.value.items = pair.value.items.filter((item) => {
+      const model = isMap(item) ? item.get("model") : undefined;
+      return (
+        typeof model !== "string" || !retiredModels.has(`${provider}/${model}`)
+      );
+    });
+  }
   const updated = refreshMetadata(doc, root, modelsDev, providers);
 
   for (const [provider, models] of Object.entries(newEntries)) {
@@ -239,7 +254,9 @@ function updateDocument(
 
   return {
     yaml:
-      updated > 0 || Object.keys(newEntries).length > 0
+      updated > 0 ||
+      retiredModels.size > 0 ||
+      Object.keys(newEntries).length > 0
         ? doc.toString({ lineWidth: 0, flowCollectionPadding: false })
         : yamlText,
     updated,
@@ -263,9 +280,7 @@ function refreshMetadata(
     if (providerFilter && !providerFilter.has(provider)) {
       continue;
     }
-    const sourceProviders = Object.entries(PROVIDER_MAP)
-      .filter(([, target]) => target === provider)
-      .map(([source]) => source);
+    const sourceProviders = getModelsDevProviderIds(provider);
     for (const item of pair.value.items) {
       if (!isMap(item)) {
         continue;
@@ -358,19 +373,31 @@ export async function syncModels(options: SyncOptions): Promise<SyncResult> {
   });
 
   const addedCount = countEntries(summary.newEntries);
+  const removed = metadataOnly ? [] : summary.retiredModels;
   const isFresh = mode === "replace" || existingText.trim() === "";
   const { yaml, updated } = isFresh
     ? { yaml: renderFresh(summary.newEntries), updated: 0 }
-    : updateDocument(existingText, summary.newEntries, modelsDev, providers);
+    : updateDocument(
+        existingText,
+        summary.newEntries,
+        modelsDev,
+        providers,
+        new Set(removed),
+      );
 
-  if (write && (addedCount > 0 || updated > 0 || mode === "replace")) {
+  if (
+    write &&
+    (addedCount > 0 || updated > 0 || removed.length > 0 || mode === "replace")
+  ) {
     writeFileSync(modelsYamlPath, yaml);
   }
 
   return {
     added: addedCount,
-    preserved: summary.preservedCount,
+    preserved: summary.preservedCount - removed.length,
     updated,
+    removed,
+    unlisted: summary.unlistedModels,
     yaml,
   };
 }
@@ -391,10 +418,20 @@ async function main(): Promise<void> {
     });
 
     Logger.info(
-      `Sync complete: added ${result.added} new model(s), refreshed metadata for ${result.updated}, preserved ${result.preserved} existing entries.`,
+      `Sync complete: added ${result.added}, refreshed ${result.updated}, removed ${result.removed.length}, and preserved ${result.preserved} existing entries.`,
     );
+    if (result.removed.length > 0) {
+      Logger.info(
+        `Removed from the catalog: ${[...new Set(result.removed)].join(", ")}`,
+      );
+    }
+    if (result.unlisted.length > 0) {
+      Logger.warn(
+        `Missing from models.dev. Check provider availability: ${result.unlisted.join(", ")}`,
+      );
+    }
     Logger.info(
-      result.added > 0 || result.updated > 0
+      result.added > 0 || result.updated > 0 || result.removed.length > 0
         ? "Review the diff (git diff packages/llm-info/data/models.yml) and open a PR."
         : "No changes — models.yml is up to date.",
     );

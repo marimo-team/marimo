@@ -23,22 +23,17 @@ export function getCodes(otherCode: string) {
 }
 
 export function getOtherCellsCode(otherCode: string) {
-  // Get all other cells' code
-  // Put `import` statements at the top, as it can help copilot give better suggestions
-  // TODO: we should sort this topologically
-  const codes = Object.values(store.get(notebookCellCodes))
-    .filter((code) => code !== "" && code !== otherCode)
-    .toSorted((a, b) => {
-      if (a.startsWith("import") && !b.startsWith("import")) {
-        return -1;
-      }
-      if (!a.startsWith("import") && b.startsWith("import")) {
-        return 1;
-      }
-      return 0;
-    });
+  return sortImportsFirst(
+    Object.values(store.get(notebookCellCodes)).filter(
+      (code) => code !== "" && code !== otherCode,
+    ),
+  );
+}
 
-  return codes;
+export function sortImportsFirst(codes: string[]) {
+  return codes.toSorted(
+    (a, b) => Number(b.startsWith("import")) - Number(a.startsWith("import")),
+  );
 }
 
 const inOrderCellIdsAtom = atom((get) => {

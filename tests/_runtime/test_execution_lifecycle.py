@@ -10,13 +10,16 @@ import pytest
 from inline_snapshot import snapshot
 
 from marimo._messaging.notification import ExecutionNotification
+from marimo._messaging.serde import serialize_kernel_message
 from marimo._runtime.commands import (
     ExecuteCellCommand,
     ExecuteCellsCommand,
     ExecuteScratchpadCommand,
 )
+from marimo._runtime.execution import ExecutionAttempt
 from marimo._runtime.kernel_request_handlers import KernelRequestHandlers
 from marimo._types.ids import CellId_t
+from marimo._utils.code import hash_code
 from tests._messaging.mocks import MockStream
 
 if TYPE_CHECKING:
@@ -70,11 +73,11 @@ async def test_a_retry_has_its_own_identity_and_source(
     planned = [m for m in attempts if m.phase == "planned"]
     assert len({m.execution_id for m in planned}) == 2
     assert [(m.phase, m.code) for m in attempts] == (
-        [("planned", failed_code)]
+        [("planned", None)]
         + ([] if failed_code == "if !!!" else [("running", None)])
         + [
             ("completed", None),
-            ("planned", "x = 42"),
+            ("planned", None),
             ("running", None),
             ("completed", None),
         ]
@@ -209,8 +212,12 @@ async def test_a_nested_edit_supersedes_the_outer_queued_attempt(
         ("completed", None),
     ]
     assert len({m.execution_id for m in attempts}) == 3
-    assert attempts[0].code == "print(x)"
-    assert attempts[2].code == attempts[5].code == "print(x + 1)"
+    assert attempts[0].code_hash == hash_code("print(x)")
+    assert (
+        attempts[2].code_hash
+        == attempts[5].code_hash
+        == hash_code("print(x + 1)")
+    )
 
 
 async def test_a_reactive_run_plans_every_cell_before_the_first_starts(
@@ -300,11 +307,11 @@ async def test_submitted_fingerprint_survives_execution(
             )
         )
     planned = [
-        (m.cell_id, m.code, m.code_fingerprint)
+        (m.cell_id, m.code, m.code_hash, m.code_fingerprint)
         for m in MockStream(mocked_kernel.stream).parsed_operations
         if isinstance(m, ExecutionNotification) and m.phase == "planned"
     ]
-    assert planned == [("a", code if mode == "edit" else None, "custom:v1:a")]
+    assert planned == [("a", None, hash_code(code), "custom:v1:a")]
 
 
 async def test_reactive_runs_retain_fingerprints_and_edits_replace_them(
@@ -386,3 +393,22 @@ async def test_pending_ancestor_retains_submitted_fingerprint(
         if isinstance(m, ExecutionNotification) and m.phase == "planned"
     ]
     assert planned == [("a", "custom:a"), ("b", "custom:b")]
+
+
+@pytest.mark.parametrize("size", [4, 500])
+def test_planning_payload_is_independent_of_notebook_source_size(
+    size: int,
+) -> None:
+    def planned_bytes(code: str) -> int:
+        with patch(
+            "marimo._runtime.execution.broadcast_notification"
+        ) as notify:
+            for i in range(size):
+                ExecutionAttempt.plan(CellId_t(str(i)), code)
+        assert notify.call_count == size
+        return sum(
+            len(serialize_kernel_message(message))
+            for (message,), _ in notify.call_args_list
+        )
+
+    assert planned_bytes("x = 1") == planned_bytes("#" + "x" * 4096)

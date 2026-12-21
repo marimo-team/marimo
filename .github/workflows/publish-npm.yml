@@ -25,10 +25,17 @@ jobs:
       id-token: write  # Required for OIDC authentication and provenance
       contents: read
     steps:
+      - id: runtime
+        name: Read Node version from the release commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -H "Accept: application/vnd.github.raw+json" "repos/$GITHUB_REPOSITORY/contents/.node-version?ref=$GITHUB_SHA" > "$RUNNER_TEMP/node-version"
+          echo "version=$(cat "$RUNNER_TEMP/node-version")" >> "$GITHUB_OUTPUT"
       - name: 📦 Setup Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: 24
+          node-version: ${{ steps.runtime.outputs.version }}
           registry-url: 'https://registry.npmjs.org'
 
       - name: 📥 Download built package artifact

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from marimo import _loggers
+from marimo._config.manager import MarimoConfigManager, ScriptConfigReader
 from marimo._core import protocol
 from marimo._core.document import Document, DocumentCell
 from marimo._core.errors import (
@@ -28,6 +29,7 @@ from marimo._runtime.commands import (
     UpdateAgentAttachmentsCommand,
 )
 from marimo._server.app_defaults import AppDefaults
+from marimo._server.extensions.notebook import NotebookExtensions
 from marimo._server.host import OPERATIONS, document as documents
 from marimo._server.host.analysis import HostAnalyzer
 from marimo._server.host.backend import RequestMetadata, SessionBackend
@@ -46,7 +48,6 @@ from marimo._utils.http import HTTPException, HTTPStatus
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
-    from marimo._config.manager import MarimoConfigManager
     from marimo._core.backend import Message
     from marimo._core.stream import RoutedEvent, Sink
     from marimo._messaging.notebook import NotebookCell
@@ -108,7 +109,16 @@ class SessionBridge(SessionEventListener):
         request_metadata: RequestMetadata | None = None,
     ) -> None:
         self._manager = manager
-        self._config_manager = config_manager
+        self._config_manager = config_manager or manager.config_manager
+        self._configuration_manager = MarimoConfigManager(
+            self._config_manager.user_config_mgr,
+            *(
+                reader
+                for reader in self._config_manager.partials
+                if not isinstance(reader, ScriptConfigReader)
+            ),
+            *self._config_manager.security_partials,
+        )
         self._request_metadata = request_metadata
         self._files_lock = asyncio.Lock()
         self._saving: set[protocol.NotebookId] = set()
@@ -124,6 +134,8 @@ class SessionBridge(SessionEventListener):
         self.host: Host = Host(
             operations=OPERATIONS if manager.mode is SessionMode.EDIT else ()
         )
+        self._extensions: dict[protocol.NotebookId, NotebookExtensions] = {}
+        self._closed = False
         self._backends: dict[protocol.NotebookId, SessionBackend] = {}
         self._index: WorkspaceIndex | None = (
             WorkspaceIndex(
@@ -160,6 +172,10 @@ class SessionBridge(SessionEventListener):
     def close(self) -> None:
         self._manager.event_bus.unsubscribe(self)
         self._unsubscribe()
+        self._closed = True
+        for extensions in self._extensions.values():
+            extensions.close()
+        self._extensions.clear()
 
     def notebook_for_session(self, session: Session) -> Notebook | None:
         """Return the host notebook that owns this session's runtime."""
@@ -231,16 +247,25 @@ class SessionBridge(SessionEventListener):
             saved_etag = document.etag if session is None else None
             if session is not None and loaded is not None:
                 saved_etag = Document(loaded.cells, loaded.app_config).etag
-            backend = self._make_backend(record.id, sink)
-            return Notebook(
+            executions = await self._restore(file, cells)
+            if self._closed:
+                raise NotFound("The host has closed")
+            notebook = Notebook(
                 record.id,
                 document,
-                await self._restore(file, cells),
-                backend,
+                executions,
+                self._make_backend(record.id, sink),
                 sink,
                 saved_etag=saved_etag,
                 analyzer=HostAnalyzer(),
             )
+            self._extensions[record.id] = NotebookExtensions(
+                notebook,
+                self._configuration_manager.with_partial(
+                    ScriptConfigReader(str(file) if file is not None else None)
+                ),
+            )
+            return notebook
 
     async def _restore(
         self, file: Path | None, cells: Sequence[DocumentCell]
@@ -469,6 +494,57 @@ class SessionBridge(SessionEventListener):
                 cells=response.cells, document=mirrored.document
             )
         )
+
+    async def extensions(
+        self, notebook_id: protocol.NotebookId
+    ) -> NotebookExtensions:
+        """Load the editor notebook and return its scoped handlers."""
+        await self.host.notebook(notebook_id)
+        try:
+            return self._extensions[notebook_id]
+        except KeyError:
+            raise NotFound(f"No editor notebook {notebook_id}") from None
+
+    def initial_events(
+        self,
+        cursor: str | None,
+        kinds: set[str] | None = None,
+        *,
+        notebook_id: protocol.NotebookId | None,
+        run_id: str | None = None,
+        include_session: bool = False,
+    ) -> list[RoutedEvent]:
+        """Return the events that bring a subscriber up to date.
+
+        A fresh notebook snapshot or a reset includes each matching
+        extension record before the final `ready` event. A valid cursor
+        uses the event log, where extension updates retain their original
+        order and request IDs.
+        """
+        events = self.host.events(
+            cursor, notebook_id=notebook_id, kinds=kinds, run_id=run_id
+        )
+        if notebook_id is None or (
+            cursor is not None
+            and not isinstance(events[0].event, protocol.ResetEvent)
+        ):
+            return events
+        ready = events.pop()
+        extensions = self._extensions.get(notebook_id)
+        if extensions is not None:
+            events.extend(
+                event
+                for event in extensions.snapshot()
+                if event.wanted(kinds, run_id)
+            )
+        if include_session:
+            events.extend(
+                event
+                for event in self.session_snapshot(notebook_id)
+                if event.wanted(kinds, run_id)
+            )
+        events.append(ready)
+        return events
 
     def session_snapshot(
         self, notebook_id: protocol.NotebookId
@@ -813,9 +889,22 @@ class SessionBridge(SessionEventListener):
                 return ()
             return [cell.id for cell in notebook.document]
 
-        def session_attached() -> None:
+        def session_attached(
+            runtime_id: protocol.RuntimeId, session: Session
+        ) -> None:
             self._send_attachment_snapshot(notebook_id)
-            self._attach_document(notebook_id)
+            try:
+                self._attach_document(notebook_id)
+                if extensions := self._extensions.get(notebook_id):
+                    extensions.attach(runtime_id, session)
+            except BaseException:
+                self._detach_document(notebook_id, session)
+                raise
+
+        def session_detached(session: Session) -> None:
+            if extensions := self._extensions.get(notebook_id):
+                extensions.detach()
+            self._detach_document(notebook_id, session)
 
         backend = SessionBackend(
             notebook_id,
@@ -828,9 +917,7 @@ class SessionBridge(SessionEventListener):
                 notebook_id, saved=saved
             ),
             session_attached=session_attached,
-            session_detached=lambda session: self._detach_document(
-                notebook_id, session
-            ),
+            session_detached=session_detached,
             request_metadata=self._request_metadata,
         )
         self._backends[notebook_id] = backend
@@ -841,6 +928,8 @@ class SessionBridge(SessionEventListener):
         if notebook_id is None:
             return
         if isinstance(event.event, protocol.NotebookRemovedEvent):
+            if extensions := self._extensions.pop(notebook_id, None):
+                extensions.close()
             self._backends.pop(notebook_id, None)
             self._file_texts.pop(notebook_id, None)
             self._rebaselining.pop(notebook_id, None)

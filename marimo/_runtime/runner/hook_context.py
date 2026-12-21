@@ -84,6 +84,7 @@ class PreparationHookContext:
     graph: DirectedGraph
     execution_mode: OnCellChangeType
     cells_to_run: Sequence[CellId_t]
+    disabled_cells: frozenset[CellId_t]
 
 
 @dataclass(frozen=True)

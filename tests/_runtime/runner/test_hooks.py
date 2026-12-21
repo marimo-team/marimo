@@ -152,12 +152,15 @@ def test_duckdb_hook_does_not_discover_packages(imported: bool) -> None:
             DependencyManager.duckdb, "imported", return_value=imported
         ),
         patch.object(DependencyManager.duckdb, "has") as discover,
+        patch.object(
+            hooks, "_user_attached_duckdb_catalogs", return_value=set()
+        ),
         patch.object(hooks, "has_updates_to_datasource", return_value=True),
         patch.object(hooks, "DuckDBEngine") as engine,
         patch.object(hooks, "engine_to_data_source_connection"),
         patch.object(hooks, "broadcast_notification") as broadcast,
     ):
-        hooks._broadcast_duckdb_datasource(
+        hooks._DuckDBDatasourceBroadcaster()(
             cell, Mock(should_broadcast_data=True), Mock()
         )
         discover.assert_not_called()

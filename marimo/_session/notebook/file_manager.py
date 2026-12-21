@@ -9,7 +9,6 @@ from marimo import _loggers
 from marimo._ast import load
 from marimo._ast.app import App, InternalApp
 from marimo._ast.app_config import _AppConfig, overloads_from_env
-from marimo._ast.cell import CellConfig
 from marimo._messaging.notebook.changes import (
     Transaction,
 )
@@ -35,6 +34,7 @@ LOGGER = _loggers.marimo_logger()
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
+    from marimo._ast.cell_manager import CellManager
     from marimo._ast.type_inference import TypeInferenceMode
     from marimo._config.manager import MarimoConfigManager
     from marimo._server.models.models import (
@@ -196,8 +196,7 @@ class AppFileManager:
             and deleted ids (reorder-only is excluded).
         """
         current_cell_manager = self.app.cell_manager
-        new_app = self._load_app(self.path)
-        new_app.cell_manager.sort_cell_ids_by_similarity(current_cell_manager)
+        new_app = self._load_app(self.path, previous=current_cell_manager)
 
         transaction, changed_cell_ids = current_cell_manager.apply_diff_from(
             new_app.cell_manager, source="file-watch"
@@ -283,26 +282,25 @@ class AppFileManager:
                 self._filename = path
             return contents
 
-    def _load_app(self, path: str | None) -> InternalApp:
+    def _load_app(
+        self, path: str | None, previous: CellManager | None = None
+    ) -> InternalApp:
         """Load app from storage.
 
         Args:
             path: Path to load from (None for new notebooks)
+            previous: Cell manager whose ids and compiled cells to carry over
 
         Returns:
             Loaded InternalApp instance
         """
         # Load app using existing loader
-        app = load.load_app(path)
+        app = load.load_app(path, previous=previous)
         default = overloads_from_env()
 
         if app is None:
             empty_app = InternalApp(App(**new_app_options(self._defaults)))
-            empty_app.cell_manager.register_cell(
-                cell_id=None,
-                code="",
-                config=CellConfig(),
-            )
+            empty_app.cell_manager.ensure_one_cell(previous)
             return empty_app
 
         # Manually extend config defaults

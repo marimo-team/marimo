@@ -378,6 +378,33 @@ describe("PairWithAgentModal", () => {
     expect(screen.getByRole("button", { name: "Copy command" })).toBeDisabled();
   });
 
+  it("cancels the copy confirmation reset when the modal unmounts", async () => {
+    vi.useFakeTimers();
+    const schedule = vi.spyOn(globalThis, "setTimeout");
+    const cancel = vi.spyOn(globalThis, "clearTimeout");
+    try {
+      const { unmount } = await act(async () =>
+        render(<PairWithAgentModal onClose={vi.fn()} />, { wrapper }),
+      );
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Copy command" }));
+      });
+      expect(copyToClipboard).toHaveBeenCalledOnce();
+      const resetIndex = schedule.mock.calls.findIndex(
+        ([, delay]) => delay === 2000,
+      );
+      expect(resetIndex).toBeGreaterThanOrEqual(0);
+      const reset = schedule.mock.results[resetIndex].value;
+
+      unmount();
+      expect(cancel).toHaveBeenCalledWith(reset);
+    } finally {
+      schedule.mockRestore();
+      cancel.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("copies a host mode terminal command without the token and lets the user copy the token separately", async () => {
     vi.mocked(fetch).mockImplementation((url) =>
       responseFor(url, "secret-token"),

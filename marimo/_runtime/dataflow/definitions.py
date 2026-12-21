@@ -6,6 +6,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from marimo._utils.inverted_index import InvertedIndex
+
 if TYPE_CHECKING:
     from marimo._ast.sql_visitor import SQLRef
     from marimo._ast.visitor import Name, VariableData
@@ -24,20 +26,22 @@ class DefinitionRegistry:
     """
 
     # A mapping from defs to the cells that define them
-    definitions: dict[Name, set[CellId_t]] = field(default_factory=dict)
+    definitions: InvertedIndex[Name, CellId_t] = field(
+        default_factory=InvertedIndex
+    )
 
     # Typed definitions: (name, type) -> cell_ids
     # e.g. ("my_table", "table") -> {cell_id_1}
-    typed_definitions: dict[tuple[Name, str], set[CellId_t]] = field(
-        default_factory=dict
+    typed_definitions: InvertedIndex[tuple[Name, str], CellId_t] = field(
+        default_factory=InvertedIndex
     )
 
     # Track definition conflicts separately from lookup indexes.
     # Qualified SQL definitions with the same leaf name are distinct objects
     # in the database, but still need to be discoverable by their leaf name
     # when computing SQL edges.
-    definition_conflicts: dict[tuple[str, str], set[CellId_t]] = field(
-        default_factory=dict
+    definition_conflicts: InvertedIndex[tuple[str, str], CellId_t] = field(
+        default_factory=InvertedIndex
     )
     conflict_names: dict[tuple[str, str], Name] = field(default_factory=dict)
 
@@ -78,9 +82,9 @@ class DefinitionRegistry:
         typed_def = (name, variable.kind)
         conflict_key = self._conflict_key(name, variable)
 
-        self.definitions.setdefault(name, set()).add(cell_id)
-        self.typed_definitions.setdefault(typed_def, set()).add(cell_id)
-        self.definition_conflicts.setdefault(conflict_key, set()).add(cell_id)
+        self.definitions.add(name, cell_id)
+        self.typed_definitions.add(typed_def, cell_id)
+        self.definition_conflicts.add(conflict_key, cell_id)
         self.conflict_names.setdefault(conflict_key, name)
 
         # Return siblings (other cells that define the same semantic object)
@@ -106,23 +110,11 @@ class DefinitionRegistry:
             typed_def = (name, variable.kind)
             conflict_key = self._conflict_key(name, variable)
 
-            name_defs = self.definitions[name]
-            name_defs.discard(cell_id)
-            if typed_def in self.typed_definitions:
-                self.typed_definitions[typed_def].discard(cell_id)
-                if not self.typed_definitions[typed_def]:
-                    del self.typed_definitions[typed_def]
-
-            if conflict_key in self.definition_conflicts:
-                conflict_defs = self.definition_conflicts[conflict_key]
-                conflict_defs.discard(cell_id)
-                if not conflict_defs:
-                    del self.definition_conflicts[conflict_key]
-                    self.conflict_names.pop(conflict_key, None)
-
-            if not name_defs:
-                # No more cells define this name, so we remove it
-                del self.definitions[name]
+            self.definitions.discard(name, cell_id)
+            self.typed_definitions.discard(typed_def, cell_id)
+            self.definition_conflicts.discard(conflict_key, cell_id)
+            if conflict_key not in self.definition_conflicts:
+                self.conflict_names.pop(conflict_key, None)
 
     def get_defining_cells(self, name: Name) -> set[CellId_t]:
         """Get all cells that define a variable name.

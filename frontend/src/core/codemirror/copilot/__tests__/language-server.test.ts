@@ -7,8 +7,11 @@ import type {
 } from "@marimo-team/codemirror-languageserver";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InlineCompletionParams } from "vscode-languageserver-protocol";
+import { cellId } from "@/__tests__/branded";
+import { initialNotebookState, notebookAtom } from "@/core/cells/cells";
+import { createCell } from "@/core/cells/types";
 import { store } from "@/core/state/jotai";
-import * as notebookCodes from "../getCodes";
+import { CopilotDocument } from "../document";
 import { CopilotLanguageServerClient } from "../language-server";
 import { copilotStatusState, githubCopilotLoadingVersion } from "../state";
 
@@ -516,6 +519,7 @@ describe("Copilot completion requests", () => {
     context: { triggerKind: 2 },
   };
   const suggestion = [{ insertText: "result" }];
+  const upstreamId = cellId("upstream");
 
   function requests() {
     return transport.sent.filter(
@@ -534,6 +538,26 @@ describe("Copilot completion requests", () => {
 
   async function tick() {
     await vi.advanceTimersByTimeAsync(0);
+  }
+
+  async function request(version: number) {
+    const response = client.getCompletion(params);
+    await tick();
+    const completion = requests().at(-1)!;
+    expect(completion.params).toEqual({
+      ...params,
+      textDocument: { uri: params.textDocument.uri, version },
+    });
+    transport.emit({ jsonrpc: "2.0", id: completion.id, result: suggestion });
+    await expect(response).resolves.toEqual(suggestion);
+  }
+
+  function setUpstreamCode(code: string) {
+    store.set(notebookAtom, {
+      ...initialNotebookState(),
+      cellIds: [upstreamId],
+      cellData: { [upstreamId]: createCell({ id: upstreamId, code }) },
+    });
   }
 
   beforeEach(async () => {
@@ -568,6 +592,7 @@ describe("Copilot completion requests", () => {
     }
     vi.useRealTimers();
     vi.restoreAllMocks();
+    store.set(notebookAtom, initialNotebookState());
   });
 
   it("coalesces edits and sends the latest document before the completion", async () => {
@@ -610,12 +635,10 @@ describe("Copilot completion requests", () => {
   it.each(["x", ""])(
     "does not upload an unchanged focused cell %j again",
     async (text) => {
-      const assemble = vi.spyOn(notebookCodes, "getCodes");
       await change(text);
       expect(await client.flushDocumentChanges(text)).toBe(text);
       expect(await client.flushDocumentChanges(text)).toBe(text);
       expect(await client.flushDocumentChanges(text)).toBe(text);
-      expect(assemble).toHaveBeenCalledTimes(3);
       expect(notifications(transport, "textDocument/didChange")).toEqual([
         {
           jsonrpc: "2.0",
@@ -643,18 +666,18 @@ describe("Copilot completion requests", () => {
     expect(notifications(transport, "textDocument/didChange")).toEqual([]);
   });
 
-  it("compares the assembled notebook and uploads changes in another cell", async () => {
-    let otherCell = "import math";
-    const assemble = vi
-      .spyOn(notebookCodes, "getCodes")
-      .mockImplementation((code) => `${otherCell}\n${code}`);
+  it("reuses the uploaded version until another cell changes", async () => {
+    setUpstreamCode("import math");
     await change("x");
+
     expect(await client.flushDocumentChanges("x")).toBe("import math\nx");
+    await request(2);
     expect(await client.flushDocumentChanges("x")).toBe("import math\nx");
-    otherCell = "import random";
+    await request(2);
+    setUpstreamCode("import random");
     expect(await client.flushDocumentChanges("x")).toBe("import random\nx");
-    expect(await client.flushDocumentChanges("x")).toBe("import random\nx");
-    expect(assemble).toHaveBeenCalledTimes(4);
+    await request(3);
+    expect(requests()).toHaveLength(3);
     expect(notifications(transport, "textDocument/didChange")).toEqual([
       {
         jsonrpc: "2.0",
@@ -675,10 +698,41 @@ describe("Copilot completion requests", () => {
     ]);
   });
 
+  it("preserves the document and version when a move keeps the cell code map in the same order", async () => {
+    const ids = ["10", "upstream", "02", "2", "1"].map((id) => cellId(id));
+    store.set(notebookAtom, {
+      ...initialNotebookState(),
+      cellIds: ids,
+      cellData: Object.fromEntries(
+        ids.map((id) => [id, createCell({ id, code: `import cell_${id}` })]),
+      ),
+    });
+
+    const text =
+      "import cell_1\nimport cell_2\nimport cell_10\nimport cell_upstream\nimport cell_02\nx";
+    expect(await client.flushDocumentChanges("x")).toBe(text);
+    await request(2);
+    store.set(notebookAtom, (notebook) => ({
+      ...notebook,
+      cellIds: [...ids.slice(3), ...ids.slice(0, 3)],
+    }));
+    expect(await client.flushDocumentChanges("x")).toBe(text);
+    await request(2);
+    expect(notifications(transport, "textDocument/didChange")).toEqual([
+      {
+        jsonrpc: "2.0",
+        method: "textDocument/didChange",
+        params: {
+          textDocument: { uri: params.textDocument.uri, version: 2 },
+          contentChanges: [{ text }],
+        },
+      },
+    ]);
+  });
+
   it("assembles once with the focused cell last when another cell has a pending edit", async () => {
-    const assemble = vi
-      .spyOn(notebookCodes, "getCodes")
-      .mockImplementation((code) => `other\n${code}`);
+    setUpstreamCode("other");
+    const assemble = vi.spyOn(CopilotDocument.prototype, "assemble");
     await change("other");
     expect(await client.flushDocumentChanges("x")).toBe("other\nx");
     expect(assemble).toHaveBeenCalledExactlyOnceWith("x");
@@ -695,7 +749,6 @@ describe("Copilot completion requests", () => {
   });
 
   it("retries a failed upload even when its text matches the last attempted document", async () => {
-    const assemble = vi.spyOn(notebookCodes, "getCodes");
     transport.send.mockImplementationOnce(() => {
       throw new Error("socket closed");
     });
@@ -704,7 +757,6 @@ describe("Copilot completion requests", () => {
     );
     expect(await client.flushDocumentChanges("latest")).toBe("latest");
     expect(await client.flushDocumentChanges("latest")).toBe("latest");
-    expect(assemble).toHaveBeenCalledTimes(3);
     expect(notifications(transport, "textDocument/didChange")).toEqual([
       {
         jsonrpc: "2.0",
@@ -953,8 +1005,10 @@ describe("Copilot completion requests", () => {
   );
 
   it("replays the most recent unsent edit on reconnect", async () => {
+    setUpstreamCode("import math");
     await change("first");
     await change("latest");
+    setUpstreamCode("import random");
     await client.reInitialize();
     expect(notifications(transport, "textDocument/didOpen")).toEqual([
       {
@@ -965,7 +1019,7 @@ describe("Copilot completion requests", () => {
             uri: params.textDocument.uri,
             languageId: "python",
             version: 3,
-            text: "latest",
+            text: "import random\nlatest",
           },
         },
       },
@@ -973,16 +1027,35 @@ describe("Copilot completion requests", () => {
     expect(notifications(transport, "textDocument/didChange")).toEqual([]);
   });
 
-  it("cancels requests and drops pending changes when the final editor closes", async () => {
+  it("cancels requests when the final editor closes", async () => {
     const response = client.getCompletion(params);
     await tick();
     await client.textDocumentDidClose({ textDocument: params.textDocument });
     await expect(response).resolves.toBeNull();
+  });
+
+  it("drops pending changes when the final editor closes", async () => {
+    const assemble = vi.spyOn(CopilotDocument.prototype, "assemble");
     await change("unsent");
     await client.textDocumentDidClose({ textDocument: params.textDocument });
-    await client.flushDocumentChanges();
+    expect(await client.flushDocumentChanges()).toBe("");
+    expect(await client.flushDocumentChanges("unsent")).toBe("");
+    expect(assemble).not.toHaveBeenCalled();
     expect(notifications(transport, "textDocument/didChange")).toEqual([]);
   });
+
+  it("discards a failed upload if the final editor closes during the send", async () => {
+    await change("unsent");
+    transport.send.mockImplementationOnce(() => {
+      void client.textDocumentDidClose({ textDocument: params.textDocument });
+      throw new Error("send failed");
+    });
+
+    await expect(client.flushDocumentChanges()).rejects.toThrow("send failed");
+    expect(await client.flushDocumentChanges()).toBe("");
+    expect(notifications(transport, "textDocument/didChange")).toEqual([]);
+  });
+
   it("does not request completions for a closed document", async () => {
     await client.textDocumentDidClose({ textDocument: params.textDocument });
     await expect(client.getCompletion(params)).resolves.toBeNull();

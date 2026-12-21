@@ -803,7 +803,8 @@ def test_anthropic_thinking_payload_translation(
         prepared_params,
     )
     if expected_payload_kind == "adaptive":
-        assert payload == {"type": "adaptive"}
+        assert payload["type"] == "adaptive"
+        assert "budget_tokens" not in payload
     else:
         assert payload["type"] == "enabled"
         assert payload["budget_tokens"] > 0
@@ -1691,11 +1692,11 @@ def test_get_openai_client_custom_certs(
     fake_ctx = MagicMock(name="ssl_context")
     fake_client = MagicMock(name="http_client")
     with (
-        patch("ssl.create_default_context", return_value=fake_ctx) as mock_ssl,
         patch("openai.AsyncOpenAI") as mock_openai,
         patch(
             "openai.DefaultAsyncHttpxClient", return_value=fake_client
         ) as mock_http,
+        patch("ssl.create_default_context", return_value=fake_ctx) as mock_ssl,
     ):
         OpenAIClientMixin().get_openai_client(
             _openai_ssl_config(

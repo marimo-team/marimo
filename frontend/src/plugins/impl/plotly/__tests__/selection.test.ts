@@ -13,10 +13,6 @@ import {
   shouldHandleClickSelection,
 } from "../selection";
 
-function createTrace(trace: Partial<Plotly.PlotData>): Plotly.Data {
-  return trace as unknown as Plotly.Data;
-}
-
 function createPlotDatum<T extends object>(overrides: T): Plotly.PlotDatum & T {
   return overrides as unknown as Plotly.PlotDatum & T;
 }
@@ -25,8 +21,8 @@ describe("hasPureLineTrace", () => {
   it("detects scatter and scattergl traces that are pure lines", () => {
     expect(
       hasPureLineTrace([
-        createTrace({ type: "scatter", mode: "lines" }),
-        createTrace({ type: "scattergl", mode: "text+lines" }),
+        { type: "scatter", mode: "lines" },
+        { type: "scattergl", mode: "text+lines" },
       ]),
     ).toBe(true);
   });
@@ -34,9 +30,9 @@ describe("hasPureLineTrace", () => {
   it("ignores non-line and marker traces", () => {
     expect(
       hasPureLineTrace([
-        createTrace({ type: "scatter", mode: "markers" }),
-        createTrace({ type: "scatter", mode: "lines+markers" }),
-        createTrace({ type: "bar" }),
+        { type: "scatter", mode: "markers" },
+        { type: "scatter", mode: "lines+markers" },
+        { type: "bar" },
       ]),
     ).toBe(false);
   });
@@ -313,61 +309,44 @@ describe("extractPoints", () => {
 
 describe("hasAreaTrace", () => {
   it("detects scatter trace with tozeroy fill", () => {
-    expect(
-      hasAreaTrace([createTrace({ type: "scatter", fill: "tozeroy" })]),
-    ).toBe(true);
+    expect(hasAreaTrace([{ type: "scatter", fill: "tozeroy" }])).toBe(true);
   });
 
   it("detects scatter trace with tonexty fill", () => {
-    expect(
-      hasAreaTrace([createTrace({ type: "scatter", fill: "tonexty" })]),
-    ).toBe(true);
+    expect(hasAreaTrace([{ type: "scatter", fill: "tonexty" }])).toBe(true);
   });
 
   it("detects scatter trace with stackgroup (px.area pattern)", () => {
     expect(
-      hasAreaTrace([
-        createTrace({ type: "scatter", mode: "lines", stackgroup: "one" }),
-      ]),
+      hasAreaTrace([{ type: "scatter", mode: "lines", stackgroup: "one" }]),
     ).toBe(true);
   });
 
   it("detects area traces with mode=none (fill-only, no visible line)", () => {
     expect(
-      hasAreaTrace([
-        createTrace({ type: "scatter", fill: "tozeroy", mode: "none" }),
-      ]),
+      hasAreaTrace([{ type: "scatter", fill: "tozeroy", mode: "none" }]),
     ).toBe(true);
   });
 
   it("ignores scatter traces with no fill and no stackgroup", () => {
     expect(
       hasAreaTrace([
-        createTrace({ type: "scatter", mode: "lines" }),
-        createTrace({ type: "scatter", mode: "markers" }),
+        { type: "scatter", mode: "lines" },
+        { type: "scatter", mode: "markers" },
       ]),
     ).toBe(false);
   });
 
   it("ignores scatter traces with fill=none", () => {
-    expect(hasAreaTrace([createTrace({ type: "scatter", fill: "none" })])).toBe(
-      false,
-    );
+    expect(hasAreaTrace([{ type: "scatter", fill: "none" }])).toBe(false);
   });
 
   it("ignores scatter traces with fill=empty string", () => {
-    expect(
-      hasAreaTrace([createTrace({ type: "scatter", fill: "" as "none" })]),
-    ).toBe(false);
+    expect(hasAreaTrace([{ type: "scatter", fill: "" as "none" }])).toBe(false);
   });
 
   it("ignores non-scatter traces", () => {
-    expect(
-      hasAreaTrace([
-        createTrace({ type: "bar" }),
-        createTrace({ type: "heatmap" }),
-      ]),
-    ).toBe(false);
+    expect(hasAreaTrace([{ type: "bar" }, { type: "heatmap" }])).toBe(false);
   });
 
   it("returns false for undefined data", () => {

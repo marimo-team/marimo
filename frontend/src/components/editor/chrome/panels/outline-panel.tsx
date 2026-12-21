@@ -1,25 +1,17 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { useAtomValue } from "jotai";
 import { ScrollTextIcon } from "lucide-react";
-import React, { useMemo } from "react";
-import { notebookOutline } from "../../../../core/cells/cells";
+import React from "react";
 import { PanelEmptyState } from "./empty-state";
 
 import "./outline-panel.css";
 import { OutlineList } from "./outline/floating-outline";
-import {
-  findOutlineElements,
-  useActiveOutline,
-} from "./outline/useActiveOutline";
+import { useActiveOutline } from "./outline/useActiveOutline";
 
 const OutlinePanel: React.FC = () => {
-  const { items } = useAtomValue(notebookOutline);
-  const headerElements = useMemo(() => findOutlineElements(items), [items]);
-  const { activeHeaderId, activeOccurrences } =
-    useActiveOutline(headerElements);
+  const outline = useActiveOutline();
 
-  if (items.length === 0) {
+  if (outline.entries.length === 0) {
     return (
       <PanelEmptyState
         title="No outline found"
@@ -29,13 +21,7 @@ const OutlinePanel: React.FC = () => {
     );
   }
 
-  return (
-    <OutlineList
-      items={items}
-      activeHeaderId={activeHeaderId}
-      activeOccurrences={activeOccurrences}
-    />
-  );
+  return <OutlineList {...outline} />;
 };
 
 export default OutlinePanel;

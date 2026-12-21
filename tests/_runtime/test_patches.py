@@ -8,6 +8,7 @@ import threading
 import time
 import webbrowser
 from contextlib import nullcontext
+from importlib.util import module_from_spec
 from typing import TYPE_CHECKING
 from unittest.mock import patch
 
@@ -35,11 +36,39 @@ class TestMicropip:
         assert "micropip is only available in WASM notebooks" in message
 
     @staticmethod
-    async def test_micropip_available(
-        executing_kernel: Kernel, exec_req: ExecReqProvider
+    async def test_finder_survives_kernel_teardown(
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        await executing_kernel.run([exec_req.get("import micropip")])
-        assert "micropip" in executing_kernel.globals
+        monkeypatch.setattr(
+            sys,
+            "meta_path",
+            [
+                f
+                for f in sys.meta_path
+                if type(f).__name__ != "_MicropipFinder"
+            ],
+        )
+        with mocked_kernel_session():
+            finder = sys.meta_path[-1]
+
+        spec = finder.find_spec("micropip", None)
+        assert spec is not None
+        assert spec.loader is not None
+        module = module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with capture_stderr() as buf:
+            await module.install("foo")
+        TestMicropip._assert_micropip_warning_printed(buf.getvalue())
+
+    @staticmethod
+    async def test_micropip_available(
+        execution_kernel: Kernel,
+        exec_req: ExecReqProvider,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.delitem(sys.modules, "micropip", raising=False)
+        await execution_kernel.run([exec_req.get("import micropip")])
+        assert "micropip" in execution_kernel.globals
 
     @staticmethod
     async def test_micropip_once(

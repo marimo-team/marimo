@@ -13,6 +13,7 @@ from marimo._runtime.commands import (
     DiscoverDataSourcesCommand,
     ExecuteScratchpadCommand,
     GetCacheInfoCommand,
+    HTTPRequest,
     InstallPackagesCommand,
     InvokeFunctionCommand,
     ListDataSourceConnectionCommand,
@@ -22,7 +23,6 @@ from marimo._runtime.commands import (
     ModelCommand,
     PreviewDatasetColumnCommand,
     PreviewSQLTableCommand,
-    SetBreakpointsCommand,
     StorageDownloadCommand,
     StorageListEntriesCommand,
     UpdateUIElementCommand,
@@ -63,11 +63,9 @@ class PdbInputReplyRequest(msgspec.Struct, rename="camel"):
     value: str
 
 
-class SetBreakpointsRequest(SetBreakpointsCommand, tag=False):
-    def as_command(self) -> SetBreakpointsCommand:
-        return SetBreakpointsCommand(
-            breakpoints=self.breakpoints, request=self.request
-        )
+class SetBreakpointsRequest(msgspec.Struct, rename="camel"):
+    breakpoints: dict[CellId_t, list[int]]
+    request: HTTPRequest | None = None
 
 
 class ExecuteScratchpadRequest(ExecuteScratchpadCommand, tag=False):

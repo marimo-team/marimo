@@ -12,6 +12,8 @@ import {
 import { createPlugin } from "@/plugins/core/builder";
 import { rpc } from "@/plugins/core/rpc";
 import { isTrustedVirtualFileUrl } from "@/plugins/core/trusted-url";
+import { useOutputCell } from "@/plugins/core/output-cell";
+import type { CellId } from "@/core/cells/ids";
 import type { IPluginProps } from "@/plugins/types";
 import { Logger } from "@/utils/Logger";
 import { EventBuffer, extractBuffers, MessageSchema } from "./utils";
@@ -119,11 +121,14 @@ function isBokehLoaded() {
  * attacker-controlled URL injected via a raw `<marimo-panel>` element in a
  * markdown cell) is refused.
  */
-export function loadPanelExtension(extensionUrl: string | null): boolean {
+export function loadPanelExtension(
+  extensionUrl: string | null,
+  cellId: CellId | null = null,
+): boolean {
   if (!extensionUrl) {
     return false;
   }
-  if (!isTrustedVirtualFileUrl(extensionUrl)) {
+  if (!isTrustedVirtualFileUrl(extensionUrl, cellId)) {
     Logger.error(
       `Refusing to load Panel extension from untrusted URL: ${String(
         extensionUrl,
@@ -138,6 +143,7 @@ export function loadPanelExtension(extensionUrl: string | null): boolean {
 }
 
 const PanelSlot = (props: Props) => {
+  const cellId = useOutputCell();
   const { data, functions, host } = props;
   const { extensionUrl, docs_json: docsJson, render_json: renderJson } = data;
   const ref = useRef<HTMLDivElement>(null);
@@ -198,7 +204,7 @@ const PanelSlot = (props: Props) => {
       return;
     }
 
-    loadPanelExtension(extensionUrl);
+    loadPanelExtension(extensionUrl, cellId);
 
     // Check if Bokeh is loaded every 10ms
     const checkBokeh = setInterval(() => {
@@ -209,7 +215,7 @@ const PanelSlot = (props: Props) => {
     }, 10);
 
     return () => clearInterval(checkBokeh);
-  }, [extensionUrl, setLoaded]);
+  }, [extensionUrl, setLoaded, cellId]);
 
   // Listen for incoming messages
   useEventListener(

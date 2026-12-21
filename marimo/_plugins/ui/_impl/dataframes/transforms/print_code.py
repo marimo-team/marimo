@@ -1,13 +1,16 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import datetime
 from typing import TYPE_CHECKING, Any, assert_never
 
 from marimo._plugins.ui._impl.dataframes.transforms.types import (
     FilterCondition,
+    FilterGroup,
     RangeValue,
     Transform,
     TransformType,
+    temporal_filter_type,
 )
 from marimo._plugins.ui._impl.tables.table_manager import regex_literal
 
@@ -15,6 +18,13 @@ POLARS_EXPLICIT_EXPLODE_MIN_VERSION = "1.36.0"
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from narwhals import Schema
+
+    from marimo._plugins.ui._impl.dataframes.transforms.types import (
+        Operator,
+        RangeBound,
+    )
 
 
 def python_print_transforms(
@@ -32,6 +42,32 @@ def python_print_transforms(
     return "\n".join([f"{df_next_name} = {df_name}"] + strs)
 
 
+def _comparison_operator(operator: Operator) -> str | None:
+    if operator == "equals":
+        return "=="
+    if operator == "does_not_equal":
+        return "!="
+    if operator in {"==", "!=", ">", ">=", "<", "<="}:
+        return operator
+    return None
+
+
+def _range_args(value: object, literal: Callable[[RangeBound], str]) -> str:
+    if not isinstance(value, RangeValue):
+        raise ValueError(f"between requires RangeValue, got {type(value)}")
+    return f"{literal(value.min)}, {literal(value.max)}"
+
+
+def _pandas_comparison_literal(value: object) -> str:
+    if isinstance(value, datetime.datetime):
+        return f'pd.Timestamp("{value.isoformat()}")'
+    if isinstance(value, datetime.date):
+        return f'pd.Timestamp("{value.isoformat()}").date()'
+    if isinstance(value, datetime.time):
+        return f'pd.Timestamp("{value.isoformat()}").timetz()'
+    return _as_literal(value)
+
+
 def python_print_pandas(
     df_name: str, all_columns: list[str], transform: Transform
 ) -> str:
@@ -44,12 +80,8 @@ def python_print_pandas(
         col = f"{df_name}[{_as_literal(column_id)}]"
 
         result: str
-        if operator == "==" or operator == "equals":
-            result = f"{col} == {_as_literal(value)}"
-        elif operator == "!=" or operator == "does_not_equal":
-            result = f"{col} != {_as_literal(value)}"
-        elif operator in [">", ">=", "<", "<="]:
-            result = f"{col} {operator} {_as_literal(value)}"
+        if op := _comparison_operator(operator):
+            result = f"{col} {op} {_pandas_comparison_literal(value)}"
         elif operator == "contains":
             result = f'{col}.fillna("").str.contains({_as_literal(value)}, regex=False)'
         elif operator == "regex":
@@ -70,12 +102,8 @@ def python_print_pandas(
         elif operator == "is_false":
             result = f"{col}.eq(False)"
         elif operator == "between":
-            if isinstance(value, RangeValue):
-                result = f"{col}.between({_as_literal(value.min)}, {_as_literal(value.max)})"
-            else:
-                raise ValueError(
-                    f"between requires RangeValue, got {type(value)}"
-                )
+            args = _range_args(value, _pandas_comparison_literal)
+            result = f"{col}.between({args})"
         elif operator == "is_empty":
             result = f"({col} == '')"
         else:
@@ -302,6 +330,20 @@ def python_print_pandas(
     assert_never(transform.type)
 
 
+def _polars_comparison_literal(value: object) -> str:
+    if isinstance(value, datetime.datetime):
+        zone = 'time_zone="UTC"' if value.tzinfo else ""
+        return f'pl.lit("{value.isoformat()}").str.to_datetime({zone})'
+    if isinstance(value, datetime.date):
+        return f"pl.date({value.year}, {value.month}, {value.day})"
+    if isinstance(value, datetime.time):
+        return f"pl.time({value.hour}, {value.minute}, {value.second}, {value.microsecond})"
+    if isinstance(value, str):
+        # is_between interprets bare strings as column names.
+        return f"pl.lit({_as_literal(value)})"
+    return _as_literal(value)
+
+
 def python_print_polars(
     df_name: str, all_columns: list[str], transform: Transform
 ) -> str:
@@ -314,12 +356,8 @@ def python_print_polars(
         col = f"pl.col({_as_literal(column_id)})"
 
         result: str
-        if operator == "==" or operator == "equals":
-            result = f"{col} == {_as_literal(value)}"
-        elif operator == "!=" or operator == "does_not_equal":
-            result = f"{col} != {_as_literal(value)}"
-        elif operator in [">", ">=", "<", "<="]:
-            result = f"{col} {operator} {_as_literal(value)}"
+        if op := _comparison_operator(operator):
+            result = f"{col} {op} {_polars_comparison_literal(value)}"
         elif operator == "contains":
             result = f'{col}.fill_null("").str.contains({_as_literal(value)}, literal=True)'
         elif operator == "regex":
@@ -342,12 +380,8 @@ def python_print_polars(
         elif operator == "is_false":
             result = f"{col} == False"
         elif operator == "between":
-            if isinstance(value, RangeValue):
-                result = f"{col}.is_between({_as_literal(value.min)}, {_as_literal(value.max)})"
-            else:
-                raise ValueError(
-                    f"between requires RangeValue, got {type(value)}"
-                )
+            args = _range_args(value, _polars_comparison_literal)
+            result = f"{col}.is_between({args})"
         elif operator == "is_empty":
             result = f'({col} == "")'
         else:
@@ -486,8 +520,10 @@ def python_print_polars(
         return f"{df_name}.select({_list_of_strings(column_ids)})"
 
     elif transform.type == TransformType.SAMPLE_ROWS:
-        n = transform.n
-        return f"{df_name}.sample_n(n={n})"
+        return (
+            f"{df_name}.sample(n={transform.n}, seed={transform.seed}, "
+            f"with_replacement={transform.replace})"
+        )
 
     elif transform.type == TransformType.SHUFFLE_ROWS:
         return f"{df_name}.sample(fraction=1.0, shuffle=True)"
@@ -574,6 +610,75 @@ def python_print_polars(
         return "\n".join(part for part in code_parts if part)
 
     assert_never(transform.type)
+
+
+def python_print_narwhals(
+    df_name: str,
+    transforms: list[Transform],
+    filter_schemas: dict[int, Schema],
+) -> str | None:
+    """Print comparisons and projections for PyArrow tables and DuckDB relations."""
+    imports: set[str] = set()
+    nw_alias = "_narwhals" if df_name == "_nw" else "_nw"
+    dt_alias = "_datetime" if df_name == "_dt" else "_dt"
+
+    def predicate(
+        node: FilterGroup | FilterCondition, schema: Schema
+    ) -> str | None:
+        if isinstance(node, FilterGroup):
+            parts = []
+            for child in node.children:
+                part = predicate(child, schema)
+                if part is None:
+                    return None
+                if part:
+                    parts.append(part)
+            separator = " & " if node.operator == "and" else " | "
+            expr = separator.join(parts)
+            if len(parts) > 1:
+                expr = f"({expr})"
+            return f"~{expr}" if node.negate and expr else expr
+
+        op = _comparison_operator(node.comparison_operator)
+        if op is None:
+            return None
+        column = f"{nw_alias}.col({node.column_id!r})"
+        value = repr(node.value)
+        dtype = schema.get(node.column_id)
+        temporal = temporal_filter_type(dtype)
+        if temporal and node.value is not None:
+            imports.add(f"import datetime as {dt_alias}")
+            value = f"{dt_alias}.{temporal.__name__}.fromisoformat({str(node.value)!r})"
+        elif dtype is not None and dtype.is_decimal():
+            column += f".cast({nw_alias}.Float64)"
+            if node.value is not None:
+                value = f"float({str(node.value)!r})"
+        return f"({column} {op} {value})"
+
+    name = f"{df_name}_next"
+    lines = [f"{name} = {df_name}"]
+    for index, transform in enumerate(transforms):
+        if transform.type == TransformType.FILTER_ROWS:
+            schema = filter_schemas.get(index)
+            if schema is None:
+                return None
+            expr = predicate(transform.where, schema)
+            if expr == "":
+                continue
+            if expr is None:
+                return None
+            if transform.operation == "remove_rows":
+                expr = f"~{expr}"
+            method = f"filter({expr})"
+        elif transform.type == TransformType.SELECT_COLUMNS:
+            method = f"select({transform.column_ids!r})"
+        else:
+            return None
+        imports.add(f"import narwhals.stable.v2 as {nw_alias}")
+        lines.append(
+            f"{name} = {nw_alias}.from_native({name}).{method}.to_native()"
+        )
+    return "\n".join([*sorted(imports), *lines])
 
 
 def python_print_ibis(
@@ -761,13 +866,13 @@ def python_print_ibis(
         pivot_code = (
             f"{df_name}.pivot_wider("
             f"names_from={_list_of_strings(column_ids)}, "
-            f"id_cols={_list_of_strings(index_column_ids)}, "
+            f"id_cols={index_column_ids}, "
             f"values_from={_list_of_strings(value_column_ids)}, "
             f"names_prefix={_as_literal(value_column_ids[0]) if len(value_column_ids) == 1 else _as_literal('')}, "
             f"values_agg={_as_literal(agg_func)})"
         )
 
-        rename_code = f'{df_name} = {df_name}.rename(**{{f"{{col}}_{agg_func}": col for col in {df_name}.columns if col not in {_list_of_strings(index_column_ids)}}})'
+        rename_code = f'{df_name} = {df_name}.rename(**{{f"{{col}}_{agg_func}": col for col in {df_name}.columns if col not in {index_column_ids}}})'
         return f"{pivot_code}\n{rename_code}"
 
     assert_never(transform.type)

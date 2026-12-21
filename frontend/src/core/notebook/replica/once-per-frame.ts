@@ -4,7 +4,7 @@
 export function oncePerFrame(
   publish: () => void,
   { signal }: { signal: AbortSignal },
-): () => void {
+) {
   let generation = 0;
   let cancelScheduled: (() => void) | undefined;
 
@@ -36,7 +36,7 @@ export function oncePerFrame(
     );
   }
 
-  return () => {
+  function schedule() {
     if (signal.aborted || cancelScheduled) {
       return;
     }
@@ -56,5 +56,6 @@ export function oncePerFrame(
       const frame = requestAnimationFrame(callback);
       cancelScheduled = () => cancelAnimationFrame(frame);
     }
-  };
+  }
+  return Object.assign(schedule, { flush: run });
 }

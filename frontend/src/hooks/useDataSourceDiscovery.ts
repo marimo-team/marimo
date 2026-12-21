@@ -4,7 +4,7 @@ import { useAtomValue } from "jotai";
 import { useMemo } from "react";
 import { dataConnectionsMapAtom } from "@/core/datasets/data-source-connections";
 import {
-  dataSourceDiscoveryEpochAtom,
+  discoveryRuntimeIdAtom,
   type DataSourceDiscoveryGroup,
   type DetectedDataSource,
   fetchDataSourceDiscovery,
@@ -18,8 +18,8 @@ import { useAsyncData } from "./useAsyncData";
  * Reusable UI-facing hook for kernel-managed datasource discovery.
  */
 export function useDataSourceDiscovery() {
-  const epoch = useAtomValue(dataSourceDiscoveryEpochAtom);
-  return useAsyncData(fetchDataSourceDiscovery, [epoch]);
+  const runtimeId = useAtomValue(discoveryRuntimeIdAtom);
+  return useAsyncData(fetchDataSourceDiscovery, [runtimeId]);
 }
 
 /**

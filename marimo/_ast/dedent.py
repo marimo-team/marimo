@@ -226,3 +226,19 @@ def fixed_dedent(text: str) -> str:
     if tokenized and only_blank_padded and "\r" not in text:
         return _dedent_unprotected(code, protected[:n])
     return smart_dedent(code)
+
+
+def dedent_cell_code(text: str, indent: str) -> str:
+    """Dedent by `indent`, the code's indentation, not by a leading comment."""
+    lines = text.split("\n")
+    lead = next(
+        (
+            i
+            for i, line in enumerate(lines)
+            if line.strip() and not line.lstrip().startswith("#")
+        ),
+        len(lines),
+    )
+    comments = [line.removeprefix(indent) for line in lines[:lead]]
+    body = fixed_dedent("\n".join(lines[lead:]))
+    return "\n".join([*comments, body] if body else comments)

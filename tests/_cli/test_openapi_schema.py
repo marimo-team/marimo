@@ -6,6 +6,7 @@ from typing import Literal, get_args
 import msgspec
 import pytest
 
+from marimo._ast.app_config import _AppConfig
 from marimo._cli.development.schema import (
     _generate_schema_components,
     generate_server_api_schema,
@@ -196,3 +197,13 @@ def test_config_schema_describes_resolved_settings_without_internal_tags() -> (
     assert schemas["MCPServerStdioConfig"]["required"] == ["command"]
     assert schemas["MCPServerStreamableHttpConfig"]["required"] == ["url"]
     assert "__marimo_transport__" not in json.dumps(schemas)
+
+
+def test_app_config_schema_preserves_factory_defaults() -> None:
+    schema = generate_server_api_schema()["components"]["schemas"][
+        "_AppConfig"
+    ]
+    assert schema["properties"]["auto_download"]["default"] == []
+    assert "auto_download" not in schema["required"]
+    for name, default in _AppConfig().asdict().items():
+        assert schema["properties"][name]["default"] == default

@@ -21,7 +21,7 @@ def _update_stale_statuses(ctx: PreparationHookContext) -> None:
             graph.cells[cid].set_stale(stale=True)
 
     for cid in ctx.cells_to_run:
-        if graph.is_disabled(cid):
+        if cid in ctx.disabled_cells:
             graph.cells[cid].set_stale(stale=True)
         else:
             graph.cells[cid].set_runtime_state(status="queued")

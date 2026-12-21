@@ -302,8 +302,7 @@ class BaseLspServer(LspServer):
         # Process is running - will need to check responsiveness externally
         return "running"
 
-    async def get_health(self) -> LspHealthResponse:
-        """Get health status of this single LSP server."""
+    async def server_health(self) -> LspServerHealth:
         is_running = self.is_running()
 
         # Determine server status
@@ -319,7 +318,7 @@ class BaseLspServer(LspServer):
             is_responsive, last_ping_ms = await self.ping()
             server_status = "running" if is_responsive else "unresponsive"
 
-        server_health = LspServerHealth(
+        return LspServerHealth(
             server_id=LspServerId(self.id),
             status=server_status,
             port=self.port,
@@ -327,8 +326,12 @@ class BaseLspServer(LspServer):
             started_at=self._started_at,
         )
 
+    async def get_health(self) -> LspHealthResponse:
+        """Get health status of this single LSP server."""
+        server_health = await self.server_health()
+
         status: Literal["healthy", "degraded", "unhealthy"]
-        if server_status == "running":
+        if server_health.status == "running":
             status = "healthy"
         else:
             status = "unhealthy"
@@ -851,12 +854,18 @@ class CompositeLspServer(LspServer):
         self,
         config_reader: MarimoConfigManager,
         min_port: int,
+        *,
+        editor_port: int | None = None,
     ) -> None:
         self.config_reader = config_reader
         self.min_port = min_port
+        # The editor binds its port only after these probes run.
+        reserved_ports = {editor_port} if editor_port is not None else set()
 
         # Probing all interfaces can trigger the Windows firewall prompt.
-        last_free_port = find_free_port(min_port, addr="127.0.0.1")
+        last_free_port = find_free_port(
+            min_port, addr="127.0.0.1", exclude=reserved_ports
+        )
 
         # NOTE: we construct all servers up front regardless of whether they are enabled
         # in order to properly mount them as Starlette routes with their own ports
@@ -864,10 +873,10 @@ class CompositeLspServer(LspServer):
         # lazily construct servers, routes, and ports.
         # We still lazily start servers as they are enabled.
         # We also need to ensure that the ports are unique
-        self.servers: dict[str, LspServer] = {}
+        self.servers: dict[str, BaseLspServer] = {}
         for server_name, server_constructor in self.LANGUAGE_SERVERS.items():
             last_free_port = find_free_port(
-                last_free_port + 1, addr="127.0.0.1"
+                last_free_port + 1, addr="127.0.0.1", exclude=reserved_ports
             )
             self.servers[server_name] = server_constructor(last_free_port)
 
@@ -904,14 +913,9 @@ class CompositeLspServer(LspServer):
         # so they shut down concurrently, then wait for each one.
         # This avoids stacking the per-server wait timeouts.
         for server in self.servers.values():
-            if isinstance(server, BaseLspServer):
-                server._begin_stop()
-            else:
-                server.stop()
-                continue
+            server._begin_stop()
         for server in self.servers.values():
-            if isinstance(server, BaseLspServer):
-                server._finish_stop()
+            server._finish_stop()
 
     def is_running(self) -> bool:
         return any(server.is_running() for server in self.servers.values())
@@ -919,43 +923,11 @@ class CompositeLspServer(LspServer):
     async def get_health(self) -> LspHealthResponse:
         """Get aggregated health status of all LSP servers."""
         config = self.config_reader.get_config()
-        server_healths: list[LspServerHealth] = []
-
-        for server_id, server in self.servers.items():
-            if not self._is_enabled(config, server_id):
-                continue
-
-            is_running = server.is_running()
-
-            # Determine server status
-            server_status: LspServerStatus
-            last_ping_ms: float | None = None
-            started_at: float | None = None
-
-            if isinstance(server, BaseLspServer):
-                started_at = server._started_at
-                if server.has_failed():
-                    server_status = "crashed"
-                elif not is_running:
-                    server_status = "stopped"
-                else:
-                    # Process is running - check responsiveness
-                    is_responsive, last_ping_ms = await server.ping()
-                    server_status = (
-                        "running" if is_responsive else "unresponsive"
-                    )
-            else:
-                server_status = "running" if is_running else "stopped"
-
-            server_healths.append(
-                LspServerHealth(
-                    server_id=LspServerId(server_id),
-                    status=server_status,
-                    port=server.port,
-                    last_ping_ms=last_ping_ms,
-                    started_at=started_at,
-                )
-            )
+        server_healths = [
+            await server.server_health()
+            for server_id, server in self.servers.items()
+            if self._is_enabled(config, server_id)
+        ]
 
         # Determine aggregate status
         status: Literal["healthy", "degraded", "unhealthy"]
@@ -984,14 +956,13 @@ class CompositeLspServer(LspServer):
             for server_id, server in self.servers.items():
                 if not self._is_enabled(config, server_id):
                     continue
-                if isinstance(server, BaseLspServer):
-                    is_running = server.is_running()
-                    if server.has_failed():
+                is_running = server.is_running()
+                if server.has_failed():
+                    servers_to_restart.append(LspServerId(server_id))
+                elif is_running:
+                    is_responsive, _ = await server.ping()
+                    if not is_responsive:
                         servers_to_restart.append(LspServerId(server_id))
-                    elif is_running:
-                        is_responsive, _ = await server.ping()
-                        if not is_responsive:
-                            servers_to_restart.append(LspServerId(server_id))
         else:
             servers_to_restart = server_ids
 
@@ -1002,9 +973,6 @@ class CompositeLspServer(LspServer):
                 continue
 
             server = self.servers[server_id]
-            if not isinstance(server, BaseLspServer):
-                errors[sid] = "Server does not support restart"
-                continue
 
             try:
                 alert = await server.restart_server()

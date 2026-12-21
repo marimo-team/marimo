@@ -72,10 +72,10 @@ def test_get_config_path():
 
     get_user_config_path.cache_clear()
 
-    # If both config paths exist, home config takes precedence
+    # If both config paths exist, XDG config takes precedence
     with _mock_file_exists(exists=[xdg_config_path, home_config_path]):
         found_config_path = get_user_config_path()
-        assert found_config_path == home_config_path
+        assert found_config_path == xdg_config_path
 
 
 def test_get_or_create_config_path():
@@ -108,10 +108,10 @@ def test_get_or_create_config_path():
 
         get_user_config_path.cache_clear()
 
-        # If both config paths exist, home config takes precedence
+        # If both config paths exist, XDG config takes precedence
         with _mock_file_exists(exists=[xdg_config_path, home_config_path]):
             found_config_path = get_or_create_user_config_path()
-            assert found_config_path == home_config_path
+            assert found_config_path == xdg_config_path
 
 
 def test_get_or_create_config_path_handles_oserror():
@@ -134,9 +134,9 @@ def test_get_or_create_config_path_handles_oserror():
 
         get_user_config_path.cache_clear()
 
-        # Mock os.path.realpath to raise OSError (simulating Windows path issue)
+        # Discovery errors must still allow creating the XDG config.
         with mock.patch(
-            "marimo._config.utils.os.path.realpath",
+            "marimo._config.utils.get_user_config_path",
             side_effect=OSError("Failed to canonicalize path"),
         ):
             # Should handle the error gracefully and return XDG config path
@@ -146,156 +146,37 @@ def test_get_or_create_config_path_handles_oserror():
             assert Path(found_config_path).exists()
 
 
-class TestGetConfigPathParentTraversal:
-    """Tests for parent directory traversal in config discovery.
-
-    These tests verify the fix for issue #5825 - marimo should search
-    parent directories for .marimo.toml, not just the current directory.
-
-    Test cases are parameterized as (config_locations, cwd, home, expected):
-    - config_locations: list of paths (relative to tmpdir) where .marimo.toml exists
-    - cwd: current working directory (relative to tmpdir)
-    - home: home directory (relative to tmpdir, or absolute path if starts with /)
-    - expected: which config should be found (relative to tmpdir), or None
-    """
-
-    @pytest.mark.parametrize(
-        ("config_locations", "cwd", "home", "expected"),
-        [
-            pytest.param(
-                ["parent"],
-                "parent/child",
-                "",  # tmpdir is home
-                "parent",
-                id="config_in_parent_under_home",
-            ),
-            pytest.param(
-                ["grandparent"],
-                "grandparent/parent/child",
-                "",  # tmpdir is home
-                "grandparent",
-                id="config_in_grandparent_under_home",
-            ),
-            pytest.param(
-                ["grandparent", "grandparent/parent"],
-                "grandparent/parent/child",
-                "",  # tmpdir is home
-                "grandparent/parent",  # closer config wins
-                id="closer_config_takes_precedence",
-            ),
-            pytest.param(
-                ["project"],
-                "project/subdir",
-                "/home/testuser",  # absolute path, not under tmpdir
-                "project",
-                id="parent_traversal_outside_home",
-            ),
-            pytest.param(
-                ["opt/project", "home/user"],
-                "opt/project/subdir",
-                "home/user",
-                "opt/project",  # parent traversal before home
-                id="disjoint_paths_parent_before_home",
-            ),
-            pytest.param(
-                ["home/user"],
-                "opt/project",
-                "home/user",
-                "home/user",  # falls back to home
-                id="falls_back_to_home_when_no_parent_config",
-            ),
-            pytest.param(
-                ["project"],
-                "project/subdir",
-                "~",  # home expansion fails (service daemon account)
-                "project",
-                id="home_expansion_fails_still_finds_parent",
-            ),
-            pytest.param(
-                ["", "home/user"],  # config at both root and home
-                "home/user/example",
-                "home/user",
-                "home/user",  # should stop at home, not traverse to root
-                id="stops_at_home_ignores_root_config",
-            ),
-            pytest.param(
-                [""],  # config ONLY at root
-                "home/user/example",
-                "home/user",
-                None,  # should NOT find root config when under home
-                id="does_not_traverse_past_home_to_root",
-            ),
-        ],
-    )
-    def test_config_path_discovery(
-        self, tmpdir, config_locations, cwd, home, expected
-    ):
-        # Create all necessary directories
-        cwd_path = tmpdir
-        for part in cwd.split("/"):
-            cwd_path = (
-                cwd_path.mkdir(part)
-                if not cwd_path.join(part).exists()
-                else cwd_path.join(part)
-            )
-
-        # Create config files at specified locations
-        for loc in config_locations:
-            config_dir = tmpdir
-            if loc:  # non-empty path
-                for part in loc.split("/"):
-                    if not config_dir.join(part).exists():
-                        config_dir = config_dir.mkdir(part)
-                    else:
-                        config_dir = config_dir.join(part)
-            config_dir.join(".marimo.toml").write("")
-
-        # Determine home path
-        if home == "~":
-            home_path = "~"  # simulate failed expansion
-        elif home.startswith("/"):
-            home_path = home  # absolute path
-        elif home == "":
-            home_path = str(tmpdir)
-        else:
-            home_path = str(tmpdir.join(home))
-
-        # Determine expected path
-        if expected is None:
-            expected_path = None
-        else:
-            expected_path = str(tmpdir.join(expected).join(".marimo.toml"))
-
-        xdg_config_path = Path(
-            str(tmpdir.join("xdg").join("marimo").join("marimo.toml"))
+@pytest.mark.parametrize("legacy_exists", [False, True])
+def test_user_config_ignores_workspace_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, legacy_exists: bool
+) -> None:
+    home = tmp_path / "home"
+    workspace = home / "project" / "nested"
+    workspace.mkdir(parents=True)
+    for directory in (tmp_path, workspace.parent, workspace):
+        (directory / ".marimo.toml").touch()
+        (directory / "marimo.toml").touch()
+    legacy = home / ".marimo.toml"
+    if legacy_exists:
+        legacy.touch()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.chdir(workspace)
+    get_user_config_path.cache_clear()
+    try:
+        assert get_user_config_path() == (
+            str(legacy) if legacy_exists else None
         )
-
+        expected = legacy if legacy_exists else marimo_config_path()
+        assert get_or_create_user_config_path() == str(expected)
+        assert expected.is_file()
+    finally:
         get_user_config_path.cache_clear()
-
-        with (
-            mock.patch(
-                "marimo._config.utils.os.getcwd",
-                return_value=str(cwd_path),
-            ),
-            mock.patch(
-                "marimo._config.utils.os.path.expanduser",
-                return_value=home_path,
-            ),
-            mock.patch(
-                "marimo._config.utils.marimo_config_path",
-                return_value=xdg_config_path,
-            ),
-        ):
-            found_config_path = get_user_config_path()
-            assert found_config_path == expected_path
 
 
 class TestIsTrustedUserConfigPath:
-    """`get_user_config_path` returns both user-owned and project-origin files.
-
-    Only the first kind may carry security-sensitive settings, so the predicate
-    that separates them is load-bearing.
-    """
+    """Only user-owned files may carry security-sensitive settings."""
 
     def test_xdg_config_path_is_trusted(self) -> None:
         assert is_trusted_user_config_path(str(marimo_config_path()))
@@ -305,8 +186,6 @@ class TestIsTrustedUserConfigPath:
         assert is_trusted_user_config_path(os.path.join(home, CONFIG_FILENAME))
 
     def test_workspace_marimo_toml_is_untrusted(self, tmp_path: Path) -> None:
-        # Found by the cwd-walk, so it lives inside a project an attacker can
-        # commit to — not user-owned.
         assert not is_trusted_user_config_path(str(tmp_path / CONFIG_FILENAME))
 
     def test_subdir_marimo_toml_under_home_is_untrusted(self) -> None:

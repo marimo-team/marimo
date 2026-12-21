@@ -42,16 +42,9 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
 
-class FakeKernel:
-    """Records the commands the control loop dispatches."""
-
-    def __init__(self) -> None:
-        self.handle_message = AsyncMock()
-
-
 @pytest.fixture
-def kernel() -> FakeKernel:
-    return FakeKernel()
+def handle_message() -> AsyncMock:
+    return AsyncMock()
 
 
 @pytest.fixture
@@ -104,7 +97,7 @@ async def test_threaded_queue_reader_offloads_blocking_get(
 
 
 async def test_listen_messages_exits_on_stop_command(
-    kernel: FakeKernel,
+    handle_message: AsyncMock,
     control: asyncio.Queue[CommandMessage],
     ui: asyncio.Queue[BatchableCommand],
 ) -> None:
@@ -114,14 +107,14 @@ async def test_listen_messages_exits_on_stop_command(
     # A request enqueued *after* StopKernel must not be dispatched.
     control.put_nowait(_execute("after-stop"))
 
-    await listen_messages(kernel, control, ui, asyncio_queue_reader)
+    await listen_messages(handle_message, control, ui, asyncio_queue_reader)
 
-    assert kernel.handle_message.await_count == 1
-    assert kernel.handle_message.await_args_list[-1].args == (cmd,)
+    assert handle_message.await_count == 1
+    assert handle_message.await_args_list[-1].args == (cmd,)
 
 
 async def test_listen_messages_skips_none_requests(
-    kernel: FakeKernel,
+    handle_message: AsyncMock,
     control: asyncio.Queue[CommandMessage],
     ui: asyncio.Queue[BatchableCommand],
 ) -> None:
@@ -131,45 +124,45 @@ async def test_listen_messages_skips_none_requests(
     async def reader(_queue: object) -> CommandMessage | None:
         return next(reads)
 
-    await listen_messages(kernel, control, ui, reader)
+    await listen_messages(handle_message, control, ui, reader)
 
-    assert kernel.handle_message.await_count == 1
-    assert kernel.handle_message.await_args_list[-1].args == (cmd,)
+    assert handle_message.await_count == 1
+    assert handle_message.await_args_list[-1].args == (cmd,)
 
 
 async def test_listen_messages_swallows_handle_message_exception_non_ui(
-    kernel: FakeKernel,
+    handle_message: AsyncMock,
     control: asyncio.Queue[CommandMessage],
     ui: asyncio.Queue[BatchableCommand],
 ) -> None:
-    kernel.handle_message.side_effect = [RuntimeError("boom"), None]
+    handle_message.side_effect = [RuntimeError("boom"), None]
     control.put_nowait(_execute("first"))
     control.put_nowait(_execute("second"))
     control.put_nowait(StopKernelCommand())
 
-    await listen_messages(kernel, control, ui, asyncio_queue_reader)
+    await listen_messages(handle_message, control, ui, asyncio_queue_reader)
 
     # Second dispatch proves the loop survived the first raise.
-    assert kernel.handle_message.await_count == 2
+    assert handle_message.await_count == 2
 
 
 async def test_listen_messages_swallows_handle_message_exception_ui_branch(
-    kernel: FakeKernel,
+    handle_message: AsyncMock,
     control: asyncio.Queue[CommandMessage],
     ui: asyncio.Queue[BatchableCommand],
 ) -> None:
     """Regression test: the UI-merge branch used to let `handle_message`
     exceptions propagate while the non-UI branch caught them."""
-    kernel.handle_message.side_effect = [RuntimeError("boom"), None]
+    handle_message.side_effect = [RuntimeError("boom"), None]
     ui_cmd = _ui_update()
     control.put_nowait(ui_cmd)
     ui.put_nowait(ui_cmd)
     control.put_nowait(_execute("after-ui"))
     control.put_nowait(StopKernelCommand())
 
-    await listen_messages(kernel, control, ui, asyncio_queue_reader)
+    await listen_messages(handle_message, control, ui, asyncio_queue_reader)
 
-    assert kernel.handle_message.await_count == 2
+    assert handle_message.await_count == 2
 
 
 def _run(run_id: str) -> ExecuteCellsCommand:
@@ -182,7 +175,7 @@ def _run(run_id: str) -> ExecuteCellsCommand:
 
 
 async def test_listen_messages_cancels_a_run_still_in_the_queue(
-    kernel: FakeKernel,
+    handle_message: AsyncMock,
     control: asyncio.Queue[CommandMessage],
     ui: asyncio.Queue[BatchableCommand],
 ) -> None:
@@ -196,14 +189,12 @@ async def test_listen_messages_cancels_a_run_still_in_the_queue(
             control.put_nowait(CancelRunCommand(run_id="second"))
             control.put_nowait(StopKernelCommand())
 
-    kernel.handle_message.side_effect = arrive_during_first
+    handle_message.side_effect = arrive_during_first
     control.put_nowait(_run("first"))
 
-    await listen_messages(kernel, control, ui, asyncio_queue_reader)
+    await listen_messages(handle_message, control, ui, asyncio_queue_reader)
 
-    dispatched = [
-        call.args[0] for call in kernel.handle_message.await_args_list
-    ]
+    dispatched = [call.args[0] for call in handle_message.await_args_list]
     assert [type(r).__name__ for r in dispatched] == [
         "ExecuteCellsCommand",
         "CancelRunCommand",
@@ -213,7 +204,7 @@ async def test_listen_messages_cancels_a_run_still_in_the_queue(
 
 
 async def test_listen_messages_drops_a_cancellation_whose_run_already_left(
-    kernel: FakeKernel,
+    handle_message: AsyncMock,
     control: asyncio.Queue[CommandMessage],
     ui: asyncio.Queue[BatchableCommand],
 ) -> None:
@@ -221,10 +212,10 @@ async def test_listen_messages_drops_a_cancellation_whose_run_already_left(
     control.put_nowait(_run("later"))
     control.put_nowait(StopKernelCommand())
 
-    await listen_messages(kernel, control, ui, asyncio_queue_reader)
+    await listen_messages(handle_message, control, ui, asyncio_queue_reader)
 
-    assert kernel.handle_message.await_count == 1
-    assert kernel.handle_message.await_args_list[-1].args[0].run_id == "later"
+    assert handle_message.await_count == 1
+    assert handle_message.await_args_list[-1].args[0].run_id == "later"
 
 
 def test_drain_pending_stops_at_a_broken_queue() -> None:
@@ -238,20 +229,20 @@ def test_drain_pending_stops_at_a_broken_queue() -> None:
 
 
 async def test_listen_messages_exits_when_reader_raises(
-    kernel: FakeKernel,
+    handle_message: AsyncMock,
     control: asyncio.Queue[CommandMessage],
     ui: asyncio.Queue[BatchableCommand],
 ) -> None:
     async def failing_reader(_queue: object) -> CommandMessage:
         raise OSError("queue closed")
 
-    await listen_messages(kernel, control, ui, failing_reader)
+    await listen_messages(handle_message, control, ui, failing_reader)
 
-    kernel.handle_message.assert_not_called()
+    handle_message.assert_not_called()
 
 
 async def test_listen_messages_survives_interrupted_read(
-    kernel: FakeKernel,
+    handle_message: AsyncMock,
     control: asyncio.Queue[CommandMessage],
     ui: asyncio.Queue[BatchableCommand],
 ) -> None:
@@ -272,15 +263,15 @@ async def test_listen_messages_survives_interrupted_read(
             raise result
         return result
 
-    await listen_messages(kernel, control, ui, interrupted_reader)
+    await listen_messages(handle_message, control, ui, interrupted_reader)
 
     # The dispatch after the EINTR proves the loop kept reading.
-    assert kernel.handle_message.await_count == 1
-    assert kernel.handle_message.await_args_list[-1].args == (cmd,)
+    assert handle_message.await_count == 1
+    assert handle_message.await_args_list[-1].args == (cmd,)
 
 
 async def test_listen_messages_merges_ui_updates(
-    kernel: FakeKernel,
+    handle_message: AsyncMock,
     control: asyncio.Queue[CommandMessage],
     ui: asyncio.Queue[BatchableCommand],
 ) -> None:
@@ -294,11 +285,11 @@ async def test_listen_messages_merges_ui_updates(
     ui.put_nowait(second)
     control.put_nowait(StopKernelCommand())
 
-    await listen_messages(kernel, control, ui, asyncio_queue_reader)
+    await listen_messages(handle_message, control, ui, asyncio_queue_reader)
 
     # Both UI updates merge into a single batched dispatch.
-    assert kernel.handle_message.await_count == 1
-    dispatched = kernel.handle_message.await_args_list[-1].args[0]
+    assert handle_message.await_count == 1
+    dispatched = handle_message.await_args_list[-1].args[0]
     assert isinstance(dispatched, UpdateUIElementCommand)
     assert dispatched.values == [2]
 

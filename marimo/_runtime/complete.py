@@ -24,7 +24,11 @@ from marimo._output.md import _md
 from marimo._runtime import dataflow
 from marimo._runtime.commands import CodeCompletionCommand
 from marimo._types.ids import RequestId
-from marimo._utils.docs import MarimoConverter, google_docstring_to_markdown
+from marimo._utils.docs import (
+    MarimoConverter,
+    google_docstring_to_markdown,
+    untyped_arg_names,
+)
 from marimo._utils.format_signature import format_signature
 from marimo._utils.rst_to_html import convert_rst_to_html
 
@@ -61,6 +65,7 @@ def _should_include_name(name: str, prefix: str) -> bool:
 
 
 DOC_CACHE_SIZE = 200
+_SIGNATURE_PREVIEW_LINES = 6
 # Characters that trigger the completion list when the prefix is empty.
 #
 # `.` triggers attribute completions and `/` triggers file-path completions.
@@ -110,50 +115,52 @@ def _build_docstring_cached(
     param_types: tuple[tuple[str, str], ...] = (),
 ) -> str:
     """Builds the docstring that includes signatures and body."""
-    if not signature_strings:
-        # handle modules, keywords, etc.
-        if completion_type == "module":
-            signature_text = "module " + completion_name
-        elif completion_type == "keyword":
-            signature_text = "keyword " + completion_name
-        else:
-            signature_text = ""
-    else:
-        merged_sig = "\n\n".join(
-            [
-                format_signature(
-                    (
-                        "def "
-                        if completion_type == "function"
-                        else "class "
-                        if completion_type == "class"
-                        else ""
-                    ),
-                    s,
-                )
-                for s in signature_strings
-            ]
-        )
-        signature_text = _md(
-            f"```python3\n{merged_sig}\n```",
-            apply_markdown_class=False,
-        ).text
-
-    body_converted = (
+    signature = _render_signatures(
+        completion_type, completion_name, signature_strings
+    )
+    body = (
         _convert_docstring_to_markdown(raw_body, dict(param_types))
         if raw_body
         else ""
     )
 
-    if signature_text and body_converted:
-        docstring = signature_text + "\n\n" + body_converted
+    return "\n\n".join(filter(None, (signature, body, init_docstring)))
+
+
+def _render_signatures(
+    kind: str, name: str, signatures: tuple[str, ...]
+) -> str:
+    if not signatures:
+        return f"{kind} {name}" if kind in ("module", "keyword") else ""
+
+    def highlight(code: str) -> str:
+        return _md(f"```python3\n{code}\n```", apply_markdown_class=False).text
+
+    prefix = {"function": "def ", "class": "class "}.get(kind, "")
+    formatted = [format_signature(prefix, s) for s in signatures]
+    code = "\n\n".join(formatted)
+    if code.count("\n") < _SIGNATURE_PREVIEW_LINES:
+        return highlight(code)
+
+    preview = formatted[0]
+    if preview.count("\n") >= _SIGNATURE_PREVIEW_LINES:
+        preview = f"{prefix}{name}(…)"
+        label = (
+            "Show full signature"
+            if len(signatures) == 1
+            else f"Show all {len(signatures)} signatures"
+        )
     else:
-        docstring = signature_text + body_converted
+        code = "\n\n".join(formatted[1:])
+        count = len(formatted) - 1
+        label = "1 more overload" if count == 1 else f"{count} more overloads"
 
-    if init_docstring:
-        docstring += "\n\n" + init_docstring
-
-    return docstring
+    return (
+        highlight(preview)
+        + f'<details class="signature-overflow"><summary>{label}</summary>'
+        + highlight(code)
+        + "</details>"
+    )
 
 
 doc_convert = MarimoConverter()
@@ -217,15 +224,18 @@ def _convert_docstring_to_markdown(
 
 def _param_types_from_signatures(
     signatures: list[jedi.api.classes.Signature],
+    names: Collection[str],
 ) -> dict[str, str]:
-    """Extract parameter type hints from a Jedi signature."""
-    if not signatures:
+    """Extract type hints from a Jedi signature for the parameters in `names`."""
+    if not names or not signatures:
         return {}
     params = getattr(signatures[0], "params", None)
     if not params:
         return {}
     param_types: dict[str, str] = {}
     for param in params:
+        if param.name not in names:
+            continue
         try:
             type_hint = cast(str, param.get_type_hint())
         # Jedi may not be able to resolve every parameter's type hint.
@@ -247,7 +257,17 @@ def _get_docstring(completion: jedi.api.classes.BaseName) -> str:
     try:
         signature_objects = completion.get_signatures()
         signature_strings = tuple(s.to_string() for s in signature_objects)
-        param_types = _param_types_from_signatures(signature_objects)
+        # Only the Google converter reads param types, and inferring them is
+        # most of the cost of building docs.
+        param_types = (
+            _param_types_from_signatures(
+                signature_objects, untyped_arg_names(raw_body)
+            )
+            if signature_objects
+            and raw_body
+            and doc_convert.can_convert(raw_body)
+            else {}
+        )
         sorted_param_types = sorted(param_types.items())
     except Exception:
         LOGGER.debug("Maybe failed getting signature for %s", completion.name)

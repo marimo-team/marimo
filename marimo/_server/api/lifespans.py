@@ -29,7 +29,11 @@ from marimo._server.utils import initialize_mimetypes
 from marimo._server.uvicorn_utils import close_uvicorn
 from marimo._server.workspace import NEW_FILE
 from marimo._session.model import SessionMode
-from marimo._utils.asyncio_utils import cancel_and_wait, supervised_task
+from marimo._utils.asyncio_utils import (
+    cancel_and_wait,
+    running_task,
+    supervised_task,
+)
 from marimo._utils.subprocess import cancel_pending_reaps
 
 if TYPE_CHECKING:
@@ -159,26 +163,30 @@ async def mcp(app: Starlette) -> AsyncIterator[None]:
 @contextlib.asynccontextmanager
 async def open_browser(app: Starlette) -> AsyncIterator[None]:
     state = AppState.from_app(app)
-    if not state.headless:
-        url = _startup_url(state)
-        user_config = state.config_manager.get_config()
-        browser = user_config.server.browser
+    if state.headless:
+        yield
+        return
 
-        def open_and_log() -> None:
-            try:
-                open_url_in_browser(browser, url)
-            except Exception as e:
-                LOGGER.warning("Failed to open the browser: %s", e)
+    url = _startup_url(state)
+    browser = state.config_manager.get_config().server.browser
+    server = state.server
 
-        def launch() -> None:
-            # Browser discovery can block for a long time on a stalled
-            # desktop (seen in WSL). Keep it off the event loop.
+    def open_and_log() -> None:
+        try:
+            open_url_in_browser(browser, url)
+        except Exception as e:
+            LOGGER.warning("Failed to open the browser: %s", e)
+
+    async def launch_when_listening() -> None:
+        # Uvicorn binds the listener after all ASGI startup hooks finish.
+        while not server.started:  # noqa: ASYNC110 (Uvicorn exposes no readiness event)
+            await asyncio.sleep(0.02)
+        if not server.should_exit:
+            # Desktop browser discovery can block even during shutdown.
             threading.Thread(target=open_and_log, daemon=True).start()
 
-        # Wait 20ms for the server to start and then open the browser, but this
-        # function must complete
-        asyncio.get_running_loop().call_later(0.02, launch)
-    yield
+    async with running_task(launch_when_listening()):
+        yield
 
 
 @contextlib.asynccontextmanager

@@ -15,10 +15,15 @@ const wire = (schema: Schema.Top): Representation =>
     .representation;
 
 /** The Python type for the few shapes a request part or a response takes. */
-function type(representation: Representation): string {
+function type(
+  representation: Representation,
+  local?: ReadonlySet<string>,
+): string {
   switch (representation._tag) {
     case "Reference":
-      return `protocol.${representation.$ref}`;
+      return local?.has(representation.$ref)
+        ? representation.$ref
+        : `protocol.${representation.$ref}`;
     case "String":
       return "str";
     case "Null":
@@ -36,7 +41,10 @@ interface Field {
 }
 
 /** The fields of a request part, required ones first as msgspec needs. */
-function fields(schema: Schema.Top | undefined): ReadonlyArray<Field> {
+function fields(
+  schema: Schema.Top | undefined,
+  local?: ReadonlySet<string>,
+): ReadonlyArray<Field> {
   if (schema === undefined) {
     return [];
   }
@@ -50,15 +58,12 @@ function fields(schema: Schema.Top | undefined): ReadonlyArray<Field> {
       return {
         name: name.replaceAll("-", "_"),
         wire: name,
-        type: type(signature.type),
+        type: type(signature.type, local),
         optional: signature.isOptional,
       };
     })
     .toSorted((a, b) => Number(a.optional) - Number(b.optional));
 }
-
-const problemName = (schema: Schema.Top): string =>
-  type(wire(schema)).replace(/^protocol\./, "");
 
 // Widest first, so an operation is described by the widest set it declares.
 const problemSets = Object.entries({
@@ -67,22 +72,25 @@ const problemSets = Object.entries({
 })
   .map(([name, union]) => ({
     name: `${name}Problem`,
-    members: union.members.map(problemName),
+    members: union.members.map((schema) => type(wire(schema))),
   }))
   .toSorted((a, b) => b.members.length - a.members.length);
 
 /** Problems as the widest named set among them and the rest. */
-function union(problems: ReadonlyArray<string>, except?: string): string {
+export function problemUnion(
+  problems: ReadonlyArray<string>,
+  except?: string,
+): string {
   const within = problemSets.find(
     ({ name, members }) =>
       name !== except && members.every((member) => problems.includes(member)),
   );
-  return [
-    ...(within ? [within.name] : []),
-    ...problems
-      .filter((problem) => !within?.members.includes(problem))
-      .map((problem) => `protocol.${problem}`),
-  ].join(" | ");
+  return (
+    [
+      ...(within ? [within.name] : []),
+      ...problems.filter((problem) => !within?.members.includes(problem)),
+    ].join(" | ") || "Never"
+  );
 }
 
 interface Operation {
@@ -99,7 +107,7 @@ interface Operation {
   readonly headers: ReadonlyArray<Field>;
   readonly body: string | undefined;
   readonly success: string;
-  readonly problems: string;
+  readonly problems: ReadonlyArray<string>;
 }
 
 const title = (name: string) => name[0].toUpperCase() + name.slice(1);
@@ -125,8 +133,10 @@ function part(name: string, members: ReadonlyArray<Field>): string {
   return `class ${name}(msgspec.Struct, frozen=True):\n${indent(lines.join("\n"), 1)}\n`;
 }
 
-function operation(op: Operation): string {
-  const self = `${op.group}.${op.name}`;
+export function operation(
+  op: Operation,
+  self = `${op.group}.${op.name}`,
+): string {
   return [
     `class ${op.name}:`,
     indent(
@@ -149,7 +159,7 @@ function operation(op: Operation): string {
           1,
         ),
         "",
-        `Result: TypeAlias = result.Result[${op.success}, ${op.problems}]`,
+        `Result: TypeAlias = result.Result[${op.success}, ${problemUnion(op.problems)}]`,
       ].join("\n"),
       1,
     ),
@@ -158,11 +168,9 @@ function operation(op: Operation): string {
 }
 
 /** Write the module for the endpoints that `reflect` visits. */
-export function calls(
-  reflect: (visit: Parameters<typeof HttpApi.reflect>[1]) => void,
-  options: { readonly command: string },
-): string {
-  const { command } = options;
+type Reflect = (visit: Parameters<typeof HttpApi.reflect>[1]) => void;
+
+export function operations(reflect: Reflect, local?: ReadonlySet<string>) {
   const groups = new Map<string, Array<Operation>>();
   const collect: Parameters<typeof HttpApi.reflect>[1] = {
     onGroup: ({ group }) => {
@@ -181,7 +189,7 @@ export function calls(
         return;
       }
       const bodies = [...endpoint.payload.values()].flatMap(({ schemas }) =>
-        [...schemas].map((schema) => type(wire(schema))),
+        [...schemas].map((schema) => type(wire(schema), local)),
       );
       if (bodies.length > 1) {
         throw new Error(`${endpoint.identifier} takes more than one body`);
@@ -189,7 +197,7 @@ export function calls(
       const replies = new Map<string, Array<number>>();
       for (const [status, schemas] of successes) {
         for (const schema of schemas) {
-          const body = type(wire(schema));
+          const body = type(wire(schema), local);
           replies.set(body, [...(replies.get(body) ?? []), status]);
         }
       }
@@ -203,8 +211,8 @@ export function calls(
         status: statuses.length === 1 ? statuses[0] : undefined,
         method: endpoint.method,
         path: endpoint.path.replaceAll(/:(\w+)/g, "{$1}"),
-        params: fields(endpoint.params),
-        headers: fields(endpoint.headers),
+        params: fields(endpoint.params, local),
+        headers: fields(endpoint.headers, local),
         body: bodies[0],
         // A handler names the status only where it has one to choose.
         success:
@@ -217,15 +225,25 @@ export function calls(
                 )
                 .join(" | "),
         // The endpoint's own problems, without those its middleware answers with.
-        problems: union([...endpoint.error].map(problemName)),
+        problems: [...endpoint.error].map((schema) =>
+          type(wire(schema), local),
+        ),
       });
     },
   };
   reflect(collect);
 
-  const served = [...groups]
+  return [...groups]
     .map(([name, operations]) => ({ name, operations }))
     .filter(({ operations }) => operations.length > 0);
+}
+
+export function calls(
+  reflect: Reflect,
+  options: { readonly command: string },
+): string {
+  const { command } = options;
+  const served = operations(reflect);
   const all = served.flatMap(({ name, operations }) =>
     operations.map((op) => `${name}.${op.name}`),
   );
@@ -241,7 +259,7 @@ from __future__ import annotations
 from typing import (
     Final,
     Generic,
-    Literal,
+    Literal,${served.some(({ operations }) => operations.some((op) => op.problems.length === 0)) ? "\n    Never," : ""}
     Protocol,
     TypeAlias,
     TypeVar,
@@ -258,7 +276,10 @@ _ContextT_contra = TypeVar("_ContextT_contra", contravariant=True)
 
 ${problemSets
   .toReversed()
-  .map(({ name, members }) => `${name}: TypeAlias = ${union(members, name)}`)
+  .map(
+    ({ name, members }) =>
+      `${name}: TypeAlias = ${problemUnion(members, name)}`,
+  )
   .join("\n")}
 
 ${served
@@ -267,7 +288,7 @@ ${served
       `class ${name}:`,
       indent(
         [
-          ...operations.map(operation),
+          ...operations.map((op) => operation(op)),
           "class Handlers(Protocol[_ContextT_contra]):",
           indent(
             operations
@@ -300,7 +321,7 @@ _T = TypeVar("_T")
 _E = TypeVar("_E")
 
 
-def _answered(
+def answered(
     status: int, outcome: result.Result[_T, _E]
 ) -> result.Result[tuple[int, _T], _E]:
     if outcome.ok:
@@ -325,7 +346,7 @@ ${indent(
           `case ${name}.${op.name}.Call():\n    return ${
             op.status === undefined
               ? `await self._${name.toLowerCase()}.${op.handler}(call, context)`
-              : `_answered(${op.status}, await self._${name.toLowerCase()}.${op.handler}(call, context))`
+              : `answered(${op.status}, await self._${name.toLowerCase()}.${op.handler}(call, context))`
           }`,
       ),
     )

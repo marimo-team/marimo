@@ -3,6 +3,10 @@
 import { FileTextIcon } from "lucide-react";
 import React from "react";
 import { ClearButton } from "@/components/buttons/clear-button";
+import {
+  type CellLogChunks,
+  LOG_CHUNK_SIZE,
+} from "@/core/cells/cell-log-chunks";
 import { useCellLogs } from "@/core/cells/cells";
 import { useCellActions } from "@/core/cells/actions";
 import {
@@ -16,7 +20,7 @@ import { PanelEmptyState } from "./empty-state";
 
 interface Props {
   className?: string;
-  logs: CellLog[];
+  logs: CellLogChunks;
 }
 
 const LogsPanel: React.FC = () => {
@@ -52,7 +56,6 @@ const LogsPanel: React.FC = () => {
 export default LogsPanel;
 
 export const LogViewer: React.FC<Props> = ({ logs, className }) => {
-  const hover = "opacity-70 group-hover:bg-(--gray-3) group-hover:opacity-100";
   return (
     <div className={cn("flex flex-col", className)}>
       <pre className="grid text-xs font-mono gap-1 whitespace-break-spaces font-semibold align-left">
@@ -60,21 +63,34 @@ export const LogViewer: React.FC<Props> = ({ logs, className }) => {
           className="grid grid-cols-[30px_1fr]"
           style={{ whiteSpace: "pre-wrap" }}
         >
-          {logs.map((log, index) => (
-            <div key={index} className="contents group">
-              <span className={cn(hover, "text-right col-span-1 py-1 pr-1")}>
-                {index + 1}
-              </span>
-              <span className={cn(hover, "px-2 flex gap-x-1.5 py-1 flex-wrap")}>
-                {formatLog(log)}
-              </span>
-            </div>
+          {logs.map((chunk, index) => (
+            <LogRows key={index} logs={chunk} offset={index * LOG_CHUNK_SIZE} />
           ))}
         </div>
       </pre>
     </div>
   );
 };
+
+const LogRows = React.memo(function LogRows({
+  logs,
+  offset,
+}: {
+  logs: readonly CellLog[];
+  offset: number;
+}) {
+  const hover = "opacity-70 group-hover:bg-(--gray-3) group-hover:opacity-100";
+  return logs.map((log, index) => (
+    <div key={index} className="contents group">
+      <span className={cn(hover, "text-right col-span-1 py-1 pr-1")}>
+        {offset + index + 1}
+      </span>
+      <span className={cn(hover, "px-2 flex gap-x-1.5 py-1 flex-wrap")}>
+        {formatLog(log)}
+      </span>
+    </div>
+  ));
+});
 
 function formatLog(log: CellLog) {
   const timestamp = formatLogTimestamp(log.timestamp);

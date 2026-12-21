@@ -35,8 +35,10 @@ from marimo._session.file_change_handler import (
 )
 from marimo._session.notebook import AppFileManager
 from marimo._types.ids import CellId_t
+from tests.utils import assert_call_counts
 
 if TYPE_CHECKING:
+    from contextlib import AbstractContextManager
     from pathlib import Path
 
 
@@ -581,6 +583,91 @@ def test_reload_advances_version_monotonically(tmp_path: Path) -> None:
     afm.reload()
     after_second = afm.app.cell_manager.document.version
     assert after_second > after_first
+
+
+def _notebook(codes: list[str]) -> str:
+    return "import marimo\napp = marimo.App()\n" + "".join(
+        f"\n@app.cell\ndef _():\n    {code}\n    return\n" for code in codes
+    )
+
+
+def _changed_on_disk(
+    tmp_path: Path, before: list[str], after: str
+) -> AppFileManager:
+    """A manager loaded from `before`, whose file now holds `after`."""
+    test_file = tmp_path / "test.py"
+    test_file.write_text(_notebook(before))
+    afm = AppFileManager(filename=str(test_file))
+    test_file.write_text(after)
+    return afm
+
+
+def _compile_budget(count: int) -> AbstractContextManager[None]:
+    return assert_call_counts(
+        {"marimo._ast.cell_manager.ir_cell_factory": count}
+    )
+
+
+@pytest.mark.parametrize("size", [10, 500])
+def test_reload_compiles_only_changed_cells(tmp_path: Path, size: int) -> None:
+    codes = [f"x_{i} = {i}" for i in range(size)]
+    edited = list(codes)
+    edited[size // 2] = "y = 0"
+    for after, compiles in (
+        (codes, 0),
+        (edited, 1),
+        (["y = 0", *codes], 1),
+    ):
+        afm = _changed_on_disk(tmp_path, codes, _notebook(after))
+        with _compile_budget(compiles):
+            afm.reload()
+
+
+def test_reload_compiles_every_cell_under_debugger(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DEBUGPY_RUNNING", "1")
+    codes = ["x = 1", "y = 2"]
+    afm = _changed_on_disk(tmp_path, codes, _notebook(codes))
+    with _compile_budget(len(codes)):
+        afm.reload()
+
+
+def test_reload_compiles_inserted_cells_under_their_ids(
+    tmp_path: Path,
+) -> None:
+    codes = ["x = 1", "y = 2"]
+    afm = _changed_on_disk(tmp_path, codes, _notebook(["z = 0", *codes]))
+    afm.reload()
+    for cell_id, cell in afm.app.cell_manager.valid_cells():
+        assert cell._cell.cell_id == cell_id
+
+
+@pytest.mark.parametrize(
+    "content", ["", _notebook([])], ids=["empty_file", "no_cells"]
+)
+def test_reload_to_no_cells_keeps_the_closest_id(
+    tmp_path: Path, content: str
+) -> None:
+    afm = _changed_on_disk(tmp_path, ["x = 1", "pass"], content)
+    *_, closest = afm.app.cell_manager.cell_ids()
+    afm.reload()
+    assert list(afm.app.cell_manager.cell_ids()) == [closest]
+
+
+def test_reload_matches_cells_on_compiled_code(tmp_path: Path) -> None:
+    # Compiling replaces the non-breaking space, so the first cell's code
+    # still matches the edited file's first cell, not its new twin.
+    test_file = tmp_path / "test.md"
+    test_file.write_text("```python {.marimo}\nb\u00a0= 1\n```\n")
+    afm = AppFileManager(filename=str(test_file))
+    [before] = afm.app.cell_manager.cell_ids()
+    test_file.write_text(
+        "```python {.marimo}\nb\u00a0= 1\n```\n\n"
+        "```python {.marimo}\nb = 1\n```\n"
+    )
+    afm.reload()
+    assert next(iter(afm.app.cell_manager.cell_ids())) == before
 
 
 async def test_file_change_coordinator_preserves_document_identity(

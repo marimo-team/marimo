@@ -5,9 +5,10 @@ import copy
 import json
 import os
 import re
+import tempfile
 from functools import cached_property, lru_cache
 from pathlib import Path
-from typing import Annotated, Any, cast, get_args, get_origin
+from typing import TYPE_CHECKING, Annotated, Any, cast, get_args, get_origin
 
 import msgspec
 
@@ -37,6 +38,7 @@ from marimo._config.reader import (
     ConfigReader,
     allowlist_script_config,
     find_nearest_pyproject_toml,
+    find_project_config,
     get_marimo_config_from_pyproject_dict,
     read_marimo_config,
     read_pyproject_marimo_config,
@@ -55,14 +57,17 @@ from marimo._config.secrets import (
     remove_secret_placeholders,
 )
 from marimo._config.settings import GLOBAL_SETTINGS
+from marimo._config.store import ConfigStore
 from marimo._config.utils import (
     drop_none_values,
-    get_or_create_user_config_path,
     get_user_config_path,
     is_trusted_user_config_path,
 )
 
 LOGGER = _loggers.marimo_logger()
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 def _validate_config(resolved: ResolvedConfig) -> None:
@@ -117,8 +122,8 @@ def get_default_config_manager(
 
     Args:
         current_path: The current path of the notebook, or a directory.
-        If the current path is a notebook, the config manager will read the
-        project configuration from the notebook following PEP 723.
+        Notebook paths supply script metadata and contextual dotenv defaults.
+        Project configuration is discovered from the working directory.
     """
     # Current path should be the notebook file
     # If it's not known, use the current working directory
@@ -127,7 +132,7 @@ def get_default_config_manager(
 
     return MarimoConfigManager(
         UserConfigStore(),
-        PyprojectConfigReader(current_path),
+        ProjectConfigReader(current_path, search_path=os.getcwd()),
         ScriptConfigReader(current_path),
         EnvVarReader(deprecated=True),
         EnvVarReader(),
@@ -139,7 +144,7 @@ def get_default_config_manager(
 class MarimoConfigManager:
     def __init__(
         self,
-        user_config_mgr: UserConfigStore,
+        user_config_mgr: ConfigStore,
         *partials: ConfigReader,
     ) -> None:
         self.user_config_mgr = user_config_mgr
@@ -153,6 +158,22 @@ class MarimoConfigManager:
         self.security_partials = tuple(
             p for p in partials if isinstance(p, SecurityConfigReader)
         )
+
+    @property
+    def stores(self) -> dict[str, ConfigStore]:
+        stores: dict[str, ConfigStore] = {}
+        for reader in (
+            self.user_config_mgr,
+            *self.partials,
+            *self.security_partials,
+        ):
+            if isinstance(reader, ConfigStore):
+                if reader.id in stores:
+                    raise ValueError(
+                        f"Duplicate configuration source ID: {reader.id}"
+                    )
+                stores[reader.id] = reader
+        return stores
 
     # Convenience methods for common access patterns
 
@@ -291,31 +312,31 @@ class MarimoConfigManager:
         )
 
 
-class PyprojectConfigReader(ConfigReader):
-    """Read `tool.marimo` settings from the nearest `pyproject.toml`."""
+class ProjectConfigReader(ConfigReader):
+    """Read settings from the nearest project configuration file."""
 
-    def __init__(self, start_path: str) -> None:
+    def __init__(
+        self, start_path: str, *, search_path: str | None = None
+    ) -> None:
         self.start_path = start_path
-        self.pyproject_path = find_nearest_pyproject_toml(start_path)
+        self.config_path = find_project_config(search_path or start_path)
 
     @property
     def source(self) -> ConfigSource:
-        return (
-            self.pyproject_path
-            if self.pyproject_path is not None
-            else "default"
-        )
+        return self.config_path if self.config_path is not None else "default"
 
     @property
     def _dotenv_root(self) -> Path:
         """Directory that relative `dotenv` paths resolve against.
 
-        Standalone notebooks (such as sandboxed ones) have no
-        pyproject.toml to anchor on, so they fall back to the directory
-        holding the notebook.
+        Use the selected config directory, falling back to the nearest
+        pyproject or the notebook directory for script metadata.
         """
-        if self.pyproject_path is not None:
-            return self.pyproject_path.parent
+        if self.config_path is not None:
+            return self.config_path.parent
+        pyproject_path = find_nearest_pyproject_toml(self.start_path)
+        if pyproject_path is not None:
+            return pyproject_path.parent
         start_path = Path(self.start_path)
         return start_path if start_path.is_dir() else start_path.parent
 
@@ -326,10 +347,12 @@ class PyprojectConfigReader(ConfigReader):
     @lru_cache(maxsize=2)  # noqa: B019
     def _read_config(self) -> PartialMarimoConfig:
         try:
+            if self.config_path is None:
+                return {}
             project_config = (
-                read_pyproject_marimo_config(self.pyproject_path)
-                if self.pyproject_path is not None
-                else None
+                read_marimo_config(str(self.config_path))
+                if self.config_path.name == "marimo.toml"
+                else read_pyproject_marimo_config(self.config_path)
             )
             if project_config is None:
                 return {}
@@ -337,7 +360,7 @@ class PyprojectConfigReader(ConfigReader):
             project_config = self._resolve_dotenv(project_config)
             project_config = self._resolve_custom_css(project_config)
             project_config = self._resolve_vimrc(project_config)
-            # pyproject.toml is honoured as written apart from trust anchors.
+            # Project configuration is honoured apart from trust anchors.
             # Opening a notebook inside a project already means trusting that
             # project, so an allowlist here adds little protection.
             project_config = strip_untrusted_config(project_config)
@@ -356,7 +379,7 @@ class PyprojectConfigReader(ConfigReader):
     def _resolve_pythonpath(
         self, config: PartialMarimoConfig
     ) -> PartialMarimoConfig:
-        if self.pyproject_path is None:
+        if self.config_path is None:
             return config
 
         if "runtime" not in config:
@@ -371,7 +394,7 @@ class PyprojectConfigReader(ConfigReader):
             return config
 
         resolved_pythonpath = [
-            str((self.pyproject_path.parent / path).absolute())
+            str((self.config_path.parent / path).absolute())
             for path in pythonpath
         ]
         return {
@@ -401,7 +424,7 @@ class PyprojectConfigReader(ConfigReader):
     def _resolve_custom_css(
         self, config: PartialMarimoConfig
     ) -> PartialMarimoConfig:
-        if self.pyproject_path is None:
+        if self.config_path is None:
             return config
 
         if "display" not in config:
@@ -423,7 +446,7 @@ class PyprojectConfigReader(ConfigReader):
                 )
                 continue
             resolved_custom_css.append(
-                str((self.pyproject_path.parent / expanded_path).absolute())
+                str((self.config_path.parent / expanded_path).absolute())
             )
         return {
             **config,
@@ -433,7 +456,7 @@ class PyprojectConfigReader(ConfigReader):
     def _resolve_vimrc(
         self, config: PartialMarimoConfig
     ) -> PartialMarimoConfig:
-        if self.pyproject_path is None:
+        if self.config_path is None:
             return config
 
         if "keymap" not in config:
@@ -445,7 +468,7 @@ class PyprojectConfigReader(ConfigReader):
         if not isinstance(vimrc, str):
             return config
 
-        resolved_vimrc = str((self.pyproject_path.parent / vimrc).absolute())
+        resolved_vimrc = str((self.config_path.parent / vimrc).absolute())
         return {
             **config,
             "keymap": {**keymap, "vimrc": resolved_vimrc},
@@ -621,9 +644,9 @@ class ScriptConfigReader(ConfigReader):
             if marimo_config is None:
                 return {}
 
-            marimo_config = PyprojectConfigReader(
-                self.filename
-            )._resolve_dotenv(marimo_config)
+            marimo_config = ProjectConfigReader(self.filename)._resolve_dotenv(
+                marimo_config
+            )
 
             # PEP 723 script metadata cannot anchor cache-signing trust.
             marimo_config = strip_untrusted_config(marimo_config)
@@ -641,11 +664,42 @@ class ScriptConfigReader(ConfigReader):
         return marimo_config
 
 
-class UserConfigStore(ConfigReader):
+class UserConfigStore(ConfigStore):
     """Read and write the user configuration"""
 
-    def __init__(self, *, create_if_missing: bool = True) -> None:
-        self.create_if_missing = create_if_missing
+    supports_null = False
+
+    def __init__(self) -> None:
+        super().__init__(source_id="user", label="User configuration")
+
+    def edit(
+        self,
+        edit: Callable[[PartialMarimoConfig], None],
+        *,
+        request_id: str | None = None,
+        paths: tuple[ConfigPath, ...] = (),
+    ) -> None:
+        import tomlkit
+
+        path = Path(self.get_config_path()).resolve()
+        try:
+            document = tomlkit.parse(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            document = tomlkit.document()
+        edit(document)
+        serialized = tomlkit.dumps(document)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor, temporary = tempfile.mkstemp(dir=path.parent)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                if path.exists():
+                    os.chmod(temporary, path.stat().st_mode & 0o777)
+                stream.write(serialized)
+            os.replace(temporary, path)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+        self.changed(request_id, paths)
 
     @property
     def source(self) -> ConfigSource:
@@ -692,18 +746,12 @@ class UserConfigStore(ConfigReader):
         drop_none_values(merged)
         serialized = tomlkit.dumps(merged, sort_keys=True)
 
+        Path(config_path).parent.mkdir(parents=True, exist_ok=True)
         with open(config_path, "w", encoding="utf-8") as f:
             f.write(serialized)
 
+        self.changed()
         return validated_config
-
-    def save_config_if_missing(self) -> None:
-        try:
-            config_path = self.get_config_path()
-            if not os.path.exists(config_path):
-                self.save_config(DEFAULT_CONFIG)
-        except Exception as e:
-            LOGGER.warning("Failed to save config: %s", e)
 
     def read(self) -> PartialMarimoConfig:
         """Read explicit user settings without applying defaults or masking."""
@@ -730,11 +778,14 @@ class UserConfigStore(ConfigReader):
             return {}
 
     def get_config_path(self) -> str:
-        if self.create_if_missing:
-            return get_or_create_user_config_path()
         from marimo._utils.xdg import marimo_config_path
 
-        return get_user_config_path() or str(marimo_config_path())
+        try:
+            path = get_user_config_path()
+        except OSError as e:
+            LOGGER.warning("Could not search for user configuration: %s", e)
+            path = None
+        return path or str(marimo_config_path())
 
     def _load_config(self, path: str) -> PartialMarimoConfig:
         """Read and sanitize a file, returning empty settings only if it is missing."""
@@ -774,14 +825,17 @@ def _contextual_defaults(reader: ConfigReader) -> PartialMarimoConfig:
     if isinstance(reader, ScriptConfigReader):
         if reader.filename is None:
             return {}
-        project = PyprojectConfigReader(reader.filename)
-    elif isinstance(reader, PyprojectConfigReader):
-        project = reader
+        start_path = Path(reader.filename)
+    elif isinstance(reader, ProjectConfigReader):
+        start_path = Path(reader.start_path)
     else:
         return {}
 
-    root = project._dotenv_root
-    if project.pyproject_path is None and _is_home_directory(root):
+    pyproject_path = find_nearest_pyproject_toml(start_path)
+    root = start_path if start_path.is_dir() else start_path.parent
+    if pyproject_path is not None:
+        root = pyproject_path.parent
+    if pyproject_path is None and _is_home_directory(root):
         # Avoid exposing ~/.env merely because a workspace opened at home.
         return {}
     dotenv = (root / ".env").absolute()

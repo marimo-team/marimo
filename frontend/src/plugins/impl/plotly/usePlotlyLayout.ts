@@ -1,6 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { usePrevious } from "@uidotdev/usehooks";
 import { dequal as isEqual } from "dequal";
 import type * as Plotly from "plotly.js";
 import { useEffect, useRef, useState } from "react";
@@ -120,7 +119,6 @@ export function computeLayoutUpdate(
 interface UsePlotlyLayoutOptions {
   originalFigure: Figure;
   initialValue?: Partial<Plotly.Layout>;
-  isScriptLoaded?: boolean;
 }
 
 interface UsePlotlyLayoutResult {
@@ -142,46 +140,41 @@ interface UsePlotlyLayoutResult {
 export function usePlotlyLayout({
   originalFigure,
   initialValue,
-  isScriptLoaded = true,
 }: UsePlotlyLayoutOptions): UsePlotlyLayoutResult {
   const [figure, setFigure] = useState(() => {
     // We clone the figure since Plotly mutates the figure in place
     return structuredClone(originalFigure);
   });
 
-  // Track the previous figure to detect trace type changes
-  const prevFigureRef = useRef(figure);
+  const previousFigure = useRef(originalFigure);
 
   const [layout, setLayout] = useState<Partial<Plotly.Layout>>(() => {
     return {
       ...createInitialLayout(figure),
-      // Override with persisted values (dragmode, xaxis, yaxis)
-      ...initialValue,
+      ...Objects.pick(initialValue ?? {}, PERSISTED_LAYOUT_KEYS),
     };
   });
 
   // Update figure and layout when originalFigure changes
   useEffect(() => {
+    const previous = previousFigure.current;
+    if (previous === originalFigure) {
+      return;
+    }
+    previousFigure.current = originalFigure;
     const nextFigure = structuredClone(originalFigure);
-    const prevFig = prevFigureRef.current;
-    prevFigureRef.current = nextFigure;
     setFigure(nextFigure);
     // Start with the new figure's layout, then only preserve user-interaction
     // values (dragmode, xaxis, yaxis) from the previous layout.
     // We don't want to preserve other properties like `shapes` from the previous
     // layout, as they should be fully controlled by the figure prop.
     // When trace types change, axis settings are reset to avoid distortion (#5898).
-    setLayout((prev) => computeLayoutOnFigureChange(nextFigure, prevFig, prev));
-  }, [originalFigure, isScriptLoaded]);
-
-  const prevFigure = usePrevious(figure) ?? figure;
-
-  // Sync layout when figure.layout changes
-  useEffect(() => {
-    setLayout((prev) =>
-      computeLayoutUpdate(figure.layout, prevFigure.layout, prev),
-    );
-  }, [figure.layout, prevFigure.layout]);
+    setLayout((prev) => {
+      const layout = computeLayoutOnFigureChange(nextFigure, previous, prev);
+      // Plotly mutates rendered axes during zoom. Compare against the input spec.
+      return computeLayoutUpdate(nextFigure.layout, previous.layout, layout);
+    });
+  }, [originalFigure]);
 
   const handleReset = () => {
     const nextFigure = structuredClone(originalFigure);

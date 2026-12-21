@@ -2,12 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { requestId } from "@/__tests__/branded";
 import type { DataSourceDiscoveryResult } from "@/core/kernel/messages";
-import { connectionAtom } from "@/core/network/connection";
+import { MockExecutions } from "@/__mocks__/executions";
 import { store } from "@/core/state/jotai";
-import { ConnectionState } from "@/core/session/types";
 import {
   fetchDataSourceDiscovery,
-  invalidateDataSourceDiscovery,
   isDetectedSourceConnected,
   matchesDiscoveryGroup,
   type DetectedDataSource,
@@ -29,15 +27,15 @@ function source(
 }
 
 describe("fetchDataSourceDiscovery", () => {
-  beforeEach(() => {
-    // Discovery waits for the session's websocket connection to be open
-    // before requesting, so it doesn't race a still-connecting session.
-    store.set(connectionAtom, { state: ConnectionState.OPEN });
+  beforeEach(({ task }) => {
+    MockExecutions.seed(store, [], {
+      ...MockExecutions.runtime(),
+      id: task.id,
+    });
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
-    invalidateDataSourceDiscovery();
   });
 
   it("shares a single in-flight request across concurrent callers", async () => {
@@ -54,13 +52,13 @@ describe("fetchDataSourceDiscovery", () => {
     expect(request).toHaveBeenCalledTimes(1);
   });
 
-  it("re-runs discovery after the cache is invalidated", async () => {
+  it("re-runs discovery after the runtime changes", async () => {
     const request = vi
       .spyOn(DiscoverDataSources, "request")
       .mockResolvedValue({ request_id: requestId("request-id"), sources: [] });
 
     await fetchDataSourceDiscovery();
-    invalidateDataSourceDiscovery();
+    MockExecutions.seed(store, [], MockExecutions.runtime());
     await fetchDataSourceDiscovery();
 
     expect(request).toHaveBeenCalledTimes(2);
@@ -97,7 +95,7 @@ describe("fetchDataSourceDiscovery", () => {
 
     const staleResult = fetchDataSourceDiscovery().catch((error) => error);
     await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
-    invalidateDataSourceDiscovery();
+    MockExecutions.seed(store, [], MockExecutions.runtime());
     await fetchDataSourceDiscovery();
 
     rejectFirstRequest?.(new Error("stale request failed"));

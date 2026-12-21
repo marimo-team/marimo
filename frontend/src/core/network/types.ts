@@ -1,4 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import type { ConfigurationChange } from "@marimo-team/client/protocol";
 import type { components, paths } from "@marimo-team/marimo-api";
 
 export type schemas = components["schemas"];
@@ -85,7 +86,6 @@ export type ListDataSourceConnectionRequest =
 export type DiscoverDataSourcesRequest = schemas["DiscoverDataSourcesRequest"];
 export type ValidateSQLRequest = schemas["ValidateSQLRequest"];
 export type DebugCellRequest = schemas["DebugCellRequest"];
-export type SetBreakpointsRequest = schemas["SetBreakpointsRequest"];
 export type ReadCodeResponse = schemas["ReadCodeResponse"];
 export type RecentFilesResponse = schemas["RecentFilesResponse"];
 export type RenameNotebookRequest = schemas["RenameNotebookRequest"];
@@ -163,7 +163,7 @@ export interface EditRequests {
   sendShutdown: () => Promise<null>;
   sendFormat: (request: FormatCellsRequest) => Promise<FormatResponse>;
   sendCodeCompletionRequest: (request: CodeCompletionRequest) => Promise<null>;
-  saveUserConfig: (request: SaveUserConfigurationRequest) => Promise<null>;
+  saveUserConfig: (changes: ConfigurationChange[]) => Promise<null>;
   saveAppConfig: (request: SaveAppConfigurationRequest) => Promise<null>;
   sendRestart: () => Promise<null>;
   sendInstallMissingPackages: (
@@ -186,7 +186,6 @@ export interface EditRequests {
   // Debugger
   sendPdbReply: (request: schemas["PdbInputReplyRequest"]) => Promise<null>;
   sendPdb: (request: DebugCellRequest) => Promise<null>;
-  sendSetBreakpoints: (request: SetBreakpointsRequest) => Promise<null>;
   // File explorer requests
   getFileRoots: () => Promise<FileRootsResponse>;
   sendListFiles: (request: FileListRequest) => Promise<FileListResponse>;

@@ -21,7 +21,6 @@ from marimo._messaging.notification import ModelLifecycleNotification
 from marimo._output.utils import uri_encode_component
 from marimo._schemas.notebook import NotebookV1
 from marimo._schemas.session import NotebookSessionV1
-from marimo._server.tokens import SkewProtectionToken
 from marimo._session.model import SessionMode
 from marimo._session.notebook import read_css_file, read_html_head_file
 from marimo._utils.versions import is_editable
@@ -30,6 +29,7 @@ from marimo._version import __version__
 if TYPE_CHECKING:
     from marimo._runtime.layout.layout import LayoutConfig
     from marimo._server.api.endpoints.assets import LspWorkspace
+    from marimo._server.tokens import SkewProtectionToken
 
 
 MOUNT_CONFIG_TEMPLATE = "'{{ mount_config }}'"
@@ -113,7 +113,7 @@ def _render_page_config(
     cwd: str | None = None,
     lsp_workspace: LspWorkspace | None = None,
     mode: Literal["edit", "home", "read", "gallery"],
-    server_token: SkewProtectionToken,
+    server_token: SkewProtectionToken | str,
     user_config: MarimoConfig | PartialMarimoConfig,
     config_overrides: PartialMarimoConfig,
     app_config: _AppConfig | None,
@@ -549,7 +549,7 @@ def wasm_notebook_template(
         filename="notebook.py",
         default_title=parse_title(filename),
         mode="edit" if mode == "edit" else "read",
-        server_token=SkewProtectionToken("unused"),
+        server_token="unused",
         user_config=user_config,
         config_overrides=config_overrides,
         app_config=app_config,

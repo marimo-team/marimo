@@ -1,5 +1,7 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import type { CellId } from "./ids";
+
 /**
  * Table of contents outline.
  */
@@ -14,14 +16,8 @@ export interface OutlineItem {
    * render this instead of the plain-text `name`.
    */
   html?: string;
-  /**
-   * Locator of the item.
-   *
-   * If `id` is provided, the item is located by #id.
-   *
-   * If `path` is provided, the item is located by xpath.
-   */
-  by: { id: string } | { path: string };
+  /** The heading's ID, if present. Otherwise, match by name and level. */
+  id?: string;
   /**
    * The level of the item.
    * h1 -> 1
@@ -33,4 +29,8 @@ export interface OutlineItem {
 
 export interface Outline {
   items: OutlineItem[];
+}
+
+export interface NotebookOutlineItem extends OutlineItem {
+  cellId: CellId;
 }

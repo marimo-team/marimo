@@ -44,11 +44,14 @@ export const ChartSkeleton: React.FC<Props> = ({ seed, width, height }) => {
   const barWidth = width / numBars;
   const heights = generateHeights({ numBars, maxHeight: height - 15, seed });
   return (
-    <div className="flex items-end gap-px pb-2" style={{ width, height }}>
+    <div
+      className="flex items-end gap-px pb-2"
+      style={{ width, height, contentVisibility: "auto" }}
+    >
       {heights.map((barHeight, index) => (
         <div
           key={index}
-          className="bg-(--slate-5) animate-pulse"
+          className="bg-(--slate-5)"
           style={{ width: barWidth - 2, height: barHeight }}
         />
       ))}

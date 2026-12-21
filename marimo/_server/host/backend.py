@@ -101,7 +101,8 @@ class SessionBackend(SessionConsumer):
         observe: Observe,
         sink: Sink,
         document_changed: Callable[[bool], None] | None = None,
-        session_attached: Callable[[], None] | None = None,
+        session_attached: Callable[[protocol.RuntimeId, Session], None]
+        | None = None,
         session_detached: Callable[[Session], None] | None = None,
         *,
         cell_order: Callable[[], Sequence[str]] = tuple,
@@ -489,10 +490,13 @@ class SessionBackend(SessionConsumer):
         kernel = self._kernel
         if kernel is None:
             return
+        if kernel.session is session:
+            return
         kernel.session = session
-        if self._session_attached is not None:
-            self._session_attached()
-        self._observe(be.Running(kernel.runtime_id, __version__))
+        with self._sink.deferred():
+            if self._session_attached is not None:
+                self._session_attached(kernel.runtime_id, session)
+            self._observe(be.Running(kernel.runtime_id, __version__))
 
     def on_detach(self) -> None:
         """Report session closure and release any waiting run."""

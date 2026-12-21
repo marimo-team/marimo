@@ -1,20 +1,29 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
-import pickle
 import queue
 from unittest.mock import Mock, patch
 
+import msgspec
 import pytest
 
 from marimo._config.config import DEFAULT_CONFIG
-from marimo._runtime.commands import AppMetadata, StopKernelCommand
+from marimo._messaging.types import KernelMessage
+from marimo._runtime.commands import (
+    AppMetadata,
+    CodeCompletionCommand,
+    CommandMessage,
+    StopKernelCommand,
+    UpdateUIElementCommand,
+)
 from marimo._session.app_host.commands import (
     Channel,
     CreateKernelCmd,
     KernelCreatedResponse,
     StopKernelCmd,
     decode_mgmt_response,
+    encode_kernel_command,
+    encode_stream_message,
 )
 from marimo._session.app_host.main import (
     _handle_command,
@@ -74,33 +83,43 @@ class TestHandleCommand:
         return info, queues
 
     def _make_cmd_socket(
-        self, session_id: str, channel: Channel, payload: object
+        self,
+        session_id: str,
+        channel: Channel,
+        payload: CommandMessage | str,
     ) -> Mock:
         sock = Mock()
         sock.recv_multipart.return_value = [
             session_id.encode(),
             channel.value,
-            pickle.dumps(payload),
+            encode_kernel_command(payload),
         ]
         return sock
 
     def test_routes_to_control_queue(self) -> None:
         info, queues = self._make_kernel_info()
-        sock = self._make_cmd_socket("s1", Channel.CONTROL, "ctrl_payload")
+        payload = StopKernelCommand()
+        sock = self._make_cmd_socket("s1", Channel.CONTROL, payload)
         _handle_command(sock, {"s1": info})
-        assert queues.control.get_nowait() == "ctrl_payload"
+        assert queues.control.get_nowait() == payload
 
     def test_routes_to_ui_element_queue(self) -> None:
         info, queues = self._make_kernel_info()
-        sock = self._make_cmd_socket("s1", Channel.UI_ELEMENT, "ui_payload")
+        payload = UpdateUIElementCommand(
+            object_ids=["ui"], values=[1], token="token"
+        )
+        sock = self._make_cmd_socket("s1", Channel.UI_ELEMENT, payload)
         _handle_command(sock, {"s1": info})
-        assert queues.ui_element.get_nowait() == "ui_payload"
+        assert queues.ui_element.get_nowait() == payload
 
     def test_routes_to_completion_queue(self) -> None:
         info, queues = self._make_kernel_info()
-        sock = self._make_cmd_socket("s1", Channel.COMPLETION, "comp_payload")
+        payload = CodeCompletionCommand(
+            id="request", document="x", cell_id="cell"
+        )
+        sock = self._make_cmd_socket("s1", Channel.COMPLETION, payload)
         _handle_command(sock, {"s1": info})
-        assert queues.completion.get_nowait() == "comp_payload"
+        assert queues.completion.get_nowait() == payload
 
     def test_routes_to_input_queue(self) -> None:
         info, queues = self._make_kernel_info()
@@ -110,20 +129,106 @@ class TestHandleCommand:
 
     def test_drops_command_for_unknown_session(self) -> None:
         """No error when session_id is not in the registry."""
-        sock = self._make_cmd_socket("unknown", Channel.CONTROL, "payload")
+        sock = self._make_cmd_socket(
+            "unknown", Channel.CONTROL, StopKernelCommand()
+        )
         _handle_command(sock, {})  # empty registry
 
-    def test_unknown_channel_raises_value_error(self) -> None:
-        """Unknown channel bytes raise ValueError from Channel enum."""
-        info, _ = self._make_kernel_info()
+    def test_drops_unknown_channel(self) -> None:
+        info, queues = self._make_kernel_info()
         sock = Mock()
         sock.recv_multipart.return_value = [
             b"s1",
             b"bogus",
-            pickle.dumps("payload"),
+            b"payload",
         ]
-        with pytest.raises(ValueError):
+        _handle_command(sock, {"s1": info})
+        assert queues.control.empty()
+        assert queues.ui_element.empty()
+        assert queues.completion.empty()
+        assert queues.input.empty()
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            b"",
+            b"\xc1",
+            b"\xdb\xff\xff\xff\xff",
+            b'{"type":"stop-kernel"}',
+            b"cos\nsystem\n(S'id'\ntR.",
+            b"\x80\x05\x95\x00\x00\x00\x00\x00\x00\x00\x00.",
+        ],
+    )
+    def test_rejects_non_msgpack_payload(self, payload: bytes) -> None:
+        info, queues = self._make_kernel_info()
+        sock = Mock()
+        sock.recv_multipart.return_value = [
+            b"s1",
+            Channel.CONTROL.value,
+            payload,
+        ]
+        _handle_command(sock, {"s1": info})
+        assert queues.control.empty()
+
+    def test_drops_type_confused_payload(self) -> None:
+        info, queues = self._make_kernel_info()
+        sock = Mock()
+        sock.recv_multipart.return_value = [
+            b"s1",
+            Channel.CONTROL.value,
+            msgspec.msgpack.encode("input-only"),
+        ]
+        _handle_command(sock, {"s1": info})
+        assert queues.control.empty()
+
+    @pytest.mark.parametrize(
+        "frames",
+        [
+            [],
+            [b"s1"],
+            [b"s1", Channel.CONTROL.value],
+            [b"s1", Channel.CONTROL.value, b"payload", b"extra"],
+            [b"\xff", Channel.CONTROL.value, b"payload"],
+        ],
+    )
+    def test_drops_malformed_frames(self, frames: list[bytes]) -> None:
+        info, queues = self._make_kernel_info()
+        sock = Mock()
+        sock.recv_multipart.return_value = frames
+        _handle_command(sock, {"s1": info})
+        assert queues.control.empty()
+
+    def test_deeply_nested_payload_remains_schema_bounded(self) -> None:
+        info, queues = self._make_kernel_info()
+        deeply_nested = (
+            b"\x82\xa4type\xabstop-kernel\xa1x" + b"\x91" * 10_000 + b"\xc0"
+        )
+        sock = Mock()
+        sock.recv_multipart.return_value = [
+            b"s1",
+            Channel.CONTROL.value,
+            deeply_nested,
+        ]
+
+        _handle_command(sock, {"s1": info})
+        if not queues.control.empty():
+            assert isinstance(queues.control.get_nowait(), StopKernelCommand)
+
+    def test_recovers_from_decoder_recursion_error(self) -> None:
+        info, queues = self._make_kernel_info()
+        sock = self._make_cmd_socket(
+            "s1", Channel.CONTROL, StopKernelCommand()
+        )
+
+        with patch(
+            "marimo._session.app_host.main.decode_kernel_command",
+            side_effect=[RecursionError, StopKernelCommand()],
+        ):
             _handle_command(sock, {"s1": info})
+            assert queues.control.empty()
+            _handle_command(sock, {"s1": info})
+
+        assert isinstance(queues.control.get_nowait(), StopKernelCommand)
 
 
 @pytest.mark.requires("zmq")
@@ -188,13 +293,14 @@ class TestStreamCollectorLoop:
         outbox: queue.Queue[object] = queue.Queue()
         stream_socket = Mock()
 
-        outbox.put(("s1", "hello"))
+        message = KernelMessage(b"hello")
+        outbox.put(("s1", message))
         outbox.put(None)  # stop sentinel
 
         _stream_collector_loop(outbox, stream_socket)
 
         stream_socket.send_multipart.assert_called_once_with(
-            [b"s1", pickle.dumps("hello")]
+            [b"s1", encode_stream_message(message)]
         )
 
     def test_stops_on_none_sentinel(self) -> None:
@@ -214,18 +320,20 @@ class TestStreamCollectorLoop:
             None,
         ]
 
-        outbox.put(("s1", "msg1"))
-        outbox.put(("s2", "msg2"))
+        message1 = KernelMessage(b"msg1")
+        message2 = KernelMessage(b"msg2")
+        outbox.put(("s1", message1))
+        outbox.put(("s2", message2))
         outbox.put(None)
 
         _stream_collector_loop(outbox, stream_socket)
 
         assert stream_socket.send_multipart.call_count == 2
         stream_socket.send_multipart.assert_any_call(
-            [b"s1", pickle.dumps("msg1")]
+            [b"s1", encode_stream_message(message1)]
         )
         stream_socket.send_multipart.assert_any_call(
-            [b"s2", pickle.dumps("msg2")]
+            [b"s2", encode_stream_message(message2)]
         )
 
 

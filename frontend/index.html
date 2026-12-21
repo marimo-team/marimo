@@ -21,6 +21,13 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.json" />
 
+    <style>
+      /* Keep this inline so the scroll lock's zero gap does not restyle the notebook. */
+      body {
+        --removed-body-scroll-bar-size: 0px;
+      }
+    </style>
+
     <script data-marimo="true">
       function __resizeIframe(obj) {
         const scrollbarHeight = 20; // Max between windows, mac, and linux

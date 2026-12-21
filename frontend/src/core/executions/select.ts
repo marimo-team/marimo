@@ -13,6 +13,16 @@ export type CellRunStatus = "idle" | "queued" | "running";
 /** How a cell's last completed execution ended. */
 export type CellOutcome = Protocol.ExecutionOutcome["kind"];
 
+/** The label for a cancelled execution, using the timing retained by the host. */
+export function cancellationLabel(record: Protocol.Execution) {
+  if (startedAtOf(record) !== null) {
+    return "Interrupted";
+  }
+  return record.created_at === null
+    ? "Cancelled"
+    : "Cancelled before execution";
+}
+
 export interface CellExecutionView {
   readonly status: CellRunStatus;
   /** Whether a cell it depends on is disabled, so it cannot run. */
@@ -20,6 +30,7 @@ export interface CellExecutionView {
   readonly shownBlock: "current" | "stale" | null;
   /** Null until the cell completes once, and while it runs again. */
   readonly outcome: CellOutcome | null;
+  readonly cancellationLabel: ReturnType<typeof cancellationLabel> | null;
   /**
    * Whether the notebook's runtime produced the cell's result.
    *
@@ -184,6 +195,23 @@ function awaited(inputs: CellExecutionInputs, id: Protocol.CellId): boolean {
   );
 }
 
+// The list is fixed when the run is accepted and can outlive a run snapshot.
+const requestedCellSets = new WeakMap<
+  readonly Protocol.CellId[],
+  ReadonlySet<Protocol.CellId>
+>();
+
+function requestedCellSet(
+  cellIds: readonly Protocol.CellId[],
+): ReadonlySet<Protocol.CellId> {
+  let index = requestedCellSets.get(cellIds);
+  if (index === undefined) {
+    index = new Set(cellIds);
+    requestedCellSets.set(cellIds, index);
+  }
+  return index;
+}
+
 export function awaitingRun(
   runs: Executions["runs"],
   id: Protocol.CellId,
@@ -194,7 +222,7 @@ export function awaitingRun(
       run.state.status !== "completed" &&
       run.id !== planned &&
       run.origin.kind === "cells" &&
-      run.origin.cell_ids.includes(id)
+      requestedCellSet(run.origin.cell_ids).has(id)
     ) {
       return true;
     }
@@ -244,16 +272,31 @@ export function executionView({
   }
   const settled = status === "idle";
   const duration = settled ? (resultTiming?.duration ?? null) : null;
+  const outcome = settled && result !== null ? outcomeOf(result) : null;
   return {
     status,
     blocked,
     shownBlock: blocked ? "current" : shownBlocked ? "stale" : null,
-    outcome: settled && result !== null ? outcomeOf(result) : null,
+    outcome,
+    cancellationLabel:
+      result && outcome === "cancelled" ? cancellationLabel(result) : null,
     live:
       result === null || runtimeId === null || result.runtime_id === runtimeId,
     startedAt,
     duration,
   };
+}
+
+/** Whether a running execution has at least one input prompt awaiting a reply. */
+export function isWaitingForInput(execution: Execution): boolean {
+  if (execution.record.state.status === "running") {
+    for (const item of execution.items.values()) {
+      if (item.kind === "input" && item.status === "pending") {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 /** Executions the host has not completed, cells and scratch alike. */

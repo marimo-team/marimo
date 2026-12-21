@@ -58,6 +58,8 @@ async def test_signal_handler_lifespan_in_worker_thread() -> None:
 async def test_browser_launch_does_not_block_event_loop_or_lifespan() -> None:
     state = MagicMock()
     state.headless = False
+    state.server.started = True
+    state.server.should_exit = False
     state.config_manager.get_config.return_value = MarimoConfig()
     loop = asyncio.get_running_loop()
     started = asyncio.Event()
@@ -92,6 +94,33 @@ async def test_browser_launch_does_not_block_event_loop_or_lifespan() -> None:
             threads[0].join(timeout=1)
 
     launch.assert_called_once_with("default", "http://localhost:2718")
+
+
+async def test_browser_waits_until_server_is_listening() -> None:
+    state = MagicMock()
+    state.headless = False
+    state.server.started = False
+    state.server.should_exit = False
+    loop = asyncio.get_running_loop()
+    opened = asyncio.Event()
+
+    with (
+        patch.object(lifespans.AppState, "from_app", return_value=state),
+        patch.object(
+            lifespans, "_startup_url", return_value="http://localhost"
+        ),
+        patch.object(
+            lifespans,
+            "open_url_in_browser",
+            side_effect=lambda *_: loop.call_soon_threadsafe(opened.set),
+        ) as launch,
+    ):
+        async with lifespans.open_browser(MagicMock()):
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(opened.wait(), timeout=0.1)
+            state.server.started = True
+            await asyncio.wait_for(opened.wait(), timeout=1)
+        launch.assert_called_once()
 
 
 async def test_cleanup_mcp_task_disconnects_client() -> None:

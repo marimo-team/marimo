@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import quote
 
 import msgspec
+from starlette.background import BackgroundTask
 from starlette.responses import Response
 from starlette.routing import Route
 
@@ -21,6 +22,7 @@ from marimo._core.handlers import (
     HostHandlers,
     NotebookHandlers,
     dispatch,
+    dispatch_mutation,
 )
 from marimo._core.result import Ok
 from marimo._messaging.notification import ConsumerCapabilities
@@ -28,6 +30,11 @@ from marimo._runtime.commands import HTTPRequest
 from marimo._server.api.auth import TOKEN_QUERY_PARAM
 from marimo._server.api.deps import AppState, AppStateBase
 from marimo._server.api.utils import format_url_host, open_url_in_browser
+from marimo._server.configuration import reconfigure_services
+from marimo._server.extensions import api as extensions
+from marimo._server.extensions.configuration import (
+    _generated as configuration_api,
+)
 from marimo._server.host.auth import bearer_matches
 from marimo._server.tokens import AuthToken
 from marimo._types.ids import ConsumerId
@@ -42,6 +49,8 @@ if TYPE_CHECKING:
 
 LOGGER = _loggers.marimo_logger()
 api = protocol.api
+_Operation = api.Operation | extensions.Operation
+_OPERATIONS = (*api.OPERATIONS, *extensions.OPERATIONS)
 
 # The operations a host's catalog serves, which the editor does not.
 _CATALOG: tuple[api.Operation, ...] = (
@@ -212,10 +221,24 @@ def _open_quietly(browser: str, url: str) -> None:
         LOGGER.warning("Could not open the notebook in a browser: %s", e)
 
 
+async def serve_extension(
+    call: extensions.Call, host: HostContext
+) -> Response:
+    """Dispatch a decoded notebook extension call and encode its reply."""
+    status, body = await dispatch_mutation(
+        host.mutations,
+        call,
+        notebook_id=call.params.notebook_id,
+        key=call.headers.idempotency_key,
+        handle=lambda: extensions.handle(call, host.bridge),
+    )
+    return _response(status, body)
+
+
 def _endpoint(
-    operation: api.Operation,
+    operation: _Operation,
 ) -> Callable[[Request], Awaitable[Response]]:
-    kind: type[api.Call] = operation.Call
+    kind: type[api.Call | extensions.Call] = operation.Call
 
     async def handle(request: Request) -> Response:
         # Assemble the call from the request's parts, the shape the client
@@ -233,19 +256,22 @@ def _endpoint(
                 return problem(
                     "invalid-request", "This operation takes no body"
                 )
-            call: api.Call = msgspec.convert(parts, type=kind)
+            call: api.Call | extensions.Call = msgspec.convert(
+                parts, type=kind
+            )
         except msgspec.DecodeError as e:
             return problem("invalid-request", str(e))
         host = _context(request)
-        session = AppState(request).get_current_session()
-        notebook_id = request.path_params.get("notebook_id")
-        status, body = await dispatch(
-            host.mutations,
-            host.api,
-            call,
-            ServerContext(
+        retry = (
+            host.mutations.remembered(call.headers.idempotency_key) is not None
+        )
+        if isinstance(call, extensions.Call):
+            response = await serve_extension(call, host)
+        else:
+            session = AppState(request).get_current_session()
+            notebook_id = request.path_params.get("notebook_id")
+            context = ServerContext(
                 request=_submitting_request(request),
-                # Only the notebook's own editor can answer a prompt.
                 allow_input=(
                     session is not None
                     and notebook_id is not None
@@ -253,9 +279,27 @@ def _endpoint(
                     is session
                 ),
                 app=request.app,
-            ),
-        )
-        return _response(status, body)
+            )
+            status, body = await dispatch(
+                host.mutations, host.api, call, context
+            )
+            response = _response(status, body)
+        if (
+            response.status_code == 200
+            and not retry
+            and isinstance(call, configuration_api.Call)
+            and call.body.changes
+        ):
+            manager = (
+                await host.bridge.extensions(call.params.notebook_id)
+            ).config_manager
+            assert manager is not None
+            response.background = BackgroundTask(
+                reconfigure_services,
+                manager.get_config(hide_secrets=False),
+                AppState(request).session_manager,
+            )
+        return response
 
     return handle
 
@@ -279,7 +323,7 @@ def operation_routes() -> list[Route]:
     """Serve each operation at its path in the spec."""
     return [
         Route(operation.PATH, _endpoint(operation), methods=[operation.METHOD])
-        for operation in api.OPERATIONS
+        for operation in _OPERATIONS
     ]
 
 
@@ -291,13 +335,13 @@ def editor_notebook_routes(prefix: str) -> list[Route]:
             _editor_endpoint(operation),
             methods=[operation.METHOD],
         )
-        for operation in api.OPERATIONS
+        for operation in _OPERATIONS
         if operation not in _CATALOG
     ]
 
 
 def _editor_endpoint(
-    operation: api.Operation,
+    operation: _Operation,
 ) -> Callable[[Request], Awaitable[Response]]:
     serve = _endpoint(operation)
 
@@ -318,7 +362,7 @@ def _editor_endpoint(
     return handle
 
 
-def _connection_may_call(request: Request, operation: api.Operation) -> bool:
+def _connection_may_call(request: Request, operation: _Operation) -> bool:
     """Whether the connection may issue this notebook operation.
 
     Host commands are system-originated, so enforce connection capabilities
@@ -330,6 +374,10 @@ def _connection_may_call(request: Request, operation: api.Operation) -> bool:
         return True
     session = app_state.get_current_session()
     if session is None:
+        return False
+    if operation in extensions.OPERATIONS and session is not _context(
+        request
+    ).bridge.session_for_notebook(request.path_params["notebook_id"]):
         return False
     consumer = session.room.get_consumer(ConsumerId(session_id))
     capabilities = (

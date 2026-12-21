@@ -15,11 +15,10 @@ import json
 import subprocess
 import sys
 import tempfile
+import tomllib
 from importlib.metadata import version
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
-
-import tomllib
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -69,8 +68,10 @@ async def check_round_trip(scenario: Scenario) -> None:
     from pydantic_ai.ui.vercel_ai import VercelAIAdapter
     from pydantic_ai.ui.vercel_ai.request_types import SubmitMessage
 
-    from marimo._ai._pydantic_ai_utils import convert_to_pydantic_messages
-    from marimo._plugins.ui._impl.chat.chat import AI_SDK_VERSION
+    from marimo._ai._pydantic_ai_utils import (
+        AI_SDK_VERSION,
+        convert_to_pydantic_messages,
+    )
 
     async def respond(
         messages: list[ModelMessage], _info: AgentInfo
