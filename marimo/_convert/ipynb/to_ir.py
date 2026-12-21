@@ -131,12 +131,21 @@ def _strip_paragraph_tags(source: str) -> str:
         removals.append((m.start(), m.end(), "\n"))
     removals.sort(key=lambda t: t[0], reverse=True)
 
-    for start, end, replacement in removals:
-        source = source[:start] + replacement + source[end:]
-
-    # Clean up excessive blank lines introduced by replacements
-    source = re.sub(r"\n{3,}", "\n\n", source)
-    return source.strip()
+    # Use original offsets for both tag replacements and fenced blocks.
+    parts: list[str] = []
+    cursor = 0
+    for start, end in [*protected, (len(source), len(source))]:
+        prose: list[str] = []
+        while removals and removals[-1][0] < start:
+            tag_start, tag_end, replacement = removals.pop()
+            prose.append(source[cursor:tag_start])
+            prose.append(replacement)
+            cursor = tag_end
+        prose.append(source[cursor:start])
+        parts.append(re.sub(r"\n{3,}", "\n\n", "".join(prose)))
+        parts.append(source[start:end])
+        cursor = end
+    return "".join(parts).strip()
 
 
 CellsTransform = Callable[[list[CodeCell]], list[CodeCell]]
@@ -1534,6 +1543,8 @@ def convert_from_ipynb_to_notebook_ir(
                 "md_prefix", DEFAULT_MARKDOWN_PREFIX
             )
             source = markdown_to_marimo(source, prefix=md_prefix)
+        elif cell["cell_type"] == "raw":
+            source = "\n".join(f"# {line}" for line in source.splitlines())
         elif inline_meta is None:
             # Eagerly find PEP 723 metadata, first match wins
             inline_meta, source = extract_inline_meta(source)

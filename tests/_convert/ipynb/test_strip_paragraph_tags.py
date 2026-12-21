@@ -86,6 +86,17 @@ class TestStripParagraphTags:
         assert "<p>Intro" not in result
         assert "<p>Outro" not in result
 
+    def test_blank_lines_preserved_only_inside_fences(self) -> None:
+        backticks = "```python\na\n\n\nb\n```"
+        tildes = "~~~html\n<p>example</p>\n\n\n\nmore\n~~~"
+        source = (
+            f"<p>Before</p>\n\n{backticks}\n\n\n"
+            f"<p>Between</p>\n\n{tildes}\n<p>After</p>"
+        )
+        assert _strip_paragraph_tags(source) == (
+            f"Before\n\n{backticks}\n\nBetween\n\n{tildes}\nAfter"
+        )
+
     def test_multiline_paragraph(self) -> None:
         source = "<p>\nLine 1\nLine 2\n</p>"
         result = _strip_paragraph_tags(source)
