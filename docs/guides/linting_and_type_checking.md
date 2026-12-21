@@ -150,12 +150,10 @@ it in another. Here is what changes in the saved file.
 ```
 
 Review the annotations in the saved file and run your type checker.
-If marimo cannot determine a variable's type, it leaves the corresponding
-cell parameter unannotated.
 
-When the inference is not picked up, add an explicit annotation to the variable
-where you define it. This annotation takes precedence over inference and
-propagates with inference off. For instance:
+If marimo cannot infer the type, annotate the variable where you define it.
+This annotation takes precedence over inference and propagates with
+inference off. For instance:
 
 ```python title="Cell 1"
 values: list[float] = [1.0, 2.0, 3.0]
