@@ -608,9 +608,37 @@ export class OverridingHotkeyProvider extends HotkeyProvider {
 const MODIFIER_RE = /^(cmd|ctrl|alt|shift|meta|mod)$/i;
 
 /**
+ * The order the shortcut recorder emits modifiers in
+ * (see `keyboard-shortcuts.tsx`): Meta/Cmd, Ctrl, Alt, Shift.
+ * Modifier order does not matter when a keypress is matched, but it does
+ * when two shortcuts are compared as strings (e.g. by the duplicate
+ * shortcut checker), so it is normalized to this order.
+ */
+const MODIFIER_ORDER = ["mod", "cmd", "meta", "ctrl", "alt", "shift"];
+
+/**
+ * Put modifiers in their canonical order, keeping the base key last.
+ * e.g. "Shift-Ctrl-z" → "Ctrl-Shift-z"
+ */
+function orderModifiers(parts: string[]): string[] {
+  const modifiers = parts.filter((part) => MODIFIER_RE.test(part));
+  if (modifiers.length < 2) {
+    return parts;
+  }
+  const ordered = [...modifiers].sort(
+    (a, b) =>
+      MODIFIER_ORDER.indexOf(a.toLowerCase()) -
+      MODIFIER_ORDER.indexOf(b.toLowerCase()),
+  );
+  return [...ordered, ...parts.filter((part) => !MODIFIER_RE.test(part))];
+}
+
+/**
  * Capitalize multi-character base key names so they match the
- * casing that KeyboardEvent.key (and therefore CodeMirror) uses.
- * e.g. "Shift-enter" → "Shift-Enter", "Cmd-backspace" → "Cmd-Backspace"
+ * casing that KeyboardEvent.key (and therefore CodeMirror) uses, and
+ * normalize modifier order.
+ * e.g. "Shift-enter" → "Shift-Enter", "Cmd-backspace" → "Cmd-Backspace",
+ * "Shift-Ctrl-z" → "Ctrl-Shift-z"
  */
 export function normalizeKeyString(key: string): string {
   const parts = key.split("-");
@@ -618,5 +646,5 @@ export function normalizeKeyString(key: string): string {
   if (last.length > 1 && !MODIFIER_RE.test(last)) {
     parts[parts.length - 1] = last.charAt(0).toUpperCase() + last.slice(1);
   }
-  return parts.join("-");
+  return orderModifiers(parts).join("-");
 }

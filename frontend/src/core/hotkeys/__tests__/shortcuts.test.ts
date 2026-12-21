@@ -167,6 +167,18 @@ describe("parseShortcut", () => {
     expect(parseShortcut("Ctrl+Shift+a")(event)).toBe(true);
     expect(parseShortcut("Ctrl+A")(event)).toBe(false);
   });
+
+  it("should recognize a shortcut that ends in + or -", () => {
+    const plusEvent = new KeyboardEvent("keydown", {
+      key: "+",
+      ctrlKey: true,
+      shiftKey: true,
+    });
+    expect(parseShortcut("Ctrl-Shift-+")(plusEvent)).toBe(true);
+
+    const minusEvent = new KeyboardEvent("keydown", { key: "-" });
+    expect(parseShortcut("-")(minusEvent)).toBe(true);
+  });
 });
 
 describe("duplicateWithCtrlModifier", () => {

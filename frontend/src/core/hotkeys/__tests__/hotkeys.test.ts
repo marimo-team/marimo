@@ -105,6 +105,13 @@ describe("normalizeKeyString", () => {
     expect(normalizeKeyString("Escape")).toBe("Escape");
     expect(normalizeKeyString("F12")).toBe("F12");
   });
+
+  it("should put modifiers in canonical order", () => {
+    expect(normalizeKeyString("Shift-Ctrl-z")).toBe("Ctrl-Shift-z");
+    expect(normalizeKeyString("Shift-Cmd-arrowUp")).toBe("Cmd-Shift-ArrowUp");
+    expect(normalizeKeyString("Shift-Alt-Ctrl-a")).toBe("Ctrl-Alt-Shift-a");
+    expect(normalizeKeyString("Shift-Mod-Enter")).toBe("Mod-Shift-Enter");
+  });
 });
 
 describe("OverridingHotkeyProvider", () => {

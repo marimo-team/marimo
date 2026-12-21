@@ -4,6 +4,7 @@ import {
   type Hotkey,
   type HotkeyAction,
   HotkeyProvider,
+  OverridingHotkeyProvider,
 } from "@/core/hotkeys/hotkeys";
 import {
   findDuplicateShortcuts,
@@ -227,6 +228,18 @@ describe("findDuplicateShortcuts", () => {
 
     expect(result.duplicates).toHaveLength(1);
     expect(result.duplicates[0].actions).toHaveLength(2);
+  });
+
+  it("should detect duplicates when the modifiers are in a different order", () => {
+    // "Shift-Cmd-z" is the same shortcut as the default "Cmd-Shift-z" for cell.redo
+    const provider = new OverridingHotkeyProvider(
+      { "cell.format": "Shift-Cmd-z" },
+      { platform: "mac" },
+    );
+    const result = findDuplicateShortcuts(provider);
+
+    expect(result.hasDuplicate("cell.format")).toBe(true);
+    expect(result.getDuplicatesFor("cell.format")).toContain("cell.redo");
   });
 
   it("getDuplicatesFor should return other actions with the same key", () => {

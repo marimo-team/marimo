@@ -129,8 +129,9 @@ export function parseShortcut(
     return () => false;
   }
 
-  const separator = shortcut.includes("+") ? "+" : "-";
-  const keys = shortcut.split(separator).map(normalizeKey);
+  // Split on any separator that is not the last character, so that a
+  // shortcut ending in `+` or `-` (e.g. "Ctrl-Shift-+") keeps its key.
+  const keys = shortcut.split(/[-+](?!$)/).map(normalizeKey);
   return (e: IKeyboardEvent) => areKeysPressed(keys, e);
 }
 
