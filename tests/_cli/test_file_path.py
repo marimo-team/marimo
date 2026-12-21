@@ -259,6 +259,7 @@ def test_github_issue_indented_fence_after_python_suite(
     [
         ("", '\nmo.md("""\n```sh\nls\n```\n""")\nx =\n'),
         ("", '\nmo.md("""\n```sh\nls\n```\n""")\nx = """\n'),
+        ("", '\nmo.md(f"""\n```sh\nls\n```\n""")\nx = """\n'),
         ("- Example:\n  ", '\n  mo.md("""\n  ```sh\n  ls\n  ```\n  """)\n  '),
     ],
 )
@@ -270,15 +271,18 @@ def test_github_issue_preserves_markdown_without_parsing_python(
     assert GitHubIssueReader._find_python_code_in_github_issue(body) == code
 
 
-def test_github_issue_ignores_traceback_repeating_unclosed_string() -> None:
-    code = '\nx = """\n'
-    body = f'''```python{code}```
+@pytest.mark.parametrize("line", ['x = """', 'x = f"""'])
+def test_github_issue_ignores_traceback_repeating_unclosed_string(
+    line: str,
+) -> None:
+    code = f"\n{line}\n"
+    body = f"""```python{code}```
 ```python
   File "example.py", line 2
-    x = """
+    {line}
         ^
 SyntaxError: unterminated triple-quoted string literal (detected at line 2)
-```'''
+```"""
 
     assert GitHubIssueReader._find_python_code_in_github_issue(body) == code
 

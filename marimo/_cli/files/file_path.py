@@ -145,9 +145,13 @@ class GitHubIssueReader(FileReader):
             return source.readline().lstrip(" \t")
 
         # Markdown cells can contain entire fenced blocks inside strings.
+        string_types = (
+            tokenize.STRING,
+            getattr(tokenize, "FSTRING_MIDDLE", None),
+        )
         try:
             for token in tokenize.generate_tokens(readline):
-                if token.type == tokenize.STRING and fence in token.string:
+                if token.type in string_types and fence in token.string:
                     # A traceback can echo an unmatched triple quote, making
                     # the source and the traceback look like one string.
                     if re.search(
