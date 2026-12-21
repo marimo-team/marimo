@@ -340,9 +340,8 @@ class Extractor:
         first_line = self.lines[node.body[0].lineno - 1]
         indent = first_line[: len(first_line) - len(first_line.lstrip())]
 
-        # Only indented suites can have trailing comment lines. An inline
-        # body has no indentation to distinguish it from the next cell.
-        if not has_return and col_offset == 0:
+        # An empty indentation prefix would also match the next cell.
+        if not has_return and indent:
             # Attempt to keep adding lines, and ensure it dedents to the correct
             # level
             new_end = end_lineno - 1
@@ -354,13 +353,13 @@ class Extractor:
                     continue
                 new_end -= 1
                 break
-            if new_end > end_lineno:
+            if new_end >= end_lineno:
                 trailing_code = "\n".join(
                     self.lines[end_lineno : new_end + 1]
                 ).rstrip()
                 if trailing_code:
                     cell_code += "\n" + trailing_code
-                end_lineno = new_end - 1
+                end_lineno = max(end_lineno, new_end - 1)
 
         if end_col_offset is None:
             end_col_offset = 0
@@ -865,6 +864,8 @@ def extract_offsets_post_colon(
         if token.type == token_types.OP and token.string == ":":
             break
 
+    assert token
+    colon_line = token.start[0]
     after_colon = next(tokens)
     assert after_colon
     if after_colon.type in (token_types.COMMENT, token_types.NEWLINE):
@@ -872,6 +873,9 @@ def extract_offsets_post_colon(
         return after_colon.start[0], 0
 
     line, column = after_colon.start
+    # A backslash continuation needs its indentation for dedenting the body.
+    if line > colon_line:
+        return line - 1, 0
     return line - 1, column
 
 

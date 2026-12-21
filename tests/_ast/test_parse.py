@@ -422,6 +422,39 @@ def _():
         assert notebook.cells[0].code == "print(café)  # body-note"
 
     @staticmethod
+    @pytest.mark.parametrize("separator", ["\n", ""])
+    def test_continued_body_keeps_trailing_comment(separator: str) -> None:
+        code = rf"""import marimo
+app = marimo.App()
+
+@app.cell
+def _(): \
+    print(42)
+    # important note
+{separator}@app.cell
+def _():
+    pass
+"""
+        notebook = parse_notebook(code)
+        assert notebook.cells[0].code == "print(42)\n# important note"
+
+    @staticmethod
+    def test_unindented_continuation_stops_before_next_cell() -> None:
+        code = r"""import marimo
+app = marimo.App()
+
+@app.cell
+def _(): \
+print(42)
+
+@app.cell
+def _():
+    pass
+"""
+        notebook = parse_notebook(code)
+        assert notebook.cells[0].code == "print(42)"
+
+    @staticmethod
     def test_inline_return_after_unicode() -> None:
         code = """import marimo
 app = marimo.App()
