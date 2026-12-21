@@ -101,9 +101,21 @@ class SessionEventBus:
         self,
         event_name: str,
         call: Callable[[SessionEventListener], None],
+        *,
+        required: SessionEventListener | None = None,
     ) -> None:
         """Dispatch a synchronous event to all listeners."""
-        for listener in list(self._listeners):
+        listeners = list(self._listeners)
+        if required is not None:
+            if not any(item is required for item in listeners):
+                raise RuntimeError(
+                    "The required session listener is not subscribed"
+                )
+            # Observers should only see commands the queue accepted.
+            call(required)
+        for listener in listeners:
+            if listener is required:
+                continue
             try:
                 call(listener)
             except Exception as e:
@@ -188,11 +200,14 @@ class SessionEventBus:
         session: Session,
         request: commands.CommandMessage,
         from_consumer_id: ConsumerId | None,
+        *,
+        required: SessionEventListener | None = None,
     ) -> None:
-        """Emit a received command event."""
+        """Propagate delivery errors from the required queue to the submitter."""
         self._emit(
             "received_command",
             lambda listener: listener.on_received_command(
                 session, request, from_consumer_id
             ),
+            required=required,
         )

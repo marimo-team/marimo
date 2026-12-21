@@ -22,6 +22,7 @@ from marimo import _loggers
 from marimo._messaging.types import NoopStream
 from marimo._runtime.params import QueryParams
 from marimo._server.codes import WebSocketCloseReason, WebSocketCodes
+from marimo._session.managers.ipc import KernelStartupError
 from marimo._session.model import ConnectionState, SessionMode
 from marimo._session.requests import InstantiateNotebookRequest
 
@@ -182,8 +183,20 @@ class SessionConnector:
         )
 
         await self.handler._prepare_session(new_session)
+        try:
+            self._instantiate(new_session)
+        except Exception as exc:
+            LOGGER.exception(
+                "Failed to initialize notebook session %s",
+                self.params.session_id,
+            )
+            # Reconnect skips initialization, so discard this failed startup.
+            self.handler.status = ConnectionState.CLOSED
+            self.manager.close_session(self.params.session_id)
+            raise KernelStartupError(
+                "Could not initialize the notebook."
+            ) from exc
         self._notify_kernel_ready(new_session)
-        self._instantiate(new_session)
 
     def _extract_query_params(self) -> QueryParams:
         """Read notebook parameters independently of stream options."""

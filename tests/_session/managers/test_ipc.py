@@ -397,9 +397,14 @@ class TestCloseKernel:
         cleanup.assert_called_once_with(manager.kernel_task)
 
     @pytest.mark.requires("zmq")
-    @pytest.mark.parametrize("returncode", [None, 0])
+    @pytest.mark.parametrize(
+        ("returncode", "closed"), [(None, False), (0, False), (None, True)]
+    )
     def test_close_without_kernel_receiver(
-        self, returncode: int | None, monkeypatch: pytest.MonkeyPatch
+        self,
+        returncode: int | None,
+        closed: bool,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         import zmq
 
@@ -424,6 +429,8 @@ class TestCloseKernel:
         manager.queue_manager = IPCQueueManagerImpl(ipc)
         manager._process.poll.return_value = returncode
         try:
+            if closed:
+                ipc.conn.control.socket.close()
             manager.close_kernel()
             assert ipc.conn.context.closed
             assert sent == (returncode is None)
