@@ -35,6 +35,14 @@ def split_source_lines(text: str, keepends: bool = False) -> list[str]:
     return lines
 
 
+def split_physical_lines(text: str, *, keepends: bool = False) -> list[str]:
+    """Split Python source without adding an empty line after a final newline."""
+    lines = split_source_lines(text, keepends=keepends)
+    if lines[-1] == "":
+        lines.pop()
+    return lines
+
+
 def _get_protected_lines(
     code: str, tokens: list[tokenize.TokenInfo]
 ) -> list[bool]:
