@@ -61,7 +61,9 @@ def test_cancel_marks_cancelled(
     assert sched.cancelled(cid) is False
     sched.cancel(cid)
     assert sched.cancelled(cid) is True
-    cell_mock.set_run_result_status.assert_called_with("cancelled")
+    cell_mock.set_run_result_status.assert_called_with(
+        "cancelled", cancelled_by=cid
+    )
 
 
 def test_requeue_for_rerun_moves_producer_ahead_of_queued_consumer(
