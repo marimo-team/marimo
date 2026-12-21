@@ -336,6 +336,45 @@ async def test_confirmed_write_survives_dependent_run_failure(
     assert current_model(host, notebook).state == confirmed.state
 
 
+async def test_mutating_write_response_leaves_snapshot_and_replay_unchanged(
+    host: Host,
+    notebook: Notebook,
+    runtime: protocol.RuntimeId,
+    backend: ScriptedBackend,
+) -> None:
+    model = slider()
+    notebook.observe(be.ModelPublished(runtime, model))
+    _, ready = host.events(notebook_id=notebook.id, kinds={"model"})
+    cursor = ready.event.id
+    assert isinstance(cursor, str)
+    live = subscribe_models(host, notebook)
+
+    response = asyncio.create_task(
+        notebook.write_model(
+            model.id,
+            protocol.ModelWriteRequest(state={"style": {"colors": ["blue"]}}),
+            request_id="edit",
+            request=None,
+        )
+    )
+    write = await asyncio.wait_for(backend.writes.get(), 2)
+    confirmed = protocol.ModelWriteResponse(state=write.state)
+    notebook.observe(be.ModelWriteResult(runtime, write.id, Ok(confirmed)))
+    reply = await asyncio.wait_for(response, 2)
+    style = reply.state["style"]
+    assert isinstance(style, dict)
+    colors = style["colors"]
+    assert isinstance(colors, list)
+    colors.append("green")
+
+    assert current_model(host, notebook).state["style"] == {"colors": ["blue"]}
+    assert names(live) == ["model.patched"]
+    patch, _ = host.events(cursor, notebook_id=notebook.id, kinds={"model"})
+    assert isinstance(patch.event, protocol.ModelPatchedEvent)
+    assert patch.event.record.state == {"style": {"colors": ["blue"]}}
+    assert live == [patch]
+
+
 async def test_concurrent_writes_follow_runtime_order(
     host: Host,
     notebook: Notebook,

@@ -888,7 +888,7 @@ class Notebook:
                 self._models[model.id] = model
                 self._publish(model, request_id)
             case be.ModelPatched(patch=patch):
-                self._patch_model(deepcopy(patch), request_id)
+                self._patch_model(patch, request_id)
             case be.ModelPosted(message=message):
                 if message.id in self._models:
                     self._publish(deepcopy(message), request_id)

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+from copy import deepcopy
 from typing import TYPE_CHECKING, Generic, TypeVar
 
 import msgspec
@@ -72,8 +73,9 @@ def apply_patch(
     model: protocol.Model, patch: protocol.ModelPatch
 ) -> tuple[protocol.Model, protocol.ModelPatch] | None:
     """Return the new snapshot record and only the fields that changed."""
+    # The backend or write caller can mutate nested values after publication.
     changed = {
-        key: value
+        key: deepcopy(value)
         for key, value in patch.state.items()
         if key not in model.state or not _same_value(model.state[key], value)
     }
