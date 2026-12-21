@@ -3,15 +3,17 @@ from __future__ import annotations
 
 import io
 import logging
+import sys
+import time
 from contextlib import contextmanager
 from logging.handlers import TimedRotatingFileHandler
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from marimo._utils.log_formatter import LogFormatter
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator
-    from pathlib import Path
 
 # This file manages and creates loggers used throughout marimo.
 #
@@ -42,7 +44,46 @@ _LOG_FORMATTER = LogFormatter(
 _LOGGERS: dict[str, logging.Logger] = {}
 
 
-class WindowsSafeRotatingFileHandler(TimedRotatingFileHandler):
+class _MarimoFileHandler(TimedRotatingFileHandler):
+    _retry_at: int = 0
+
+    def _open(self) -> io.TextIOWrapper:
+        try:
+            return super()._open()
+        except FileNotFoundError:
+            # The cache may have been cleared since uvicorn closed the stream.
+            Path(self.baseFilename).parent.mkdir(parents=True, exist_ok=True)
+            return super()._open()
+
+    def shouldRollover(self, record: logging.LogRecord) -> int:
+        if self._retry_at:
+            if time.time() < self._retry_at:
+                return False
+            self._retry_at = 0
+        return super().shouldRollover(record)
+
+    def doRollover(self) -> None:
+        rollover_at = self.rolloverAt
+        try:
+            # Rotation lists old backups before reopening the file.
+            Path(self.baseFilename).parent.mkdir(parents=True, exist_ok=True)
+            super().doRollover()
+        except PermissionError:
+            # Python 3.15 can advance rolloverAt before the rename succeeds.
+            # Retry the original interval so the backup keeps its date.
+            self.rolloverAt = rollover_at
+            self._retry_at = int(time.time()) + min(60, self.interval)
+
+    def handleError(self, record: logging.LogRecord) -> None:
+        if self.stream is None and isinstance(
+            sys.exception(), PermissionError
+        ):
+            # Retry opening on the next record without flooding stderr.
+            return
+        super().handleError(record)
+
+
+class WindowsSafeRotatingFileHandler(_MarimoFileHandler):
     """
     A Windows-compatible rotating file handler that closes the file
     before rotation to avoid PermissionError on Windows.
@@ -61,10 +102,6 @@ class WindowsSafeRotatingFileHandler(TimedRotatingFileHandler):
             self.stream = None  # type: ignore[assignment]
         try:
             super().doRollover()
-        except PermissionError:
-            # If rotation fails, log the error but don't crash
-            # The log file will continue to grow until the lock is released
-            pass
         finally:
             # Reopen the stream
             if self.stream is None:
@@ -194,9 +231,7 @@ def _file_handler() -> logging.FileHandler:
 
     # Use Windows-safe handler on Windows to avoid PermissionError during rotation
     handler_class = (
-        WindowsSafeRotatingFileHandler
-        if is_windows()
-        else TimedRotatingFileHandler
+        WindowsSafeRotatingFileHandler if is_windows() else _MarimoFileHandler
     )
 
     # We log to the same file daily, and keep the last 7 days of logs
