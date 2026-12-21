@@ -511,7 +511,12 @@ def python_print_polars(
                     f"pl.col({col_ref}).max().alias({_as_literal(agg_alias)})"
                 )
         group_cols = [f"pl.col({_as_literal(col)})" for col in column_ids]
-        return f"{df_name}.group_by([{', '.join(group_cols)}], maintain_order=True).agg([{', '.join(aggs)}])"
+        prefix = (
+            f"{df_name}.drop_nulls(subset={_list_of_strings(column_ids)})"
+            if transform.drop_na
+            else df_name
+        )
+        return f"{prefix}.group_by([{', '.join(group_cols)}], maintain_order=True).agg([{', '.join(aggs)}])"
 
     elif transform.type == TransformType.SELECT_COLUMNS:
         column_ids = transform.column_ids

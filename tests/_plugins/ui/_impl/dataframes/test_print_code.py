@@ -2085,3 +2085,38 @@ class TestCombinedTransforms:
 
         self._test_transforms(pd_df, transforms)
         self._test_transforms(pl_df, transforms)
+
+
+def test_group_by_honors_drop_na_polars_runtime_and_codegen() -> None:
+    import polars as pl
+    from marimo._plugins.ui._impl.dataframes.transforms.apply import apply_transforms_to_df
+    from marimo._plugins.ui._impl.dataframes.transforms.print_code import python_print_polars
+    from marimo._plugins.ui._impl.dataframes.transforms.types import GroupByTransform, TransformType
+
+    df = pl.DataFrame(
+        {
+            "region": ["north", None, "north", "south", "south"],
+            "amount": [10.0, None, 30.0, 40.0, 10.0],
+        }
+    )
+    t_drop = GroupByTransform(
+        type=TransformType.GROUP_BY,
+        column_ids=["region"],
+        drop_na=True,
+        aggregation="sum",
+        aggregation_column_ids=["amount"],
+    )
+    res_drop = apply_transforms_to_df(df, t_drop)
+    gen_drop = eval(python_print_polars("df", ["region", "amount"], t_drop), {"df": df, "pl": pl})  # noqa: S307
+    assert sorted(res_drop["region"].to_list()) == ["north", "south"]
+    assert sorted(gen_drop["region"].to_list()) == ["north", "south"]
+
+    t_keep = GroupByTransform(
+        type=TransformType.GROUP_BY,
+        column_ids=["region"],
+        drop_na=False,
+        aggregation="sum",
+        aggregation_column_ids=["amount"],
+    )
+    res_keep = apply_transforms_to_df(df, t_keep)
+    assert len(res_keep) == 3
