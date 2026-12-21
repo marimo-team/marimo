@@ -148,6 +148,9 @@ def _check_modules(
             {target.__file__} if hasattr(target, "__file__") else set()
         )
         for modname, module in modules.items():
+            # A None entry in sys.modules blocks imports of that name.
+            if module is None:
+                continue
             if _depends_on(
                 src_module=module,
                 target_modules={target},

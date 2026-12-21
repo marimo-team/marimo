@@ -1218,6 +1218,20 @@ class TestCheckModules:
 
         assert "test_check_mod" in stale
 
+    def test_blocked_import_does_not_hide_changes(
+        self, tmp_path: pathlib.Path
+    ):
+        path = tmp_path / "edited.py"
+        path.write_text("x = 1")
+        edited = types.ModuleType("edited")
+        edited.__file__ = str(path)
+        modules = {"blocked_optional": None, "edited": edited}
+        reloader = ModuleReloader()
+        reloader.check_for_watcher(modules)
+
+        update_file(path, "x = 2")
+        assert set(_check_modules(modules, reloader, modules)) == {"edited"}
+
     def test_check_modules_no_stale(self):
         """Test _check_modules with no stale modules"""
         reloader = ModuleReloader()
