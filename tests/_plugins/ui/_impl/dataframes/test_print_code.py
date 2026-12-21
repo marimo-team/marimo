@@ -2068,6 +2068,28 @@ class TestCombinedTransforms:
         self._test_transforms(pl_dataframe, transforms)
         self._test_transforms(pd_dataframe, transforms)
 
+    @pytest.mark.parametrize("backend", ["pandas", "polars"])
+    def test_pivot_null_keys(self, backend: str):
+        import pandas as pd
+        import polars as pl
+
+        data = {
+            "store": [None, 1.0, 1.0],
+            "region": ["west", "east", "east"],
+            "quarter": ["q1", "q1", "q2"],
+            "channel": [None, None, "web"],
+            "amount": [7.0, 4.0, 6.0],
+        }
+        df = pd.DataFrame(data) if backend == "pandas" else pl.DataFrame(data)
+        transform = PivotTransform(
+            type=TransformType.PIVOT,
+            column_ids=["quarter", "channel"],
+            index_column_ids=["store", "region"],
+            value_column_ids=["amount"],
+            aggregation="sum",
+        )
+        self._test_transforms(df, Transformations([transform]))
+
     def test_pivot_count_fills_null_with_zero(self):
         """Test that pivot with count aggregation fills null values with 0.
 

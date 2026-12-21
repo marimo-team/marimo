@@ -4,7 +4,6 @@ from __future__ import annotations
 import datetime
 import decimal
 from dataclasses import replace
-from functools import reduce
 from typing import TYPE_CHECKING, Any, assert_never, overload
 
 import narwhals.stable.v2 as nw
@@ -669,7 +668,8 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
                 "Pivot transform requires at least one index column and or value column."
             )
 
-        columns = df.collect_schema().names()
+        schema = df.collect_schema()
+        columns = schema.names()
         if not transform.index_column_ids:
             index_columns = list(
                 filter(
@@ -701,28 +701,48 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
             .unique()
             .sort(by=transform.column_ids)
             .collect()
-            .rows()
         )
 
-        dfs = []
-        for raw_pivot_column in raw_pivot_columns:
-            aggs = []
-            mask = reduce(
-                lambda x, y: x & y,
+        # Use the backend's null semantics (e.g. pandas NA, NaT and NaN).
+        nulls = raw_pivot_columns.select(nw.all().is_null())
+        masked_values = []
+        aggs = []
+        for row, is_null in zip(
+            raw_pivot_columns.rows(), nulls.rows(), strict=True
+        ):
+            label = "_".join(
+                "None" if missing else str(value)
+                for value, missing in zip(row, is_null, strict=True)
+            )
+            mask = nw.all_horizontal(
                 [
-                    nw.col(on_col) == on_val
-                    for on_col, on_val in zip(
-                        transform.column_ids, raw_pivot_column, strict=False
+                    nw.col(key).is_null() if missing else nw.col(key) == value
+                    for key, value, missing in zip(
+                        transform.column_ids, row, is_null, strict=True
                     )
                 ],
+                ignore_nulls=False,
             )
             for value_column in value_columns:
-                expr = nw.col(value_column).alias(
-                    f"{value_column}_{'_'.join(map(str, raw_pivot_column))}_{transform.aggregation}"
-                )
+                name = f"{value_column}_{label}_{transform.aggregation}"
+                expr = nw.col(name)
                 if transform.aggregation == "count":
-                    aggs.append(expr.len())
-                elif transform.aggregation == "sum":
+                    # Count matching rows even when the value itself is null.
+                    masked_values.append(nw.when(mask).then(1).alias(name))
+                    aggs.append(expr.count())
+                    continue
+
+                masked = nw.when(mask).then(nw.col(value_column))
+                if (
+                    transform.aggregation == "sum"
+                    and schema[value_column].is_integer()
+                ):
+                    # A null would promote pandas integers to floats before summing.
+                    masked_values.append(masked.otherwise(0).alias(name))
+                else:
+                    masked_values.append(masked.alias(name))
+
+                if transform.aggregation == "sum":
                     aggs.append(expr.sum())
                 elif transform.aggregation == "mean":
                     aggs.append(expr.mean())
@@ -736,11 +756,13 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
                     raise ValueError(
                         f"Unsupported aggregation function: {transform.aggregation}"
                     )
-            dfs.append(df.filter(mask).group_by(*index_columns).agg(*aggs))
 
-        result = df.select(*index_columns).unique()
-        for df_ in dfs:
-            result = result.join(df_, on=index_columns, how="left")
+        # Group once so null index keys never have to match across joins.
+        result = (
+            df.select(*index_columns, *masked_values)
+            .group_by(*index_columns)
+            .agg(*aggs)
+        )
         if transform.aggregation in {"count", "sum"}:
             result = result.with_columns(
                 nw.exclude(*index_columns).fill_null(0)
