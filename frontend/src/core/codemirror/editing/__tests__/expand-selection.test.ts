@@ -97,9 +97,13 @@ describe("expandSelection / shrinkSelection", () => {
     expect(shrinkSelection(view)).toBe(false);
   });
 
-  it("expands a column selection in a long list quickly", () => {
+  // In `from m import (`, the opening bracket is not the node's first child.
+  it.each([
+    ["xs = [", "]"],
+    ["from m import (", ")"],
+  ])("expands a column selection quickly in %s ... %s", (start, end) => {
     const rows = 2000;
-    const doc = `xs = [\n${"    x,\n".repeat(rows)}]`;
+    const doc = `${start}\n${"    x,\n".repeat(rows)}${end}`;
     const { view, selected } = setup(
       doc,
       EditorSelection.create(
@@ -115,11 +119,11 @@ describe("expandSelection / shrinkSelection", () => {
     expandSelection(view);
     expect(selected().every((s) => s === "x")).toBe(true);
 
-    const start = performance.now();
+    const t0 = performance.now();
     expandSelection(view);
-    const elapsed = performance.now() - start;
+    const elapsed = performance.now() - t0;
 
-    expect(selected()).toEqual([doc.slice(doc.indexOf("[") + 1, -1)]);
+    expect(selected()).toEqual([doc.slice(start.length, -1)]);
     // Searching every item for the opening bracket, once per range,
     // takes seconds here; the fix takes about 10 ms.
     expect(elapsed).toBeLessThan(500);
