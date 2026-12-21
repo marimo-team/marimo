@@ -1605,6 +1605,43 @@ def test_polars_temporal_conversion_invalid_strings(
 @pytest.mark.skipif(
     not DependencyManager.polars.has(), reason="polars not installed"
 )
+def test_polars_numeric_column_conversion_ignore_errors() -> None:
+    import polars as pl
+    import polars.testing as pl_testing
+
+    original = pl.DataFrame({"units": ["10", "n/a", "25"]})
+    transform = ColumnConversionTransform(
+        type=TransformType.COLUMN_CONVERSION,
+        column_id="units",
+        data_type="int64",
+        errors="ignore",
+    )
+    runtime_df = (
+        NarwhalsTransformHandler.handle_column_conversion(
+            nw.from_native(original.lazy()), transform
+        )
+        .collect()
+        .to_native()
+    )
+    pl_testing.assert_frame_equal(
+        runtime_df, pl.DataFrame({"units": [10, None, 25]})
+    )
+
+    with pytest.raises((nw.exceptions.ComputeError, nw.exceptions.InvalidOperationError)):
+        NarwhalsTransformHandler.handle_column_conversion(
+            nw.from_native(original.lazy()),
+            ColumnConversionTransform(
+                type=TransformType.COLUMN_CONVERSION,
+                column_id="units",
+                data_type="int64",
+                errors="raise",
+            ),
+        ).collect()
+
+
+@pytest.mark.skipif(
+    not DependencyManager.polars.has(), reason="polars not installed"
+)
 def test_print_code_expand_dict_nested_dict_polars() -> None:
     import polars as pl
     import polars.testing as pl_testing

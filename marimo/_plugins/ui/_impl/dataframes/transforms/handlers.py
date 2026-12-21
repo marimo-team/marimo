@@ -117,22 +117,46 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
         if narwhals_dtype is None:
             raise ValueError(f"Unsupported dtype: {transform.data_type}")
 
-        # Narwhals' temporal parsers do not expose Polars' strict option.
+        # Narwhals' cast does not expose Polars' strict option.
         native_df = df.to_native()
-        if (
-            nw.dependencies.is_polars_lazyframe(native_df)
-            and data_type_str in {"date", "datetime64"}
-            and df.collect_schema()[transform.column_id] == nw.String
-        ):
+        if nw.dependencies.is_polars_lazyframe(native_df):
             import polars as pl
 
-            column = pl.col(f"^{regex_literal(transform.column_id)}$")
             strict = transform.errors == "raise"
-            if data_type_str == "date":
-                parsed = column.str.to_date(strict=strict)
-            else:
-                parsed = column.str.to_datetime(strict=strict)
-            return nw.from_native(native_df.with_columns(parsed))
+            if (
+                data_type_str in {"date", "datetime64"}
+                and df.collect_schema()[transform.column_id] == nw.String
+            ):
+                column = pl.col(f"^{regex_literal(transform.column_id)}$")
+                if data_type_str == "date":
+                    parsed = column.str.to_date(strict=strict)
+                else:
+                    parsed = column.str.to_datetime(strict=strict)
+                return nw.from_native(native_df.with_columns(parsed))
+
+            polars_dtype_map = {
+                "int8": pl.Int8,
+                "int16": pl.Int16,
+                "int32": pl.Int32,
+                "int64": pl.Int64,
+                "uint8": pl.UInt8,
+                "uint16": pl.UInt16,
+                "uint32": pl.UInt32,
+                "uint64": pl.UInt64,
+                "float32": pl.Float32,
+                "float64": pl.Float64,
+                "bool": pl.Boolean,
+                "str": pl.String,
+                "string": pl.String,
+                "datetime64": pl.Datetime,
+                "date": pl.Date,
+            }
+            return nw.from_native(
+                native_df.cast(
+                    {transform.column_id: polars_dtype_map[data_type_str]},
+                    strict=strict,
+                )
+            )
 
         if transform.errors == "ignore":
             # For ignore mode, wrap cast in a try-except at the expression level
