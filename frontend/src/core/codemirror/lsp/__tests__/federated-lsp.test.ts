@@ -1,5 +1,11 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import { forEachDiagnostic } from "@codemirror/lint";
+import { EditorView } from "@codemirror/view";
+import {
+  type LanguageServerClient,
+  languageServerWithClient,
+} from "@marimo-team/codemirror-languageserver";
 import { describe, expect, it, type Mocked, vi } from "vitest";
 import type * as LSP from "vscode-languageserver-protocol";
 import { FederatedLanguageServerClient } from "../federated-lsp";
@@ -104,6 +110,72 @@ describe("federated diagnostics", () => {
     for (const [index, update] of updates.entries()) {
       expect(update.version).toBeGreaterThan(updates[index - 1]?.version ?? 0);
     }
+  });
+
+  it("does not replay a pre-edit range when another server clears", async ({
+    onTestFinished,
+  }) => {
+    const ty = createPublisher();
+    const pylsp = createPublisher();
+    const client = new FederatedLanguageServerClient(
+      [ty.client, pylsp.client],
+      uri,
+    );
+    const view = new EditorView({
+      doc: "x = bad",
+      extensions: languageServerWithClient({
+        client: client as unknown as LanguageServerClient,
+        documentUri: uri,
+        diagnosticsEnabled: true,
+        sendIncrementalChanges: false,
+      }),
+    });
+    onTestFinished(() => view.destroy());
+    function markedText() {
+      const marked: string[] = [];
+      forEachDiagnostic(view.state, (_, from, to) => {
+        marked.push(view.state.sliceDoc(from, to));
+      });
+      return marked;
+    }
+
+    await vi.waitFor(() =>
+      expect(ty.client.textDocumentDidOpen).toHaveBeenCalled(),
+    );
+    ty.publish(uri, 5, [
+      {
+        message: "Unresolved name",
+        range: {
+          start: { line: 0, character: 4 },
+          end: { line: 0, character: 7 },
+        },
+      },
+    ]);
+    await vi.waitFor(() => expect(markedText()).toEqual(["bad"]));
+
+    view.dispatch({ changes: { from: 0, insert: "y = 123\n" } });
+    expect(markedText()).toEqual(["bad"]);
+    pylsp.publish(uri, 1, []);
+    await vi.waitFor(() => expect(markedText()).toEqual([]));
+  });
+
+  it("invalidates only the edited URI and retains server version watermarks", async () => {
+    const { ty, pylsp, client, updates } = setup();
+    ty.publish(uri, 5, [error]);
+    ty.publish(other, 3, [warning]);
+    await client.textDocumentDidChange({
+      textDocument: { uri, version: 1 },
+      contentChanges: [{ text: "changed" }],
+    });
+    ty.publish(uri, 4, [error]);
+    pylsp.publish(uri, 1, []);
+    pylsp.publish(other, 1, []);
+    ty.publish(uri, 6, [warning]);
+    expect(updates.slice(2).map((update) => update.diagnostics)).toEqual([
+      [],
+      [warning],
+      [warning],
+    ]);
   });
 
   it("rejects stale updates independently for each server and URI", () => {

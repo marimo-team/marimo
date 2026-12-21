@@ -168,9 +168,27 @@ export class FederatedLanguageServerClient implements ILanguageServerClient {
     await Promise.all(this.clients.map((client) => client.close()));
   }
 
+  private clearDiagnostics(uri: LSP.DocumentUri, reason: "change" | "close") {
+    for (const servers of this.subscriptions.values()) {
+      for (const server of servers) {
+        if (reason === "close") {
+          server.delete(uri);
+          continue;
+        }
+
+        // Full-text edits invalidate ranges, but older publishes are still stale.
+        const previous = server.get(uri);
+        if (previous?.diagnostics.length) {
+          server.set(uri, { ...previous, diagnostics: [] });
+        }
+      }
+    }
+  }
+
   public async textDocumentDidChange(
     params: LSP.DidChangeTextDocumentParams,
   ): Promise<void> {
+    this.clearDiagnostics(params.textDocument.uri, "change");
     await Promise.all(
       this.clients.map((client) => client.textDocumentDidChange(params)),
     );
@@ -268,11 +286,7 @@ export class FederatedLanguageServerClient implements ILanguageServerClient {
   public async textDocumentDidClose(
     params: LSP.DidCloseTextDocumentParams,
   ): Promise<void> {
-    for (const servers of this.subscriptions.values()) {
-      for (const server of servers) {
-        server.delete(params.textDocument.uri);
-      }
-    }
+    this.clearDiagnostics(params.textDocument.uri, "close");
     await Promise.all(
       this.clients.map((client) => client.textDocumentDidClose(params)),
     );
