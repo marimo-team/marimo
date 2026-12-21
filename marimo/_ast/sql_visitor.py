@@ -425,10 +425,11 @@ class SQLRef:
             catalog, schema, table = parts
             return cls(table.lower(), schema.lower(), catalog.lower())
         if len(parts) == 2:
-            schema, table = parts
-            return cls(
-                table.lower(), schema.lower(), default_catalog=default_catalog
-            )
+            schema, table = (part.lower() for part in parts)
+            # USE db identifies db.t as shorthand for db.main.t.
+            if schema == default_catalog and default_catalog != "memory":
+                return cls(table, "main", default_catalog)
+            return cls(table, schema, default_catalog=default_catalog)
         return cls(parts[0].lower() if len(parts) == 1 else "")
 
     @property
@@ -459,9 +460,16 @@ class SQLRef:
         )
 
     @property
-    def catalog_key(self) -> str | None:
-        catalog = self.catalog or self.schema
-        return sql_identifier_key(catalog) if catalog is not None else None
+    def catalog_keys(self) -> tuple[str, ...]:
+        if self.catalog is not None:
+            return (sql_identifier_key(self.catalog),)
+        if self.schema is None:
+            return ()
+        # USE db; FROM s.t depends on db, and s may itself be a catalog.
+        qualifier = sql_identifier_key(self.schema)
+        if self.default_catalog in ("memory", "temp"):
+            return (qualifier,)
+        return (sql_identifier_key(self.default_catalog), qualifier)
 
     @property
     def _namespace(self) -> tuple[str, str | None]:
@@ -478,8 +486,7 @@ class SQLRef:
         if kind in ("table", "view"):
             return ref == self.table
         if kind == "catalog":
-            # With two parts, DuckDB allows either a schema or a catalog.
-            return ref == self.catalog_key
+            return ref in self.catalog_keys
         return False
 
     def matches_definition(

@@ -87,7 +87,7 @@ def get_referring_cells(
                 elif variable is None:
                     matches = (
                         ref == name
-                        or sql_ref.catalog_key == name
+                        or name in sql_ref.catalog_keys
                         or name.lower() in sql_ref.parts
                     )
                 else:

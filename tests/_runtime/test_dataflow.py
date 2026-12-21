@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import random
 from functools import partial
+from itertools import permutations
 from unittest.mock import patch
 
 import pytest
@@ -683,6 +684,36 @@ class TestSQL:
             "create": {"read"} if depends else set(),
             "read": set(),
         }
+
+    @pytest.mark.parametrize(
+        ("definition", "query"),
+        [
+            ("CREATE TABLE db.t AS SELECT 1", "USE db; FROM db.t"),
+            ("USE db; CREATE TABLE db.t AS SELECT 1", "FROM db.t"),
+            (
+                "CREATE SCHEMA db.s; CREATE TABLE db.s.t AS SELECT 1",
+                "USE db; FROM s.t; FROM db.s.t",
+            ),
+            (
+                "CREATE SCHEMA db.s; CREATE TABLE db.s.t AS SELECT 1",
+                "USE db; FROM db.s.t; FROM s.t",
+            ),
+        ],
+    )
+    def test_catalog_aliases_after_use(
+        self, definition: str, query: str
+    ) -> None:
+        attach, create, read = map(CellId_t, ("attach", "create", "read"))
+        cells = [
+            (attach, "ATTACH ':memory:' AS db"),
+            (create, definition),
+            (read, query),
+        ]
+        for order in permutations(cells):
+            graph = self._sql_graph(list(order), reverse_order=False)
+            assert graph.parents[read] == {attach, create}
+            assert read in graph.children[attach]
+            assert read in graph.children[create]
 
     @pytest.mark.parametrize("reverse_order", [False, True])
     def test_reads_across_catalog_switches(self, reverse_order: bool) -> None:

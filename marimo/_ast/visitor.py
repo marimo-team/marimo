@@ -439,6 +439,11 @@ class ScopedVisitor(ast.NodeVisitor):
             # The ref may have already existed, but perhaps it
             # wasn't deleted
             found_ref.deleted = True
+        elif found_ref is not None and sql_ref is not None:
+            # For the same resolved name, the shorthand also retains the
+            # possible catalog alias (USE db; FROM db.s.t; FROM s.t).
+            if sql_ref.catalog is None and found_ref.sql_ref is not None:
+                found_ref.sql_ref = sql_ref
         elif found_ref is None:
             # The reference does not yet exist in the current block, so
             # we add it.
