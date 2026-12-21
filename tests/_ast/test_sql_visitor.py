@@ -315,7 +315,7 @@ class TestFindSQLDefs:
                     table="представление", catalog="каталог", schema="схема"
                 )
             ],
-            schemas=["схема"],
+            schemas=["каталог.схема"],
             reffed_catalogs=["каталог", "каталог", "каталог"],
             reffed_schemas=["схема", "схема"],
         )
@@ -599,7 +599,7 @@ class TestFindSQLDefs:
         CREATE SCHEMA my_catalog.my_schema;
         """
         assert find_sql_defs(sql) == SQLDefs(
-            schemas=["my_schema"],
+            schemas=["my_catalog.my_schema"],
             reffed_catalogs=["my_catalog"],
         )
 

@@ -526,8 +526,8 @@ SQL_CASES = [
             "1": "_ = mo.sql(f'CREATE TABLE my_schema.my_table AS SELECT * FROM catalog_one.my_schema.my_table')",
             "2": "_ = mo.sql(f'SELECT * FROM my_schema.my_table')",
         },
-        expected_parents={"0": [], "1": [], "2": ["1"]},
-        expected_children={"0": [], "1": ["2"], "2": []},
+        expected_parents={"0": [], "1": ["0"], "2": ["1"]},
+        expected_children={"0": ["1"], "1": ["2"], "2": []},
         expected_refs={
             "0": ["mo"],
             "1": ["mo", "catalog_one.my_schema.my_table"],
@@ -577,8 +577,8 @@ SQL_CASES = [
             "1": "_ = mo.sql(f'CREATE TABLE my_schema.data AS SELECT * FROM external.my_schema.data')",
             "2": "_ = mo.sql(f'SELECT * FROM my_schema.data')",
         },
-        expected_parents={"0": [], "1": [], "2": ["1"]},
-        expected_children={"0": [], "1": ["2"], "2": []},
+        expected_parents={"0": [], "1": ["0"], "2": ["1"]},
+        expected_children={"0": ["1"], "1": ["2"], "2": []},
         expected_refs={
             "0": ["mo"],
             "1": ["mo", "external.my_schema.data"],

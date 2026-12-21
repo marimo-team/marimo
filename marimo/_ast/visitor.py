@@ -923,7 +923,6 @@ class ScopedVisitor(ast.NodeVisitor):
                         )
                         defined_names.add(_view.qualified_name)
                     for _schema in sql_defs.schemas:
-                        _schema = _schema.lower()
                         self._define(None, _schema, VariableData("schema"))
                         defined_names.add(_schema)
                     for _catalog in sql_defs.catalogs:

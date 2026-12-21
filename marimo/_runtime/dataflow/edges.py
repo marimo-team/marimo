@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING, Literal
 from marimo import _loggers
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from marimo._ast.cell import CellImpl
     from marimo._ast.sql_visitor import SQLRef
     from marimo._ast.visitor import Name, VariableData
@@ -40,6 +42,17 @@ def register_cell_dependencies(
     return compute_edges_for_cell(cell_id, cell, topology, definitions)
 
 
+def _target_schemas(cell: CellImpl) -> set[Name]:
+    """Schemas required before the cell can create its tables and views."""
+    return {
+        schema
+        for data in cell.variable_data.values()
+        for variable in _binding_definitions(data)
+        if variable.sql_ref is not None
+        and (schema := variable.sql_ref.qualified_schema) is not None
+    }
+
+
 def get_referring_cells(
     name: Name,
     language: Literal["python", "sql"],
@@ -62,6 +75,11 @@ def get_referring_cells(
             if cell.language != "sql":
                 continue
 
+            if variable is not None and variable.kind == "schema":
+                if name in _target_schemas(cell):
+                    cells.add(cid)
+                continue
+
             for ref in cell.refs:
                 sql_ref = cell.sql_refs.get(ref)
                 if sql_ref is None:
@@ -78,6 +96,13 @@ def get_referring_cells(
     else:
         # For Python, return all cells that reference the name
         return set(topology.referring_cells(name))
+
+
+def _binding_definitions(data: list[VariableData]) -> Iterable[VariableData]:
+    """Keep the last definition of each binding sharing this leaf name."""
+    if len(data) == 1 or data[-1].sql_ref is None:
+        return (data[-1],)
+    return {v.sql_ref: v for v in data if v.sql_ref is not None}.values()
 
 
 def _matches_sql_definition(
@@ -144,6 +169,14 @@ def resolve_cell_references(
     Unresolved names and references to the cell itself are excluded.
     """
     resolved: dict[Name, set[CellId_t]] = {}
+    if cell.language == "sql":
+        for schema in _target_schemas(cell):
+            parents = definitions.typed_definitions.get(
+                (schema, "schema"), set()
+            )
+            if other_parents := parents - {cell_id}:
+                resolved[schema] = other_parents
+
     for name in cell.refs:
         # First, for each referenced variable, we add cells that define
         # that variable as parents
@@ -179,21 +212,18 @@ def resolve_cell_references(
                 )
                 continue
 
-            other_variable_data = other_cell.variable_data[variable_name][-1]
-            language = other_variable_data.language
-            if language == "sql" and cell.language == "python":
-                # SQL table/db def -> Python ref is not an edge
-                continue
-            if (
-                language == "sql"
-                and sql_ref
-                and not _matches_sql_definition(
-                    sql_ref, variable_name, other_variable_data
-                )
+            for variable in _binding_definitions(
+                other_cell.variable_data[variable_name]
             ):
-                continue
-            binding_name = other_variable_data.binding_name(variable_name)
-            resolved.setdefault(binding_name, set()).add(other_id)
+                if variable.language == "sql":
+                    if cell.language == "python":
+                        continue
+                    if sql_ref and not _matches_sql_definition(
+                        sql_ref, variable_name, variable
+                    ):
+                        continue
+                binding_name = variable.binding_name(variable_name)
+                resolved.setdefault(binding_name, set()).add(other_id)
 
     return resolved
 
@@ -223,21 +253,16 @@ def compute_edges_for_cell(
     # First, process the variables that this cell defines. Any cell
     # that refers to a defined variable becomes a child of this cell.
     for name, variable_data in cell.variable_data.items():
-        # NB. Only the last definition matters.
-        # Technically more nuanced with branching statements, but this is
-        # the best we can do with static analysis.
-        variable = variable_data[-1]
-
-        # a cell can refer to its own defs, but that doesn't add an
-        # edge to the dependency graph
-        referring_cells = get_referring_cells(
-            name,
-            language=variable.language,
-            variable=variable,
-            topology=topology,
-        ) - {cell_id}
-
-        children.update(referring_cells)
+        for variable in _binding_definitions(variable_data):
+            children.update(
+                get_referring_cells(
+                    name,
+                    language=variable.language,
+                    variable=variable,
+                    topology=topology,
+                )
+                - {cell_id}
+            )
 
     for defining_cells in resolve_cell_references(
         cell_id, cell, topology, definitions

@@ -91,7 +91,9 @@ def test_sql_ancestors_are_independent_of_registration_order(
     graph = dataflow.DirectedGraph()
     for cid, cell in cells.items():
         graph.register_cell(cid, cell)
-    expected = {"1"}
+    expected = {"0", "1"}
+    assert graph.parents["1"] == {"0"}
+    assert graph.children["0"] == {"1"}
     assert graph.ancestors(CellId_t("2")) == expected
     assert (
         dataflow.get_ancestors_from_cells(cells, {CellId_t("2")}) == expected
@@ -570,6 +572,17 @@ def test_topological_sort_complex() -> None:
 
 @pytest.mark.skipif(not HAS_DUCKDB, reason="duckdb is required")
 class TestSQL:
+    @staticmethod
+    def _sql_graph(
+        cells: list[tuple[str, str]], reverse_order: bool
+    ) -> dataflow.DirectedGraph:
+        graph = dataflow.DirectedGraph()
+        for cid, sql in reversed(cells) if reverse_order else cells:
+            cell_id = CellId_t(cid)
+            cell = compiler.compile_cell(f"mo.sql(f{sql!r})", cell_id=cell_id)
+            graph.register_cell(cell_id, cell)
+        return graph
+
     @pytest.mark.parametrize("reverse_order", [False, True])
     @pytest.mark.parametrize(
         ("definition", "query", "depends"),
@@ -584,6 +597,17 @@ class TestSQL:
             ("CREATE TABLE Sales.Orders (i INT)", "FROM SALES.orders", True),
             ("CREATE TABLE Sales.Orders (i INT)", "FROM Orders", True),
             ("CREATE TABLE Orders (i INT)", "FROM Sales.Orders", True),
+            ("CREATE SCHEMA Sales", "CREATE VIEW sales.v AS SELECT 1", True),
+            ("CREATE SCHEMA s", "CREATE TABLE other.s.t (i INT)", False),
+            ("CREATE SCHEMA db.s", "CREATE TABLE db.s.t (i INT)", True),
+            ("CREATE SCHEMA db.s", "CREATE TABLE other.s.t (i INT)", False),
+            ("CREATE SCHEMA db.s", "CREATE TABLE s.t (i INT)", False),
+            ("CREATE TABLE db.main.t (i INT)", "FROM db.t", True),
+            ("CREATE TABLE memory.s.t (i INT)", "FROM s.t", True),
+            ("CREATE TABLE db.other.t (i INT)", "FROM db.t", False),
+            ("CREATE TABLE db.t (i INT)", "FROM DB.main.t", True),
+            ("CREATE TABLE db.t (i INT)", "FROM DB.other.t", False),
+            ("CREATE TABLE s.t (i INT)", "FROM memory.s.t", True),
             ("CREATE TABLE db.s.t (i INT)", "FROM other.s.t", False),
             ("CREATE TABLE db.s.t (i INT)", "FROM db.other.t", False),
             ('CREATE VIEW "My View" AS SELECT 1', 'FROM "My View"', True),
@@ -603,16 +627,39 @@ class TestSQL:
         self, definition: str, query: str, depends: bool, reverse_order: bool
     ) -> None:
         cells = [("create", definition), ("read", query)]
-        if reverse_order:
-            cells.reverse()
-        graph = dataflow.DirectedGraph()
-        for cid, sql in cells:
-            cell_id = CellId_t(cid)
-            cell = compiler.compile_cell(f"mo.sql(f{sql!r})", cell_id=cell_id)
-            graph.register_cell(cell_id, cell)
+        graph = self._sql_graph(cells, reverse_order)
 
         assert graph.parents["read"] == ({"create"} if depends else set())
         assert graph.children["create"] == ({"read"} if depends else set())
+
+    @pytest.mark.parametrize("reverse_order", [False, True])
+    def test_same_leaf_in_multiple_schemas(self, reverse_order: bool) -> None:
+        cells = [
+            ("create", "CREATE TABLE a.t (i INT); CREATE TABLE b.t (i INT)"),
+            ("a", "FROM a.t"),
+            ("b", "FROM b.t"),
+            ("c", "FROM c.t"),
+        ]
+        graph = self._sql_graph(cells, reverse_order)
+
+        assert graph.children["create"] == {"a", "b"}
+        assert graph.parents["a"] == graph.parents["b"] == {"create"}
+        assert not graph.parents["c"]
+
+    @pytest.mark.parametrize("reverse_order", [False, True])
+    def test_dotted_schema_in_same_reader(self, reverse_order: bool) -> None:
+        cells = [
+            ("qualified", "CREATE TABLE a.b.t (i INT)"),
+            ("quoted", 'CREATE TABLE "a.b".t (i INT)'),
+            ("read", 'FROM a.b.t; FROM "a.b".t'),
+        ]
+        graph = self._sql_graph(cells, reverse_order)
+
+        assert graph.parents["read"] == {"qualified", "quoted"}
+        assert (
+            graph.children["qualified"] == graph.children["quoted"] == {"read"}
+        )
+        assert not graph.get_multiply_defined()
 
     @pytest.mark.parametrize(
         ("code1", "code2"),

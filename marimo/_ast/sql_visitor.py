@@ -9,6 +9,7 @@ from typing import Any, Literal
 
 from marimo import _loggers
 from marimo._dependencies.dependencies import DependencyManager
+from marimo._sql.sql_quoting import quote_sql_identifier
 
 LOGGER = _loggers.marimo_logger()
 
@@ -164,6 +165,19 @@ class _TokenExtractor:
         return token
 
 
+def _qualified_name(parts: list[str]) -> str:
+    # Preserve part boundaries in keys such as "a.b".t and a.b.t.
+    return ".".join(
+        quote_sql_identifier(part) if "." in part else part for part in parts
+    ).lower()
+
+
+def qualified_schema_name(schema: str, catalog: str | None) -> str:
+    if catalog is None or catalog.lower() == "memory":
+        return _qualified_name([schema])
+    return _qualified_name([catalog, schema])
+
+
 @dataclass
 class SQLDefs:
     tables: list[SQLRef] = field(default_factory=list)
@@ -304,11 +318,12 @@ def find_sql_defs(sql_statement: str) -> SQLDefs:
                         if len(parts) == 2:
                             reffed_catalogs.append(parts[0])
                     elif is_schema:
-                        # only add the schema name
-                        created_schemas.append(parts[-1])
-                        # add the catalog if exist
-                        if len(parts) == 2:
-                            reffed_catalogs.append(parts[0])
+                        catalog = parts[0] if len(parts) == 2 else None
+                        created_schemas.append(
+                            qualified_schema_name(parts[-1], catalog)
+                        )
+                        if catalog is not None:
+                            reffed_catalogs.append(catalog)
         elif token_extractor.is_keyword(i, "attach"):
             catalog_name = None
             i += 1
@@ -396,7 +411,13 @@ class SQLRef:
     @property
     def qualified_name(self) -> str:
         """Convert a SQLRef to a fully qualified name for the visitor."""
-        return ".".join(self.parts).lower()
+        return _qualified_name(self.parts)
+
+    @property
+    def qualified_schema(self) -> str | None:
+        if self.schema is None:
+            return None
+        return qualified_schema_name(self.schema, self.catalog)
 
     def contains_hierarchical_ref(self, ref: str, kind: str) -> bool:
         if kind in ("table", "view"):
@@ -418,11 +439,18 @@ class SQLRef:
             or definition.schema is None
         ):
             return True
-        if definition.catalog is None:
-            return definition.schema in (self.schema, self.catalog)
-        return (definition.catalog, definition.schema) == (
-            self.catalog,
-            self.schema,
+        if self.catalog == definition.catalog:
+            return self.schema == definition.schema
+        if self.catalog is not None and definition.catalog is not None:
+            return False
+
+        # Either side can omit the catalog (s.t) or use the catalog's
+        # default schema (db.t for db.main.t).
+        short, full = (
+            (self, definition) if self.catalog is None else (definition, self)
+        )
+        return short.schema == full.schema or (
+            short.schema == full.catalog and full.schema == "main"
         )
 
 
