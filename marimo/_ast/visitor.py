@@ -20,6 +20,7 @@ from marimo._ast.sql_visitor import (
     find_sql_defs,
     find_sql_refs,
     normalize_sql_f_string,
+    sql_identifier_key,
 )
 from marimo._ast.variables import is_local
 from marimo._dependencies.dependencies import DependencyManager
@@ -112,6 +113,8 @@ class VariableData:
 
     # Only applicable for SQL kinds (table, view, schema, catalog)
     sql_ref: SQLRef | None = None
+    # DETACH needs the original identifier, not its quoted binding key.
+    catalog_name: str | None = None
 
     def binding_name(self, name: Name) -> Name:
         return self.sql_ref.qualified_name if self.sql_ref else name
@@ -926,9 +929,13 @@ class ScopedVisitor(ast.NodeVisitor):
                         self._define(None, _schema, VariableData("schema"))
                         defined_names.add(_schema)
                     for _catalog in sql_defs.catalogs:
-                        _catalog = _catalog.lower()
-                        self._define(None, _catalog, VariableData("catalog"))
-                        defined_names.add(_catalog)
+                        key = sql_identifier_key(_catalog)
+                        self._define(
+                            None,
+                            key,
+                            VariableData("catalog", catalog_name=_catalog),
+                        )
+                        defined_names.add(key)
 
                     if has_sqlglot:
                         sql_refs = find_sql_refs_cached(statement_sql)

@@ -1223,7 +1223,9 @@ class Kernel:
                     import duckdb
 
                     try:
-                        identifier = quote_sql_identifier(name)
+                        identifier = quote_sql_identifier(
+                            variable.catalog_name or name
+                        )
                         duckdb.execute(
                             f"DETACH DATABASE IF EXISTS {identifier}"
                         )

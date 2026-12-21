@@ -4,7 +4,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
-from marimo._ast.sql_visitor import SQLKind, SQLRef, qualified_schema_name
+from marimo._ast.sql_visitor import (
+    SQLKind,
+    SQLRef,
+    qualified_schema_name,
+    sql_identifier_key,
+)
 from marimo._dependencies.dependencies import DependencyManager
 
 if TYPE_CHECKING:
@@ -74,6 +79,7 @@ def existing_sql_bindings(
         if catalog_result is None:
             return []
         catalogs = {row[0].lower() for row in catalog_result.fetchall()}
+        catalog_keys = {sql_identifier_key(name) for name in catalogs}
         schema_result = duckdb.sql(
             "SELECT database_name, schema_name FROM duckdb_schemas()"
         )
@@ -103,7 +109,7 @@ def existing_sql_bindings(
     bound = []
     for candidate in candidates:
         if candidate.kind == "catalog":
-            exists = candidate.name.lower() in catalogs
+            exists = candidate.name in catalog_keys
         elif candidate.kind == "schema":
             exists = candidate.name in schemas
         else:

@@ -685,3 +685,31 @@ async def test_sql_qualified_bindings_do_not_collide(
         "revision_left": values["revision_left"].revision,
         "revision_left.t": None,
     }
+
+
+@pytest.mark.skipif(
+    not DependencyManager.duckdb.has() or not DependencyManager.sqlglot.has(),
+    reason="SQL dependencies not installed",
+)
+async def test_dotted_catalog_binding(mocked_kernel: MockedKernel) -> None:
+    import duckdb
+
+    kernel = mocked_kernel.k
+    catalog = '"revision.db"'
+    attach = f"ATTACH ':memory:' AS {catalog}"
+    try:
+        await run(kernel, a="import duckdb", b=f"duckdb.sql({attach!r})")
+        duckdb.execute(f"CREATE TABLE {catalog}.t (i INT)")
+        await run(kernel, c=f"duckdb.sql('FROM {catalog}.t')")
+        messages = mocked_kernel.stream.parsed_operations
+        assert (
+            completed(messages)["c"].depends_on[catalog]
+            == bound(messages)[catalog].revision
+        )
+
+        await kernel.delete_cell(DeleteCellCommand(cell_id=CellId_t("b")))
+        assert "revision.db" not in {
+            row[0] for row in duckdb.sql("SHOW DATABASES").fetchall()
+        }
+    finally:
+        duckdb.execute(f"DETACH DATABASE IF EXISTS {catalog}")

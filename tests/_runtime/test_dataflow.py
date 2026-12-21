@@ -11,6 +11,7 @@ from marimo._ast import compiler
 from marimo._ast.visitor import Name, VariableData
 from marimo._dependencies.dependencies import DependencyManager
 from marimo._runtime import dataflow
+from marimo._runtime.dataflow.edges import resolve_cell_references
 from marimo._runtime.runner import by_refs
 from marimo._runtime.runner.by_refs import _get_ancestors
 from marimo._types.ids import CellId_t
@@ -608,6 +609,7 @@ class TestSQL:
             ("CREATE TABLE db.t (i INT)", "FROM DB.main.t", True),
             ("CREATE TABLE db.t (i INT)", "FROM DB.other.t", False),
             ("CREATE TABLE s.t (i INT)", "FROM memory.s.t", True),
+            ("CREATE TABLE s.t (i INT)", "FROM db.s.t", False),
             ("CREATE TABLE db.s.t (i INT)", "FROM other.s.t", False),
             ("CREATE TABLE db.s.t (i INT)", "FROM db.other.t", False),
             ('CREATE VIEW "My View" AS SELECT 1', 'FROM "My View"', True),
@@ -631,6 +633,66 @@ class TestSQL:
 
         assert graph.parents["read"] == ({"create"} if depends else set())
         assert graph.children["create"] == ({"read"} if depends else set())
+
+    @pytest.mark.parametrize("reverse_order", [False, True])
+    def test_copy_to_another_catalog(self, reverse_order: bool) -> None:
+        graph = self._sql_graph(
+            [
+                ("source", "CREATE TABLE s.t AS SELECT 1 AS i"),
+                ("copy", "CREATE TABLE intermediate AS FROM S.T"),
+                ("dest", "CREATE TABLE db.s.t AS FROM intermediate"),
+            ],
+            reverse_order,
+        )
+
+        assert graph.parents == {
+            "source": set(),
+            "copy": {"source"},
+            "dest": {"copy"},
+        }
+        assert not graph.cycles
+
+    @pytest.mark.parametrize("reverse_order", [False, True])
+    def test_catalog_and_table_share_a_schema_key(
+        self, reverse_order: bool
+    ) -> None:
+        definition = (
+            "ATTACH ':memory:' AS db; "
+            "CREATE TABLE db.main.s (i INT); CREATE SCHEMA db.s"
+        )
+        graph = self._sql_graph(
+            [("create", definition), ("read", "FROM db.s")], reverse_order
+        )
+
+        assert graph.parents["read"] == {"create"}
+        assert graph.children["create"] == {"read"}
+        reader = CellId_t("read")
+        assert resolve_cell_references(
+            reader, graph.cells[reader], graph, graph.definition_registry
+        ) == {"db": {"create"}, "db.main.s": {"create"}}
+
+    @pytest.mark.parametrize("reverse_order", [False, True])
+    def test_dotted_catalog_and_qualified_schema(
+        self, reverse_order: bool
+    ) -> None:
+        graph = self._sql_graph(
+            [
+                ("catalog", "ATTACH ':memory:' AS db"),
+                ("schema", "CREATE SCHEMA db.s"),
+                ("dotted", "ATTACH ':memory:' AS \"db.s\""),
+                ("qualified_read", "FROM db.s.t"),
+                ("dotted_read", 'FROM "db.s".t'),
+            ],
+            reverse_order,
+        )
+
+        assert not graph.get_multiply_defined()
+        assert graph.parents["qualified_read"] == {"catalog"}
+        assert graph.parents["dotted_read"] == {"dotted"}
+        assert graph.children["dotted"] == {"dotted_read"}
+        assert graph.get_referring_cells('"db.s"', language="sql") == {
+            "dotted_read"
+        }
 
     @pytest.mark.parametrize("reverse_order", [False, True])
     def test_same_leaf_in_multiple_schemas(self, reverse_order: bool) -> None:

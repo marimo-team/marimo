@@ -165,11 +165,16 @@ class _TokenExtractor:
         return token
 
 
+def sql_identifier_key(identifier: str) -> str:
+    """Preserve part boundaries in binding keys such as "a.b".t and a.b.t."""
+    identifier = identifier.lower()
+    return (
+        quote_sql_identifier(identifier) if "." in identifier else identifier
+    )
+
+
 def _qualified_name(parts: list[str]) -> str:
-    # Preserve part boundaries in keys such as "a.b".t and a.b.t.
-    return ".".join(
-        quote_sql_identifier(part) if "." in part else part for part in parts
-    ).lower()
+    return ".".join(map(sql_identifier_key, parts))
 
 
 def qualified_schema_name(schema: str, catalog: str | None) -> str:
@@ -419,12 +424,25 @@ class SQLRef:
             return None
         return qualified_schema_name(self.schema, self.catalog)
 
+    @property
+    def catalog_key(self) -> str | None:
+        catalog = self.catalog or self.schema
+        return sql_identifier_key(catalog) if catalog is not None else None
+
+    def _namespaces(self) -> set[tuple[str, str]]:
+        """Possible (catalog, schema) pairs under DuckDB's default search path."""
+        assert self.schema is not None
+        if self.catalog is not None:
+            return {(self.catalog, self.schema)}
+        # x.t can mean memory.x.t or x.main.t.
+        return {("memory", self.schema), (self.schema, "main")}
+
     def contains_hierarchical_ref(self, ref: str, kind: str) -> bool:
         if kind in ("table", "view"):
             return ref == self.table
         if kind == "catalog":
             # With two parts, DuckDB allows either a schema or a catalog.
-            return ref == (self.catalog or self.schema)
+            return ref == self.catalog_key
         return False
 
     def matches_definition(
@@ -439,19 +457,7 @@ class SQLRef:
             or definition.schema is None
         ):
             return True
-        if self.catalog == definition.catalog:
-            return self.schema == definition.schema
-        if self.catalog is not None and definition.catalog is not None:
-            return False
-
-        # Either side can omit the catalog (s.t) or use the catalog's
-        # default schema (db.t for db.main.t).
-        short, full = (
-            (self, definition) if self.catalog is None else (definition, self)
-        )
-        return short.schema == full.schema or (
-            short.schema == full.catalog and full.schema == "main"
-        )
+        return not self._namespaces().isdisjoint(definition._namespaces())
 
 
 def find_sql_refs(sql_statement: str) -> set[SQLRef]:

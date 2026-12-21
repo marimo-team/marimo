@@ -85,7 +85,11 @@ def get_referring_cells(
                 if sql_ref is None:
                     matches = ref == name
                 elif variable is None:
-                    matches = ref == name or name.lower() in sql_ref.parts
+                    matches = (
+                        ref == name
+                        or sql_ref.catalog_key == name
+                        or name.lower() in sql_ref.parts
+                    )
                 else:
                     matches = _matches_sql_definition(sql_ref, name, variable)
                 if matches:
@@ -125,38 +129,6 @@ def _is_valid_cell_reference(
     return True
 
 
-def _resolve_variable_name(
-    name: Name,
-    other_cell: CellImpl,
-    sql_ref: SQLRef | None,
-    sql_matches: list[tuple[set[CellId_t], Name]],
-) -> Name:
-    """Resolve the variable name to use when checking if it exists in another cell.
-
-    For regular (non-SQL) references, returns the original name unchanged.
-    For SQL hierarchical references, finds the variable name from sql_matches that
-    is actually defined in the other_cell.
-
-    Example:
-        cell_1: CREATE SCHEMA schema_name
-        cell_2: CREATE TABLE schema_name.table_name
-        cell_3: FROM schema_name.table_name SELECT *
-
-        When cell_3 references "schema_name.table_name":
-        - For cell_1: returns "schema_name" (what cell_1 actually defines)
-        - For cell_2: returns "table_name" (what cell_2 actually defines)
-    """
-    if not sql_ref or name in other_cell.variable_data:
-        return name
-
-    # For SQL hierarchical references, find the matching variable name
-    for _, matching_variable_name in sql_matches:
-        if matching_variable_name in other_cell.variable_data:
-            return matching_variable_name
-
-    return name
-
-
 def resolve_cell_references(
     cell_id: CellId_t,
     cell: CellImpl,
@@ -178,30 +150,24 @@ def resolve_cell_references(
                 resolved[schema] = other_parents
 
     for name in cell.refs:
-        # First, for each referenced variable, we add cells that define
-        # that variable as parents
-        other_ids_defining_name: set[CellId_t] = definitions.definitions.get(
-            name, set()
-        ) - {cell_id}
-
-        # Handle SQL matching for hierarchical references
-        sql_matches: list[tuple[set[CellId_t], Name]] = []
+        # A single cell may define several components of one reference.
+        candidates = {
+            (other_id, name)
+            for other_id in definitions.definitions.get(name, ())
+        }
         sql_ref = cell.sql_refs.get(name)
         if sql_ref:
-            sql_matches = definitions.find_sql_hierarchical_matches(sql_ref)
-            for matching_cell_ids, _ in sql_matches:
-                other_ids_defining_name.update(matching_cell_ids - {cell_id})
+            for ids, candidate in definitions.find_sql_hierarchical_matches(
+                sql_ref
+            ):
+                candidates.update((other_id, candidate) for other_id in ids)
 
-        # If other_ids_defining_name is empty, the user will get a
-        # NameError at runtime (unless the symbol is a builtin).
-        for other_id in other_ids_defining_name:
-            if not _is_valid_cell_reference(other_id, name, topology):
+        for other_id, variable_name in candidates:
+            if other_id == cell_id or not _is_valid_cell_reference(
+                other_id, variable_name, topology
+            ):
                 continue
             other_cell = topology.cells[other_id]
-
-            variable_name = _resolve_variable_name(
-                name, other_cell, sql_ref, sql_matches
-            )
 
             # If we don't have a matching variable name, skip
             if variable_name not in other_cell.variable_data:
