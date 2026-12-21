@@ -1526,7 +1526,8 @@ def convert_from_ipynb_to_notebook_ir(
             if isinstance(cell["source"], list)
             else cell["source"]
         )
-        is_markdown: bool = cell["cell_type"] == "markdown"
+        cell_type = cell["cell_type"]
+        is_markdown: bool = cell_type == "markdown"
         if is_markdown:
             source = _strip_paragraph_tags(source)
             cell_meta = cell.get("metadata", {})
@@ -1534,6 +1535,12 @@ def convert_from_ipynb_to_notebook_ir(
                 "md_prefix", DEFAULT_MARKDOWN_PREFIX
             )
             source = markdown_to_marimo(source, prefix=md_prefix)
+        elif cell_type == "raw":
+            if source:
+                source = "\n".join(
+                    f"# {line}" if line else "#"
+                    for line in source.splitlines()
+                )
         elif inline_meta is None:
             # Eagerly find PEP 723 metadata, first match wins
             inline_meta, source = extract_inline_meta(source)
