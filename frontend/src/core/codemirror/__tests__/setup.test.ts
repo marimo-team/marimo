@@ -2,6 +2,13 @@
 
 import { defaultUserConfig } from "@/core/config/config-schema";
 
+import {
+  autocompletion,
+  closeCompletion,
+  selectedCompletionIndex,
+  startCompletion,
+} from "@codemirror/autocomplete";
+import { foldedRanges } from "@codemirror/language";
 import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -32,6 +39,13 @@ vi.mock("@/core/config/config", async (importOriginal) => {
     parseUserConfig: () => ({}),
   };
 });
+
+vi.mock("../completion/completer", () => ({
+  pythonCompletionSource: () => ({
+    from: 0,
+    options: [{ label: "alpha" }, { label: "beta" }],
+  }),
+}));
 
 function namedFunction(name: string) {
   const fn = () => false;
@@ -168,6 +182,74 @@ test("auto_close_pairs: false removes closeBrackets keymaps", () => {
   expect(hasBracketPairHandler(withAutoClose)).toBe(true);
   expect(hasBracketPairHandler(withoutAutoClose)).toBe(false);
 });
+
+function press(
+  view: EditorView,
+  key: string,
+  modifiers: KeyboardEventInit = {},
+) {
+  const event = new KeyboardEvent("keydown", {
+    key,
+    ctrlKey: true,
+    bubbles: true,
+    cancelable: true,
+    ...modifiers,
+  });
+  view.contentDOM.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
+test("Ctrl-J and Ctrl-K only consume keydowns during completion", async () => {
+  const view = new EditorView({
+    extensions: [autocompletion({ interactionDelay: 0 }), ...setup()],
+    parent: document.body,
+  });
+  try {
+    startCompletion(view);
+    await vi.waitFor(() => expect(selectedCompletionIndex(view.state)).toBe(0));
+    expect(press(view, "j")).toBe(true);
+    expect(selectedCompletionIndex(view.state)).toBe(1);
+    expect(press(view, "k")).toBe(true);
+    expect(selectedCompletionIndex(view.state)).toBe(0);
+    closeCompletion(view);
+    expect.soft(press(view, "j")).toBe(false);
+    expect.soft(press(view, "k")).toBe(false);
+  } finally {
+    view.destroy();
+  }
+});
+
+test.each([false, true])(
+  "folds one or all regions (override: %s)",
+  (override) => {
+    const hotkeys = new OverridingHotkeyProvider(
+      override ? { "cell.fold": "Ctrl-q" } : {},
+      { platform: "linux" },
+    );
+    const view = new EditorView({
+      doc: "def a():\n    pass\ndef b():\n    pass",
+      extensions: setup({ hotkeys }),
+      parent: document.body,
+    });
+    try {
+      expect(press(view, "{", { shiftKey: true, keyCode: 219 })).toBe(
+        !override,
+      );
+      if (override) {
+        press(view, "q");
+      }
+      expect(foldedRanges(view.state).size).toBe(1);
+      press(view, "}", { shiftKey: true, keyCode: 221 });
+      expect(foldedRanges(view.state).size).toBe(0);
+      press(view, "[", { altKey: true });
+      expect(foldedRanges(view.state).size).toBe(2);
+      press(view, "]", { altKey: true });
+      expect(foldedRanges(view.state).size).toBe(0);
+    } finally {
+      view.destroy();
+    }
+  },
+);
 
 test("go to definition falls through to lower-priority LSP keymap", () => {
   const lspGoToDefinition = vi.fn(() => true);

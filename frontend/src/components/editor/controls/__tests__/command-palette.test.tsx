@@ -30,6 +30,15 @@ it("builds current actions only while open and keeps the opening shortcut active
   );
   expect(useNotebookActions).not.toHaveBeenCalled();
 
+  const handled = new KeyboardEvent("keydown", {
+    key: "k",
+    ctrlKey: true,
+    cancelable: true,
+  });
+  handled.preventDefault();
+  fireEvent(document, handled);
+  expect(useNotebookActions).not.toHaveBeenCalled();
+
   fireEvent.keyDown(document, { key: "k", ctrlKey: true });
   await screen.findByPlaceholderText("Type to search...");
   fireEvent.click(screen.getByText("First action"));

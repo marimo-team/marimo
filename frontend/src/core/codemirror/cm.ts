@@ -16,11 +16,14 @@ import {
 import {
   bracketMatching,
   defaultHighlightStyle,
+  foldAll,
+  foldCode,
   foldGutter,
-  foldKeymap,
   indentOnInput,
   indentUnit,
   syntaxHighlighting,
+  unfoldAll,
+  unfoldCode,
 } from "@codemirror/language";
 import { lintGutter } from "@codemirror/lint";
 import { EditorState, type Extension, Prec } from "@codemirror/state";
@@ -270,7 +273,12 @@ export const basicBundle = (opts: CodeMirrorSetupOpts): Extension[] => {
     indentOnInput(),
     indentUnit.of("    "),
     syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-    keymap.of(foldKeymap),
+    keymap.of([
+      { key: hotkeys.getHotkey("cell.fold").key, run: foldCode },
+      { key: hotkeys.getHotkey("cell.unfold").key, run: unfoldCode },
+      { key: hotkeys.getHotkey("cell.foldAll").key, run: foldAll },
+      { key: hotkeys.getHotkey("cell.unfoldAll").key, run: unfoldAll },
+    ]),
 
     ///// Language Support
     adaptiveLanguageConfiguration({
@@ -306,7 +314,6 @@ export const basicBundle = (opts: CodeMirrorSetupOpts): Extension[] => {
           }
           return false;
         },
-        preventDefault: true,
       },
       {
         key: hotkeys.getHotkey("completion.moveUp").key,
@@ -317,7 +324,6 @@ export const basicBundle = (opts: CodeMirrorSetupOpts): Extension[] => {
           }
           return false;
         },
-        preventDefault: true,
       },
     ]),
     keymap.of([...historyKeymap, indentWithTab]),

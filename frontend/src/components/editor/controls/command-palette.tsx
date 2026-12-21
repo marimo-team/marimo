@@ -35,6 +35,9 @@ const CommandPalette = () => {
   const hotkeys = useAtomValue(hotkeysAtom);
 
   useEventListener(document, "keydown", (e) => {
+    if (e.defaultPrevented) {
+      return;
+    }
     if (parseShortcut(hotkeys.getHotkey("global.commandPalette").key)(e)) {
       e.preventDefault();
       setOpen((open) => !open);

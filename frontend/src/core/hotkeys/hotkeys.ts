@@ -187,16 +187,16 @@ const DEFAULT_HOT_KEY = {
     name: "Fold region",
     group: "Editing",
     key: {
-      main: "Mod-Alt-[",
-      windows: "Mod-Shift-[",
+      main: "Ctrl-Shift-[",
+      mac: "Cmd-Alt-[",
     },
   },
   "cell.unfold": {
     name: "Unfold region",
     group: "Editing",
     key: {
-      main: "Mod-Alt-]",
-      windows: "Mod-Shift-]",
+      main: "Ctrl-Shift-]",
+      mac: "Cmd-Alt-]",
     },
   },
   "cell.foldAll": {
@@ -313,6 +313,8 @@ const DEFAULT_HOT_KEY = {
     key: {
       main: "Ctrl-Cmd-l",
       windows: "Mod-Shift-l",
+      // Ctrl-Shift-L toggles SQL on Linux.
+      linux: "Alt-Shift-l",
     },
   },
   "global.unfoldCode": {
@@ -321,6 +323,7 @@ const DEFAULT_HOT_KEY = {
     key: {
       main: "Ctrl-Cmd-;",
       windows: "Mod-Shift-:",
+      linux: "Alt-Shift-:",
     },
   },
   "global.showHelp": {
