@@ -45,6 +45,8 @@ _LOGGERS: dict[str, logging.Logger] = {}
 
 
 class _MarimoFileHandler(TimedRotatingFileHandler):
+    _retry_at: int = 0
+
     def _open(self) -> io.TextIOWrapper:
         try:
             return super()._open()
@@ -53,14 +55,21 @@ class _MarimoFileHandler(TimedRotatingFileHandler):
             Path(self.baseFilename).parent.mkdir(parents=True, exist_ok=True)
             return super()._open()
 
+    def shouldRollover(self, record: logging.LogRecord) -> int:
+        if self._retry_at:
+            if time.time() < self._retry_at:
+                return False
+            self._retry_at = 0
+        return super().shouldRollover(record)
+
     def doRollover(self) -> None:
         try:
             # Rotation lists old backups before reopening the file.
             Path(self.baseFilename).parent.mkdir(parents=True, exist_ok=True)
             super().doRollover()
         except PermissionError:
-            # Keep appending without retrying a denied rename on every record.
-            self.rolloverAt = int(time.time()) + min(60, self.interval)
+            # Back off without changing rolloverAt, which dates the backup.
+            self._retry_at = int(time.time()) + min(60, self.interval)
 
     def handleError(self, record: logging.LogRecord) -> None:
         if self.stream is None and isinstance(

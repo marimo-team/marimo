@@ -161,8 +161,8 @@ def test_retry_rollover_after_permission_error(
 ):
     handler = logger.handlers[1]
     assert isinstance(handler, TimedRotatingFileHandler)
-    now = int(time.time())
-    handler.rolloverAt = now - 1
+    # A stale log belongs to an earlier interval than the retry.
+    handler.rolloverAt = int(time.time()) - 2 * handler.interval
     with patch.object(
         handler, "rotate", side_effect=PermissionError
     ) as rotate:
@@ -170,17 +170,22 @@ def test_retry_rollover_after_permission_error(
         handler.handle(logging.makeLogRecord({"msg": "still appending"}))
 
     rotate.assert_called_once()
+    original_backup = Path(rotate.call_args.args[1])
     log_file = Path(handler.baseFilename)
     contents = log_file.read_text(encoding="utf-8")
     assert "rotation denied" in contents
     assert "still appending" in contents
 
-    with patch("logging.handlers.time", wraps=time) as clock:
+    with (
+        patch("logging.handlers.time", wraps=time) as clock,
+        patch("marimo._loggers.time", clock),
+    ):
         clock.time.return_value = int(time.time()) + 60
         handler.handle(logging.makeLogRecord({"msg": "rotation recovered"}))
 
     assert not capsys.readouterr().err
     (backup,) = log_file.parent.glob("marimo.log.*")
+    assert backup == original_backup
     assert backup.read_text(encoding="utf-8") == contents
     assert "rotation recovered" in log_file.read_text(encoding="utf-8")
 
