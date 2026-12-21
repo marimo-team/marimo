@@ -437,9 +437,10 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
             else:
                 assert_never(agg_func)
 
-        return df.group_by(
-            transform.column_ids, drop_null_keys=transform.drop_na
-        ).agg(aggs)
+        # pandas can retain null groups when there are no columns to aggregate.
+        if transform.drop_na:
+            df = df.drop_nulls(subset=transform.column_ids)
+        return df.group_by(transform.column_ids).agg(aggs)
 
     @staticmethod
     def handle_aggregate(
@@ -632,13 +633,29 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
             return df.unique(subset=transform.column_ids, keep=keep)
         if keep == "first" or keep == "last":
             # Narwhals needs an eager frame to preserve input order.
-            return (
-                df.collect()
-                .unique(
-                    subset=transform.column_ids, keep=keep, maintain_order=True
+            frame = df.collect()
+            if (
+                frame.implementation is nw.Implementation.PYARROW
+                and not DependencyManager.narwhals.has_at_version(
+                    min_version="2.29.0", quiet=True
                 )
-                .lazy()
-            )
+            ):
+                # Older Narwhals ignores maintain_order on PyArrow.
+                index = "__marimo_row_index"
+                while index in frame.columns:
+                    index += "_"
+                return (
+                    frame.with_row_index(index)
+                    .unique(
+                        subset=transform.column_ids or frame.columns, keep=keep
+                    )
+                    .sort(index)
+                    .drop(index)
+                    .lazy()
+                )
+            return frame.unique(
+                subset=transform.column_ids, keep=keep, maintain_order=True
+            ).lazy()
         assert_never(keep)
 
     @staticmethod
@@ -744,9 +761,7 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
             printer = python_print_pandas
         elif _is_polars_dataframe_or_lazyframe(native_df):
             printer = python_print_polars
-        elif nw.dependencies.is_pyarrow_table(
-            native_df
-        ) or nw.dependencies.is_duckdb_relation(native_df):
+        elif df.implementation.is_pyarrow() or df.implementation.is_duckdb():
             if filter_schemas is None:
                 filter_schemas = dict.fromkeys(
                     range(len(transforms)), df.collect_schema()

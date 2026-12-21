@@ -367,16 +367,20 @@ def test_group_by_drop_na(backend: str, drop_na: bool) -> None:
 
 def test_pandas_group_by_only_keys_drop_na() -> None:
     pd = pytest.importorskip("pandas")
+    df = pd.DataFrame({"a": ["x", None, "y", "x"], "b": ["a", "b", None, "a"]})
     transform = GroupByTransform(
         type=TransformType.GROUP_BY,
-        column_ids=["a"],
+        column_ids=["a", "b"],
         drop_na=True,
         aggregation="sum",
         aggregation_column_ids=[],
     )
-    code = python_print_pandas("df", ["a"], transform)
-    result = eval(code, {"df": pd.DataFrame({"a": ["x", None, "x"]})})
-    assert result["a"].tolist() == ["x"]
+    result = NarwhalsTransformHandler.handle_group_by(
+        nw.from_native(df).lazy(), transform
+    ).collect()
+    code = python_print_pandas("df", list(df.columns), transform)
+    copied = eval(code, {"df": df})
+    assert result.rows() == nw.from_native(copied).rows() == [("x", "a")]
 
 
 @pytest.mark.parametrize(

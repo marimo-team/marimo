@@ -1612,13 +1612,20 @@ class TestTransformHandler:
     @staticmethod
     @pytest.mark.parametrize("drop_na", [True, False])
     @pytest.mark.parametrize(
-        "df",
-        create_test_dataframes(
-            {"A": ["x", None, "y"], "B": ["a", "b", None], "C": [None, 2, 3]},
-            include=["pandas", "polars", "pyarrow", "ibis", "duckdb"],
-        ),
+        "backend", ["pandas", "polars", "pyarrow", "ibis", "duckdb"]
     )
-    def test_group_by_drop_na(df: DataFrameType, drop_na: bool) -> None:
+    def test_group_by_drop_na(backend: str, drop_na: bool) -> None:
+        data = {
+            "A": ["x", None, "y"],
+            "B": ["a", "b", None],
+            "C": [None, 2, 3],
+        }
+        if backend == "duckdb":
+            # Older DuckDB relations need the connection to stay alive.
+            connection = pytest.importorskip("duckdb").connect()
+            df = connection.from_df(pd.DataFrame(data))
+        else:
+            (df,) = create_test_dataframes(data, include=[backend])
         transform = GroupByTransform(
             type=TransformType.GROUP_BY,
             column_ids=["A", "B"],
