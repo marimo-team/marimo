@@ -315,7 +315,8 @@ OPERATIONS: tuple[Operation, ...] = (${all.join(", ")},)
 
 Call: TypeAlias = ${all.map((name) => `${name}.Call`).join(" | ")}
 
-Result: TypeAlias = result.Result[tuple[int, msgspec.Struct | None], protocol.Problem]
+ResponseBody: TypeAlias = msgspec.Struct | protocol.JsonValue
+Result: TypeAlias = result.Result[tuple[int, ResponseBody], protocol.Problem]
 
 _T = TypeVar("_T")
 _E = TypeVar("_E")

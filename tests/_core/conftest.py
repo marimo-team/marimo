@@ -31,6 +31,11 @@ class ScriptedBackend:
 
     def __init__(self) -> None:
         self.calls: list[tuple[object, ...]] = []
+        self.writes: asyncio.Queue[be.ModelWrite] = asyncio.Queue()
+        self.model_calls: asyncio.Queue[be.ModelCall] = asyncio.Queue()
+        self.model_messages: asyncio.Queue[
+            tuple[protocol.ModelId, protocol.ModelSendRequest, str]
+        ] = asyncio.Queue(maxsize=1)
         self.requests: list[be.RequestInfo | None] = []
 
     def start(self, runtime_id: str) -> None:
@@ -65,6 +70,27 @@ class ScriptedBackend:
             ("run_cells", run_id, document.etag, tuple(cell_ids))
         )
         self.requests.append(request)
+
+    def enqueue_model_message(
+        self,
+        model_id: protocol.ModelId,
+        message: protocol.ModelSendRequest,
+        *,
+        request_id: str,
+        request: be.RequestInfo | None,
+    ) -> bool:
+        del request
+        try:
+            self.model_messages.put_nowait((model_id, message, request_id))
+        except asyncio.QueueFull:
+            return False
+        return True
+
+    def call_model(self, call: be.ModelCall) -> None:
+        self.model_calls.put_nowait(call)
+
+    def write_model(self, write: be.ModelWrite) -> None:
+        self.writes.put_nowait(write)
 
     def interrupt(self) -> None:
         self.calls.append(("interrupt",))

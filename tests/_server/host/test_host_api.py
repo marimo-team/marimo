@@ -17,9 +17,11 @@ from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from marimo._core import backend as be, protocol
+from marimo._core.errors import Invalid, NotFound
 from marimo._core.host import Host
 from marimo._core.notebook import Notebook
 from marimo._core.protocol import ProjectMessage
+from marimo._core.result import Err, Ok
 from marimo._core.run_log import RetentionPolicy
 from marimo._core.stream import RoutedEvent, event_name
 from marimo._messaging.notification import FocusCellNotification
@@ -35,7 +37,18 @@ from marimo._server.main import create_starlette_app
 from marimo._server.models.home import MarimoFile
 from marimo._server.workspace import FixedFilesWorkspace, SingleFileWorkspace
 from marimo._session.notebook import AppFileManager
-from tests._core.conftest import ScriptedBackend, make_notebook, runtime_id_of
+from tests._core.conftest import (
+    ScriptedBackend,
+    add_notebook,
+    adopt_runtime,
+    current_model,
+    make_notebook,
+    project,
+    record,
+    runtime_id_of,
+    slider,
+    subscribe_models,
+)
 from tests._server.host.drive import (
     AUTHORITY,
     LOOPBACK,
@@ -723,6 +736,241 @@ async def test_a_reconnect_with_one_identity_attaches_fresh(
 
     disconnect_second()
     await asyncio.wait_for(second_task, 5)
+
+
+@pytest.fixture
+async def model_notebook(harness: Harness) -> tuple[Notebook, ScriptedBackend]:
+    host = Host(operations=["model.write", "model.call", "model.send"])
+    host.update_project(project())
+    backend = ScriptedBackend()
+    notebook = await add_notebook(
+        host,
+        msgspec.structs.replace(record(), operations=tuple(host.operations)),
+        backend,
+    )
+    harness.bridge.host = host
+    harness.app.state.host_context = HostContext(
+        bridge=harness.bridge, token=TOKEN, port=PORT
+    )
+    adopt_runtime(notebook)
+    return notebook, backend
+
+
+async def test_model_write_waits_for_confirmation(
+    harness: Harness, model_notebook: tuple[Notebook, ScriptedBackend]
+) -> None:
+    notebook, backend = model_notebook
+    runtime = runtime_id_of(notebook)
+    host = harness.host
+    model = slider()
+    notebook.observe(be.ModelPublished(runtime, model))
+    first = subscribe_models(host, notebook)
+    second = subscribe_models(host, notebook)
+
+    async def write(token: str, value: protocol.JsonValue) -> Response:
+        return await finished(
+            harness.app,
+            "PATCH",
+            f"/notebooks/{notebook.id}/models/{model.id}",
+            headers=key(token),
+            body=msgspec.json.encode({"state": {"value": value}}),
+        )
+
+    retry = asyncio.create_task(write("change", 4))
+    for token, value in (("change", 4), ("noop", 4), ("invalid", "abc")):
+        response = asyncio.create_task(write(token, value))
+        command = await asyncio.wait_for(backend.writes.get(), 2)
+        assert command.model_id == model.id
+        assert command.state == {"value": value}
+        assert command.request_id == token
+        assert not response.done()
+        if token == "invalid":
+            notebook.observe(
+                be.ModelWriteResult(
+                    runtime, command.id, Err(Invalid("Expected a number"))
+                )
+            )
+            assert (await response).status == 400
+        else:
+            confirmation = protocol.ModelWriteResponse(state={"value": 4})
+            notebook.observe(
+                be.ModelWriteResult(runtime, command.id, Ok(confirmation))
+            )
+            result = await response
+            assert result.status == 200
+            assert result.json() == {"state": {"value": 4}}
+
+    assert (await retry).json() == {"state": {"value": 4}}
+    assert (await write("change", 4)).status == 200
+    assert (await write("change", 5)).status == 409
+    assert backend.writes.empty()
+    assert first == second
+    (patch,) = first
+    assert isinstance(patch.event, protocol.ModelPatchedEvent)
+    assert patch.event.data.request_id == "change"
+    assert patch.event.record.state == {"value": 4}
+    assert patch.run_id is None
+    assert current_model(host, notebook).state == {"value": 4}
+
+
+async def test_model_call_retry_returns_private_result(
+    harness: Harness, model_notebook: tuple[Notebook, ScriptedBackend]
+) -> None:
+    notebook, backend = model_notebook
+    runtime = runtime_id_of(notebook)
+    table = protocol.Model(
+        id=protocol.ModelId("table"),
+        contract="marimo.ui.table.v1",
+        config={},
+        state={"selection": []},
+    )
+    notebook.observe(be.ModelPublished(runtime, table))
+    host = harness.host
+    initial = host.events(notebook_id=notebook.id)
+    cursor = initial[-1].event.id
+    assert isinstance(cursor, str)
+    live: list[RoutedEvent] = []
+    host.subscribe(live.append, notebook_id=notebook.id)
+    path = f"/notebooks/{notebook.id}/models/{table.id}/calls/search"
+    args = {"page_number": 0, "page_size": 10, "query": "apple"}
+
+    async def search() -> Response:
+        return await finished(
+            harness.app,
+            "POST",
+            path,
+            headers=key("page"),
+            body=msgspec.json.encode(args),
+        )
+
+    first = asyncio.create_task(search())
+    command = await asyncio.wait_for(backend.model_calls.get(), 2)
+    assert command.model_id == table.id
+    assert command.function == "search"
+    assert command.args == args
+    assert command.request_id == "page"
+    with pytest.raises(asyncio.TimeoutError):
+        await asyncio.wait_for(first, timeout=0)
+
+    retry = asyncio.create_task(search())
+    conflict = await finished(
+        harness.app,
+        "POST",
+        path,
+        headers=key("page"),
+        body=b'{"query":"pear"}',
+    )
+    assert conflict.status == 409
+    page: dict[str, protocol.JsonValue] = {
+        "data": '[{"fruit":"apple"}]',
+        "total_rows": 1,
+    }
+    notebook.observe(be.ModelCallResult(runtime, command.id, Ok(page)))
+    response = await retry
+    assert response.status == 200
+    assert response.json() == page
+    page["total_rows"] = 0
+    assert (await search()).json()["total_rows"] == 1
+    assert backend.model_calls.empty()
+    assert live == []
+    assert host.events(notebook_id=notebook.id) == initial
+    assert host.events(cursor, notebook_id=notebook.id) == [initial[-1]]
+
+
+async def test_model_call_distinguishes_null_from_failure(
+    harness: Harness, model_notebook: tuple[Notebook, ScriptedBackend]
+) -> None:
+    notebook, backend = model_notebook
+    runtime = runtime_id_of(notebook)
+    model = protocol.Model(
+        id=protocol.ModelId("widget"),
+        contract="example.v1",
+        config={},
+        state={},
+    )
+    notebook.observe(be.ModelPublished(runtime, model))
+    path = f"/notebooks/{notebook.id}/models/{model.id}/calls"
+
+    async def invoke(function: str) -> Response:
+        return await finished(
+            harness.app,
+            "POST",
+            f"{path}/{function}",
+            headers=key(function),
+            body=b"{}",
+        )
+
+    first = asyncio.create_task(invoke("clear"))
+    clear = await asyncio.wait_for(backend.model_calls.get(), 2)
+    second = asyncio.create_task(invoke("missing"))
+    missing = await asyncio.wait_for(backend.model_calls.get(), 2)
+    notebook.observe(
+        be.ModelCallResult(
+            runtime, missing.id, Err(NotFound("Unknown function"))
+        )
+    )
+    failure = await second
+    assert failure.status == 404
+    assert failure.json()["type"].endswith(":not-found")
+    assert not first.done()
+    notebook.observe(be.ModelCallResult(runtime, clear.id, Ok(None)))
+    response = await first
+    assert response.status == 200
+    assert response.body == b"null"
+    assert response.headers["content-type"] == "application/json"
+
+
+async def test_model_send_acknowledges_only_queue_admission(
+    harness: Harness, model_notebook: tuple[Notebook, ScriptedBackend]
+) -> None:
+    notebook, backend = model_notebook
+    model = protocol.Model(
+        id=protocol.ModelId("counter-1"),
+        contract="anywidget.v1",
+        config={},
+        state={"count": 4},
+    )
+    notebook.observe(be.ModelPublished(runtime_id_of(notebook), model))
+    initial = harness.host.events(notebook_id=notebook.id)
+    live: list[RoutedEvent] = []
+    harness.host.subscribe(live.append, notebook_id=notebook.id)
+
+    async def send(token: str, body: bytes) -> Response:
+        return await finished(
+            harness.app,
+            "POST",
+            f"/notebooks/{notebook.id}/models/{model.id}/messages",
+            headers=key(token),
+            body=body,
+        )
+
+    for body in (
+        b"{}",
+        b'{"content":{},"buffers":["!"]}',
+        b'{"content":{},"extra":1}',
+    ):
+        assert (await send("invalid", body)).status == 400
+    assert backend.model_messages.empty()
+
+    payload = b'{"content":{"action":"read_count"},"buffers":["AQID","BA=="]}'
+    for _ in range(2):
+        response = await send("read", payload)
+        assert (response.status, response.body) == (202, b"")
+    assert backend.model_messages.qsize() == 1
+
+    # The queue is full. A rejected attempt must not reserve its key.
+    next_payload = b'{"content":null}'
+    assert (await send("next", next_payload)).status == 409
+    model_id, message, token = backend.model_messages.get_nowait()
+    assert (model_id, token) == (model.id, "read")
+    assert message.content == {"action": "read_count"}
+    assert message.buffers == ("AQID", "BA==")
+    assert (await send("next", next_payload)).status == 202
+    assert backend.model_messages.get_nowait()[1] == protocol.ModelSendRequest(
+        content=None
+    )
+    assert live == []
+    assert harness.host.events(notebook_id=notebook.id) == initial
 
 
 async def test_retrying_emit_publishes_once(harness: Harness) -> None:

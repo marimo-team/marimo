@@ -72,6 +72,12 @@ export function checkEventNarrowing(
     >();
     expectTypeOf(extended.data.time).not.toBeUndefined();
   }
+  if (extended.event === "model.posted") {
+    expectTypeOf(extended.data.message).toEqualTypeOf<
+      typeof ExperimentalSchemas.ModelPost.Type
+    >();
+    expectTypeOf(extended.data.time).not.toBeUndefined();
+  }
   if (extended.event === "model.removed") {
     expectTypeOf(extended.data.id).toEqualTypeOf<
       typeof ExperimentalSchemas.ModelId.Type

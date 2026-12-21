@@ -160,6 +160,20 @@ class AttachmentRemovedEvent(
     pass
 
 
+if TYPE_CHECKING:
+    Base64Buffer = NewType("Base64Buffer", str)
+else:
+    Base64Buffer = NewType(
+        "Base64Buffer",
+        Annotated[
+            str,
+            Meta(
+                pattern="^([0-9a-zA-Z+/]{4})*(([0-9a-zA-Z+/]{2}==)|([0-9a-zA-Z+/]{3}=))?$"
+            ),
+        ],
+    )
+
+
 class CancelledOutcome(Struct, frozen=True, tag_field="kind", tag="cancelled"):
     pass
 
@@ -1122,6 +1136,14 @@ class Model(Struct, frozen=True):
     ]
 
 
+ModelCallRequest: TypeAlias = Annotated[
+    dict[str, JsonValue],
+    Meta(
+        description="Named arguments for the function registered on this model."
+    ),
+]
+
+
 if TYPE_CHECKING:
     ModelId = NewType("ModelId", str)
 else:
@@ -1183,6 +1205,45 @@ class ModelPatchedEvent(
         return self.data.patch
 
 
+class ModelPost(Struct, frozen=True):
+    content: Annotated[
+        JsonValue,
+        Meta(description="Message content defined by the widget contract."),
+    ]
+    id: ModelId
+    buffers: (
+        Annotated[
+            tuple[Base64Buffer, ...],
+            Meta(
+                description="Base64-encoded binary buffers in message order."
+            ),
+        ]
+        | UnsetType
+    ) = UNSET
+
+
+class ModelPostedMessage(Struct, frozen=True):
+    message: ModelPost
+    time: Annotated[
+        Timestamp,
+        Meta(
+            description="When the host published this event. Preserved on replay."
+        ),
+    ]
+    request_id: _RequestId | UnsetType = UNSET
+
+
+class ModelPostedEvent(
+    Envelope[ModelPostedMessage],
+    frozen=True,
+    tag_field="event",
+    tag="model.posted",
+):
+    @property
+    def record(self) -> ModelPost:
+        return self.data.message
+
+
 class ModelRemovedEvent(
     Envelope[RemovedMessage[ModelId]],
     frozen=True,
@@ -1190,6 +1251,38 @@ class ModelRemovedEvent(
     tag="model.removed",
 ):
     pass
+
+
+class ModelSendRequest(Struct, frozen=True, forbid_unknown_fields=True):
+    content: Annotated[
+        JsonValue,
+        Meta(description="Message content defined by the widget contract."),
+    ]
+    buffers: (
+        Annotated[
+            tuple[Base64Buffer, ...],
+            Meta(
+                description="Base64-encoded binary buffers in message order."
+            ),
+        ]
+        | UnsetType
+    ) = UNSET
+
+
+class ModelWriteRequest(Struct, frozen=True, forbid_unknown_fields=True):
+    state: Annotated[
+        dict[str, JsonValue],
+        Meta(description="Top-level fields to write together."),
+    ]
+
+
+class ModelWriteResponse(Struct, frozen=True):
+    state: Annotated[
+        dict[str, JsonValue],
+        Meta(
+            description="Confirmed values for all requested fields, including unchanged ones."
+        ),
+    ]
 
 
 class NoRuntimeProblem(
@@ -2090,6 +2183,7 @@ Event: TypeAlias = Annotated[
     | ModelEvent
     | CustomEvent
     | ModelPatchedEvent
+    | ModelPostedEvent
     | ProjectRemovedEvent
     | NotebookRemovedEvent
     | CellRemovedEvent
@@ -2124,6 +2218,7 @@ NotebookStreamEvent: TypeAlias = Annotated[
     | ModelEvent
     | CustomEvent
     | ModelPatchedEvent
+    | ModelPostedEvent
     | NotebookRemovedEvent
     | CellRemovedEvent
     | RuntimeRemovedEvent

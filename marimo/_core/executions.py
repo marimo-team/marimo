@@ -355,8 +355,8 @@ class Executions:
             for item in self._cancel_inputs(result)
         ]
 
-    def begin(self, run: protocol.Run, request_id: str) -> list[Change]:
-        """Track a run the notebook requested."""
+    def begin(self, run: protocol.Run, request_id: str | None) -> list[Change]:
+        """Track a newly queued run and its originating request, if any."""
         self._runs[run.id] = _Run(run, request_id)
         return [run]
 
@@ -386,18 +386,15 @@ class Executions:
             case be.Scheduled(run_id=run_id, origin=origin):
                 if run_id not in self._runs:
                     runtime = self._require(runtime)
-                    changes.append(
-                        self._set_run(
-                            protocol.Run(
-                                id=run_id,
-                                notebook_id=runtime.notebook_id,
-                                runtime_id=runtime.id,
-                                origin=origin,
-                                created_at=utcnow(),
-                                state=protocol.RunQueued(),
-                            )
-                        )
+                    run = protocol.Run(
+                        id=run_id,
+                        notebook_id=runtime.notebook_id,
+                        runtime_id=runtime.id,
+                        origin=origin,
+                        created_at=utcnow(),
+                        state=protocol.RunQueued(),
                     )
+                    changes.extend(self.begin(run, msg.request_id))
             case be.Planned(run_id=run_id, executions=planned):
                 changes.extend(self._observe_planned(run_id, planned, runtime))
             case be.Started(execution_id=execution_id):
