@@ -3,14 +3,16 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Literal
 
 from marimo import _loggers
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from marimo._ast.cell import CellImpl
-    from marimo._ast.sql_visitor import SQLRef
-    from marimo._ast.visitor import Name
+    from marimo._ast.visitor import Name, VariableData
+    from marimo._runtime.dataflow.cycles import CycleTracker
     from marimo._runtime.dataflow.definitions import DefinitionRegistry
     from marimo._runtime.dataflow.topology import (
         GraphTopology,
@@ -18,7 +20,6 @@ if TYPE_CHECKING:
     )
     from marimo._types.ids import CellId_t
 
-from marimo._ast.sql_visitor import SQLTypes
 
 LOGGER = _loggers.marimo_logger()
 
@@ -41,10 +42,78 @@ def register_cell_dependencies(
     return compute_edges_for_cell(cell_id, cell, topology, definitions)
 
 
+def refresh_catalog_dependencies(
+    cell: CellImpl,
+    topology: MutableGraphTopology,
+    definitions: DefinitionRegistry,
+    cycles: CycleTracker | None = None,
+) -> None:
+    """An ATTACH change can rebind shorthand between two existing cells."""
+    if cell.language != "sql":
+        return
+    changed = {
+        name
+        for name, data in cell.variable_data.items()
+        if data[-1].kind == "catalog"
+    }
+    if not changed:
+        return
+    for cid, other in topology.cells.items():
+        if other is cell or other.language != "sql":
+            continue
+        refs = list(other.sql_refs.values())
+        refs.extend(
+            var.sql_ref
+            for data in other.variable_data.values()
+            for var in data
+            if var.sql_ref is not None
+        )
+        if any(ref.catalog_alias in changed for ref in refs):
+            _update_edges(cid, topology, definitions, cycles)
+
+
+def _update_edges(
+    cell_id: CellId_t,
+    topology: MutableGraphTopology,
+    definitions: DefinitionRegistry,
+    cycles: CycleTracker | None,
+) -> None:
+    parents, children = compute_edges_for_cell(
+        cell_id, topology.cells[cell_id], topology, definitions
+    )
+    previous = {(p, cell_id) for p in topology.parents[cell_id]} | {
+        (cell_id, c) for c in topology.children[cell_id]
+    }
+    current = {(p, cell_id) for p in parents} | {
+        (cell_id, c) for c in children
+    }
+    for edge in previous - current:
+        topology.remove_edge(*edge)
+        if cycles is not None:
+            cycles.remove_cycles_with_edge(edge)
+    for edge in current - previous:
+        topology.add_edge(*edge)
+        if cycles is not None:
+            cycles.detect_cycle_for_edge(edge, topology)
+
+
+def _target_schemas(cell: CellImpl) -> set[Name]:
+    """Schemas required before the cell can create its tables and views."""
+    return {
+        schema
+        for data in cell.variable_data.values()
+        for variable in _binding_definitions(data)
+        if variable.sql_ref is not None
+        and (schema := variable.sql_ref.qualified_schema) is not None
+    }
+
+
 def get_referring_cells(
     name: Name,
     language: Literal["python", "sql"],
     topology: GraphTopology,
+    variable: VariableData | None = None,
+    catalogs: frozenset[str] = frozenset(),
 ) -> set[CellId_t]:
     """Get all cells that have a ref to `name`.
 
@@ -52,8 +121,8 @@ def get_referring_cells(
     SQL variables don't leak to Python cells, but Python variables do leak
     to SQL.
 
-    Only does a local analysis of refs, without taking into consideration
-    whether refs are defined by other cells.
+    When registering a definition, use its kind and qualification to
+    distinguish SQL objects that share a name.
     """
     if language == "sql":
         # For SQL, only return SQL cells that reference the name
@@ -62,23 +131,26 @@ def get_referring_cells(
             if cell.language != "sql":
                 continue
 
-            for ref in cell.refs:
-                # Direct reference match
-                if ref == name:
+            if variable is not None and variable.kind == "schema":
+                if name in _target_schemas(cell):
                     cells.add(cid)
-                    break
+                continue
 
+            for ref in cell.refs:
                 sql_ref = cell.sql_refs.get(ref)
-
-                kind: SQLTypes = "any"
-                if name in cell.variable_data:
-                    variable_data = cell.variable_data[name][-1]
-                    kind = cast(SQLTypes, variable_data.kind)
-
-                # Hierarchical reference match
-                if sql_ref and sql_ref.matches_hierarchical_ref(
-                    name, ref, kind
-                ):
+                if sql_ref is None:
+                    matches = ref == name
+                elif variable is None:
+                    matches = (
+                        ref == name
+                        or name in sql_ref.catalog_keys
+                        or name.lower() in sql_ref.parts
+                    )
+                else:
+                    matches = sql_ref.matches_definition(
+                        name, variable.kind, variable.sql_ref, catalogs
+                    )
+                if matches:
                     cells.add(cid)
                     break
 
@@ -86,6 +158,13 @@ def get_referring_cells(
     else:
         # For Python, return all cells that reference the name
         return set(topology.referring_cells(name))
+
+
+def _binding_definitions(data: list[VariableData]) -> Iterable[VariableData]:
+    """Keep the last definition of each binding sharing this leaf name."""
+    if len(data) == 1 or data[-1].sql_ref is None:
+        return (data[-1],)
+    return {v.sql_ref: v for v in data if v.sql_ref is not None}.values()
 
 
 def _is_valid_cell_reference(
@@ -102,38 +181,6 @@ def _is_valid_cell_reference(
     return True
 
 
-def _resolve_variable_name(
-    name: Name,
-    other_cell: CellImpl,
-    sql_ref: SQLRef | None,
-    sql_matches: list[tuple[set[CellId_t], Name]],
-) -> Name:
-    """Resolve the variable name to use when checking if it exists in another cell.
-
-    For regular (non-SQL) references, returns the original name unchanged.
-    For SQL hierarchical references, finds the variable name from sql_matches that
-    is actually defined in the other_cell.
-
-    Example:
-        cell_1: CREATE SCHEMA schema_name
-        cell_2: CREATE TABLE schema_name.table_name
-        cell_3: FROM schema_name.table_name SELECT *
-
-        When cell_3 references "schema_name.table_name":
-        - For cell_1: returns "schema_name" (what cell_1 actually defines)
-        - For cell_2: returns "table_name" (what cell_2 actually defines)
-    """
-    if not sql_ref or name in other_cell.variable_data:
-        return name
-
-    # For SQL hierarchical references, find the matching variable name
-    for _, matching_variable_name in sql_matches:
-        if matching_variable_name in other_cell.variable_data:
-            return matching_variable_name
-
-    return name
-
-
 def resolve_cell_references(
     cell_id: CellId_t,
     cell: CellImpl,
@@ -146,37 +193,34 @@ def resolve_cell_references(
     Unresolved names and references to the cell itself are excluded.
     """
     resolved: dict[Name, set[CellId_t]] = {}
-    for name in cell.refs:
-        # First, for each referenced variable, we add cells that define
-        # that variable as parents
-        other_ids_defining_name: set[CellId_t] = definitions.definitions.get(
-            name, set()
-        ) - {cell_id}
+    catalogs = definitions.sql_catalogs if cell.sql_refs else frozenset()
+    if cell.language == "sql":
+        for schema in _target_schemas(cell):
+            parents = definitions.typed_definitions.get(
+                (schema, "schema"), set()
+            )
+            if other_parents := parents - {cell_id}:
+                resolved[schema] = other_parents
 
-        # Handle SQL matching for hierarchical references
-        sql_matches: list[tuple[set[CellId_t], Name]] = []
+    for name in cell.refs:
+        # A single cell may define several components of one reference.
+        candidates = {
+            (other_id, name)
+            for other_id in definitions.definitions.get(name, ())
+        }
         sql_ref = cell.sql_refs.get(name)
         if sql_ref:
-            sql_matches = definitions.find_sql_hierarchical_matches(sql_ref)
-            for matching_cell_ids, _ in sql_matches:
-                if cell_id in matching_cell_ids:
-                    LOGGER.debug("Cell %s is referencing itself", cell_id)
-                    continue
-                other_ids_defining_name.update(matching_cell_ids)
+            for ids, candidate in definitions.find_sql_hierarchical_matches(
+                sql_ref
+            ):
+                candidates.update((other_id, candidate) for other_id in ids)
 
-        # If other_ids_defining_name is empty, the user will get a
-        # NameError at runtime (unless the symbol is a builtin).
-        for other_id in other_ids_defining_name:
-            if other_id == cell_id:
-                LOGGER.error("Cell %s is referencing itself", cell_id)
-                continue
-            if not _is_valid_cell_reference(other_id, name, topology):
+        for other_id, variable_name in candidates:
+            if other_id == cell_id or not _is_valid_cell_reference(
+                other_id, variable_name, topology
+            ):
                 continue
             other_cell = topology.cells[other_id]
-
-            variable_name = _resolve_variable_name(
-                name, other_cell, sql_ref, sql_matches
-            )
 
             # If we don't have a matching variable name, skip
             if variable_name not in other_cell.variable_data:
@@ -187,26 +231,21 @@ def resolve_cell_references(
                 )
                 continue
 
-            other_variable_data = other_cell.variable_data[variable_name][-1]
-            language = other_variable_data.language
-            if language == "sql" and cell.language == "python":
-                # SQL table/db def -> Python ref is not an edge
-                continue
-            if language == "sql" and cell.language == "sql":
-                # Edges between SQL cells need to respect hierarchy.
-                if sql_ref:
-                    other_sql_ref = other_variable_data.sql_ref
-                    qualified_name = (
-                        other_sql_ref.qualified_name if other_sql_ref else name
-                    )
-                    if not sql_ref.matches_hierarchical_ref(
+            for variable in _binding_definitions(
+                other_cell.variable_data[variable_name]
+            ):
+                if variable.language == "sql":
+                    if cell.language == "python":
+                        continue
+                    if sql_ref and not sql_ref.matches_definition(
                         variable_name,
-                        qualified_name,
-                        kind=cast(SQLTypes, other_variable_data.kind),
+                        variable.kind,
+                        variable.sql_ref,
+                        catalogs,
                     ):
                         continue
-            binding_name = other_variable_data.binding_name(variable_name)
-            resolved.setdefault(binding_name, set()).add(other_id)
+                binding_name = variable.binding_name(variable_name)
+                resolved.setdefault(binding_name, set()).add(other_id)
 
     return resolved
 
@@ -233,23 +272,23 @@ def compute_edges_for_cell(
     parents: set[CellId_t] = set()
     children: set[CellId_t] = set()
 
+    catalogs = (
+        definitions.sql_catalogs if cell.language == "sql" else frozenset()
+    )
     # First, process the variables that this cell defines. Any cell
     # that refers to a defined variable becomes a child of this cell.
     for name, variable_data in cell.variable_data.items():
-        # NB. Only the last definition matters.
-        # Technically more nuanced with branching statements, but this is
-        # the best we can do with static analysis.
-        variable = variable_data[-1]
-
-        # a cell can refer to its own defs, but that doesn't add an
-        # edge to the dependency graph
-        referring_cells = get_referring_cells(
-            name,
-            language=variable.language,
-            topology=topology,
-        ) - {cell_id}
-
-        children.update(referring_cells)
+        for variable in _binding_definitions(variable_data):
+            children.update(
+                get_referring_cells(
+                    name,
+                    language=variable.language,
+                    variable=variable,
+                    catalogs=catalogs,
+                    topology=topology,
+                )
+                - {cell_id}
+            )
 
     for defining_cells in resolve_cell_references(
         cell_id, cell, topology, definitions

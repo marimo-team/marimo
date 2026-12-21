@@ -315,7 +315,7 @@ class TestFindSQLDefs:
                     table="представление", catalog="каталог", schema="схема"
                 )
             ],
-            schemas=["схема"],
+            schemas=["каталог.схема"],
             reffed_catalogs=["каталог", "каталог", "каталог"],
             reffed_schemas=["схема", "схема"],
         )
@@ -328,6 +328,16 @@ class TestFindSQLDefs:
         assert find_sql_defs(sql) == SQLDefs(
             catalogs=["каталог🚀" if alias else "данные数据库"]
         )
+
+    @staticmethod
+    def test_use_applies_to_subsequent_definitions() -> None:
+        defs = find_sql_defs(
+            'CREATE TABLE s.a (i INT); USE "My.DB"; CREATE VIEW s.b AS SELECT 1'
+        )
+        assert defs.tables == [SQLRef(table="a", schema="s")]
+        assert defs.views == [
+            SQLRef(table="b", schema="s", default_catalog="my.db")
+        ]
 
     @staticmethod
     def test_find_sql_defs_temporary() -> None:
@@ -599,7 +609,7 @@ class TestFindSQLDefs:
         CREATE SCHEMA my_catalog.my_schema;
         """
         assert find_sql_defs(sql) == SQLDefs(
-            schemas=["my_schema"],
+            schemas=["my_catalog.my_schema"],
             reffed_catalogs=["my_catalog"],
         )
 

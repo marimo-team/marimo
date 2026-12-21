@@ -1223,7 +1223,9 @@ class Kernel:
                     import duckdb
 
                     try:
-                        identifier = quote_sql_identifier(name)
+                        identifier = quote_sql_identifier(
+                            variable.catalog_name or name
+                        )
                         duckdb.execute(
                             f"DETACH DATABASE IF EXISTS {identifier}"
                         )
@@ -1740,6 +1742,9 @@ class Kernel:
                 else []
             )
         existing_sql = set(existing_sql_bindings(sql_bindings))
+        catalogs = frozenset(
+            b.name for b in existing_sql if b.kind == "catalog"
+        )
         with self._state_lock:
             inputs: dict[str, Revision | None] = {}
             for name in sorted(cell.refs):
@@ -1750,7 +1755,7 @@ class Kernel:
                         for bound_name, binding in self._bindings.items()
                         if binding.sql is not None
                         and binding.sql in existing_sql
-                        and binding.sql.matches(sql_ref)
+                        and binding.sql.matches(sql_ref, catalogs)
                     }
                     if sql_ref is not None
                     else {}

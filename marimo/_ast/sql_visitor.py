@@ -9,6 +9,7 @@ from typing import Any, Literal
 
 from marimo import _loggers
 from marimo._dependencies.dependencies import DependencyManager
+from marimo._sql.sql_quoting import quote_sql_identifier
 
 LOGGER = _loggers.marimo_logger()
 
@@ -23,8 +24,6 @@ COMMON_FILE_EXTENSIONS = (
 )
 
 SQLKind = Literal["table", "view", "schema", "catalog"]
-
-SQLTypes = SQLKind | Literal["any"]
 
 
 class SQLVisitor(ast.NodeVisitor):
@@ -166,12 +165,31 @@ class _TokenExtractor:
         return token
 
 
+def sql_identifier_key(identifier: str) -> str:
+    """Preserve part boundaries in binding keys such as "a.b".t and a.b.t."""
+    identifier = identifier.lower()
+    return (
+        quote_sql_identifier(identifier) if "." in identifier else identifier
+    )
+
+
+def _qualified_name(parts: list[str]) -> str:
+    return ".".join(map(sql_identifier_key, parts))
+
+
+def qualified_schema_name(schema: str, catalog: str | None) -> str:
+    if catalog is None or catalog.lower() == "memory":
+        return _qualified_name([schema])
+    return _qualified_name([catalog, schema])
+
+
 @dataclass
 class SQLDefs:
     tables: list[SQLRef] = field(default_factory=list)
     views: list[SQLRef] = field(default_factory=list)
     schemas: list[str] = field(default_factory=list)
     catalogs: list[str] = field(default_factory=list)
+    use_catalog: str | None = None
 
     # The schemas referenced in the CREATE SQL statement
     reffed_schemas: list[str] = field(default_factory=list)
@@ -179,7 +197,9 @@ class SQLDefs:
     reffed_catalogs: list[str] = field(default_factory=list)
 
 
-def find_sql_defs(sql_statement: str) -> SQLDefs:
+def find_sql_defs(
+    sql_statement: str, *, default_catalog: str = "memory"
+) -> SQLDefs:
     """
     Find the tables, views, schemas, and catalogs created/attached in a SQL statement.
 
@@ -190,6 +210,7 @@ def find_sql_defs(sql_statement: str) -> SQLDefs:
 
     Args:
         sql_statement: The SQL statement to parse.
+        default_catalog: Catalog in effect before this statement.
 
     Returns:
         SQLDefs
@@ -207,6 +228,7 @@ def find_sql_defs(sql_statement: str) -> SQLDefs:
     token_extractor = _TokenExtractor(
         sql_statement=sql_statement, tokens=tokens
     )
+    use_catalog: str | None = None
     created_tables: list[SQLRef] = []
     created_views: list[SQLRef] = []
     created_schemas: list[str] = []
@@ -227,15 +249,34 @@ def find_sql_defs(sql_statement: str) -> SQLDefs:
     #
     # for ATTACH syntax
     while i < len(tokens):
-        if token_extractor.is_keyword(i, "create"):
+        if (
+            token_extractor.is_keyword(i, "use")
+            and (i == 0 or token_extractor.token_str(i - 1) == ";")
+            and i + 1 < len(tokens)
+            and tokens[i + 1][1]
+            in (
+                duckdb.token_type.identifier,
+                duckdb.token_type.keyword,
+                duckdb.token_type.string_const,
+            )
+        ):
+            i += 1
+            target = token_extractor.strip_quotes(
+                token_extractor.token_str(i)
+            ).lower()
+            # main is the default schema of the current catalog.
+            if target != "main":
+                use_catalog = default_catalog = target
+        elif token_extractor.is_keyword(i, "create"):
             # CREATE TABLE, CREATE VIEW, CREATE SCHEMA have the same syntax
             i += 1
             if i < len(tokens) and token_extractor.is_keyword(i, "or"):
                 i += 2  # Skip 'OR REPLACE'
-            if i < len(tokens) and (
+            temporary = i < len(tokens) and (
                 token_extractor.is_keyword(i, "temporary")
                 or token_extractor.is_keyword(i, "temp")
-            ):
+            )
+            if temporary:
                 i += 1  # Skip 'TEMPORARY' or 'TEMP'
 
             # DuckDB 1.x tokenizes SECURE as an identifier.
@@ -287,18 +328,18 @@ def find_sql_defs(sql_statement: str) -> SQLDefs:
                             extra={"parts": parts},
                         )
 
-                    if is_table:
-                        # only add the table name
-                        created_tables.append(SQLRef.from_parts(parts))
-                        # add the catalog and schema if exist
-                        if len(parts) == 3:
-                            reffed_catalogs.append(parts[0])
-                            reffed_schemas.append(parts[1])
-                        if len(parts) == 2:
-                            reffed_catalogs.append(parts[0])
-                    elif is_view:
-                        # only add the table name
-                        created_views.append(SQLRef.from_parts(parts))
+                    if is_table or is_view:
+                        relations = (
+                            created_tables if is_table else created_views
+                        )
+                        target_catalog = (
+                            "temp" if temporary else default_catalog
+                        )
+                        relations.append(
+                            SQLRef.from_parts(
+                                parts, default_catalog=target_catalog
+                            )
+                        )
                         # add the catalog and schema if exist
                         if len(parts) == 3:
                             reffed_catalogs.append(parts[0])
@@ -306,11 +347,14 @@ def find_sql_defs(sql_statement: str) -> SQLDefs:
                         if len(parts) == 2:
                             reffed_catalogs.append(parts[0])
                     elif is_schema:
-                        # only add the schema name
-                        created_schemas.append(parts[-1])
-                        # add the catalog if exist
-                        if len(parts) == 2:
-                            reffed_catalogs.append(parts[0])
+                        catalog = parts[0] if len(parts) == 2 else None
+                        created_schemas.append(
+                            qualified_schema_name(
+                                parts[-1], catalog or default_catalog
+                            )
+                        )
+                        if catalog is not None:
+                            reffed_catalogs.append(catalog)
         elif token_extractor.is_keyword(i, "attach"):
             catalog_name = None
             i += 1
@@ -355,6 +399,7 @@ def find_sql_defs(sql_statement: str) -> SQLDefs:
         views=created_views,
         schemas=created_schemas,
         catalogs=created_catalogs,
+        use_catalog=use_catalog,
         reffed_schemas=reffed_schemas,
         reffed_catalogs=reffed_catalogs,
     )
@@ -367,142 +412,119 @@ class SQLRef:
     table: str
     schema: str | None = None
     catalog: str | None = None
+    default_catalog: str = "memory"
 
     @classmethod
     def from_parts(
         cls,
         parts: list[str],
+        *,
+        default_catalog: str = "memory",
     ) -> SQLRef:
-        catalog = None
-        schema = None
-        table = ""
         if len(parts) == 3:
             catalog, schema, table = parts
-            catalog = catalog.lower()
-            schema = schema.lower()
-        elif len(parts) == 2:
-            schema, table = parts
-            schema = schema.lower()
-        elif len(parts) == 1:
-            table = parts[0]
-        return cls(table=table.lower(), schema=schema, catalog=catalog)
+            return cls(table.lower(), schema.lower(), catalog.lower())
+        if len(parts) == 2:
+            schema, table = (part.lower() for part in parts)
+            # USE db identifies db.t as shorthand for db.main.t.
+            if schema == default_catalog and default_catalog != "memory":
+                return cls(table, "main", default_catalog)
+            return cls(table, schema, default_catalog=default_catalog)
+        return cls(parts[0].lower() if len(parts) == 1 else "")
+
+    @property
+    def parts(self) -> list[str]:
+        return [
+            part
+            for part in (self.catalog, self.schema, self.table)
+            if part is not None
+        ]
 
     @property
     def qualified_name(self) -> str:
-        """Convert a SQLRef to a fully qualified name to be used as a reference in the visitor"""
-        parts = []
+        """Index two-part names by the catalog selected in this SQL block."""
+        # Keep the declared spelling for default and temporary bindings.
+        if self.catalog is None and self.default_catalog not in (
+            "memory",
+            "temp",
+        ):
+            return _qualified_name([self.default_catalog, *self.parts])
+        return _qualified_name(self.parts)
+
+    @property
+    def qualified_schema(self) -> str | None:
+        if self.schema is None:
+            return None
+        return qualified_schema_name(
+            self.schema, self.catalog or self.default_catalog
+        )
+
+    @property
+    def catalog_alias(self) -> str | None:
+        if self.catalog is None and self.schema is not None:
+            return sql_identifier_key(self.schema)
+        return None
+
+    @property
+    def catalog_keys(self) -> tuple[str, ...]:
         if self.catalog is not None:
-            parts.append(self.catalog)
-        if self.schema is not None:
-            parts.append(self.schema)
+            return (sql_identifier_key(self.catalog),)
+        qualifier = self.catalog_alias
+        if qualifier is None:
+            return ()
+        # USE db; FROM s.t depends on db, and s may itself be a catalog.
+        if self.default_catalog in ("memory", "temp"):
+            return (qualifier,)
+        return (sql_identifier_key(self.default_catalog), qualifier)
 
-        # Table is always required
-        parts.append(self.table)
-        name = ".".join(parts)
-        return name.lower()
-
-    def matches_hierarchical_ref(
-        self, name: str, ref: str, kind: SQLTypes = "any"
-    ) -> bool:
-        """
-        Determine if a hierarchical reference string matches a SQLRef.
-
-        Args:
-            name: The name to match against (could be catalog, schema, or table).
-            ref: The fully qualified reference string (e.g., "schema.table", "catalog.schema.table").
-            kind: The kind of reference ("table", "view", "schema", "catalog").
-
-        Returns:
-            True if the reference matches the SQLRef's structure and values, False otherwise.
-        """
-        ref = ref.lower()
-        name = name.lower()
-        parts = ref.split(".")
-        num_parts = len(parts)
-
-        if num_parts == 0:
-            return False
-
-        if kind == "catalog":
-            if self.catalog is not None:
-                return name == self.catalog == parts[0]
-            # Fallback to schema if catalog is None
-            kind = "schema"
-
-        if kind == "schema":
-            if num_parts < 3:
-                return name == self.schema == parts[0]
-            return name == self.schema == parts[1]
-
-        # Otherwise, kind is "table" or "view", and we should check the ordering
-        # and return accordingly
-        if num_parts == 1:
-            # Only table name provided
-            return name == self.table == parts[0] and kind in (
-                "table",
-                "view",
-                "any",
-            )
-
-        if num_parts == 2:
-            # Format: schema.table or catalog.table
-            # sqlglot cannot differentiate between schema and catalog
-            # so we check if the qualifier matches either
-            qualifier, table = parts
-            # Try matching as schema or catalog
-            if (self.schema, self.catalog) == (None, None):
-                return name == self.table == table and kind in (
-                    "table",
-                    "view",
-                    "any",
-                )
-            if qualifier not in (self.schema, self.catalog):
-                return False
-
-            return name in (
-                self.catalog,
-                self.schema,
-                self.table,
-            ) and kind in (
-                "table",
-                "view",
-                "catalog",
-                "schema",
-                "any",
-            )
-
-        if num_parts == 3:
-            # Format: catalog.schema.table
-            catalog, schema, table = parts
-            if self.catalog:
-                if catalog != self.catalog:
-                    return False
-                if schema != self.schema:
-                    return name == self.catalog and kind in ("catalog", "any")
-            elif self.schema:
-                if schema != self.schema:
-                    return False
-                return name == self.schema and kind in ("schema", "any")
-            return name in (
-                self.catalog,
-                self.schema,
-                self.table,
-            ) and kind in (
-                "table",
-                "view",
-                "catalog",
-                "schema",
-                "any",
-            )
-
-        return False
+    def _namespace(self, catalogs: frozenset[str]) -> tuple[str, str | None]:
+        # An attached catalog takes its own default schema across USE changes.
+        alias = self.catalog_alias
+        if alias is not None and (
+            alias in ("memory", "temp") or alias in catalogs
+        ):
+            assert self.schema is not None
+            return self.schema, "main"
+        return self.catalog or self.default_catalog, self.schema
 
     def contains_hierarchical_ref(self, ref: str, kind: str) -> bool:
         if kind in ("table", "view"):
             return ref == self.table
         if kind == "catalog":
-            return ref == self.catalog or ref == self.schema
+            return ref in self.catalog_keys
         return False
+
+    def matches_definition(
+        self,
+        name: str,
+        kind: str,
+        definition: SQLRef | None,
+        catalogs: frozenset[str] = frozenset(),
+    ) -> bool:
+        """Match a binding without splitting dots inside quoted identifiers."""
+        if not self.contains_hierarchical_ref(name, kind):
+            return False
+        if (
+            definition is None
+            or self.schema is None
+            or definition.schema is None
+        ):
+            return True
+        source = definition._namespace(catalogs)
+        target = self._namespace(catalogs)
+        if target == source:
+            return True
+        if (
+            self.catalog is None
+            and self.schema == "main"
+            and source == ("temp", "main")
+        ):
+            return True
+        # An unknown qualifier can still alias an explicit catalog.main.
+        return (self.catalog is None and source == (self.schema, "main")) or (
+            definition.catalog is None
+            and target == (definition.schema, "main")
+        )
 
 
 def find_sql_refs(sql_statement: str) -> set[SQLRef]:
