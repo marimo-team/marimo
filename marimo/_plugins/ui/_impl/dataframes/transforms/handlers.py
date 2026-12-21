@@ -45,7 +45,6 @@ from marimo._plugins.ui._impl.tables.narwhals_table import (
     NEGATIVE_INF,
     POSITIVE_INF,
 )
-from marimo._plugins.ui._impl.tables.table_manager import regex_literal
 from marimo._utils.narwhals_utils import collect_and_preserve_type
 
 if TYPE_CHECKING:
@@ -115,11 +114,16 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
             # Lazy casts fail at collection, so set strictness on the expression.
             strict = transform.errors == "raise"
             name = transform.column_id
-            selector = f"^{regex_literal(name)}$"
+            selector = transform.polars_selector
+            # Regex selectors silently match zero columns after a rename.
+            if selector != name and name not in df.collect_schema():
+                raise nw.exceptions.ColumnNotFoundError(
+                    f"Column {name!r} not found"
+                )
             column = pl.col(selector)
             if (
                 dtype in (nw.Date, nw.Datetime)
-                and df.collect_schema()[name] == nw.String
+                and df.collect_schema().get(name) == nw.String
             ):
                 if dtype == nw.Date:
                     parsed = column.str.to_date(strict=strict)

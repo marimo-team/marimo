@@ -1565,6 +1565,40 @@ def test_polars_temporal_conversion_without_non_null_values(
     pl_testing.assert_frame_equal(namespace["df_next"].collect(), expected)
 
 
+@pytest.mark.parametrize("generated", [False, True])
+@pytest.mark.parametrize("errors", ["raise", "ignore"])
+@pytest.mark.parametrize("data_type", ["int64", "bool"])
+@pytest.mark.parametrize("column", ["qty", "^count$", "*"])
+def test_polars_column_conversion_after_changed_rename(
+    generated: bool,
+    errors: Literal["raise", "ignore"],
+    data_type: str,
+    column: str,
+) -> None:
+    pl = pytest.importorskip("polars")
+    source = pl.LazyFrame({"units": ["3"]})
+    transforms: list[Transform] = [
+        RenameColumnTransform(TransformType.RENAME_COLUMN, "units", "count"),
+        ColumnConversionTransform(
+            TransformType.COLUMN_CONVERSION, column, data_type, errors
+        ),
+    ]
+
+    if generated:
+        code = python_print_transforms(
+            "df", ["units"], transforms, python_print_polars
+        )
+        with pytest.raises(pl.exceptions.ColumnNotFoundError):
+            exec(f"{code}\ndf_next.collect()", {"pl": pl, "df": source})
+    else:
+        with pytest.raises(nw.exceptions.ColumnNotFoundError):
+            _apply_transforms(
+                nw.from_native(source),
+                NarwhalsTransformHandler(),
+                Transformations(transforms),
+            ).collect()
+
+
 @pytest.mark.skipif(
     not DependencyManager.polars.has(), reason="polars not installed"
 )
@@ -1606,7 +1640,6 @@ def test_polars_column_conversion_invalid_values(
     expected_value: datetime.date | float | None,
 ) -> None:
     import polars as pl
-    import polars.testing as pl_testing
 
     values = (
         [valid, None, valid, None]
@@ -1654,18 +1687,19 @@ def test_polars_column_conversion_invalid_values(
         if errors == "raise":
             with pytest.raises(error_types):
                 convert()
-        elif data_type == "bool":
-            # Unsupported boolean casts leave the column unchanged.
-            pl_testing.assert_frame_equal(convert(), original)
-        else:
-            pl_testing.assert_frame_equal(
-                convert(),
-                original.with_columns(
-                    pl.Series(
-                        "parsed", [None, expected_value, None, None]
-                    ).alias(column)
-                ),
+            continue
+
+        expected = original
+        if data_type != "bool":
+            expected = original.with_columns(
+                pl.Series("parsed", [None, expected_value, None, None]).alias(
+                    column
+                )
             )
+        # Older assert_frame_equal treats regex-like column names as patterns.
+        actual = convert()
+        assert actual.schema == expected.schema
+        assert actual.equals(expected)
 
 
 @pytest.mark.skipif(

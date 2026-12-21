@@ -10,6 +10,8 @@ from typing import Any, Generic, Literal, TypeVar, Union
 import narwhals.stable.v2 as nw
 from narwhals.typing import IntoDataFrame, IntoLazyFrame
 
+from marimo._plugins.ui._impl.tables.table_manager import regex_literal
+
 # Could be a DataFrame from pandas, polars, pyarrow, DataFrameProtocol, etc.
 # Use Union[] instead of X | Y — see altair_transformer.py for rationale.
 DataFrameType = Union[IntoDataFrame, IntoLazyFrame]
@@ -249,6 +251,17 @@ class ColumnConversionTransform:
         if narwhals_dtype is None:
             raise ValueError(f"Unsupported dtype: {self.data_type}")
         return narwhals_dtype()
+
+    @property
+    def polars_selector(self) -> str:
+        name = self.column_id
+        if (
+            name == "*"
+            or (name.startswith("^") and name.endswith("$"))
+            or (self.errors == "ignore" and self.narwhals_dtype == nw.Boolean)
+        ):
+            return f"^{regex_literal(name)}$"
+        return name
 
 
 @dataclass

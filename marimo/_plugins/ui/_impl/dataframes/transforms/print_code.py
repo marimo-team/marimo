@@ -12,7 +12,6 @@ from marimo._plugins.ui._impl.dataframes.transforms.types import (
     TransformType,
     temporal_filter_type,
 )
-from marimo._plugins.ui._impl.tables.table_manager import regex_literal
 
 POLARS_EXPLICIT_EXPLODE_MIN_VERSION = "1.36.0"
 
@@ -411,7 +410,16 @@ def python_print_polars(
 
     if transform.type == TransformType.COLUMN_CONVERSION:
         column = repr(transform.column_id)
-        selector = repr(f"^{regex_literal(transform.column_id)}$")
+        selector = repr(transform.polars_selector)
+        lines = [df_name]
+        if selector != column:
+            message = f"Column {transform.column_id!r} not found"
+            lines.extend(
+                [
+                    f"if {column} not in {df_name}.collect_schema():",
+                    f"    raise pl.exceptions.ColumnNotFoundError({message!r})",
+                ]
+            )
         dtype = type(transform.narwhals_dtype).__name__
         strict = transform.errors == "raise"
         expression = f"pl.col({selector})"
@@ -423,16 +431,19 @@ def python_print_polars(
         cast = f"{df_name}.with_columns({expression}.cast(pl.{dtype}, strict={strict}))"
         if dtype in ("Date", "Datetime"):
             parser = "to_date" if dtype == "Date" else "to_datetime"
-            return "\n".join(
+            lines.extend(
                 [
-                    df_name,
-                    f"if {df_name}.collect_schema()[{column}] == pl.String:",
-                    f"    {df_name} = {df_name}.with_columns(pl.col({selector}).str.{parser}(strict={strict}))",
+                    f"if {df_name}.collect_schema().get({column}) == pl.String:",
+                    f"    {df_name} = {df_name}.with_columns({expression}.str.{parser}(strict={strict}))",
                     "else:",
                     f"    {df_name} = {cast}",
                 ]
             )
-        return cast
+        elif selector != column:
+            lines.append(f"{df_name} = {cast}")
+        else:
+            return cast
+        return "\n".join(lines)
 
     elif transform.type == TransformType.RENAME_COLUMN:
         column_id, new_column_id = (
