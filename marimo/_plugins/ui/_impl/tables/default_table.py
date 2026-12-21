@@ -4,7 +4,7 @@ from __future__ import annotations
 import functools
 from collections import defaultdict
 from collections.abc import Sequence
-from itertools import zip_longest
+from itertools import islice, zip_longest
 from typing import TYPE_CHECKING, Any, cast
 
 from marimo._data.models import BinValue, ColumnStats, ExternalDataType
@@ -97,20 +97,21 @@ class DefaultTableManager(TableManager[JsonTableData]):
 
         formatted = self.apply_formatting(format_mapping)
         rows = self._normalize_data(formatted.data)
-        columns = self.get_column_names()
+        columns = self._get_column_names(max_rows=None)
         buf = io.StringIO()
 
-        writer = csv.DictWriter(
-            buf,
-            fieldnames=columns,
-            delimiter=separator or ",",
-            lineterminator="\n",
+        writer = csv.writer(
+            buf, delimiter=separator or ",", lineterminator="\n"
         )
-        writer.writeheader()
-        writer.writerows(
-            {col: _to_csv_cell(row.get(col), decimal_comma) for col in columns}
-            for row in rows
-        )
+        writer.writerow(columns)
+        positions = {col: i for i, col in enumerate(columns)}
+        blank = [""] * len(columns)
+        for row in rows:
+            cells = blank.copy()
+            for col, value in row.items():
+                if value is not None:
+                    cells[positions[col]] = _to_csv_cell(value, decimal_comma)
+            writer.writerow(cells)
         return buf.getvalue()
 
     def to_json_str(
@@ -131,7 +132,8 @@ class DefaultTableManager(TableManager[JsonTableData]):
             return DefaultTableManager(
                 self._normalize_data(self.data)
             ).to_parquet()
-        return self._as_table_manager().to_parquet()
+        # Sparse rows can introduce keys or non-null values after Polars' sample.
+        return self._as_table_manager(infer_schema_length=None).to_parquet()
 
     def _padded_columns(self) -> dict[str, Sequence[Any]]:
         """Column-oriented data with every column padded to the row count.
@@ -240,7 +242,18 @@ class DefaultTableManager(TableManager[JsonTableData]):
         new_cols = [
             col for col in self.get_column_names() if col not in to_drop
         ]
-        return self.select_columns(new_cols)
+        if isinstance(self.data, dict):
+            return self.select_columns(new_cols)
+
+        # Preserve null padding for preview columns without expanding every
+        # row to include all late keys.
+        defaults = dict.fromkeys(new_cols)
+        return DefaultTableManager(
+            [
+                defaults | {k: v for k, v in row.items() if k not in to_drop}
+                for row in self._normalize_data(self.data)
+            ]
+        )
 
     def take(self, count: int, offset: int) -> DefaultTableManager:
         if count < 0:
@@ -336,7 +349,9 @@ class DefaultTableManager(TableManager[JsonTableData]):
     def get_field_types(self) -> FieldTypes:
         return []
 
-    def _as_table_manager(self) -> TableManager[Any]:
+    def _as_table_manager(
+        self, *, infer_schema_length: int | None = 100
+    ) -> TableManager[Any]:
         if DependencyManager.pandas.has():
             import pandas as pd
 
@@ -350,7 +365,10 @@ class DefaultTableManager(TableManager[JsonTableData]):
                 )
 
             return PolarsTableManagerFactory.create()(
-                pl.DataFrame(cast(Any, self.data))
+                pl.DataFrame(
+                    cast(Any, self.data),
+                    infer_schema_length=infer_schema_length,
+                )
             )
 
         raise ValueError("No supported table libraries found.")
@@ -380,6 +398,9 @@ class DefaultTableManager(TableManager[JsonTableData]):
         return len(self.data) if isinstance(self.data, dict) else 1
 
     def get_column_names(self) -> list[str]:
+        return self._get_column_names(max_rows=MAX_ROWS_TO_SCAN)
+
+    def _get_column_names(self, *, max_rows: int | None) -> list[str]:
         if isinstance(self.data, dict):
             if not self.is_column_oriented:
                 # i.e. the dict is a mapping of key-value pairs, not column-oriented data
@@ -390,8 +411,7 @@ class DefaultTableManager(TableManager[JsonTableData]):
             return ["value"]
 
         seen: dict[str, None] = {}
-        # iterate on first 1000 rows to find column names
-        for row in self.data[:MAX_ROWS_TO_SCAN]:
+        for row in islice(self.data, max_rows):
             if isinstance(row, dict):
                 for key in row:
                     seen.setdefault(key)

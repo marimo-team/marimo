@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import csv
 import io
+from unittest.mock import patch
 
 import pytest
 
+from marimo._plugins.ui._impl.tables import default_table
 from marimo._plugins.ui._impl.tables.utils import get_table_manager
 
 
@@ -37,3 +39,13 @@ def test_csv_decimal_separator(
         assert '"3,1416"' in output
     if not decimal_comma:
         assert output == manager.to_csv(separator=separator).decode()
+
+
+def test_sparse_csv_formats_only_present_cells() -> None:
+    manager = get_table_manager([{"a": 1}, {"b": "x,y"}, {"c": 2.5}])
+    with patch.object(
+        default_table, "_to_csv_cell", wraps=default_table._to_csv_cell
+    ) as format_cell:
+        output = manager.to_csv_str()
+    assert output == 'a,b,c\n1,,\n,"x,y",\n,,2.5\n'
+    assert format_cell.call_count == 3
