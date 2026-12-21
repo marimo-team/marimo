@@ -1,30 +1,18 @@
 # Using Python linters and type checkers
 
-marimo's Python format works with Python linters and type checkers such as Ruff, Ty, and mypy. This guide explains how to run these tools on saved notebooks, add
-type annotations, and configure your project for consistent formatting.
+marimo's Python format works with Python linters and type checkers such as
+Ruff, mypy, ty, and Pyrefly. This guide explains how to run these tools on
+saved notebooks, add type annotations, and configure your project for
+consistent formatting.
 
 ## Configure your project
 
-Use the project manager of your choice to run marimo and your type checker in
-the same Python environment. The examples below use uv and Pixi and assume an
-existing [project with marimo installed](package_management/projects.md).
+Run your type checker in the same Python environment as marimo so it can
+find the packages that your notebook imports.
 
-For example, open your notebook with:
-
-=== "uv"
-
-    ```bash
-    uv run marimo edit notebook.py
-    ```
-
-=== "Pixi"
-
-    ```bash
-    pixi run marimo edit notebook.py
-    ```
-
-Run the checker commands from the same project. The `pyproject.toml` settings
-below apply with either project manager.
+The examples below use uv and Pixi with
+[marimo installed in a project](package_management/projects.md).
+The `pyproject.toml` settings work with any project manager that marimo supports.
 
 === "Ruff"
 
@@ -64,11 +52,42 @@ below apply with either project manager.
         pixi run ruff format --check notebook.py
         ```
 
+=== "mypy"
+
+    By default, mypy skips the body of a cell function without type
+    annotations. To check these cells, set `check_untyped_defs` in
+    `pyproject.toml` or pass
+    [`--check-untyped-defs`](https://mypy.readthedocs.io/en/stable/command_line.html#cmdoption-mypy-check-untyped-defs)
+    on the command line.
+
+    ```toml title="pyproject.toml"
+    [tool.mypy]
+    check_untyped_defs = true
+    ```
+
+    === "uv"
+
+        ```bash
+        uv add --dev mypy
+        uv run mypy --check-untyped-defs notebook.py
+        ```
+
+    === "Pixi"
+
+        ```bash
+        pixi add --pypi mypy
+        pixi run mypy --check-untyped-defs notebook.py
+        ```
+
+    mypy still treats unannotated parameters as `Any`. With `mypy --strict`,
+    you can also get errors for missing parameter and return annotations
+    in cell functions.
+
 === "ty"
 
-    ty uses annotations on the parameters of generated cell functions. For values
-    shared between cells, [add variable annotations or enable inference](#adding-annotations)
-    so their types are available in the saved file.
+    To check variables that you use across cells, ty reads the type
+    annotations on cell parameters. You can [annotate the variables yourself
+    or let marimo infer their types](#adding-annotations).
 
     === "uv"
 
@@ -90,8 +109,8 @@ below apply with either project manager.
     cells. Follow the [annotation guidance below](#adding-annotations) to
     supply these types.
 
-    Use the `default` preset to check argument types. Without a checker
-    configuration, Pyrefly uses a `basic` preset that does not report these errors.
+    Use the `default` preset to check argument types. Without a configuration
+    file, Pyrefly uses the `basic` preset, which skips these checks.
 
     === "uv"
 
@@ -107,39 +126,9 @@ below apply with either project manager.
         pixi run pyrefly check --preset default notebook.py
         ```
 
-=== "mypy"
-
-    marimo's generated cell functions can lack annotations. By default, mypy
-    skips the bodies of those functions. Enable checking for them:
-
-    ```toml title="pyproject.toml"
-    [tool.mypy]
-    check_untyped_defs = true
-    ```
-
-    === "uv"
-
-        ```bash
-        uv add --dev mypy
-        uv run mypy --check-untyped-defs notebook.py
-        ```
-
-    === "Pixi"
-
-        ```bash
-        pixi add --pypi mypy
-        pixi run mypy --check-untyped-defs notebook.py
-        ```
-
-    [`--check-untyped-defs`](https://mypy.readthedocs.io/en/stable/command_line.html#cmdoption-mypy-check-untyped-defs)
-    includes those cell bodies, but unannotated parameters still have type
-    `Any`, which allows operations without checking the parameter's type.
-    `mypy --strict` can still report missing parameter or return annotations on
-    generated cell functions.
-
-These commands also work as checks in continuous integration (CI). A type
-checker can still miss errors when a cell parameter has an unknown type or
-`Any`, so annotate values that other cells use.
+You can also run these commands in continuous integration (CI).
+Type checkers can miss errors for parameters with an unknown type or the
+type `Any`, so annotate variables that you use across cells.
 
 ## Adding annotations
 
@@ -147,11 +136,22 @@ marimo can be configured to automatically add type annotations to cell
 parameters. To enable this, set `infer_types = "jedi"` under
 `[tool.marimo.formatting]` in your project's `pyproject.toml`.
 
-The default is `"off"`. When enabled, inference runs when marimo saves the
-notebook or when you run `marimo check --fix`, and may increase save time.
+The default is `"off"`. With `"jedi"`, marimo infers types each time you save
+a notebook or run `marimo check --fix`. Type inference can slow down saves.
 
-Review inferred annotations in the saved file and run your checker. Inference
-can omit types or infer a type that is too narrow for your code.
+For example, suppose you define `temperature = 21.5` in one cell and print
+it in another. Here is what changes in the saved file.
+
+```diff
+ @app.cell
+-def _(temperature):
++def _(temperature: float):
+     print(temperature)
+```
+
+Review the annotations in the saved file and run your type checker.
+If marimo cannot determine a variable's type, it leaves the corresponding
+cell parameter unannotated.
 
 When the inference is not picked up, add an explicit annotation to the variable
 where you define it. This annotation takes precedence over inference and
@@ -175,9 +175,9 @@ def _(values: list[float]):
     sum(values)
 ```
 
-For types from packages such as NumPy or pandas, import the module in the
-[setup cell](reusing_functions.md#1-create-a-setup-cell). This makes the type available
-outside the cell functions, where Python evaluates their annotations. See the
+If you use a type from a package like NumPy or pandas, import the package
+in the [setup cell](reusing_functions.md#1-create-a-setup-cell). Python can
+then resolve the type in your cell annotations. See the
 [NumPy example](editor_features/watching.md#types-and-autocompletion).
 
 ### Code cleanliness
@@ -216,7 +216,8 @@ def _(unit: Literal["C", "F"]):
     marimo uses `@app.function` for reusable functions and `@app.class_definition`
     for reusable classes.
 
-If you edit the saved file directly, regenerate the cell function parameters:
+If you edit the Python file directly, run `marimo check --fix` to update
+the parameters of your cell functions.
 
 === "uv"
 
@@ -230,16 +231,13 @@ If you edit the saved file directly, regenerate the cell function parameters:
     pixi run marimo check --fix notebook.py
     ```
 
-## Advanced typing
+## Type aliases
 
-These examples require Python 3.12 or newer for the
-[`type` statement](https://docs.python.org/3/reference/simple_stmts.html#the-type-statement)
-and [type parameter syntax](https://docs.python.org/3/reference/compound_stmts.html#type-parameter-lists).
-
-### Type aliases
-
-Define shared type aliases in the setup cell. For instance, you can use
-`TemperatureUnit` in annotations throughout the saved file.
+In Python 3.12 and later, the
+[`type` keyword](https://docs.python.org/3/reference/simple_stmts.html#the-type-statement)
+enables users to define their own type aliases. To use these aliases in a
+[top-level function](reusing_functions.md#overview), you must define them
+in the [setup cell](reusing_functions.md#1-create-a-setup-cell).
 
 ```python title="Excerpt from notebook.py"
 with app.setup:
@@ -252,38 +250,6 @@ with app.setup:
 def format_temperature(value: float, unit: TemperatureUnit) -> str:
     return f"{value:.1f}°{unit}"
 ```
-
-`TemperatureUnit` is an alias for `Literal["C", "F"]`, so a type checker still
-flags `"K"` as an invalid unit.
-
-If you define the alias in a regular cell, marimo passes it to other cells as a
-function parameter. Type checkers can reject that parameter as a type or
-lose the alias's type information. marimo saves `format_temperature` as a
-nested function without `@app.function`, so you cannot import it from the
-notebook.
-
-### Generic functions and classes
-
-Define each [reusable function or class](reusing_functions.md#overview) in
-its own cell. Put imports and shared type aliases in the setup cell.
-
-```python title="Excerpt from notebook.py"
-@app.function
-def identity[T](value: T) -> T:
-    return value
-
-
-@app.class_definition
-class Box[T]:
-    def __init__(self, value: T) -> None:
-        self.value = value
-```
-
-`identity` and `Box` each declare their own type parameter with `[T]`. You do
-not need to define `T` in setup or pass it between cells.
-
-Type checkers infer `T` from the argument in each call. `identity(21.5)`
-returns a `float`, and `Box("C").value` is a `str`.
 
 ## Running marimo checks
 
@@ -302,9 +268,12 @@ and dependency cycles. Run it alongside your Python linter and type checker:
     pixi run marimo check --strict notebook.py
     ```
 
-`--strict` makes warnings return a nonzero exit code, which is useful in CI.
-Configure the enabled rules in `pyproject.toml`. For example, to check
-notebook errors, runtime risks, and formatting while allowing empty cells:
+Use `--strict` in CI to make `marimo check` exit with a nonzero status
+for warnings as well as errors.
+
+You can choose which rules to run in `pyproject.toml`. This example checks
+for notebook errors, runtime risks, and formatting issues while allowing
+empty cells.
 
 ```toml title="pyproject.toml"
 [tool.marimo.lint]
@@ -312,23 +281,32 @@ select = ["MB", "MR", "MF"]
 ignore = ["MF004"]
 ```
 
-A nonempty `select` replaces the default rule selection. `ignore` removes
-rules from that selection. Both accept complete rule codes or prefixes,
-and `"ALL"` matches every rule. Omit `select` to keep the defaults.
+Use `select` to choose the rules to check and `ignore` to skip specific
+rules. Both settings accept rule codes, prefixes, and `"ALL"`. If you omit
+`select` or leave it empty, marimo uses the default rules.
 
-For a single command, `--select` replaces the configured selection and
-`--ignore` adds to the configured ignores. See the
-[lint rule reference](lint_rules/index.md) for rule descriptions.
+See the [lint rule reference](lint_rules/index.md) for details.
 
-## Sandboxed notebooks
+## Per-notebook settings
 
-A [sandboxed notebook](package_management/sandboxes.md) runs in an isolated
-Python environment with its own packages. Your checker needs access to those
-packages too. Installing a package only in marimo's sandbox does not install it
-in your project environment.
+To allow empty cells in only one notebook, move `ignore = ["MF004"]` from
+`pyproject.toml` to the [inline script metadata (PEP 723)](https://peps.python.org/pep-0723/)
+at the top of that notebook.
+
+```python
+# /// script
+# [tool.marimo.lint]
+# ignore = ["MF004"]
+# ///
+```
+
+You can also list the notebook's dependencies in this block. If you use
+a [sandbox](package_management/sandboxes.md), marimo installs them in a
+separate environment. To check the notebook from your project, install
+the same packages in your project environment.
 
 !!! tip
-    To check a notebook that declares its dependencies in the file, enable ty's
-    [uv integration for scripts](https://docs.astral.sh/ty/reference/configuration/#script).
-    Set `script = "uv"` under `[tool.ty.project-manager]`; this requires uv
-    0.13.2 or newer. This integration does not support Pixi.
+    ty can [use uv to install the notebook's dependencies](https://docs.astral.sh/ty/reference/configuration/#script)
+    in a separate environment for type checking. Set `script = "uv"` under
+    `[tool.ty.project-manager]` in `pyproject.toml`. This integration
+    requires uv 0.13.2 or newer and does not support Pixi.
