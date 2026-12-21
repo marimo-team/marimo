@@ -65,18 +65,20 @@ __all__ = [
 DataFrame = nw.LazyFrame[IntoLazyFrame]
 
 
-def _pivot_names(rows: list[tuple[Any, ...]]) -> list[str]:
+def _pivot_names(
+    rows: list[tuple[Any, ...]], index_columns: list[str], aggregation: str
+) -> list[str]:
     # Reserve literal names before assigning names to rows with nulls.
     names = [""] * len(rows)
-    used: set[str] = set()
+    used = set(index_columns)
     for i, row in sorted(
         enumerate(rows), key=lambda item: (None in item[1], repr(item[1]))
     ):
         name = "_".join(map(str, row))
-        while name in used:
+        while f"{name}_{aggregation}" in used:
             name += "_"
-        used.add(name)
-        names[i] = name
+        names[i] = f"{name}_{aggregation}"
+        used.add(names[i])
     return names
 
 
@@ -756,7 +758,9 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
 
         result = df.select(*index_columns, *temporary).unique(subset=join_keys)
         fields = [(col, *row) for row in rows for col in value_columns]
-        names = iter(_pivot_names(fields))
+        names = iter(
+            _pivot_names(fields, index_columns, transform.aggregation)
+        )
 
         # Python datetimes truncate nanoseconds. Use the original precision for
         # comparisons and the Python values only for display names.
@@ -786,9 +790,7 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
             )
             aggs = []
             for value_column in value_columns:
-                expr = nw.col(value_column).alias(
-                    f"{next(names)}_{transform.aggregation}"
-                )
+                expr = nw.col(value_column).alias(next(names))
                 if transform.aggregation == "count":
                     aggs.append(expr.len())
                 elif transform.aggregation == "sum":

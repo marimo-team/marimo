@@ -68,15 +68,16 @@ def _pandas_comparison_literal(value: object) -> str:
     return _as_literal(value)
 
 
-# Keep the flattened column names in sync with handlers._pivot_names.
-_PIVOT_NAMES = """_names = [""] * len(_rows)
-_used = set()
+def _pivot_names_code(index_columns: str, aggregation: str) -> str:
+    # Keep the flattened column names in sync with handlers._pivot_names.
+    return f"""_names = [""] * len(_rows)
+_used = set({index_columns})
 for _i, _row in sorted(enumerate(_rows), key=lambda item: (None in item[1], repr(item[1]))):
     _name = "_".join(map(str, _row))
-    while _name in _used:
+    while _name + "_{aggregation}" in _used:
         _name += "_"
-    _used.add(_name)
-    _names[_i] = _name"""
+    _names[_i] = _name + "_{aggregation}"
+    _used.add(_names[_i])"""
 
 
 def python_print_pandas(
@@ -315,19 +316,28 @@ def python_print_pandas(
         # pivot_table(dropna=False) creates a Cartesian product of multi-key axes.
         pivot_agg = "len" if agg_func == "count" else _as_literal(agg_func)
         fill = ".fillna(0)" if agg_func in ("count", "sum") else ""
+        # Group nullable object integers by category codes to avoid float coercion.
         pivot_code = (
-            f"{df_name}.groupby({index_columns} + {labels}, dropna=False, observed=True)"
+            f"{df_name}.copy(deep=False)\n"
+            "_restore = {}\n"
+            f"for _key in {index_columns} + {labels}:\n"
+            f"    _s = {df_name}[_key]\n"
+            '    if _s.dtype == object and _s.hasnans and pd.api.types.infer_dtype(_s) == "integer":\n'
+            f'        {df_name}[_key] = _s.astype("category")\n'
+            f"        if _key in {index_columns}:\n"
+            "            _restore[_key] = object\n"
+            f"{df_name} = {df_name}.groupby({index_columns} + {labels}, dropna=False, observed=True)"
             f"[{value_columns}].agg({pivot_agg}).unstack({labels}){fill}"
         )
         flatten_columns_code = (
             f"_keys = {df_name}.columns.to_frame(index=False).astype(object)\n"
             "_rows = _keys.where(_keys.notna(), None).itertuples(index=False, name=None)\n"
             "_rows = list(_rows)\n"
-            f"{_PIVOT_NAMES}\n"
-            f'{df_name}.columns = [name + "_{agg_func}" for name in _names]'
+            f"{_pivot_names_code(index_columns, agg_func)}\n"
+            f"{df_name}.columns = _names"
         )
         reset_index_code = (
-            f"{df_name} = {df_name}.reset_index()"
+            f"{df_name} = {df_name}.reset_index().astype(_restore)"
             f'.sort_values({index_columns}, na_position="first", ignore_index=True)'
         )
         return f"{pivot_code}\n{flatten_columns_code}\n{reset_index_code}"
@@ -612,7 +622,7 @@ def python_print_polars(
                 df_name,
                 f"_keys = {df_name}.select({labels}).unique().sort({labels})",
                 f"_rows = [(_col, *_row) for _row in _keys.rows() for _col in {value_column_ids}]",
-                _PIVOT_NAMES,
+                _pivot_names_code(index_column_ids, transform.aggregation),
                 "_names = iter(_names)",
                 "_aggs = []",
                 "for _i in range(_keys.height):",
@@ -622,7 +632,7 @@ def python_print_polars(
                 "        _mask &= pl.col(_key).eq_missing(_value)",
                 f"    for _col in {value_column_ids}:",
                 f"        _expr = pl.col(_col).filter(_mask).{agg}()",
-                f'        _aggs.append(_expr.alias(next(_names) + "_{transform.aggregation}"))',
+                "        _aggs.append(_expr.alias(next(_names)))",
                 f"{df_name} = {df_name}.group_by({index_column_ids}).agg(_aggs).sort({index_column_ids})",
             ]
         )

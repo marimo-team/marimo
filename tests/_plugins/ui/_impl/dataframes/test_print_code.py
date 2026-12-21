@@ -2151,6 +2151,68 @@ class TestCombinedTransforms:
         assert result.collect().rows() == [(10, 40)]
         self._test_transforms(df, transforms)
 
+    def test_pandas_pivot_object_integer_index(self):
+        import pandas as pd
+
+        df = pd.DataFrame(
+            {
+                "i": pd.Series([2**53, None, 2**53 + 1], dtype=object),
+                "k": ["x"] * 3,
+                "v": [3, 4, 5],
+            }
+        )
+        pivot = PivotTransform(TransformType.PIVOT, ["k"], ["i"], ["v"], "sum")
+        code = python_print_transforms(
+            "df", list(df.columns), [pivot], python_print_pandas
+        )
+        loc = {"df": df, "pd": pd}
+        exec(code, {}, loc)
+        result = loc["df_next"]
+        assert pd.isna(result["i"].iloc[0])
+        assert result["i"].tolist()[1:] == [2**53, 2**53 + 1]
+        assert result["v_x_sum"].tolist() == [4, 3, 5]
+
+    def test_pandas_pivot_object_integer_labels(self):
+        import pandas as pd
+
+        df = pd.DataFrame(
+            {
+                "i": [1, 1, 1],
+                "k": pd.Series([1, None, 2], dtype=object),
+                "v": [3, 4, 5],
+            }
+        )
+        pivot = PivotTransform(TransformType.PIVOT, ["k"], ["i"], ["v"], "sum")
+        select = SelectColumnsTransform(
+            TransformType.SELECT_COLUMNS, ["v_1_sum", "v_None_sum", "v_2_sum"]
+        )
+        self._test_transforms(df, Transformations([pivot, select]))
+
+    @pytest.mark.parametrize("backend", ["pandas", "polars"])
+    def test_pivot_reserves_all_index_names(self, backend: str):
+        import pandas as pd
+        import polars as pl
+
+        index = ["v_None__sum", "v_None___sum"]
+        data = {
+            index[0]: [1, 1],
+            index[1]: [2, 2],
+            "k": ["None", None],
+            "v": [10, 7],
+        }
+        df = pd.DataFrame(data) if backend == "pandas" else pl.DataFrame(data)
+        pivot = PivotTransform(TransformType.PIVOT, ["k"], index, ["v"], "sum")
+        select = SelectColumnsTransform(
+            TransformType.SELECT_COLUMNS,
+            [*index, "v_None_sum", "v_None____sum"],
+        )
+        transforms = Transformations([pivot, select])
+        result = _apply_transforms(
+            nw.from_native(df).lazy(), NarwhalsTransformHandler(), transforms
+        )
+        assert result.collect().rows() == [(1, 2, 10, 7)]
+        self._test_transforms(df, transforms)
+
     def test_polars_pivot_nanosecond_keys(self):
         import polars as pl
 
