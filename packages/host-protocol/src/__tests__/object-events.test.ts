@@ -8,6 +8,7 @@ import { referencePolicy } from "../Host.ts";
 import type { ObjectDefinition } from "../Objects.ts";
 import { makeHostContract } from "../contract.ts";
 import { defineFeature } from "../experimental/defineFeature.ts";
+import { derive } from "../model/Events.ts";
 
 const id = Schema.String.pipe(Schema.brand("JobId")).annotate({
   identifier: "JobId",
@@ -34,6 +35,37 @@ const job = {
   delete: true,
 } as const;
 const { events, Api } = makeHostContract([defineFeature({ objects: [job] })]);
+
+it.each([true, false])(
+  "infers conditional events with enabled=%s",
+  (enabled) => {
+    const { NotebookStreamEvent } = derive([
+      {
+        kind: "job",
+        streams: ["notebook"],
+        put: Job,
+        ...(enabled ? { patch: JobPatch, post: JobPost } : {}),
+      },
+      { kind: "other", streams: ["notebook"], put: Job },
+    ]);
+    type Event = typeof NotebookStreamEvent.Type;
+    type Patch = Extract<Event, { event: "job.patched" }>;
+    type Post = Extract<Event, { event: "job.posted" }>;
+    expectTypeOf<Patch["data"]["patch"]>().toEqualTypeOf<
+      typeof JobPatch.Type
+    >();
+    expectTypeOf<Post["data"]["message"]>().toEqualTypeOf<
+      typeof JobPost.Type
+    >();
+    expectTypeOf<Extract<Event["event"], `other.${string}`>>().toBeNever();
+
+    const names = new Set(
+      NotebookStreamEvent.members.map((member) => member.fields.event.literal),
+    );
+    expect(names.has("job.patched")).toBe(enabled);
+    expect(names.has("job.posted")).toBe(enabled);
+  },
+);
 
 it("carries patches and messages on the object's stream under one kind", () => {
   const time = "2026-12-18T09:00:00Z";

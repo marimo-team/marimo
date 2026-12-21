@@ -139,14 +139,18 @@ type Removed<O> = O extends ObjectDefinition & {
     : never
   : never;
 type Patched<O> = O extends ObjectDefinition & {
-  readonly patch: Schema.Constraint;
+  readonly patch?: infer S;
 }
-  ? ReturnType<typeof patched<O["kind"], O["patch"]>>
+  ? S extends Schema.Constraint
+    ? ReturnType<typeof patched<O["kind"], S>>
+    : never
   : never;
 type Posted<O> = O extends ObjectDefinition & {
-  readonly post: Schema.Constraint;
+  readonly post?: infer S;
 }
-  ? ReturnType<typeof posted<O["kind"], O["post"]>>
+  ? S extends Schema.Constraint
+    ? ReturnType<typeof posted<O["kind"], S>>
+    : never
   : never;
 type CarriedBy<O, Stream extends StreamName> = O extends ObjectDefinition
   ? Stream extends O["streams"][number]
