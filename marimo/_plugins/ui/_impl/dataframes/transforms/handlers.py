@@ -107,65 +107,43 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
     def handle_column_conversion(
         df: DataFrame, transform: ColumnConversionTransform
     ) -> DataFrame:
-        # Convert numpy dtype string to narwhals dtype
-        data_type_str = transform.data_type.replace("_", "").lower()
-
-        # Map numpy/pandas dtype strings to narwhals dtypes
-        dtype_map = {
-            "int8": nw.Int8,
-            "int16": nw.Int16,
-            "int32": nw.Int32,
-            "int64": nw.Int64,
-            "uint8": nw.UInt8,
-            "uint16": nw.UInt16,
-            "uint32": nw.UInt32,
-            "uint64": nw.UInt64,
-            "float32": nw.Float32,
-            "float64": nw.Float64,
-            "bool": nw.Boolean,
-            "str": nw.String,
-            "string": nw.String,
-            "datetime64": nw.Datetime,
-            "date": nw.Date,
-        }
-
-        narwhals_dtype = dtype_map.get(data_type_str)
-        if narwhals_dtype is None:
-            raise ValueError(f"Unsupported dtype: {transform.data_type}")
-
-        # Narwhals' temporal parsers do not expose Polars' strict option.
+        dtype = transform.narwhals_dtype
         native_df = df.to_native()
-        if (
-            nw.dependencies.is_polars_lazyframe(native_df)
-            and data_type_str in {"date", "datetime64"}
-            and df.collect_schema()[transform.column_id] == nw.String
-        ):
+        if nw.dependencies.is_polars_lazyframe(native_df):
             import polars as pl
 
-            column = pl.col(f"^{regex_literal(transform.column_id)}$")
+            # Lazy casts fail at collection, so set strictness on the expression.
             strict = transform.errors == "raise"
-            if data_type_str == "date":
-                parsed = column.str.to_date(strict=strict)
-            else:
-                parsed = column.str.to_datetime(strict=strict)
-            return nw.from_native(native_df.with_columns(parsed))
+            name = transform.column_id
+            selector = f"^{regex_literal(name)}$"
+            column = pl.col(selector)
+            if (
+                dtype in (nw.Date, nw.Datetime)
+                and df.collect_schema()[name] == nw.String
+            ):
+                if dtype == nw.Date:
+                    parsed = column.str.to_date(strict=strict)
+                else:
+                    parsed = column.str.to_datetime(strict=strict)
+                return nw.from_native(native_df.with_columns(parsed))
 
-        if transform.errors == "ignore":
-            # For ignore mode, wrap cast in a try-except at the expression level
-            # This will set invalid values to null rather than failing
-            try:
-                # Try casting with null handling for errors
-                casted = col(transform.column_id).cast(narwhals_dtype)  # type: ignore[arg-type]
-                result = df.with_columns(casted)
-            except Exception:
-                # If cast fails entirely, return original dataframe
-                result = df
-        else:
-            # For raise mode, let exceptions propagate
-            result = df.with_columns(
-                col(transform.column_id).cast(narwhals_dtype)  # type: ignore[arg-type]
+            # Unsupported boolean casts fail even with strict=False.
+            if not strict and dtype == nw.Boolean:
+                column = pl.selectors.matches(selector) & (
+                    pl.selectors.numeric() | pl.selectors.by_dtype(pl.Null)
+                )
+
+            target = nw.Schema({name: dtype}).to_polars()[name]
+            return nw.from_native(
+                native_df.with_columns(column.cast(target, strict=strict))
             )
-        return result
+
+        try:
+            return df.with_columns(col(transform.column_id).cast(dtype))
+        except Exception:
+            if transform.errors == "ignore":
+                return df
+            raise
 
     @staticmethod
     def handle_rename_column(

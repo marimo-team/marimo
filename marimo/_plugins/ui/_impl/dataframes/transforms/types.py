@@ -223,6 +223,33 @@ class ColumnConversionTransform:
     data_type: NumpyDataType
     errors: Literal["ignore", "raise"]
 
+    @property
+    def narwhals_dtype(self) -> nw.dtypes.DType:
+        data_type_str = self.data_type.replace("_", "").lower()
+
+        dtype_map: dict[str, type[nw.dtypes.DType]] = {
+            "int8": nw.Int8,
+            "int16": nw.Int16,
+            "int32": nw.Int32,
+            "int64": nw.Int64,
+            "uint8": nw.UInt8,
+            "uint16": nw.UInt16,
+            "uint32": nw.UInt32,
+            "uint64": nw.UInt64,
+            "float32": nw.Float32,
+            "float64": nw.Float64,
+            "bool": nw.Boolean,
+            "str": nw.String,
+            "string": nw.String,
+            "datetime64": nw.Datetime,
+            "date": nw.Date,
+        }
+
+        narwhals_dtype = dtype_map.get(data_type_str)
+        if narwhals_dtype is None:
+            raise ValueError(f"Unsupported dtype: {self.data_type}")
+        return narwhals_dtype()
+
 
 @dataclass
 class RenameColumnTransform:

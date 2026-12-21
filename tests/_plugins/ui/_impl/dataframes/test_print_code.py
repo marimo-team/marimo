@@ -1382,6 +1382,7 @@ def test_print_code_result_matches_actual_transform_polars(
 @pytest.mark.parametrize(
     ("data_type", "values", "expected_values"),
     [
+        ("bool", [0, 1, None], [False, True, None]),
         (
             "date",
             ["2026-10-07", None, "2026-10-08"],
@@ -1416,12 +1417,12 @@ def test_print_code_result_matches_actual_transform_polars(
         ),
     ],
 )
-def test_polars_temporal_conversion_code_matches_runtime(
+def test_polars_column_conversion_code_matches_runtime(
     lazy: bool,
     errors: Literal["raise", "ignore"],
     data_type: str,
     values: list[str | datetime.date | int | None],
-    expected_values: list[datetime.date | None],
+    expected_values: list[datetime.date | bool | None],
 ) -> None:
     import polars as pl
     import polars.testing as pl_testing
@@ -1583,6 +1584,10 @@ def test_polars_temporal_conversion_without_non_null_values(
 @pytest.mark.parametrize(
     ("data_type", "valid", "expected_value"),
     [
+        ("int64", "3", 3),
+        ("float64", "3.5", 3.5),
+        ("bool", "1", None),
+        ("bool", datetime.date(2026, 10, 7), None),
         ("date", "2026-10-07", datetime.date(2026, 10, 7)),
         (
             "datetime64",
@@ -1591,24 +1596,24 @@ def test_polars_temporal_conversion_without_non_null_values(
         ),
     ],
 )
-def test_polars_temporal_conversion_invalid_strings(
+def test_polars_column_conversion_invalid_values(
     lazy: bool,
     errors: Literal["raise", "ignore"],
     column: str,
     other_column: str,
     data_type: str,
-    valid: str,
-    expected_value: datetime.date,
+    valid: str | datetime.date,
+    expected_value: datetime.date | float | None,
 ) -> None:
     import polars as pl
     import polars.testing as pl_testing
 
-    original = pl.DataFrame(
-        {
-            column: ["invalid", valid, None, ""],
-            other_column: [valid, "untouched", None, ""],
-        }
+    values = (
+        [valid, None, valid, None]
+        if isinstance(valid, datetime.date)
+        else ["invalid", valid, None, ""]
     )
+    original = pl.DataFrame({column: values, other_column: [1, 2, 3, 4]})
     source = original.lazy() if lazy else original
     transform = ColumnConversionTransform(
         type=TransformType.COLUMN_CONVERSION,
@@ -1617,14 +1622,13 @@ def test_polars_temporal_conversion_invalid_strings(
         errors=errors,
     )
 
+    transformed = NarwhalsTransformHandler.handle_column_conversion(
+        nw.from_native(source).lazy(), transform
+    )
+    assert isinstance(transformed, nw.LazyFrame)
+
     def runtime() -> pl.DataFrame:
-        return (
-            NarwhalsTransformHandler.handle_column_conversion(
-                nw.from_native(source).lazy(), transform
-            )
-            .collect()
-            .to_native()
-        )
+        return transformed.collect().to_native()
 
     def generated() -> pl.DataFrame:
         namespace = {"pl": pl, "df": source}
@@ -1650,6 +1654,9 @@ def test_polars_temporal_conversion_invalid_strings(
         if errors == "raise":
             with pytest.raises(error_types):
                 convert()
+        elif data_type == "bool":
+            # Unsupported boolean casts leave the column unchanged.
+            pl_testing.assert_frame_equal(convert(), original)
         else:
             pl_testing.assert_frame_equal(
                 convert(),

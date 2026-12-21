@@ -410,35 +410,29 @@ def python_print_polars(
         return result
 
     if transform.type == TransformType.COLUMN_CONVERSION:
-        column_id, data_type = transform.column_id, transform.data_type
-        temporal_parsers = {
-            "date": ("Date", "to_date"),
-            "datetime64": ("Datetime", "to_datetime"),
-        }
-        temporal_parser = temporal_parsers.get(
-            data_type.replace("_", "").lower()
-        )
-        if temporal_parser is not None:
-            dtype, parser = temporal_parser
-            column = repr(column_id)
-            selector = repr(f"^{regex_literal(column_id)}$")
-            strict = transform.errors == "raise"
+        column = repr(transform.column_id)
+        selector = repr(f"^{regex_literal(transform.column_id)}$")
+        dtype = type(transform.narwhals_dtype).__name__
+        strict = transform.errors == "raise"
+        expression = f"pl.col({selector})"
+        if dtype == "Boolean" and not strict:
+            expression = (
+                f"(pl.selectors.matches({selector}) & "
+                "(pl.selectors.numeric() | pl.selectors.by_dtype(pl.Null)))"
+            )
+        cast = f"{df_name}.with_columns({expression}.cast(pl.{dtype}, strict={strict}))"
+        if dtype in ("Date", "Datetime"):
+            parser = "to_date" if dtype == "Date" else "to_datetime"
             return "\n".join(
                 [
                     df_name,
                     f"if {df_name}.collect_schema()[{column}] == pl.String:",
                     f"    {df_name} = {df_name}.with_columns(pl.col({selector}).str.{parser}(strict={strict}))",
                     "else:",
-                    f"    {df_name} = {df_name}.cast({{{column}: pl.{dtype}}}, strict={strict})",
+                    f"    {df_name} = {cast}",
                 ]
             )
-        try:
-            import polars.datatypes as pl_datatypes
-
-            data_type = str(pl_datatypes.numpy_char_code_to_dtype(data_type))
-        except Exception:
-            pass
-        return f"{df_name}.cast({{{_as_literal(column_id)}: pl.{data_type}}}, strict={transform.errors == 'raise'})"
+        return cast
 
     elif transform.type == TransformType.RENAME_COLUMN:
         column_id, new_column_id = (
