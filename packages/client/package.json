@@ -9,7 +9,9 @@
   "exports": {
     ".": "./dist/index.js",
     "./node": "./dist/node.js",
-    "./protocol": "./dist/protocol.js"
+    "./protocol": "./dist/protocol.js",
+    "./widgets": "./dist/widgets/index.js",
+    "./widgets/*": "./dist/widgets/*.js"
   },
   "files": [
     "dist"
@@ -19,6 +21,8 @@
     "prepare": "npm run build",
     "codegen": "node ../host-protocol/scripts/openapi.ts --marimo | node --experimental-strip-types scripts/generate-protocol.ts",
     "codegen:check": "node ../host-protocol/scripts/openapi.ts --marimo | node --experimental-strip-types scripts/generate-protocol.ts --check",
+    "codegen:widgets": "uv run --directory ../.. --no-default-groups --with pydantic==2.14.1 python -m scripts.generate_widget_contracts | node scripts/generate-widgets.ts",
+    "codegen:widgets:check": "pnpm run codegen:widgets --check",
     "test": "vitest",
     "typecheck": "tsgo"
   },
