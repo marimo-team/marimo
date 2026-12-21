@@ -248,10 +248,13 @@ NamedNode = Union[
 # Cache SQL refs to avoid parsing the same SQL statement multiple times
 # since this can be called for each SQL cell on save.
 @lru_cache(maxsize=200)
-def find_sql_refs_cached(sql_statement: str) -> set[SQLRef]:
+def find_sql_refs_cached(
+    sql_statement: str, default_catalog: str
+) -> set[SQLRef]:
     # Match the normalization of CREATE targets while preserving quoted parts.
     return {
-        SQLRef.from_parts(ref.parts) for ref in find_sql_refs(sql_statement)
+        SQLRef.from_parts(ref.parts, default_catalog=default_catalog)
+        for ref in find_sql_refs(sql_statement)
     }
 
 
@@ -886,9 +889,9 @@ class ScopedVisitor(ast.NodeVisitor):
                 if use_full_sql or not statement_queries:
                     statement_queries = [sql]
 
-                # Accumulate defined names across all statements in this SQL block
-                # so that later statements don't create refs to tables defined in earlier statements
-                defined_names: set[str] = set()
+                # Only relations can satisfy a later FROM in the same SQL block.
+                defined_relations: set[str] = set()
+                default_catalog = "memory"
 
                 has_sqlglot = DependencyManager.sqlglot.has()
 
@@ -896,7 +899,9 @@ class ScopedVisitor(ast.NodeVisitor):
                     # Parse the refs and defs of each statement
                     # Add all tables/dbs created in the query to the defs
                     try:
-                        sql_defs = find_sql_defs(statement_sql)
+                        sql_defs = find_sql_defs(
+                            statement_sql, default_catalog=default_catalog
+                        )
                     except duckdb.ProgrammingError:
                         sql_defs = SQLDefs()
                     except BaseException as e:
@@ -911,23 +916,25 @@ class ScopedVisitor(ast.NodeVisitor):
                         )
                         sql_defs = SQLDefs()
 
+                    if sql_defs.use_catalog is not None:
+                        default_catalog = sql_defs.use_catalog
+
                     for _table in sql_defs.tables:
                         self._define(
                             None,
                             _table.table,
                             VariableData("table", sql_ref=_table),
                         )
-                        defined_names.add(_table.qualified_name)
+                        defined_relations.add(_table.qualified_name)
                     for _view in sql_defs.views:
                         self._define(
                             None,
                             _view.table,
                             VariableData("view", sql_ref=_view),
                         )
-                        defined_names.add(_view.qualified_name)
+                        defined_relations.add(_view.qualified_name)
                     for _schema in sql_defs.schemas:
                         self._define(None, _schema, VariableData("schema"))
-                        defined_names.add(_schema)
                     for _catalog in sql_defs.catalogs:
                         key = sql_identifier_key(_catalog)
                         self._define(
@@ -935,15 +942,15 @@ class ScopedVisitor(ast.NodeVisitor):
                             key,
                             VariableData("catalog", catalog_name=_catalog),
                         )
-                        defined_names.add(key)
 
                     if has_sqlglot:
-                        sql_refs = find_sql_refs_cached(statement_sql)
+                        sql_refs = find_sql_refs_cached(
+                            statement_sql, default_catalog
+                        )
 
                         for ref in sql_refs:
                             name = ref.qualified_name
-                            # Cells that define the same name aren't cycles, so we skip them
-                            if name in defined_names:
+                            if name in defined_relations:
                                 continue
                             self._add_ref(
                                 None, name, deleted=False, sql_ref=ref

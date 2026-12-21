@@ -189,6 +189,7 @@ class SQLDefs:
     views: list[SQLRef] = field(default_factory=list)
     schemas: list[str] = field(default_factory=list)
     catalogs: list[str] = field(default_factory=list)
+    use_catalog: str | None = None
 
     # The schemas referenced in the CREATE SQL statement
     reffed_schemas: list[str] = field(default_factory=list)
@@ -196,7 +197,9 @@ class SQLDefs:
     reffed_catalogs: list[str] = field(default_factory=list)
 
 
-def find_sql_defs(sql_statement: str) -> SQLDefs:
+def find_sql_defs(
+    sql_statement: str, *, default_catalog: str = "memory"
+) -> SQLDefs:
     """
     Find the tables, views, schemas, and catalogs created/attached in a SQL statement.
 
@@ -207,6 +210,7 @@ def find_sql_defs(sql_statement: str) -> SQLDefs:
 
     Args:
         sql_statement: The SQL statement to parse.
+        default_catalog: Catalog in effect before this statement.
 
     Returns:
         SQLDefs
@@ -224,6 +228,7 @@ def find_sql_defs(sql_statement: str) -> SQLDefs:
     token_extractor = _TokenExtractor(
         sql_statement=sql_statement, tokens=tokens
     )
+    use_catalog: str | None = None
     created_tables: list[SQLRef] = []
     created_views: list[SQLRef] = []
     created_schemas: list[str] = []
@@ -244,15 +249,30 @@ def find_sql_defs(sql_statement: str) -> SQLDefs:
     #
     # for ATTACH syntax
     while i < len(tokens):
-        if token_extractor.is_keyword(i, "create"):
+        if (
+            token_extractor.is_keyword(i, "use")
+            and (i == 0 or token_extractor.token_str(i - 1) == ";")
+            and i + 1 < len(tokens)
+            and tokens[i + 1][1]
+            in (
+                duckdb.token_type.identifier,
+                duckdb.token_type.keyword,
+                duckdb.token_type.string_const,
+            )
+        ):
+            i += 1
+            target = token_extractor.strip_quotes(token_extractor.token_str(i))
+            use_catalog = default_catalog = target.lower()
+        elif token_extractor.is_keyword(i, "create"):
             # CREATE TABLE, CREATE VIEW, CREATE SCHEMA have the same syntax
             i += 1
             if i < len(tokens) and token_extractor.is_keyword(i, "or"):
                 i += 2  # Skip 'OR REPLACE'
-            if i < len(tokens) and (
+            temporary = i < len(tokens) and (
                 token_extractor.is_keyword(i, "temporary")
                 or token_extractor.is_keyword(i, "temp")
-            ):
+            )
+            if temporary:
                 i += 1  # Skip 'TEMPORARY' or 'TEMP'
 
             # DuckDB 1.x tokenizes SECURE as an identifier.
@@ -304,18 +324,18 @@ def find_sql_defs(sql_statement: str) -> SQLDefs:
                             extra={"parts": parts},
                         )
 
-                    if is_table:
-                        # only add the table name
-                        created_tables.append(SQLRef.from_parts(parts))
-                        # add the catalog and schema if exist
-                        if len(parts) == 3:
-                            reffed_catalogs.append(parts[0])
-                            reffed_schemas.append(parts[1])
-                        if len(parts) == 2:
-                            reffed_catalogs.append(parts[0])
-                    elif is_view:
-                        # only add the table name
-                        created_views.append(SQLRef.from_parts(parts))
+                    if is_table or is_view:
+                        relations = (
+                            created_tables if is_table else created_views
+                        )
+                        target_catalog = (
+                            "temp" if temporary else default_catalog
+                        )
+                        relations.append(
+                            SQLRef.from_parts(
+                                parts, default_catalog=target_catalog
+                            )
+                        )
                         # add the catalog and schema if exist
                         if len(parts) == 3:
                             reffed_catalogs.append(parts[0])
@@ -373,6 +393,7 @@ def find_sql_defs(sql_statement: str) -> SQLDefs:
         views=created_views,
         schemas=created_schemas,
         catalogs=created_catalogs,
+        use_catalog=use_catalog,
         reffed_schemas=reffed_schemas,
         reffed_catalogs=reffed_catalogs,
     )
@@ -385,11 +406,14 @@ class SQLRef:
     table: str
     schema: str | None = None
     catalog: str | None = None
+    default_catalog: str = "memory"
 
     @classmethod
     def from_parts(
         cls,
         parts: list[str],
+        *,
+        default_catalog: str = "memory",
     ) -> SQLRef:
         catalog = None
         schema = None
@@ -400,7 +424,11 @@ class SQLRef:
             schema = schema.lower()
         elif len(parts) == 2:
             schema, table = parts
-            schema = schema.lower()
+            return cls(
+                table=table.lower(),
+                schema=schema.lower(),
+                default_catalog=default_catalog,
+            )
         elif len(parts) == 1:
             table = parts[0]
         return cls(table=table.lower(), schema=schema, catalog=catalog)
@@ -422,20 +450,28 @@ class SQLRef:
     def qualified_schema(self) -> str | None:
         if self.schema is None:
             return None
-        return qualified_schema_name(self.schema, self.catalog)
+        return qualified_schema_name(
+            self.schema, self.catalog or self.default_catalog
+        )
 
     @property
     def catalog_key(self) -> str | None:
         catalog = self.catalog or self.schema
         return sql_identifier_key(catalog) if catalog is not None else None
 
-    def _namespaces(self) -> set[tuple[str, str]]:
-        """Possible (catalog, schema) pairs under DuckDB's default search path."""
+    def _namespaces(self, *, reading: bool) -> set[tuple[str, str]]:
+        """Possible (catalog, schema) pairs for a qualified relation."""
         assert self.schema is not None
         if self.catalog is not None:
             return {(self.catalog, self.schema)}
-        # x.t can mean memory.x.t or x.main.t.
-        return {("memory", self.schema), (self.schema, "main")}
+        # x.t can name a schema in the current catalog or the catalog x.
+        namespaces = {
+            (self.default_catalog, self.schema),
+            (self.schema, "main"),
+        }
+        if reading and self.schema == "main":
+            namespaces.add(("temp", "main"))
+        return namespaces
 
     def contains_hierarchical_ref(self, ref: str, kind: str) -> bool:
         if kind in ("table", "view"):
@@ -457,7 +493,9 @@ class SQLRef:
             or definition.schema is None
         ):
             return True
-        return not self._namespaces().isdisjoint(definition._namespaces())
+        return not self._namespaces(reading=True).isdisjoint(
+            definition._namespaces(reading=False)
+        )
 
 
 def find_sql_refs(sql_statement: str) -> set[SQLRef]:

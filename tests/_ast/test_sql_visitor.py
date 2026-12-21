@@ -330,6 +330,16 @@ class TestFindSQLDefs:
         )
 
     @staticmethod
+    def test_use_applies_to_subsequent_definitions() -> None:
+        defs = find_sql_defs(
+            'CREATE TABLE s.a (i INT); USE "My.DB"; CREATE VIEW s.b AS SELECT 1'
+        )
+        assert defs.tables == [SQLRef(table="a", schema="s")]
+        assert defs.views == [
+            SQLRef(table="b", schema="s", default_catalog="my.db")
+        ]
+
+    @staticmethod
     def test_find_sql_defs_temporary() -> None:
         sql = "CREATE TEMPORARY TABLE temp_table (id INT);"
         assert find_sql_defs(sql) == SQLDefs(
