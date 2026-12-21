@@ -235,6 +235,20 @@ class HashKey:
     cache_type: CacheType
 
 
+def _context_inputs(context: ast.Module, refs: set[Name]) -> set[Name]:
+    """Find external inputs to the same-cell definitions read by a block."""
+    visitor = ScopedVisitor("", ignore_local=True)
+    visitor.visit(context)
+    pending = refs & visitor.defs
+    seen: set[Name] = set()
+    while pending:
+        name = pending.pop()
+        seen.add(name)
+        for definition in visitor.variable_data.get(name, []):
+            pending.update(definition.required_refs - seen)
+    return seen & visitor.refs
+
+
 class BlockHasher:
     def __init__(
         self,
@@ -358,6 +372,23 @@ class BlockHasher:
                 )
             )
             self.stateful_refs |= stateful_refs
+
+        # Only trace same-cell definitions that failed content hashing.
+        if refs and context is not None:
+            inputs = _context_inputs(context, refs) - self.visitor.refs
+            if inputs:
+                normalized = self.extract_ref_state_and_normalize_scope(
+                    inputs, scope, ctx, hash_type
+                )
+                self.stateful_refs |= normalized.stateful_refs
+                extra = self.collect_for_content_hash(
+                    normalized.refs, scope, ctx, scoped_refs, apply_hash=False
+                )
+                self.stateful_refs |= extra.stateful_refs
+                content_serialization.update(extra.content_serialization)
+                self.content_refs |= normalized.refs
+                self.execution_refs |= extra.refs
+                refs |= extra.refs
         self.content_refs -= refs
 
         # If there are still unaccounted for references, then fallback on

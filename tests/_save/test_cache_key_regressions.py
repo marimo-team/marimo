@@ -3,13 +3,16 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from marimo._runtime.commands import ExecuteCellCommand
 from marimo._types.ids import CellId_t
 from tests._runtime._helpers.session import mocked_kernel_session
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 def command(cell_id: int, code: str) -> ExecuteCellCommand:
@@ -114,3 +117,33 @@ async def test_valid_python_arguments_remain_callable(
             ]
         )
         assert tk.kernel.globals.get("result") == expected
+
+
+@pytest.mark.requires("polars")
+async def test_persistent_cache_same_cell_dataframe(tmp_path: Path) -> None:
+    results = []
+    for chosen, other in [("A", 1), ("B", 1), ("B", 2)]:
+        with mocked_kernel_session() as tk:
+            await tk.kernel.run(
+                [
+                    command(0, "import marimo as mo\nimport polars as pl"),
+                    command(1, f"chosen = [{chosen!r}]"),
+                    command(2, f"other = {other}"),
+                    command(
+                        3,
+                        "_unrelated = other + 1\n"
+                        "_types = [*chosen, 'Z']\n"
+                        "_partners = pl.DataFrame({'type': _types})\n"
+                        f"with mo.persistent_cache('partners', save_path={str(tmp_path)!r}) as cache:\n"
+                        "    seen = _partners['type'].to_list()",
+                    ),
+                ]
+            )
+            glbls = tk.kernel.globals
+            results.append((glbls["seen"], glbls["cache"].hit))
+
+    assert results == [
+        (["A", "Z"], False),
+        (["B", "Z"], False),
+        (["B", "Z"], True),
+    ]
