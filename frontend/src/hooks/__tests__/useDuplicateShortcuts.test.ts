@@ -4,6 +4,7 @@ import {
   type Hotkey,
   type HotkeyAction,
   HotkeyProvider,
+  OverridingHotkeyProvider,
 } from "@/core/hotkeys/hotkeys";
 import {
   findDuplicateShortcuts,
@@ -42,6 +43,19 @@ describe("normalizeShortcutKey", () => {
   it("should trim whitespace", () => {
     expect(normalizeShortcutKey("  Ctrl-A  ")).toBe("ctrl-a");
     expect(normalizeShortcutKey(" Mod-Enter ")).toBe("mod-enter");
+  });
+
+  it("keeps literal plus and minus keys distinct from separators", () => {
+    expect(normalizeShortcutKey("+")).toBe("+");
+    expect(normalizeShortcutKey("-")).toBe("-");
+    expect(normalizeShortcutKey("Ctrl++")).toBe("ctrl-+");
+    expect(normalizeShortcutKey("Ctrl-+")).toBe("ctrl-+");
+    expect(normalizeShortcutKey("Ctrl+-")).toBe("ctrl--");
+    expect(normalizeShortcutKey("Ctrl--")).toBe("ctrl--");
+  });
+
+  it("does not move keys across a sequence of shortcuts", () => {
+    expect(normalizeShortcutKey("Ctrl-k Ctrl-s")).toBe("ctrl-k ctrl-s");
   });
 
   it("should handle mixed separators", () => {
@@ -108,6 +122,52 @@ describe("findDuplicateShortcuts", () => {
     expect(result.hasDuplicate("cell.format")).toBe(true);
     expect(result.hasDuplicate("markdown.bold")).toBe(true);
     expect(result.hasDuplicate("cell.run")).toBe(false);
+  });
+
+  it("groups default shortcuts regardless of modifier order", () => {
+    const hotkeys = createHotkeys({
+      "cell.format": {
+        name: "Format cell",
+        group: "Editing",
+        key: "Cmd-Ctrl-Shift-ArrowRight",
+      },
+      "cell.run": {
+        name: "Run cell",
+        group: "Running Cells",
+        key: "Ctrl-Shift-Cmd-ArrowRight",
+      },
+    });
+
+    const result = findDuplicateShortcuts(
+      new HotkeyProvider(hotkeys, { platform: "mac" }),
+    );
+
+    expect(result.duplicates).toEqual([
+      {
+        key: "cmd-ctrl-shift-arrowright",
+        actions: [
+          { action: "cell.format", name: "Format cell" },
+          { action: "cell.run", name: "Run cell" },
+        ],
+      },
+    ]);
+  });
+
+  it("matches reordered overrides against platform defaults without rewriting them", () => {
+    const provider = new OverridingHotkeyProvider(
+      { "cell.run": "Shift-Ctrl-Enter" },
+      { platform: "windows" },
+    );
+
+    const result = findDuplicateShortcuts(provider);
+
+    expect(result.getDuplicatesFor("cell.run")).toEqual([
+      "cell.runAndNewAbove",
+    ]);
+    expect(result.getDuplicatesFor("cell.runAndNewAbove")).toEqual([
+      "cell.run",
+    ]);
+    expect(provider.getHotkey("cell.run").key).toBe("Shift-Ctrl-Enter");
   });
 
   it("should detect multiple duplicate groups", () => {
