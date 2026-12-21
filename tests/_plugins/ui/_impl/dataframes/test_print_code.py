@@ -2085,3 +2085,30 @@ class TestCombinedTransforms:
 
         self._test_transforms(pd_df, transforms)
         self._test_transforms(pl_df, transforms)
+
+
+def test_pivot_preserves_null_index_and_column_keys_polars() -> None:
+    import polars as pl
+    from marimo._plugins.ui._impl.dataframes.transforms.apply import apply_transforms_to_df
+    from marimo._plugins.ui._impl.dataframes.transforms.types import PivotTransform, TransformType
+
+    df = pl.DataFrame(
+        {
+            "store": ["A", None, "A"],
+            "quarter": ["q1", "q1", None],
+            "amount": [10.0, 7.0, 3.0],
+        }
+    )
+    t = PivotTransform(
+        type=TransformType.PIVOT,
+        column_ids=["quarter"],
+        index_column_ids=["store"],
+        aggregation="sum",
+        value_column_ids=["amount"],
+    )
+    result = apply_transforms_to_df(df, t)
+    assert isinstance(result, pl.DataFrame)
+    rows_by_store = {row["store"]: row for row in result.to_dicts()}
+    assert rows_by_store[None]["amount_q1_sum"] == 7.0
+    assert rows_by_store["A"]["amount_None_sum"] == 3.0
+    assert rows_by_store["A"]["amount_q1_sum"] == 10.0

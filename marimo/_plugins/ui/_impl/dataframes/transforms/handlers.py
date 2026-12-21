@@ -683,13 +683,41 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
             .rows()
         )
 
+        def with_null_safe_join_keys(frame: DataFrame) -> DataFrame:
+            return frame.with_columns(
+                *[
+                    expr
+                    for i, col_name in enumerate(index_columns)
+                    for expr in (
+                        nw.col(col_name)
+                        .is_null()
+                        .alias(f"__marimo_pivot_null_{i}"),
+                        nw.col(col_name)
+                        .cast(nw.String)
+                        .fill_null("")
+                        .alias(f"__marimo_pivot_val_{i}"),
+                    )
+                ]
+            )
+
+        join_keys = [
+            key
+            for i in range(len(index_columns))
+            for key in (
+                f"__marimo_pivot_null_{i}",
+                f"__marimo_pivot_val_{i}",
+            )
+        ]
+
         dfs = []
         for raw_pivot_column in raw_pivot_columns:
             aggs = []
             mask = reduce(
                 lambda x, y: x & y,
                 [
-                    nw.col(on_col) == on_val
+                    nw.col(on_col).is_null()
+                    if on_val is None
+                    else (nw.col(on_col) == on_val)
                     for on_col, on_val in zip(
                         transform.column_ids, raw_pivot_column, strict=False
                     )
@@ -715,11 +743,15 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
                     raise ValueError(
                         f"Unsupported aggregation function: {transform.aggregation}"
                     )
-            dfs.append(df.filter(mask).group_by(*index_columns).agg(*aggs))
+            aggregated = df.filter(mask).group_by(*index_columns).agg(*aggs)
+            dfs.append(
+                with_null_safe_join_keys(aggregated).drop(*index_columns)
+            )
 
-        result = df.select(*index_columns).unique()
+        result = with_null_safe_join_keys(df.select(*index_columns).unique())
         for df_ in dfs:
-            result = result.join(df_, on=index_columns, how="left")
+            result = result.join(df_, on=join_keys, how="left")
+        result = result.drop(*join_keys)
         if transform.aggregation in {"count", "sum"}:
             result = result.with_columns(
                 nw.exclude(*index_columns).fill_null(0)
