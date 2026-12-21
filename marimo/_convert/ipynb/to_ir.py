@@ -496,6 +496,17 @@ def _is_git_url(package: str) -> bool:
     )
 
 
+def _editable_requirement(value: str) -> str | None:
+    """Keep direct references and bare Git URLs, skipping local paths."""
+    from packaging.requirements import InvalidRequirement, Requirement
+
+    try:
+        requirement = Requirement(value)
+    except InvalidRequirement:
+        return value if _is_git_url(value) else None
+    return str(requirement) if requirement.url else None
+
+
 def _normalize_git_url_package(package: str) -> str:
     """
     Normalize git URL packages to PEP 508 format.
@@ -620,11 +631,10 @@ def _extract_pip_install(
         if token.startswith("-"):
             option, sep, value = token.partition("=")
             if option in ("-e", "--editable"):
-                # Only direct references can be carried over from editable installs.
                 if not sep:
                     value = next(tokens, "")
-                if " @ " in value or _is_git_url(value):
-                    packages.append(value)
+                if requirement := _editable_requirement(value):
+                    packages.append(requirement)
             elif token in _PIP_INSTALL_OPTIONS_WITH_VALUE:
                 next(tokens, None)
             continue
