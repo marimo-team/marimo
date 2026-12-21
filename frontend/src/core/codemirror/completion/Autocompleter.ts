@@ -130,20 +130,20 @@ export const Autocompleter = {
       return undefined;
     }
 
+    if (limitToType && firstOption.type !== limitToType) {
+      return;
+    }
+
+    if (excludeTypes?.includes(firstOption.type)) {
+      return;
+    }
+
     const from = position - message.prefix_length;
     const info = constructCompletionInfoNode(
       firstOption.completion_info,
       showGoToDefinitionHint,
     );
     if (!info) {
-      return;
-    }
-
-    if (limitToType && firstOption.type !== limitToType) {
-      return;
-    }
-
-    if (excludeTypes?.includes(firstOption.type)) {
       return;
     }
 
