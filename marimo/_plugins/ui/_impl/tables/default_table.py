@@ -4,7 +4,7 @@ from __future__ import annotations
 import functools
 from collections import defaultdict
 from collections.abc import Sequence
-from itertools import zip_longest
+from itertools import islice, zip_longest
 from typing import TYPE_CHECKING, Any, cast
 
 from marimo._data.models import BinValue, ColumnStats, ExternalDataType
@@ -97,7 +97,7 @@ class DefaultTableManager(TableManager[JsonTableData]):
 
         formatted = self.apply_formatting(format_mapping)
         rows = self._normalize_data(formatted.data)
-        columns = self.get_column_names()
+        columns = self._get_column_names(max_rows=None)
         buf = io.StringIO()
 
         writer = csv.DictWriter(
@@ -237,6 +237,14 @@ class DefaultTableManager(TableManager[JsonTableData]):
 
     def drop_columns(self, columns: list[str]) -> DefaultTableManager:
         to_drop = set(columns)
+        if not isinstance(self.data, dict):
+            # Projecting onto the preview columns would discard late keys.
+            return DefaultTableManager(
+                [
+                    {k: v for k, v in row.items() if k not in to_drop}
+                    for row in self._normalize_data(self.data)
+                ]
+            )
         new_cols = [
             col for col in self.get_column_names() if col not in to_drop
         ]
@@ -380,6 +388,9 @@ class DefaultTableManager(TableManager[JsonTableData]):
         return len(self.data) if isinstance(self.data, dict) else 1
 
     def get_column_names(self) -> list[str]:
+        return self._get_column_names(max_rows=MAX_ROWS_TO_SCAN)
+
+    def _get_column_names(self, *, max_rows: int | None) -> list[str]:
         if isinstance(self.data, dict):
             if not self.is_column_oriented:
                 # i.e. the dict is a mapping of key-value pairs, not column-oriented data
@@ -390,8 +401,7 @@ class DefaultTableManager(TableManager[JsonTableData]):
             return ["value"]
 
         seen: dict[str, None] = {}
-        # iterate on first 1000 rows to find column names
-        for row in self.data[:MAX_ROWS_TO_SCAN]:
+        for row in islice(self.data, max_rows):
             if isinstance(row, dict):
                 for key in row:
                     seen.setdefault(key)

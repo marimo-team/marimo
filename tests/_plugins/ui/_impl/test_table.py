@@ -2073,6 +2073,35 @@ def test_get_size_bytes_rpc_returns_none_on_serialization_failure() -> None:
     assert resp.size_bytes is None
 
 
+@pytest.mark.parametrize("fmt", ["csv", "json"])
+def test_download_as_past_preview(fmt: Literal["csv", "json"]) -> None:
+    rows: list[dict[str, Any]] = [{"id": i} for i in range(1000)]
+    rows.append({"id": 1000, "note": "دبي Dubai", INDEX_COLUMN_NAME: 42})
+    table = ui.table(rows)
+
+    url = table._download_as(DownloadAsArgs(format=fmt)).url
+    data = from_data_uri(url)[1]
+    if fmt == "csv":
+        records = list(csv.DictReader(io.StringIO(data.decode())))
+        assert records[0] == {"id": "0", "note": ""}
+        assert records[-1] == {"id": "1000", "note": "دبي Dubai"}
+    else:
+        records = json.loads(data)
+        assert records[-1] == {"id": 1000, "note": "دبي Dubai"}
+    assert len(records) == len(rows)
+
+
+def test_download_as_sparse_rows_after_search_and_selection() -> None:
+    rows: list[dict[str, Any]] = [{"id": i} for i in range(1000)]
+    rows.extend([{"note": "match one"}, {"note": "match two", "other": 1}])
+    table = ui.table(rows)
+    table._search(SearchTableArgs(query="match", page_size=10, page_number=0))
+    table._convert_value(["0"])
+
+    url = table._download_as(DownloadAsArgs(format="csv")).url
+    assert from_data_uri(url)[1].decode() == "note\nmatch one\n"
+
+
 def test_download_as_ignores_cell_selection() -> None:
     # Download should ignore selection when in cell selection modes
     data = {"a": [1, 2, 3]}
