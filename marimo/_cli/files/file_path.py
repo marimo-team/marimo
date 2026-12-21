@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import abc
-import ast
 import io
 import os
 import re
@@ -138,7 +137,7 @@ class GitHubIssueReader(FileReader):
 
         fence = opening[1]
         code = body[opening.end() :]
-        closing = re.search(rf"(?m)^[ \t]*({fence}`*)[ \t]*\r?$", code)
+        fallback_start = 0
         source = io.StringIO(code)
 
         def readline() -> str:
@@ -148,19 +147,25 @@ class GitHubIssueReader(FileReader):
         # Markdown cells can contain entire fenced blocks inside strings.
         try:
             for token in tokenize.generate_tokens(readline):
+                if token.type == tokenize.STRING and fence in token.string:
+                    # A traceback can echo an unmatched triple quote, making
+                    # the source and the traceback look like one string.
+                    if re.search(
+                        r'(?m)^File ".+", line \d+\r?\n[^\n]*\Z', token.string
+                    ):
+                        break
+                    fallback_start = source.tell()
                 column = token.start[1]
                 if token.string == "`" and token.line.startswith(
                     fence, column
                 ):
-                    end = source.tell() - len(token.line) + column
-                    if closing and closing.start(1) < end:
-                        # A traceback can echo an unmatched triple quote and
-                        # make the tokenizer read past the real closing fence.
-                        ast.parse(code[:end])
-                    return code[:end]
-        except (tokenize.TokenError, SyntaxError, RecursionError):
-            # Fall back to the first standalone fence for incomplete Python.
+                    return code[: source.tell() - len(token.line) + column]
+        except (tokenize.TokenError, SyntaxError):
             pass
+        # Skip fences in strings we already finished tokenizing.
+        closing = re.compile(rf"(?m)^[ \t]*({fence}`*)[ \t]*\r?$").search(
+            code, fallback_start
+        )
         return code[: closing.start(1)] if closing else code
 
 
