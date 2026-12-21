@@ -18,6 +18,7 @@ from marimo._plugins.ui._impl.dataframes.transforms.handlers import (
 )
 from marimo._plugins.ui._impl.dataframes.transforms.types import (
     AggregateTransform,
+    Aggregation,
     ColumnConversionTransform,
     DataFrameType,
     ExpandDictTransform,
@@ -2212,6 +2213,149 @@ class TestTransformHandler:
         assert_frame_equal_with_nans(
             result, expected, allow_nan_equals_zero=True
         )
+
+    @staticmethod
+    @pytest.mark.parametrize(
+        "df",
+        create_test_dataframes(
+            {
+                "store": [None, None, None, None, "north"],
+                "year": [2025, 2025, 2025, 2026, 2025],
+                "quarter": ["q1", "q1", "q1", "q1", "q2"],
+                "channel": [None, None, None, "web", None],
+                "amount": [7.0, 3.0, None, 8.0, 9.0],
+            },
+            include=["pandas", "polars"],
+        ),
+    )
+    @pytest.mark.parametrize(
+        ("aggregation", "expected"),
+        [
+            ("sum", 10),
+            ("count", 3),
+            ("mean", 5),
+            ("median", 5),
+            ("min", 3),
+            ("max", 7),
+        ],
+    )
+    def test_pivot_null_keys(
+        df: DataFrameType, aggregation: Aggregation, expected: float
+    ) -> None:
+        transform = PivotTransform(
+            type=TransformType.PIVOT,
+            column_ids=["quarter", "channel"],
+            index_column_ids=["store", "year"],
+            value_column_ids=["amount"],
+            aggregation=aggregation,
+        )
+        result = collect_df(apply(df, transform))
+        assert len(result) == 3
+        missing_store = result.filter(nw.col("store").is_null())
+        assert missing_store[f"amount_q1_web_{aggregation}"][1] == (
+            1 if aggregation == "count" else 8
+        )
+        assert missing_store[f"amount_q1_None_{aggregation}"][0] == expected
+        north = result.filter(nw.col("store") == "north")
+        assert north[f"amount_q2_None_{aggregation}"][0] == (
+            1 if aggregation == "count" else 9
+        )
+
+    @staticmethod
+    @pytest.mark.parametrize(
+        "df",
+        create_test_dataframes(
+            {"i": [1, 1], "k": ["None", None], "v": [10, 7]},
+            include=["pandas", "polars"],
+        ),
+    )
+    def test_pivot_distinguishes_null_from_literal(df: DataFrameType) -> None:
+        transform = PivotTransform(
+            TransformType.PIVOT, ["k"], ["i"], ["v"], "sum"
+        )
+        result = collect_df(apply(df, transform))
+        assert result["v_None_sum"][0] == 10
+        assert result["v_None__sum"][0] == 7
+
+    @staticmethod
+    def test_pivot_nullable_boolean_index() -> None:
+        df = pd.DataFrame(
+            {
+                "i": pd.Series([False, None, True], dtype="boolean"),
+                "k": ["x"] * 3,
+                "v": [10, 7, 30],
+            }
+        )
+        transform = PivotTransform(
+            TransformType.PIVOT, ["k"], ["i"], ["v"], "sum"
+        )
+        result = collect_df(apply(df, transform))
+        assert result["v_x_sum"].to_list() == [7, 10, 30]
+        assert result["i"].is_null().to_list() == [True, False, False]
+
+    @staticmethod
+    @pytest.mark.parametrize("keys", [[["x"], ["y"]], [{"a": 1}, {"a": 2}]])
+    def test_pivot_nested_labels(keys: list[Any]) -> None:
+        import polars as pl
+
+        df = pl.DataFrame({"i": [1, 1], "k": keys, "v": [10, 7]})
+        transform = PivotTransform(
+            TransformType.PIVOT, ["k"], ["i"], ["v"], "sum"
+        )
+        result = collect_df(apply(df, transform))
+        assert result[f"v_{keys[0]}_sum"][0] == 10
+        assert result[f"v_{keys[1]}_sum"][0] == 7
+
+    @staticmethod
+    def test_pivot_mixed_missing_labels() -> None:
+        df = pd.DataFrame(
+            {
+                "i": [1, 1, 1],
+                "k": pd.Series([None, float("nan"), pd.NA], dtype=object),
+                "v": [1, 2, 3],
+            }
+        )
+        transform = PivotTransform(
+            TransformType.PIVOT, ["k"], ["i"], ["v"], "sum"
+        )
+        result = collect_df(apply(df, transform))
+        assert result.rows() == [(1, 6)]
+
+    @staticmethod
+    @pytest.mark.parametrize("aggregation", ["min", "max"])
+    def test_pivot_preserves_extrema(aggregation: Aggregation) -> None:
+        df = pd.DataFrame(
+            {
+                "i": [1, 1],
+                "k": ["a", "b"],
+                "n": [2**53 + 1, 2**53 + 3],
+                "s": pd.Series(["x", "y"], dtype=object),
+            }
+        )
+        transform = PivotTransform(
+            TransformType.PIVOT, ["k"], ["i"], ["n", "s"], aggregation
+        )
+        result = collect_df(apply(df, transform))
+        for label, number, string in zip(df.k, df.n, df.s, strict=True):
+            assert int(result[f"n_{label}_{aggregation}"][0]) == number
+            assert result[f"s_{label}_{aggregation}"][0] == string
+
+    @staticmethod
+    def test_pivot_boolean_sums_are_integers() -> None:
+        df = pd.DataFrame(
+            {
+                "i": [1, 1, 1, 2, 2],
+                "k": ["a", "b", "a", "b", "a"],
+                "v": [True, True, True, False, True],
+            }
+        )
+        transform = PivotTransform(
+            TransformType.PIVOT, ["k"], ["i"], ["v"], "sum"
+        )
+        result = collect_df(apply(df, transform))
+        assert result.rows() == [(1, 2, 1), (2, 1, 0)]
+        assert result["v_a_sum"].dtype.is_integer()
+        assert result["v_b_sum"].dtype.is_integer()
 
     @staticmethod
     def test_pivot_count_preserves_boolean_index_dtype() -> None:

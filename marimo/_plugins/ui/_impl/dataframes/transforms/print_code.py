@@ -68,6 +68,18 @@ def _pandas_comparison_literal(value: object) -> str:
     return _as_literal(value)
 
 
+def _pivot_names_code(index_columns: str, aggregation: str) -> str:
+    # Keep the flattened column names in sync with handlers._pivot_names.
+    return f"""_names = [""] * len(_rows)
+_used = set({index_columns})
+for _i, _row in sorted(enumerate(_rows), key=lambda item: (None in item[1], repr(item[1]))):
+    _name = "_".join(map(str, _row))
+    while _name + "_{aggregation}" in _used:
+        _name += "_"
+    _names[_i] = _name + "_{aggregation}"
+    _used.add(_names[_i])"""
+
+
 def python_print_pandas(
     df_name: str, all_columns: list[str], transform: Transform
 ) -> str:
@@ -298,37 +310,37 @@ def python_print_pandas(
             )
         else:
             value_columns = _list_of_strings(transform.value_column_ids)
-        column_ids = transform.column_ids
+        labels = _list_of_strings(transform.column_ids)
         agg_func = transform.aggregation
 
-        args = _args_list(
-            f"index={index_columns}",
-            f"columns={_list_of_strings(column_ids)}",
-            f"values={value_columns}",
-            f"aggfunc={_as_literal(agg_func)}",
-            "sort=False",
-        )
-        pivot_code = f"{df_name}.pivot_table({args}).sort_index(axis=0)"
-        # Fill NaN with 0 for count/sum aggregations to match narwhals behavior
-        fill_code = (
-            f"{df_name} = {df_name}.fillna(0)"
-            if agg_func in ("count", "sum")
-            else ""
+        # pivot_table(dropna=False) creates a Cartesian product of multi-key axes.
+        pivot_agg = "len" if agg_func == "count" else _as_literal(agg_func)
+        fill = ".fillna(0)" if agg_func in ("count", "sum") else ""
+        # Group nullable object integers by category codes to avoid float coercion.
+        pivot_code = (
+            f"{df_name}.copy(deep=False)\n"
+            "_restore = {}\n"
+            f"for _key in {index_columns} + {labels}:\n"
+            f"    _s = {df_name}[_key]\n"
+            '    if _s.dtype == object and _s.hasnans and pd.api.types.infer_dtype(_s) == "integer":\n'
+            f'        {df_name}[_key] = _s.astype("category")\n'
+            f"        if _key in {index_columns}:\n"
+            "            _restore[_key] = object\n"
+            f"{df_name} = {df_name}.groupby({index_columns} + {labels}, dropna=False, observed=True)"
+            f"[{value_columns}].agg({pivot_agg}).unstack({labels}){fill}"
         )
         flatten_columns_code = (
-            f"{df_name}.columns = ["
-            f"f\"{{'_'.join(map(str, col)).strip()}}_{agg_func}\" "
-            f'if isinstance(col, tuple) else f"{{col}}_{agg_func}" '
-            f"for col in {df_name}.columns]"
+            f"_keys = {df_name}.columns.to_frame(index=False).astype(object)\n"
+            "_rows = _keys.where(_keys.notna(), None).itertuples(index=False, name=None)\n"
+            "_rows = list(_rows)\n"
+            f"{_pivot_names_code(index_columns, agg_func)}\n"
+            f"{df_name}.columns = _names"
         )
-        reset_index_code = f"{df_name} = {df_name}.reset_index()"
-        code_parts = [
-            pivot_code,
-            fill_code,
-            flatten_columns_code,
-            reset_index_code,
-        ]
-        return "\n".join(part for part in code_parts if part)
+        reset_index_code = (
+            f"{df_name} = {df_name}.reset_index().astype(_restore)"
+            f'.sort_values({index_columns}, na_position="first", ignore_index=True)'
+        )
+        return f"{pivot_code}\n{flatten_columns_code}\n{reset_index_code}"
 
     assert_never(transform.type)
 
@@ -597,31 +609,33 @@ def python_print_polars(
         else:
             value_column_ids = _list_of_strings(transform.value_column_ids)
 
-        args = _args_list(
-            f"on={_list_of_strings(transform.column_ids)}",
-            f"index={index_column_ids}",
-            f"values={value_column_ids}",
-            f"aggregate_function={_as_literal(transform.aggregation) if transform.aggregation != 'count' else _as_literal('len')}",
+        labels = _list_of_strings(transform.column_ids)
+        agg = (
+            "len"
+            if transform.aggregation == "count"
+            else transform.aggregation
         )
-        pivot_code = f"{df_name}.pivot({args}).sort(by={index_column_ids})"
-        # Fill NaN with 0 for count/sum aggregations AFTER pivot to match narwhals behavior
-        # Only fill numeric columns (not index columns which retain original types)
-        fill_null_code = (
-            f"{df_name} = {df_name}.with_columns(pl.selectors.numeric().fill_null(0))"
-            if transform.aggregation in ["count", "sum"]
-            else ""
+        # Aggregate directly into the final names: native pivot labels can
+        # collide with index names before a rename can disambiguate them.
+        return "\n".join(
+            [
+                df_name,
+                f"_keys = {df_name}.select({labels}).unique().sort({labels})",
+                f"_rows = [(_col, *_row) for _row in _keys.rows() for _col in {value_column_ids}]",
+                _pivot_names_code(index_column_ids, transform.aggregation),
+                "_names = iter(_names)",
+                "_aggs = []",
+                "for _i in range(_keys.height):",
+                "    _mask = pl.lit(True)",
+                f"    for _key in {labels}:",
+                "        _value = pl.lit(_keys[_key]).get(_i)",
+                "        _mask &= pl.col(_key).eq_missing(_value)",
+                f"    for _col in {value_column_ids}:",
+                f"        _expr = pl.col(_col).filter(_mask).{agg}()",
+                "        _aggs.append(_expr.alias(next(_names)))",
+                f"{df_name} = {df_name}.group_by({index_column_ids}).agg(_aggs).sort({index_column_ids})",
+            ]
         )
-        lambda_code = (
-            f'lambda col,replacements=replacements: {_as_literal(transform.value_column_ids[0])} + f"_{{col.translate(replacements)}}_{transform.aggregation}"'
-            if len(transform.value_column_ids) == 1
-            else f"lambda col, replacements=replacements: f'{{col.translate(replacements)}}_{transform.aggregation}'"
-        ) + f" if col not in {index_column_ids} else col"
-        rename_code = (
-            'replacements = str.maketrans({"{": "", "}": "", \'"\': "", ",": "_"})\n'
-            f"{df_name} = {df_name}.rename({lambda_code})"
-        )
-        code_parts = [pivot_code, fill_null_code, rename_code]
-        return "\n".join(part for part in code_parts if part)
 
     assert_never(transform.type)
 
