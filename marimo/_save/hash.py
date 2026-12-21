@@ -235,18 +235,33 @@ class HashKey:
     cache_type: CacheType
 
 
-def _context_inputs(context: ast.Module, refs: set[Name]) -> set[Name]:
-    """Find external inputs to the same-cell definitions read by a block."""
+def _context_inputs(
+    context: ast.Module, refs: set[Name], scope: dict[Name, Any]
+) -> set[Name]:
+    """Find the closest hashable values or external inputs to a block."""
     visitor = ScopedVisitor("", ignore_local=True)
     visitor.visit(context)
     pending = refs & visitor.defs
     seen: set[Name] = set()
+    inputs: set[Name] = set()
     while pending:
         name = pending.pop()
         seen.add(name)
-        for definition in visitor.variable_data.get(name, []):
+        definitions = visitor.variable_data.get(name, [])
+        if not definitions:
+            continue
+        # The bound value captures branch choices and individual unpacked
+        # items more precisely than the references shared by an assignment.
+        if name not in refs and name in scope:
+            value = scope[name]
+            if is_data_primitive(value) or is_data_primitive_container(value):
+                inputs.add(name)
+                # A later rebinding may have replaced the value used earlier.
+                if len(definitions) == 1:
+                    continue
+        for definition in definitions:
             pending.update(definition.required_refs - seen)
-    return seen & visitor.refs
+    return inputs | (seen & visitor.refs)
 
 
 class BlockHasher:
@@ -375,7 +390,7 @@ class BlockHasher:
 
         # Only trace same-cell definitions that failed content hashing.
         if refs and context is not None:
-            inputs = _context_inputs(context, refs) - self.visitor.refs
+            inputs = _context_inputs(context, refs, scope) - self.visitor.refs
             if inputs:
                 normalized = self.extract_ref_state_and_normalize_scope(
                     inputs, scope, ctx, hash_type

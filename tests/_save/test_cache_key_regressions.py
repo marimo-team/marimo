@@ -120,7 +120,19 @@ async def test_valid_python_arguments_remain_callable(
 
 
 @pytest.mark.requires("polars")
-async def test_persistent_cache_same_cell_dataframe(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "definition",
+    [
+        "_unrelated = other + 1\n_types = chosen",
+        "_types, _ignored = chosen, other",
+        "for _types, _ignored in [(chosen, other)]:\n    pass",
+        "if chosen == ['A']:\n    _types = ['A']\nelse:\n    _types = ['B']",
+    ],
+    ids=["independent", "unpacking", "loop", "conditional"],
+)
+async def test_persistent_cache_same_cell_dataframe(
+    tmp_path: Path, definition: str
+) -> None:
     results = []
     for chosen, other in [("A", 1), ("B", 1), ("B", 2)]:
         with mocked_kernel_session() as tk:
@@ -131,9 +143,8 @@ async def test_persistent_cache_same_cell_dataframe(tmp_path: Path) -> None:
                     command(2, f"other = {other}"),
                     command(
                         3,
-                        "_unrelated = other + 1\n"
-                        "_types = [*chosen, 'Z']\n"
-                        "_partners = pl.DataFrame({'type': _types})\n"
+                        f"{definition}\n"
+                        "_partners = pl.DataFrame({'type': [*_types, 'Z']})\n"
                         f"with mo.persistent_cache('partners', save_path={str(tmp_path)!r}) as cache:\n"
                         "    seen = _partners['type'].to_list()",
                     ),
