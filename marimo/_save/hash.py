@@ -47,11 +47,14 @@ from marimo._save.encode import (
     type_sign,
 )
 from marimo._save.stubs import maybe_get_custom_stub
+from marimo._save.stubs.lazy_stub import BLOB_SERIALIZERS
 from marimo._types.ids import CellId_t
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from types import CodeType
+
+    import polars as pl
 
     from marimo._ast.cell import CellImpl
     from marimo._runtime.context.types import RuntimeContext
@@ -235,33 +238,26 @@ class HashKey:
     cache_type: CacheType
 
 
-def _context_inputs(
-    context: ast.Module, refs: set[Name], scope: dict[Name, Any]
-) -> set[Name]:
-    """Find the closest hashable values or external inputs to a block."""
-    visitor = ScopedVisitor("", ignore_local=True)
-    visitor.visit(context)
-    pending = refs & visitor.defs
-    seen: set[Name] = set()
-    inputs: set[Name] = set()
-    while pending:
-        name = pending.pop()
-        seen.add(name)
-        definitions = visitor.variable_data.get(name, [])
-        if not definitions:
-            continue
-        # The bound value captures branch choices and individual unpacked
-        # items more precisely than the references shared by an assignment.
-        if name not in refs and name in scope:
-            value = scope[name]
-            if is_data_primitive(value) or is_data_primitive_container(value):
-                inputs.add(name)
-                # A later rebinding may have replaced the value used earlier.
-                if len(definitions) == 1:
-                    continue
-        for definition in definitions:
-            pending.update(definition.required_refs - seen)
-    return inputs | (seen & visitor.refs)
+# Empty strings and nulls can have a tiny estimated size but still require
+# offsets and validity buffers in Arrow IPC.
+_MAX_FRAME_BYTES = 8 << 20
+_MAX_FRAME_CELLS = 1_000_000
+
+
+def _polars_frame_digest(frame: pl.DataFrame, hash_type: str) -> bytes | None:
+    if max(1, frame.height) * frame.width > _MAX_FRAME_CELLS:
+        return None
+    try:
+        if frame.estimated_size() > _MAX_FRAME_BYTES:
+            return None
+        payload = BLOB_SERIALIZERS["arrow"](frame)
+    except Exception:
+        # Some dtypes (notably Object) cannot be written to Arrow IPC.
+        return None
+    digest = hashlib.new(hash_type, usedforsecurity=False)
+    digest.update(b"polars.DataFrame\0")
+    digest.update(payload)
+    return digest.digest()
 
 
 class BlockHasher:
@@ -273,6 +269,7 @@ class BlockHasher:
         scope: dict[str, Any],
         *,
         context: ast.Module | None = None,
+        persistent_block: bool = False,
         pin_modules: bool = False,
         hash_type: str = DEFAULT_HASH,
         apply_content_hash: bool = True,
@@ -317,6 +314,7 @@ class BlockHasher:
             context: The "context" of the module, is a module corresponding additional execution
                 context for the cell. For instance, in persistent_cache case, this applies to the code
                 prior to invocation, but still in the same cell.
+            persistent_block: Whether this is a persistent cache context manager.
             pin_modules: If True, then the module will be pinned to the version
             hash_type: The type of hash to use.
             apply_content_hash: If True, then the content hash will be attempted, otherwise only use
@@ -387,23 +385,6 @@ class BlockHasher:
                 )
             )
             self.stateful_refs |= stateful_refs
-
-        # Only trace same-cell definitions that failed content hashing.
-        if refs and context is not None:
-            inputs = _context_inputs(context, refs, scope) - self.visitor.refs
-            if inputs:
-                normalized = self.extract_ref_state_and_normalize_scope(
-                    inputs, scope, ctx, hash_type
-                )
-                self.stateful_refs |= normalized.stateful_refs
-                extra = self.collect_for_content_hash(
-                    normalized.refs, scope, ctx, scoped_refs, apply_hash=False
-                )
-                self.stateful_refs |= extra.stateful_refs
-                content_serialization.update(extra.content_serialization)
-                self.content_refs |= normalized.refs
-                self.execution_refs |= extra.refs
-                refs |= extra.refs
         self.content_refs -= refs
 
         # If there are still unaccounted for references, then fallback on
@@ -436,6 +417,8 @@ class BlockHasher:
             if ctx:
                 self.collect_and_hash_side_effects({self.cell_id}, ctx)
             self.hash_and_verify_context_refs(refs, context)
+            if persistent_block and context is not None:
+                self._hash_context_frames(refs, context, scope)
         self.context_refs -= refs | self.content_refs | self.execution_refs
 
         # Hold on to execution_path refs before content update.
@@ -1150,6 +1133,40 @@ class BlockHasher:
         self.hash_alg.update(hash_raw_module(context, self.hash_alg.name))
         # refs have been accounted for at this point. Nothing to return
 
+    def _hash_context_frames(
+        self, refs: set[Name], context: ast.Module, scope: dict[Name, Any]
+    ) -> None:
+        """Supplement the prefix code hash with the frames the block reads."""
+        polars = sys.modules.get("polars")
+        if polars is None:
+            return
+
+        needs_inputs = False
+        for ref in sorted(refs):
+            value = scope.get(ref)
+            if type(value) is polars.DataFrame:
+                digest = _polars_frame_digest(value, self.hash_alg.name)
+                if digest is not None:
+                    self.hash_alg.update(type_sign(digest, ref))
+                    continue
+            elif type(value) is not polars.LazyFrame:
+                continue
+            needs_inputs = True
+
+        if needs_inputs:
+            # Hash the prefix like a parent cell. This covers control flow
+            # without collecting a lazy plan or serializing a large frame.
+            prefix = BlockHasher(
+                context,
+                self.graph,
+                self.cell_id,
+                scope,
+                pin_modules=self.pin_modules,
+                hash_type=self.hash_alg.name,
+            )
+            self.hash_alg.update(prefix.raw_hash)
+            self.stateful_refs |= prefix.stateful_refs
+
     def collect_and_hash_side_effects(
         self, cell_ids: set[CellId_t], ctx: RuntimeContext
     ) -> None:
@@ -1237,8 +1254,11 @@ def cache_attempt_from_hash(
       - A cache object that may, or may not be fully populated.
     """
 
+    from marimo._save.loaders import BasePersistenceLoader
+
     hasher = BlockHasher(
         module=module,
+        persistent_block=isinstance(loader, BasePersistenceLoader),
         graph=graph,
         cell_id=cell_id,
         scope=scope,
