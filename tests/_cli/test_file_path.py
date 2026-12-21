@@ -227,6 +227,21 @@ def test_find_python_code_in_github_issue_multiple_codes() -> None:
     assert actual == expected
 
 
+@pytest.mark.parametrize("code", ['\r\nprint("```")\r\n', '\r\nx = """\r\n'])
+def test_github_issue_ignores_following_log(code: str) -> None:
+    body = f"```python{code}```  \r\nError:\r\n```text\r\nTraceback\r\n```"
+
+    assert GitHubIssueReader._find_python_code_in_github_issue(body) == code
+
+
+@pytest.mark.parametrize("fence", ["```", "````"])
+def test_github_issue_preserves_fences_in_markdown_cell(fence: str) -> None:
+    code = '\nmo.md("""\n```python\nx = 1\n```\n""")\n'
+    body = f"{fence}python{code}{fence}\n\n```sh\nmarimo edit\n```"
+
+    assert GitHubIssueReader._find_python_code_in_github_issue(body) == code
+
+
 def test_validate_name_with_invalid_extension():
     with pytest.raises(click.ClickException):
         validate_name(

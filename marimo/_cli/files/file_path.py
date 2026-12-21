@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import abc
+import io
 import os
 import re
+import tokenize
 import urllib.parse
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -129,10 +131,25 @@ class GitHubIssueReader(FileReader):
 
     @staticmethod
     def _find_python_code_in_github_issue(body: str) -> str:
-        if "```python" not in body:
+        opening = re.search(r"(?<!`)(`{3,})python", body)
+        if not opening:
             raise ValueError(f"No Python code found in GitHub issue {body}")
 
-        return body.split("```python")[1].rsplit("```", 1)[0]
+        fence = opening[1]
+        code = body[opening.end() :]
+        # Markdown cells can contain entire fenced blocks inside strings.
+        source = io.StringIO(code)
+        try:
+            for token in tokenize.generate_tokens(source.readline):
+                column = token.start[1]
+                if token.string == "`" and token.line.startswith(
+                    fence, column
+                ):
+                    return code[: source.tell() - len(token.line) + column]
+        except (tokenize.TokenError, SyntaxError):
+            # Bug reports may contain incomplete Python.
+            return code.partition(fence)[0]
+        return code
 
 
 class StaticNotebookReader(FileReader):
