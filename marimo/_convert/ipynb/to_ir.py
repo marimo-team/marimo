@@ -151,6 +151,42 @@ def _strip_paragraph_tags(source: str) -> str:
 CellsTransform = Callable[[list[CodeCell]], list[CodeCell]]
 
 
+def _global_names(tree: ast.AST) -> set[str]:
+    return {
+        name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Global)
+        for name in node.names
+    }
+
+
+def _combine_global_initializers(
+    sources: list[str], metadata: list[dict[str, Any]]
+) -> list[str]:
+    """Keep a standalone initializer and its global update in one cell."""
+    sources = sources.copy()
+    for i in range(1, len(sources)):
+        if "global" not in sources[i] or metadata[i - 1] or metadata[i]:
+            continue
+        try:
+            cell = compile_cell(sources[i], cell_id=CellId_t(str(i)))
+            updates = _global_names(cell.mod) & cell.defs
+            match ast.parse(sources[i - 1]).body:
+                case [ast.Assign(targets=[ast.Name(id=name)])]:
+                    if name not in updates:
+                        continue
+                case _:
+                    continue
+            combined = sources[i - 1] + "\n" + sources[i]
+            # A module-level global after an assignment is invalid Python.
+            compile_cell(combined, cell_id=cell.cell_id)
+        except SyntaxError:
+            continue
+        # Keep indices aligned with metadata until empty cells are removed.
+        sources[i - 1], sources[i] = "", combined
+    return sources
+
+
 def transform_fixup_multiple_definitions(sources: list[str]) -> list[str]:
     """
     Fixup multiple definitions of the same name in different cells,
@@ -175,8 +211,16 @@ def transform_fixup_multiple_definitions(sources: list[str]) -> list[str]:
     if not multiply_defined_names:
         return sources
 
+    global_names = {
+        name
+        for cell in cells
+        if "global" in cell.code
+        for name in _global_names(cell.mod)
+    }
     name_transformations: dict[str, str] = {}
     for name in multiply_defined_names:
+        if name in global_names:
+            continue
         if not graph.get_referring_cells(name, language="python"):
             name_transformations[name] = (
                 "_" + name if not name.startswith("_") else name
@@ -1199,8 +1243,15 @@ def _transform_aug_assign(sources: list[str]) -> list[str]:
         made_changes = False
 
         class AugAssignTransformer(ast.NodeTransformer):
-            def visit_AugAssign(self, node: ast.AugAssign) -> ast.Assign:
+            global_names = _global_names(tree) if "global" in source else set()
+
+            def visit_AugAssign(self, node: ast.AugAssign) -> ast.stmt:
                 nonlocal made_changes
+                if (
+                    isinstance(node.target, ast.Name)
+                    and node.target.id in self.global_names
+                ):
+                    return node
                 made_changes = True
                 return ast.Assign(
                     targets=[node.target],
@@ -1269,12 +1320,16 @@ def transform_duplicate_definitions(sources: list[str]) -> list[str]:
         defs = list(visitor.defs)
         return [def_ for def_ in defs if not is_local(def_)]
 
+    global_declarations: dict[int, set[str]] = {}
+
     # Collect all definitions for each cell
     def get_definitions(sources: list[str]) -> dict[str, list[int]]:
         definitions: dict[str, list[int]] = defaultdict(list)
         for i, source in enumerate(sources):
             try:
                 tree = ast.parse(source)
+                if "global" in source:
+                    global_declarations[i] = _global_names(tree)
                 for name in find_definitions(tree):
                     definitions[name].append(i)
             except SyntaxError:
@@ -1313,6 +1368,19 @@ def transform_duplicate_definitions(sources: list[str]) -> list[str]:
 
     definitions = get_definitions(sources)
     duplicates = get_duplicates(definitions)
+
+    # A global declaration and its uses must refer to one binding. A
+    # read-only declaration before the first redefinition already does.
+    for i, names in global_declarations.items():
+        for name in names:
+            cells = duplicates.get(name)
+            if cells and (i in cells or i >= cells[1]):
+                del duplicates[name]
+                logging.getLogger(__name__).warning(
+                    "Cannot safely rename 'global %s' defined in multiple "
+                    "cells. Combine its definitions in one cell.",
+                    name,
+                )
 
     if not duplicates:
         return sources
@@ -1404,7 +1472,10 @@ def transform_remove_duplicate_imports(sources: list[str]) -> list[str]:
             new_sources.append(source)
             continue
         scoped = set()
+        global_names = _global_names(cell.mod) if "global" in source else set()
         for var, instances in cell.variable_data.items():
+            if var in global_names:
+                continue
             for instance in instances:
                 if (
                     var in imports or var in scoped
@@ -1580,6 +1651,8 @@ def _transform_sources(
     exclamation_result = transform_exclamation_mark(sources)
     sources = exclamation_result.transformed_sources
     exclamation_metadata = exclamation_result
+
+    sources = _combine_global_initializers(sources, metadata)
 
     # Create comment preserver from the simplified sources
     comment_preserver = CommentPreserver(sources)
