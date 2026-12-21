@@ -6,6 +6,12 @@ marimo is committed to providing a secure environment for notebook development a
 
 We provide security patches for the latest stable release only. We encourage all users to stay on the latest version.
 
+## Opening notebooks and projects
+
+Only open projects you trust. Before you run a cell, marimo may use project configuration, import local Python modules, or load files for editor features. Review the surrounding files as well as the notebook. See [Project files](https://docs.marimo.io/security/#project-files) for how marimo handles configuration from different sources.
+
+When reporting an issue, tell us whether you can reproduce it with the notebook alone in a clean directory. If it requires other files, installed packages, configuration, or editor actions, include those prerequisites. We assess what the notebook author can do on their own separately from what someone who controls the project can do.
+
 ## Reporting a Vulnerability
 
 To report a security vulnerability, [please draft an advisory through
