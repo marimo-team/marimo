@@ -152,13 +152,8 @@ def _strip_paragraph_tags(source: str) -> str:
 CellsTransform = Callable[[list[CodeCell]], list[CodeCell]]
 
 
-def _global_names(tree: ast.AST) -> set[str]:
-    return {
-        name
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Global)
-        for name in node.names
-    }
+def _notebook_global_writes(sources: list[str]) -> set[str]:
+    return {name for source in sources for name in _global_writes(source)}
 
 
 def _global_writes(source: str) -> set[str]:
@@ -245,15 +240,10 @@ def transform_fixup_multiple_definitions(sources: list[str]) -> list[str]:
     if not multiply_defined_names:
         return sources
 
-    global_names = {
-        name
-        for cell in cells
-        if "global" in cell.code
-        for name in _global_names(cell.mod)
-    }
+    global_writes = _notebook_global_writes(sources)
     name_transformations: dict[str, str] = {}
     for name in multiply_defined_names:
-        if name in global_names:
+        if name in global_writes:
             continue
         if not graph.get_referring_cells(name, language="python"):
             name_transformations[name] = (
@@ -1253,7 +1243,24 @@ def _rename_in_scope(source: str, cell_idx: int, renamer: Renamer) -> str:
     def on_ref(node: NamedNode) -> None:
         renamer.rename_named_node(cell_idx, node, is_reference=True)
 
-    visitor = ScopedVisitor(ignore_local=True, on_def=on_def, on_ref=on_ref)
+    class RenameVisitor(ScopedVisitor):
+        def visit_Global(self, node: ast.Global) -> ast.Global:
+            # Register the original names before rewriting the declaration.
+            super().visit_Global(node)
+            names = [
+                renamer._maybe_rename(
+                    cell_idx,
+                    name,
+                    is_reference=not self.block_stack[0].is_defined(name),
+                )
+                for name in node.names
+            ]
+            if names != node.names:
+                node.names = names
+                renamer.made_changes = True
+            return node
+
+    visitor = RenameVisitor(ignore_local=True, on_def=on_def, on_ref=on_ref)
     try:
         new_tree = visitor.visit(tree)
     except SyntaxError:
@@ -1277,13 +1284,13 @@ def _transform_aug_assign(sources: list[str]) -> list[str]:
         made_changes = False
 
         class AugAssignTransformer(ast.NodeTransformer):
-            global_names = _global_names(tree) if "global" in source else set()
+            global_writes = _global_writes(source)
 
             def visit_AugAssign(self, node: ast.AugAssign) -> ast.stmt:
                 nonlocal made_changes
                 if (
                     isinstance(node.target, ast.Name)
-                    and node.target.id in self.global_names
+                    and node.target.id in self.global_writes
                 ):
                     return node
                 made_changes = True
@@ -1354,16 +1361,12 @@ def transform_duplicate_definitions(sources: list[str]) -> list[str]:
         defs = list(visitor.defs)
         return [def_ for def_ in defs if not is_local(def_)]
 
-    global_declarations: dict[int, set[str]] = {}
-
     # Collect all definitions for each cell
     def get_definitions(sources: list[str]) -> dict[str, list[int]]:
         definitions: dict[str, list[int]] = defaultdict(list)
         for i, source in enumerate(sources):
             try:
                 tree = ast.parse(source)
-                if "global" in source:
-                    global_declarations[i] = _global_names(tree)
                 for name in find_definitions(tree):
                     definitions[name].append(i)
             except SyntaxError:
@@ -1403,25 +1406,20 @@ def transform_duplicate_definitions(sources: list[str]) -> list[str]:
     definitions = get_definitions(sources)
     duplicates = get_duplicates(definitions)
 
-    # A global declaration and its uses must refer to one binding. A
-    # read-only declaration before the first redefinition already does.
-    for i, names in global_declarations.items():
-        writes = _global_writes(sources[i])
-        for name in names:
-            if is_local(name) and name in writes:
-                logging.getLogger(__name__).warning(
-                    "Cannot convert 'global %s' safely because marimo treats "
-                    "it as cell-private. Use a name without a leading underscore.",
-                    name,
-                )
-            cells = duplicates.get(name)
-            if cells and (name in writes or i >= cells[1]):
-                del duplicates[name]
-                logging.getLogger(__name__).warning(
-                    "Cannot safely rename 'global %s' defined in multiple "
-                    "cells. Combine its definitions in one cell.",
-                    name,
-                )
+    for name in _notebook_global_writes(sources):
+        if is_local(name):
+            logging.getLogger(__name__).warning(
+                "Cannot convert 'global %s' safely because marimo treats "
+                "it as cell-private. Use a name without a leading underscore.",
+                name,
+            )
+        elif name in duplicates:
+            del duplicates[name]
+            logging.getLogger(__name__).warning(
+                "Cannot safely rename 'global %s' defined in multiple "
+                "cells. Combine its definitions in one cell.",
+                name,
+            )
 
     if not duplicates:
         return sources
@@ -1506,9 +1504,7 @@ def transform_remove_duplicate_imports(sources: list[str]) -> list[str]:
     """
     # An import may initialize a later global update, even if an earlier
     # assignment used the same name.
-    global_writes = {
-        name for source in sources for name in _global_writes(source)
-    }
+    global_writes = _notebook_global_writes(sources)
     imports: set[str] = set()
     new_sources: list[str] = []
     for source in sources:
