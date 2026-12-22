@@ -67,7 +67,7 @@ def get_configured_sql_output_format() -> SqlOutputType:
     if not runtime_context_installed():
         return "auto"
     try:
-        return get_context().app_config.sql_output
+        return get_context().marimo_config.runtime.sql_output
     except ContextNotInitializedError:
         return "auto"
 

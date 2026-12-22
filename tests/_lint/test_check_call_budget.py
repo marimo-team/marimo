@@ -16,8 +16,11 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
+@pytest.mark.parametrize("block_type", [None, "script", "marimo"])
 @pytest.mark.parametrize("size", [10, 500])
-def test_check_compiles_each_cell_once(tmp_path: Path, size: int) -> None:
+def test_check_compiles_each_cell_once(
+    tmp_path: Path, size: int, block_type: str | None
+) -> None:
     codes = ["import math"] + [
         f"def f_{i}(x: int = g_{i}()) -> int:\n    return x"
         if i % 2
@@ -33,8 +36,17 @@ def test_check_compiles_each_cell_once(tmp_path: Path, size: int) -> None:
         )
     )
 
+    if block_type is not None:
+        table = "tool.marimo.lint" if block_type == "script" else "lint"
+        path.write_text(
+            f'# /// {block_type}\n# [{table}]\n# ignore = ["MR003"]\n# ///\n'
+            + path.read_text()
+        )
+
     with assert_call_budget({compile_cell: size, parse_notebook: 1}):
         linter = run_check((str(path),), pipe=lambda _: None)
 
     (file_status,) = linter.files
-    assert "MR003" in {d.code for d in file_status.diagnostics}
+    assert ("MR003" in {d.code for d in file_status.diagnostics}) is (
+        block_type is None
+    )

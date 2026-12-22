@@ -56,7 +56,7 @@ describe("Cell data attributes", () => {
           dataframes: "rich",
           default_table_page_size: 10,
           default_table_max_columns: 10,
-          default_width: "normal",
+          notebook_width: "normal",
           theme: "light",
           reference_highlighting: false,
         },
@@ -72,7 +72,7 @@ describe("Cell data attributes", () => {
         runtime: {
           ...defaultUserConfig().runtime,
           auto_instantiate: false,
-          default_sql_output: "native",
+          sql_output: "native",
           auto_reload: "off",
           on_cell_change: "lazy",
           watcher_on_save: "lazy",

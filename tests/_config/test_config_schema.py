@@ -22,6 +22,7 @@ from marimo._config.config_schema import MarimoConfig
 from marimo._config.manager import UserConfigStore
 from marimo._config.schema_utils import (
     Config,
+    config_leaf_types,
     default_if_unset,
 )
 
@@ -85,7 +86,7 @@ def test_defaults_are_independent() -> None:
     first.keymap.overrides["run"] = "Ctrl-Enter"
     first.mcp.presets.append("marimo")
     first.runtime.pythonpath.append("/custom")
-    first.runtime.default_auto_download.append("html")
+    first.runtime.auto_download.append("html")
     first.experimental.debugger = True
     first.cache.loader = "json"
     first.venv.writable = True
@@ -533,3 +534,16 @@ def test_load_fractional_font_size(font_size: float) -> None:
 
     config = parse_config({"display": {"code_editor_font_size": font_size}})
     assert config.display.code_editor_font_size == font_size
+
+
+def test_legacy_notebook_defaults_are_not_schema_settings() -> None:
+    schema = msgspec.json.schema(MarimoConfig)["$defs"]
+    assert {"default_sql_output", "default_auto_download"}.isdisjoint(
+        schema["RuntimeConfig"]["properties"]
+    )
+    assert "default_width" not in schema["DisplayConfig"]["properties"]
+    assert {
+        ("display", "default_width"),
+        ("runtime", "default_sql_output"),
+        ("runtime", "default_auto_download"),
+    }.isdisjoint(config_leaf_types(MarimoConfig))

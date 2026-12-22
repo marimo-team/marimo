@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import platform
+import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -26,6 +28,25 @@ BLOCK_WITH_TOOL_TABLES = """\
 # lock_kind = "resolved"
 # ///
 """
+
+
+def _read_with_pep723_regex(source: str) -> dict[str, object]:
+    # Use the PEP reference regex independently of marimo's permissive reader.
+    pattern = (
+        r"(?m)^# /// (?P<type>[a-zA-Z0-9-]+)$\s"
+        r"(?P<content>(^#(| .*)$\s)+)^# ///$"
+    )
+    matches = [
+        match
+        for match in re.finditer(pattern, source.replace("\r\n", "\n"))
+        if match.group("type") == "script"
+    ]
+    assert len(matches) == 1
+    content = "".join(
+        line[2:] if line.startswith("# ") else line[1:]
+        for line in matches[0].group("content").splitlines(keepends=True)
+    )
+    return tomllib.loads(content)
 
 
 @pytest.mark.parametrize(
@@ -665,3 +686,221 @@ def test_manifest_replacement_preserves_crlf_notebook_code(
         path.read_bytes()
         == b'# /// script\r\n# [tool.custom]\r\n# value = 1\r\n# ///\r\nprint("keep")\r\n'
     )
+
+
+@pytest.mark.parametrize("owned_first", [True, False])
+def test_script_edits_preserve_marimo_block(
+    tmp_path: Path, owned_first: bool
+) -> None:
+    owned = script_metadata.wrap_block(
+        '[display]\nnotebook_width = "full"', block_type="marimo"
+    )
+    dependency = script_metadata.dumps({"dependencies": ["marimo"]})
+    blocks = [owned, dependency] if owned_first else [dependency, owned]
+    code = "\n".join(blocks) + "\nprint('hello')\n"
+    path = tmp_path / "notebook.py"
+    path.write_text(code)
+    manifest = script_metadata.read_manifest(str(path))
+    script_metadata.write_manifest(
+        str(path), 'dependencies = ["marimo", "numpy"]', previous=manifest
+    )
+    updated = path.read_text()
+    assert owned in updated
+    assert script_metadata.loads(updated)["dependencies"] == [
+        "marimo",
+        "numpy",
+    ]
+    assert "print('hello')" in updated
+    assert _read_with_pep723_regex(updated) == {
+        "dependencies": ["marimo", "numpy"]
+    }
+    replaced = script_metadata.replace_block(
+        code, script_metadata.dumps({"dependencies": []})
+    )
+    assert owned in replaced
+    assert script_metadata.loads(replaced) == {"dependencies": []}
+    assert _read_with_pep723_regex(replaced) == {"dependencies": []}
+    assert script_metadata._metadata_block(str(path)).startswith(
+        "# /// script\n"
+    )
+
+
+@pytest.mark.parametrize("existing_script", [False, True])
+def test_copy_metadata_copies_script_block_only(
+    tmp_path: Path, existing_script: bool
+) -> None:
+    owned = script_metadata.wrap_block(
+        '[runtime]\nsql_output = "native"', block_type="marimo"
+    )
+    source = tmp_path / "source.py"
+    target = tmp_path / "target.py"
+    source.write_text(
+        owned + "\n" + script_metadata.dumps({"dependencies": ["marimo"]})
+    )
+    target.write_text(
+        owned
+        + (
+            "\n" + script_metadata.dumps({"dependencies": []})
+            if existing_script
+            else ""
+        )
+    )
+    script_metadata.copy_metadata(str(source), str(target))
+    assert target.read_text().count("# /// marimo") == 1
+    assert script_metadata.loads(target.read_text()) == {
+        "dependencies": ["marimo"]
+    }
+    assert owned in target.read_text()
+    assert _read_with_pep723_regex(target.read_text()) == {
+        "dependencies": ["marimo"]
+    }
+
+
+@pytest.mark.parametrize("suffix", [".py", ".md", ".qmd"])
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+@pytest.mark.parametrize("existing_script", [False, True])
+def test_sandbox_initialization_preserves_owned_block(
+    tmp_path: Path, suffix: str, newline: str, existing_script: bool
+) -> None:
+    owned = script_metadata.wrap_block(
+        '[runtime]\nsql_output = "native"', block_type="marimo"
+    )
+    from marimo._utils import yaml
+
+    path = tmp_path / f"notebook{suffix}"
+    header = (
+        script_metadata.dumps({"dependencies": []}) + "\n" + owned
+        if existing_script
+        else owned
+    )
+    if suffix == ".py":
+        source = "#!/usr/bin/env python\n" + header + "\nprint('hello')\n"
+    else:
+        frontmatter = yaml.marimo_compat_dump(
+            {"header": header}, sort_keys=False
+        )
+        source = f"---\n{frontmatter}---\n\nNotebook body\n"
+    path.write_bytes(source.replace("\n", newline).encode())
+    script_metadata.ensure_metadata_block(str(path))
+    with script_metadata.materialized_for_environment(str(path)) as target:
+        content = Path(target.path).read_text()
+        assert owned in content
+        assert script_metadata.loads(content) == {"dependencies": []}
+        assert _read_with_pep723_regex(content) == {"dependencies": []}
+    if suffix == ".py":
+        assert path.read_bytes().startswith(
+            b"#!/usr/bin/env python" + newline.encode()
+        )
+        assert path.read_bytes().endswith(f"print('hello'){newline}".encode())
+    else:
+        assert path.read_bytes().endswith(f"Notebook body{newline}".encode())
+
+
+def test_dependency_rollback_preserves_newer_notebook_settings(
+    tmp_path: Path,
+) -> None:
+    owned = script_metadata.wrap_block(
+        '[display]\nnotebook_width = "full"', block_type="marimo"
+    )
+    path = tmp_path / "notebook.py"
+    path.write_text(
+        owned + "\n" + script_metadata.dumps({"dependencies": ["marimo"]})
+    )
+
+    def fail_to_resolve() -> None:
+        with script_metadata.metadata_transaction(str(path)):
+            changed = script_metadata.replace_block(
+                path.read_text(),
+                script_metadata.dumps({"dependencies": ["numpy"]}),
+            )
+            changed = script_metadata.replace_block(
+                changed,
+                owned.replace('"full"', '"compact"'),
+                block_type="marimo",
+            )
+            path.write_text(changed)
+            raise RuntimeError("Failed to resolve")
+
+    with pytest.raises(RuntimeError, match="Failed to resolve"):
+        fail_to_resolve()
+    assert script_metadata.loads(path.read_text()) == {
+        "dependencies": ["marimo"]
+    }
+    assert script_metadata.loads(path.read_text(), block_type="marimo") == {
+        "display": {"notebook_width": "compact"}
+    }
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_manifest_insertion_separates_owned_metadata(
+    tmp_path: Path, newline: str
+) -> None:
+    owned = script_metadata.wrap_block(
+        '[runtime]\nsql_output = "auto"', block_type="marimo"
+    )
+    path = tmp_path / "notebook.py"
+    path.write_bytes(
+        ("#!/usr/bin/env python\n" + owned + "\nprint('hello')\n")
+        .replace("\n", newline)
+        .encode()
+    )
+    script_metadata.write_manifest(
+        str(path), "dependencies = []\n", previous=""
+    )
+    content = path.read_text()
+    assert _read_with_pep723_regex(content) == {"dependencies": []}
+    assert script_metadata.loads(content, block_type="marimo") == {
+        "runtime": {"sql_output": "auto"}
+    }
+
+
+@pytest.mark.skipif(not HAS_UV, reason="uv required")
+def test_uv_accepts_sandbox_metadata_alongside_notebook_settings(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "notebook.py"
+    path.write_text(
+        script_metadata.wrap_block(
+            '[runtime]\nsql_output = "auto"', block_type="marimo"
+        )
+        + "\nprint('hello')\n"
+    )
+    script_metadata.ensure_metadata_block(str(path))
+    result = subprocess.run(
+        [
+            "uv",
+            "run",
+            "--offline",
+            "--no-python-downloads",
+            "--python",
+            sys.executable,
+            str(path),
+        ],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert result.stdout.strip() == "hello"
+
+
+@pytest.mark.parametrize("owned_first", [None, False, True])
+def test_notebook_setting_edits_separate_metadata_blocks(
+    owned_first: bool | None,
+) -> None:
+    from marimo._config.notebook import update_config_header
+
+    dependency = script_metadata.dumps({"dependencies": []})
+    owned = script_metadata.wrap_block(
+        '[runtime]\nsql_output = "auto"', block_type="marimo"
+    )
+    blocks = [dependency]
+    if owned_first is not None:
+        blocks.insert(0 if owned_first else 1, owned)
+    updated = update_config_header(
+        "\n".join(blocks), {"runtime": {"sql_output": "native"}}
+    )
+    assert _read_with_pep723_regex(updated) == {"dependencies": []}
+    assert script_metadata.loads(updated, block_type="marimo") == {
+        "runtime": {"sql_output": "native"}
+    }

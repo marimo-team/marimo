@@ -9,13 +9,13 @@ from marimo._utils.marimo_path import MarimoPath
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from marimo._server.app_defaults import AppDefaults
+    from marimo._config.manager import MarimoConfigManager
 
 
 def load_notebook(
     path: str | Path,
     *,
-    defaults: AppDefaults | None = None,
+    config_manager: MarimoConfigManager | None = None,
 ) -> AppFileManager:
     """Load a notebook from a path into an `AppFileManager`.
 
@@ -24,12 +24,14 @@ def load_notebook(
     so a later `chdir` cannot change which file the manager points at.
     """
     marimo_path = MarimoPath(path)
-    return AppFileManager(marimo_path.absolute_name, defaults=defaults)
+    return AppFileManager(
+        marimo_path.absolute_name, config_manager=config_manager
+    )
 
 
 def new_notebook(
     *,
-    defaults: AppDefaults | None = None,
+    config_manager: MarimoConfigManager | None = None,
 ) -> AppFileManager:
     """Create an unbacked `AppFileManager` for an untitled notebook."""
-    return AppFileManager(None, defaults=defaults)
+    return AppFileManager(None, config_manager=config_manager)

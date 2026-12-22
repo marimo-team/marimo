@@ -642,7 +642,10 @@ class PyodideNotebook:
         await self.host.notebook(call.params.notebook_id)
         assert self._configuration is not None
         handlers = self._configuration
-        return await configuration_api.handle(handlers, call)
+        result = await configuration_api.handle(handlers, call)
+        if result.ok and call.body.source_id == "notebook":
+            await self.persist_notebook_config()
+        return result
 
     async def edit(
         self,
@@ -679,34 +682,39 @@ class PyodideNotebook:
         else:
             self._session.put_control_request(update)
 
-    async def update_config(self, config: dict[str, Any]) -> None:
-        notebook = await self.host.notebook(self.id)
-        self._session.app_manager.app.update_config(config)
-        notebook.replace(
-            list(notebook.document),
-            self._session.app_manager.app.config.asdict_difference(),
-        )
+    async def save_notebook_config(self, config: dict[str, Any]) -> None:
+        """Save settings through the notebook configuration store."""
+        self._session.app_manager.config_store.save_config(config)
+        await self.persist_notebook_config()
 
-    async def save_app_config(self, config: dict[str, Any]) -> None:
-        """Apply the config and write the notebook, as the server does."""
-        await self.update_config(config)
+    async def persist_notebook_config(self) -> None:
+        manager = self._session.app_manager
+        notebook = await self.host.notebook(self.id)
+        notebook.replace(
+            list(notebook.document), documents.notebook_options(manager)
+        )
         if self._persist is not None:
             await self.save(
                 self.id,
                 if_match=None,
                 decisions={},
-                request_id=f"app-config:{uuid.uuid4()}",
+                request_id=f"notebook-config:{uuid.uuid4()}",
             )
 
     async def set_layout(self, raw: str) -> None:
         layout = msgspec.json.decode(raw, type=LayoutConfig | None)
+        manager = self._session.app_manager
+        notebook = await self.host.notebook(self.id)
         # Inline layouts survive URL/local-storage reloads along with the source.
-        await self.update_config(
+        manager.app.update_config(
             {
                 "layout_file": layout_config_to_data_uri(layout)
                 if layout
                 else None,
             }
+        )
+        notebook.replace(
+            list(notebook.document), documents.notebook_options(manager)
         )
 
     def set_persistence(
@@ -737,12 +745,15 @@ class PyodideNotebook:
             path = Path(manager.filename or "notebook.py")
             ir = cells_to_ir(
                 (documents.to_notebook_cell(cell) for cell in revision),
-                revision.app_config,
+                manager.app.config.explicit_dict(),
                 header=manager.app._app._header,
             )
             try:
                 contents = NotebookWriter().write_ir(
-                    path, notebook=ir, persist=False
+                    path,
+                    notebook=ir,
+                    persist=False,
+                    config_patch=manager._pending_config,
                 )
                 await self._persist(contents, str(path))
             except Exception as e:

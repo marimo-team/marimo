@@ -18,7 +18,6 @@ from marimo._messaging.notification import (
     NotebookDocumentTransactionNotification,
 )
 from marimo._runtime.commands import ExecuteCellCommand
-from marimo._server.app_defaults import AppDefaults
 from marimo._server.host.document import (
     apply_to_document,
     apply_to_session,
@@ -103,16 +102,16 @@ def test_reading_a_file_compiles_no_cell(tmp_path) -> None:
     assert [cell.name for cell in cells] == ["setup", "*double", "_", "broken"]
 
 
-def test_an_empty_file_reads_as_one_empty_cell_with_the_defaults(
+def test_an_empty_file_reads_as_one_empty_cell_without_pinned_preferences(
     tmp_path,
 ) -> None:
     path = tmp_path / "notebook.py"
     path.write_text("", encoding="utf-8")
 
-    cells, app_config = from_file(str(path), AppDefaults(width="full"))
+    cells, app_config = from_file(str(path))
 
     assert [(cell.id, cell.code) for cell in cells] == [("Hbol", "")]
-    assert app_config == {"width": "full"}
+    assert app_config == {}
 
 
 def test_deleting_all_cells_broadcasts_the_final_order() -> None:

@@ -268,10 +268,9 @@ async def export_as_html(
                 drop_virtual_file_outputs=False,
                 include_model_notifications=True,
             ),
-            display_config=resolved_config.display,
+            config=resolved_config,
             options=to_html_export_options(body),
             layout=layout,
-            sharing_config=resolved_config.sharing,
         )
     )
 
@@ -358,7 +357,7 @@ async def auto_export_as_html(
                     drop_virtual_file_outputs=False,
                     include_model_notifications=True,
                 ),
-                display_config=session.config_manager.get_config().display,
+                config=session.config_manager.get_config(),
                 options=to_html_export_options(body),
                 layout=layout,
             )

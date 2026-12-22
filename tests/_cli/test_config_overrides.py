@@ -60,7 +60,7 @@ def test_parse_config_overrides() -> None:
         "server.timeout=1.5",
         "server.session_ttl=null",
         "runtime.pythonpath='path with spaces' other",
-        "runtime.default_auto_download=html ipynb",
+        "runtime.auto_download=html ipynb",
         "runtime.dotenv=",
         'keymap.overrides={"run-cell": "Ctrl-Enter"}',
         "ai.open_ai.api_key=contains=equals",
@@ -76,7 +76,7 @@ def test_parse_config_overrides() -> None:
             },
             "runtime": {
                 "pythonpath": ["path with spaces", "other"],
-                "default_auto_download": ["html", "ipynb"],
+                "auto_download": ["html", "ipynb"],
                 "dotenv": [],
             },
             "keymap": {"overrides": {"run-cell": "Ctrl-Enter"}},
@@ -98,8 +98,8 @@ def test_parse_config_overrides() -> None:
         ),
         ("runtime.dotenv=[]", {"runtime": {"dotenv": []}}),
         (
-            'runtime.default_auto_download=["html", "ipynb"]',
-            {"runtime": {"default_auto_download": ["html", "ipynb"]}},
+            'runtime.auto_download=["html", "ipynb"]',
+            {"runtime": {"auto_download": ["html", "ipynb"]}},
         ),
         (
             'file_browser.folders=[{"path":"/data","name":"Data"}]',
@@ -133,11 +133,11 @@ def test_structured_overrides(
             "Invalid value for 'server.headless'",
         ),
         ("display.theme=secret-value", "Invalid value for 'display.theme'"),
-        ("runtime.default_auto_download=secret-value", "Invalid value"),
+        ("runtime.auto_download=secret-value", "Invalid value"),
         ("runtime.pythonpath='secret-value", "Invalid value"),
         ("runtime.sql_default_limit=-1", "Invalid value"),
         ("runtime.pythonpath=[1]", "Invalid value"),
-        ('runtime.default_auto_download=["secret-value"]', "Invalid value"),
+        ('runtime.auto_download=["secret-value"]', "Invalid value"),
         ("mcp.mcpServers=secret-value", "Invalid value"),
     ],
 )

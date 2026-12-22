@@ -5,7 +5,10 @@ import weakref
 from typing import TYPE_CHECKING, Any
 
 from marimo._ast.cell import CellImpl
-from marimo._config.config import DEFAULT_CONFIG
+from marimo._config.manager import (
+    ScriptConfigReader,
+    get_default_config_manager,
+)
 from marimo._dependencies.dependencies import DependencyManager
 from marimo._messaging.types import KernelStreams
 from marimo._runtime.app.common import RunOutput
@@ -131,7 +134,12 @@ class AppKernelRunner:
                 input_override=None,
                 doc=extract_docstring_from_header(app._app._header),
             ),
-            user_config=DEFAULT_CONFIG,
+            user_config=get_default_config_manager(
+                current_path=app.filename,
+                script_reader=ScriptConfigReader(
+                    app.filename, app_options=app.config.explicit_dict()
+                ),
+            ).get_config(),
             enqueue_control_request=lambda _: None,
             hooks=hooks,
         )

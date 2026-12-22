@@ -21,6 +21,8 @@ import {
   hostTimeOriginAtom,
 } from "@/components/tracing/run-history-store";
 import { useNotebookAttachments } from "@/core/notebook";
+import { appConfigAtom } from "@/core/config/config";
+import { configurationAtom } from "@/core/config/configuration";
 import {
   activeNotebookReplicaAtom,
   activeNotebookFrameAtom,
@@ -244,6 +246,41 @@ it("publishes views once per frame while delivering notifications immediately", 
   expect(options.onNotification).toHaveBeenCalledExactlyOnceWith({
     data: { op: "reload" },
   });
+});
+
+it("updates notebook config from its hierarchy snapshot and clears it on unmount", async () => {
+  const advanceFrame = mockAnimationFrames();
+  const fake = makeTransport();
+  vi.mocked(createEditorBackend).mockReturnValue(
+    fakeBackend({ transport: fake.transport }),
+  );
+  const { store, unmount } = setup();
+  await act(async () => Promise.resolve());
+  const [connection] = fake.opened;
+  act(() => {
+    connection.open();
+    fixtureMessages("notebook-events.sse").forEach(connection.receive);
+    connection.receive({
+      event: "marimo.configuration",
+      data: {
+        "marimo.configuration": {
+          effective_config: {
+            display: { notebook_width: "full" },
+            runtime: { sql_output: "native" },
+          },
+          source_values: {},
+          sources: [],
+          provenance: [],
+        },
+      },
+    });
+  });
+  act(advanceFrame);
+  expect(store.get(appConfigAtom).width).toBe("full");
+  expect(store.get(appConfigAtom).sql_output).toBe("native");
+  expect(store.get(configurationAtom)).not.toBeNull();
+  unmount();
+  expect(store.get(configurationAtom)).toBeNull();
 });
 
 it("ignores starts delivered in snapshots and replays when calibrating the timeline", async () => {

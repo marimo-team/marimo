@@ -6,6 +6,8 @@ import type { ComponentType, ReactNode } from "react";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { mockAnimationFrames } from "@/__mocks__/animation-frames";
 import { MockModules } from "@/__mocks__/common";
+import { configurationRecord } from "@/__mocks__/configuration";
+import { defaultUserConfig } from "@/core/config/config-schema";
 import { MockExecutions } from "@/__mocks__/executions";
 import { MockRequestClient } from "@/__mocks__/requests";
 import { cellId } from "@/__tests__/branded";
@@ -168,7 +170,6 @@ describe("IPYNB output snapshots", () => {
       });
       const store = createStore();
       const notebook = notebookDocument();
-      notebook.revision.app_config = { auto_download: ["ipynb"] };
       const running = MockExecutions.running(CELL_ID);
       const previous = MockExecutions.output(running, {
         mimetype: "text/plain",
@@ -180,6 +181,9 @@ describe("IPYNB output snapshots", () => {
         null,
         notebook,
       );
+      const config = defaultUserConfig();
+      config.runtime.auto_download = ["ipynb"];
+      store.set(replica.configurationAtom, configurationRecord(config));
       store.set(
         activeNotebookFrameAtom,
         createReplicaFrame(store, replica, { signal: lifetime.signal }),

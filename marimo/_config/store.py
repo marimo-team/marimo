@@ -11,9 +11,13 @@ from marimo._config.config import (
     PartialMarimoConfig,
     merge_config_dict,
     merge_default_config,
+    parse_config,
 )
 from marimo._config.config_schema import MarimoConfig
+from marimo._config.deprecations import normalize_deprecated_config
 from marimo._config.reader import ConfigReader
+from marimo._config.resolver import config_paths
+from marimo._config.schema_utils import config_leaf_types
 from marimo._config.secrets import remove_secret_placeholders
 from marimo._config.utils import drop_none_values
 
@@ -27,6 +31,7 @@ LOGGER = _loggers.marimo_logger()
 
 class ConfigStore(ConfigReader):
     supports_null = True
+    live_updates = True
 
     def __init__(self, *, source_id: str, label: str) -> None:
         self.id = source_id
@@ -71,22 +76,33 @@ class ConfigStore(ConfigReader):
     def save_config(
         self, config: MarimoConfig | PartialMarimoConfig
     ) -> MarimoConfig:
-        values = merge_config_dict(
-            self.read(),
+        patch = normalize_deprecated_config(
             remove_secret_placeholders(
                 config.to_dict()
                 if isinstance(config, MarimoConfig)
                 else config
             ),
         )
+        current = self.read()
+        values = merge_config_dict(current, patch)
         drop_none_values(values)
-        validated = merge_default_config(values)
+        candidate = merge_config_dict(parse_config(current).to_dict(), patch)
+        drop_none_values(candidate)
+        validated = merge_default_config(candidate)
 
         def replace(current: PartialMarimoConfig) -> None:
             current.clear()
             current.update(values)
 
-        self.edit(replace)
+        self.edit(
+            replace,
+            paths=tuple(
+                config_paths(
+                    patch,
+                    leaf_paths=frozenset(config_leaf_types(MarimoConfig)),
+                )
+            ),
+        )
         return validated
 
 

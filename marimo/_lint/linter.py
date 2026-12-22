@@ -107,20 +107,25 @@ class Linter:
         self.fixed_count: int = 0
         self.issues_count: int = 0
 
-    def _rule_engine_for_file(self, file_path: str) -> RuleEngine:
+    def _rule_engine_for_file(
+        self, file_path: str, notebook: NotebookSerialization
+    ) -> RuleEngine:
         """Return a RuleEngine for the given file.
 
-        If the file contains PEP 723 `[tool.marimo.lint]` metadata and no
-        explicit rules were provided, create a per-file engine that merges
-        the file-level config with the global lint config.
+        When notebook metadata specifies lint settings and no explicit rules
+        were provided, merge those settings with the global lint config.
         """
         if self._explicit_rules:
             return self.rule_engine
 
-        from marimo._config.manager import ScriptConfigReader
+        from marimo._config.notebook import read_notebook_config
 
         try:
-            file_config = ScriptConfigReader(file_path).read()
+            file_config = read_notebook_config(
+                notebook.header.value if notebook.header else "",
+                markdown=file_path.endswith((".md", ".qmd")),
+                location=file_path,
+            )
         except Exception:
             return self.rule_engine
 
@@ -219,7 +224,9 @@ class Linter:
                 )
         elif load_result.notebook is not None:
             try:
-                rule_engine = self._rule_engine_for_file(file_path)
+                rule_engine = self._rule_engine_for_file(
+                    file_path, load_result.notebook
+                )
                 # Check notebook with all rules including parsing
                 file_status.diagnostics = await rule_engine.check_notebook(
                     load_result.notebook,

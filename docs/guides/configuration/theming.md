@@ -2,11 +2,18 @@
 
 marimo provides basic support for theming. You can include a custom CSS file in your notebook that will be applied to the entire notebook. This allows you to customize the appearance of your notebook to your liking.
 
-To include a custom CSS file, in the configuration dropdown, add the relative file path to your CSS file in the `Custom CSS` field. Once saved, you should see the changes applied to your notebook:
+To include a custom CSS file, add its relative path in the `Custom CSS` field
+in the notebook settings menu. This writes the setting into the notebook's
+marimo metadata block. Reload the session to apply changes:
 
 ```python
-app = marimo.App(css_file="custom.css")
+# /// marimo
+# [display]
+# custom_css = ["custom.css"]
+# ///
 ```
+
+CSS lists replace inherited lists. Set `custom_css = []` to disable inherited CSS.
 
 CSS paths also support `~` for your home directory, e.g. `~/theme.css`.
 
@@ -65,11 +72,11 @@ See the [Custom HTML Head](html_head.md) guide for more details.
 
 ## Forcing dark mode
 
-In order to force a theme for an application, you can override the marimo configuration specifically for an application using the script metadata. See the [Script Configuration](../configuration/index.md#script-metadata-configuration) for more details.
+In order to force a theme for an application, you can override the marimo configuration specifically for an application using notebook metadata. See the [Notebook metadata configuration](../configuration/index.md#notebook-metadata-configuration) for more details.
 
 ```python
-# /// script
-# [tool.marimo.display]
+# /// marimo
+# [display]
 # theme = "dark"
 # ///
 ```

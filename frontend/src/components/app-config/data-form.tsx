@@ -233,7 +233,7 @@ export const DataForm = ({
 
         <OverriddenFormField
           control={form.control}
-          name="runtime.default_sql_output"
+          name="runtime.sql_output"
           render={({ field, override }) => (
             <div className="settings-field flex flex-col space-y-1">
               <FormItem className={formItemClasses}>

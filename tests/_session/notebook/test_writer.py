@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING
 import pytest
 
 from marimo._ast.cell import CellConfig
+from marimo._config.settings import GLOBAL_SETTINGS
+from marimo._environments import script_metadata
 from marimo._messaging.notebook.document import NotebookCell
 from marimo._session.notebook.storage import FilesystemStorage
 from marimo._session.notebook.writer import NotebookWriter, cells_to_ir
@@ -160,3 +162,92 @@ def test_content_matches_ignores_the_generated_with_version(
     assert not writer.content_matches_last_save(
         written.replace("x = 2", "x = 3")
     )
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "# Keep this comment\n",
+        '#!/usr/bin/env python\n# /// marimo\n# [display]\n# notebook_width = "full"\n# ///\n',
+    ],
+)
+def test_sandbox_save_preserves_header_without_script_metadata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, header: str
+) -> None:
+    monkeypatch.setattr(GLOBAL_SETTINGS, "MANAGE_SCRIPT_METADATA", True)
+    path = tmp_path / "notebook.py"
+    text = NotebookWriter().write_ir(
+        path,
+        notebook=cells_to_ir(cells("x = 1"), {}, header=header),
+        persist=True,
+    )
+    if header.startswith("#!"):
+        shebang, _, header = header.partition("\n")
+        assert text.startswith(shebang + "\n")
+    assert header.strip() in text
+    assert script_metadata.loads(text)["dependencies"] == ["marimo"]
+    assert script_metadata.loads(text, block_type="marimo") == (
+        script_metadata.loads(header, block_type="marimo")
+    )
+
+
+@pytest.mark.parametrize(
+    "manifest",
+    [{}, {"dependencies": ["requests>=2"], "requires-python": ">=3.10"}],
+)
+def test_sandbox_save_preserves_existing_script_metadata(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    manifest: dict[str, object],
+) -> None:
+    monkeypatch.setattr(GLOBAL_SETTINGS, "MANAGE_SCRIPT_METADATA", True)
+    block = script_metadata.dumps(manifest)
+    header = (
+        '# /// marimo\n# [display]\n# notebook_width = "full"\n# ///\n\n'
+        + block
+        + "\n"
+    )
+    path = tmp_path / "notebook.py"
+    text = NotebookWriter().write_ir(
+        path,
+        notebook=cells_to_ir(cells("x = 1"), {}, header=header),
+        persist=True,
+    )
+    assert text.startswith(header)
+    assert text.count("# /// script") == 1
+    assert script_metadata.loads(text) == manifest
+
+
+@pytest.mark.parametrize("dependencies", [None, ["requests>=2"]])
+def test_sandbox_python_save_preserves_markdown_metadata(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    dependencies: list[str] | None,
+) -> None:
+    from marimo._utils import yaml
+
+    monkeypatch.setattr(GLOBAL_SETTINGS, "MANAGE_SCRIPT_METADATA", True)
+    frontmatter = {
+        "header": script_metadata.wrap_block(
+            '[display]\nnotebook_width = "full"', block_type="marimo"
+        ),
+    }
+    if dependencies is not None:
+        frontmatter["pyproject"] = (
+            'dependencies = ["requests>=2"] # Keep this comment\n'
+        )
+    text = NotebookWriter().write_ir(
+        tmp_path / "notebook.py",
+        notebook=cells_to_ir(
+            cells("x = 1"), {}, header=yaml.dump(frontmatter)
+        ),
+        persist=True,
+    )
+    assert script_metadata.loads(text)["dependencies"] == (
+        ["marimo"] if dependencies is None else dependencies
+    )
+    assert script_metadata.loads(text, block_type="marimo") == {
+        "display": {"notebook_width": "full"}
+    }
+    if dependencies is not None:
+        assert "# Keep this comment" in text

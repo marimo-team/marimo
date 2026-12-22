@@ -354,6 +354,7 @@ def preview(file_path: Path, port: int, host: str, headless: bool) -> None:
         # Generate static HTML
         html_content = static_notebook_template(
             html=html_template,
+            config=file_manager.notebook_config(),
             user_config=DEFAULT_CONFIG,
             config_overrides={},
             server_token=SkewProtectionToken("preview"),

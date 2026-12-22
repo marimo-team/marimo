@@ -10,12 +10,14 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 from marimo import _loggers
 from marimo._ast.names import DEFAULT_CELL_NAME
-from marimo._config.config import DEFAULT_CONFIG
-from marimo._config.config_schema import (
-    DisplayConfig,
-    MarimoConfig,
-    SharingConfig,
+from marimo._config.config import merge_config_dict
+from marimo._config.config_schema import MarimoConfig
+from marimo._config.deprecations import (
+    app_config_patch,
+    normalize_deprecated_config,
 )
+from marimo._config.notebook import read_notebook_config
+from marimo._config.schema_utils import config_leaf_types
 from marimo._config.settings import GLOBAL_SETTINGS
 from marimo._convert.common.dom_traversal import (
     replace_public_files_with_data_uris,
@@ -114,6 +116,45 @@ def export_markdown(request: MarkdownExportRequest) -> ExportResult:
     )
 
 
+def _wasm_config_overrides(
+    request: WASMExportRequest, config: MarimoConfig
+) -> dict[str, Any]:
+    # Pin only values that would change when source settings are read again.
+    try:
+        metadata = read_notebook_config(request.code)
+    except (ValueError, TypeError):
+        metadata = {}
+    source = normalize_deprecated_config(
+        merge_config_dict(
+            app_config_patch(request.app_config.explicit_dict()), metadata
+        )
+    )
+    leaves = config_leaf_types(MarimoConfig)
+
+    def conflicts(
+        source: dict[str, Any],
+        resolved: dict[str, Any],
+        path: tuple[str, ...] = (),
+    ) -> dict[str, Any]:
+        overrides = {}
+        for key, value in source.items():
+            if key not in resolved or value == resolved[key]:
+                continue
+            if (
+                isinstance(value, dict)
+                and isinstance(resolved[key], dict)
+                and (*path, key) not in leaves
+            ):
+                nested = conflicts(value, resolved[key], (*path, key))
+                if nested:
+                    overrides[key] = nested
+            else:
+                overrides[key] = resolved[key]
+        return overrides
+
+    return conflicts(source, config.to_dict())
+
+
 class Exporter:
     # Virtual file URL format constants
     _VIRTUAL_FILE_PATTERN = "./@file/"
@@ -132,9 +173,7 @@ class Exporter:
         filename = get_filename(request.filename)
 
         # Configure notebook with display and sharing settings
-        config = self._prepare_display_config(
-            request.display_config, request.sharing_config
-        )
+        config = copy.deepcopy(request.config)
 
         # Serialize notebook state
         session_snapshot = copy.deepcopy(request.snapshot.session)
@@ -184,6 +223,7 @@ class Exporter:
         html = static_notebook_template(
             html=index_html,
             user_config=config,
+            config=config,
             config_overrides={},
             server_token=SkewProtectionToken("static"),
             app_config=request.app_config,
@@ -200,18 +240,6 @@ class Exporter:
 
         download_filename = get_download_filename(filename, "html")
         return html, download_filename
-
-    def _prepare_display_config(
-        self,
-        display_config: DisplayConfig,
-        sharing_config: SharingConfig | None = None,
-    ) -> MarimoConfig:
-        """Prepare config with display and sharing settings for static notebook."""
-        config: MarimoConfig = copy.deepcopy(DEFAULT_CONFIG)
-        config.display = display_config
-        if sharing_config:
-            config.sharing = sharing_config
-        return config
 
     @staticmethod
     def _iter_html_data_strings(
@@ -446,19 +474,20 @@ class Exporter:
         index_html = get_html_contents()
         filename = get_filename(request.filename)
 
-        config = self._prepare_display_config(
-            request.display_config, request.sharing_config
-        )
+        config = copy.deepcopy(request.config)
         # Remove autosave
         config.save.autosave = "off"
 
+        overrides = _wasm_config_overrides(request, config)
         html = wasm_notebook_template(
             html=index_html,
             version=__version__,
             filename=filename,
             mode=request.options.mode,
             user_config=config,
-            config_overrides={},
+            config=config,
+            config_overrides=overrides,
+            wasm_config_overrides=overrides,
             app_config=request.app_config,
             code=request.code,
             asset_url=request.options.asset_url,

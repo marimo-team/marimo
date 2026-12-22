@@ -143,6 +143,8 @@ export class DefaultWasmController implements WasmController {
     const { code, filename, queryParameters, userConfig } = opts;
     self.query_params = queryParameters;
     self.user_config = userConfig;
+    const configOverrides = opts.configOverrides ?? {};
+    self.config_overrides = configOverrides;
 
     const span = t.startSpan("prepareSession.runPython");
     const nbFilename = filename || WasmFileSystem.NOTEBOOK_FILENAME;
@@ -161,6 +163,7 @@ export class DefaultWasmController implements WasmController {
           filename="${nbFilename}",
           query_params=js.query_params.to_py(),
           user_config=js.user_config.to_py(),
+          config_overrides=js.config_overrides.to_py(),
         )
         session_task = None
 

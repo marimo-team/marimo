@@ -2,10 +2,10 @@
 """The PEP 723 inline script metadata block.
 
 This module is the single reader and writer for the `# /// script` block in
-marimo notebooks. In-place edits of a user's file delegate to the selected
-environment manager so it owns the TOML edit and the user's formatting
-survives; whole-block generation (converters, codegen, export) serializes
-with tomlkit.
+marimo notebooks. Its block helpers also support marimo-owned settings blocks.
+In-place edits of a user's file delegate to the selected environment manager
+so it owns the TOML edit and the user's formatting survives; whole-block
+generation (converters, codegen, export) serializes with tomlkit.
 
 Markdown notebooks (.md/.qmd) carry the block in their frontmatter; edit
 verbs round-trip the header verbatim through a carrier, a hidden sidecar
@@ -49,6 +49,7 @@ if TYPE_CHECKING:
 
 LOGGER = _loggers.marimo_logger()
 
+# Read adjacent legacy blocks independently; writers add separators for other tools.
 REGEX = (
     r"(?m)^# /// (?P<type>[a-zA-Z0-9-]+)\r?$\n"
     r"(?P<content>(^#(?! ///\r?$)(| .*)\r?$\n)+)^# ///(?=\r?$)"
@@ -63,14 +64,18 @@ class ManifestConflictError(ScriptMetadataError):
     """The manifest changed after it was opened for editing."""
 
 
-def _manifest_text(script: str) -> tuple[re.Match[str] | None, str]:
+def _manifest_text(
+    script: str, *, block_type: str = "script"
+) -> tuple[re.Match[str] | None, str]:
     matches = [
         match
         for match in re.finditer(REGEX, script)
-        if match.group("type") == "script"
+        if match.group("type") == block_type
     ]
     if len(matches) > 1:
-        raise ScriptMetadataError("Multiple script metadata blocks found")
+        raise ScriptMetadataError(
+            f"Multiple {block_type} metadata blocks found"
+        )
     if not matches:
         return None, ""
     match = matches[0]
@@ -107,24 +112,22 @@ def write_manifest(path: str, contents: str, *, previous: str) -> str:
         block = wrap_block(contents.replace("\r\n", "\n")).replace(
             "\n", newline
         )
-        if match is not None:
-            updated = script[: match.start()] + block + script[match.end() :]
-        elif script.startswith("#!"):
-            shebang, _, rest = script.partition("\n")
-            updated = f"{shebang}\n{block}{newline}{rest}"
-        else:
-            updated = f"{block}{newline}{script}"
+        updated = (
+            replace_block(script, block)
+            if match is not None
+            else prepend_block(script, block)
+        )
         with file.open("w", encoding="utf-8", newline="") as destination:
             destination.write(updated)
     return read_manifest(path)
 
 
-def loads(script: str) -> dict[str, Any] | None:
-    """Parse the `# /// script` block, or None if the script has none.
+def loads(script: str, *, block_type: str = "script") -> dict[str, Any] | None:
+    """Parse a metadata block, defaulting to `script`, or None if absent.
 
     Adapted from https://peps.python.org/pep-0723/#reference-implementation
     """
-    name = "script"
+    name = block_type
     matches = list(
         filter(lambda m: m.group("type") == name, re.finditer(REGEX, script))
     )
@@ -159,25 +162,50 @@ def dumps(project: dict[str, Any]) -> str:
     return wrap_block(tomlkit.dumps(project))
 
 
-def wrap_block(toml_content: str) -> str:
-    """Wrap raw TOML content in `# /// script` markers."""
-    result_lines = ["# /// script"]
+def wrap_block(toml_content: str, *, block_type: str = "script") -> str:
+    """Wrap raw TOML content in typed metadata markers."""
+    result_lines = [f"# /// {block_type}"]
     for line in toml_content.rstrip().split("\n"):
         result_lines.append(f"# {line}")
     result_lines.append("# ///")
     return "\n".join(result_lines)
 
 
-def replace_block(script: str, block: str) -> str:
-    """Replace the script's existing `# /// script` block with `block`."""
-    # A callable replacement keeps backslashes in `block` literal.
-    return re.sub(REGEX, lambda _: block, script, count=1)
+def prepend_block(script: str, block: str) -> str:
+    """Insert metadata after the shebang, separated from other comment blocks."""
+    newline = "\r\n" if "\r\n" in script else "\n"
+    block = block.replace("\r\n", "\n").replace("\n", newline)
+    if script.startswith("#!"):
+        shebang, _, rest = script.partition("\n")
+        return f"{shebang}\n{block}{newline}{newline}{rest}"
+    return f"{block}{newline}{newline}{script}"
+
+
+def replace_block(
+    script: str, block: str, *, block_type: str = "script"
+) -> str:
+    """Replace only the selected metadata block, preserving other types."""
+    match, _ = _manifest_text(script, block_type=block_type)
+    if match is None:
+        return script
+    before, after = script[: match.start()], script[match.end() :]
+    newline = "\r\n" if "\r\n" in script else "\n"
+    # Standard PEP 723 readers can merge consecutive comment blocks.
+    if (
+        block
+        and re.search(r"(?m)^# ///\r?$", before)
+        and not before.endswith(("\n\n", "\r\n\r\n"))
+    ):
+        before += newline
+    if block and after.startswith(newline + "#"):
+        after = newline + after
+    return before + block + after
 
 
 def _metadata_block(path: str) -> str:
     with materialized_for_environment(path) as target:
         content = Path(target.path).read_text(encoding="utf-8")
-        match = re.search(REGEX, content)
+        match, _ = _manifest_text(content)
         return match.group(0) if match is not None else ""
 
 
@@ -217,7 +245,7 @@ def copy_metadata(source: str, destination: str) -> None:
     """
     with materialized_for_environment(source) as source_target:
         with open(source_target.path, encoding="utf-8") as source_file:
-            match = re.search(REGEX, source_file.read())
+            match, _ = _manifest_text(source_file.read())
     if match is None:
         raise ScriptMetadataError(f"No script metadata found in {source}")
     block = match.group(0)
@@ -227,11 +255,8 @@ def copy_metadata(source: str, destination: str) -> None:
             content = target_file.read()
         if loads(content) is not None:
             content = replace_block(content, block)
-        elif content.startswith("#!"):
-            shebang, _, rest = content.partition("\n")
-            content = f"{shebang}\n{block}\n{rest}"
         else:
-            content = f"{block}\n{content}"
+            content = prepend_block(content, block)
         with open(
             destination_target.path, "w", encoding="utf-8"
         ) as target_file:
@@ -239,32 +264,33 @@ def copy_metadata(source: str, destination: str) -> None:
 
 
 def ensure_metadata_block(path: str) -> None:
-    """Create an empty dependency manifest when a notebook has none.
+    """Ensure a dependency manifest with unambiguous block separators.
 
     The manifest module owns this structural write; environment managers
     only edit the materialized script it gives them.
     """
+
+    def ensure(script: str) -> str:
+        match, text = _manifest_text(script)
+        if match is not None:
+            toml_reader.reads(text)
+            return replace_block(script, match.group(0))
+        return prepend_block(script, wrap_block("dependencies = []"))
+
     if path.endswith((".md", ".qmd")):
         front = _read_frontmatter(path)
-        if loads(front.header) is None:
-            header = wrap_block("dependencies = []") + "\n" + front.header
+        header = ensure(front.header)
+        if header != front.header:
             _write_frontmatter(path, front, header)
         return
     if not path.endswith(".py"):
         return
-    with open(path, encoding="utf-8") as f:
+    with open(path, encoding="utf-8", newline="") as f:
         script = f.read()
-    if loads(script) is not None:
-        return
-
-    block = wrap_block("dependencies = []") + "\n"
-    if script.startswith("#!"):
-        shebang, _, rest = script.partition("\n")
-        script = shebang + "\n" + block + rest
-    else:
-        script = block + script
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(script)
+    updated = ensure(script)
+    if updated != script:
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            f.write(updated)
 
 
 def with_python_version_requirement(project: dict[str, Any]) -> dict[str, Any]:

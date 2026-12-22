@@ -22,7 +22,7 @@ To view the configuration values being used:
 marimo config show
 ```
 
-Pass a notebook path to include its script metadata:
+Pass a notebook path to include its notebook metadata:
 
 ```bash
 marimo config show notebook.py
@@ -85,22 +85,22 @@ The configuration sources are listed below **in order, from lowest to highest pr
 
     For a file-browser configuration example, see [additional file browser roots](../editor_features/panels.md#additional-file-browser-roots).
 
-3. <a id="script-metadata-configuration"></a>**Script metadata configuration in notebook**
+3. <a id="notebook-metadata-configuration"></a><a id="script-metadata-configuration"></a>**Notebook metadata configuration**
 
-    Put configuration in a [PEP 723](https://peps.python.org/pep-0723/) script block
-    at the top of a notebook to override project and user settings for that notebook:
+    Put configuration in a marimo block at the top of a notebook to override
+    project and user settings for that notebook:
 
     ```python
-    # /// script
-    # [tool.marimo.display]
+    # /// marimo
+    # [display]
     # theme = "dark"
     # ///
     ```
 
-    Changes require a server restart. Script metadata supports a subset of options:
+    Changes require a server restart. Notebook metadata supports a subset of options:
     settings that access credentials or external services, such as the `ai`, `mcp`,
     `completion`, `secrets`, and `server` sections, are ignored. It also ignores
-    `runtime.auto_instantiate`, `experimental.isolate_apps`, and `display.custom_css`.
+    `runtime.auto_instantiate` and `experimental.isolate_apps`.
 
 4. <a id="environment-variables"></a>**Environment variables**
 
@@ -157,8 +157,3 @@ cannot be overridden through the editor's User settings menu.
     and [cache signing and trust](../../api/caching.md#cache-signing-and-trust).
 
 For authenticated cross-site embeds, see [cross-site session cookies](../deploying/authentication.md#cross-site-session-cookies).
-
-## Notebook settings
-
-Some notebook-specific settings, such as title, width, [custom CSS](theming.md),
-[HTML head](html_head.md), and automatic exports, are managed separately from the rest of marimo's configuration. These notebook-specific settings are stored in the notebook's `marimo.App(...)` Open the notebook menu (⚙️) in the top-right corner of the marimo editor to change them.
