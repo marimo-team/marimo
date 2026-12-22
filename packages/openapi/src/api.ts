@@ -2710,6 +2710,20 @@ export interface paths {
             "application/json": components["schemas"]["KernelStatusResponse"];
           };
         };
+        /** @description The Marimo-Session-Id header is missing or empty. */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description The session is not registered. */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
       };
     };
     put?: never;

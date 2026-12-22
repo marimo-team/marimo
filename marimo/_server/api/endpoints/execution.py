@@ -218,9 +218,18 @@ async def kernel_status(
                 application/json:
                     schema:
                         $ref: "#/components/schemas/KernelStatusResponse"
+        400:
+            description: The Marimo-Session-Id header is missing or empty.
+        404:
+            description: The session is not registered.
     """
     app_state = AppState(request)
-    session = app_state.require_current_session()
+    session_id = app_state.get_current_session_id()
+    if not session_id:
+        raise HTTPException(400, "Missing Marimo-Session-Id header")
+    session = app_state.session_manager.get_session(session_id)
+    if session is None:
+        raise HTTPException(404, "Session not found")
 
     if session.kernel_state() in (
         KernelState.STOPPED,

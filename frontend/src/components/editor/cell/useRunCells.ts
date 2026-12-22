@@ -12,7 +12,7 @@ import {
   cellFreshnessAtom,
   runCells,
   syncEdits,
-  waitForRuntimeRunning,
+  waitForRuntime,
 } from "@/core/executions";
 import { getCurrentLanguageAdapter } from "@/core/codemirror/language/commands";
 import { activeDocumentModelAtom } from "@/core/session/active-notebook";
@@ -35,7 +35,7 @@ export function useRunStaleCells() {
       return;
     }
     try {
-      await waitForRuntimeRunning(store);
+      await waitForRuntime(store, "ready");
     } catch (error) {
       if (store.get(activeDocumentModelAtom) !== model) {
         return;

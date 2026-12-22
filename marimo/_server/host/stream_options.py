@@ -13,6 +13,7 @@ if TYPE_CHECKING:
 
 OBJECT_KINDS = PROTOCOL_KINDS | {
     "marimo",
+    "marimo.session",
     *extensions.KINDS,
 }
 

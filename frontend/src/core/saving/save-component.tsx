@@ -38,6 +38,7 @@ import { useFilename, useUpdateFilename } from "./filename";
 import { useNotebookDocumentSave } from "./document";
 import { documentVersionAtom, needsSaveAtom, savedLayoutAtom } from "./state";
 import { useAutoSave } from "./useAutoSave";
+import { useWaitForSave } from "./useWaitForSave";
 
 let notebookSaveQueue: Promise<void> = Promise.resolve();
 
@@ -102,28 +103,19 @@ export const SaveComponent = () => {
 export function useSaveNotebook() {
   const { saveLayout } = useRequestClient();
   const saveDocument = useNotebookDocumentSave();
-  const { openModal, closeModal, openAlert } = useImperativeModal();
+  const { openModal, closeModal } = useImperativeModal();
+  const waitForSave = useWaitForSave();
   const updateFilename = useUpdateFilename();
   const store = useStore();
 
   // Save the notebook the host has a file for.
   const saveNotebook = useEvent((userInitiated: boolean) =>
     enqueueNotebookSave(async () => {
-      const connection = store.get(connectionAtom);
-      const autoSaveConfig = store.get(autoSaveConfigAtom);
-
-      // Don't save if we are not connected to a kernel
-      if (connection.state !== ConnectionState.OPEN) {
-        openAlert("Failed to save notebook: not connected to a kernel.");
+      if (!(await waitForSave())) {
         return;
       }
 
-      // The host may not let this consumer edit, or may not have said yet.
-      if (!store.get(canEditAtom)) {
-        return;
-      }
-
-      if (userInitiated && autoSaveConfig.format_on_save) {
+      if (userInitiated && store.get(autoSaveConfigAtom).format_on_save) {
         Logger.log("formatting notebook (onSave)");
         await formatAll();
       }

@@ -62,9 +62,12 @@ export const EDITOR_EVENT_KINDS = [
   "marimo.breakpoints",
   "marimo.configuration",
   "marimo",
+  "marimo.session",
 ] as const;
 
 type EditorEvent = NotebookStreamEvent<(typeof EDITOR_EVENT_KINDS)[number]>;
+
+const SessionStatus = z.object({ attached: z.boolean() });
 
 /** A native marimo notification, passed through without interpretation. */
 const MarimoMessage = z.object({ marimo: z.unknown() });
@@ -99,6 +102,8 @@ export interface NotebookReplica {
   readonly connectionAtom: Atom<ConnectionStatus>;
   /** Local generation of the open stream. Opening or resetting a stream starts a new one. */
   readonly generationAtom: Atom<number>;
+  /** Session-scoped commands can use this connection. */
+  readonly sessionAttachedAtom: Atom<boolean>;
   /** Identity and capabilities, available while the stream is connected and ready. */
   readonly notebookAtom: Atom<NotebookOutput | null>;
   /**
@@ -211,6 +216,8 @@ export function createNotebookReplica(
     state: ConnectionState.NOT_STARTED,
   });
   const generationAtom = atom(0);
+  // Only session transports announce a pending attachment before ready.
+  const attachedAtom = atom(true);
   // One atom holds the whole stream, which resource atoms derive from.
   const reducer = createNotebookReducer({
     document,
@@ -321,6 +328,7 @@ export function createNotebookReplica(
   function setStatus(status: ConnectionStatus) {
     if (status.state === ConnectionState.CONNECTING) {
       setStream(reducer.resume(store.get(streamAtom)));
+      store.set(attachedAtom, true);
     }
     store.set(connectionAtom, status);
   }
@@ -338,6 +346,9 @@ export function createNotebookReplica(
   return {
     connectionAtom,
     generationAtom,
+    sessionAttachedAtom: atom(
+      (get) => get(notebookAtom) !== null && get(attachedAtom),
+    ),
     notebookAtom,
     documentAtom,
     analysisAtom,
@@ -437,6 +448,15 @@ export function createNotebookReplica(
     }
 
     function apply(source: NotebookEvents<string>, event: EditorEvent) {
+      if (event.event === "marimo.session") {
+        const status = SessionStatus.safeParse(event.data);
+        if (!status.success) {
+          stopMalformed(source);
+          return;
+        }
+        store.set(attachedAtom, status.data.attached);
+        return;
+      }
       if (event.event === "marimo") {
         const message = MarimoMessage.safeParse(event.data);
         if (message.success) {

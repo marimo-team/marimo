@@ -143,6 +143,58 @@ describe("runCells", () => {
     expect(status(C2)).toBe("idle");
   });
 
+  function runBeforeRuntime() {
+    const replica = MockExecutions.seed(store, [], null, documentOf());
+    store.set(replica.backendAtom, fakeBackend({ run }));
+    store.set(replica.sessionAttachedAtom, false);
+    const { retry } = model();
+    return { replica, retry, pending: runCells(store, [C1]) };
+  }
+
+  it("queues the first run until the server attaches its runtime", async () => {
+    const { replica, retry, pending } = runBeforeRuntime();
+    await Promise.resolve();
+    expect(status(C1)).toBe("queued");
+    store.set(
+      replica.runtimeAtom,
+      MockExecutions.runtime({ status: "starting", message: null }),
+    );
+    await Promise.resolve();
+    expect(retry).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+
+    store.set(replica.runtimeAtom, MockExecutions.runtime());
+    await Promise.resolve();
+    expect(retry).not.toHaveBeenCalled();
+    store.set(replica.sessionAttachedAtom, true);
+    await pending;
+    expect(retry).toHaveBeenCalledOnce();
+    expect(run).toHaveBeenCalledExactlyOnceWith("n1", { cells: [{ id: C1 }] });
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it.each(["backend removed", "notebook replaced", "stream reset"])(
+    "withdraws a pending first run when %s",
+    async (reason) => {
+      const { replica, retry, pending } = runBeforeRuntime();
+      expect(status(C1)).toBe("queued");
+      if (reason === "backend removed") {
+        store.set(replica.backendAtom, null);
+      } else if (reason === "notebook replaced") {
+        store.set(replica.notebookAtom, MockExecutions.notebook("n2"));
+      } else {
+        // A reset can keep both the replica and notebook id.
+        store.set(replica.generationAtom, (generation) => generation + 1);
+      }
+      await pending;
+      expect(status(C1)).toBe("idle");
+      store.set(replica.runtimeAtom, MockExecutions.runtime());
+      await Promise.resolve();
+      expect(retry).not.toHaveBeenCalled();
+      expect(run).not.toHaveBeenCalled();
+    },
+  );
+
   it("waits for the runtime to run before submitting", async () => {
     const replica = MockExecutions.seed(
       store,
@@ -204,20 +256,17 @@ describe("runCells", () => {
   ])(
     "withdraws the submission and reports when the runtime ended %o",
     async (outcome, description) => {
-      const replica = MockExecutions.seed(
-        store,
-        [],
+      const { replica, pending } = runBeforeRuntime();
+      store.set(
+        replica.runtimeAtom,
         MockExecutions.runtime({
           status: "ended",
           ended_at: "2026-10-01T09:30:00Z",
           outcome,
         }),
-        documentOf(),
       );
-      store.set(replica.backendAtom, fakeBackend({ run }));
-      model();
-
-      await runCells(store, [C1]);
+      store.set(replica.sessionAttachedAtom, true);
+      await pending;
 
       expect(run).not.toHaveBeenCalled();
       expect(status(C1)).toBe("idle");
@@ -242,17 +291,7 @@ describe("runCells", () => {
   });
 
   it("stops waiting for the runtime once the connection closes", async () => {
-    const replica = MockExecutions.seed(
-      store,
-      [],
-      MockExecutions.runtime({ status: "starting", message: null }),
-      documentOf(),
-    );
-    store.set(replica.backendAtom, fakeBackend({ run }));
-    model();
-
-    const pending = runCells(store, [C1]);
-    await Promise.resolve();
+    const { replica, pending } = runBeforeRuntime();
     expect(status(C1)).toBe("queued");
 
     store.set(replica.connectionAtom, {

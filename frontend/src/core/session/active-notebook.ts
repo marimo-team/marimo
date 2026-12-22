@@ -31,6 +31,12 @@ export const activeNotebookBackendAtom = atom((get) => {
   return replica === null ? null : get(replica.backendAtom);
 });
 
+/** The server can send a notebook snapshot before this session attaches. */
+export const awaitingSessionAtom = atom((get) => {
+  const replica = get(activeNotebookReplicaAtom);
+  return replica !== null && !get(replica.sessionAttachedAtom);
+});
+
 /**
  * The document the host last confirmed, or null while no notebook is
  * connected. Through a reset it is the document the reset replaced. Facts

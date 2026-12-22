@@ -169,9 +169,25 @@ class TestExecutionRoutes_EditMode:
         assert response.json()["state"]["status"] == "ready"
 
     @staticmethod
-    @with_session(SESSION_ID)
+    @pytest.mark.parametrize("session_id", [None, ""])
+    def test_kernel_status_requires_session_id(
+        client: TestClient, session_id: str | None
+    ) -> None:
+        headers = token_header("fake-token")
+        if session_id is not None:
+            headers["Marimo-Session-Id"] = session_id
+        response = client.get("/api/kernel/status", headers=headers)
+        assert response.status_code == 400, response.text
+
+    @staticmethod
     def test_kernel_status(client: TestClient) -> None:
         response = client.get("/api/kernel/status", headers=HEADERS)
+        assert response.status_code == 404, response.text
+        with client.websocket_connect(
+            f"/ws?session_id={SESSION_ID}&access_token=fake-token"
+        ) as websocket:
+            receive_until("kernel-ready", websocket)
+            response = client.get("/api/kernel/status", headers=HEADERS)
         assert response.status_code == 200, response.text
         assert response.headers["content-type"] == "application/json"
         assert response.json()["state"] in ("running", "idle", "stopped")

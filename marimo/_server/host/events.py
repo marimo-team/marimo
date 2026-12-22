@@ -43,6 +43,16 @@ class MarimoEvent(ExtensionEvent, frozen=True, tag="marimo"):
     data: MarimoMessage
 
 
+class SessionStatus(msgspec.Struct, frozen=True):
+    """Whether this connection can issue session-scoped requests."""
+
+    attached: bool
+
+
+class SessionEvent(ExtensionEvent, frozen=True, tag="marimo.session"):
+    data: SessionStatus
+
+
 class EditorNotifications:
     """Project kernel updates onto one editor subscription."""
 
