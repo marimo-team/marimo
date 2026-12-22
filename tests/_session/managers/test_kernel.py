@@ -7,6 +7,8 @@ import signal
 import subprocess
 import sys
 import time
+from multiprocessing.process import BaseProcess
+from textwrap import dedent
 from typing import TYPE_CHECKING
 from unittest.mock import Mock
 
@@ -14,13 +16,21 @@ import pytest
 
 from marimo._ast.app_config import _AppConfig
 from marimo._config.manager import get_default_config_manager
-from marimo._runtime.commands import AppMetadata
-from marimo._session.managers import KernelManagerImpl
+from marimo._runtime.commands import (
+    AppMetadata,
+    CreateNotebookCommand,
+    ExecuteCellCommand,
+    UpdateUIElementCommand,
+)
+from marimo._session.managers import KernelManagerImpl, QueueManagerImpl
 from marimo._session.model import SessionMode
+from marimo._types.ids import CellId_t
 from marimo._utils.subprocess import try_kill_process_and_group
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from marimo._session.types import QueueManager
 
 
 def _is_alive(pid: int) -> bool:
@@ -111,7 +121,7 @@ def test_close_kernel_calls_try_kill_process_and_group(
     queue_manager.close_queues.assert_called_once()
 
 
-def _make_manager(queue_manager: Mock) -> KernelManagerImpl:
+def _make_manager(queue_manager: QueueManager) -> KernelManagerImpl:
     return KernelManagerImpl(
         queue_manager=queue_manager,
         mode=SessionMode.EDIT,
@@ -127,6 +137,43 @@ def _make_manager(queue_manager: Mock) -> KernelManagerImpl:
         virtual_file_storage="shared_memory",
         redirect_console_to_browser=False,
     )
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+async def test_sigterm_on_worker_wakes_idle_kernel() -> None:
+    queues = QueueManagerImpl(use_multiprocessing=True)
+    manager = _make_manager(queues)
+    await manager.start_kernel()
+    process = manager.kernel_task
+    assert isinstance(process, BaseProcess)
+    try:
+        # Deliver SIGTERM without interrupting the main thread's select().
+        code = dedent("""
+            import signal
+            import threading
+
+            threading.Timer(0.2, signal.raise_signal, [signal.SIGTERM]).start()
+        """)
+        cell_id = CellId_t("1")
+        queues.put_control_request(
+            CreateNotebookCommand(
+                execution_requests=(
+                    ExecuteCellCommand(cell_id=cell_id, code=code),
+                ),
+                cell_ids=(cell_id,),
+                set_ui_element_value_request=UpdateUIElementCommand(
+                    object_ids=[], values=[]
+                ),
+                auto_run=True,
+            )
+        )
+        process.join(timeout=5)
+        assert process.exitcode == 0
+    finally:
+        if process.is_alive():
+            process.kill()
+            process.join(timeout=5)
+        manager.close_kernel()
 
 
 def test_close_kernel_default_does_not_block_on_join(

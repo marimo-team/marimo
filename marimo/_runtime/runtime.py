@@ -3291,6 +3291,28 @@ def _install_subprocess_handlers(
         )
 
 
+@contextlib.contextmanager
+def _wake_on_signals(*, is_subprocess: bool) -> Iterator[None]:
+    if not is_subprocess or sys.platform == "win32":
+        yield
+        return
+
+    # A signal delivered to a worker can leave the main thread asleep in
+    # select() with its Python handler pending. Keep the synchronous handlers
+    # so signals can still interrupt a cell that blocks the event loop.
+    loop = asyncio.get_running_loop()
+    with contextlib.ExitStack() as cleanup:
+        reader, writer = os.pipe()
+        cleanup.callback(os.close, reader)
+        cleanup.callback(os.close, writer)
+        os.set_blocking(writer, False)
+        loop.add_reader(reader, os.read, reader, 4096)
+        cleanup.callback(loop.remove_reader, reader)
+        previous = signal.set_wakeup_fd(writer, warn_on_full_buffer=False)
+        cleanup.callback(signal.set_wakeup_fd, previous)
+        yield
+
+
 def launch_kernel(
     control_queue: QueueType[CommandMessage],
     set_ui_element_queue: QueueType[BatchableCommand],
@@ -3367,15 +3389,18 @@ def launch_kernel(
             # thread via run_in_executor; avoid adding further async
             # primitives elsewhere in the runtime unless there is a very
             # good reason.
-            coro = listen_messages(
-                kernel.handle_message,
-                control_queue,
-                set_ui_element_queue,
-                threaded_queue_reader,
-            )
+            async def run() -> None:
+                with _wake_on_signals(is_subprocess=is_subprocess):
+                    await listen_messages(
+                        kernel.handle_message,
+                        control_queue,
+                        set_ui_element_queue,
+                        threaded_queue_reader,
+                    )
+
             if loop_factory is not None:
-                asyncio.run(coro, loop_factory=loop_factory)
+                asyncio.run(run(), loop_factory=loop_factory)
             else:
-                asyncio.run(coro)
+                asyncio.run(run())
 
         streams.close(use_fd_redirect)
