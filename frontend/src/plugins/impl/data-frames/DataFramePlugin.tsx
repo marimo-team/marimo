@@ -222,6 +222,10 @@ export const DataFrameComponent = memo(
     } = data || {};
 
     const totalColumns = field_types?.length;
+    const getSizeBytes = useCallback(
+      () => get_size_bytes({}),
+      [get_size_bytes],
+    );
 
     const [internalValue, setInternalValue] = useState<Transformations>(
       value || EMPTY,
@@ -348,7 +352,7 @@ export const DataFrameComponent = memo(
           download_as={download_as}
           download_geojson={download_geojson}
           get_export_metadata={get_export_metadata}
-          get_size_bytes={get_size_bytes}
+          get_size_bytes={getSizeBytes}
           showSearch={false}
           showFilters={false}
           search={search}

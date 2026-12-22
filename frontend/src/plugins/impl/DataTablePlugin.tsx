@@ -1,5 +1,10 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import {
+  Table as TableContract,
+  type TableState,
+  TableViewArgs,
+} from "@marimo-team/client/widgets/table";
 import { Provider as SlotzProvider } from "@marimo-team/react-slotz";
 
 import type {
@@ -50,6 +55,7 @@ import {
   type ColumnName,
   type DataTableSelection,
   type FieldTypesWithExternalType,
+  INDEX_COLUMN_NAME,
   TOO_MANY_ROWS,
   type TooManyRows,
   toFieldTypes,
@@ -91,6 +97,7 @@ import { DataTable } from "../../components/data-table/data-table";
 import { createPlugin } from "../core/builder";
 import { useOutputCell } from "../core/output-cell";
 import { rpc } from "../core/rpc";
+import { WidgetModel } from "../core/WidgetModel";
 import { Banner } from "./common/error-banner";
 import { Labeled } from "./common/labeled";
 import {
@@ -111,7 +118,7 @@ interface ColumnSummaries<T = unknown> {
   is_disabled?: boolean;
 }
 
-export type GetRowIds = (opts: {}) => Promise<{
+export type GetRowIds = (opts: TableViewArgs) => Promise<{
   row_ids: number[];
   all_rows: boolean;
   error: string | null;
@@ -139,6 +146,12 @@ export type PreviewColumn = (opts: { column: string }) => Promise<{
 
 export interface GetRowResult {
   rows: unknown[];
+}
+
+function withRowIds<T>(rows: T[], ids: number[] | null | undefined): T[] {
+  return ids
+    ? rows.map((row, i) => ({ ...row, [INDEX_COLUMN_NAME]: ids[i] }))
+    : rows;
 }
 
 const maybeNumber = z.union([z.number(), z.nan(), z.string()]).nullable();
@@ -215,7 +228,7 @@ interface Data<T> {
 }
 
 // oxlint-disable-next-line typescript/consistent-type-definitions
-type DataTableFunctions = {
+type DataTableFunctions<Filters = FilterGroupType> = {
   download_as: DownloadAsFunction;
   download_geojson: DownloadGeoJSON;
   get_export_metadata: GetExportMetadata;
@@ -226,7 +239,7 @@ type DataTableFunctions = {
       descending: boolean;
     }[];
     query?: string;
-    filters?: FilterGroupType;
+    filters?: Filters;
     page_number: number;
     page_size: number;
     max_columns?: number | null;
@@ -237,21 +250,27 @@ type DataTableFunctions = {
     cell_styles?: CellStyleState | null;
     cell_hover_texts?: Record<string, Record<string, string | null>> | null;
     raw_data?: TableData<T> | null;
+    row_ids?: number[] | null;
   }>;
   get_data_url?: GetDataUrl;
   get_row_ids?: GetRowIds;
   calculate_top_k_rows?: CalculateTopKRows;
   preview_column?: PreviewColumn;
-  get_size_bytes: (opts: Record<string, never>) => Promise<{
+  get_size_bytes: (opts: TableViewArgs) => Promise<{
     size_bytes?: number | null;
   }>;
 };
 
-type S = (number | string | { rowId: string; columnName?: string })[];
+type S = TableState["value"];
 
 const cellHoverTextSchema = z
   .record(z.string(), z.record(z.string(), z.string().nullable()))
   .optional();
+
+const viewArgs = z.object({
+  search: TableViewArgs.shape.search.removeDefault().optional(),
+});
+const looseViewArgs = viewArgs.loose();
 
 export const DataTablePlugin = createPlugin<S>("marimo-table")
   .withData(
@@ -311,10 +330,16 @@ export const DataTablePlugin = createPlugin<S>("marimo-table")
     }),
   )
   .withFunctions<DataTableFunctions>({
-    download_as: DownloadAsSchema,
-    download_geojson: DownloadGeoJSONSchema,
+    download_as: {
+      ...DownloadAsSchema,
+      input: DownloadAsSchema.input.and(viewArgs),
+    },
+    download_geojson: {
+      ...DownloadGeoJSONSchema,
+      input: DownloadGeoJSONSchema.input.and(viewArgs),
+    },
     get_export_metadata: GetExportMetadataSchema,
-    get_column_summaries: rpc.input(z.looseObject({})).output(
+    get_column_summaries: rpc.input(looseViewArgs).output(
       z.object({
         data: z.union([z.string(), z.array(z.looseObject({}))]).nullable(),
         stats: z.record(z.string(), columnStats),
@@ -354,27 +379,27 @@ export const DataTablePlugin = createPlugin<S>("marimo-table")
           raw_data: z.union([z.string(), z.array(z.looseObject({}))]).nullish(),
         }),
       ),
-    get_row_ids: rpc.input(z.looseObject({})).output(
+    get_row_ids: rpc.input(looseViewArgs).output(
       z.object({
         row_ids: z.array(z.number()),
         all_rows: z.boolean(),
         error: z.string().nullable(),
       }),
     ),
-    get_data_url: rpc.input(z.looseObject({})).output(
+    get_data_url: rpc.input(looseViewArgs).output(
       z.object({
         data_url: z.union([z.string(), z.array(z.looseObject({}))]),
         format: z.enum(["csv", "json", "arrow"]),
       }),
     ),
     calculate_top_k_rows: rpc
-      .input(z.object({ column: z.string(), k: z.number() }))
+      .input(viewArgs.extend({ column: z.string(), k: z.number() }))
       .output(
         z.object({
           data: z.array(z.tuple([z.any(), z.number()])),
         }),
       ),
-    preview_column: rpc.input(z.object({ column: z.string() })).output(
+    preview_column: rpc.input(viewArgs.extend({ column: z.string() })).output(
       z.object({
         chart_spec: z.string().nullable(),
         chart_code: z.string().nullable(),
@@ -384,10 +409,24 @@ export const DataTablePlugin = createPlugin<S>("marimo-table")
       }),
     ),
     get_size_bytes: rpc
-      .input(z.object({}))
+      .input(viewArgs)
       .output(z.object({ size_bytes: z.number().nullish() })),
   })
   .renderer((props) => {
+    const parent = props.host.parentElement;
+    const id =
+      isStaticNotebook() || parent?.hasAttribute("data-model-clone")
+        ? undefined
+        : parent?.dataset.modelId;
+    const table = (
+      <LoadingDataTableComponent
+        {...props.data}
+        {...props.functions}
+        host={props.host}
+        value={props.value}
+        setValue={props.setValue}
+      />
+    );
     return (
       <TableProviders>
         <LazyDataTableComponent
@@ -395,15 +434,29 @@ export const DataTablePlugin = createPlugin<S>("marimo-table")
           preload={props.data.preload}
           host={props.host}
         >
-          <LoadingDataTableComponent
-            {...props.data}
-            {...props.functions}
-            host={props.host}
-            data={props.data.data}
-            value={props.value}
-            setValue={props.setValue}
-            cellHoverTexts={props.data.cellHoverTexts}
-          />
+          {id ? (
+            <WidgetModel
+              key={id}
+              contract={TableContract}
+              id={id}
+              fallback={<LoadingTable />}
+            >
+              {({ state, writable, patch, rpcs }) => (
+                <LoadingDataTableComponent
+                  {...props.data}
+                  {...props.functions}
+                  {...rpcs}
+                  host={props.host}
+                  value={state.value}
+                  selection={writable ? props.data.selection : null}
+                  setValue={(value) => patch({ value })}
+                  modelBacked={true}
+                />
+              )}
+            </WidgetModel>
+          ) : (
+            table
+          )}
         </LazyDataTableComponent>
       </TableProviders>
     );
@@ -478,7 +531,9 @@ const LazyDataTableComponent = ({
   return children;
 };
 
-interface DataTableProps<T> extends Data<T>, DataTableFunctions {
+interface DataTableProps<T>
+  extends Data<T>, DataTableFunctions<ReturnType<typeof filtersToFilterGroup>> {
+  modelBacked?: boolean;
   className?: string;
   // Selection
   value: S;
@@ -540,14 +595,19 @@ export const LoadingDataTableComponent = memo(
       return hasChart(cellId);
     });
 
-    // We need to clear the selection when sort, query, or filters change
-    // if we don't have a stable ID for each row, which is determined by
-    // _marimo_row_id.
+    // Only legacy tables without source IDs select by position in the page.
     useEffectSkipFirstRender(() => {
-      if (!props.hasStableRowId) {
+      if (!props.modelBacked && !props.hasStableRowId) {
         setValue([]);
       }
-    }, [setValue, filters, searchQuery, sorting, props.hasStableRowId]);
+    }, [
+      setValue,
+      filters,
+      searchQuery,
+      sorting,
+      props.hasStableRowId,
+      props.modelBacked,
+    ]);
 
     const [previousPageSize, setPreviousPageSize] = useState(props.pageSize);
     // Reconcile before requesting data for the updated table configuration.
@@ -579,6 +639,62 @@ export const LoadingDataTableComponent = memo(
       resetLazyPage();
     });
 
+    const searchArgs = useMemo(
+      () => ({
+        sort:
+          sorting.length > 0
+            ? sorting.map((s) => ({ by: s.id, descending: s.desc }))
+            : undefined,
+        query: searchQuery,
+        page_number: paginationState.pageIndex,
+        page_size: paginationState.pageSize,
+        filters: filtersToFilterGroup(filters),
+      }),
+      [
+        sorting,
+        filters,
+        searchQuery,
+        paginationState.pageIndex,
+        paginationState.pageSize,
+      ],
+    );
+    const view = useMemo<TableViewArgs>(
+      () => (props.modelBacked ? { search: searchArgs } : {}),
+      [props.modelBacked, searchArgs],
+    );
+    const {
+      download_as,
+      download_geojson,
+      get_row_ids,
+      get_data_url,
+      calculate_top_k_rows,
+      preview_column,
+    } = props;
+    const functions = useMemo(() => {
+      function scoped<Args extends object, Result>(
+        fn: (args: Args) => Promise<Result>,
+      ) {
+        return (args: Args) => fn({ ...args, ...view });
+      }
+      return {
+        download_as: scoped(download_as),
+        download_geojson: scoped(download_geojson),
+        get_row_ids: get_row_ids && scoped(get_row_ids),
+        get_data_url: get_data_url && scoped(get_data_url),
+        calculate_top_k_rows:
+          calculate_top_k_rows && scoped(calculate_top_k_rows),
+        preview_column: preview_column && scoped(preview_column),
+      };
+    }, [
+      view,
+      download_as,
+      download_geojson,
+      get_row_ids,
+      get_data_url,
+      calculate_top_k_rows,
+      preview_column,
+    ]);
+
     // Data loading
     const { data, error, isPending, isFetching } = useAsyncData<{
       rows: T[];
@@ -607,6 +723,7 @@ export const LoadingDataTableComponent = memo(
       let hasNextPage: boolean | undefined;
       let cellStyles = props.cellStyles;
       let cellHoverTexts = props.cellHoverTexts;
+      let rowIds: number[] | null | undefined;
 
       const pageSizeChanged = paginationState.pageSize !== props.pageSize;
 
@@ -620,31 +737,16 @@ export const LoadingDataTableComponent = memo(
         !props.lazy &&
         !pageSizeChanged;
 
-      // Convert sorting state to API format
-      const sortArgs =
-        sorting.length > 0
-          ? sorting.map((s) => ({ by: s.id, descending: s.desc }))
-          : undefined;
-
-      // If we have sort/search/filter, use the search function
-      const searchResultsPromise = search<T>({
-        sort: sortArgs,
-        query: searchQuery,
-        page_number: paginationState.pageIndex,
-        page_size: paginationState.pageSize,
-        filters: filtersToFilterGroup(filters),
-      });
-
       if (canShowInitialPage) {
-        // We still want to run the search,
-        // so the backend knows the current state for selection
-        // see https://github.com/marimo-team/marimo/issues/2756
-        // But we should catch errors; this may happen for static exports.
-        void searchResultsPromise.catch((error) => {
-          Logger.error(error);
-        });
+        // Legacy tables select by position in the most recent search.
+        if (!props.modelBacked) {
+          void search<T>(searchArgs).catch((error) => {
+            Logger.error(error);
+          });
+        }
       } else {
-        const searchResults = await searchResultsPromise;
+        const searchResults = await search<T>(searchArgs);
+        rowIds = searchResults.row_ids;
         tableData = searchResults.data;
         rawTableData = searchResults.raw_data;
         totalRows = searchResults.total_rows;
@@ -657,9 +759,8 @@ export const LoadingDataTableComponent = memo(
         rawTableData,
         outputCell,
       );
-      tableData = data;
       return {
-        rows: tableData,
+        rows: withRowIds(data, rowIds),
         alwaysSanitizeHtml,
         rawRows: rawData,
         totalRows: totalRows,
@@ -668,18 +769,15 @@ export const LoadingDataTableComponent = memo(
         cellHoverTexts,
       };
     }, [
-      sorting,
+      searchArgs,
       search,
-      filters,
-      searchQuery,
       useDeepCompareMemoize(props.fieldTypes),
       props.data,
       props.totalRows,
       props.lazy,
+      props.modelBacked,
       props.cellHoverTexts,
       props.cellStyles,
-      paginationState.pageSize,
-      paginationState.pageIndex,
       outputCell,
     ]);
 
@@ -695,7 +793,7 @@ export const LoadingDataTableComponent = memo(
       ) {
         return null;
       }
-      const result = await props.get_size_bytes({});
+      const result = await props.get_size_bytes(view);
       return result.size_bytes ?? null;
     }, [
       policy,
@@ -713,26 +811,19 @@ export const LoadingDataTableComponent = memo(
 
     const getRow = useCallback(
       async (rowId: number) => {
-        const sortArgs =
-          sorting.length > 0
-            ? sorting.map((s) => ({ by: s.id, descending: s.desc }))
-            : undefined;
-
         const result = await search<T>({
+          ...searchArgs,
           page_number: rowId,
           page_size: 1,
-          sort: sortArgs,
-          query: searchQuery,
-          filters: filtersToFilterGroup(filters),
           // Do not clamp number of columns since we are viewing a single row
           max_columns: null,
         });
         const loadedData = await loadTableData(result.data, outputCell);
         return {
-          rows: loadedData,
+          rows: withRowIds(loadedData, result.row_ids),
         };
       },
-      [search, sorting, filters, searchQuery, outputCell],
+      [search, searchArgs, outputCell],
     );
 
     const [previousTotalRows, setPreviousTotalRows] = useState(data?.totalRows);
@@ -760,7 +851,7 @@ export const LoadingDataTableComponent = memo(
           show_charts: false,
         };
       }
-      return props.get_column_summaries({});
+      return props.get_column_summaries(view);
     }, [
       props.get_column_summaries,
       props.showColumnSummaries,
@@ -810,6 +901,7 @@ export const LoadingDataTableComponent = memo(
     const dataTable = (
       <DataTableComponent
         {...props}
+        {...functions}
         data={data?.rows ?? Arrays.EMPTY}
         alwaysSanitizeHtml={data?.alwaysSanitizeHtml ?? true}
         rawData={data?.rawRows}
@@ -855,7 +947,7 @@ export const LoadingDataTableComponent = memo(
             columns={props.totalColumns}
             totalRows={props.totalRows}
             dataTable={dataTable}
-            getDataUrl={props.get_data_url}
+            getDataUrl={functions.get_data_url}
             fieldTypes={props.fieldTypes}
             rowHeaders={props.rowHeaders}
             cellId={cellId}
@@ -1141,7 +1233,7 @@ const DataTableComponent = ({
           fieldTypes={memoizedUnclampedFieldTypes}
           getRow={getRow}
           isSelectable={isSelectable}
-          isRowSelected={Boolean(rowSelection[viewedRowIdx])}
+          rowSelection={rowSelection}
           handleRowSelectionChange={handleRowSelectionChange}
           previewColumn={preview_column}
           totalColumns={totalColumns}

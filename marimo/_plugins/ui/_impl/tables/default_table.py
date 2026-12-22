@@ -58,6 +58,7 @@ class DefaultTableManager(TableManager[JsonTableData]):
     def __init__(self, data: JsonTableData):
         self.data = data
         self.is_column_oriented = is_column_oriented(data)
+        self.row_ids: list[int] | None = None
 
     def apply_formatting(
         self, format_mapping: FormatMapping | None
@@ -283,22 +284,30 @@ class DefaultTableManager(TableManager[JsonTableData]):
         query = query.lower()
         if isinstance(self.data, dict) and self.is_column_oriented:
             columns = self._padded_columns()
-            mask: list[bool] = [
-                any(query in str(columns[key][row]).lower() for key in columns)
-                for row in range(self.get_num_rows() or 0)
+            indices = [
+                i
+                for i in range(self.get_num_rows())
+                if any(
+                    query in str(values[i]).lower()
+                    for values in columns.values()
+                )
             ]
-            results = {
-                key: [value[i] for i, match in enumerate(mask) if match]
-                for key, value in columns.items()
-            }
-            return DefaultTableManager(cast(JsonTableData, results))
-        return DefaultTableManager(
-            [
-                row
-                for row in self._normalize_data(self.data)
+            result = self.select_rows(indices)
+        else:
+            rows = self._normalize_data(self.data)
+            indices = [
+                i
+                for i, row in enumerate(rows)
                 if any(query in str(v).lower() for v in row.values())
             ]
-        )
+            result = DefaultTableManager([rows[i] for i in indices])
+        result.row_ids = self._source_indices(indices)
+        return result
+
+    def _source_indices(self, indices: list[int]) -> list[int]:
+        if self.row_ids is None:
+            return indices
+        return [self.row_ids[i] for i in indices]
 
     def get_row_headers(self) -> FieldTypes:
         return []
@@ -430,78 +439,43 @@ class DefaultTableManager(TableManager[JsonTableData]):
         if not by:
             return self
 
-        if isinstance(self.data, dict) and self.is_column_oriented:
-            # Column-oriented: sort indices, then reorder all columns
-            num_rows = self.get_num_rows()
-            data_dict = self._padded_columns()
-            indices = list(range(num_rows))
-
-            # Apply sorts in reverse order for stable multi-column sorting
-            for sort_arg in reversed(by):
-                values = data_dict[sort_arg.by]
-
-                # Separate None and non-None indices
-                none_indices = [i for i in indices if values[i] is None]
-                non_none_indices = [
-                    i for i in indices if values[i] is not None
-                ]
-
-                # Try natural comparison first, fall back to string on mixed types
-                try:
-                    non_none_indices = sorted(
-                        non_none_indices,
-                        key=lambda i: values[i],
-                        reverse=sort_arg.descending,
-                    )
-                except TypeError:
-                    # Mixed types - use string comparison
-                    non_none_indices = sorted(
-                        non_none_indices,
-                        key=lambda i: str(values[i]),
-                        reverse=sort_arg.descending,
-                    )
-
-                # None values always go last
-                indices = non_none_indices + none_indices
-
-            return DefaultTableManager(
-                cast(
-                    JsonTableData,
-                    {
-                        col: [col_values[i] for i in indices]
-                        for col, col_values in data_dict.items()
-                    },
-                )
-            )
-
-        # Row-oriented: sort rows directly
-        data = self._normalize_data(self.data)
+        rows = (
+            None
+            if self.is_column_oriented
+            else self._normalize_data(self.data)
+        )
+        columns = self._padded_columns() if rows is None else {}
+        indices = list(range(self.get_num_rows()))
+        # Stable sorts in reverse priority keep nulls last in either direction.
         for sort_arg in reversed(by):
-            # Separate None and non-None rows
-            none_rows = [row for row in data if row[sort_arg.by] is None]
-            non_none_rows = [
-                row for row in data if row[sort_arg.by] is not None
-            ]
-
-            # Try natural comparison first, fall back to string on mixed types
+            values = (
+                columns[sort_arg.by]
+                if rows is None
+                else [row[sort_arg.by] for row in rows]
+            )
+            missing = [i for i in indices if values[i] is None]
+            present = [i for i in indices if values[i] is not None]
             try:
-                non_none_rows = sorted(
-                    non_none_rows,
-                    key=lambda row: row[sort_arg.by],
+                ordered = sorted(
+                    present,
+                    key=values.__getitem__,
                     reverse=sort_arg.descending,
                 )
             except TypeError:
-                # Mixed types - use string comparison
-                non_none_rows = sorted(
-                    non_none_rows,
-                    key=lambda row: str(row[sort_arg.by]),
+                ordered = sorted(
+                    present,
+                    key=lambda i: str(values[i]),
                     reverse=sort_arg.descending,
                 )
+            indices = ordered + missing
 
-            # None values always go last
-            data = non_none_rows + none_rows
-
-        return DefaultTableManager(data)
+        result = (
+            self.select_rows(indices)
+            if rows is None
+            else DefaultTableManager([rows[i] for i in indices])
+        )
+        result.row_ids = self._source_indices(indices)
+        return result
 
     @staticmethod
     def is_type(value: Any) -> bool:
