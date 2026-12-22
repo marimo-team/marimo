@@ -38,6 +38,7 @@ from marimo._plugins.ui._impl.dataframes.transforms.types import (
     Transform,
     TransformHandler,
     UniqueTransform,
+    split_membership_values,
     temporal_filter_type,
 )
 from marimo._plugins.ui._impl.tables.narwhals_table import (
@@ -306,32 +307,17 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
                 condition_expr = (
                     ~base_expr & ~column.is_null() if is_negated else base_expr
                 )
-            case "in":
-                if value is not None and None in value:
-                    condition_expr = (
-                        ~column.is_in(value) & ~column.is_null()
-                        if is_negated
-                        else column.is_in(value) | column.is_null()
-                    )
+            case "in" | "not_in":
+                non_null_values, includes_null = split_membership_values(value)
+                if non_null_values:
+                    matches = column.is_in(non_null_values).fill_null(False)
+                    if includes_null:
+                        matches = matches | column.is_null()
                 else:
-                    condition_expr = (
-                        ~column.is_in(value or []) | column.is_null()
-                        if is_negated
-                        else column.is_in(value or [])
-                    )
-            case "not_in":
-                if value is not None and None in value:
-                    base_expr = ~column.is_in(value) & ~column.is_null()
-                    condition_expr = (
-                        column.is_in(value) | column.is_null()
-                        if is_negated
-                        else base_expr
-                    )
-                else:
-                    base_expr = ~column.is_in(value or []) | column.is_null()
-                    condition_expr = (
-                        column.is_in(value or []) if is_negated else base_expr
-                    )
+                    # Arrow rejects is_in([]), and filter needs a row-sized mask.
+                    matches = column.is_null() & includes_null
+                exclude_matches = (operator == "not_in") != is_negated
+                condition_expr = ~matches if exclude_matches else matches
             case "between":
                 if isinstance(value, RangeValue):
                     if is_negated:

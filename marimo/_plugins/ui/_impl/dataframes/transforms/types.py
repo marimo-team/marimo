@@ -185,6 +185,13 @@ DTYPE_OPERATORS: dict[str, frozenset[Operator]] = {
 }
 
 
+def split_membership_values(values: object) -> tuple[list[object], bool]:
+    if not isinstance(values, (list, tuple)):
+        raise TypeError("Membership filters require a list or tuple")
+    # A NULL in a SQL IN list makes non-matches unknown.
+    return [v for v in values if v is not None], None in values
+
+
 def temporal_filter_type(
     dtype: nw.dtypes.DType | None,
 ) -> type[datetime.date | datetime.time] | None:
