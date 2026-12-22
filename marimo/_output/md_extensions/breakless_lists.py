@@ -117,8 +117,8 @@ class BreaklessListsExtension(Extension):  # type: ignore[misc]
         md.preprocessors.register(
             BreaklessListsPreprocessor(md),
             "breakless_lists_preproc",
-            # Run early in preprocessing, before other processors
-            30,
+            # After list indentation (23), before HTML blocks (20).
+            22,
         )
 
         # Register tree processor to make lists compact
