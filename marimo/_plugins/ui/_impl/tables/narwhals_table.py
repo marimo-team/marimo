@@ -138,6 +138,9 @@ def _histogram(values: nw.Series[Any], num_bins: int) -> list[BinValue]:
             if end >= bound + 1:
                 end = math.nextafter(bound + 1, -math.inf)
             end = max(bound, end)
+        elif width == 0:
+            # Divide last when a single bin width underflows.
+            end = bound = low + (high - low) * index / num_bins
         elif not math.isfinite(width):
             # Subtracting finite extrema of opposite signs can overflow.
             end = low * ((num_bins - index) / num_bins) + high * (
@@ -767,7 +770,10 @@ class NarwhalsTableManager(
             epoch = epoch.replace(tzinfo=datetime.UTC)
 
         def restore(value: Any) -> datetime.date | datetime.time:
-            instant = epoch + datetime.timedelta(microseconds=value)
+            # Match the integer cutoff used to count each bin.
+            instant = epoch + datetime.timedelta(
+                microseconds=math.floor(value)
+            )
             if dtype == nw.Time:
                 return instant.time()
             if dtype == nw.Date:

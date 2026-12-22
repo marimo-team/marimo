@@ -1280,6 +1280,19 @@ def test_histogram_float_boundaries() -> None:
         assert [b.count for b in bins] == [1, 0, 0, 0, 0, 0, 1, 1, 1]
 
 
+@pytest.mark.parametrize(
+    "df",
+    create_dataframes({"x": [0.0, 5e-324, 1e-323]}, include=EAGER_LIBS),
+)
+def test_histogram_subnormal_width(df: Any) -> None:
+    bins = NarwhalsTableManager.from_dataframe(df).get_bin_values("x", 9)
+    assert [b for b in bins if b.count] == [
+        BinValue(0.0, 0.0, 1),
+        BinValue(0.0, 5e-324, 1),
+        BinValue(5e-324, 1e-323, 1),
+    ]
+
+
 @pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")
 @pytest.mark.parametrize(
     "values",
@@ -1303,6 +1316,7 @@ def test_histogram_extreme_bounds(values: list[int] | list[float]) -> None:
 @pytest.mark.parametrize(
     ("low", "high"),
     [
+        (5e-324, 1e-323),
         (nextafter(1.1, 0), 1.1),
         (2**51, 2**51 + 1),
         (-(2**53) - 1, -(2**53)),
@@ -1386,6 +1400,22 @@ def test_get_bin_values_decimal(df: Any) -> None:
     # Verify all rows are counted
     total_count = sum(bv.count for bv in bin_values)
     assert total_count == 201
+
+
+@pytest.mark.requires("polars", "pyarrow", "pandas")
+@pytest.mark.parametrize("year", [1960, 2021])
+def test_histogram_fractional_microsecond_edges(year: int) -> None:
+    values = [datetime.datetime(year, 1, 1, microsecond=i) for i in range(3)]
+    low, middle, high = values
+    for frame in create_dataframes({"x": values}, include=EAGER_LIBS):
+        bins = NarwhalsTableManager.from_dataframe(frame).get_bin_values(
+            "x", 3
+        )
+        assert bins == [
+            BinValue(low, low, 1),
+            BinValue(low, middle, 1),
+            BinValue(middle, high, 1),
+        ]
 
 
 @pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")
