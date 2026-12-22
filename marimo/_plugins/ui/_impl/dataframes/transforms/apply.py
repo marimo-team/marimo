@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, TypeVar, assert_never
 
 from marimo._plugins.ui._impl.dataframes.transforms.handlers import (
     NarwhalsTransformHandler,
+    is_pandas_decimal,
 )
 from marimo._plugins.ui._impl.dataframes.transforms.types import (
     DataFrameType,
@@ -98,6 +99,19 @@ def get_handler_for_dataframe(
     return NarwhalsTransformHandler()
 
 
+def _column_types(df: LazyFrame) -> FieldTypes:
+    fields = get_table_manager(df).get_field_types()
+    if df.implementation.is_pandas():
+        import pandas as pd
+
+        native = df.to_native()
+        assert isinstance(native, pd.DataFrame)
+        for i, (name, _) in enumerate(fields):
+            if is_pandas_decimal(native.iloc[:, i]):
+                fields[i] = (name, ("number", "Decimal"))
+    return fields
+
+
 class TransformsContainer:
     """Cache the last transform sequence, its lazy frame, and step schemas."""
 
@@ -125,10 +139,7 @@ class TransformsContainer:
     @property
     def transforms_for_code(self) -> list[Transform]:
         """Use the filter operands that the dataframe backend compared."""
-        backend = self._original_df.implementation
-        if backend.is_pandas() or backend.is_polars():
-            return self._resolved_transforms
-        return self._requested_transforms
+        return self._resolved_transforms
 
     @property
     def column_types_per_step(self) -> list[FieldTypes]:
@@ -154,7 +165,7 @@ class TransformsContainer:
             cached = 0
             df = self._original_df
             resolved = []
-            field_types = [get_table_manager(df).get_field_types()]
+            field_types = [_column_types(df)]
             filter_schemas = {}
 
         for index, transform in enumerate(transforms[cached:], start=cached):
@@ -165,7 +176,7 @@ class TransformsContainer:
                 filter_schemas[index] = df.collect_schema()
             df, applied = _handle(df, self._handler, transform)
             resolved.append(applied)
-            field_types.append(get_table_manager(df).get_field_types())
+            field_types.append(_column_types(df))
 
         self._snapshot_df = df
         self._requested_transforms = transforms

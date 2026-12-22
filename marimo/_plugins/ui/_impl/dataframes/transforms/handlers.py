@@ -36,6 +36,7 @@ from marimo._plugins.ui._impl.dataframes.transforms.types import (
     Transform,
     TransformHandler,
     UniqueTransform,
+    ibis_decimal_literal,
     split_membership_values,
     temporal_filter_type,
 )
@@ -49,6 +50,7 @@ from marimo._utils.narwhals_utils import collect_and_preserve_type
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    import pandas as pd
     from narwhals.stable.v2 import Expr
 
     from marimo._utils.narwhals_utils import FrameSchema
@@ -97,6 +99,29 @@ def convert_value(v: Any, converter: Callable[[str], Any]) -> Any:
     if v is None:
         return None
     return converter(str(v))
+
+
+def is_pandas_decimal(series: pd.Series) -> bool:
+    if series.dtype != object:
+        return False
+
+    from pandas import isna
+    from pandas.api.types import infer_dtype, is_float, is_integer, is_scalar
+
+    inferred = infer_dtype(series)
+    if inferred not in ("mixed", "mixed-integer"):
+        return inferred == "decimal"
+
+    # Mixed columns need a full scan: the only Decimal may be the last row.
+    has_decimal = False
+    for value in series.to_numpy(copy=False):
+        if isinstance(value, decimal.Decimal):
+            has_decimal = True
+        elif value is None or is_integer(value) or is_float(value):
+            continue
+        elif not is_scalar(value) or not isna(value):
+            return False
+    return has_decimal
 
 
 class NarwhalsTransformHandler(TransformHandler[DataFrame]):
@@ -166,18 +191,26 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
 
     @staticmethod
     def _evaluate_condition(
-        df: DataFrame, condition: FilterCondition
+        df: DataFrame,
+        condition: FilterCondition,
+        ibis_literals: dict[str, Any],
     ) -> tuple[Expr, FilterCondition]:
         column = col(condition.column_id)
         column_name = str(condition.column_id)
         value = condition.value
-        dtype = df.collect_schema().get(column_name)
+        schema = df.collect_schema()
+        dtype = schema.get(column_name)
+        is_decimal = dtype is not None and dtype.is_decimal()
+        if df.implementation.is_pandas() and dtype in (nw.Object, nw.String):
+            native = df.to_native()
+            if nw.dependencies.is_pandas_dataframe(native):
+                is_decimal = is_pandas_decimal(native[condition.column_id])
 
         # Convert string values to the appropriate type based on dtype
         if temporal := temporal_filter_type(dtype):
             value = convert_value(value, temporal.fromisoformat)
-        elif dtype == nw.Object:
-            # Object dtype may contain date/datetime/Decimal values
+        elif dtype == nw.Object and not is_decimal:
+            # Object dtype may contain date/datetime values
             # (e.g., pandas stores these as Python objects)
             try:
                 sample = (
@@ -196,10 +229,6 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
                     value = convert_value(value, datetime.date.fromisoformat)
                 elif isinstance(sample, datetime.time):
                     value = convert_value(value, datetime.time.fromisoformat)
-                elif isinstance(sample, decimal.Decimal):
-                    # Cast to Float64 so Decimal values can be compared, minor precision loss
-                    value = convert_value(value, float)
-                    column = column.cast(nw.Float64)
             except Exception:
                 pass
 
@@ -214,10 +243,31 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
             and dtype.is_float()  # Note: this doesn't cover Object types for pandas
         ):
             value = convert_value(value, float)
-        elif dtype is not None and dtype.is_decimal():
-            # Cast to Float64 so Decimal values can be compared, minor precision loss
-            value = convert_value(value, float)
-            column = column.cast(nw.Float64)
+            condition = replace(condition, value=value)
+        elif is_decimal and condition.operator not in (
+            "is_null",
+            "is_not_null",
+        ):
+            value = convert_value(value, decimal.Decimal)
+            condition = replace(condition, value=value)
+            if df.implementation.is_ibis():
+                import ibis  # type: ignore[import-not-found]
+
+                def literal(text: str) -> Any:
+                    text, dtype = ibis_decimal_literal(decimal.Decimal(text))
+                    # Numeric SQL literals in scientific notation can round
+                    # before the cast. Cast the string instead.
+                    expr = ibis.literal(text).cast(dtype)
+                    if condition.operator in ("in", "not_in"):
+                        return expr
+                    # Narwhals accepts Ibis literals but not scalar casts.
+                    name = f"__decimal_{len(ibis_literals)}"
+                    while name in schema:
+                        name += "_"
+                    ibis_literals[name] = expr
+                    return col(name)
+
+                value = convert_value(value, literal)
 
         # Build the expression based on the operator
         condition_expr: nw.Expr
@@ -282,16 +332,24 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
                     ~base_expr & ~column.is_null() if is_negated else base_expr
                 )
             case "in" | "not_in":
-                non_null_values, includes_null = split_membership_values(value)
-                if non_null_values:
-                    matches = column.is_in(non_null_values).fill_null(False)
-                    if includes_null:
-                        matches = matches | column.is_null()
-                else:
+                items, includes_null = split_membership_values(value)
+                if not items:
                     # Arrow rejects is_in([]), and filter needs a row-sized mask.
                     matches = column.is_null() & includes_null
-                exclude_matches = (operator == "not_in") != is_negated
-                condition_expr = ~matches if exclude_matches else matches
+                else:
+                    if is_decimal and df.implementation.is_polars():
+                        # Polars 1.x requires equal scales for is_in. Casting the
+                        # operands to the column scale can round them into a match.
+                        matches = nw.any_horizontal(
+                            [column == item for item in items],
+                            ignore_nulls=False,
+                        )
+                    else:
+                        matches = column.is_in(items)
+                    matches = matches.fill_null(False)
+                    if includes_null:
+                        matches = matches | column.is_null()
+                condition_expr = ~matches if operator == "not_in" else matches
             case "between":
                 if isinstance(value, RangeValue):
                     if is_negated:
@@ -317,13 +375,15 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
 
         # Preserve the exact temporal operands even if the filter removes all rows.
         operand = value.min if isinstance(value, RangeValue) else value
-        if isinstance(operand, (datetime.date, datetime.time)):
+        if isinstance(operand, (datetime.date, datetime.time)) and (
+            df.implementation.is_pandas() or df.implementation.is_polars()
+        ):
             condition = replace(condition, value=value)
         return condition_expr, condition
 
     @staticmethod
     def _evaluate_filter_group(
-        df: DataFrame, group: FilterGroup
+        df: DataFrame, group: FilterGroup, ibis_literals: dict[str, Any]
     ) -> tuple[Expr | None, FilterGroup]:
         operator = group.operator
         resolved: list[FilterCondition | FilterGroup] = []
@@ -334,11 +394,11 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
             child: FilterCondition | FilterGroup
             if isinstance(condition, FilterCondition):
                 expr, child = NarwhalsTransformHandler._evaluate_condition(
-                    df, condition
+                    df, condition, ibis_literals
                 )
             elif isinstance(condition, FilterGroup):
                 expr, child = NarwhalsTransformHandler._evaluate_filter_group(
-                    df, condition
+                    df, condition, ibis_literals
                 )
             else:
                 assert_never(condition)
@@ -366,8 +426,9 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
     def handle_filter_rows(
         df: DataFrame, transform: FilterRowsTransform
     ) -> tuple[DataFrame, FilterRowsTransform]:
+        ibis_literals: dict[str, Any] = {}
         filter_expr, where = NarwhalsTransformHandler._evaluate_filter_group(
-            df, transform.where
+            df, transform.where, ibis_literals
         )
 
         if filter_expr is None:
@@ -377,7 +438,14 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
             filter_expr = ~filter_expr
         elif transform.operation != "keep_rows":
             assert_never(transform.operation)
-        return df.filter(filter_expr), replace(transform, where=where)
+        if ibis_literals:
+            table = df.to_native()
+            assert nw.dependencies.is_ibis_table(table)
+            extended = nw.from_native(table.mutate(**ibis_literals)).lazy()
+            result = extended.filter(filter_expr).drop(*ibis_literals)
+        else:
+            result = df.filter(filter_expr)
+        return result, replace(transform, where=where)
 
     @staticmethod
     def handle_group_by(

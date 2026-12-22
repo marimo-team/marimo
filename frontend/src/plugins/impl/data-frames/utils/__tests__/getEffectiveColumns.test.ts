@@ -32,6 +32,19 @@ describe("getEffectiveColumns", () => {
     expect(result).toBe(originalColumns);
   });
 
+  it("distinguishes decimal columns from floats for filter inputs", () => {
+    const result = getEffectiveColumns(originalColumns, [
+      [
+        ["amount", ["number", "Decimal(precision=18, scale=17)"]],
+        ["price", ["number", "Float64"]],
+      ],
+    ]);
+    expect([...result]).toEqual([
+      ["amount", "decimal"],
+      ["price", "number"],
+    ]);
+  });
+
   it("returns original columns when selectedTransform is undefined", () => {
     const columnTypesPerStep = [
       createFieldTypes([

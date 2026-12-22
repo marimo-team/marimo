@@ -1,13 +1,158 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { useState } from "react";
 import { expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Sidebar, TransformPanel } from "../panel";
 import { type TransformType, TransformTypeSchema } from "../schema";
+import type { ColumnId } from "../types";
 
 const transform: TransformType = { type: "select_columns", column_ids: [] };
+
+function filterProps(operator: string, value: unknown) {
+  return {
+    columns: new Map([["amount" as ColumnId, "decimal"]]),
+    initialValue: {
+      transforms: [
+        TransformTypeSchema.parse({
+          type: "filter_rows",
+          where: [{ column_id: "amount", operator, value }],
+        }),
+      ],
+    },
+    onChange: vi.fn(),
+    onInvalidChange: vi.fn(),
+    lazy: false,
+    getColumnValues: vi.fn(async () => ({
+      values: [] as unknown[],
+      too_many_values: false,
+    })),
+  };
+}
+
+it("clears stale numbers and validates text when decimal metadata arrives", async () => {
+  const props = filterProps("==", 1);
+  props.columns.set("amount" as ColumnId, "number");
+  const { onChange, onInvalidChange } = props;
+  const { rerender } = render(
+    <TooltipProvider>
+      <TransformPanel {...props} />
+    </TooltipProvider>,
+  );
+  rerender(
+    <TooltipProvider>
+      <TransformPanel
+        {...props}
+        columnTypesPerStep={[
+          [["amount", ["number", "Decimal(precision=18, scale=17)"]]],
+        ]}
+      />
+    </TooltipProvider>,
+  );
+  const input = screen.getByRole("textbox");
+  expect(input).toHaveValue("");
+  for (const value of ["1.12345678901234567", "1e400"]) {
+    fireEvent.change(input, { target: { value } });
+    await waitFor(() =>
+      expect(onChange.mock.lastCall?.[0]).toMatchObject({
+        transforms: [
+          { where: [{ column_id: "amount", operator: "==", value }] },
+        ],
+      }),
+    );
+  }
+  for (const invalid of ["abc", ""]) {
+    onChange.mockClear();
+    onInvalidChange.mockClear();
+    fireEvent.change(input, { target: { value: invalid } });
+    await waitFor(() => expect(onInvalidChange).toHaveBeenCalled());
+    expect(onChange).not.toHaveBeenCalled();
+  }
+});
+
+it("shows validation errors on each invalid decimal bound", async () => {
+  const props = filterProps("between", { min: "bad", max: "1.20" });
+  render(
+    <TooltipProvider>
+      <TransformPanel {...props} lazy={true} />
+    </TooltipProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  expect(await screen.findByText("Enter a decimal number.")).toBeVisible();
+  expect(screen.getByDisplayValue("bad")).toHaveAttribute(
+    "aria-invalid",
+    "true",
+  );
+  const max = screen.getByDisplayValue("1.20");
+  expect(max).toHaveAttribute("aria-invalid", "false");
+  fireEvent.change(max, { target: { value: "1e" } });
+  await waitFor(() =>
+    expect(screen.getAllByText("Enter a decimal number.")).toHaveLength(2),
+  );
+  expect(props.onChange).not.toHaveBeenCalled();
+});
+
+it("accepts null in a lazy decimal filter without fetching choices", async () => {
+  const props = filterProps("not_in", [null]);
+  render(
+    <TooltipProvider>
+      <TransformPanel {...props} lazy={true} />
+    </TooltipProvider>,
+  );
+  const input = await screen.findByRole("textbox");
+  expect(input).toHaveValue("null");
+  fireEvent.change(input, { target: { value: "null\nbad" } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  expect(await screen.findByText("Enter a decimal number.")).toBeVisible();
+  expect(props.onChange).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: "null\n1.20" } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  await waitFor(() =>
+    expect(props.onChange.mock.lastCall?.[0]).toMatchObject({
+      transforms: [{ where: [{ value: [null, "1.20"] }] }],
+    }),
+  );
+  expect(props.getColumnValues).not.toHaveBeenCalled();
+});
+
+it("keeps null and exact decimal choices and rejects an empty selection", async () => {
+  const text = "1.12345678901234567";
+  const props = filterProps("in", [text]);
+  const { onChange, onInvalidChange, getColumnValues } = props;
+  getColumnValues.mockResolvedValue({
+    values: [text, null],
+    too_many_values: false,
+  });
+  render(
+    <TooltipProvider>
+      <TransformPanel {...props} />
+    </TooltipProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: text }));
+  fireEvent.click(await screen.findByRole("option", { name: "null" }));
+  await waitFor(() =>
+    expect(onChange.mock.lastCall?.[0]).toMatchObject({
+      transforms: [{ where: [{ value: [text, null] }] }],
+    }),
+  );
+  fireEvent.click(screen.getByRole("option", { name: text }));
+  await waitFor(() =>
+    expect(onChange.mock.lastCall?.[0]).toMatchObject({
+      transforms: [{ where: [{ value: [null] }] }],
+    }),
+  );
+  onChange.mockClear();
+  fireEvent.click(screen.getByRole("option", { name: "null" }));
+  await waitFor(() => expect(onInvalidChange).toHaveBeenCalled());
+  expect(onChange).not.toHaveBeenCalled();
+});
 
 it("selects and deletes transforms through independent buttons", () => {
   const onSelect = vi.fn();

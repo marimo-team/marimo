@@ -30,7 +30,6 @@ import { Arrays } from "@/utils/arrays";
 import { Functions } from "@/utils/functions";
 import { ErrorBanner } from "../common/error-banner";
 import { LoadingDataTableComponent, TableProviders } from "../DataTablePlugin";
-import type { DataType } from "../vega/vega-loader";
 import { TransformPanel, type TransformPanelHandle } from "./panel";
 import {
   FilterGroupSchema,
@@ -39,6 +38,7 @@ import {
   type Transformations,
 } from "./schema";
 import type { ColumnDataTypes, ColumnId } from "./types";
+import { filterDtype } from "./utils/getEffectiveColumns";
 
 type CsvURL = string;
 type TableData<T> = T[] | CsvURL;
@@ -108,8 +108,8 @@ export const DataFramePlugin = createPlugin<S>("marimo-dataframe")
         .array(z.tuple([z.string().or(z.number()), z.string(), z.string()]))
         .transform((value) => {
           const map = new Map<ColumnId, string>();
-          value.forEach(([key, dataType]) => {
-            map.set(key as ColumnId, dataType as DataType);
+          value.forEach(([key, dataType, externalType]) => {
+            map.set(key as ColumnId, filterDtype(dataType, externalType));
           });
           return map;
         }),
