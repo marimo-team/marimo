@@ -3291,26 +3291,12 @@ def _install_subprocess_handlers(
         )
 
 
-@contextlib.contextmanager
-def _wake_on_signals(*, is_subprocess: bool) -> Iterator[None]:
-    if not is_subprocess or sys.platform == "win32":
-        yield
-        return
-
-    # A signal delivered to a worker can leave the main thread asleep in
-    # select() with its Python handler pending. Keep the synchronous handlers
-    # so signals can still interrupt a cell that blocks the event loop.
-    loop = asyncio.get_running_loop()
-    with contextlib.ExitStack() as cleanup:
-        reader, writer = os.pipe()
-        cleanup.callback(os.close, reader)
-        cleanup.callback(os.close, writer)
-        os.set_blocking(writer, False)
-        loop.add_reader(reader, os.read, reader, 4096)
-        cleanup.callback(loop.remove_reader, reader)
-        previous = signal.set_wakeup_fd(writer, warn_on_full_buffer=False)
-        cleanup.callback(signal.set_wakeup_fd, previous)
-        yield
+def _schedule_signal_check(loop: asyncio.SelectorEventLoop) -> None:
+    # A signal delivered to a worker can leave its Python handler pending
+    # while the main thread waits in select(). Bound that wait without taking
+    # over the wakeup fd used by notebook signal handlers. The loop discards
+    # the timer when it closes, after pending tasks have finished cleanup.
+    loop.call_later(0.2, _schedule_signal_check, loop)
 
 
 def launch_kernel(
@@ -3390,13 +3376,16 @@ def launch_kernel(
             # primitives elsewhere in the runtime unless there is a very
             # good reason.
             async def run() -> None:
-                with _wake_on_signals(is_subprocess=is_subprocess):
-                    await listen_messages(
-                        kernel.handle_message,
-                        control_queue,
-                        set_ui_element_queue,
-                        threaded_queue_reader,
-                    )
+                if is_subprocess and sys.platform != "win32":
+                    loop = asyncio.get_running_loop()
+                    if isinstance(loop, asyncio.SelectorEventLoop):
+                        _schedule_signal_check(loop)
+                await listen_messages(
+                    kernel.handle_message,
+                    control_queue,
+                    set_ui_element_queue,
+                    threaded_queue_reader,
+                )
 
             if loop_factory is not None:
                 asyncio.run(run(), loop_factory=loop_factory)
