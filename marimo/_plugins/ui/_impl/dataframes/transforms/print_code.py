@@ -96,6 +96,14 @@ for _i, _row in sorted(enumerate(_rows), key=lambda item: (None in item[1], repr
     _used.add(_names[_i])"""
 
 
+def _check_expanded_columns_code(
+    df_name: str, column_id: str, fields: str
+) -> str:
+    return f"""_duplicates = sorted((set({df_name}.columns) - {{{column_id}}}) & set({fields}))
+if _duplicates:
+    raise ValueError(f"Cannot expand dict because it would duplicate existing columns: {{_duplicates}}")"""
+
+
 def python_print_pandas(
     df_name: str, all_columns: list[str], transform: Transform
 ) -> str:
@@ -287,13 +295,29 @@ def python_print_pandas(
         return f"{df_name}.explode({_list_of_strings(column_ids)})"
 
     elif transform.type == TransformType.EXPAND_DICT:
-        column_id = _as_literal(transform.column_id)
-        return (
-            f"{df_name}\n"
-            f"_dict_index = {df_name}.columns.get_loc({column_id})\n"
-            f"_expanded = pd.json_normalize({df_name}.pop({column_id}).map(lambda value: {{}} if value is None or (isinstance(value, float) and value != value) else value), max_level=0).set_axis({df_name}.index, axis=0)\n"
-            f"{df_name} = pd.concat([{df_name}.iloc[:, :_dict_index], _expanded, {df_name}.iloc[:, _dict_index:]], axis=1)"
+        column_id = repr(transform.column_id)
+        error = f"Expected dictionaries or nulls in column {column_id}"
+        check = _check_expanded_columns_code(
+            df_name, column_id, "_expanded.columns"
         )
+        return f"""{df_name}
+_dict_index = {df_name}.columns.get_loc({column_id})
+_records = []
+for _value in {df_name}[{column_id}]:
+    if isinstance(_value, dict):
+        _records.append(_value)
+    elif pd.api.types.is_scalar(_value) and pd.isna(_value):
+        _records.append({{}})
+    else:
+        raise ValueError({error!r})
+_expanded = pd.json_normalize(_records, max_level=0)
+{check}
+_expanded.index = {df_name}.index
+{df_name} = pd.concat([
+    {df_name}.iloc[:, :_dict_index],
+    _expanded,
+    {df_name}.iloc[:, _dict_index + 1:],
+], axis=1)"""
 
     elif transform.type == TransformType.UNIQUE:
         column_ids = transform.column_ids
@@ -594,7 +618,7 @@ def python_print_polars(
         )
 
     elif transform.type == TransformType.EXPAND_DICT:
-        column_id = _as_literal(transform.column_id)
+        column_id = repr(transform.column_id)
         return f"{df_name}.unnest({column_id})"
 
     elif transform.type == TransformType.UNIQUE:
@@ -887,8 +911,11 @@ def python_print_ibis(
         return f"{df_name}.unnest({_list_of_strings(column_ids)})"
 
     elif transform.type == TransformType.EXPAND_DICT:
-        column_id = transform.column_id
-        return f"{df_name}.unpack({_as_literal(column_id)})"
+        column_id = repr(transform.column_id)
+        check = _check_expanded_columns_code(
+            df_name, column_id, f"{df_name}[{column_id}].type().names"
+        )
+        return f"{df_name}\n{check}\n{df_name} = {df_name}.unpack({column_id})"
 
     elif transform.type == TransformType.UNIQUE:
         column_ids = transform.column_ids
