@@ -15,7 +15,7 @@ import {
 } from "vitest";
 import type { z } from "zod";
 import { SetupMocks } from "@/__mocks__/common";
-import { mockModel } from "@/__mocks__/model";
+import { acceptedWrite, mockModel } from "@/__mocks__/model";
 import { initialModeAtom } from "@/core/mode";
 import { store } from "@/core/state/jotai";
 import type { IPluginProps, Setter } from "../../types";
@@ -130,10 +130,6 @@ describe("SliderPlugin", () => {
     });
   };
 
-  function accepted(value: number) {
-    return { status: 200, body: { state: { value } } };
-  }
-
   function modelViews(overrides: Partial<Model> = {}) {
     const model = mockModel({
       id: "m",
@@ -180,6 +176,7 @@ describe("SliderPlugin", () => {
       buttons,
       expectBoth,
       publish,
+      publishWrite: (value: number) => act(() => model.publishWrite({ value })),
       reset,
       connected,
       setValue,
@@ -219,9 +216,16 @@ describe("SliderPlugin", () => {
   });
 
   it("shares step indices across views and submits only the latest queued edit", async () => {
-    const { send, reply, buttons, expectBoth, publish, setValue } =
-      modelViews();
-    send.mockResolvedValueOnce(accepted(3));
+    const {
+      send,
+      reply,
+      buttons,
+      expectBoth,
+      publish,
+      publishWrite,
+      setValue,
+    } = modelViews();
+    send.mockResolvedValueOnce(acceptedWrite({ value: 3 }));
     expectBoth("1");
     fireEvent.click(buttons()[0]);
     expectBoth("3");
@@ -229,15 +233,15 @@ describe("SliderPlugin", () => {
     fireEvent.click(buttons()[0]);
     expectBoth("10");
     expect(send).toHaveBeenCalledOnce();
-    publish(1);
+    publishWrite(1);
     expectBoth("10");
-    await act(async () => reply.resolve(accepted(1)));
+    await act(async () => reply.resolve(acceptedWrite({ value: 1 })));
     expect(send.mock.calls.map(([call]) => call.body)).toEqual([
       { state: { value: 1 } },
       { state: { value: 3 } },
     ]);
     expectBoth("10");
-    publish(3);
+    publishWrite(3);
     publish(2);
     expectBoth("6");
     expect(setValue).not.toHaveBeenCalled();
@@ -263,16 +267,23 @@ describe("SliderPlugin", () => {
   });
 
   it("resumes the latest queued edit after replay and accepts a no-op without a patch", async () => {
-    const { send, reply, buttons, expectBoth, publish, connected } =
-      modelViews();
-    send.mockResolvedValueOnce(accepted(2));
+    const {
+      send,
+      reply,
+      buttons,
+      expectBoth,
+      publish,
+      publishWrite,
+      connected,
+    } = modelViews();
+    send.mockResolvedValueOnce(acceptedWrite({ value: 2 }, false));
     fireEvent.click(buttons()[0]);
     fireEvent.click(buttons()[1]);
     connected(false);
     expectBoth("6");
     expect(buttons()[0]).toBeDisabled();
-    await act(async () => reply.resolve(accepted(1)));
-    publish(1);
+    await act(async () => reply.resolve(acceptedWrite({ value: 1 })));
+    publishWrite(1);
     publish(2);
     expect(send).toHaveBeenCalledOnce();
     await act(async () => {
@@ -292,7 +303,7 @@ describe("SliderPlugin", () => {
     expect(buttons()[0]).toBeDisabled();
     expect(screen.queryByRole("alert")).toBeNull();
     publish(0);
-    await act(async () => reply.resolve(accepted(1)));
+    await act(async () => reply.resolve(acceptedWrite({ value: 1 })));
     expectBoth("1");
     expect(send).toHaveBeenCalledOnce();
   });

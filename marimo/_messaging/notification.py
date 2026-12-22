@@ -19,10 +19,10 @@ from marimo import _loggers as loggers
 from marimo._ast.app_config import _AppConfig
 from marimo._ast.cell import RuntimeStateType
 from marimo._core.protocol import (
+    JsonValue,
     Model,
     ModelId,
     ModelPatch,
-    ModelWriteResponse,
     Revision,
     RunId,
 )
@@ -120,7 +120,7 @@ class ModelPatchedNotification(Notification, tag="model-patched"):
 class ModelWriteResultNotification(Notification, tag="model-write-result"):
     name: ClassVar[str] = "model-write-result"
     write_id: str
-    result: ModelWriteResponse | str
+    result: dict[str, JsonValue] | str
 
 
 class ExecutionNotification(Notification, tag="execution"):

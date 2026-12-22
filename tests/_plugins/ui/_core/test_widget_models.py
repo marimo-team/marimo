@@ -128,7 +128,7 @@ async def test_lazy_slider_lives_with_its_cell(
     loaded = msgspec.convert(response.return_value, type=LoadResponse)
     assert f"data-model-id='{slider.model.id}'" in loaded.html
     reply = await write_model(editor, slider.model.id, {"value": 3})
-    assert reply.result == protocol.ModelWriteResponse(state={"value": 3})
+    assert reply.result == {"value": 3}
     assert not any(
         isinstance(op, ModelRemovedNotification)
         for op in editor.stream.operations
@@ -202,6 +202,7 @@ async def test_only_standalone_sliders_use_models(editor: TestKernel) -> None:
     [
         ("steps=[1, 3, 6]", {"value": 1.5}),
         ("0, 10", {"value": False}),
+        ("0, 10", {"value": 2.5}),
         ("0, 10", {"value": 2, "extra": 3}),
         ("0, 10", {"value": 11}),
         ("0, 10, disabled=True", {"value": 2}),

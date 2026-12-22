@@ -160,7 +160,7 @@ class WidgetModels:
             broadcast_notification(
                 ModelWriteResultNotification(
                     write_id=write_id,
-                    result=protocol.ModelWriteResponse(state=state),
+                    result=state,
                 )
             )
         else:

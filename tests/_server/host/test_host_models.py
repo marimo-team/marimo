@@ -71,12 +71,13 @@ async def test_slider_write_reruns_dependents_with_the_selected_step(
 
         assert (await write(c, model, "invalid", "abc")).status == 400
         assert (await write(c, model, "out-of-range", 3)).status == 400
-        assert (await write(c, model, "unchanged", 1)).status == 200
+        unchanged = await write(c, model, "unchanged", 1)
+        assert unchanged.json() == {"state": {"value": 1}, "patched": False}
         assert slider_model(await read_events(c.app, c.notebook_id)) == model
 
         response = await write(c, model, "move", 2)
         assert response.status == 200, response.body
-        assert response.json() == {"state": {"value": 2}}
+        assert response.json() == {"state": {"value": 2}, "patched": True}
         await wait_for(
             c.events,
             lambda events: any(
@@ -142,7 +143,7 @@ async def test_an_output_keeps_an_unbound_slider_alive(tmp_path: Path) -> None:
         model = slider_model(c.events.records)
         response = await write(c, model, "move", 7.25)
         assert response.status == 200
-        assert response.json() == {"state": {"value": 7.25}}
+        assert response.json() == {"state": {"value": 7.25}, "patched": True}
         await c.edit("output", "42")
         await c.run("output")
         assert (await write(c, model, "stale", 5)).status == 404

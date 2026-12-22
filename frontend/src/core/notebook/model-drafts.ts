@@ -2,7 +2,6 @@
 
 import { idempotencyKey, type WidgetModel } from "@marimo-team/client";
 import type { JsonValue, Model, ModelId } from "@marimo-team/client/protocol";
-import { dequal } from "dequal";
 import { atom } from "jotai/vanilla";
 import type { z } from "zod";
 import { Logger } from "@/utils/Logger";
@@ -65,7 +64,7 @@ export function createModelDrafts({
     changes: Changes;
     requestId: string;
     streamed: boolean;
-    confirmed?: [string, JsonValue | undefined][];
+    patched?: boolean;
   }
   const drafts = atom(new Map<ModelId, Draft>());
 
@@ -136,14 +135,10 @@ export function createModelDrafts({
       if (pending) {
         // Another client can overwrite our patch before the HTTP reply.
         pending.streamed ||= record.requestId === pending.requestId;
-        if (!pending.confirmed || record !== displayed) {
-          return;
-        }
         if (
-          !pending.streamed &&
-          pending.confirmed.some(
-            ([key, value]) => !dequal(record.state[key], value),
-          )
+          pending.patched === undefined ||
+          (pending.patched && !pending.streamed) ||
+          record !== displayed
         ) {
           return;
         }
@@ -173,12 +168,9 @@ export function createModelDrafts({
         if (!result.ok) {
           throw new Error(result.problem.detail ?? result.problem.title);
         }
-        // The host omits unchanged fields from the stream.
-        write.confirmed = Object.entries(result.data.state).filter(
-          ([key, value]) => !dequal(value, record.state[key]),
-        );
+        write.patched = result.data.patched;
       } catch (error) {
-        write.confirmed = [];
+        write.patched = false;
         if (!controller.signal.aborted) {
           Logger.warn("Widget update failed", error);
         }

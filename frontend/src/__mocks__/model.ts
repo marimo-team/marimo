@@ -1,12 +1,16 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import { NotebookClient } from "@marimo-team/client";
-import type { Model } from "@marimo-team/client/protocol";
+import type { Model, ModelWriteResponse } from "@marimo-team/client/protocol";
 import { createStore } from "jotai/vanilla";
 import { vi } from "vitest";
 import { activeModelDraftsAtom, createModelDrafts } from "@/core/notebook";
 import { Deferred } from "@/utils/Deferred";
 import { MockExecutions } from "./executions";
+
+export function acceptedWrite(state: Model["state"], patched = true) {
+  return { status: 200, body: { state, patched } satisfies ModelWriteResponse };
+}
 
 /** Hold the first response so tests can deliver stream updates in either order. */
 export function mockModel(model: Model, store = createStore()) {
@@ -52,6 +56,8 @@ export function mockModel(model: Model, store = createStore()) {
     send,
     reply,
     publish,
+    publishWrite: (state: Model["state"]) =>
+      publish(state, send.mock.lastCall?.[0].headers?.["idempotency-key"]),
     reset: () => store.set(replica.modelsAtom, new Map()),
     connected: (ready: boolean) =>
       store.set(replica.notebookAtom, ready ? notebook : null),

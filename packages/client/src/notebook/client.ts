@@ -50,7 +50,9 @@ export interface WidgetModel<Config, State extends z.ZodRawShape> {
     options?: MutationOptions,
   ): Promise<
     Result<
-      { state: Partial<z.output<WidgetPatch<State>>> },
+      Omit<Protocol.ModelWriteResponse, "state"> & {
+        state: Partial<z.output<WidgetPatch<State>>>;
+      },
       ProblemOf<"model.write">
     >
   >;
@@ -170,7 +172,7 @@ class NotebookOperations {
             state[key] = parsed[key];
           }
         }
-        return { ...result, data: { state } };
+        return { ...result, data: { ...result.data, state } };
       },
     };
   }

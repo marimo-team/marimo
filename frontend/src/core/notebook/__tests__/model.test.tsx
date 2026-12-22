@@ -4,7 +4,7 @@ import { act, renderHook } from "@testing-library/react";
 import { Provider } from "jotai";
 import { expect, expectTypeOf, it, vi } from "vitest";
 import { z } from "zod";
-import { mockModel } from "@/__mocks__/model";
+import { acceptedWrite, mockModel } from "@/__mocks__/model";
 import type { JotaiStore } from "@/core/state/jotai";
 import { useWidgetModel } from "../model";
 
@@ -49,16 +49,14 @@ it("shares a draft across mounts and drops it when the session ends", async () =
   const second = await act(() => mockModel(counter, first.store));
   expect(result.current?.state.count).toBe(0);
   act(() => patch({ count: 3 }));
-  await act(async () =>
-    first.reply.resolve({ status: 200, body: { state: { count: 1 } } }),
-  );
+  await act(async () => first.reply.resolve(acceptedWrite({ count: 1 })));
   expect(first.send).toHaveBeenCalledOnce();
   expect(second.send).not.toHaveBeenCalled();
   expect(result.current?.state.count).toBe(0);
 });
 
 it("keeps untouched fields live while a draft waits for its own patch", async () => {
-  const { store, reply, publish } = mockModel(counter);
+  const { store, reply, publish, publishWrite } = mockModel(counter);
   const { result } = renderCounter(store);
   type Model = NonNullable<typeof result.current>;
   expectTypeOf<Model["state"]>().toEqualTypeOf<
@@ -69,12 +67,10 @@ it("keeps untouched fields live while a draft waits for its own patch", async ()
     .toEqualTypeOf<Partial<Model["state"]>>();
 
   act(() => result.current?.patch({ count: 1 }));
-  await act(async () =>
-    reply.resolve({ status: 200, body: { state: { count: 1 } } }),
-  );
+  await act(async () => reply.resolve(acceptedWrite({ count: 1 })));
   act(() => publish({ count: 0, label: null }));
   expect(result.current?.state).toEqual({ count: 1, label: null });
-  act(() => publish({ count: 1, label: null }));
+  act(() => publishWrite({ count: 1, label: null }));
   act(() => publish({ count: 2, label: "Remote" }));
   expect(result.current?.state).toEqual({ count: 2, label: "Remote" });
 });
@@ -93,42 +89,45 @@ function setupCounter() {
 }
 
 it("keeps a draft when another client writes the same field first", async () => {
-  const { store, reply, publish, send } = mockModel(counter);
+  const { store, reply, publish, publishWrite } = mockModel(counter);
   const { result } = renderCounter(store);
   act(() => result.current?.patch({ count: 1 }));
   act(() => publish({ count: 2, label: "Remote" }, "other"));
-  await act(async () =>
-    reply.resolve({ status: 200, body: { state: { count: 1 } } }),
-  );
+  await act(async () => reply.resolve(acceptedWrite({ count: 1 })));
   expect(result.current?.state).toEqual({ count: 1, label: "Remote" });
-  const requestId = send.mock.calls[0][0].headers?.["idempotency-key"];
-  act(() => publish({ count: 1, label: "Remote" }, requestId));
+  act(() => publishWrite({ count: 1, label: "Remote" }));
   act(() => publish({ count: 3, label: "Remote" }, "other"));
   expect(result.current?.state.count).toBe(3);
 });
 
 it("accepts a later remote edit when our stream event precedes the reply", async () => {
-  const { patch, publish, send, reply, draft } = setupCounter();
+  const { patch, publish, publishWrite, reply, draft } = setupCounter();
   patch({ count: 1 });
-  const requestId = send.mock.calls[0][0].headers?.["idempotency-key"];
-  expect(requestId).toBeTruthy();
-  publish({ count: 1, label: "Initial" }, requestId);
+  publishWrite({ count: 1, label: "Initial" });
   publish(counter.state, "other");
-  reply.resolve({ status: 200, body: { state: { count: 1 } } });
+  reply.resolve(acceptedWrite({ count: 1 }));
   await vi.waitFor(() => expect(draft()).toBeUndefined());
 });
 
-it("clears a no-op write without a stream event", async () => {
-  const { patch, reply, draft } = setupCounter();
-  patch({ count: 0 });
-  reply.resolve({ status: 200, body: { state: { count: 0 } } });
+it("releases queued edits when another client makes our write a no-op", async () => {
+  const { patch, publish, publishWrite, reply, send, draft } = setupCounter();
+  patch({ count: 1 });
+  patch({ label: "Queued" });
+  publish({ count: 1, label: "Initial" }, "other-1");
+  publish({ count: 2, label: "Initial" }, "other-2");
+  send.mockResolvedValueOnce(acceptedWrite({ label: "Queued" }));
+  reply.resolve(acceptedWrite({ count: 1 }, false));
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  expect(draft()).toEqual({ label: "Queued" });
+  expect(send.mock.calls[1][0].body).toEqual({ state: { label: "Queued" } });
+  publishWrite({ count: 2, label: "Queued" });
   await vi.waitFor(() => expect(draft()).toBeUndefined());
 });
 
 it("sends the latest queued edits together", async () => {
-  const { send, reply, publish, patch, draft } = setupCounter();
+  const { send, reply, publishWrite, patch, draft } = setupCounter();
   const next = { count: 3, label: null };
-  send.mockResolvedValueOnce({ status: 200, body: { state: next } });
+  send.mockResolvedValueOnce(acceptedWrite(next));
   patch({ count: 1 });
   patch({ count: 2 });
   patch({ label: null });
@@ -137,20 +136,17 @@ it("sends the latest queued edits together", async () => {
   expect(send).toHaveBeenCalledOnce();
 
   // The queued label is now a no-op. Only count will change on the stream.
-  publish({ count: 1, label: null });
-  reply.resolve({ status: 200, body: { state: { count: 1 } } });
+  publishWrite({ count: 1, label: null });
+  reply.resolve(acceptedWrite({ count: 1 }));
   await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
   expect(send.mock.calls[1][0].body).toEqual({ state: next });
-  publish(next);
+  publishWrite(next);
   await vi.waitFor(() => expect(draft()).toBeUndefined());
 });
 
 it("rolls back only the rejected fields and keeps the queued edit", async () => {
-  const { send, reply, publish, patch, draft } = setupCounter();
-  send.mockResolvedValueOnce({
-    status: 200,
-    body: { state: { label: "Local" } },
-  });
+  const { send, reply, publishWrite, patch, draft } = setupCounter();
+  send.mockResolvedValueOnce(acceptedWrite({ label: "Local" }));
   patch({ count: 4 });
   patch({ label: "Local" });
   reply.resolve({
@@ -166,6 +162,6 @@ it("rolls back only the rejected fields and keeps the queued edit", async () => 
     label: "Local",
   });
   expect(send.mock.calls[1][0].body).toEqual({ state: { label: "Local" } });
-  publish({ count: 0, label: "Local" });
+  publishWrite({ count: 0, label: "Local" });
   await vi.waitFor(() => expect(draft()).toBeUndefined());
 });

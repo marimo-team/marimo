@@ -4671,22 +4671,17 @@ components:
     marimo-slider.data:
       type: object
       properties:
-        debounce:
-          default: false
-          type: boolean
-        disabled:
-          type: boolean
         label:
           type:
             - string
             - "null"
-        orientation:
-          default: horizontal
-          type: string
-          enum:
-            - horizontal
-            - vertical
         start:
+          anyOf:
+            - type: integer
+              minimum: -9007199254740991
+              maximum: 9007199254740991
+            - type: number
+        stop:
           anyOf:
             - type: integer
               minimum: -9007199254740991
@@ -4708,12 +4703,17 @@ components:
                     maximum: 9007199254740991
                   - type: number
             - type: "null"
-        stop:
-          anyOf:
-            - type: integer
-              minimum: -9007199254740991
-              maximum: 9007199254740991
-            - type: number
+        debounce:
+          default: false
+          type: boolean
+        disabled:
+          type: boolean
+        orientation:
+          default: horizontal
+          type: string
+          enum:
+            - horizontal
+            - vertical
         showValue:
           default: false
           type: boolean
@@ -4732,8 +4732,8 @@ components:
       required:
         - label
         - start
-        - steps
         - stop
+        - steps
         - initialValue
     marimo-stat.data:
       type: object

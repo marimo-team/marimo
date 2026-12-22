@@ -390,6 +390,12 @@ class slider(UIElement[Numeric, Numeric]):
                 raise ValueError("Invalid slider step index")
         elif not self.start <= value <= self.stop:
             raise ValueError("Slider value out of bounds")
+        elif (
+            self._dtype is int
+            and isinstance(value, float)
+            and not value.is_integer()
+        ):
+            raise ValueError("Expected an integer slider value")
 
     def _convert_value(self, value: Numeric) -> Numeric:
         if self._mapping is not None:
