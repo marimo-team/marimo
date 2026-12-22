@@ -87,7 +87,7 @@ marimo_markdown_converter = "marimo._utils.docs:MarkdownConverter"
 
 [project.optional-dependencies]
 sql = [
-    "duckdb>=1.0.0",           # SQL cells
+    "duckdb>=1.1.0",           # SQL cells
     "polars[pyarrow]>=1.9.0",  # SQL output back in Python
     "sqlglot[c]>=30.11.0; python_version < '3.15'",
     "sqlglot[c]>=30.23.0; python_version >= '3.15'",
@@ -140,7 +140,7 @@ dev = [
     "opentelemetry-exporter-otlp-proto-grpc~=1.28.0",
     # For SQL. duckdb has no cp315 wheels as of 2026-10; drop the marker when
     # published.
-    "duckdb>=1.0.0; python_version < '3.15'",
+    "duckdb>=1.1.0; python_version < '3.15'",
     "sqlglot>=30.11.0; python_version < '3.15'",
     "sqlglot>=30.23.0; python_version >= '3.15'",
     # Stubs for optional dataframe backends
@@ -217,7 +217,7 @@ test-optional = [
     "geopandas>=1.1.0",
     # Ibis 12 needs DuckDB 1.x; remove after a compatible Ibis release.
     # https://github.com/ibis-project/ibis/issues/12196
-    "duckdb>=1.0.0,<2",
+    "duckdb>=1.1.0,<2",
     "ibis-framework[duckdb]>=10.3.0",
     # For testing mo.image
     # 12.3 is the first release with cp315 wheels.
@@ -260,7 +260,7 @@ typecheck = [
     "panel>=1.5.3",
     "polars>=1.9.0",
     "pytest>=9.1.1",
-    "duckdb>=1.0.0",
+    "duckdb>=1.1.0",
     "narwhals>=2.29.0",
     "matplotlib>=3.8.0",
     "sqlglot>=30.11.0; python_version < '3.15'",
