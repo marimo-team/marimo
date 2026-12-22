@@ -29,7 +29,7 @@ from marimo._output.hypertext import is_non_interactive
 from marimo._output.mime import MIME
 from marimo._output.rich_help import mddoc
 from marimo._plugins.core.web_component import JSONType
-from marimo._plugins.ui._core.ui_element import UIElement
+from marimo._plugins.ui._core.ui_element import InitializationArgs, UIElement
 from marimo._plugins.ui._impl.charts.altair_transformer import _to_marimo_arrow
 from marimo._plugins.ui._impl.dataframes.transforms.apply import (
     apply_transforms_to_df,
@@ -1047,6 +1047,19 @@ class table(
             ),
         )
 
+    def _initialize(
+        self,
+        initialization_args: InitializationArgs[
+            list[str] | list[int] | list[dict[str, Any]],
+            list[JSONType] | IntoDataFrame | list[TableCell],
+        ],
+    ) -> None:
+        # Clones skip __init__ and need a cache bound to their own manager.
+        self._apply_filters_query_sort_cached = functools.lru_cache(maxsize=2)(
+            self._apply_filters_query_sort
+        )
+        super()._initialize(initialization_args)
+
     @property
     def data(self) -> TableData:
         """Get the original table data.
@@ -1524,25 +1537,11 @@ class table(
             format=data_format,
         )
 
-    @functools.lru_cache(maxsize=1)  # noqa: B019
-    def _apply_filters_query_sort_cached(
-        self,
-        filters: FilterGroup | None,
-        query: str | None,
-        sort: tuple[SortArgs, ...] | None,
-    ) -> TableManager[Any]:
-        """Cached version that expects hashable arguments."""
-        return self._apply_filters_query_sort(
-            filters,
-            query,
-            list(sort) if sort else None,
-        )
-
     def _apply_filters_query_sort(
         self,
         filters: FilterGroup | None,
         query: str | None,
-        sort: list[SortArgs] | None,
+        sort: tuple[SortArgs, ...] | None,
     ) -> TableManager[Any]:
         result = self._manager
 
@@ -1862,16 +1861,13 @@ class table(
         if not args.query and not args.sort and not args.filters:
             result = self._manager
         else:
+            sort = tuple(args.sort) if args.sort else None
             filter_function = (
                 self._apply_filters_query_sort_cached
-                if is_hashable(args.filters, args.query, args.sort)
+                if is_hashable(args.filters, args.query, sort)
                 else self._apply_filters_query_sort
             )
-            result = filter_function(
-                args.filters,
-                args.query,
-                tuple(args.sort) if args.sort else None,  # type: ignore
-            )
+            result = filter_function(args.filters, args.query, sort)
 
         # Save the manager to be used for selection
         self._searched_manager = result
