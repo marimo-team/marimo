@@ -17,6 +17,7 @@ from narwhals.stable.v2.typing import IntoDataFrameT, IntoLazyFrameT
 
 from marimo import _loggers
 from marimo._data.models import BinValue, ColumnStats, ExternalDataType
+from marimo._dependencies.dependencies import DependencyManager
 from marimo._output.data.data import sanitize_json_bigint
 from marimo._plugins.ui._impl.tables.format import (
     FormatMapping,
@@ -188,6 +189,24 @@ class NarwhalsTableManager(
         # If this call comes from a subclass, we need to call the constructor
         # of the subclass with the native data.
         return self.__class__(data.to_native())
+
+    def to_arrow_ipc(self) -> bytes:
+        if not self.data.implementation.is_pyarrow():
+            raise NotImplementedError("Arrow format not supported")
+        if not DependencyManager.pyarrow.has():
+            raise NotImplementedError(
+                "pyarrow is required for Arrow serialization"
+            )
+
+        import pyarrow as pa
+
+        table = self.as_frame().to_arrow()
+        out = io.BytesIO()
+        options = pa.ipc.IpcWriteOptions(unify_dictionaries=True)
+        # Embedded column charts identify Arrow by the IPC file signature.
+        with pa.ipc.new_file(out, table.schema, options=options) as writer:
+            writer.write_table(table)
+        return out.getvalue()
 
     def to_csv_str(
         self,

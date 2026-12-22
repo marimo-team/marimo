@@ -38,6 +38,7 @@ from marimo._plugins.ui._impl.table import (
 from marimo._plugins.ui._impl.tables.default_table import DefaultTableManager
 from marimo._plugins.ui._impl.tables.selection import INDEX_COLUMN_NAME
 from marimo._plugins.ui._impl.tables.table_manager import TableCell
+from marimo._plugins.ui._impl.tables.utils import get_table_manager
 from marimo._plugins.ui._impl.utils.dataframe import TableData
 from marimo._runtime.functions import EmptyArgs
 from marimo._runtime.runtime import Kernel
@@ -3089,6 +3090,27 @@ def test_get_data_url_values() -> None:
     df = _convert_data_bytes_to_pandas_df(response.data_url, response.format)
     expected_df = pd.DataFrame({"value": [2]})
     assert_frame_equal(df, expected_df)
+
+
+@pytest.mark.requires("pyarrow")
+def test_pyarrow_chart_data_roundtrip() -> None:
+    import pyarrow as pa
+
+    data = pa.table(
+        {
+            "when": pa.array(
+                [0, None], type=pa.timestamp("us", tz="America/New_York")
+            ),
+            "count": pa.array([7, None], type=pa.int16()),
+        }
+    )
+    url, data_format = ui.table._to_chart_data_url(get_table_manager(data))
+
+    assert data_format == "arrow"
+    _, payload = from_data_uri(url)
+    assert payload.startswith(b"ARROW1")
+    restored = pa.ipc.open_file(payload).read_all()
+    assert restored.equals(data, check_metadata=True)
 
 
 def test_default_table_page_size():
