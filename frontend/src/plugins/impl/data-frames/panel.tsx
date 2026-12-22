@@ -62,6 +62,7 @@ import {
 } from "./schema";
 import type { ColumnDataTypes } from "./types";
 import { getEffectiveColumns } from "./utils/getEffectiveColumns";
+import { getSchemaForOperator } from "./utils/operators";
 
 export interface TransformPanelHandle {
   submit: () => void;
@@ -92,28 +93,45 @@ export const TransformPanel: React.FC<Props> = ({
   lazy,
   ref,
 }) => {
+  const schema = useMemo(
+    () =>
+      TransformationsSchema.superRefine((values, ctx) => {
+        // Decimal operands must stay valid as text, without numeric coercion.
+        values.transforms.forEach((transform, index) => {
+          if (transform.type !== "filter_rows") {
+            return;
+          }
+          const types = getEffectiveColumns(columns, columnTypesPerStep, index);
+          transform.where.forEach((condition, row) => {
+            const dtype = types.get(condition.column_id);
+            if (dtype !== "decimal") {
+              return;
+            }
+            const [operand] = getSchemaForOperator(dtype, condition.operator);
+            if (operand && !operand.safeParse(condition.value).success) {
+              ctx.addIssue({
+                code: "custom",
+                path: ["transforms", index, "where", row, "value"],
+                message: "Enter a decimal number.",
+              });
+            }
+          });
+        });
+      }),
+    [columns, columnTypesPerStep],
+  );
   const form = useForm<z.infer<typeof TransformationsSchema>>({
-    resolver: zodResolver(TransformationsSchema),
+    resolver: zodResolver(schema),
     defaultValues: initialValue,
     mode: "onChange",
     reValidateMode: "onChange",
   });
   const { handleSubmit, watch, control, formState } = form;
 
-  const onSubmit = useEvent((values: z.infer<typeof TransformationsSchema>) => {
-    onChange(values);
-  });
-
-  const onInvalidSubmit = useEvent(
-    (values: z.infer<typeof TransformationsSchema>) => {
-      onInvalidChange(values);
-    },
-  );
-
   const handleApply = useEvent(() => {
     handleSubmit(
       (values) => {
-        onSubmit(values);
+        onChange(values);
         // Reset dirty state by setting current values as new default
         // Use keepValues to avoid re-initializing field arrays
         if (lazy) {
@@ -121,7 +139,7 @@ export const TransformPanel: React.FC<Props> = ({
         }
       },
       () => {
-        onInvalidSubmit(form.getValues());
+        onInvalidChange(form.getValues());
       },
     )();
   });
@@ -130,7 +148,7 @@ export const TransformPanel: React.FC<Props> = ({
     return {
       submit: handleApply,
     };
-  }, []);
+  }, [handleApply]);
 
   useEffect(() => {
     // If lazy, do not auto-submit on input changes
@@ -164,7 +182,7 @@ export const TransformPanel: React.FC<Props> = ({
 
   const effectiveColumns = useMemo(() => {
     return getEffectiveColumns(columns, columnTypesPerStep, selectedTransform);
-  }, [columns, transforms, selectedTransform]);
+  }, [columns, columnTypesPerStep, selectedTransform]);
 
   const handleAddTransform = (transform: z.ZodType) => {
     const next: TransformType = getDefaults(

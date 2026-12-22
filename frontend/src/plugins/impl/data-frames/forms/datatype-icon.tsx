@@ -19,6 +19,7 @@ export const DataTypeIcon: React.FC<Props> = ({ type }) => {
       type.startsWith("float") ||
       type.startsWith("uint") ||
       type.startsWith("number") ||
+      type === "decimal" ||
       type.startsWith("complex")
     ) {
       return <BinaryIcon size={14} />;

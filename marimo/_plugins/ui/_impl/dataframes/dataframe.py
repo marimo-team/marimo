@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import sys
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -308,7 +309,10 @@ class dataframe(UIElement[dict[str, Any], DataFrameType]):
         unique_values = self._manager.get_unique_column_values(args.column)
         if len(unique_values) <= LIMIT:
             return GetColumnValuesResponse(
-                values=sorted(unique_values, key=str),
+                values=[
+                    str(v) if isinstance(v, Decimal) else v
+                    for v in sorted(unique_values, key=str)
+                ],
                 too_many_values=False,
             )
         else:

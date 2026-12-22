@@ -411,22 +411,29 @@ const ColumnFilterForm = <T extends FieldValues>({
 
   const columnRenderer = columnIdRenderer<T>();
   const children = [
-    renderZodSchema({
-      schema: columnIdSchema,
-      form,
-      path: `${path}.column_id` as Path<T>,
-      renderers: [columnRenderer],
-    }),
+    <React.Fragment key="column">
+      {renderZodSchema({
+        schema: columnIdSchema,
+        form,
+        path: `${path}.column_id` as Path<T>,
+        renderers: [columnRenderer],
+      })}
+    </React.Fragment>,
   ];
 
-  // When column ID changes, get the new dtype and reset the operator
+  const previousColumn = React.useRef(columnId);
   useEffect(() => {
     const dtype = columns.get(columnId);
+    const previousDtype = columns.get(previousColumn.current);
+    previousColumn.current = columnId;
     const operators = getOperatorForDtype(dtype);
 
     const currentOperator = form.getValues(`${path}.operator`);
     if (!operators.includes(currentOperator)) {
       form.setValue(`${path}.operator`, operators[0]);
+      form.setValue(`${path}.value`, undefined);
+    } else if ((previousDtype === "decimal") !== (dtype === "decimal")) {
+      // Decimal inputs use text even when the operator is numeric.
       form.setValue(`${path}.value`, undefined);
     }
   }, [columnId, columns, form, path]);

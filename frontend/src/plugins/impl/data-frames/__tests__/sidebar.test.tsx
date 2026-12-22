@@ -1,13 +1,68 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { useState } from "react";
 import { expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Sidebar, TransformPanel } from "../panel";
 import { type TransformType, TransformTypeSchema } from "../schema";
+import type { ColumnId } from "../types";
 
 const transform: TransformType = { type: "select_columns", column_ids: [] };
+
+it("submits exact filter text when decimal metadata arrives after the form opens", async () => {
+  const onChange = vi.fn();
+  const onInvalidChange = vi.fn();
+  const props = {
+    columns: new Map([["amount" as ColumnId, "number"]]),
+    initialValue: {
+      transforms: [
+        TransformTypeSchema.parse({
+          type: "filter_rows",
+          where: [{ column_id: "amount", operator: "==", value: 1 }],
+        }),
+      ],
+    },
+    onChange,
+    onInvalidChange,
+    lazy: false,
+    getColumnValues: async () => ({ values: [], too_many_values: false }),
+  };
+  const { rerender } = render(
+    <TooltipProvider>
+      <TransformPanel {...props} />
+    </TooltipProvider>,
+  );
+  rerender(
+    <TooltipProvider>
+      <TransformPanel
+        {...props}
+        columnTypesPerStep={[
+          [["amount", ["number", "Decimal(precision=18, scale=17)"]]],
+        ]}
+      />
+    </TooltipProvider>,
+  );
+  const input = screen.getByRole("textbox");
+  const value = "1.12345678901234567";
+  fireEvent.change(input, { target: { value } });
+  await waitFor(() =>
+    expect(onChange.mock.lastCall?.[0]).toMatchObject({
+      transforms: [{ where: [{ column_id: "amount", operator: "==", value }] }],
+    }),
+  );
+  onChange.mockClear();
+  onInvalidChange.mockClear();
+  fireEvent.change(input, { target: { value: "" } });
+  await waitFor(() => expect(onInvalidChange).toHaveBeenCalled());
+  expect(onChange).not.toHaveBeenCalled();
+});
 
 it("selects and deletes transforms through independent buttons", () => {
   const onSelect = vi.fn();

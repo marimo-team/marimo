@@ -4,6 +4,7 @@ from __future__ import annotations
 import abc
 import datetime
 from dataclasses import dataclass
+from decimal import Decimal
 from enum import Enum
 from typing import Any, Generic, Literal, TypeVar, Union
 
@@ -66,7 +67,17 @@ class TransformType(Enum):
     PIVOT = "pivot"
 
 
-RangeBound = int | float | str | datetime.date | datetime.time
+RangeBound = int | float | Decimal | str | datetime.date | datetime.time
+
+
+def ibis_decimal_literal(value: Decimal) -> tuple[str, str]:
+    # Ibis defaults to scale 3. The column scale can also round a filter bound.
+    scale = max(0, -int(value.as_tuple().exponent))
+    precision = max(0, value.adjusted() + 1) + scale
+    # Use fixed-point text for Decimal256 and smaller. Do not expand an
+    # arbitrary exponent from user input into a string of zeros.
+    text = format(value, "f") if precision <= 76 else str(value)
+    return text, f"decimal({precision}, {scale})"
 
 
 @dataclass(frozen=True)
@@ -80,6 +91,8 @@ _INVERSE_COMPARISON: dict[Operator, Operator] = {
     "!=": "==",
     "equals": "does_not_equal",
     "does_not_equal": "equals",
+    "in": "not_in",
+    "not_in": "in",
     ">": "<=",
     "<": ">=",
     ">=": "<",

@@ -4,6 +4,7 @@ import csv
 import datetime
 import io
 import json
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 from unittest.mock import Mock, patch
 
@@ -52,6 +53,48 @@ if HAS_DEPS:
 else:
     pd = Mock()
     pl = Mock()
+
+
+def test_decimal_filter_inputs() -> None:
+    pandas = pytest.importorskip("pandas")
+    texts = ["1.12345678901234567", "1.12345678901234568"]
+    df = pandas.DataFrame({"amount": [Decimal(s) for s in texts]})
+    widget = ui.dataframe(df)
+    response = widget._get_dataframe(EmptyArgs())
+    assert response.column_types_per_step == [
+        [("amount", ("number", "Decimal"))]
+    ]
+    choices = widget._get_column_values(GetColumnValuesArgs(column="amount"))
+    assert choices.values == texts
+
+
+def test_decimal_filter_after_leading_nulls() -> None:
+    pandas = pytest.importorskip("pandas")
+    value = "1.12345678901234567"
+    df = pandas.DataFrame({"amount": [None] * 101 + [Decimal(value)]})
+    widget = ui.dataframe(df)
+    widget._update(
+        {
+            "transforms": [
+                {
+                    "type": "filter_rows",
+                    "operation": "keep_rows",
+                    "where": [
+                        {
+                            "column_id": "amount",
+                            "operator": "==",
+                            "value": value,
+                        }
+                    ],
+                }
+            ]
+        }
+    )
+    assert isinstance(widget.value, pandas.DataFrame)
+    pandas.testing.assert_frame_equal(widget.value, df.tail(1))
+    assert widget._get_dataframe(EmptyArgs()).column_types_per_step[0] == [
+        ("amount", ("number", "Decimal"))
+    ]
 
 
 @pytest.mark.parametrize("backend", ["pyarrow", "duckdb"])
