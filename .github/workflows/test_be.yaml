@@ -204,7 +204,7 @@ jobs:
           - polars: "1.x"
             requirement: "polars>=1.32.2,<2"
           - polars: "2.x"
-            requirement: "polars>=2,<3"
+            requirement: "polars>=2,<3,geopolars>=0.1.0"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -229,6 +229,9 @@ jobs:
             tests/_plugins/ui/_impl/dataframes \
             tests/_plugins/ui/_impl/tables \
             tests/_plugins/ui/_impl/test_table.py \
+            tests/_plugins/ui/_impl/test_export_metadata.py \
+            tests/_plugins/ui/_impl/test_geoparquet_export.py \
+            tests/_plugins/ui/_impl/test_geojson_export.py \
             tests/_output/formatters/test_formatters.py \
             tests/_sql \
             tests/_utils/test_narwhals_utils.py \

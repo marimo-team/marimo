@@ -21,6 +21,12 @@ from marimo._plugins.ui._impl.tables.format import (
     FormatMapping,
     format_value,
 )
+from marimo._plugins.ui._impl.tables.geometry import (
+    GeometryColumnInfo,
+    GeometryEncoding,
+    format_geometry_cell,
+    polars_geometry_values,
+)
 from marimo._plugins.ui._impl.tables.narwhals_table import NarwhalsTableManager
 from marimo._plugins.ui._impl.tables.table_manager import (
     FieldType,
@@ -126,6 +132,27 @@ class PolarsTableManagerFactory(TableManagerFactory):
                     ]
                 ).struct.rename_fields([field.name for field in dtype.fields])
             return expression
+
+        def geometry_preview(
+            column: pl.Series, info: GeometryColumnInfo
+        ) -> pl.Series | pl.Expr:
+            try:
+                values = polars_geometry_values(column, info)
+            except (ImportError, pl.exceptions.PolarsError):
+                # Some native layouts (such as boxes) have no WKT.
+                return (
+                    pl.when(column.is_not_null())
+                    .then(pl.lit(f"<{info.external_type}>"))
+                    .alias(column.name)
+                )
+            encoding: GeometryEncoding = (
+                "wkb" if info.encoding == "wkb" else "wkt"
+            )
+            return pl.Series(
+                column.name,
+                [format_geometry_cell(value, encoding) for value in values],
+                dtype=pl.String,
+            )
 
         class PolarsTableManager(
             NarwhalsTableManager[pl.DataFrame, pl.LazyFrame]
@@ -295,6 +322,11 @@ class PolarsTableManagerFactory(TableManagerFactory):
                     return result.to_dicts()
 
                 result = self.apply_formatting(format_mapping).collect()
+                if self._geometry_columns:
+                    result = result.with_columns(
+                        geometry_preview(result[name], info)
+                        for name, info in self._geometry_columns.items()
+                    )
                 try:
                     for column in result.get_columns():
                         dtype = column.dtype
@@ -398,7 +430,10 @@ class PolarsTableManagerFactory(TableManagerFactory):
 
                 _data = self.collect()
                 for col in _data.columns:
-                    if col in format_mapping:
+                    if (
+                        col in format_mapping
+                        and col not in self._geometry_columns
+                    ):
                         _data = _data.with_columns(
                             pl.Series(
                                 col,
@@ -419,6 +454,8 @@ class PolarsTableManagerFactory(TableManagerFactory):
 
                 expressions: list[pl.Expr] = []
                 for column, dtype in self.schema.items():
+                    if column in self._geometry_columns:
+                        continue
                     expr = pl.col(column)
                     if dtype == pl.List(pl.Utf8):
                         expressions.append(expr.list.contains(query.lower()))

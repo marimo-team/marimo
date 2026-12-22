@@ -14,6 +14,7 @@ from marimo._plugins.ui._impl.tables.geometry import (
     GeometryColumnInfo,
     GeometryEncoding,
     arrow_storage_field,
+    polars_geometry_values,
 )
 from marimo._plugins.ui._impl.tables.narwhals_table import (
     NarwhalsTableManager,
@@ -321,6 +322,13 @@ def _describe_export_source(manager: TableManager[Any]) -> _ExportSource:
             )
             for name in ("parquet", "geojson")
         }
+
+    if (
+        source.implementation.is_polars()
+        and not formats["parquet"].available
+        and manager.supports_download()
+    ):
+        formats["native_parquet"] = ExportFormatEligibility(available=True)
 
     default = (
         primary
@@ -1202,7 +1210,32 @@ def prepare_geometry_text_export(
         return _prepare_pandas_export(manager, geometry_columns)
     if frame.implementation.is_pyarrow():
         return _prepare_arrow_export(manager, geometry_columns)
+    if frame.implementation.is_polars():
+        return _prepare_polars_export(manager, geometry_columns)
     return manager
+
+
+def _prepare_polars_export(
+    manager: NarwhalsTableManager[Any, Any],
+    geometry_columns: dict[str, GeometryColumnInfo],
+) -> TableManager[Any]:
+    import polars as pl
+
+    native = manager.as_frame().to_native()
+    columns: list[pl.Series] = []
+    for name, info in geometry_columns.items():
+        try:
+            values = polars_geometry_values(native[name], info)
+        except (ImportError, pl.exceptions.PolarsError) as exc:
+            raise GeometryExportError(
+                "unsupported_representation",
+                f"Cannot export {name!r} ({info.external_type}) as geometry text.",
+                column=name,
+            ) from exc
+        if info.encoding == "wkb":
+            values = values.bin.encode("hex")
+        columns.append(values)
+    return _with_native_data(manager, native.with_columns(columns))
 
 
 def _prepare_pandas_export(

@@ -1711,6 +1711,80 @@ def _assert_complete_geometry_rows(
         assert by_label["null"] == ""
 
 
+@pytest.mark.requires("polars")
+def test_polars_geometry_without_geopolars(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sys
+
+    import polars as pl
+
+    from tests._plugins.ui._impl.tables.geometry_fixtures import WKB_POINT_1_2
+
+    if not hasattr(pl, "Extension"):
+        pytest.skip("Polars extension types are unavailable")
+
+    monkeypatch.setitem(sys.modules, "geopolars", None)
+    storage = pl.DataFrame(
+        {
+            "point": [{"x": 1.0, "y": 2.0}, None],
+            "wkt": ["POINT (1 2)", None],
+            "wkb": [WKB_POINT_1_2, None],
+        }
+    )
+    source = storage.select(
+        pl.col(name).ext.to(pl.Extension(f"geoarrow.{name}", dtype))
+        for name, dtype in storage.schema.items()
+    )
+    first, second = json.loads(ui.table(source)._component_args["data"])
+    assert first["point"] == "<geoarrow.point>"
+    assert first["wkt"] == "POINT (1 2)"
+    assert first["wkb"] == "<geometry, 21 B>"
+    assert all(second[name] is None for name in source.columns)
+    assert _download_text_rows(ui.table(source.drop("point")), "json") == [
+        {"wkt": "POINT (1 2)", "wkb": WKB_POINT_1_2.hex()},
+        {"wkt": None, "wkb": None},
+    ]
+
+
+@pytest.mark.requires("geopolars")
+@pytest.mark.parametrize("format_type", TEXT_DOWNLOAD_FORMATS)
+def test_download_geopolars_geometry_as_complete_text(
+    format_type: str,
+) -> None:
+    from tests._plugins.ui._impl.tables import geometry_fixtures as fixtures
+
+    source = fixtures.geopolars_frame()
+    first, second = _download_text_rows(ui.table(source), format_type)
+    assert first["point"] == "POINT(1 2)"
+    assert first["polygon"] == first["wkt"] == source["wkt"].ext.storage()[0]
+    assert first["wkb"] == fixtures.WKB_POINT_1_2.hex()
+    expected_null = None if format_type == "json" else ""
+    assert all(
+        second[k] == expected_null for k in ("point", "polygon", "wkt", "wkb")
+    )
+
+
+@pytest.mark.requires("geopolars")
+def test_geopolars_box_has_preview_but_no_lossy_text_download() -> None:
+    import geopolars as geo
+    import polars as pl
+
+    table = ui.table(
+        pl.select(
+            geo.box(pl.lit(0), pl.lit(1), pl.lit(2), pl.lit(3)).alias("bounds")
+        )
+    )
+    assert (
+        json.loads(table._component_args["data"])[0]["bounds"]
+        == "<geoarrow.box>"
+    )
+    response = table._download_as(DownloadAsArgs(format="csv"))
+    assert not response.url
+    assert response.code == "unsupported_representation"
+    assert response.column == "bounds"
+
+
 @pytest.mark.requires("geopandas")
 @pytest.mark.parametrize("format_type", TEXT_DOWNLOAD_FORMATS)
 def test_download_geopandas_geometry_as_complete_text(

@@ -1,7 +1,7 @@
 # Copyright 2026 Marimo. All rights reserved.
 """Geometry fixture corpus for table-manager characterization tests.
 
-One factory function per fixture. Geo sources cover GeoPandas, GeoArrow
+One factory function per fixture. Geo sources cover GeoPandas, GeoPolars, GeoArrow
 (WKB and WKT), DuckDB spatial, and ibis. False-positive fixtures look
 like geometry but must never be detected as geometry. Ordinary data
 feeds the ordinary-table payload baselines.
@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     import duckdb as duckdb_mod
     import geopandas as gpd_mod
     import ibis as ibis_mod
+    import polars as pl_mod
     import pyarrow as pa_mod
 
 # WKB for POINT (1 2), little-endian.
@@ -33,6 +34,30 @@ WKB_POINT_1_2 = bytes.fromhex("0101000000000000000000f03f0000000000000040")
 
 # Two valid H3 cell ids (resolution 10), stored as plain uint64 ints.
 H3_CELLS = [0x8A2A1072B59FFFF, 0x8A2A1072B597FFF]
+
+
+def geopolars_frame() -> pl_mod.DataFrame:
+    import geopolars as geo
+    import polars as pl
+
+    ring = ",".join(f"{i} 0" for i in range(120))
+    return (
+        pl.DataFrame(
+            {
+                "id": [1, 2],
+                "point": ["POINT (1 2)", None],
+                "polygon": [f"POLYGON (({ring},119 1,0 1,0 0))", None],
+            }
+        )
+        .with_columns(
+            geo.from_wkt("point", geo.PointXY, crs="EPSG:3857"),
+            geo.from_wkt("polygon", geo.PolygonXY, crs="EPSG:3857"),
+        )
+        .with_columns(
+            geo.to_wkt("polygon").alias("wkt"),
+            geo.to_wkb("point").alias("wkb"),
+        )
+    )
 
 
 # --- GeoPandas ---------------------------------------------------------

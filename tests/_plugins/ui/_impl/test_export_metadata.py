@@ -376,6 +376,17 @@ def test_ordinary_metadata_needs_no_geospatial_packages(widget: Any) -> None:
         }
 
 
+@pytest.mark.requires("geopolars")
+def test_polars_geometry_keeps_native_parquet_without_geopandas(
+    widget: Any,
+) -> None:
+    subject = widget(fixtures.geopolars_frame())
+    with patch.object(DependencyManager.geopandas, "has", return_value=False):
+        metadata = subject._get_export_metadata(EmptyArgs())
+    assert metadata.formats["native_parquet"].available
+    assert not metadata.formats["parquet"].available
+
+
 @pytest.mark.requires("geopandas")
 def test_table_metadata_includes_columns_outside_the_preview() -> None:
     subject = ui.table(
@@ -405,6 +416,7 @@ def test_dataframe_metadata_follows_transformed_columns() -> None:
     "payload",
     [
         {"format": "parquet"},
+        {"format": "parquet", "native_parquet": True},
         {"format": "parquet", "geometry_column": "geom_b"},
         {"format": "csv", "options": {"separator": ";"}},
     ],
@@ -414,6 +426,7 @@ def test_download_request_accepts_optional_geometry(
 ) -> None:
     parsed = parse_raw(payload, DownloadAsArgs)
     assert parsed.geometry_column == payload.get("geometry_column")
+    assert parsed.native_parquet is payload.get("native_parquet", False)
     assert parsed.format == payload["format"]
 
 

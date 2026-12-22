@@ -384,7 +384,10 @@ class dataframe(UIElement[dict[str, Any], DataFrameType]):
             ValueError: If format is not supported.
         """
         df = self._value
-        if args.format in ("parquet", "geojson"):
+        native_parquet = (
+            isinstance(args, DownloadAsArgs) and args.native_parquet
+        )
+        if args.format in ("parquet", "geojson") and not native_parquet:
             full_manager = get_table_manager(df)
             manager = (
                 full_manager
@@ -414,6 +417,7 @@ class dataframe(UIElement[dict[str, Any], DataFrameType]):
                 options=options,
                 filename=bound_filename,
                 geometry_column=args.geometry_column,
+                native_parquet=native_parquet,
             )
         except GeometryExportError as e:
             return DownloadAsResponse(

@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     import duckdb
     import narwhals.stable.v2 as nw
     import pandas as pd
+    import polars as pl
     import pyarrow as pa
 
 LOGGER = _loggers.marimo_logger()
@@ -45,6 +46,8 @@ def find_geometry_columns(
     try:
         if frame.implementation.is_pandas():
             return _pandas_geometry_columns(frame.to_native())
+        if frame.implementation.is_polars():
+            return _polars_geometry_columns(frame.to_native())
         if frame.implementation.is_pyarrow():
             return _pyarrow_geometry_columns(frame.to_native())
         if frame.implementation.is_duckdb():
@@ -111,6 +114,43 @@ def arrow_storage_field(field: pa.Field[Any]) -> pa.Field[Any]:
     return field.with_type(extension.storage_type).with_metadata(metadata)
 
 
+def _geometry_extension(name: str) -> GeometryColumnInfo | None:
+    encoding: GeometryEncoding
+    if name in _WKB_EXTENSION_NAMES:
+        encoding = "wkb"
+    elif name == _WKT_EXTENSION_NAME:
+        encoding = "wkt"
+    elif name.startswith(_GEOARROW_PREFIX):
+        encoding = "other"
+    else:
+        return None
+    return GeometryColumnInfo(encoding=encoding, external_type=name)
+
+
+def _polars_geometry_columns(
+    native: pl.DataFrame | pl.LazyFrame,
+) -> dict[str, GeometryColumnInfo]:
+    infos: dict[str, GeometryColumnInfo] = {}
+    for name, dtype in native.collect_schema().items():
+        ext_name = getattr(dtype, "ext_name", None)
+        if ext_name is not None and (info := _geometry_extension(ext_name())):
+            infos[name] = info
+    return infos
+
+
+def polars_geometry_values(
+    column: pl.Series, info: GeometryColumnInfo
+) -> pl.Series:
+    """Return plain WKB or WKT without changing the source column."""
+    if info.encoding in ("wkb", "wkt"):
+        return column.ext.storage()
+
+    import geopolars as geo  # type: ignore[import-not-found,import-untyped,unused-ignore]
+    import polars as pl
+
+    return pl.select(geo.to_wkt(column).ext.storage()).to_series()
+
+
 def _pyarrow_geometry_columns(
     native: pa.Table,
 ) -> dict[str, GeometryColumnInfo]:
@@ -124,21 +164,8 @@ def _pyarrow_geometry_columns(
         raw_name = metadata.get(b"ARROW:extension:name")
         if raw_name is None:
             continue
-        extension_name = raw_name.decode()
-        encoding: GeometryEncoding
-        if extension_name in _WKB_EXTENSION_NAMES:
-            encoding = "wkb"
-        elif extension_name == _WKT_EXTENSION_NAME:
-            encoding = "wkt"
-        elif extension_name.startswith(_GEOARROW_PREFIX):
-            # Other geoarrow.* types (e.g. point) are geometry for typing only.
-            encoding = "other"
-        else:
-            # Non-geo Arrow extensions (e.g. arrow.uuid) stay ordinary columns.
-            continue
-        infos[field.name] = GeometryColumnInfo(
-            encoding=encoding, external_type=extension_name
-        )
+        if info := _geometry_extension(raw_name.decode()):
+            infos[field.name] = info
     return infos
 
 

@@ -12,6 +12,7 @@ from marimo._output.mime import MIME
 from marimo._plugins.core.web_component import JSONType
 from marimo._plugins.ui._impl.tables.geometry_export import (
     GeometryExportError,
+    get_export_metadata,
     prepare_geometry_text_export,
     serialize_geojson,
     serialize_geoparquet,
@@ -179,6 +180,7 @@ def download_as(
     options: DownloadOptions | None = None,
     filename: str | None = None,
     geometry_column: str | None = None,
+    native_parquet: bool = False,
 ) -> tuple[str, str]:
     """Download the table data in the specified format.
 
@@ -195,6 +197,8 @@ def download_as(
             downloaded file. Defaults to None, which uses a random filename.
         geometry_column (str | None, optional): Primary geometry requested
             for a geometry-aware format. Defaults to None.
+        native_parquet (bool, optional): Explicit request for ordinary
+            Parquet from a geometry table. Defaults to False.
 
     Returns:
         tuple: (url, user-facing filename with extension) for the downloaded file.
@@ -212,7 +216,28 @@ def download_as(
         allowed = ", ".join(map(repr, _EXPORT_FORMATS))
         raise ValueError(f"format must be one of {allowed}.")
 
-    if ext in ("csv", "tsv", "json"):
+    artifact = None
+    if native_parquet:
+        eligibility = get_export_metadata(manager).formats.get(
+            "native_parquet"
+        )
+        if (
+            ext != "parquet"
+            or geometry_column is not None
+            or eligibility is None
+            or not eligibility.available
+        ):
+            raise GeometryExportError(
+                "unsupported_representation",
+                "Ordinary Parquet is unavailable for this export.",
+            )
+    elif ext == "parquet":
+        artifact = serialize_geoparquet(manager, geometry_column)
+    elif ext == "geojson":
+        artifact = serialize_geojson(
+            manager, geometry_column, options.json.ensure_ascii
+        )
+    elif ext in ("csv", "tsv", "json"):
         if geometry_column is not None:
             raise GeometryExportError(
                 "invalid_geometry",
@@ -221,13 +246,6 @@ def download_as(
             )
         manager = prepare_geometry_text_export(manager)
 
-    artifact = None
-    if ext == "parquet":
-        artifact = serialize_geoparquet(manager, geometry_column)
-    elif ext == "geojson":
-        artifact = serialize_geojson(
-            manager, geometry_column, options.json.ensure_ascii
-        )
     if artifact is None:
         assert fmt.serialize is not None
         artifact = fmt.serialize(manager, options)

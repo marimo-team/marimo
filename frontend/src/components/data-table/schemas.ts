@@ -38,6 +38,7 @@ export const DownloadAsSchema = rpc
   .input(
     DownloadRequestSchema.extend({
       format: z.enum(["csv", "json", "parquet", "tsv"]),
+      native_parquet: z.boolean().optional(),
     }),
   )
   .output(DownloadResponseSchema);

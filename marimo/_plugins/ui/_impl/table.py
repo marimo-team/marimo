@@ -150,6 +150,7 @@ class DownloadAsArgs:
     format: Literal["csv", "tsv", "json", "parquet"]
     options: DownloadAsOptions | None = None
     geometry_column: str | None = None
+    native_parquet: bool = False
 
 
 @dataclass
@@ -1202,6 +1203,10 @@ class table(
                     options=options,
                     filename=bound_filename,
                     geometry_column=args.geometry_column,
+                    native_parquet=(
+                        isinstance(args, DownloadAsArgs)
+                        and args.native_parquet
+                    ),
                 )
             except GeometryExportError as e:
                 return DownloadAsResponse(

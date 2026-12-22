@@ -101,6 +101,18 @@ const geometryMetadata: ExportMetadata = {
   },
 };
 
+const nativeParquetMetadata: ExportMetadata = {
+  ...geometryMetadata,
+  formats: {
+    parquet: {
+      available: false,
+      reason: "GeoParquet export requires pyarrow.",
+      missing_packages: ["pyarrow"],
+    },
+    native_parquet: { available: true, reason: null, missing_packages: [] },
+  },
+};
+
 describe("ExportActions dialog", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -230,6 +242,106 @@ describe("ExportActions dialog", () => {
     await waitFor(() => {
       expect(downloadAs).toHaveBeenCalledWith({ format: "csv" });
     });
+  });
+
+  it("warns before a native Parquet download and omits the geometry choice", async () => {
+    renderExportActions({
+      getExportMetadata: vi.fn().mockResolvedValue({
+        ...geometryMetadata,
+        formats: {
+          parquet: {
+            available: false,
+            reason: "GeoParquet cannot represent boxes.",
+            missing_packages: [],
+          },
+          native_parquet: nativeParquetMetadata.formats.native_parquet,
+        },
+      }),
+    });
+    await openDialog();
+    await screen.findByText("GeoParquet cannot represent boxes.");
+    const row = within(screen.getByTestId("export-row-parquet"));
+    expect(row.queryByRole("button", { name: /options/ })).toBeNull();
+    const download = row.getByRole("button", { name: "Download Parquet" });
+    expect(download).toHaveAccessibleDescription(
+      /without recognizing them as geometry/,
+    );
+    fireEvent.click(download);
+    await waitFor(() => expect(downloadByURL).toHaveBeenCalled());
+    expect(downloadAs).toHaveBeenCalledWith({
+      format: "parquet",
+      native_parquet: true,
+    });
+    expect(toast).toHaveBeenCalledWith({ title: "Parquet download started" });
+  });
+
+  it("keeps native Parquet available in read mode without an install prompt", async () => {
+    const getExportMetadata = vi.fn().mockResolvedValue({
+      ...nativeParquetMetadata,
+      primary_geometry_column: null,
+      default_geometry_column: null,
+    });
+    renderExportActions({ getExportMetadata }, null, "read");
+    await openDialog();
+    const row = within(screen.getByTestId("export-row-parquet"));
+    expect(
+      await row.findByText(
+        "GeoParquet export isn't available in this notebook",
+      ),
+    ).toBeInTheDocument();
+    expect(row.queryByText(/pyarrow/)).toBeNull();
+    expect(row.queryByText("Choose geometry")).toBeNull();
+    expect(row.getByRole("button", { name: "Download Parquet" })).toBeEnabled();
+  });
+
+  it("keeps native download failures visible and retries GeoParquet only after installation", async () => {
+    const getExportMetadata = vi.fn().mockResolvedValue(nativeParquetMetadata);
+    renderExportActions({ getExportMetadata });
+    await openDialog();
+    await screen.findByRole("button", { name: "Install pyarrow" });
+    downloadAs.mockResolvedValueOnce({
+      url: "",
+      filename: "",
+      error: "Could not write Parquet.",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Download Parquet" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not write Parquet.",
+    );
+    expect(downloadByURL).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Install pyarrow" }));
+    getExportMetadata.mockResolvedValue(geometryMetadata);
+    await act(async () => mocks.handleInstallPackages.mock.calls[0][1]());
+    await waitFor(() => expect(downloadByURL).toHaveBeenCalledTimes(1));
+    expect(downloadAs).toHaveBeenLastCalledWith({
+      format: "parquet",
+      geometry_column: "location",
+    });
+  });
+
+  it("does not start an ordinary download when geometry disappears during installation", async () => {
+    const getExportMetadata = vi.fn().mockResolvedValue({
+      ...nativeParquetMetadata,
+      primary_geometry_column: null,
+      default_geometry_column: null,
+    });
+    renderExportActions({ getExportMetadata });
+    await openDialog();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Install pyarrow" }),
+    );
+    getExportMetadata.mockResolvedValue({
+      geometry_columns: [],
+      primary_geometry_column: null,
+      default_geometry_column: null,
+      formats: {},
+    });
+    await act(async () => mocks.handleInstallPackages.mock.calls[0][1]());
+
+    expect(downloadAs).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("button", { name: "Download Parquet" }),
+    ).toBeEnabled();
   });
 
   it("requires a choice when several geometries have no primary", async () => {
@@ -499,7 +611,13 @@ describe("ExportActions dialog", () => {
       column: "location",
     });
     renderExportActions({
-      getExportMetadata: vi.fn().mockResolvedValue(geometryMetadata),
+      getExportMetadata: vi.fn().mockResolvedValue({
+        ...geometryMetadata,
+        formats: {
+          ...geometryMetadata.formats,
+          native_parquet: nativeParquetMetadata.formats.native_parquet,
+        },
+      }),
     });
     await openDialog();
     await screen.findByRole("button", { name: "GeoParquet options" });
@@ -509,6 +627,7 @@ describe("ExportActions dialog", () => {
     expect(
       await screen.findByText("The export did not produce a file."),
     ).toBeInTheDocument();
+    expect(downloadAs).toHaveBeenCalledTimes(1);
     expect(downloadByURL).not.toHaveBeenCalled();
   });
 

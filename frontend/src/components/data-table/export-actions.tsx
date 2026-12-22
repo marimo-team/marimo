@@ -19,6 +19,7 @@ import { downloadSizeLimitAtom } from "./download-policy/atoms";
 import type {
   DownloadAsArgs,
   DownloadAsOptions,
+  DownloadAsRequest,
   DownloadFormat,
   ExportMetadata,
   GetExportMetadata,
@@ -306,6 +307,7 @@ function geographicBlocker(
   metadata: ExportMetadata,
   format: GeographicFormat,
   geometryColumn: string | null,
+  wasGeographic = false,
 ): GeographicBlocker | null {
   if (metadata.formats[format]?.available === false) {
     return "format-unavailable";
@@ -317,7 +319,7 @@ function geographicBlocker(
     return "obsolete-geometry";
   }
   if (metadata.geometry_columns.length === 0) {
-    return format === "geojson" ? "geometry-required" : null;
+    return format === "geojson" || wasGeographic ? "geometry-required" : null;
   }
   if (!selected) {
     return "choose-geometry";
@@ -489,24 +491,27 @@ export const ExportActions: React.FC<ExportActionProps> = (props) => {
     format: DownloadFormat,
     action: ExportAction,
     actionId: number,
+    nativeParquet = false,
   ): Promise<{
     url: string;
     filename: string;
   } | null> => {
     const options = requestOptions(settings, format, action.destination);
-    const request = {
+    const request: DownloadAsRequest = {
       format,
       ...(options ? { options } : {}),
-      ...(isGeographic(format) && geometryColumn !== null
-        ? { geometry_column: geometryColumn }
-        : {}),
     };
+    if (request.format === "parquet" && nativeParquet) {
+      request.native_parquet = true;
+    } else if (isGeographic(format) && geometryColumn !== null) {
+      request.geometry_column = geometryColumn;
+    }
     const response = await props.downloadAs(request);
     if (actionId !== latestActionId.current) {
       return null;
     }
 
-    if (response.missing_packages && response.missing_packages.length > 0) {
+    if (!nativeParquet && response.missing_packages?.length) {
       setActionFailure(actionId, {
         kind: "missing-packages",
         packages: response.missing_packages,
@@ -532,15 +537,23 @@ export const ExportActions: React.FC<ExportActionProps> = (props) => {
     };
   };
 
-  const handleDownload = async (format: DownloadFormat) => {
+  const handleDownload = async (
+    format: DownloadFormat,
+    nativeParquet = false,
+  ) => {
     const action: ExportAction = { destination: "download", format };
     const actionId = beginAction();
-    const label = labelForFormat(format, hasGeometry);
+    const label = labelForFormat(format, hasGeometry && !nativeParquet);
     try {
       const ok = await withLoadingToast(
         `Preparing ${label} export...`,
         async () => {
-          const result = await resolveDownloadUrl(format, action, actionId);
+          const result = await resolveDownloadUrl(
+            format,
+            action,
+            actionId,
+            nativeParquet,
+          );
           if (!result) {
             return false;
           }
@@ -680,7 +693,12 @@ export const ExportActions: React.FC<ExportActionProps> = (props) => {
       // Validation reads its own response, so a display refresh cannot
       // start an export that this check rejected.
       metadataRequest.refetch();
-      const blocker = geographicBlocker(result, action.format, geometryColumn);
+      const blocker = geographicBlocker(
+        result,
+        action.format,
+        geometryColumn,
+        hasGeometry,
+      );
       switch (blocker) {
         case null:
           retryAction(action);
@@ -695,7 +713,6 @@ export const ExportActions: React.FC<ExportActionProps> = (props) => {
           });
           return;
         case "choose-geometry":
-          return;
         case "format-unavailable":
         case "geometry-required":
         case "missing-crs":
@@ -764,10 +781,16 @@ export const ExportActions: React.FC<ExportActionProps> = (props) => {
           {EXPORT_OPTIONS.filter(
             (option) => option.format !== "geojson" || hasGeometry,
           ).map((option) => {
-            const optionLabel = labelForFormat(option.format, hasGeometry);
+            const nativeParquet =
+              option.format === "parquet" &&
+              hasGeometry &&
+              metadata?.formats.parquet?.available === false &&
+              metadata.formats.native_parquet?.available === true;
+            const usesGeometry =
+              isGeographic(option.format) && hasGeometry && !nativeParquet;
+            const optionLabel = labelForFormat(option.format, usesGeometry);
             const configurableFormat =
-              isConfigurable(option.format) ||
-              (isGeographic(option.format) && hasGeometry)
+              isConfigurable(option.format) || usesGeometry
                 ? option.format
                 : null;
             const expanded =
@@ -779,10 +802,9 @@ export const ExportActions: React.FC<ExportActionProps> = (props) => {
             const summaryId = `${panelId}-summary`;
             const rowFailure =
               failure?.action.format === option.format ? failure : null;
-            const summary =
-              isGeographic(option.format) && hasGeometry
-                ? (geometryDisplayName(geometryColumn) ?? "Choose geometry")
-                : settingsSummary(settings, option.format);
+            const summary = usesGeometry
+              ? (geometryDisplayName(geometryColumn) ?? "Choose geometry")
+              : settingsSummary(settings, option.format);
             const selectedGeometryIndex =
               metadata?.geometry_columns.findIndex(
                 (column) => column.name === geometryColumn,
@@ -811,6 +833,10 @@ export const ExportActions: React.FC<ExportActionProps> = (props) => {
             const copyUnavailable =
               isGeographic(option.format) &&
               (geographicUnavailable || missingPackages.length > 0);
+            const canDownload =
+              option.canDownload &&
+              (nativeParquet ||
+                (!geographicUnavailable && missingPackages.length === 0));
             return (
               <li
                 key={option.format}
@@ -881,9 +907,11 @@ export const ExportActions: React.FC<ExportActionProps> = (props) => {
                           id={descriptionId}
                           className="text-xs text-muted-foreground leading-tight"
                         >
-                          {option.format === "parquet" && hasGeometry
-                            ? "Parquet with geometry and CRS metadata"
-                            : option.description}
+                          {nativeParquet
+                            ? "Other tools can read the values in this Parquet file without recognizing them as geometry."
+                            : option.format === "parquet" && hasGeometry
+                              ? "Parquet with geometry and CRS metadata"
+                              : option.description}
                         </span>
                       </span>
                     </span>
@@ -902,17 +930,17 @@ export const ExportActions: React.FC<ExportActionProps> = (props) => {
                           variant="ghost"
                           size="icon"
                           aria-label={`Download ${optionLabel}`}
-                          disabled={
-                            !option.canDownload ||
-                            geographicUnavailable ||
-                            missingPackages.length > 0
+                          aria-describedby={
+                            nativeParquet ? descriptionId : undefined
                           }
+                          disabled={!canDownload}
                           onClick={
-                            option.canDownload &&
-                            !geographicUnavailable &&
-                            missingPackages.length === 0
+                            canDownload
                               ? () => {
-                                  void handleDownload(option.format);
+                                  void handleDownload(
+                                    option.format,
+                                    nativeParquet,
+                                  );
                                 }
                               : undefined
                           }
@@ -1019,7 +1047,7 @@ export const ExportActions: React.FC<ExportActionProps> = (props) => {
                   <div className="border-t px-3 py-2 pl-[42px]">
                     <MissingPackagePrompt
                       packages={missingPackages}
-                      featureName={`${optionLabel} export`}
+                      featureName={`${labelForFormat(option.format, hasGeometry)} export`}
                       description={
                         missingPackageFailure?.description ??
                         eligibility?.reason
@@ -1036,7 +1064,7 @@ export const ExportActions: React.FC<ExportActionProps> = (props) => {
                   </div>
                 )}
                 {rowFailure?.kind === "error" &&
-                  missingPackages.length === 0 && (
+                  (nativeParquet || missingPackages.length === 0) && (
                     <div className="border-t px-3 py-2 pl-[42px]">
                       <Alert
                         variant="destructive"
