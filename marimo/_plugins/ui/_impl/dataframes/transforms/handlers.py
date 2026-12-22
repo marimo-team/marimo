@@ -105,11 +105,23 @@ def is_pandas_decimal(series: pd.Series) -> bool:
     if series.dtype != object:
         return False
 
-    # pandas infers mixed-integer for Decimal values alongside integers.
-    sample = series.head(100).dropna()
-    if sample.empty:
-        sample = series.dropna()
-    return not sample.empty and isinstance(sample.iloc[0], decimal.Decimal)
+    from pandas import isna
+    from pandas.api.types import infer_dtype, is_float, is_integer, is_scalar
+
+    inferred = infer_dtype(series)
+    if inferred not in ("mixed", "mixed-integer"):
+        return inferred == "decimal"
+
+    # Mixed columns need a full scan: the only Decimal may be the last row.
+    has_decimal = False
+    for value in series.to_numpy(copy=False):
+        if isinstance(value, decimal.Decimal):
+            has_decimal = True
+        elif value is None or is_integer(value) or is_float(value):
+            continue
+        elif not is_scalar(value) or not isna(value):
+            return False
+    return has_decimal
 
 
 class NarwhalsTransformHandler(TransformHandler[DataFrame]):
