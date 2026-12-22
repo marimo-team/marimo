@@ -1,6 +1,7 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import type { JSX } from "react";
+import { type DOMNode, Element } from "html-react-parser";
+import type { JSX, MouseEvent } from "react";
 import { z } from "zod";
 import { KeyboardHotkeys } from "@/components/shortcuts/renderShortcut";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -19,6 +20,18 @@ interface Data {
   keyboardShortcut?: string;
 }
 
+// Links inside a disabled button can still be activated with Enter.
+function disableLabelLinks(node: DOMNode) {
+  if (node instanceof Element && node.name === "a") {
+    delete node.attribs.href;
+  }
+}
+
+function preventActivation(evt: MouseEvent) {
+  evt.preventDefault();
+  evt.stopPropagation();
+}
+
 export class ButtonPlugin implements IPlugin<number, Data> {
   public tagName = "marimo-button";
 
@@ -35,6 +48,13 @@ export class ButtonPlugin implements IPlugin<number, Data> {
     const {
       data: { disabled, kind, label, fullWidth, tooltip, keyboardShortcut },
     } = props;
+    const tooltipContent =
+      keyboardShortcut && !tooltip ? (
+        <KeyboardHotkeys shortcut={keyboardShortcut} />
+      ) : (
+        tooltip
+      );
+
     // value counts number of times button was clicked
     const button = (
       <Button
@@ -46,7 +66,10 @@ export class ButtonPlugin implements IPlugin<number, Data> {
         className={cn({
           "w-full": fullWidth,
           "w-fit": !fullWidth,
+          "[&_[data-tooltip]]:pointer-events-auto": disabled,
+          "disabled:pointer-events-auto": disabled && tooltipContent,
         })}
+        onClickCapture={disabled ? preventActivation : undefined}
         onClick={(evt) => {
           if (disabled) {
             return;
@@ -56,16 +79,12 @@ export class ButtonPlugin implements IPlugin<number, Data> {
         }}
         type="submit"
       >
-        {renderHTML({ html: label })}
+        {renderHTML({
+          html: label,
+          additionalReplacements: disabled ? [disableLabelLinks] : undefined,
+        })}
       </Button>
     );
-
-    const tooltipContent =
-      keyboardShortcut && !tooltip ? (
-        <KeyboardHotkeys shortcut={keyboardShortcut} />
-      ) : (
-        tooltip
-      );
 
     if (tooltipContent) {
       return (

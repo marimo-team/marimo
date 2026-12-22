@@ -68,6 +68,23 @@ test("button", async ({ page }) => {
   await takeScreenshot(page, _filename);
 });
 
+test("disabled buttons show tooltips without activating label links", async ({ page }) => {
+  await pageHelper(page).selectBasicComponent("disabled buttons");
+  const submit = page.getByRole("button", { name: "Submit", exact: true });
+  await expect(submit).toBeDisabled();
+  const label = submit.getByText("Submit");
+  await label.hover();
+  await expect(page.getByRole("tooltip")).toHaveText("Missing input");
+  await expect(submit.getByRole("link")).toHaveCount(0);
+  await label.click({ force: true });
+  await expect(page).toHaveURL(appUrl);
+
+  const save = page.getByRole("button", { name: "Save", exact: true });
+  await expect(save).toBeDisabled();
+  await save.hover();
+  await expect(page.getByRole("tooltip")).toHaveText("Read only");
+});
+
 test("checkbox", async ({ page }) => {
   const helper = pageHelper(page);
   await helper.selectBasicComponent("checkbox");
