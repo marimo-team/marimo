@@ -1,7 +1,7 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import { type DOMNode, Element } from "html-react-parser";
-import type { JSX, MouseEvent } from "react";
+import type { JSX } from "react";
 import { z } from "zod";
 import { KeyboardHotkeys } from "@/components/shortcuts/renderShortcut";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -20,16 +20,27 @@ interface Data {
   keyboardShortcut?: string;
 }
 
-// Links inside a disabled button can still be activated with Enter.
-function disableLabelLinks(node: DOMNode) {
-  if (node instanceof Element && node.name === "a") {
+// A disabled button does not disable interactive descendants in an HTML label.
+function disableLabelControls(node: DOMNode) {
+  if (!(node instanceof Element)) {
+    return;
+  }
+  if (node.name === "a") {
     delete node.attribs.href;
+    delete node.attribs["xlink:href"];
+  } else if (["button", "input", "select", "textarea"].includes(node.name)) {
+    node.attribs.disabled = "";
   }
 }
 
-function preventActivation(evt: MouseEvent) {
-  evt.preventDefault();
-  evt.stopPropagation();
+// Clicks inside disabled buttons can stop before React's delegated handlers.
+function blockLabelClicks(label: HTMLSpanElement | null) {
+  if (label) {
+    label.onclick = (evt) => {
+      evt.preventDefault();
+      evt.stopPropagation();
+    };
+  }
 }
 
 export class ButtonPlugin implements IPlugin<number, Data> {
@@ -55,6 +66,11 @@ export class ButtonPlugin implements IPlugin<number, Data> {
         tooltip
       );
 
+    const content = renderHTML({
+      html: label,
+      additionalReplacements: disabled ? [disableLabelControls] : undefined,
+    });
+
     // value counts number of times button was clicked
     const button = (
       <Button
@@ -69,7 +85,6 @@ export class ButtonPlugin implements IPlugin<number, Data> {
           "[&_[data-tooltip]]:pointer-events-auto": disabled,
           "disabled:pointer-events-auto": disabled && tooltipContent,
         })}
-        onClickCapture={disabled ? preventActivation : undefined}
         onClick={(evt) => {
           if (disabled) {
             return;
@@ -79,10 +94,13 @@ export class ButtonPlugin implements IPlugin<number, Data> {
         }}
         type="submit"
       >
-        {renderHTML({
-          html: label,
-          additionalReplacements: disabled ? [disableLabelLinks] : undefined,
-        })}
+        {disabled ? (
+          <span className="contents" ref={blockLabelClicks}>
+            {content}
+          </span>
+        ) : (
+          content
+        )}
       </Button>
     );
 

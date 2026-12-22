@@ -133,6 +133,16 @@ def __(file_area, file_area_single, file_button, mo):
                     disabled=True,
                 ),
                 mo.ui.button(label="Save", tooltip="Read only", disabled=True),
+                mo.ui.button(
+                    label='<div data-tooltip="Why"><svg width="110" height="22">'
+                    '<a xlink:href="#submit"><text x="5" y="15">Send</text></a></svg></div>',
+                    disabled=True,
+                ),
+                mo.ui.button(
+                    label='<div data-tooltip="Why"><form action="#sent">'
+                    '<input type="submit" value="Go"></form></div>',
+                    disabled=True,
+                ),
             ])
         elif value == mo.ui.checkbox:
             return mo.ui.checkbox(label="check me")

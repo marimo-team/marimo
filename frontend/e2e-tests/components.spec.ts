@@ -85,6 +85,23 @@ test("disabled buttons show tooltips without activating label links", async ({ p
   await expect(page.getByRole("tooltip")).toHaveText("Read only");
 });
 
+test("disabled button labels skip keyboard focus", async ({ page }) => {
+  const helper = pageHelper(page);
+  await helper.selectBasicComponent("disabled buttons");
+  await expect(page.getByText("Send", { exact: true })).toBeVisible();
+  await helper.cell(1).locator("select").press("Tab");
+  await expect(page.locator("marimo-button :focus")).toHaveCount(0);
+});
+
+for (const selector of ["svg text", 'input[type="submit"]']) {
+  test(`disabled button blocks activation of ${selector}`, async ({ page }) => {
+    await pageHelper(page).selectBasicComponent("disabled buttons");
+    const target = page.locator("marimo-button").locator(selector);
+    await target.click({ force: true });
+    await expect(page).toHaveURL(appUrl);
+  });
+}
+
 test("checkbox", async ({ page }) => {
   const helper = pageHelper(page);
   await helper.selectBasicComponent("checkbox");
