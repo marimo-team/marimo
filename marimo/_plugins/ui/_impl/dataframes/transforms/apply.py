@@ -22,8 +22,9 @@ T = TypeVar("T")
 
 if TYPE_CHECKING:
     import narwhals.stable.v2 as nw
-    from narwhals import Schema
-    from narwhals.typing import IntoLazyFrame
+    from narwhals.stable.v2.typing import IntoLazyFrame
+
+    from marimo._utils.narwhals_utils import FrameSchema
 
     LazyFrame = nw.LazyFrame[IntoLazyFrame]
 
@@ -111,7 +112,7 @@ class TransformsContainer:
         self._requested_transforms: list[Transform] = []
         self._resolved_transforms: list[Transform] = []
         self._column_types_per_step: list[FieldTypes] = []
-        self._filter_schemas: dict[int, Schema] = {}
+        self._filter_schemas: dict[int, FrameSchema] = {}
 
     @property
     def original_df(self) -> LazyFrame:
@@ -135,7 +136,7 @@ class TransformsContainer:
         return self._column_types_per_step
 
     @property
-    def filter_schemas(self) -> dict[int, Schema]:
+    def filter_schemas(self) -> dict[int, FrameSchema]:
         """Input schemas for PyArrow and DuckDB filters by transform index."""
         return self._filter_schemas
 

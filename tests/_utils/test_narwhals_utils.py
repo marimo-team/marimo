@@ -7,28 +7,25 @@ import pytest
 
 from marimo._dependencies.dependencies import DependencyManager
 from marimo._utils.narwhals_utils import (
-    assert_narwhals_dataframe_or_lazyframe,
     assert_narwhals_series,
     can_narwhalify,
     can_narwhalify_lazyframe,
     collect_and_preserve_type,
     dataframe_to_csv,
     empty_df,
-    is_narwhals_integer_type,
     is_narwhals_lazyframe,
     is_narwhals_string_type,
-    is_narwhals_temporal_type,
     make_lazy,
+    try_from_native,
     unwrap_narwhals_dataframe,
     unwrap_py_scalar,
-    upgrade_narwhals_df,
 )
 from tests._data.mocks import create_dataframes
 
 HAS_DEPS = DependencyManager.polars.has()
 
 if TYPE_CHECKING:
-    from narwhals.typing import IntoDataFrame
+    from narwhals.stable.v2.typing import IntoDataFrame
 
 
 @pytest.mark.parametrize(
@@ -42,24 +39,11 @@ def test_empty_df(df: IntoDataFrame) -> None:
     empty: Any = empty_df(df)
 
     # Assert shape is empty
-    n_df = upgrade_narwhals_df(nw.from_native(empty))
+    n_df = nw.from_native(empty)
     if is_narwhals_lazyframe(n_df):
         n_df = n_df.collect()
 
     assert n_df.shape == (0, 2)
-
-
-@pytest.mark.parametrize(
-    "df",
-    create_dataframes({"a": [1, 2, 3]}),
-)
-@pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")
-def test_assert_narwhals_dataframe(df: IntoDataFrame) -> None:
-    df_wrapped = nw.from_native(df)
-    assert_narwhals_dataframe_or_lazyframe(df_wrapped)  # Should not raise
-
-    with pytest.raises(ValueError, match="Unsupported dataframe type"):
-        assert_narwhals_dataframe_or_lazyframe([])
 
 
 @pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")
@@ -80,6 +64,18 @@ def test_can_narwhalify():
     assert can_narwhalify([1, 2, 3]) is False
     assert can_narwhalify({"a": 1, "b": 2}) is False
     assert can_narwhalify(pl.DataFrame({"a": [1, 2, 3]})) is True
+
+
+@pytest.mark.requires("polars")
+def test_try_from_native_preserves_lazy_frames() -> None:
+    import polars as pl
+
+    native = pl.LazyFrame({"a": [1]})
+    wrapped = try_from_native(native)
+    assert isinstance(wrapped, nw.LazyFrame)
+    assert wrapped.to_native() is native
+    assert try_from_native(native, eager_only=True) is None
+    assert try_from_native(wrapped, eager_only=True) is None
 
 
 def test_can_narwhalify_with_none_module():
@@ -126,15 +122,6 @@ def test_dataframe_to_csv_with_separator(df: IntoDataFrame) -> None:
 
 @pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")
 def test_narwhals_type_checks():
-    assert is_narwhals_integer_type(nw.Int64)
-    assert is_narwhals_integer_type(nw.UInt8)
-    assert not is_narwhals_integer_type(nw.Float64)
-
-    assert is_narwhals_temporal_type(nw.Datetime)
-    assert is_narwhals_temporal_type(nw.Date)
-    assert is_narwhals_temporal_type(nw.Duration)
-    assert not is_narwhals_temporal_type(nw.Int64)
-
     assert is_narwhals_string_type(nw.String)
     assert is_narwhals_string_type(nw.Categorical)
     assert not is_narwhals_string_type(nw.Int64)
@@ -296,6 +283,30 @@ def test_dataframe_to_csv_decimal_comma(lazy: bool, separator: str) -> None:
         ["amount", "count", "text"],
         ["3,14", "2", "3.14"],
     ]
+
+
+@pytest.mark.requires("polars", "pyarrow", "pandas")
+def test_dataframe_to_csv_decimal_comma_float16() -> None:
+    import csv
+    import io
+
+    import polars as pl
+    import pyarrow as pa
+
+    table = pa.table(
+        {
+            "half": pa.array([1.5, None], type=pa.float16()),
+            "full": [2.5, 3.5],
+            "text": ["1.5", "3.5"],
+        }
+    )
+    for frame in (table, table.to_pandas(), pl.from_arrow(table).lazy()):
+        text = dataframe_to_csv(frame, decimal_comma=True)
+        assert list(csv.reader(io.StringIO(text))) == [
+            ["half", "full", "text"],
+            ["1,5", "2,5", "1.5"],
+            ["", "3,5", "3.5"],
+        ]
 
 
 @pytest.mark.requires("polars", "pyarrow")

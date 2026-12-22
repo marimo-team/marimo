@@ -5,9 +5,6 @@ import csv
 import io
 from typing import TYPE_CHECKING, Any, TypeGuard, overload
 
-import narwhals as nw_main
-import narwhals.dtypes as nw_dtypes
-import narwhals.stable.v1 as nw1
 import narwhals.stable.v2 as nw
 
 from marimo import _loggers
@@ -15,15 +12,17 @@ from marimo import _loggers
 LOGGER = _loggers.marimo_logger()
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
-    from narwhals.typing import (
-        IntoBackend,
+    from narwhals.stable.v2.typing import (
         IntoDataFrame,
         IntoFrame,
         IntoLazyFrame,
     )
     from typing_extensions import TypeIs
+
+    FrameSchema = Mapping[str, nw.dtypes.DType]
+    WrappedFrame = nw.DataFrame[IntoDataFrame] | nw.LazyFrame[IntoLazyFrame]
 
 
 @overload
@@ -40,20 +39,10 @@ def empty_df(
     """
     Get an empty dataframe with the same schema as the given dataframe.
     """
-    if can_narwhalify(native_df):
-        df = nw.from_native(native_df)
+    df = try_from_native(native_df)
+    if df is not None:
         return df.head(0).to_native()
     return native_df
-
-
-def assert_narwhals_dataframe_or_lazyframe(
-    df: nw.DataFrame[Any] | nw.LazyFrame[Any],
-) -> None:
-    """
-    Assert that the given dataframe is a valid narwhals dataframe or lazyframe.
-    """
-    if not is_narwhals_dataframe(df) and not is_narwhals_lazyframe(df):
-        raise ValueError(f"Unsupported dataframe type. Got {type(df)}")
 
 
 def assert_narwhals_series(series: nw.Series[Any]) -> None:
@@ -64,22 +53,32 @@ def assert_narwhals_series(series: nw.Series[Any]) -> None:
         raise ValueError(f"Unsupported series type. Got {type(series)}")
 
 
-def can_narwhalify(
+def try_from_native(
     obj: Any, *, eager_only: bool = False
-) -> TypeGuard[IntoFrame]:
-    """
-    Check if the given object can be narwhalified.
-    """
+) -> WrappedFrame | None:
+    """Wrap a supported frame without collecting it."""
     if obj is None:
-        return False
+        return None
     try:
-        nw.from_native(obj, pass_through=False, eager_only=eager_only)  # type: ignore[call-overload]
-        return True
+        frame: WrappedFrame = (
+            nw.from_native(obj, eager_only=True)
+            if eager_only
+            else nw.from_native(obj)
+        )
     except (TypeError, AttributeError):
         # TypeError: object is not a supported type
         # AttributeError: object has __module__ = None (e.g., SymPy dynamic classes)
         # See: https://github.com/marimo-team/marimo/issues/7158
-        return False
+        return None
+    if eager_only and isinstance(frame, nw.LazyFrame):
+        return None
+    return frame
+
+
+def can_narwhalify(
+    obj: Any, *, eager_only: bool = False
+) -> TypeGuard[IntoFrame]:
+    return try_from_native(obj, eager_only=eager_only) is not None
 
 
 def assert_can_narwhalify(obj: Any) -> TypeGuard[IntoFrame]:
@@ -96,26 +95,21 @@ def dataframe_to_csv(
     """
     Convert a dataframe to a CSV string.
     """
-    assert_can_narwhalify(df)
-    df = nw.from_native(df, pass_through=False)
-    df = upgrade_narwhals_df(df)
+    frame = as_eager_frame(nw.from_native(df))
     resolved_separator = separator if separator is not None else ","
-
-    frame = df.collect() if is_narwhals_lazyframe(df) else df
     if decimal_comma:
-        # Only floats are rewritten, so every other column keeps the
-        # backend's native CSV formatting.
-        frame = frame.with_columns(
-            nw.selectors.by_dtype(nw.Float32, nw.Float64)
-            .cast(nw.String)
-            .str.replace(".", ",", literal=True)
-        )
+        # Older Polars versions reject selectors that mention Float16.
+        floats = {dtype for dtype in frame.schema.values() if dtype.is_float()}
+        if floats:
+            frame = frame.with_columns(
+                nw.selectors.by_dtype(*floats)
+                .cast(nw.String)
+                .str.replace(".", ",", literal=True)
+            )
     if resolved_separator == ",":
         return frame.write_csv()
 
-    # Narwhals inputs can map to different backends, and
-    # write_csv(separator=...) is not consistently reliable across them.
-    # For non-comma separators, use Python's csv writer for stable behavior.
+    # Stable v2 write_csv does not accept a separator.
     buffer = io.StringIO()
     writer = csv.writer(
         buffer, delimiter=resolved_separator, lineterminator="\n"
@@ -123,38 +117,6 @@ def dataframe_to_csv(
     writer.writerow(frame.columns)
     writer.writerows(frame.iter_rows())
     return buffer.getvalue()
-
-
-def is_narwhals_integer_type(
-    dtype: Any,
-) -> TypeGuard[nw_dtypes.IntegerType]:
-    """
-    Check if the given dtype is integer type.
-    """
-    if hasattr(dtype, "is_integer"):
-        return dtype.is_integer()  # type: ignore[no-any-return]
-    return False
-
-
-def is_narwhals_temporal_type(
-    dtype: Any,
-) -> TypeGuard[nw_dtypes.TemporalType]:
-    """
-    Check if the given dtype is temporal type.
-    """
-    if hasattr(dtype, "is_temporal"):
-        return dtype.is_temporal()  # type: ignore[no-any-return]
-    return False
-
-
-def is_narwhals_time_type(dtype: Any) -> bool:
-    """
-    Check if the given dtype is Time
-    This was added in later version, so we need to safely check
-    """
-    if getattr(nw, "Time", None) is not None:
-        return dtype == nw.Time  # type: ignore[attr-defined,no-any-return]
-    return False
 
 
 def is_narwhals_string_type(
@@ -172,11 +134,7 @@ def unwrap_narwhals_dataframe(df: Any) -> Any:
     """
     Unwrap a narwhals dataframe.
     """
-    if is_narwhals_dataframe(df):
-        return df.to_native()  # type: ignore[return-value]
-    if is_narwhals_lazyframe(df):
-        return df.to_native()  # type: ignore[return-value]
-    return df
+    return nw.to_native(df, pass_through=True)
 
 
 def unwrap_py_scalar(value: Any) -> Any:
@@ -201,63 +159,12 @@ def can_narwhalify_lazyframe(df: Any) -> TypeGuard[Any]:
         return False
 
 
-@overload
-def upgrade_narwhals_df(df: nw.DataFrame[Any]) -> nw.DataFrame[Any]: ...
-
-
-@overload
-def upgrade_narwhals_df(df: nw.LazyFrame[Any]) -> nw.LazyFrame[Any]: ...
-
-
-def upgrade_narwhals_df(
-    df: nw.DataFrame[Any] | nw.LazyFrame[Any],
-) -> nw.DataFrame[Any] | nw.LazyFrame[Any]:
-    """
-    Upgrade a narwhals dataframe to the latest version.
-    """
-    return nw_main.from_native(df.to_native())  # type: ignore[no-any-return]
-
-
-@overload
-def downgrade_narwhals_df_to_v1(
-    df: nw.LazyFrame[Any],
-) -> nw.LazyFrame[Any]: ...
-
-
-@overload
-def downgrade_narwhals_df_to_v1(
-    df: nw.DataFrame[Any],
-) -> nw.DataFrame[Any]: ...
-
-
-def downgrade_narwhals_df_to_v1(
-    df: nw.DataFrame[Any] | nw.LazyFrame[Any],
-) -> nw.DataFrame[Any] | nw.LazyFrame[Any]:
-    """
-    Downgrade a narwhals dataframe to the latest version.
-    """
-    if is_narwhals_lazyframe(df) or is_narwhals_dataframe(df):
-        return nw1.from_native(df.to_native())  # type: ignore[no-any-return]
-    # Pass through
-    return df
-
-
 def is_narwhals_lazyframe(df: Any) -> TypeIs[nw.LazyFrame[Any]]:
-    """
-    Check if the given object is a narwhals lazyframe.
-
-    Checks both v1 and main.
-    """
-    return isinstance(df, (nw.LazyFrame, nw_main.LazyFrame, nw1.LazyFrame))
+    return isinstance(df, nw.LazyFrame)
 
 
 def is_narwhals_dataframe(df: Any) -> TypeIs[nw.DataFrame[Any]]:
-    """
-    Check if the given object is a narwhals dataframe.
-
-    Checks both v1 and main.
-    """
-    return isinstance(df, (nw.DataFrame, nw_main.DataFrame, nw1.DataFrame))
+    return isinstance(df, nw.DataFrame)
 
 
 if TYPE_CHECKING:
@@ -266,33 +173,27 @@ if TYPE_CHECKING:
 
 def _to_lazyframe(
     df: nw.DataFrame[Any] | nw.LazyFrame[Any],
-    original_backend: IntoBackend[Any],
+    original_backend: nw.Implementation,
 ) -> nw.LazyFrame[Any]:
     if is_narwhals_lazyframe(df):
         return df
-    else:
-        try:
-            # Try to convert to the original backend. This backend must be a "lazy backend"
-            # e.g., Ibis, DuckDB, etc.
-            return df.lazy(backend=original_backend)
-        except ValueError:
-            # This error is expected in most cases. For example, if the original
-            # backend was not a "lazy backend" (e.g., Pandas), Narwhals will
-            # raise a ValueError. In this case, we just make a default lazyframe.
-            return df.lazy()
+    if original_backend is nw.Implementation.UNKNOWN:
+        return df.lazy()
+    try:
+        return df.lazy(backend=original_backend.to_native_namespace())
+    except ValueError:
+        # Eager backends such as pandas only support the default lazy wrapper.
+        return df.lazy()
 
 
-def _to_dataframe(
+def as_eager_frame(
     df: nw.DataFrame[Any] | nw.LazyFrame[Any],
 ) -> nw.DataFrame[Any]:
-    if is_narwhals_dataframe(df):
-        return df
-    else:
-        return df.collect()
+    return df.collect() if isinstance(df, nw.LazyFrame) else df
 
 
 def make_lazy(
-    df: IntoFrame,
+    df: IntoFrame | nw.DataFrame[Any] | nw.LazyFrame[Any],
 ) -> tuple[nw.LazyFrame[Any], UndoCallback]:
     """
     Convert a dataframe to a lazy narwhals LazyFrame and return an undo callback.
@@ -333,7 +234,7 @@ def make_lazy(
         if was_lazy:
             return _to_lazyframe(result, original_backend).to_native()
         else:
-            return _to_dataframe(result).to_native()
+            return as_eager_frame(result).to_native()
 
     return lazy_df, undo
 

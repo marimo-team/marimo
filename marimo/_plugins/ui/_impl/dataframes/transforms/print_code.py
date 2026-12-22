@@ -19,12 +19,11 @@ POLARS_EXPLICIT_EXPLODE_MIN_VERSION = "1.36.0"
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from narwhals import Schema
-
     from marimo._plugins.ui._impl.dataframes.transforms.types import (
         Operator,
         RangeBound,
     )
+    from marimo._utils.narwhals_utils import FrameSchema
 
 
 def python_print_transforms(
@@ -674,7 +673,7 @@ def python_print_polars(
 def python_print_narwhals(
     df_name: str,
     transforms: list[Transform],
-    filter_schemas: dict[int, Schema],
+    filter_schemas: dict[int, FrameSchema],
 ) -> str | None:
     """Print comparisons and projections for PyArrow tables and DuckDB relations."""
     imports: set[str] = set()
@@ -682,7 +681,7 @@ def python_print_narwhals(
     dt_alias = "_datetime" if df_name == "_dt" else "_dt"
 
     def predicate(
-        node: FilterGroup | FilterCondition, schema: Schema
+        node: FilterGroup | FilterCondition, schema: FrameSchema
     ) -> str | None:
         if isinstance(node, FilterGroup):
             parts = []

@@ -2,7 +2,6 @@
 # requires-python = "==3.10"
 # dependencies = [
 #     "marimo",
-#     "narwhals==1.37.0",
 #     "databricks-connect>=16.1.0",
 # ]
 # ///

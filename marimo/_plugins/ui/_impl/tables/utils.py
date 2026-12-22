@@ -17,7 +17,7 @@ from marimo._plugins.ui._impl.tables.table_manager import (
     TableManager,
     TableManagerFactory,
 )
-from marimo._utils.narwhals_utils import can_narwhalify
+from marimo._utils.narwhals_utils import try_from_native
 
 MANAGERS: list[TableManagerFactory] = [
     PandasTableManagerFactory(),
@@ -52,7 +52,8 @@ def get_table_manager_or_none(data: Any) -> TableManager[Any] | None:
                 return manager(data)
 
     # Fallback to generic NarwhalsTableManager
-    if can_narwhalify(data, eager_only=False):
-        return NarwhalsTableManager.from_dataframe(data)
+    frame = try_from_native(data)
+    if frame is not None:
+        return NarwhalsTableManager(frame)
 
     return None

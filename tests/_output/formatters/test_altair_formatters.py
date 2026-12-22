@@ -28,7 +28,7 @@ HAS_DEPS = DependencyManager.altair.has() and DependencyManager.polars.has()
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-    from narwhals.typing import IntoDataFrame
+    from narwhals.stable.v2.typing import IntoDataFrame
 
 
 def assert_vegalite_mimetype(mime: str) -> None:
