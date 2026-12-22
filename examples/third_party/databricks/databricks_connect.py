@@ -1,5 +1,5 @@
 # /// script
-# requires-python = ">=3.11"
+# requires-python = "==3.10"
 # dependencies = [
 #     "marimo",
 #     "databricks-connect>=16.1.0",

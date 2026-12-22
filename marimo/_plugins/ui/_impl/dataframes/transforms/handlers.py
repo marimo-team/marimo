@@ -10,7 +10,6 @@ import narwhals.stable.v2 as nw
 from narwhals.stable.v2 import col
 from narwhals.stable.v2.typing import IntoLazyFrame
 
-from marimo._dependencies.dependencies import DependencyManager
 from marimo._plugins.ui._impl.dataframes.transforms.print_code import (
     python_print_ibis,
     python_print_narwhals,
@@ -595,29 +594,13 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
             return df.unique(subset=transform.column_ids, keep=keep)
         if keep == "first" or keep == "last":
             # Narwhals needs an eager frame to preserve input order.
-            frame = df.collect()
-            if (
-                frame.implementation is nw.Implementation.PYARROW
-                and not DependencyManager.narwhals.has_at_version(
-                    min_version="2.29.0", quiet=True
+            return (
+                df.collect()
+                .unique(
+                    subset=transform.column_ids, keep=keep, maintain_order=True
                 )
-            ):
-                # Older Narwhals ignores maintain_order on PyArrow.
-                index = "__marimo_row_index"
-                while index in frame.columns:
-                    index += "_"
-                return (
-                    frame.with_row_index(index)
-                    .unique(
-                        subset=transform.column_ids or frame.columns, keep=keep
-                    )
-                    .sort(index)
-                    .drop(index)
-                    .lazy()
-                )
-            return frame.unique(
-                subset=transform.column_ids, keep=keep, maintain_order=True
-            ).lazy()
+                .lazy()
+            )
         assert_never(keep)
 
     @staticmethod
