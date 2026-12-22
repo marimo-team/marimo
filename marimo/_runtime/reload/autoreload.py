@@ -235,8 +235,15 @@ class ModuleDependencyFinder:
 
     def evict_from_cache(self, module: types.ModuleType) -> None:
         file = module.__file__
-        if file in self._module_dependencies:
-            del self._module_dependencies[file]
+        if file is None:
+            return
+        # Each scan includes transitive imports. Editing a dependency can
+        # change which packages the importer depends on.
+        for root, dependencies in list(self._module_dependencies.items()):
+            if root == file or any(
+                dep.filename == file for dep in dependencies.values()
+            ):
+                del self._module_dependencies[root]
 
 
 class ModuleReloader:

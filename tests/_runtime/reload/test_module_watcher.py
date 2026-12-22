@@ -1152,6 +1152,63 @@ class TestGetExcludedModules:
 class TestCheckModules:
     """Unit tests for the _check_modules function"""
 
+    def test_nameless_import_does_not_hide_changes(
+        self, tmp_path: pathlib.Path
+    ):
+        from unittest.mock import MagicMock
+
+        path = tmp_path / "edited.py"
+        path.write_text("x = 1")
+        edited = types.ModuleType("edited")
+        edited.__file__ = str(path)
+        modules = {"optional": MagicMock(), "edited": edited}
+        reloader = ModuleReloader()
+        reloader.check_for_watcher(modules)
+
+        update_file(path, "x = 2")
+        assert set(_check_modules(modules, reloader, modules)) == {"edited"}
+
+    def test_changed_transitive_package_import(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.syspath_prepend(tmp_path)
+        package = tmp_path / "pkg"
+        package.mkdir()
+        (package / "__init__.py").touch()
+        (package / "alpha.py").touch()
+        beta = package / "beta.py"
+        beta.touch()
+        wrapper = tmp_path / "wrapper.py"
+        wrapper.write_text("import pkg")
+        app = tmp_path / "app.py"
+        app.write_text("import wrapper")
+
+        modules = {}
+        for name, path in (
+            ("app", app),
+            ("wrapper", wrapper),
+            ("pkg.beta", beta),
+        ):
+            module = types.ModuleType(name)
+            module.__file__ = str(path)
+            modules[name] = module
+        watched = {"app": modules["app"]}
+        reloader = ModuleReloader()
+        reloader.check_for_watcher(modules)
+
+        update_file(beta, "x = 1")
+        assert "app" in _check_modules(watched, reloader, modules)
+
+        update_file(wrapper, "import pkg.alpha")
+        assert "app" in _check_modules(watched, reloader, modules)
+        update_file(beta, "x = 2")
+        assert "app" not in _check_modules(watched, reloader, modules)
+
+        update_file(wrapper, "import pkg")
+        assert "app" in _check_modules(watched, reloader, modules)
+        update_file(beta, "x = 3")
+        assert "app" in _check_modules(watched, reloader, modules)
+
     def test_changes_to_sibling_modules(
         self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ):

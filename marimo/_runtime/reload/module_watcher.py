@@ -58,8 +58,9 @@ def _depends_on(
     source = ModuleDependency(
         filename=safe_getattr(src_module, "__file__", None), explicit=True
     )
+    source_name = safe_getattr(src_module, "__name__", "")
     for name, dependency in itertools.chain(
-        [(src_module.__name__, source)], module_dependencies.items()
+        [(source_name, source)], module_dependencies.items()
     ):
         file = dependency.filename
         if file is None:
@@ -71,9 +72,11 @@ def _depends_on(
         if (
             dependency.explicit
             and file.endswith("__init__.py")
+            and name
             and any(
-                is_submodule(name, target.__name__)
+                is_submodule(name, target_name)
                 for target in target_modules
+                if (target_name := safe_getattr(target, "__name__", ""))
             )
         ):
             return True
