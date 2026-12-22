@@ -580,24 +580,24 @@ def _startup_imports(filename: str | None) -> Iterator[None]:
         return
 
     directory = pathlib.Path(filename).parent
-    hidden = []
-    for index, entry in enumerate(sys.path):
-        if not isinstance(entry, str):
-            continue
+    path_snapshot = sys.path.copy()
+    visible = []
+    for entry in path_snapshot:
         try:
-            if directory.samefile(entry or os.curdir):
-                hidden.append((index, entry))
+            if isinstance(entry, str) and directory.samefile(
+                entry or os.curdir
+            ):
+                continue
         except (OSError, ValueError):
             # sys.path can include missing paths and paths inside archives.
-            continue
+            pass
+        visible.append(entry)
 
-    for index, _ in reversed(hidden):
-        del sys.path[index]
+    sys.path[:] = visible
     try:
         yield
     finally:
-        for index, entry in hidden:
-            sys.path.insert(index, entry)
+        sys.path[:] = path_snapshot
 
 
 class Kernel:

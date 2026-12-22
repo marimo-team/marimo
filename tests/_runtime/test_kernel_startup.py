@@ -5,10 +5,14 @@ import os
 import subprocess
 import sys
 import textwrap
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+    from typing import Any
+
     import pytest
 
 
@@ -86,6 +90,7 @@ def test_startup_restores_path_on_error(
     def fail_during_startup() -> None:
         with _startup_imports(str(tmp_path / "app.py")):
             assert sys.path == [str(tmp_path.parent)]
+            sys.path.insert(0, "startup-plugin")
             raise RuntimeError("startup failed")
 
     with pytest.raises(RuntimeError, match="startup failed"):
@@ -111,6 +116,52 @@ def test_startup_excludes_symlink(
     with _startup_imports(str(directory / "app.py")):
         assert sys.path == [str(tmp_path)]
     assert sys.path == [str(alias), str(tmp_path)]
+
+
+def _watch_startup_path() -> None:
+    from marimo._runtime import runtime
+
+    # A snapshot alone misses temporary changes such as insert/pop.
+    writes: list[str] = []
+
+    def record(method: Callable[..., Any]) -> Callable[..., Any]:
+        def call(*args: Any, **kwargs: Any) -> Any:
+            writes.append(method.__name__)
+            return method(*args, **kwargs)
+
+        return call
+
+    class WatchedPath(list[str]):
+        __setitem__ = record(list.__setitem__)
+        __delitem__ = record(list.__delitem__)
+        __iadd__ = record(list.__iadd__)
+        __imul__ = record(list.__imul__)
+        append = record(list.append)
+        clear = record(list.clear)
+        extend = record(list.extend)
+        insert = record(list.insert)
+        pop = record(list.pop)
+        remove = record(list.remove)
+        reverse = record(list.reverse)
+        sort = record(list.sort)
+
+    startup_imports = runtime._startup_imports
+    path = WatchedPath(sys.path)
+    sys.path = path
+
+    @contextmanager
+    def watch(filename: str | None) -> Iterator[None]:
+        with startup_imports(filename):
+            expected = path.copy()
+            writes.clear()
+            try:
+                yield
+            finally:
+                assert sys.path is path
+                assert not writes, writes.copy()
+                assert sys.path == expected, (sys.path.copy(), expected)
+
+    runtime._startup_imports = watch
 
 
 def _start_kernel(notebook: Path) -> None:
@@ -149,6 +200,7 @@ def _start_kernel(notebook: Path) -> None:
     sys.path_importer_cache[str(notebook.parent)] = NotebookFinder()
     control = ControlQueue()
     control.put(StopKernelCommand())
+    _watch_startup_path()
     launch_kernel(
         control_queue=control,
         set_ui_element_queue=Queue(),
