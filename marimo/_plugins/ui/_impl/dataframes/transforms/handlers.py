@@ -266,7 +266,7 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
             value = convert_value(value, decimal.Decimal)
             condition = replace(condition, value=value)
             if df.implementation.is_ibis():
-                import ibis
+                import ibis  # type: ignore[import-not-found]
 
                 def literal(text: str) -> Any:
                     text, dtype = ibis_decimal_literal(decimal.Decimal(text))
@@ -351,7 +351,14 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
                 # SQL NOT IN (..., NULL) never returns true.
                 items = [item for item in value if item is not None]
                 exclude = operator == "not_in"
-                matches = column.is_in(items)
+                if is_decimal and items and df.implementation.is_polars():
+                    # Polars 1.x requires equal scales for is_in. Casting the
+                    # operands to the column scale can round them into a match.
+                    matches = nw.any_horizontal(
+                        [column == item for item in items], ignore_nulls=False
+                    )
+                else:
+                    matches = column.is_in(items)
                 if is_decimal or not items or exclude:
                     matches = matches.fill_null(False)
                 if len(items) != len(value):

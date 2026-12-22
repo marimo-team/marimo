@@ -4,6 +4,7 @@ from __future__ import annotations
 import datetime
 import math
 from decimal import Decimal
+from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, assert_never
 
 from marimo._plugins.ui._impl.dataframes.transforms.types import (
@@ -141,8 +142,12 @@ def _comparison_or_membership(
     assert isinstance(value, tuple)
     method = "isin" if backend in ("pandas", "ibis") else "is_in"
     null = {"pandas": "isna", "ibis": "isnull"}.get(backend, "is_null")
-    items = ", ".join(literal(v) for v in value if v is not None)
-    matches = f"{column}.{method}([{items}])"
+    items = [literal(v) for v in value if v is not None]
+    if decimal and items and backend == "polars":
+        comparisons = ", ".join(f"{column} == {item}" for item in items)
+        matches = f"pl.any_horizontal({comparisons})"
+    else:
+        matches = f"{column}.{method}([{', '.join(items)}])"
     exclude = node.comparison_operator == "not_in"
     if backend != "pandas" and (decimal or not items or exclude):
         matches += ".fill_null(False)"
@@ -766,7 +771,7 @@ def python_print_narwhals(
                 return None
             expr = _filter_expression(
                 transform.where,
-                lambda node, schema=schema: predicate(node, schema),
+                partial(predicate, schema=schema),
                 remove=transform.operation == "remove_rows",
             )
             if expr == "":
