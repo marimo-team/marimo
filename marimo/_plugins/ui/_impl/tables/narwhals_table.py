@@ -868,19 +868,44 @@ class NarwhalsTableManager(
             column_names.remove(INDEX_COLUMN_NAME)
         return column_names
 
-    def get_unique_column_values(self, column: str) -> list[str | int | float]:
+    def get_unique_column_values(
+        self, column: str, *, limit: int | None = None
+    ) -> list[str | int | float]:
         if column in self._geometry_columns:
             return []
-        frame = self.data.select(nw.col(column))
-        if is_narwhals_lazyframe(frame):
-            frame = frame.collect()
+
+        def unique_values(expr: nw.Expr) -> list[str | int | float]:
+            if is_narwhals_lazyframe(self.data):
+                # DuckDB can parse the column name as SQL during deduplication.
+                distinct = self.data.select(expr.alias("value")).unique()
+                if limit is not None:
+                    distinct = distinct.head(limit)
+                return distinct.collect()["value"].to_list()
+
+            values = self.data.select(expr)[column].unique()
+            if limit is not None:
+                values = values.head(limit)
+            return values.to_list()
+
+        unsupported: tuple[type[BaseException], ...] = (
+            TypeError,
+            NotImplementedError,
+            nw.exceptions.InvalidOperationError,
+            nw.exceptions.UnsupportedDTypeError,
+        )
+        if self.data.implementation.is_polars():
+            import polars as pl
+
+            unsupported += (
+                pl.exceptions.InvalidOperationError,
+                pl.exceptions.PanicException,
+            )
+
+        col = nw.col(column)
         try:
-            return frame[column].unique().to_list()
-        except BaseException:
-            # Catch-all: some libraries like Polars have bugs and raise
-            # BaseExceptions, which shouldn't crash the kernel
-            # If an exception occurs, try converting to strings first
-            return frame[column].cast(nw.String).unique().to_list()
+            return unique_values(col)
+        except unsupported:
+            return unique_values(col.cast(nw.String))
 
     def get_sample_values(self, column: str) -> list[str | int | float]:
         # Skip lazy frames

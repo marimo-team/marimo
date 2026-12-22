@@ -7,6 +7,7 @@ import unittest
 from decimal import Decimal
 from math import isnan
 from typing import TYPE_CHECKING, Any
+from unittest.mock import Mock
 
 import narwhals.stable.v2 as nw
 import pytest
@@ -1042,6 +1043,44 @@ def test_filtered_row_count(df: Any, threshold: int, expected: int) -> None:
     assert filtered.get_num_rows() == expected
     assert filtered.get_num_rows() == expected
     assert manager.get_num_rows() == 3
+
+
+@pytest.mark.requires("polars")
+def test_lazy_unique_values_string_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import polars as pl
+
+    manager = NarwhalsTableManager.from_dataframe(
+        pl.LazyFrame({"A": [1, 1, 2, 3]})
+    )
+    collect = nw.LazyFrame.collect
+
+    def collect_strings(frame: nw.LazyFrame[Any]) -> nw.DataFrame[Any]:
+        if frame.collect_schema().dtypes() != [nw.String]:
+            raise pl.exceptions.PanicException("unsupported type")
+        result = collect(frame)
+        assert result.shape == (2, 1)
+        return result
+
+    monkeypatch.setattr(nw.LazyFrame, "collect", collect_strings)
+    values = set(manager.get_unique_column_values("A", limit=2))
+    assert len(values) == 2
+    assert values <= {"1", "2", "3"}
+
+
+@pytest.mark.requires("polars")
+def test_lazy_unique_values_propagate_read_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import polars as pl
+
+    manager = NarwhalsTableManager.from_dataframe(pl.LazyFrame({"A": [1]}))
+    collect = Mock(side_effect=OSError("read failed"))
+    monkeypatch.setattr(nw.LazyFrame, "collect", collect)
+    with pytest.raises(OSError, match="read failed"):
+        manager.get_unique_column_values("A")
+    collect.assert_called_once()
 
 
 @pytest.mark.requires("polars")
