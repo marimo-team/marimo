@@ -62,7 +62,7 @@ import {
 } from "./schema";
 import type { ColumnDataTypes } from "./types";
 import { getEffectiveColumns } from "./utils/getEffectiveColumns";
-import { getSchemaForOperator } from "./utils/operators";
+import { getSchemaForOperator, isConditionValueValid } from "./utils/operators";
 
 export interface TransformPanelHandle {
   submit: () => void;
@@ -95,18 +95,18 @@ export const TransformPanel: React.FC<Props> = ({
 }) => {
   const schema = useMemo(
     () =>
-      TransformationsSchema.superRefine((values, ctx) => {
-        // Decimal operands must stay valid as text, without numeric coercion.
+      TransformationsSchema.transform((values, ctx) => {
         values.transforms.forEach((transform, index) => {
           if (transform.type !== "filter_rows") {
             return;
           }
           const types = getEffectiveColumns(columns, columnTypesPerStep, index);
-          transform.where.forEach((condition, row) => {
+          transform.where = transform.where.filter((condition, row) => {
             const dtype = types.get(condition.column_id);
             if (dtype !== "decimal") {
-              return;
+              return isConditionValueValid(condition.operator, condition.value);
             }
+            // Validate decimal text before any numeric coercion can discard it.
             const [operand] = getSchemaForOperator(dtype, condition.operator);
             if (operand && !operand.safeParse(condition.value).success) {
               ctx.addIssue({
@@ -115,8 +115,10 @@ export const TransformPanel: React.FC<Props> = ({
                 message: "Enter a decimal number.",
               });
             }
+            return true;
           });
         });
+        return values;
       }),
     [columns, columnTypesPerStep],
   );
@@ -184,6 +186,14 @@ export const TransformPanel: React.FC<Props> = ({
     return getEffectiveColumns(columns, columnTypesPerStep, selectedTransform);
   }, [columns, columnTypesPerStep, selectedTransform]);
 
+  const fetchColumnValues = useEvent((req: { column: string }) => {
+    // Suggestions come from the original dataframe and can trigger a query.
+    if (lazy || selectedTransform !== 0) {
+      return Promise.resolve({ values: [], too_many_values: false });
+    }
+    return getColumnValues(req);
+  });
+
   const handleAddTransform = (transform: z.ZodType) => {
     const next: TransformType = getDefaults(
       transform as z.ZodType<TransformType>,
@@ -195,7 +205,7 @@ export const TransformPanel: React.FC<Props> = ({
 
   return (
     <ColumnInfoContext value={effectiveColumns}>
-      <ColumnFetchValuesContext value={getColumnValues}>
+      <ColumnFetchValuesContext value={fetchColumnValues}>
         {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Prevent Enter from submitting while using controls in the lazy form. */}
         <form
           onSubmit={(e) => e.preventDefault()}

@@ -16,24 +16,31 @@ import type { ColumnId } from "../types";
 
 const transform: TransformType = { type: "select_columns", column_ids: [] };
 
-it("submits exact filter text when decimal metadata arrives after the form opens", async () => {
-  const onChange = vi.fn();
-  const onInvalidChange = vi.fn();
-  const props = {
-    columns: new Map([["amount" as ColumnId, "number"]]),
+function filterProps(operator: string, value: unknown) {
+  return {
+    columns: new Map([["amount" as ColumnId, "decimal"]]),
     initialValue: {
       transforms: [
         TransformTypeSchema.parse({
           type: "filter_rows",
-          where: [{ column_id: "amount", operator: "==", value: 1 }],
+          where: [{ column_id: "amount", operator, value }],
         }),
       ],
     },
-    onChange,
-    onInvalidChange,
+    onChange: vi.fn(),
+    onInvalidChange: vi.fn(),
     lazy: false,
-    getColumnValues: async () => ({ values: [], too_many_values: false }),
+    getColumnValues: vi.fn(async () => ({
+      values: [] as unknown[],
+      too_many_values: false,
+    })),
   };
+}
+
+it("clears stale numbers and validates text when decimal metadata arrives", async () => {
+  const props = filterProps("==", 1);
+  props.columns.set("amount" as ColumnId, "number");
+  const { onChange, onInvalidChange } = props;
   const { rerender } = render(
     <TooltipProvider>
       <TransformPanel {...props} />
@@ -50,16 +57,73 @@ it("submits exact filter text when decimal metadata arrives after the form opens
     </TooltipProvider>,
   );
   const input = screen.getByRole("textbox");
-  const value = "1.12345678901234567";
-  fireEvent.change(input, { target: { value } });
+  expect(input).toHaveValue("");
+  for (const value of ["1.12345678901234567", "1e400"]) {
+    fireEvent.change(input, { target: { value } });
+    await waitFor(() =>
+      expect(onChange.mock.lastCall?.[0]).toMatchObject({
+        transforms: [
+          { where: [{ column_id: "amount", operator: "==", value }] },
+        ],
+      }),
+    );
+  }
+  for (const invalid of ["abc", ""]) {
+    onChange.mockClear();
+    onInvalidChange.mockClear();
+    fireEvent.change(input, { target: { value: invalid } });
+    await waitFor(() => expect(onInvalidChange).toHaveBeenCalled());
+    expect(onChange).not.toHaveBeenCalled();
+  }
+});
+
+it("accepts null in a lazy decimal filter without fetching choices", async () => {
+  const props = filterProps("not_in", [null]);
+  render(
+    <TooltipProvider>
+      <TransformPanel {...props} lazy={true} />
+    </TooltipProvider>,
+  );
+  const input = await screen.findByRole("textbox");
+  expect(input).toHaveValue("null");
+  fireEvent.change(input, { target: { value: "null\n1.20" } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  await waitFor(() =>
+    expect(props.onChange.mock.lastCall?.[0]).toMatchObject({
+      transforms: [{ where: [{ value: [null, "1.20"] }] }],
+    }),
+  );
+  expect(props.getColumnValues).not.toHaveBeenCalled();
+});
+
+it("keeps null and exact decimal choices and rejects an empty selection", async () => {
+  const text = "1.12345678901234567";
+  const props = filterProps("in", [text]);
+  const { onChange, onInvalidChange, getColumnValues } = props;
+  getColumnValues.mockResolvedValue({
+    values: [text, null],
+    too_many_values: false,
+  });
+  render(
+    <TooltipProvider>
+      <TransformPanel {...props} />
+    </TooltipProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: text }));
+  fireEvent.click(await screen.findByRole("option", { name: "null" }));
   await waitFor(() =>
     expect(onChange.mock.lastCall?.[0]).toMatchObject({
-      transforms: [{ where: [{ column_id: "amount", operator: "==", value }] }],
+      transforms: [{ where: [{ value: [text, null] }] }],
+    }),
+  );
+  fireEvent.click(screen.getByRole("option", { name: text }));
+  await waitFor(() =>
+    expect(onChange.mock.lastCall?.[0]).toMatchObject({
+      transforms: [{ where: [{ value: [null] }] }],
     }),
   );
   onChange.mockClear();
-  onInvalidChange.mockClear();
-  fireEvent.change(input, { target: { value: "" } });
+  fireEvent.click(screen.getByRole("option", { name: "null" }));
   await waitFor(() => expect(onInvalidChange).toHaveBeenCalled());
   expect(onChange).not.toHaveBeenCalled();
 });

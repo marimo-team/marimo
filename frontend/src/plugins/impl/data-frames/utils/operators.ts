@@ -53,7 +53,7 @@ const createComparisonOperators = (schema: z.ZodType) => ({
 
 export const NUMERIC_OPERATORS = createComparisonOperators(Schema.number);
 const decimalValues = z
-  .array(Schema.decimal)
+  .array(Schema.decimal.nullable())
   .min(1)
   .describe(FieldOptions.of({ label: "Value", special: "column_values" }));
 const DECIMAL_OPERATORS = {
