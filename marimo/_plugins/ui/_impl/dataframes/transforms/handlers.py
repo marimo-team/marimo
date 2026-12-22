@@ -495,96 +495,70 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
     def handle_expand_dict(
         df: DataFrame, transform: ExpandDictTransform
     ) -> DataFrame:
-        collected_df, undo = collect_and_preserve_type(df)
-        native_df = collected_df.to_native()
+        column_id = transform.column_id
+        native_df = df.to_native()
 
-        # Keep pandas handling fully pandas-native so mixed/object columns in
-        # unrelated fields do not trigger Arrow coercion errors.
+        def check_collisions(columns: list[str], fields: list[str]) -> None:
+            duplicates = sorted((set(columns) - {column_id}) & set(fields))
+            if duplicates:
+                raise nw.exceptions.InvalidOperationError(
+                    "Cannot expand dict because it would duplicate existing "
+                    f"columns: {duplicates}"
+                )
+
+        # Keep mixed pandas object columns out of Arrow conversion.
         if nw.dependencies.is_pandas_dataframe(native_df):
             import pandas as pd
 
-            result_df = native_df.copy()
-            columns = list(result_df.columns)
-            column_index = columns.index(transform.column_id)
+            columns = list(native_df.columns)
+            index = columns.index(column_id)
+            column = native_df[column_id]
+            records = []
+            for value in column:
+                if isinstance(value, dict):
+                    records.append(value)
+                elif pd.api.types.is_scalar(value) and pd.isna(value):
+                    records.append({})
+                else:
+                    raise nw.exceptions.InvalidOperationError(
+                        "Expand dict requires a struct-like column with named "
+                        f"fields on this backend; got column "
+                        f"'{column_id}' with dtype {column.dtype!r}."
+                    )
 
-            def is_na_like(value: Any) -> bool:
-                # is_scalar guards pd.isna, which returns an array for dicts.
-                return pd.api.types.is_scalar(value) and bool(pd.isna(value))
+            expanded = pd.json_normalize(records, max_level=0)
+            check_collisions(columns, list(expanded.columns))
+            # Identical indexes keep rows paired even with duplicate labels.
+            expanded.index = native_df.index
+            result = pd.concat(
+                [
+                    native_df.iloc[:, :index],
+                    expanded,
+                    native_df.iloc[:, index + 1 :],
+                ],
+                axis=1,
+            )
+            return nw.from_native(result, eager_only=True).lazy()
 
-            def normalise_empty_dict(value: Any) -> Any:
-                return {} if is_na_like(value) else value
-
-            column = result_df.pop(transform.column_id)
-            if not all(
-                isinstance(value, dict) or is_na_like(value)
-                for value in column
-            ):
-                raise nw.exceptions.InvalidOperationError(
-                    "Expand dict requires a struct-like column with named "
-                    f"fields on this backend; got column "
-                    f"'{transform.column_id}' with dtype {column.dtype!r}."
-                )
-
-            # Keep expansion shallow and replace top-level null/nan entries so
-            # pandas and other backends agree on expand-dict behaviour.
-            expanded = pd.json_normalize(
-                column.map(normalise_empty_dict),  # type: ignore[arg-type]
-                max_level=0,
-            )
-            duplicate_columns = sorted(
-                set(result_df.columns) & set(expanded.columns)
-            )
-            if duplicate_columns:
-                raise nw.exceptions.InvalidOperationError(
-                    "Cannot expand dict because it would duplicate existing "
-                    f"columns: {duplicate_columns}"
-                )
-            expanded.index = result_df.index
-            field_names = list(expanded.columns)
-            new_order = (
-                columns[:column_index]
-                + field_names
-                + columns[column_index + 1 :]
-            )
-            return undo(nw.from_native(result_df.join(expanded)[new_order]))
-
-        schema = collected_df.collect_schema()
-        dtype = schema.get(transform.column_id)
-        if isinstance(dtype, nw.Struct):
-            fields = dtype.fields
-            field_names = [field.name for field in fields]
-            columns = schema.names()
-            column_index = columns.index(transform.column_id)
-            expanded_columns = (
-                columns[:column_index]
-                + field_names
-                + columns[column_index + 1 :]
-            )
-            duplicate_columns = sorted(
-                (set(columns) - {transform.column_id}) & set(field_names)
-            )
-            if duplicate_columns:
-                raise nw.exceptions.InvalidOperationError(
-                    "Cannot expand dict because it would duplicate existing "
-                    f"columns: {duplicate_columns}"
-                )
-            return undo(
-                collected_df.with_columns(
-                    [
-                        nw.col(transform.column_id)
-                        .struct.field(field_name)
-                        .alias(field_name)
-                        for field_name in field_names
-                    ]
-                )
-                .drop(transform.column_id)
-                .select(expanded_columns)
+        schema = df.collect_schema()
+        dtype = schema.get(column_id)
+        if not isinstance(dtype, nw.Struct):
+            raise nw.exceptions.InvalidOperationError(
+                "Expand dict requires a struct-like column with named fields on "
+                f"this backend; got column '{column_id}' with dtype {dtype!r}."
             )
 
-        raise nw.exceptions.InvalidOperationError(
-            "Expand dict requires a struct-like column with named fields on "
-            f"this backend; got column '{transform.column_id}' with dtype "
-            f"{dtype!r}."
+        columns = schema.names()
+        index = columns.index(column_id)
+        field_names = [field.name for field in dtype.fields]
+        check_collisions(columns, field_names)
+        return df.select(
+            *columns[:index],
+            *[
+                nw.col(column_id).struct.field(name).alias(name)
+                for name in field_names
+            ],
+            *columns[index + 1 :],
         )
 
     @staticmethod

@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any, Literal, cast
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import narwhals.stable.v2 as nw
 import pytest
@@ -1886,6 +1886,52 @@ class TestTransformHandler:
         )
         result = collect_df(apply(df, transform))
         assert result.columns == ["id", "x", "y", "name"]
+
+    @staticmethod
+    @pytest.mark.parametrize(
+        "df",
+        create_test_dataframes(
+            {"id": [1], "d": [{"d": "x"}], "end": [2]},
+        ),
+    )
+    def test_expand_dict_field_named_like_parent(df: DataFrameType) -> None:
+        transform = ExpandDictTransform(
+            type=TransformType.EXPAND_DICT, column_id="d"
+        )
+        result = collect_df(apply(df, transform))
+        assert result.columns == ["id", "d", "end"]
+        assert result.rows() == [(1, "x", 2)]
+
+    @staticmethod
+    def test_expand_dict_projects_before_collect() -> None:
+        import polars as pl
+
+        df, _ = make_lazy(
+            pl.LazyFrame({"id": [1], "d": [{"z": 2, "d": "x", "a": 3}]})
+        )
+        transform = ExpandDictTransform(
+            type=TransformType.EXPAND_DICT, column_id="d"
+        )
+        with patch.object(nw.LazyFrame, "collect") as collect:
+            result = NarwhalsTransformHandler.handle_expand_dict(df, transform)
+            collect.assert_not_called()
+
+        assert result.collect_schema().names() == ["id", "z", "d", "a"]
+        assert result.collect().rows() == [(1, 2, "x", 3)]
+
+    @staticmethod
+    def test_expand_dict_pandas_duplicate_index() -> None:
+        df = pd.DataFrame(
+            {"id": [1, 2], "d": [{"x": 10}, {"x": 20}]}, index=[7, 7]
+        )
+        original = df.copy()
+        transform = ExpandDictTransform(
+            type=TransformType.EXPAND_DICT, column_id="d"
+        )
+        result = apply(df, transform)
+        expected = pd.DataFrame({"id": [1, 2], "x": [10, 20]}, index=[7, 7])
+        pd.testing.assert_frame_equal(result, expected)
+        pd.testing.assert_frame_equal(df, original)
 
     @staticmethod
     def test_expand_dict_pandas_na_like_values_treated_as_empty() -> None:
