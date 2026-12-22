@@ -131,6 +131,6 @@ class FlexibleIndentExtension(Extension):  # type: ignore[misc]
         md.preprocessors.register(
             FlexibleIndentPreprocessor(md),
             "flexible_indent",
-            # Run early, before breakless_lists and other list processing
-            35,
+            # After display math (24), before breakless lists (22).
+            23,
         )

@@ -6,6 +6,45 @@ import re
 from markdown import Extension, Markdown, preprocessors  # type: ignore
 from markdown.blockprocessors import HRProcessor  # type: ignore
 
+# Python-Markdown accepts "1." markers, but not "1)".
+_LIST_MARKER = re.compile(r"^\s*([0-9]+\.|[-*+])\s+")
+
+
+class ProtectDisplayMathPreprocessor(preprocessors.Preprocessor):  # type: ignore[misc]
+    """Keep list-like lines in a complete display equation away from list parsers."""
+
+    def run(self, lines: list[str]) -> list[str]:
+        if not any("$$" in line for line in lines):
+            return lines
+
+        result: list[str] = []
+        start: int | None = None
+        for line in lines:
+            result.append(line)
+            stripped = line.strip()
+            if not stripped or stripped.count("$$") > 1:
+                # Never pair an unmatched opener with a later paragraph or formula.
+                start = None
+            elif start is not None and stripped.endswith("$$"):
+                if any(
+                    _LIST_MARKER.match(part) for part in result[start + 1 :]
+                ):
+                    result[start:] = [self._protect(result[start:])]
+                start = None
+            elif "$$" in stripped:
+                content = _LIST_MARKER.sub("", stripped)
+                start = len(result) - 1 if content.startswith("$$") else None
+        return result
+
+    def _protect(self, lines: list[str]) -> str:
+        # Preserve the enclosing list's indentation. Stash only the line
+        # breaks so Markdown still escapes all user-authored content.
+        indent = lines[0][: len(lines[0]) - len(lines[0].lstrip())]
+        newline = self.md.htmlStash.store("\n")
+        return indent + newline.join(
+            line.removeprefix(indent) for line in lines
+        )
+
 
 class DisplayMathPreprocessor(preprocessors.Preprocessor):  # type: ignore[misc]
     """
@@ -25,9 +64,6 @@ class DisplayMathPreprocessor(preprocessors.Preprocessor):  # type: ignore[misc]
 
     # Opening or closing $$ on its own line
     DOLLAR_DOLLAR_PATTERN = re.compile(r"^\s*\$\$\s*$")
-
-    # Python-Markdown accepts "1." markers, but not "1)".
-    LIST_MARKER_PATTERN = re.compile(r"^\s*([0-9]+\.|[-*+])\s+")
 
     # Matches inline RST math role: :math:`...`
     INLINE_MATH_ROLE_PATTERN = re.compile(r"(?<!`):math:`([^`\n]+)`")
@@ -174,7 +210,7 @@ class DisplayMathPreprocessor(preprocessors.Preprocessor):  # type: ignore[misc]
             end = i
 
             preceding = result[start - 1] if start > 0 else ""
-            if self.LIST_MARKER_PATTERN.match(
+            if _LIST_MARKER.match(
                 preceding
             ) and not HRProcessor.SEARCH_RE.fullmatch(preceding):
                 self._pad_math_segments(result, start, end, self.md.tab_length)
@@ -394,11 +430,11 @@ class DisplayMathExtension(Extension):  # type: ignore[misc]
     """
 
     def extendMarkdown(self, md: Markdown) -> None:
+        # After fenced code (25), before list indentation (23) and lists (22).
         md.preprocessors.register(
-            DisplayMathPreprocessor(md),
-            "display_math_preproc",
-            # Priority 24: runs AFTER fenced_code_block/superfences (25)
-            # which stash code blocks as tokens, so we never modify
-            # $$ inside code fences.
-            24,
+            ProtectDisplayMathPreprocessor(md), "protect_display_math", 24
+        )
+        # Only add surrounding blank lines once list indentation is settled.
+        md.preprocessors.register(
+            DisplayMathPreprocessor(md), "display_math_preproc", 21
         )

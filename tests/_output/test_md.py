@@ -888,6 +888,40 @@ def test_md_display_math_without_blank_lines() -> None:
     assert "$$ not math" in result_code
 
 
+@pytest.mark.parametrize("formula", ["y = a \n+ b", "\ny = a\n+ b\n- c\n"])
+def test_md_list_markers_in_display_math(formula: str) -> None:
+    text = f"$${formula}$$\n- First\n- Second"
+    assert _md(text, apply_markdown_class=False).text == (
+        f'<marimo-tex class="arithmatex">||[{formula}||]</marimo-tex>'
+        "<ul>\n<li>First</li>\n<li>Second</li>\n</ul>"
+    )
+
+
+def test_md_display_math_as_list_item() -> None:
+    text = "- $$y = a\n  + b$$\n  - Nested\n- Next"
+    assert _md(text, apply_markdown_class=False).text == snapshot(
+        "<ul>\n"
+        '<li><marimo-tex class="arithmatex">||[y = a\n  + b||]</marimo-tex><ul>\n'
+        "<li>Nested</li>\n</ul>\n</li>\n<li>Next</li>\n</ul>"
+    )
+
+
+def test_md_unclosed_display_math_preserves_lists() -> None:
+    text = "$$unfinished\n+ First\n+ Second\n$$x$$"
+    assert _md(text, apply_markdown_class=False).text == (
+        '<span class="paragraph">$$unfinished</span>\n'
+        "<ul>\n<li>First</li>\n<li>Second</li>\n</ul>\n"
+        '<marimo-tex class="arithmatex">||[x||]</marimo-tex>'
+    )
+
+
+def test_md_display_math_in_code_fence_is_literal() -> None:
+    text = "~~~text\n$$y = a\n+ b$$\n~~~\n- First"
+    result = _md(text, apply_markdown_class=False).text
+    assert "<code>$$y = a\n+ b$$\n</code>" in result
+    assert "<li>First</li>" in result
+
+
 def test_md_normalizes_rst_math_directives() -> None:
     result = _md(
         "For t > 0:\n\n.. math::\n\n    m_t = \\beta_1 \\cdot g_t",
@@ -933,7 +967,8 @@ def test_md_display_math_inside_list_item() -> None:
         "1. Item one.\n"
         "2. Item two with inline $a^2$ math, then a display block:\n"
         "   $$\n"
-        "   E = mc^2\n"
+        "   y = a\n"
+        "   - b\n"
         "   $$\n"
         "   and continuing text.\n"
         "3. Item three.\n"
@@ -946,7 +981,8 @@ def test_md_display_math_inside_list_item() -> None:
         "<li>\n"
         '<span class="paragraph">Item two with inline <marimo-tex class="arithmatex">||(a^2||)</marimo-tex> math, then a display block:</span>\n'
         '<marimo-tex class="arithmatex">||[\n'
-        "E = mc^2\n"
+        "y = a\n"
+        "- b\n"
         '||]</marimo-tex><span class="paragraph">and continuing text.</span>\n'
         "</li>\n"
         "<li>Item three.</li>\n"
