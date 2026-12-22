@@ -134,8 +134,10 @@ def _histogram(values: nw.Series[Any], num_bins: int) -> list[BinValue]:
             whole, remainder = divmod((high - low) * index, num_bins)
             bound = low + whole
             end = bound + remainder / num_bins if remainder else bound
-            if not bound <= end < bound + 1:
-                end = bound
+            # Resetting a rounded-up edge to bound can reverse the interval.
+            if end >= bound + 1:
+                end = math.nextafter(bound + 1, -math.inf)
+            end = max(bound, end)
         elif not math.isfinite(width):
             # Subtracting finite extrema of opposite signs can overflow.
             end = low * ((num_bins - index) / num_bins) + high * (

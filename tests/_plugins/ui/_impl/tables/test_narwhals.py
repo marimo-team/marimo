@@ -1302,7 +1302,12 @@ def test_histogram_extreme_bounds(values: list[int] | list[float]) -> None:
 @pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")
 @pytest.mark.parametrize(
     ("low", "high"),
-    [(nextafter(1.1, 0), 1.1), (2**63 - 3, 2**63 - 1)],
+    [
+        (nextafter(1.1, 0), 1.1),
+        (2**51, 2**51 + 1),
+        (-(2**53) - 1, -(2**53)),
+        (2**63 - 3, 2**63 - 1),
+    ],
 )
 def test_histogram_narrow_range(low: float, high: float) -> None:
     import polars as pl
@@ -1311,9 +1316,13 @@ def test_histogram_narrow_range(low: float, high: float) -> None:
         pl.DataFrame({"x": [low, high]})
     )
     bins = manager.get_bin_values("x", 9)
-    assert sum(b.count for b in bins) == 2
-    assert all(b.count >= 0 for b in bins)
-    assert all(low <= b.bin_start <= b.bin_end <= high for b in bins)
+    assert len(bins) == 9
+    for i, b in enumerate(bins):
+        assert low <= b.bin_start <= b.bin_end <= high
+        assert b.count == sum(
+            (i == 0 or b.bin_start < value) and value <= b.bin_end
+            for value in (low, high)
+        )
 
 
 @pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")
