@@ -1,6 +1,7 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import ast
 from typing import TYPE_CHECKING
 
 import pytest
@@ -17,7 +18,15 @@ if TYPE_CHECKING:
 
 
 @pytest.mark.parametrize("size", [10, 500])
-def test_check_compiles_each_cell_once(tmp_path: Path, size: int) -> None:
+def test_check_compiles_each_cell_once(
+    tmp_path: Path, size: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Inline snapshots can attach a parent to the parser's shared ast.Load.
+    # Following that link would copy the snapshot's source tree for every cell.
+    name = ast.parse("x", mode="eval").body
+    assert isinstance(name, ast.Name)
+    monkeypatch.delattr(name.ctx, "parent", raising=False)
+
     codes = ["import math"] + [
         f"def f_{i}(x: int = g_{i}()) -> int:\n    return x"
         if i % 2
