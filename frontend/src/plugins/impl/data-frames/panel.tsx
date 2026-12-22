@@ -108,12 +108,20 @@ export const TransformPanel: React.FC<Props> = ({
             }
             // Validate decimal text before any numeric coercion can discard it.
             const [operand] = getSchemaForOperator(dtype, condition.operator);
-            if (operand && !operand.safeParse(condition.value).success) {
-              ctx.addIssue({
-                code: "custom",
-                path: ["transforms", index, "where", row, "value"],
-                message: "Enter a decimal number.",
-              });
+            const result = operand?.safeParse(condition.value);
+            if (result && !result.success) {
+              // Range bounds have separate inputs. Membership uses one selector.
+              const paths =
+                condition.operator === "between"
+                  ? result.error.issues.map((issue) => issue.path)
+                  : [[]];
+              for (const path of paths) {
+                ctx.addIssue({
+                  code: "custom",
+                  path: ["transforms", index, "where", row, "value", ...path],
+                  message: "Enter a decimal number.",
+                });
+              }
             }
             return true;
           });

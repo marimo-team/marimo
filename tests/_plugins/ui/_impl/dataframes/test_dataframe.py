@@ -68,10 +68,13 @@ def test_decimal_filter_inputs() -> None:
     assert choices.values == texts
 
 
-def test_decimal_filter_after_leading_nulls() -> None:
+@pytest.mark.parametrize("leading_nulls", [0, 101])
+def test_pandas_object_decimal_filter(leading_nulls: int) -> None:
     pandas = pytest.importorskip("pandas")
     value = "1.12345678901234567"
-    df = pandas.DataFrame({"amount": [None] * 101 + [Decimal(value)]})
+    df = pandas.DataFrame(
+        {"amount": [None] * leading_nulls + [Decimal(value), 0]}
+    )
     widget = ui.dataframe(df)
     widget._update(
         {
@@ -91,10 +94,16 @@ def test_decimal_filter_after_leading_nulls() -> None:
         }
     )
     assert isinstance(widget.value, pandas.DataFrame)
-    pandas.testing.assert_frame_equal(widget.value, df.tail(1))
-    assert widget._get_dataframe(EmptyArgs()).column_types_per_step[0] == [
+    expected = df.iloc[[leading_nulls]]
+    pandas.testing.assert_frame_equal(widget.value, expected)
+    response = widget._get_dataframe(EmptyArgs())
+    assert response.column_types_per_step[0] == [
         ("amount", ("number", "Decimal"))
     ]
+    assert response.python_code is not None
+    namespace = {"df": df}
+    exec(response.python_code, namespace)
+    pandas.testing.assert_frame_equal(namespace["df_next"], expected)
 
 
 @pytest.mark.parametrize("backend", ["pyarrow", "duckdb"])

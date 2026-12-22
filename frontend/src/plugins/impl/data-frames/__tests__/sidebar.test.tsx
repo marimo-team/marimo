@@ -77,6 +77,28 @@ it("clears stale numbers and validates text when decimal metadata arrives", asyn
   }
 });
 
+it("shows validation errors on each invalid decimal bound", async () => {
+  const props = filterProps("between", { min: "bad", max: "1.20" });
+  render(
+    <TooltipProvider>
+      <TransformPanel {...props} lazy={true} />
+    </TooltipProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  expect(await screen.findByText("Enter a decimal number.")).toBeVisible();
+  expect(screen.getByDisplayValue("bad")).toHaveAttribute(
+    "aria-invalid",
+    "true",
+  );
+  const max = screen.getByDisplayValue("1.20");
+  expect(max).toHaveAttribute("aria-invalid", "false");
+  fireEvent.change(max, { target: { value: "1e" } });
+  await waitFor(() =>
+    expect(screen.getAllByText("Enter a decimal number.")).toHaveLength(2),
+  );
+  expect(props.onChange).not.toHaveBeenCalled();
+});
+
 it("accepts null in a lazy decimal filter without fetching choices", async () => {
   const props = filterProps("not_in", [null]);
   render(
@@ -86,6 +108,10 @@ it("accepts null in a lazy decimal filter without fetching choices", async () =>
   );
   const input = await screen.findByRole("textbox");
   expect(input).toHaveValue("null");
+  fireEvent.change(input, { target: { value: "null\nbad" } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  expect(await screen.findByText("Enter a decimal number.")).toBeVisible();
+  expect(props.onChange).not.toHaveBeenCalled();
   fireEvent.change(input, { target: { value: "null\n1.20" } });
   fireEvent.click(screen.getByRole("button", { name: "Apply" }));
   await waitFor(() =>

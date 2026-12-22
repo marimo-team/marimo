@@ -105,13 +105,11 @@ def is_pandas_decimal(series: pd.Series) -> bool:
     if series.dtype != object:
         return False
 
-    import pandas as pd
-
-    # Narwhals can infer String if the first 100 values are null.
-    inferred = pd.api.types.infer_dtype(series.head(100))
-    if inferred == "empty":
-        inferred = pd.api.types.infer_dtype(series)
-    return inferred == "decimal"
+    # pandas infers mixed-integer for Decimal values alongside integers.
+    sample = series.head(100).dropna()
+    if sample.empty:
+        sample = series.dropna()
+    return not sample.empty and isinstance(sample.iloc[0], decimal.Decimal)
 
 
 class NarwhalsTransformHandler(TransformHandler[DataFrame]):
