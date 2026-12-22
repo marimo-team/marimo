@@ -10,6 +10,11 @@ import {
 } from "../notebook/client.ts";
 import type { ExtensionId, OperationsBelow, ProblemOf } from "../request.ts";
 import * as Protocol from "../protocol.ts";
+import {
+  Slider,
+  type SliderConfigOutput,
+  type SliderState,
+} from "../widgets/index.ts";
 
 const fixtures = new NodeUrl.URL(
   "../../../../protocols/host/fixtures/",
@@ -63,6 +68,96 @@ type NotebookOperationId = OperationsBelow<"/notebooks/{notebook_id}">;
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+describe("NotebookClient.model", () => {
+  const record = Protocol.Model.parse(
+    readFixture("../experimental/model/fixtures/model.json"),
+  );
+
+  it("binds a typed slider snapshot and returns the confirmed value", async () => {
+    const confirmed = { state: { value: 4 } };
+    const { notebook, sent } = connect(() => json(200, confirmed));
+    const slider = notebook.model(record, Slider);
+    expectTypeOf(slider.config).toEqualTypeOf<SliderConfigOutput>();
+    expectTypeOf(slider.state).toEqualTypeOf<SliderState>();
+    expectTypeOf(slider.patch)
+      .parameter(0)
+      .toEqualTypeOf<Partial<SliderState>>();
+    expect(slider.config.orientation).toBe("horizontal");
+    const result = await slider.patch({ value: 4.1 });
+    expect(result).toEqual({ ok: true, status: 200, data: confirmed });
+    if (result.ok) {
+      expectTypeOf(result.data.state).toEqualTypeOf<Partial<SliderState>>();
+    }
+    expect(slider.state).toEqual({ value: 3 });
+    expect(sent().url).toBe(`${notebookUrl}/models/${record.id}`);
+  });
+
+  it("rejects mismatched records and invalid writes before transport", async () => {
+    const { notebook, fetch } = connect(() => json(200, {}));
+    expect(() =>
+      notebook.model({ ...record, contract: "marimo.ui.slider.v2" }, Slider),
+    ).toThrow("marimo.ui.slider.v2");
+    expect(() => notebook.model({ ...record, config: {} }, Slider)).toThrow(
+      z.ZodError,
+    );
+    expect(() => notebook.model({ ...record, state: {} }, Slider)).toThrow(
+      z.ZodError,
+    );
+    const slider = notebook.model(record, Slider);
+    // @ts-expect-error Configuration fields are not writable.
+    await expect(slider.patch({ start: 1 })).rejects.toThrow(z.ZodError);
+    // @ts-expect-error The slider wire value is numeric.
+    await expect(slider.patch({ value: "4" })).rejects.toThrow(z.ZodError);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("preserves a host rejection", async () => {
+    const problem = readFixture("problems/not-found.json");
+    const { notebook } = connect(() =>
+      json(404, problem, "application/problem+json"),
+    );
+    expect(await notebook.model(record, Slider).patch({ value: 4 })).toEqual({
+      ok: false,
+      status: 404,
+      problem,
+    });
+  });
+
+  it.each([
+    { state: {}, error: "Missing confirmed field: value" },
+    { state: { value: "4" }, error: z.ZodError },
+  ])("rejects invalid confirmations $state", async ({ state, error }) => {
+    const { notebook } = connect(() => json(200, { state }));
+    await expect(
+      notebook.model(record, Slider).patch({ value: 4 }),
+    ).rejects.toThrow(error);
+  });
+
+  it("keeps omitted defaults out of partial writes and replies", async () => {
+    const contract = {
+      id: "example.v1",
+      config: z.object({}),
+      state: z.object({
+        value: z.number(),
+        label: z.string().nullable().default("x"),
+      }),
+    };
+    const write = { state: { value: 5 } };
+    const { notebook, send } = over(() => ({ status: 200, body: write }));
+    const model = notebook.model(
+      { ...record, contract: contract.id },
+      contract,
+    );
+    expect(model.state.label).toBe("x");
+    const result = await model.patch(write.state, { idempotencyKey: "edit" });
+    expect(send.mock.calls[0][0]).toMatchObject({
+      body: write,
+      headers: { "idempotency-key": "edit" },
+    });
+    expect(result).toEqual({ ok: true, status: 200, data: write });
+  });
 });
 
 describe("NotebookClient", () => {
