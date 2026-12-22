@@ -70,16 +70,16 @@ class WidgetModels:
 
     def display(self, cell_id: CellId_t, data: str) -> None:
         self.invalidate(cell_id)
+        self.add_output(cell_id, data)
+
+    def add_output(self, cell_id: CellId_t, data: str) -> None:
         if not self._known or "data-model-id" not in data:
             return
-        models = set[protocol.ModelId]()
         for token in _MODEL_ID.findall(data):
             model_id = protocol.ModelId(token)
             if model_id in self._known:
-                models.add(model_id)
+                self._outputs.setdefault(cell_id, set()).add(model_id)
                 self._publish(model_id)
-        if models:
-            self._outputs[cell_id] = models
 
     def _publish(self, model_id: protocol.ModelId) -> None:
         if model_id in self._live:
@@ -109,7 +109,10 @@ class WidgetModels:
             return
         self._created.clear()
         ctx = get_context()
-        bound = {id(ctx.globals.get(name)) for name in ctx.graph.definitions}
+        bound = {
+            id(element)
+            for _, element in ctx.ui_element_registry.iter_bindings()
+        }
         visible = {
             model_id
             for cell_id, models in self._outputs.items()

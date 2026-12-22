@@ -11,13 +11,21 @@ from marimo._runtime.context.types import ContextNotInitializedError
 from marimo._types.ids import CellId_t, UIElementId
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterable, Iterator, Mapping
 
     from marimo._plugins.ui._core.models import WidgetModels
 
 T = TypeVar("T")
 
 LensValue: TypeAlias = T | dict[str, "LensValue[T]"]
+
+
+def _elements(value: object) -> Iterator[UIElement[Any, Any]]:
+    if isinstance(value, UIElement):
+        yield value
+    elif isinstance(value, _Namespace):
+        for child in value.values():
+            yield from _elements(child)
 
 
 class UIElementRegistry:
@@ -70,25 +78,22 @@ class UIElementRegistry:
                 return self._has_parent_id(element, parent_id)
         return False
 
+    def iter_bindings(self) -> Iterator[tuple[str, UIElement[Any, Any]]]:
+        """Yield notebook definitions and the widgets they bind, including cell.run() results."""
+        ctx = get_context()
+        for name in ctx.graph.definitions:
+            for element in _elements(ctx.globals.get(name)):
+                yield name, element
+
     def _find_bindings_in_namespace(
         self, object_id: UIElementId, glbls: Mapping[str, Any]
     ) -> set[str]:
-        # Get all variable names that are either:
-        #   1. bound to this UI element, or
-        #   2. bound to a view (child) of this element
-        #
-        # Also introspects _Namespace objects, including the name of the
-        # _Namespace if it contains `object_id`
-        bindings: set[str] = set()
-        for name, value in glbls.items():
-            if (
-                isinstance(value, UIElement)
-                and self._has_parent_id(value, object_id)
-                or isinstance(value, _Namespace)
-                and self._find_bindings_in_namespace(object_id, value)
-            ):
-                bindings.add(name)
-        return bindings
+        return {
+            name
+            for name, value in glbls.items()
+            for element in _elements(value)
+            if self._has_parent_id(element, object_id)
+        }
 
     def _register_bindings(
         self, object_id: UIElementId, glbls: dict[str, Any] | None = None

@@ -24,33 +24,33 @@ import { NotebookEvents, type NotebookEventsOptions } from "./events.ts";
 /** How a `NotebookClient` reaches and authenticates with its host. */
 export type NotebookClientOptions = ClientOptions;
 
-interface WidgetContract<Config, Shape extends z.ZodRawShape> {
+interface WidgetContract<Config, State extends z.ZodRawShape> {
   readonly id: string;
   readonly config: z.ZodType<Config>;
-  readonly state: z.ZodObject<Shape>;
+  readonly state: z.ZodObject<State>;
 }
 
-function patchSchema<Shape extends z.ZodRawShape>(shape: Shape) {
-  return z.strictObject(shape).exactPartial();
+function patchSchema<State extends z.ZodRawShape>(state: State) {
+  return z.strictObject(state).exactPartial();
 }
 
-type WidgetPatch<Shape extends z.ZodRawShape> = ReturnType<
-  typeof patchSchema<Shape>
+type WidgetPatch<State extends z.ZodRawShape> = ReturnType<
+  typeof patchSchema<State>
 >;
 
-export interface WidgetModel<Config, Shape extends z.ZodRawShape> {
+export interface WidgetModel<Config, State extends z.ZodRawShape> {
   readonly id: Protocol.ModelId;
   readonly config: Config;
-  readonly state: z.output<z.ZodObject<Shape>>;
+  readonly state: z.output<z.ZodObject<State>>;
   patch(
     changes: Extract<
-      z.input<WidgetPatch<Shape>>,
+      z.input<WidgetPatch<State>>,
       Protocol.ModelWriteRequest["state"]
     >,
     options?: MutationOptions,
   ): Promise<
     Result<
-      { state: Partial<z.output<WidgetPatch<Shape>>> },
+      { state: Partial<z.output<WidgetPatch<State>>> },
       ProblemOf<"model.write">
     >
   >;
@@ -136,10 +136,10 @@ class NotebookOperations {
    * Validate a snapshot and bind writes to its model ID. A write returns
    * the confirmed fields and leaves the snapshot unchanged.
    */
-  public model<Config, Shape extends z.ZodRawShape>(
+  public model<Config, State extends z.ZodRawShape>(
     record: Protocol.Model,
-    contract: WidgetContract<Config, Shape>,
-  ): WidgetModel<Config, Shape> {
+    contract: WidgetContract<Config, State>,
+  ): WidgetModel<Config, State> {
     if (record.contract !== contract.id) {
       throw new Error(`Expected ${contract.id}, got ${record.contract}`);
     }

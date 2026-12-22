@@ -3,22 +3,26 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import msgspec
 import pytest
 
 from marimo._core import protocol
 from marimo._messaging.notification import (
+    FunctionCallResultNotification,
     ModelPatchedNotification,
     ModelPublishedNotification,
     ModelRemovedNotification,
     ModelWriteResultNotification,
 )
+from marimo._plugins.stateless.lazy import LoadResponse
 from marimo._runtime.commands import (
     ExecuteCellCommand,
     ExecuteCellsCommand,
+    InvokeFunctionCommand,
     UpdateUIElementCommand,
     WriteModelCommand,
 )
-from marimo._types.ids import CellId_t
+from marimo._types.ids import CellId_t, RequestId
 from tests._runtime._helpers.factories import default_app_metadata
 from tests._runtime._helpers.session import mocked_kernel_session
 
@@ -42,6 +46,24 @@ def command(code: str, cell: str = "widget") -> ExecuteCellsCommand:
             ExecuteCellCommand(cell_id=CellId_t(cell), code=code)
         ]
     )
+
+
+async def write_model(
+    editor: TestKernel,
+    model_id: protocol.ModelId,
+    state: dict[str, protocol.JsonValue],
+) -> ModelWriteResultNotification:
+    await editor.kernel.handle_message(
+        WriteModelCommand(
+            write_id="test", model_id=model_id, state=state, request=None
+        )
+    )
+    [reply] = [
+        op
+        for op in editor.stream.operations
+        if isinstance(op, ModelWriteResultNotification)
+    ]
+    return reply
 
 
 @pytest.mark.parametrize(
@@ -72,6 +94,83 @@ async def test_layout_retains_unnamed_slider(
         for op in editor.stream.operations
         if isinstance(op, ModelRemovedNotification)
     ] == [model.id]
+
+
+@pytest.mark.parametrize(
+    "element", ["mo.ui.slider(0, 10)", "lambda: mo.ui.slider(0, 10)"]
+)
+async def test_lazy_slider_lives_with_its_cell(
+    editor: TestKernel, element: str
+) -> None:
+    await editor.kernel.handle_message(
+        command(
+            f"import marimo as mo\npanel = mo.lazy({element})\nmo.ui.slider(0, 5)"
+        )
+    )
+    await editor.kernel.handle_message(
+        InvokeFunctionCommand(
+            function_call_id=RequestId("load"),
+            namespace=editor.kernel.globals["panel"]._id,
+            function_name="load",
+            args={},
+        )
+    )
+    sibling, slider, response = [
+        op
+        for op in editor.stream.operations
+        if isinstance(
+            op, (ModelPublishedNotification, FunctionCallResultNotification)
+        )
+    ]
+    assert isinstance(sibling, ModelPublishedNotification)
+    assert isinstance(slider, ModelPublishedNotification)
+    assert isinstance(response, FunctionCallResultNotification)
+    loaded = msgspec.convert(response.return_value, type=LoadResponse)
+    assert f"data-model-id='{slider.model.id}'" in loaded.html
+    reply = await write_model(editor, slider.model.id, {"value": 3})
+    assert reply.result == protocol.ModelWriteResponse(state={"value": 3})
+    assert not any(
+        isinstance(op, ModelRemovedNotification)
+        for op in editor.stream.operations
+    )
+    await editor.kernel.handle_message(command("42"))
+    assert {
+        op.model_id
+        for op in editor.stream.operations
+        if isinstance(op, ModelRemovedNotification)
+    } == {sibling.model.id, slider.model.id}
+
+
+async def test_slider_in_named_cell_definitions(editor: TestKernel) -> None:
+    await editor.kernel.handle_message(
+        command(
+            "import marimo as mo\n"
+            "app = mo.App()\n"
+            "@app.cell\n"
+            "def named_cell():\n"
+            "    import marimo\n"
+            "    s = marimo.ui.slider(0, 10)\n"
+            "    return (s,)\n"
+            "output, defs = named_cell.run()"
+        )
+    )
+    slider = editor.kernel.globals["defs"]["s"]
+    assert any(
+        isinstance(op, ModelPublishedNotification)
+        and op.model.id == slider._random_id
+        for op in editor.stream.operations
+    )
+    await editor.kernel.handle_message(command("defs['s']", cell="show"))
+    await editor.kernel.handle_message(
+        command("observed = defs['s'].value", cell="watch")
+    )
+    await write_model(editor, slider._random_id, {"value": 3})
+    assert editor.kernel.globals["observed"] == 3
+    await editor.kernel.handle_message(command("42", cell="show"))
+    assert not any(
+        isinstance(op, ModelRemovedNotification)
+        for op in editor.stream.operations
+    )
 
 
 async def test_only_standalone_sliders_use_models(editor: TestKernel) -> None:
@@ -115,16 +214,7 @@ async def test_rejected_write_preserves_slider(
         command(f"import marimo as mo\ns = mo.ui.slider({args})")
     )
     s = editor.kernel.globals["s"]
-    await editor.kernel.handle_message(
-        WriteModelCommand(
-            write_id="test", model_id=s._random_id, state=state, request=None
-        )
-    )
-    [reply] = [
-        op
-        for op in editor.stream.operations
-        if isinstance(op, ModelWriteResultNotification)
-    ]
+    reply = await write_model(editor, s._random_id, state)
     assert isinstance(reply.result, str)
     assert s._value_frontend == 0
 

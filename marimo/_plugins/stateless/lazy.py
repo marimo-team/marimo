@@ -128,7 +128,12 @@ class lazy(UIElement[bool, bool]):
             el = self._element
         if asyncio.iscoroutine(el):
             el = await el
-        return LoadResponse(html=as_html(el).text)
+        html = as_html(el).text
+        if self._ctx is not None:
+            registry = self._ctx.ui_element_registry
+            if registry.models is not None:
+                registry.models.add_output(registry.get_cell(self._id), html)
+        return LoadResponse(html=html)
 
 
 def _resolve_eagerly(element: object) -> Html | None:

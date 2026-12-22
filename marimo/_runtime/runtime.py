@@ -2762,8 +2762,8 @@ class Kernel:
                 # with the same legacy object ID.
                 bound_names = {
                     name
-                    for name in self.graph.definitions
-                    if self.globals.get(name) is component
+                    for name, element in ctx.ui_element_registry.iter_bindings()
+                    if element is component
                 }
             else:
                 bound_names = {

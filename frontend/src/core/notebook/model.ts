@@ -3,13 +3,14 @@
 import type { ModelId } from "@marimo-team/client/protocol";
 import { atom, useAtomValue, useSetAtom } from "jotai";
 import { useCallback, useMemo } from "react";
+import { type z, ZodError } from "zod";
 import { activeNotebookFrameAtom } from "../session/active-notebook";
 import { createKeyedSelectorHook } from "../state/create-keyed-selector-hook";
 import {
   activeModelDraftsAtom,
   type ModelChanges,
   type ModelContract,
-  type ModelShape,
+  type ModelState,
 } from "./model-drafts";
 
 const displayedModels = atom((get) => {
@@ -31,15 +32,34 @@ const useDraft = createKeyedSelectorHook(
 const readOnlyAtom = atom(false);
 const ignorePatchAtom = atom(null, () => undefined);
 
-export function useWidgetModel<Config, Shape extends ModelShape>(
-  contract: ModelContract<Config, Shape>,
+export interface ReadyWidgetModel<Config, State extends ModelState> {
+  status: "ready";
+  config: Config;
+  state: z.output<z.ZodObject<State>>;
+  writable: boolean;
+  patch: (changes: ModelChanges<Config, State>) => void;
+}
+
+type WidgetModelResult<Config, State extends ModelState> =
+  | { status: "unavailable" }
+  | { status: "error"; error: Error }
+  | ReadyWidgetModel<Config, State>;
+
+function fieldError(field: "config" | "state", error: ZodError) {
+  return new ZodError(
+    error.issues.map((issue) => ({ ...issue, path: [field, ...issue.path] })),
+  );
+}
+
+export function useWidgetModel<Config, State extends ModelState>(
+  contract: ModelContract<Config, State>,
   id: ModelId,
-) {
+): WidgetModelResult<Config, State> {
   const session = useAtomValue(activeModelDraftsAtom);
   const writable = useAtomValue(session?.writableAtom ?? readOnlyAtom);
   const submit = useSetAtom(session?.patchAtom ?? ignorePatchAtom);
   const patch = useCallback(
-    (changes: ModelChanges<Config, Shape>) => submit({ id, contract, changes }),
+    (changes: ModelChanges<Config, State>) => submit({ id, contract, changes }),
     [submit, id, contract],
   );
   const record = useRecord(id);
@@ -56,8 +76,26 @@ export function useWidgetModel<Config, Shape extends ModelShape>(
       contract.state.safeParse(draft ? { ...rawState, ...draft } : rawState),
     [contract, rawState, draft],
   );
-  if (record?.contract !== contract.id || !config?.success || !state?.success) {
-    return null;
+  if (!record || !config || !state) {
+    return { status: "unavailable" };
   }
-  return { config: config.data, state: state.data, writable, patch };
+  if (record.contract !== contract.id) {
+    return {
+      status: "error",
+      error: new Error(`Expected ${contract.id}, received ${record.contract}`),
+    };
+  }
+  if (!config.success) {
+    return { status: "error", error: fieldError("config", config.error) };
+  }
+  if (!state.success) {
+    return { status: "error", error: fieldError("state", state.error) };
+  }
+  return {
+    status: "ready",
+    config: config.data,
+    state: state.data,
+    writable,
+    patch,
+  };
 }

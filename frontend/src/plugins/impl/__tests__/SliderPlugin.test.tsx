@@ -1,7 +1,8 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import type { Model } from "@marimo-team/client/protocol";
 import { Slider } from "@marimo-team/client/widgets/slider";
-import { act, fireEvent, render } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { Provider } from "jotai";
 import {
   afterEach,
@@ -58,6 +59,7 @@ describe("SliderPlugin", () => {
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     vi.useRealTimers();
   });
 
@@ -132,7 +134,7 @@ describe("SliderPlugin", () => {
     return { status: 200, body: { state: { value } } };
   }
 
-  function modelViews() {
+  function modelViews(overrides: Partial<Model> = {}) {
     const model = mockModel({
       id: "m",
       contract: Slider.id,
@@ -145,6 +147,7 @@ describe("SliderPlugin", () => {
         "show-value": true,
       },
       state: { value: 0 },
+      ...overrides,
     });
     const connected = (ready: boolean) => act(() => model.connected(ready));
     const publish = (value: number) => act(() => model.publish({ value }));
@@ -182,6 +185,38 @@ describe("SliderPlugin", () => {
       setValue,
     };
   }
+
+  it("uses the local slider in a static export with a saved model ID", () => {
+    vi.stubGlobal("__MARIMO_STATIC__", { files: {} });
+    const { buttons, setValue, send } = modelViews();
+    fireEvent.click(buttons()[0]);
+    expect(setValue).toHaveBeenCalledWith(6);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("shows a contract mismatch in place of the slider", () => {
+    const { expectBoth } = modelViews({ contract: "marimo.ui.slider.v2" });
+    expectBoth(`Expected ${Slider.id}, received marimo.ui.slider.v2`);
+    expect(screen.getAllByRole("alert")).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Slider change" })).toBeNull();
+  });
+
+  it("identifies invalid configuration fields", () => {
+    const { expectBoth } = modelViews({ config: {} });
+    expectBoth("config.start");
+    expect(screen.getAllByRole("alert")).toHaveLength(2);
+  });
+
+  it("replaces a state error when a valid patch arrives", () => {
+    const { expectBoth, publish, buttons } = modelViews({
+      state: { value: "bad" },
+    });
+    expectBoth("state.value");
+    publish(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expectBoth("3");
+    expect(buttons()[0]).toBeEnabled();
+  });
 
   it("shares step indices across views and submits only the latest queued edit", async () => {
     const { send, reply, buttons, expectBoth, publish, setValue } =
@@ -255,6 +290,7 @@ describe("SliderPlugin", () => {
     fireEvent.click(buttons()[0]);
     reset();
     expect(buttons()[0]).toBeDisabled();
+    expect(screen.queryByRole("alert")).toBeNull();
     publish(0);
     await act(async () => reply.resolve(accepted(1)));
     expectBoth("1");

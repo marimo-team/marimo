@@ -1,6 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import type { WidgetModel } from "@marimo-team/client";
+import { idempotencyKey, type WidgetModel } from "@marimo-team/client";
 import type { JsonValue, Model, ModelId } from "@marimo-team/client/protocol";
 import { dequal } from "dequal";
 import { atom } from "jotai/vanilla";
@@ -9,19 +9,19 @@ import { Logger } from "@/utils/Logger";
 import type { JotaiStore } from "../state/jotai";
 import type { NotebookReplica, ReplicaFrame } from "./replica";
 
-export type ModelShape = Record<string, z.ZodType<JsonValue, JsonValue>>;
+export type ModelState = Record<string, z.ZodType<JsonValue, JsonValue>>;
 
 export interface ModelContract<
   Config = unknown,
-  Shape extends ModelShape = ModelShape,
+  State extends ModelState = ModelState,
 > {
   readonly id: string;
   readonly config: z.ZodType<Config>;
-  readonly state: z.ZodObject<Shape>;
+  readonly state: z.ZodObject<State>;
 }
 
-export type ModelChanges<Config, Shape extends ModelShape> = Parameters<
-  WidgetModel<Config, Shape>["patch"]
+export type ModelChanges<Config, State extends ModelState> = Parameters<
+  WidgetModel<Config, State>["patch"]
 >[0];
 
 type Changes = Model["state"];
@@ -63,9 +63,9 @@ export function createModelDrafts({
   }
   interface PendingWrite {
     changes: Changes;
-    base: Model;
-    awaiting: Set<string>;
-    replied: boolean;
+    requestId: string;
+    streamed: boolean;
+    confirmed?: [string, JsonValue | undefined][];
   }
   const drafts = atom(new Map<ModelId, Draft>());
 
@@ -134,16 +134,16 @@ export function createModelDrafts({
       }
       const { bindModel, record, displayed } = current;
       if (pending) {
-        // A different field can change while the write is in flight.
-        for (const key of pending.awaiting) {
-          if (!dequal(record.state[key], pending.base.state[key])) {
-            pending.awaiting.delete(key);
-          }
+        // Another client can overwrite our patch before the HTTP reply.
+        pending.streamed ||= record.requestId === pending.requestId;
+        if (!pending.confirmed || record !== displayed) {
+          return;
         }
         if (
-          !pending.replied ||
-          pending.awaiting.size > 0 ||
-          record !== displayed
+          !pending.streamed &&
+          pending.confirmed.some(
+            ([key, value]) => !dequal(record.state[key], value),
+          )
         ) {
           return;
         }
@@ -159,9 +159,8 @@ export function createModelDrafts({
       }
       const write: PendingWrite = {
         changes: queued,
-        base: record,
-        awaiting: new Set(Object.keys(queued)),
-        replied: false,
+        requestId: idempotencyKey(),
+        streamed: false,
       };
       pending = write;
       queued = undefined;
@@ -169,23 +168,21 @@ export function createModelDrafts({
         const model = bindModel(record, contract);
         const result = await model.patch(write.changes, {
           signal: controller.signal,
+          idempotencyKey: write.requestId,
         });
         if (!result.ok) {
           throw new Error(result.problem.detail ?? result.problem.title);
         }
         // The host omits unchanged fields from the stream.
-        for (const [key, value] of Object.entries(result.data.state)) {
-          if (dequal(value, record.state[key])) {
-            write.awaiting.delete(key);
-          }
-        }
+        write.confirmed = Object.entries(result.data.state).filter(
+          ([key, value]) => !dequal(value, record.state[key]),
+        );
       } catch (error) {
-        write.awaiting.clear();
+        write.confirmed = [];
         if (!controller.signal.aborted) {
           Logger.warn("Widget update failed", error);
         }
       }
-      write.replied = true;
       void reconcile();
     }
 

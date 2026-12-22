@@ -33,8 +33,11 @@ export function mockModel(model: Model, store = createStore()) {
   };
   store.set(replica.notebookAtom, notebook);
 
-  function publish(state: Model["state"]) {
-    store.set(replica.modelsAtom, new Map([[model.id, { ...model, state }]]));
+  function publish(state: Model["state"], requestId?: string) {
+    store.set(
+      replica.modelsAtom,
+      new Map([[model.id, { ...model, state, requestId }]]),
+    );
   }
   publish(model.state);
 

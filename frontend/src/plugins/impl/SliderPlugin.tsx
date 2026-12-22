@@ -4,9 +4,10 @@ import { type JSX, useId, useMemo } from "react";
 import { useLocale } from "react-aria";
 import { z } from "zod";
 import { NumberField } from "@/components/ui/number-field";
-import { useWidgetModel } from "@/core/notebook";
+import { isStaticNotebook } from "@/core/static/static-state";
 import { useInternalStateWithSync } from "@/hooks/useInternalStateWithSync";
 import { cn } from "@/utils/cn";
+import { Functions } from "@/utils/functions";
 import { clamp } from "@/utils/math";
 import {
   countFractionDigits,
@@ -16,6 +17,7 @@ import {
   roundToFractionDigits,
 } from "@/utils/numbers";
 import { Slider } from "../../components/ui/slider";
+import { WidgetModel } from "../core/WidgetModel";
 import type { IPlugin, IPluginProps } from "../types";
 import { Labeled } from "./common/labeled";
 
@@ -49,38 +51,34 @@ export class SliderPlugin implements IPlugin<T, Data> {
   });
 
   public render(props: IPluginProps<T, Data>): JSX.Element {
-    const id = props.host.parentElement?.dataset.modelId;
-    if (id) {
-      return <ModelSlider key={id} id={id} fallback={props} />;
-    }
-    return (
+    const id = isStaticNotebook()
+      ? undefined
+      : props.host.parentElement?.dataset.modelId;
+    const slider = (
       <SliderComponent
         {...props.data}
+        disabled={Boolean(id) || props.data.disabled}
         value={props.value}
-        setValue={props.setValue}
+        setValue={id ? Functions.NOOP : props.setValue}
       />
+    );
+    if (!id) {
+      return slider;
+    }
+    return (
+      <WidgetModel key={id} contract={SliderContract} id={id} fallback={slider}>
+        {({ config, state, writable, patch }) => (
+          <SliderComponent
+            {...sliderProps(config)}
+            disabled={!writable || config.disabled}
+            value={state.value}
+            setValue={(value) => patch({ value })}
+          />
+        )}
+      </WidgetModel>
     );
   }
 }
-
-const ModelSlider = ({
-  id,
-  fallback,
-}: {
-  id: string;
-  fallback: IPluginProps<T, Data>;
-}) => {
-  const model = useWidgetModel(SliderContract, id);
-  const data = model ? sliderProps(model.config) : fallback.data;
-  return (
-    <SliderComponent
-      {...data}
-      disabled={!model?.writable || data.disabled}
-      value={model?.state.value ?? fallback.value}
-      setValue={(value) => model?.patch({ value })}
-    />
-  );
-};
 
 interface SliderProps extends Data {
   value: T;

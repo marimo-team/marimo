@@ -21,9 +21,15 @@ const counter = {
 };
 
 function renderCounter(store: JotaiStore) {
-  return renderHook(() => useWidgetModel(Counter, counter.id), {
-    wrapper: ({ children }) => <Provider store={store}>{children}</Provider>,
-  });
+  return renderHook(
+    () => {
+      const model = useWidgetModel(Counter, counter.id);
+      return model.status === "ready" ? model : null;
+    },
+    {
+      wrapper: ({ children }) => <Provider store={store}>{children}</Provider>,
+    },
+  );
 }
 
 it("shares a draft across mounts and drops it when the session ends", async () => {
@@ -85,6 +91,39 @@ function setupCounter() {
   const draft = () => store.get(session.drafts).get(counter.id)?.changes;
   return { ...model, patch, draft };
 }
+
+it("keeps a draft when another client writes the same field first", async () => {
+  const { store, reply, publish, send } = mockModel(counter);
+  const { result } = renderCounter(store);
+  act(() => result.current?.patch({ count: 1 }));
+  act(() => publish({ count: 2, label: "Remote" }, "other"));
+  await act(async () =>
+    reply.resolve({ status: 200, body: { state: { count: 1 } } }),
+  );
+  expect(result.current?.state).toEqual({ count: 1, label: "Remote" });
+  const requestId = send.mock.calls[0][0].headers?.["idempotency-key"];
+  act(() => publish({ count: 1, label: "Remote" }, requestId));
+  act(() => publish({ count: 3, label: "Remote" }, "other"));
+  expect(result.current?.state.count).toBe(3);
+});
+
+it("accepts a later remote edit when our stream event precedes the reply", async () => {
+  const { patch, publish, send, reply, draft } = setupCounter();
+  patch({ count: 1 });
+  const requestId = send.mock.calls[0][0].headers?.["idempotency-key"];
+  expect(requestId).toBeTruthy();
+  publish({ count: 1, label: "Initial" }, requestId);
+  publish(counter.state, "other");
+  reply.resolve({ status: 200, body: { state: { count: 1 } } });
+  await vi.waitFor(() => expect(draft()).toBeUndefined());
+});
+
+it("clears a no-op write without a stream event", async () => {
+  const { patch, reply, draft } = setupCounter();
+  patch({ count: 0 });
+  reply.resolve({ status: 200, body: { state: { count: 0 } } });
+  await vi.waitFor(() => expect(draft()).toBeUndefined());
+});
 
 it("sends the latest queued edits together", async () => {
   const { send, reply, publish, patch, draft } = setupCounter();

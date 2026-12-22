@@ -127,12 +127,13 @@ describe("NotebookReplica lifetime", () => {
       second.receive({
         event: "model.patched",
         id,
-        data: { time, patch: { id: model.id, state } },
+        data: { time, request_id: id, patch: { id: model.id, state } },
       });
     }
     second.receive({ event: "ready", id: "4", data: {} });
     expect(store.get(client.modelsAtom).get("m")).toEqual({
       ...model,
+      requestId: "3",
       state: { count: 2, label: null },
     });
     second.receive({ event: "reset", data: {} });
