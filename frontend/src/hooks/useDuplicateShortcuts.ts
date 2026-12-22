@@ -24,9 +24,9 @@ export interface DuplicateShortcutsResult {
 
 // Completion navigation takes precedence over these global shortcuts only
 // while the menu is open. Additional bindings are still conflicts.
-const CONTEXTUAL_SHORTCUTS = new Map<string, readonly HotkeyAction[]>([
-  ["ctrl-k", ["global.commandPalette", "completion.moveUp"]],
-  ["ctrl-j", ["global.togglePanel", "completion.moveDown"]],
+const CONTEXTUAL_SHORTCUTS = new Map<string, ReadonlySet<HotkeyAction>>([
+  ["ctrl-k", new Set(["global.commandPalette", "completion.moveUp"])],
+  ["ctrl-j", new Set(["global.togglePanel", "completion.moveDown"])],
 ]);
 
 // Match the recorder's modifier order without changing the actual binding.
@@ -114,10 +114,7 @@ export function findDuplicateShortcuts(
 
   for (const [key, actions] of keyMap.entries()) {
     const contextual = CONTEXTUAL_SHORTCUTS.get(key);
-    if (
-      contextual &&
-      actions.every(({ action }) => contextual.includes(action))
-    ) {
+    if (contextual && actions.every(({ action }) => contextual.has(action))) {
       continue;
     }
     if (actions.length > 1) {
