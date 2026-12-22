@@ -22,23 +22,6 @@ Supported transforms are:
 - Unique
 - Pivot
 
-For Decimal columns, enter the full value in **Filter Rows**. In this example,
-`amount == 1.12345678901234567` keeps row A and `amount > 1.12345678901234567`
-keeps row B.
-
-```python
-from decimal import Decimal
-
-import marimo as mo
-import pandas as pd
-
-df = pd.DataFrame({
-    "row": ["A", "B"],
-    "amount": [Decimal("1.12345678901234567"), Decimal("1.12345678901234568")],
-})
-mo.ui.dataframe(df)
-```
-
 !!! info "Request a Transform"
 
     Don't see a transform you need? You can [request a new dataframe transform](https://github.com/marimo-team/marimo/issues/new?title=New%20dataframe%20transform:&labels=enhancement&template=feature_request.yaml) on our GitHub repository.
