@@ -68,7 +68,7 @@ def _depends_on(
         # if a discovered module is a package, check if any of the modified
         # modules are contained in that package
         if file.endswith("__init__.py") and any(
-            is_submodule(src_module.__name__, target_module.__name__)
+            is_submodule(found_module.__name__, target_module.__name__)
             for target_module in target_modules
         ):
             return True
