@@ -76,7 +76,7 @@ describe("NotebookClient.model", () => {
   );
 
   it("binds a typed slider snapshot and returns the confirmed value", async () => {
-    const confirmed = { state: { value: 4 } };
+    const confirmed = { state: { value: 4 }, patched: true };
     const { notebook, sent } = connect(() => json(200, confirmed));
     const slider = notebook.model(record, Slider);
     expectTypeOf(slider.config).toEqualTypeOf<SliderConfigOutput>();
@@ -129,7 +129,7 @@ describe("NotebookClient.model", () => {
     { state: {}, error: "Missing confirmed field: value" },
     { state: { value: "4" }, error: z.ZodError },
   ])("rejects invalid confirmations $state", async ({ state, error }) => {
-    const { notebook } = connect(() => json(200, { state }));
+    const { notebook } = connect(() => json(200, { state, patched: true }));
     await expect(
       notebook.model(record, Slider).patch({ value: 4 }),
     ).rejects.toThrow(error);
@@ -145,7 +145,8 @@ describe("NotebookClient.model", () => {
       }),
     };
     const write = { state: { value: 5 } };
-    const { notebook, send } = over(() => ({ status: 200, body: write }));
+    const confirmed = { ...write, patched: false };
+    const { notebook, send } = over(() => ({ status: 200, body: confirmed }));
     const model = notebook.model(
       { ...record, contract: contract.id },
       contract,
@@ -156,7 +157,7 @@ describe("NotebookClient.model", () => {
       body: write,
       headers: { "idempotency-key": "edit" },
     });
-    expect(result).toEqual({ ok: true, status: 200, data: write });
+    expect(result).toEqual({ ok: true, status: 200, data: confirmed });
   });
 });
 
@@ -184,7 +185,7 @@ describe("NotebookClient", () => {
   });
 
   it("returns the runtime's confirmed model fields", async () => {
-    const confirmed = { state: { value: 4 } };
+    const confirmed = { state: { value: 4 }, patched: true };
     const { notebook, sent } = connect(() => json(200, confirmed));
     const write = { state: { value: 4.1 } };
     expect(

@@ -86,25 +86,37 @@ def build_ui_plugin(
     -------
     HTML text for the component
     """
+    config = ui_plugin_config(label, args)
+    return render_ui_plugin(
+        component_name, initial_value, config, slotted_html
+    )
+
+
+def ui_plugin_config(
+    label: str | None, args: dict[str, JSONType]
+) -> dict[str, JSONType]:
+    """Normalize the label and arguments once for HTML and model records."""
     if "initial-value" in args:
         raise ValueError("initial-value is a reserved argument.")
     if "label" in args:
         raise ValueError("label is a reserved argument.")
 
-    attrs: list[str] = [_build_attr("initial-value", initial_value)]
-    if label is not None and label:
-        attrs.append(_build_attr("label", _md(label).text))
-    else:
-        attrs.append(_build_attr("label", None))
+    return {
+        "label": _md(label).text if label else None,
+        **{name: value for name, value in args.items() if value is not None},
+    }
 
-    for name, value in args.items():
-        if value is not None:
-            attrs.append(_build_attr(name, value))
 
-    return (
-        f"<{component_name} {' '.join(attrs)}>"
-        f"{slotted_html}"
-        f"</{component_name}>"
+def render_ui_plugin(
+    component_name: str,
+    initial_value: JSONType | None,
+    config: dict[str, JSONType],
+    slotted_html: str,
+) -> str:
+    return build_stateless_plugin(
+        component_name,
+        {"initial-value": initial_value, **config},
+        slotted_html,
     )
 
 

@@ -8,7 +8,7 @@ import sys
 import types
 import uuid
 import weakref
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, replace
 from html import escape
 from typing import (
     TYPE_CHECKING,
@@ -21,7 +21,11 @@ from typing import (
 from marimo import _loggers
 from marimo._output.hypertext import Html
 from marimo._output.rich_help import mddoc
-from marimo._plugins.core.web_component import JSONType, build_ui_plugin
+from marimo._plugins.core.web_component import (
+    JSONType,
+    render_ui_plugin,
+    ui_plugin_config,
+)
 from marimo._plugins.ui._core import ids
 from marimo._runtime.context import (
     ContextNotInitializedError,
@@ -112,6 +116,7 @@ class UIElement(Html, Generic[S, T]):
 
     _value_frontend: S
     _value: T
+    _is_clone: bool = False
 
     # A fresh seed keeps new widget IDs distinct from IDs in cached output.
     # Seed on first use so imports can run without access to entropy.
@@ -270,16 +275,21 @@ class UIElement(Html, Generic[S, T]):
         self._on_change = on_change
         self._component_args = args
 
-        self._inner_text = build_ui_plugin(
-            component_name,
-            frontend_value,
-            label,
-            args,
-            slotted_html,
+        config = ui_plugin_config(label, args)
+        self._inner_text = render_ui_plugin(
+            component_name, frontend_value, config, slotted_html
         )
+        marker = ""
+        if (
+            self._ctx is not None
+            and not self._is_clone
+            and (models := self._ctx.ui_element_registry.models) is not None
+            and models.register(self, config)
+        ):
+            marker = f" data-model-id='{self._random_id}'"
         text = (
             f"<marimo-ui-element object-id='{self._id}' "
-            + f"random-id='{self._random_id}'>"
+            + f"random-id='{self._random_id}'{marker}>"
             + self._inner_text
             + "</marimo-ui-element>"
         )
@@ -497,6 +507,7 @@ class UIElement(Html, Generic[S, T]):
         basis: UIElement[S, T] | None = None,
     ) -> UIElement[S, T]:
         result = cls.__new__(cls)
+        is_clone = basis is not None
         if memo is None:
             memo = {}
         if basis is None:
@@ -509,43 +520,19 @@ class UIElement(Html, Generic[S, T]):
             else:
                 setattr(result, k, copy.deepcopy(v, memo))
 
-        # Get a new object ID and function namespace
-        #
-        # We use the new instance's functions, since they are typically bound
-        # to the UI element instance. But we only use the new on_change
-        # if the old one was bound to self.
+        # Rebind methods to the new instance but keep external callbacks.
+        on_change = args.on_change
         if (
-            isinstance(args.on_change, types.MethodType)
-            and args.on_change.__self__ is basis
+            isinstance(on_change, types.MethodType)
+            and on_change.__self__ is basis
         ):
-            # on_change was bound to self; use the new one.
-            args = InitializationArgs(
-                **{
-                    # dataclass asdict does a deepcopy, we want shallow.
-                    **{
-                        field.name: getattr(args, field.name)
-                        for field in fields(args)
-                    },
-                    "on_change": result._args.on_change,
-                    "functions": result._args.functions,
-                }
-            )
-        else:
-            # otherwise, use the original on_change, which may be a state
-            # SetFunctor or something else unrelated to this instance.
-            args = InitializationArgs(
-                **{
-                    **{
-                        field.name: getattr(args, field.name)
-                        for field in fields(args)
-                    },
-                    "functions": result._args.functions,
-                }
-            )
-
-        # Use the newly constructed arguments, instead of the one in the naive deepcopy.
-        result._args = args
-        result._initialize(args)
+            on_change = result._args.on_change
+        result._args = replace(
+            args, on_change=on_change, functions=result._args.functions
+        )
+        # The parent owns updates to its cloned children.
+        result._is_clone = is_clone
+        result._initialize(result._args)
         return result
 
     def _clone(self) -> UIElement[S, T]:

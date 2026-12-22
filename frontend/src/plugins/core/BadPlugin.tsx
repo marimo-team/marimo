@@ -51,7 +51,7 @@ export const BadPluginData: React.FC<Props> = ({ error, badData }) => {
     );
   }
 
-  return <div>{error.message}</div>;
+  return <Alert variant="destructive">{error.message}</Alert>;
 };
 
 export function renderError(

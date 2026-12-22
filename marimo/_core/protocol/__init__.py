@@ -1277,6 +1277,12 @@ class ModelWriteRequest(Struct, frozen=True, forbid_unknown_fields=True):
 
 
 class ModelWriteResponse(Struct, frozen=True):
+    patched: Annotated[
+        bool,
+        Meta(
+            description="Whether the host published a model.patched event for this write."
+        ),
+    ]
     state: Annotated[
         dict[str, JsonValue],
         Meta(

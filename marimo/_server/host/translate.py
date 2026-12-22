@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from marimo._core import backend as be, protocol
+from marimo._core.errors import Invalid
+from marimo._core.result import Err, Ok
 from marimo._messaging.cell_output import CellChannel
 from marimo._messaging.errors import (
     ANCESTOR_RAISED,
@@ -33,6 +35,10 @@ from marimo._messaging.notification import (
     CompletedRunNotification,
     ExecutionNotification,
     InterruptedNotification,
+    ModelPatchedNotification,
+    ModelPublishedNotification,
+    ModelRemovedNotification,
+    ModelWriteResultNotification,
     NotificationMessage,
     VariableValuesNotification,
 )
@@ -358,6 +364,11 @@ class RunTranslators:
     def __init__(self, cell_order: CellOrder = _unordered) -> None:
         self._cell_order = cell_order
         self._translators: dict[str, RunTranslator] = {}
+        self._write_requests: dict[str, str] = {}
+
+    def expect_write(self, write: be.ModelWrite) -> None:
+        # A write only starts a run if the kernel plans dependent work.
+        self._write_requests[write.id] = write.request_id
 
     def __iter__(self) -> Iterator[str]:
         return iter(self._translators)
@@ -376,6 +387,7 @@ class RunTranslators:
 
     def clear(self) -> None:
         self._translators.clear()
+        self._write_requests.clear()
 
     def feed(
         self,
@@ -405,6 +417,8 @@ class RunTranslators:
         run_id = notification.run_id
         if run_id is None:
             return None, []
+        if isinstance(notification, CompletedRunNotification):
+            self._write_requests.pop(run_id, None)
         out: list[be.Message] = []
         translator = self._translators.get(run_id)
         if translator is None:
@@ -428,6 +442,7 @@ class RunTranslators:
                     protocol.RunRuntimeOrigin()
                     if code is None
                     else protocol.RunCodeOrigin(code=code),
+                    request_id=self._write_requests.pop(run_id, None),
                 )
             )
         out.extend(
@@ -437,6 +452,31 @@ class RunTranslators:
             )
         )
         return translator, out
+
+
+def model_report(
+    runtime_id: protocol.RuntimeId, notification: NotificationMessage
+) -> be.ModelReport | None:
+    if isinstance(notification, ModelPublishedNotification):
+        return be.ModelPublished(
+            runtime_id, notification.model, notification.run_id
+        )
+    if isinstance(notification, ModelPatchedNotification):
+        return be.ModelPatched(
+            runtime_id, notification.patch, notification.run_id
+        )
+    if isinstance(notification, ModelRemovedNotification):
+        return be.ModelRemoved(
+            runtime_id, notification.model_id, notification.run_id
+        )
+    if isinstance(notification, ModelWriteResultNotification):
+        result = notification.result
+        return be.ModelWriteResult(
+            runtime_id,
+            notification.write_id,
+            Err(Invalid(result)) if isinstance(result, str) else Ok(result),
+        )
+    return None
 
 
 def variable_messages(notification: NotificationMessage) -> list[be.Message]:

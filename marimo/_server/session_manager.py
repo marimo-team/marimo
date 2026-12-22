@@ -453,6 +453,7 @@ class SessionManager:
                 ),
                 agent_connection=agent_connection,
                 publish_virtual_files=True,
+                publish_widget_models=self.mode is SessionMode.EDIT,
             ),
             app_file_manager=app_file_manager,
             config_manager=self._config_manager,

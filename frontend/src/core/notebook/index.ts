@@ -17,3 +17,10 @@ export {
   useNotebookDocumentSync,
 } from "./document";
 export { canEditAtom, notebookOperationsAtom } from "./operations";
+export { useWidgetModel, type ReadyWidgetModel } from "./model";
+export {
+  activeModelDraftsAtom,
+  createModelDrafts,
+  type ModelContract,
+  type ModelState,
+} from "./model-drafts";

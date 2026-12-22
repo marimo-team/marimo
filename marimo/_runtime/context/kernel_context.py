@@ -171,6 +171,7 @@ def create_kernel_context(
     app: InternalApp | None = None,
     parent: KernelRuntimeContext | None = None,
 ) -> KernelRuntimeContext:
+    from marimo._plugins.ui._core.models import WidgetModels
     from marimo._plugins.ui._core.registry import UIElementRegistry
     from marimo._runtime.state import StateRegistry
     from marimo._runtime.virtual_file import (
@@ -203,7 +204,11 @@ def create_kernel_context(
         _kernel=kernel,
         _session_mode=mode,
         _app=app,
-        ui_element_registry=UIElementRegistry(),
+        ui_element_registry=UIElementRegistry(
+            models=WidgetModels()
+            if kernel.app_metadata.publish_widget_models and parent is None
+            else None
+        ),
         state_registry=StateRegistry(),
         function_registry=FunctionRegistry(),
         cache=CacheState(

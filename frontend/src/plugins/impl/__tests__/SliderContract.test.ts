@@ -20,7 +20,7 @@ function dataset(config: Record<string, unknown>, value: unknown) {
 }
 
 describe("slider contract", () => {
-  const legacy = new SliderPlugin().validator;
+  const dom = new SliderPlugin().validator;
   const range = { start: 0, stop: 2, label: null, steps: [] };
 
   it.each([
@@ -44,7 +44,7 @@ describe("slider contract", () => {
     const parsed = Slider.config.parse(config);
     const state = Slider.state.parse({ value });
     expect(dataset(parsed, state.value)).toEqual(
-      legacy.parse(dataset(config, value)),
+      dom.parse(dataset(config, value)),
     );
   });
 
@@ -59,12 +59,12 @@ describe("slider contract", () => {
     },
     { name: "nonnumeric step", config: { ...range, steps: [1, "3"] } },
   ])("rejects $name", ({ config }) => {
-    expect(legacy.safeParse(dataset(config, 1)).success).toBe(false);
+    expect(dom.safeParse(dataset(config, 1)).success).toBe(false);
     expect(Slider.config.safeParse(config).success).toBe(false);
   });
 
   it.each([undefined, null, "1"])("rejects value %s", (value) => {
-    expect(legacy.safeParse(dataset(range, value)).success).toBe(false);
+    expect(dom.safeParse(dataset(range, value)).success).toBe(false);
     expect(Slider.state.safeParse({ value }).success).toBe(false);
   });
 });

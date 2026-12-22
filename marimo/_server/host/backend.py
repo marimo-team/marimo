@@ -24,12 +24,14 @@ from marimo._runtime.commands import (
     ExecuteCellsCommand,
     ExecuteScratchpadCommand,
     HTTPRequest,
+    WriteModelCommand,
 )
 from marimo._server.host.events import notification_event
 from marimo._server.host.handover import Handover, Turn
 from marimo._server.host.translate import (
     RunTranslator,
     RunTranslators,
+    model_report,
     variable_messages,
 )
 from marimo._server.scratchpad import snapshot_for_scratchpad
@@ -404,6 +406,19 @@ class SessionBackend(SessionConsumer):
             raise Conflict("The runtime waiting for input has ended")
         session.reply_input(InputReply(input_id, value))
 
+    def write_model(self, write: be.ModelWrite) -> None:
+        if self.session is None:
+            raise Conflict("The runtime that owns the model has ended")
+        self.apply(
+            WriteModelCommand(
+                write_id=write.id,
+                model_id=write.model_id,
+                state=write.state,
+                request=cast(HTTPRequest | None, write.request),
+            )
+        )
+        self._translators.expect_write(write)
+
     def interrupt(self) -> None:
         session = self.session
         if session is None:
@@ -551,7 +566,11 @@ class SessionBackend(SessionConsumer):
                 phase = _PHASES.get(message.phase, message.phase)
                 self._observe(be.Starting(kernel.runtime_id, phase))
             return
-        if self.session is None:
+        if self._kernel is None or self.session is None:
+            return
+        report = model_report(self._kernel.runtime_id, message)
+        if report is not None:
+            self._observe(report)
             return
         translator, reports = self._translators.feed(
             message,
