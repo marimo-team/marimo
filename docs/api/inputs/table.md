@@ -57,32 +57,4 @@ For Excel in a comma-decimal locale, choose the **Semicolon** delimiter for CSV
 or use TSV. With a comma CSV delimiter, the export quotes values such as
 `"3,14"`.
 
-## GeoPolars geometry
-
-With GeoPolars installed, pass a Polars frame directly to `mo.ui.table` or
-`mo.ui.dataframe`. The widgets recognize geometry from the column type.
-Selected rows keep their native Polars values.
-
-```python
-import geopolars as geo
-import marimo as mo
-import polars as pl
-
-sites = pl.DataFrame({"location": ["POINT (-122.47 37.77)"]}).with_columns(
-    geo.from_wkt("location", geo.PointXY, crs="EPSG:4326")
-)
-mo.ui.table(sites)
-```
-
-The preview shortens long geometries. CSV, TSV and JSON exports include
-full well-known text (WKT) for supported shapes. They encode well-known
-binary (WKB) columns as hexadecimal text. For bounding boxes, use ordinary
-Parquet. Other tools can read the values in this file without recognizing
-them as geometry.
-
-For GeoJSON or GeoParquet, install GeoPandas and PyArrow and pass
-`geopandas.GeoDataFrame.from_arrow(sites)` to the widget. A plain
-`sites.to_arrow()` keeps the native geometry layout, which these exports
-do not support.
-
 ::: marimo.ui.table
