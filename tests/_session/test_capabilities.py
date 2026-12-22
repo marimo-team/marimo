@@ -99,6 +99,7 @@ def test_viewer_can_only_read() -> None:
     assert consumer_can(VIEWER, commands.PreviewDatasetColumnCommand) is True
     # Viewers cannot invoke functions (could run user code / touch the fs).
     assert consumer_can(VIEWER, commands.InvokeFunctionCommand) is False
+    assert consumer_can(VIEWER, commands.CallModelCommand) is False
     assert consumer_can(VIEWER, commands.UpdateUIElementCommand) is False
     assert consumer_can(VIEWER, commands.ExecuteCellsCommand) is False
 
@@ -106,6 +107,7 @@ def test_viewer_can_only_read() -> None:
 def test_interactor_can_interact_not_edit() -> None:
     assert consumer_can(INTERACTOR, commands.UpdateUIElementCommand) is True
     assert consumer_can(INTERACTOR, commands.InvokeFunctionCommand) is True
+    assert consumer_can(INTERACTOR, commands.CallModelCommand) is True
     assert consumer_can(INTERACTOR, commands.ExecuteCellsCommand) is False
 
 

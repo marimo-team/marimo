@@ -45,4 +45,5 @@ export const Slider = {
   id: "marimo.ui.slider.v1",
   config: SliderConfig,
   state: SliderState,
+  rpcs: {},
 } as const;

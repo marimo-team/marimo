@@ -227,7 +227,7 @@ class slider(UIElement[Numeric, Numeric]):
 
     """
 
-    _contract: Final = SLIDER_CONTRACT
+    _contract = SLIDER_CONTRACT
     _name: Final[str] = "marimo-slider"
     _mapping: dict[int, Numeric] | None = None
 

@@ -13,6 +13,7 @@ interface WidgetContract {
   id: string;
   config: { $ref: string };
   state: { $ref: string };
+  rpcs: Record<string, { args: { $ref: string }; result: { $ref: string } }>;
   $defs: NonNullable<OpenApiDocument["components"]>["schemas"];
 }
 
@@ -37,7 +38,7 @@ async function widgetModule(
     return type;
   }
 
-  const schemas = await generateSchemas(
+  const generated = await generateSchemas(
     {
       openapi: "3.1.0",
       info: { title: contract.id, version: "1" },
@@ -46,11 +47,21 @@ async function widgetModule(
     },
     temporary,
   );
+  // Orval pins recursive schemas to ZodType<T>, whose input defaults to unknown.
+  const schemas = generated.replaceAll(
+    /: zod\.ZodType<(\w+)> =/g,
+    ": zod.ZodType<$1, $1> =",
+  );
+  const methods = Object.entries(contract.rpcs).map(
+    ([method, rpc]) =>
+      `${JSON.stringify(method)}: { args: ${schemaName(rpc.args.$ref)}, result: ${schemaName(rpc.result.$ref)} }`,
+  );
   return `${schemas}
 export const ${name} = {
   id: ${JSON.stringify(contract.id)},
   config: ${schemaName(contract.config.$ref)},
   state: ${schemaName(contract.state.$ref)},
+  rpcs: { ${methods.join(",")} },
 } as const;
 `;
 }

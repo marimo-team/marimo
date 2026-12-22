@@ -23,6 +23,7 @@ from marimo._runtime.context import get_context
 
 if TYPE_CHECKING:
     from marimo._plugins.core.web_component import JSONType
+    from marimo._plugins.ui._contracts.model import ModelContract
     from marimo._plugins.ui._core.ui_element import UIElement
     from marimo._plugins.ui._impl.input import slider
     from marimo._runtime.commands import WriteModelCommand
@@ -35,8 +36,9 @@ _MODEL_ID = re.compile(
 
 @dataclass
 class _Registration:
-    element: weakref.ref[slider]
+    element: weakref.ref[UIElement[Any, Any]]
     cell_id: CellId_t
+    contract: ModelContract[Any, Any]
     config: dict[str, protocol.JsonValue]
 
 
@@ -46,16 +48,17 @@ class WidgetModels:
     def __init__(self) -> None:
         # A cached widget can reappear after its last view disappears.
         self._known: dict[protocol.ModelId, _Registration] = {}
-        self._created: list[slider] = []
-        self._live: dict[protocol.ModelId, slider] = {}
+        self._created: list[UIElement[Any, Any]] = []
+        self._live: dict[protocol.ModelId, UIElement[Any, Any]] = {}
         self._outputs: dict[CellId_t, set[protocol.ModelId]] = {}
 
     def register(
         self, element: UIElement[Any, Any], config: dict[str, JSONType]
     ) -> bool:
-        from marimo._plugins.ui._impl.input import slider
-
-        if not isinstance(element, slider):
+        if element._contract is None:
+            return False
+        # Parents own writes to clones, but each clone needs its own RPC target.
+        if element._is_clone and not element._rpc_functions:
             return False
         cell_id = get_context().cell_id
         assert cell_id is not None
@@ -64,6 +67,7 @@ class WidgetModels:
         self._known[protocol.ModelId(element._random_id)] = _Registration(
             weakref.ref(element),
             cell_id,
+            element._contract,
             msgspec.json.decode(encode_json_bytes(config)),
         )
         return True
@@ -89,11 +93,14 @@ class WidgetModels:
         if element is None:
             return
         self._live[model_id] = element
+        # A cell rerun can reuse the object ID while the old model is live.
+        for function in element._rpc_functions:
+            get_context().function_registry.register(model_id, function)
         broadcast_notification(
             ModelPublishedNotification(
                 model=protocol.Model(
                     id=model_id,
-                    contract=element._contract.id,
+                    contract=registration.contract.id,
                     config=registration.config,
                     state={"value": element._value_frontend},
                 ),
@@ -127,16 +134,25 @@ class WidgetModels:
             elif id(element) in bound or model_id in visible:
                 self._publish(model_id)
             elif self._live.pop(model_id, None) is not None:
+                ctx.function_registry.delete(model_id)
                 broadcast_notification(
                     ModelRemovedNotification(model_id=model_id)
                 )
 
+    def declares(self, model_id: protocol.ModelId, name: str) -> bool:
+        return (
+            model_id in self._live
+            and name in self._known[model_id].contract.rpcs
+        )
+
     def resolve(
         self, write: WriteModelCommand
     ) -> tuple[slider, CellId_t, int | float]:
+        from marimo._plugins.ui._impl.input import slider
+
         element = self._live.get(write.model_id)
-        if element is None:
-            raise ValueError("The slider is no longer available")
+        if not isinstance(element, slider):
+            raise ValueError("This model does not accept writes")
         registration = self._known[write.model_id]
         if registration.config.get("disabled"):
             raise ValueError("The slider is disabled")

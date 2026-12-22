@@ -1,5 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import type { WidgetModel, WidgetRpcs } from "@marimo-team/client";
 import type { ModelId } from "@marimo-team/client/protocol";
 import { atom, useAtomValue, useSetAtom } from "jotai";
 import { useCallback, useMemo } from "react";
@@ -32,18 +33,27 @@ const useDraft = createKeyedSelectorHook(
 const readOnlyAtom = atom(false);
 const ignorePatchAtom = atom(null, () => undefined);
 
-export interface ReadyWidgetModel<Config, State extends ModelState> {
+export interface ReadyWidgetModel<
+  Config,
+  State extends ModelState,
+  Rpcs extends WidgetRpcs = Record<never, never>,
+> {
   status: "ready";
   config: Config;
   state: z.output<z.ZodObject<State>>;
   writable: boolean;
+  rpcs: WidgetModel<Config, State, Rpcs>["rpcs"];
   patch: (changes: ModelChanges<Config, State>) => void;
 }
 
-type WidgetModelResult<Config, State extends ModelState> =
+type WidgetModelResult<
+  Config,
+  State extends ModelState,
+  Rpcs extends WidgetRpcs,
+> =
   | { status: "unavailable" }
   | { status: "error"; error: Error }
-  | ReadyWidgetModel<Config, State>;
+  | ReadyWidgetModel<Config, State, Rpcs>;
 
 function fieldError(field: "config" | "state", error: ZodError) {
   return new ZodError(
@@ -51,16 +61,24 @@ function fieldError(field: "config" | "state", error: ZodError) {
   );
 }
 
-export function useWidgetModel<Config, State extends ModelState>(
-  contract: ModelContract<Config, State>,
+export function useWidgetModel<
+  Config,
+  State extends ModelState,
+  Rpcs extends WidgetRpcs = Record<never, never>,
+>(
+  contract: ModelContract<Config, State, Rpcs>,
   id: ModelId,
-): WidgetModelResult<Config, State> {
+): WidgetModelResult<Config, State, Rpcs> {
   const session = useAtomValue(activeModelDraftsAtom);
   const writable = useAtomValue(session?.writableAtom ?? readOnlyAtom);
   const submit = useSetAtom(session?.patchAtom ?? ignorePatchAtom);
   const patch = useCallback(
     (changes: ModelChanges<Config, State>) => submit({ id, contract, changes }),
     [submit, id, contract],
+  );
+  const rpcs = useMemo(
+    () => session?.rpcs(id, contract),
+    [session, id, contract],
   );
   const record = useRecord(id);
   const draft = useDraft(id);
@@ -76,7 +94,7 @@ export function useWidgetModel<Config, State extends ModelState>(
       contract.state.safeParse(draft ? { ...rawState, ...draft } : rawState),
     [contract, rawState, draft],
   );
-  if (!record || !config || !state) {
+  if (!record || !config || !state || !rpcs) {
     return { status: "unavailable" };
   }
   if (record.contract !== contract.id) {
@@ -96,6 +114,7 @@ export function useWidgetModel<Config, State extends ModelState>(
     config: config.data,
     state: state.data,
     writable,
+    rpcs,
     patch,
   };
 }

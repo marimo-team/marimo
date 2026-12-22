@@ -21,6 +21,7 @@ OPERATIONS = [
     "runtime.run",
     "input.reply",
     "model.write",
+    "model.call",
     "runtime.execute",
     "runtime.interrupt",
     "runtime.cancel",

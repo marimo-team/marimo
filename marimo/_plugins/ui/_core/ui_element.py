@@ -13,6 +13,7 @@ from html import escape
 from typing import (
     TYPE_CHECKING,
     Any,
+    ClassVar,
     Generic,
     TypeVar,
     cast,
@@ -26,6 +27,7 @@ from marimo._plugins.core.web_component import (
     render_ui_plugin,
     ui_plugin_config,
 )
+from marimo._plugins.ui._contracts.model import ModelContract
 from marimo._plugins.ui._core import ids
 from marimo._runtime.context import (
     ContextNotInitializedError,
@@ -117,6 +119,7 @@ class UIElement(Html, Generic[S, T]):
     _value_frontend: S
     _value: T
     _is_clone: bool = False
+    _contract: ClassVar[ModelContract[Any, Any] | None] = None
 
     # A fresh seed keeps new widget IDs distinct from IDs in cached output.
     # Seed on first use so imports can run without access to entropy.
@@ -264,7 +267,10 @@ class UIElement(Html, Generic[S, T]):
                 # we weren't asked to override the UI element's value
                 pass
 
-            for function in functions:
+            self._rpc_functions = (
+                self._contract.bind(self) if self._contract is not None else ()
+            )
+            for function in (*functions, *self._rpc_functions):
                 self._ctx.function_registry.register(
                     namespace=self._id, function=function
                 )
@@ -282,7 +288,6 @@ class UIElement(Html, Generic[S, T]):
         marker = ""
         if (
             self._ctx is not None
-            and not self._is_clone
             and (models := self._ctx.ui_element_registry.models) is not None
             and models.register(self, config)
         ):
