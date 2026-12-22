@@ -123,6 +123,14 @@ class ModelWriteResultNotification(Notification, tag="model-write-result"):
     result: dict[str, JsonValue] | str
 
 
+class ModelCallResultNotification(Notification, tag="model-call-result"):
+    name: ClassVar[str] = "model-call-result"
+    call_id: str
+    result: JSONType = None
+    error: str | None = None
+    found: bool = True
+
+
 class ExecutionNotification(Notification, tag="execution"):
     """An attempt's lifecycle, independent of a cell's displayed status.
 
@@ -1236,6 +1244,7 @@ NotificationMessage = (
     | ModelRemovedNotification
     | ModelPatchedNotification
     | ModelWriteResultNotification
+    | ModelCallResultNotification
     | InterruptedNotification
     | VariablesNotification
     | VariableValuesNotification

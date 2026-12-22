@@ -274,6 +274,7 @@ def test_untitled_notebooks_offer_editing_and_the_runtime(
         "runtime.execute",
         "input.reply",
         "model.write",
+        "model.call",
         "runtime.interrupt",
         "runtime.cancel",
     }

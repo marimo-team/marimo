@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from tests._server.host.test_host_staleness import Client
 
 
-def slider_model(records: list[dict[str, Any]]) -> protocol.Model:
+def only_model(records: list[dict[str, Any]]) -> protocol.Model:
     [model] = [
         r["data"]["model"] for r in records if r.get("event") == "model"
     ]
@@ -55,7 +55,7 @@ async def test_slider_write_reruns_dependents_with_the_selected_step(
         reader="mo.Html(f'<b>{s.value} {seen}</b>')",
     ) as c:
         await c.run("slider", "copy", "reader")
-        model = slider_model(c.events.records)
+        model = only_model(c.events.records)
         assert model.contract == "marimo.ui.slider.v1"
         assert model.config["steps"] == [1, 3, 6]
         assert model.state == {"value": 1}
@@ -73,7 +73,7 @@ async def test_slider_write_reruns_dependents_with_the_selected_step(
         assert (await write(c, model, "out-of-range", 3)).status == 400
         unchanged = await write(c, model, "unchanged", 1)
         assert unchanged.json() == {"state": {"value": 1}, "patched": False}
-        assert slider_model(await read_events(c.app, c.notebook_id)) == model
+        assert only_model(await read_events(c.app, c.notebook_id)) == model
 
         response = await write(c, model, "move", 2)
         assert response.status == 200, response.body
@@ -100,7 +100,7 @@ async def test_slider_write_reruns_dependents_with_the_selected_step(
             and r["data"]["output"]["media"]["data"] == "<b>6 [6]</b>"
             for r in c.events.records
         )
-        fresh = slider_model(await read_events(c.app, c.notebook_id))
+        fresh = only_model(await read_events(c.app, c.notebook_id))
         assert fresh == msgspec.structs.replace(model, state={"value": 2})
 
 
@@ -115,7 +115,7 @@ async def test_a_stale_binding_keeps_a_model_alive_until_rebound(
         display="s",
     ) as c:
         await c.run("slider", "alias", "display")
-        old = slider_model(c.events.records)
+        old = only_model(c.events.records)
         await c.run("slider")
         assert (await write(c, old, "move-old", 7)).status == 200
         await c.run(code="assert alias.value == 7 and s.value == 0")
@@ -123,7 +123,7 @@ async def test_a_stale_binding_keeps_a_model_alive_until_rebound(
 
         # The stale display still refers to the old slider.
         await c.run("alias")
-        current = slider_model(await read_events(c.app, c.notebook_id))
+        current = only_model(await read_events(c.app, c.notebook_id))
         assert current.id != old.id
         assert (await write(c, old, "stale", 5)).status == 404
         assert [
@@ -140,10 +140,139 @@ async def test_an_output_keeps_an_unbound_slider_alive(tmp_path: Path) -> None:
         output="import marimo as mo\nmo.ui.slider(0, 10, step=0.25)",
     ) as c:
         await c.run("output")
-        model = slider_model(c.events.records)
+        model = only_model(c.events.records)
         response = await write(c, model, "move", 7.25)
         assert response.status == 200
         assert response.json() == {"state": {"value": 7.25}, "patched": True}
         await c.edit("output", "42")
         await c.run("output")
         assert (await write(c, model, "stale", 5)).status == 404
+
+
+async def call(
+    c: Client, model: protocol.Model, token: str, name: str, **args: Any
+) -> Response:
+    return await finished(
+        c.app,
+        "POST",
+        f"/notebooks/{c.notebook_id}/models/{model.id}/calls/{name}",
+        headers=key(token),
+        body=msgspec.json.encode(args),
+    )
+
+
+async def test_table_search_is_private_and_scoped_to_a_live_model(
+    tmp_path: Path,
+) -> None:
+    async with client(
+        tmp_path,
+        on_cell_change="autorun",
+        tables=(
+            "import marimo as mo\n"
+            "a = mo.ui.table([{'fruit': 'apple'}, {'fruit': 'pear'}])\n"
+            "b = mo.ui.table([{'fruit': 'pineapple'}, {'fruit': 'lime'}])\n"
+            "mo.vstack([a, b])"
+        ),
+    ) as c:
+        await c.run("tables")
+        models = [
+            msgspec.convert(r["data"]["model"], type=protocol.Model)
+            for r in c.events.records
+            if r.get("event") == "model"
+        ]
+        assert len(models) == 2
+
+        pages = []
+        before = len(c.events.records)
+        for model in models:
+            assert model.contract == "marimo.ui.table.v1"
+            response = await call(
+                c,
+                model,
+                f"search-{model.id}",
+                "search",
+                page_number=0,
+                page_size=10,
+                query="apple",
+            )
+            assert response.status == 200, response.body
+            assert response.json()["total_rows"] == 1
+            [row] = msgspec.json.decode(response.json()["data"])
+            pages.append(row["fruit"])
+            data = model.config["data"]
+            assert isinstance(data, str)
+            assert row in msgspec.json.decode(data)
+        assert sorted(pages) == ["apple", "pineapple"]
+        assert not any(
+            r.get("event", "").startswith("model")
+            for r in c.events.records[before:]
+        )
+        fresh = await read_events(c.app, c.notebook_id)
+        assert {
+            r["data"]["model"]["id"]: msgspec.convert(
+                r["data"]["model"], type=protocol.Model
+            )
+            for r in fresh
+            if r.get("event") == "model"
+        } == {model.id: model for model in models}
+
+        first = models[0]
+        for name in ("_search", "download_as", "unknown"):
+            assert (await call(c, first, name, name)).status == 404
+        assert (await call(c, first, "missing", "search")).status == 400
+        await c.run("tables")
+        assert (await call(c, first, "removed", "search")).status == 404
+
+
+async def test_search_preserves_numeric_cell_styles(tmp_path: Path) -> None:
+    async with client(
+        tmp_path,
+        on_cell_change="autorun",
+        table=(
+            "import marimo as mo\n"
+            "from decimal import Decimal\n"
+            "t = mo.ui.table([{'fruit': 'apple'}], "
+            "style_cell=lambda *_: {'opacity': Decimal('0.5')})\n"
+            "t"
+        ),
+    ) as c:
+        await c.run("table")
+        model = only_model(c.events.records)
+        response = await call(
+            c, model, "styles", "search", page_number=0, page_size=1
+        )
+        assert response.status == 200, response.body
+        styles = model.config["cell-styles"]
+        assert styles == {"0": {"fruit": {"opacity": 0.5}}}
+        assert response.json()["cell_styles"] == styles
+
+
+async def test_search_uses_the_live_instance_after_a_cell_rerun(
+    tmp_path: Path,
+) -> None:
+    code = "import marimo as mo\nt = mo.ui.table([{'fruit': 'apple'}])"
+    async with client(
+        tmp_path,
+        on_cell_change="lazy",
+        table=code,
+        alias="old = t",
+    ) as c:
+        await c.run("table", "alias")
+        first = only_model(c.events.records)
+        await c.edit("table", code.replace("apple", "pear"))
+        await c.run("table")
+        args = {"page_number": 0, "page_size": 1}
+        result = await call(c, first, "old", "search", **args)
+        assert result.status == 200, result.body
+        assert msgspec.json.decode(result.json()["data"]) == [
+            {"fruit": "apple"}
+        ]
+
+        await c.run("alias")
+        assert (await call(c, first, "stale", "search", **args)).status == 404
+        current = only_model(await read_events(c.app, c.notebook_id))
+        result = await call(c, current, "new", "search", **args)
+        assert result.status == 200, result.body
+        assert msgspec.json.decode(result.json()["data"]) == [
+            {"fruit": "pear"}
+        ]

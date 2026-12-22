@@ -21,7 +21,7 @@ from marimo._data.models import (
 from marimo._plugins.ui._impl.tables.format import FormatMapping
 
 if TYPE_CHECKING:
-    from marimo._plugins.ui._impl.table import SortArgs
+    from marimo._plugins.ui._contracts.table import SortArgs
 
 T = TypeVar("T")
 

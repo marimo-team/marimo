@@ -4,10 +4,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from marimo._core import backend as be, protocol
-from marimo._core.errors import Invalid
+from marimo._core.errors import Invalid, NotFound
 from marimo._core.result import Err, Ok
 from marimo._messaging.cell_output import CellChannel
 from marimo._messaging.errors import (
@@ -35,6 +35,7 @@ from marimo._messaging.notification import (
     CompletedRunNotification,
     ExecutionNotification,
     InterruptedNotification,
+    ModelCallResultNotification,
     ModelPatchedNotification,
     ModelPublishedNotification,
     ModelRemovedNotification,
@@ -475,6 +476,17 @@ def model_report(
             runtime_id,
             notification.write_id,
             Err(Invalid(result)) if isinstance(result, str) else Ok(result),
+        )
+    if isinstance(notification, ModelCallResultNotification):
+        error = Invalid if notification.found else NotFound
+        # The host has already decoded the kernel notification from JSON.
+        value = cast(protocol.JsonValue, notification.result)
+        return be.ModelCallResult(
+            runtime_id,
+            notification.call_id,
+            Err(error(notification.error))
+            if notification.error is not None
+            else Ok(value),
         )
     return None
 

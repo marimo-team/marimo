@@ -14,6 +14,11 @@ from typing import (
 from marimo._messaging.mimetypes import KnownMimeType
 from marimo._output.hypertext import is_non_interactive
 from marimo._output.rich_help import mddoc
+from marimo._plugins.ui._contracts.table import (
+    SearchTableArgs,
+    SearchTableResponse,
+    SortArgs,
+)
 from marimo._plugins.ui._core.ui_element import UIElement
 from marimo._plugins.ui._impl.dataframes.transforms.apply import (
     TransformsContainer,
@@ -30,9 +35,6 @@ from marimo._plugins.ui._impl.table import (
     DownloadAsResponse,
     DownloadGeoJSONArgs,
     GetSizeBytesResponse,
-    SearchTableArgs,
-    SearchTableResponse,
-    SortArgs,
     TableSearchError,
 )
 from marimo._plugins.ui._impl.tables.format import FormatMapping

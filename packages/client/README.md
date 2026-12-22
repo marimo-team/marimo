@@ -181,6 +181,29 @@ if (event.event === "model" && event.data.model.contract === Slider.id) {
 `slider.state` holds the original snapshot. Read the confirmed value from
 the patch result.
 
+## Call a widget function (experimental)
+
+If the notebook supports `model.call`, use the functions that the widget
+contract declares. Only the caller receives the result.
+
+```ts
+import { Table } from "@marimo-team/client/widgets";
+
+if (event.event === "model" && event.data.model.contract === Table.id) {
+  const table = notebook.model(event.data.model, Table);
+  const page = await table.rpcs.search({
+    page_number: 0,
+    page_size: 10,
+    query: "apple",
+  });
+  console.log(page.total_rows);
+}
+```
+
+The client validates the arguments and the result. A validation error
+rejects the promise. If the host rejects a call, the error includes the
+host problem as its `cause`.
+
 ## Follow changes
 
 Keep iterating after `ready` to follow changes. Streams reconnect and resume
@@ -217,7 +240,7 @@ generated TypeScript and Zod schemas without an Effect runtime dependency.
 
 Define the [contract in Python](../../marimo/_plugins/ui/_contracts) and add it
 to [`CONTRACTS`](../../scripts/generate_widget_contracts.py). Pydantic generates
-JSON Schema for config and state. Orval generates one
+JSON Schema for config, state, RPC arguments and results. Orval generates one
 [Zod module](src/widgets) per widget, such as `@marimo-team/client/widgets/slider`.
 The widget runtime does not require Pydantic.
 

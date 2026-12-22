@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Generic, TypeVar
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, Generic, TypeVar
+
+from marimo._runtime.functions import Function
 
 if TYPE_CHECKING:
     from pydantic import GetJsonSchemaHandler
@@ -27,9 +29,22 @@ class Default:
 
 
 @dataclass(frozen=True)
+class RPC:
+    args: type
+    result: type
+
+
+@dataclass(frozen=True)
 class ModelContract(Generic[Config, State]):
     """Versioned wire types shared by all instances of a widget."""
 
     id: str
     config: type[Config]
     state: type[State]
+    rpcs: Mapping[str, RPC] = field(default_factory=dict)
+
+    def bind(self, instance: object) -> tuple[Function[Any, Any], ...]:
+        return tuple(
+            Function(name, rpc.args, getattr(instance, f"_{name}"))
+            for name, rpc in self.rpcs.items()
+        )

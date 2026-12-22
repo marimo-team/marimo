@@ -9,6 +9,7 @@ import pytest
 from marimo._core import protocol
 from marimo._messaging.notification import (
     FunctionCallResultNotification,
+    ModelCallResultNotification,
     ModelPatchedNotification,
     ModelPublishedNotification,
     ModelRemovedNotification,
@@ -16,6 +17,7 @@ from marimo._messaging.notification import (
 )
 from marimo._plugins.stateless.lazy import LoadResponse
 from marimo._runtime.commands import (
+    CallModelCommand,
     ExecuteCellCommand,
     ExecuteCellsCommand,
     InvokeFunctionCommand,
@@ -245,3 +247,68 @@ async def test_private_cache_does_not_own_a_model(editor: TestKernel) -> None:
         if op.name.startswith("model-")
     ] == ["model-published", "model-removed", "model-published"]
     assert editor.kernel.globals["s"]._random_id == model_id
+
+
+async def test_table_rpc_binds_each_instance_and_clone(
+    editor: TestKernel,
+) -> None:
+    await editor.kernel.handle_message(
+        command(
+            "import marimo as mo\n"
+            "a = mo.ui.table([{'fruit': 'apple'}])\n"
+            "b = mo.ui.table([{'fruit': 'banana'}])\n"
+            "clone = a._clone()\n"
+            "clone._manager.data[0]['fruit'] = 'cherry'"
+        )
+    )
+    registry = editor.ctx.function_registry
+    model_ids = []
+    for name, fruit in (("a", "apple"), ("b", "banana"), ("clone", "cherry")):
+        model_id = editor.kernel.globals[name]._random_id
+        model_ids.append(model_id)
+        assert registry.get_function(model_id, "download_as") is None
+
+        await editor.kernel.handle_message(
+            CallModelCommand(
+                call_id=name,
+                model_id=model_id,
+                function="search",
+                args={"page_number": 0, "page_size": 1, "query": fruit},
+                request=None,
+            )
+        )
+        [reply] = [
+            op
+            for op in editor.stream.operations
+            if isinstance(op, ModelCallResultNotification)
+            and op.call_id == name
+        ]
+        assert reply.error is None
+        assert isinstance(reply.result, dict)
+        data = reply.result["data"]
+        assert isinstance(data, str)
+        assert msgspec.json.decode(data) == [{"fruit": fruit}]
+
+    await editor.kernel.handle_message(
+        InvokeFunctionCommand(
+            function_call_id=RequestId("legacy"),
+            namespace=editor.kernel.globals["clone"]._id,
+            function_name="search",
+            args={"page_number": 0, "page_size": 1, "query": "cherry"},
+        )
+    )
+    [legacy] = [
+        op
+        for op in editor.stream.operations
+        if isinstance(op, FunctionCallResultNotification)
+        and op.function_call_id == "legacy"
+    ]
+    assert legacy.status.code == "ok"
+    assert isinstance(legacy.return_value, dict)
+    assert msgspec.json.decode(legacy.return_value["data"]) == [
+        {"fruit": "cherry"}
+    ]
+    assert editor.kernel.globals["a"]._current_query == "apple"
+    await editor.kernel.handle_message(command("42"))
+    for model_id in model_ids:
+        assert registry.get_function(model_id, "search") is None

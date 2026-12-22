@@ -12,7 +12,9 @@ export type { CatalogKind, NotebookKind } from "./kinds.ts";
 export {
   NotebookClient,
   type NotebookClientOptions,
+  type WidgetContract,
   type WidgetModel,
+  type WidgetRpcs,
   type unstable_NotebookCall,
 } from "./notebook/client.ts";
 export {

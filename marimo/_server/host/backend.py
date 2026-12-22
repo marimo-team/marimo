@@ -19,6 +19,7 @@ from marimo._messaging.notification import (
 )
 from marimo._messaging.serde import deserialize_kernel_message
 from marimo._runtime.commands import (
+    CallModelCommand,
     CancelRunCommand,
     ExecuteCellCommand,
     ExecuteCellsCommand,
@@ -418,6 +419,19 @@ class SessionBackend(SessionConsumer):
             )
         )
         self._translators.expect_write(write)
+
+    def call_model(self, call: be.ModelCall) -> None:
+        if self.session is None:
+            raise Conflict("The runtime that owns the model has ended")
+        self.apply(
+            CallModelCommand(
+                call_id=call.id,
+                model_id=call.model_id,
+                function=call.function,
+                args=call.args,
+                request=cast(HTTPRequest | None, call.request),
+            )
+        )
 
     def interrupt(self) -> None:
         session = self.session

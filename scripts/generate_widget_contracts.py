@@ -9,15 +9,23 @@ from typing import Any
 
 from pydantic import TypeAdapter
 
+from marimo._plugins.ui._contracts.model import ModelContract
 from marimo._plugins.ui._contracts.slider import SLIDER_CONTRACT
+from marimo._plugins.ui._contracts.table import TABLE_CONTRACT
 
-CONTRACTS = {"Slider": SLIDER_CONTRACT}
+CONTRACTS: dict[str, ModelContract[Any, Any]] = {
+    "Slider": SLIDER_CONTRACT,
+    "Table": TABLE_CONTRACT,
+}
 
 
 def generate() -> dict[str, Any]:
     widgets = {}
     for name, contract in CONTRACTS.items():
         types = {"config": contract.config, "state": contract.state}
+        for method, rpc in contract.rpcs.items():
+            types[f"{method}.args"] = rpc.args
+            types[f"{method}.result"] = rpc.result
         refs, schema = TypeAdapter.json_schemas(
             [
                 (key, "validation", TypeAdapter(cls))
@@ -29,6 +37,13 @@ def generate() -> dict[str, Any]:
             "id": contract.id,
             "config": schemas["config"],
             "state": schemas["state"],
+            "rpcs": {
+                method: {
+                    "args": schemas[f"{method}.args"],
+                    "result": schemas[f"{method}.result"],
+                }
+                for method in contract.rpcs
+            },
             "$defs": schema["$defs"],
         }
     return widgets

@@ -30,6 +30,15 @@ from marimo._output.hypertext import is_non_interactive
 from marimo._output.mime import MIME
 from marimo._output.rich_help import mddoc
 from marimo._plugins.core.web_component import JSONType
+from marimo._plugins.ui._contracts.table import (
+    MAX_COLUMNS_NOT_PROVIDED,
+    TABLE_CONTRACT,
+    CellStyles,
+    MaxColumnsType,
+    SearchTableArgs,
+    SearchTableResponse,
+    SortArgs,
+)
 from marimo._plugins.ui._core.ui_element import UIElement
 from marimo._plugins.ui._impl.charts.altair_transformer import _to_marimo_arrow
 from marimo._plugins.ui._impl.dataframes.transforms.apply import (
@@ -225,44 +234,6 @@ class TableDisplay(TypedDict, total=False):
 CHART_MAX_ROWS_STRING_VALUE_COUNTS = 20_000
 
 DEFAULT_MAX_COLUMNS = 50
-
-MaxColumnsNotProvided = Literal["inherit"]
-MAX_COLUMNS_NOT_PROVIDED: MaxColumnsNotProvided = "inherit"
-
-MaxColumnsType = int | None | MaxColumnsNotProvided
-
-
-@dataclass(frozen=True)
-class SortArgs:
-    by: ColumnName
-    descending: bool
-
-
-@dataclass(frozen=True)
-class SearchTableArgs:
-    page_size: int
-    page_number: int
-    query: str | None = None
-    sort: list[SortArgs] | None = None
-    filters: FilterGroup | None = None
-    limit: int | None = None
-    max_columns: int | MaxColumnsNotProvided | None = MAX_COLUMNS_NOT_PROVIDED
-
-
-CellStyles = dict[RowId, dict[ColumnName, dict[str, Any]]]
-
-
-@dataclass(frozen=True)
-class SearchTableResponse:
-    data: str
-    total_rows: int | Literal["too_many"]
-    cell_styles: CellStyles | None = None
-    # Mapping of rowId -> columnName -> hover text (plain string or None to suppress)
-    cell_hover_texts: dict[RowId, dict[ColumnName, str | None]] | None = None
-    # Unformatted data mirroring the same shape/page as `data`,
-    # provided when format_mapping is applied.
-    raw_data: str | None = None
-    has_next_page: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -610,6 +581,7 @@ class table(
 
     Display = TableDisplay
 
+    _contract = TABLE_CONTRACT
     _name: Final[str] = "marimo-table"
 
     @staticmethod
@@ -1016,11 +988,6 @@ class table(
                     name="get_column_summaries",
                     arg_cls=ColumnSummariesArgs,
                     function=self._get_column_summaries,
-                ),
-                Function(
-                    name="search",
-                    arg_cls=SearchTableArgs,
-                    function=self._search,
                 ),
                 Function(
                     name="get_row_ids",
