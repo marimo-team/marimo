@@ -162,6 +162,25 @@ Both keep the runtime alive. Their successful results contain a `Runtime` and
 `Run`, respectively. These acknowledge the request; follow the notebook stream
 to observe completion.
 
+## Update a widget (experimental)
+
+Use a `model` event from the notebook stream to update a widget. The host
+must support `model.write`. For a slider with `steps=[1, 3, 6]`, send index
+`1` to select `3` in Python.
+
+```ts
+import { Slider } from "@marimo-team/client/widgets";
+
+if (event.event === "model" && event.data.model.contract === Slider.id) {
+  const slider = notebook.model(event.data.model, Slider);
+  const result = await slider.patch({ value: 1 });
+  if (result.ok) console.log(result.data.state.value);
+}
+```
+
+`slider.state` holds the original snapshot. Read the confirmed value from
+the patch result.
+
 ## Follow changes
 
 Keep iterating after `ready` to follow changes. Streams reconnect and resume
@@ -194,7 +213,21 @@ Follow the [contract workflow](../../protocols/host/README.md#change-a-contract)
 to regenerate OpenAPI and both language bindings. This client consumes
 generated TypeScript and Zod schemas without an Effect runtime dependency.
 
-To install this package from a pinned GitHub revision:
+### Generate widget contracts
+
+Define the [contract in Python](../../marimo/_plugins/ui/_contracts) and add it
+to [`CONTRACTS`](../../scripts/generate_widget_contracts.py). Pydantic generates
+JSON Schema for config and state. Orval generates one
+[Zod module](src/widgets) per widget, such as `@marimo-team/client/widgets/slider`.
+The widget runtime does not require Pydantic.
+
+```sh
+uv run python -m scripts.generate_widget_contracts
+pnpm --dir packages/client codegen:widgets
+pnpm --dir packages/client codegen:widgets:check
+```
+
+### Install from a pinned GitHub revision
 
 ```sh
 pnpm add 'github:marimo-team/marimo#<commit>&path:/packages/client'
