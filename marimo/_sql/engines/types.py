@@ -9,6 +9,7 @@ from marimo._config.types import SqlOutputType
 from marimo._data.models import Database, DataTable, Schema
 from marimo._dependencies.dependencies import DependencyManager
 from marimo._sql.parse import (
+    SqlCatalogCheckResult,
     format_query_with_globals,
     replace_brackets_with_quotes,
 )
@@ -210,6 +211,15 @@ class QueryEngine(BaseEngine[CONN], ABC):
     def sql_output_format(self) -> SqlOutputType:
         configured_output_format = get_configured_sql_output_format()
         return _validate_sql_output_format(configured_output_format)
+
+    def validate_catalog(
+        self, query: str, globals_dict: dict[str, Any]
+    ) -> SqlCatalogCheckResult | None:
+        """Check a query against the catalog, or skip the check."""
+        _, error = self.execute_in_explain_mode(query, globals_dict)
+        return SqlCatalogCheckResult(
+            success=error is None, error_message=error
+        )
 
     def execute_in_explain_mode(
         self, query: str, globals_dict: dict[str, Any] | None = None

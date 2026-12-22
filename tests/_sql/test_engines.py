@@ -10,6 +10,7 @@ from marimo._dependencies.dependencies import DependencyManager
 from marimo._sql.engines.clickhouse import ClickhouseEmbedded
 from marimo._sql.engines.duckdb import DuckDBEngine
 from marimo._sql.engines.sqlalchemy import SQLAlchemyEngine
+from marimo._sql.parse import SqlCatalogCheckResult
 from marimo._sql.utils import (
     raise_df_import_error,
     sql_type_to_data_type,
@@ -325,6 +326,79 @@ def test_duckdb_execute_in_explain_mode():
     assert error is None
 
     duckdb_conn.close()
+
+
+@pytest.mark.requires("duckdb")
+@pytest.mark.parametrize("autoload", [True, False])
+@pytest.mark.parametrize("interrupt", [True, False])
+def test_duckdb_catalog_validation_restores_autoload(
+    autoload: bool, interrupt: bool
+) -> None:
+    import duckdb
+
+    from marimo._sql.utils import wrapped_sql
+
+    with duckdb.connect(config={"autoload_known_extensions": autoload}) as con:
+
+        def plan(
+            query: str, connection: duckdb.DuckDBPyConnection
+        ) -> duckdb.DuckDBPyRelation | None:
+            assert connection is con
+            assert con.execute(
+                "SELECT current_setting('autoload_known_extensions')"
+            ).fetchall() == [(False,)]
+            if interrupt:
+                raise KeyboardInterrupt
+            return wrapped_sql(query, connection)
+
+        engine = DuckDBEngine(con)
+        with patch("marimo._sql.engines.duckdb.wrapped_sql", side_effect=plan):
+            if interrupt:
+                with pytest.raises(KeyboardInterrupt):
+                    engine.validate_catalog("SELECT 1", {})
+            else:
+                result = engine.validate_catalog("SELECT 1", {})
+                assert result == SqlCatalogCheckResult(
+                    success=True, error_message=None
+                )
+        assert con.execute(
+            "SELECT current_setting('autoload_known_extensions')"
+        ).fetchall() == [(autoload,)]
+
+
+@pytest.mark.requires("duckdb")
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT 1; INSERT INTO calls VALUES (1)",
+        "EXPLAIN ANALYZE SELECT 1",
+    ],
+)
+def test_duckdb_catalog_validation_skips_batches_and_explicit_explain(
+    query: str,
+) -> None:
+    import duckdb
+
+    with duckdb.connect() as con:
+        con.execute("CREATE TEMP TABLE calls(n INTEGER)")
+        assert DuckDBEngine(con).validate_catalog(query, {}) is None
+        assert con.execute("SELECT * FROM calls").fetchall() == []
+
+
+@pytest.mark.requires("duckdb")
+def test_duckdb_catalog_validation_uses_the_selected_session() -> None:
+    import duckdb
+
+    with duckdb.connect() as con:
+        con.execute("CREATE TEMP TABLE calls(n INTEGER)")
+        engine = DuckDBEngine(con)
+        valid = engine.validate_catalog("SELECT n FROM calls", {})
+        assert valid == SqlCatalogCheckResult(success=True, error_message=None)
+        invalid = engine.validate_catalog("SELECT missing FROM calls", {})
+        assert invalid is not None
+        assert not invalid.success
+        assert invalid.error_message is not None
+        assert "missing" in invalid.error_message
 
 
 @pytest.mark.requires("sqlalchemy", "pandas", "polars")

@@ -121,8 +121,9 @@ def _parse_sql_duckdb(
     except Exception as e:
         LOGGER.debug(f"Error sanitizing SQL query: {e}")
 
-    rows = duckdb.execute(json_serialize_query, [query]).fetchall()
-    fetch_result = rows[0] if rows else None
+    # Parsing must leave the notebook's connections and pending results alone.
+    with duckdb.connect(":memory:", config={"threads": 1}) as parser:
+        fetch_result = parser.execute(json_serialize_query, [query]).fetchone()
     if fetch_result is None:
         return None, "No result from DuckDB parse query"
 

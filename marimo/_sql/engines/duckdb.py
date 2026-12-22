@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
+from threading import RLock
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, Optional, cast
 
 from marimo import _loggers
@@ -20,11 +21,22 @@ from marimo._runtime.context.types import (
     get_context,
 )
 from marimo._sql.engines.types import InferenceConfig, SQLConnection
+from marimo._sql.parse import SqlCatalogCheckResult, format_query_with_globals
 from marimo._sql.sql_quoting import quote_qualified_name
-from marimo._sql.utils import convert_to_output, is_duckdb_v2, wrapped_sql
+from marimo._sql.utils import (
+    convert_to_output,
+    is_duckdb_v2,
+    strip_explain_from_error_message,
+    wrapped_sql,
+)
 from marimo._types.ids import VariableName
 
 LOGGER = _loggers.marimo_logger()
+_VALIDATION_LOCK = RLock()
+_QUACK_IS_LOADED = (
+    "EXISTS (SELECT 1 FROM duckdb_extensions() "
+    "WHERE extension_name = 'quack' AND loaded)"
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -173,6 +185,74 @@ class DuckDBEngine(SQLConnection[Optional["duckdb.DuckDBPyConnection"]]):
             to_native=lambda: relation,
             to_lazy_polars=to_lazy_polars,
         )
+
+    def validate_catalog(
+        self, query: str, globals_dict: dict[str, Any]
+    ) -> SqlCatalogCheckResult | None:
+        import duckdb
+
+        connection = self._connection or duckdb.default_connection()
+        try:
+            # Extension autoloading is instance-wide. Serialize marimo checks.
+            with _VALIDATION_LOCK, connection.cursor() as control:
+                settings = control.execute(
+                    "SELECT current_setting('autoload_known_extensions'), "
+                    + _QUACK_IS_LOADED
+                ).fetchall()
+                if not settings:
+                    return None
+                autoload, quack_loaded = settings[0]
+                if quack_loaded:
+                    return None
+                if autoload:
+                    control.execute("SET autoload_known_extensions = false")
+                try:
+                    if autoload and control.execute(
+                        "SELECT " + _QUACK_IS_LOADED
+                    ).fetchall() != [(False,)]:
+                        return None
+                    return self._validate_catalog_query(
+                        connection, query, globals_dict
+                    )
+                finally:
+                    if autoload:
+                        control.execute("SET autoload_known_extensions = true")
+        except duckdb.Error as error:
+            LOGGER.debug("DuckDB catalog validation unavailable: %s", error)
+            return None
+
+    def _validate_catalog_query(
+        self,
+        connection: duckdb.DuckDBPyConnection,
+        query: str,
+        globals_dict: dict[str, Any],
+    ) -> SqlCatalogCheckResult | None:
+        import duckdb
+
+        try:
+            formatted = format_query_with_globals(query, globals_dict)
+            statements = connection.extract_statements(formatted)
+            if not statements:
+                return SqlCatalogCheckResult(success=True, error_message=None)
+            if (
+                len(statements) != 1
+                or statements[0].type == duckdb.StatementType.EXPLAIN
+            ):
+                return None
+
+            # Use the selected session so temporary tables and search paths resolve.
+            relation = wrapped_sql("EXPLAIN " + formatted, connection)
+            if relation is not None:
+                relation.fetchall()
+        except duckdb.Error as error:
+            message = str(error)
+            if "\nPlease try installing and loading " in message:
+                return None
+            return SqlCatalogCheckResult(
+                success=False,
+                error_message=strip_explain_from_error_message(message),
+            )
+        return SqlCatalogCheckResult(success=True, error_message=None)
 
     @staticmethod
     def is_compatible(var: Any) -> bool:
