@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import sys
+
+import pytest
+
 from marimo._ast.dedent import (
     fixed_dedent,
     smart_dedent,
@@ -57,6 +61,65 @@ class TestSmartDedent:
         assert "  indented line" in result
         assert "    more indented" in result
         assert result.startswith('name = "world"')
+
+    def test_nested_fstring_interior_preserved(self):
+        # Inner f-string must not clear the outer multiline f-string's span.
+        code = (
+            "    val = 1.5\n"
+            '    x = f"""header {f"{val:.2f}"}\n'
+            "  two_spaces\n"
+            "    four_spaces\n"
+            '"""\n'
+            "    y = 2\n"
+        )
+        assert smart_dedent(code) == (
+            "val = 1.5\n"
+            'x = f"""header {f"{val:.2f}"}\n'
+            "  two_spaces\n"
+            "    four_spaces\n"
+            '"""\n'
+            "y = 2\n"
+        )
+
+    def test_deeply_nested_multiline_fstrings(self):
+        code = (
+            '    x = f"""outer0\n'
+            "  {f'''inner0\n"
+            "inner1'''}\n"
+            "  outer_after\n"
+            '    """\n'
+            "    y = 1\n"
+        )
+        assert smart_dedent(code) == (
+            'x = f"""outer0\n'
+            "  {f'''inner0\n"
+            "inner1'''}\n"
+            "  outer_after\n"
+            '    """\n'
+            "y = 1\n"
+        )
+
+    @pytest.mark.skipif(
+        sys.version_info < (3, 14),
+        reason="PEP 750 t-strings require Python 3.14+",
+    )
+    def test_tstring_and_nested_tstring_interior_preserved(self):
+        code = (
+            "    val = 1\n"
+            '    x = t"""header {t"{val}"}\n'
+            "  two_spaces\n"
+            "    four_spaces\n"
+            '"""\n'
+            "    y = 2\n"
+        )
+        assert smart_dedent(code) == (
+            "val = 1\n"
+            'x = t"""header {t"{val}"}\n'
+            "  two_spaces\n"
+            "    four_spaces\n"
+            '"""\n'
+            "y = 2\n"
+        )
 
     def test_raw_string_interior_preserved(self):
         code = '    x = r"""line0\n  raw content\n    more raw"""\n'
@@ -156,6 +219,22 @@ class TestFixedDedent:
         result = fixed_dedent(code)
         assert "  indented" in result
         assert "    more" in result
+
+    def test_nested_fstring_preserved(self):
+        code = (
+            '    x = f"""header {f"{1:.1f}"}\n'
+            "  two_spaces\n"
+            "    four_spaces\n"
+            '"""\n'
+            "    y = 2\n"
+        )
+        assert fixed_dedent(code) == (
+            'x = f"""header {f"{1:.1f}"}\n'
+            "  two_spaces\n"
+            "    four_spaces\n"
+            '"""\n'
+            "y = 2"
+        )
 
     def test_no_spurious_trailing_newline(self):
         # A trailing newline must not survive into the result (it would add a
