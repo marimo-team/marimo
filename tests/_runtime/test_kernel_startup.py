@@ -4,7 +4,12 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import textwrap
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import pytest
 
 
 def test_kernel_startup_does_not_import_from_notebook_directory(
@@ -26,6 +31,86 @@ def test_kernel_startup_does_not_import_from_notebook_directory(
     captured = marker.read_text().splitlines() if marker.exists() else []
     assert captured == ["_notebook_import_probe"], (captured, result.stderr)
     assert result.returncode == 0, result.stderr
+
+
+def test_inherited_notebook_path_during_kernel_startup(tmp_path: Path) -> None:
+    # Simulate a new optional dependency imported by a startup handler.
+    script = textwrap.dedent(
+        """
+        import sys
+        from pathlib import Path
+        from marimo._runtime import runtime
+        from tests._runtime.test_kernel_startup import _start_kernel
+
+        install = runtime._install_subprocess_handlers
+        def install_with_optional_import(*args):
+            install(*args)
+            try:
+                import _optional_startup_plugin
+            except ModuleNotFoundError:
+                pass
+
+        runtime._install_subprocess_handlers = install_with_optional_import
+        notebook = Path(sys.argv[1])
+        sys.path.insert(0, str(notebook.parent))
+        _start_kernel(notebook)
+        """
+    )
+    result = subprocess.run(
+        [sys.executable, "-P", "-c", script, str(tmp_path / "app.py")],
+        env={
+            **os.environ,
+            "PYTHONPATH": str(Path(__file__).resolve().parents[2]),
+        },
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "imported").read_text().splitlines() == [
+        "_notebook_import_probe"
+    ]
+
+
+def test_startup_restores_path_on_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pytest
+
+    from marimo._runtime.runtime import _startup_imports
+
+    monkeypatch.chdir(tmp_path)
+    paths = ["", str(tmp_path.parent), ".", str(tmp_path), ""]
+    monkeypatch.setattr(sys, "path", paths.copy())
+
+    def fail_during_startup() -> None:
+        with _startup_imports(str(tmp_path / "app.py")):
+            assert sys.path == [str(tmp_path.parent)]
+            raise RuntimeError("startup failed")
+
+    with pytest.raises(RuntimeError, match="startup failed"):
+        fail_during_startup()
+    assert sys.path == paths
+
+
+def test_startup_excludes_symlink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pytest
+
+    from marimo._runtime.runtime import _startup_imports
+
+    directory = tmp_path / "project"
+    directory.mkdir()
+    alias = tmp_path / "alias"
+    try:
+        alias.symlink_to(directory, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("Creating symlinks is not supported")
+    monkeypatch.setattr(sys, "path", [str(alias), str(tmp_path)])
+    with _startup_imports(str(directory / "app.py")):
+        assert sys.path == [str(tmp_path)]
+    assert sys.path == [str(alias), str(tmp_path)]
 
 
 def _start_kernel(notebook: Path) -> None:

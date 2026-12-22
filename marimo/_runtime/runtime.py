@@ -15,8 +15,6 @@ import time
 import traceback
 from copy import copy, deepcopy
 from functools import cached_property
-from importlib.abc import MetaPathFinder
-from importlib.machinery import ModuleSpec, PathFinder
 from multiprocessing import connection
 from typing import (
     TYPE_CHECKING,
@@ -576,41 +574,30 @@ def _in_memory_qualified_name(
 
 @contextlib.contextmanager
 def _startup_imports(filename: str | None) -> Iterator[None]:
-    """Exclude the notebook directory from marimo's eager imports."""
+    """Hide inherited notebook paths while a kernel subprocess starts."""
     if not filename:
         yield
         return
 
-    directory = pathlib.Path(filename).parent.resolve()
-    thread = threading.get_ident()
+    directory = pathlib.Path(filename).parent
+    hidden = []
+    for index, entry in enumerate(sys.path):
+        if not isinstance(entry, str):
+            continue
+        try:
+            if directory.samefile(entry or os.curdir):
+                hidden.append((index, entry))
+        except (OSError, ValueError):
+            # sys.path can include missing paths and paths inside archives.
+            continue
 
-    class StartupFinder(MetaPathFinder):
-        def find_spec(
-            self, fullname: str, path: Any = None, target: Any = None
-        ) -> ModuleSpec | None:
-            if fullname not in {"getpass", "webbrowser", "comm"}:
-                return None
-            if path is not None or threading.get_ident() != thread:
-                return None
-
-            search = [
-                entry
-                for entry in sys.path
-                if isinstance(entry, str)
-                and pathlib.Path(entry).resolve() != directory
-            ]
-            spec = PathFinder.find_spec(fullname, search, target)
-            if spec is None:
-                # Returning None would retry the unfiltered path for optional comm.
-                raise ModuleNotFoundError(fullname, name=fullname)
-            return spec
-
-    finder = StartupFinder()
-    sys.meta_path.insert(0, finder)
+    for index, _ in reversed(hidden):
+        del sys.path[index]
     try:
         yield
     finally:
-        sys.meta_path.remove(finder)
+        for index, entry in hidden:
+            sys.path.insert(index, entry)
 
 
 class Kernel:
@@ -745,17 +732,16 @@ class Kernel:
         # was invoked. New state updates evict older ones.
         self.state_updates: dict[State[Any], CellId_t] = {}
 
-        with _startup_imports(self.app_metadata.filename):
-            # Override getpass.getpass to route through marimo's stdin with
-            # password masking, instead of trying /dev/tty or falling back
-            # to plaintext with warnings.
-            import getpass
+        # Override getpass.getpass to route through marimo's stdin with
+        # password masking, instead of trying /dev/tty or falling back
+        # to plaintext with warnings.
+        import getpass
 
-            getpass.getpass = getpass_override
-            # Route webbrowser.open() to an iframe in the cell output when the
-            # browser cannot launch or the module is a stub (Pyodide).
-            # Browser discovery runs on first use, never at startup.
-            patches.patch_webbrowser()
+        getpass.getpass = getpass_override
+        # Route webbrowser.open() to an iframe in the cell output when the
+        # browser cannot launch or the module is a stub (Pyodide).
+        # Browser discovery runs on first use, never at startup.
+        patches.patch_webbrowser()
         # micropip only patched in non-pyodide environments.
         if not is_pyodide():
             patches.patch_micropip()
@@ -3319,8 +3305,7 @@ def _install_subprocess_handlers(
     # their own formatter import hooks and signal handlers.
     from marimo._output.formatters.formatters import register_formatters
 
-    with _startup_imports(kernel.app_metadata.filename):
-        register_formatters()
+    register_formatters()
 
     signal.signal(signal.SIGINT, handlers.construct_interrupt_handler())
 
@@ -3357,74 +3342,85 @@ def launch_kernel(
     parent_pid: int | None = None,
     config_overrides: tuple[ConfigPath, ...] = (),
 ) -> None:
-    from marimo._runtime.kernel_lifecycle import (
-        KernelArgs,
-        kernel_session,
-        listen_messages,
-        threaded_queue_reader,
-    )
-
-    LOGGER.debug("Launching kernel")
     is_subprocess = is_edit_mode or is_ipc
-    loop_factory = _bootstrap_subprocess(parent_pid, log_level, is_subprocess)
+    with contextlib.ExitStack() as startup:
+        # Threaded kernels share sys.path with the server and other sessions.
+        if is_subprocess:
+            startup.enter_context(_startup_imports(app_metadata.filename))
 
-    with _maybe_profile(profile_path):
-        should_redirect_stdio = is_edit_mode or redirect_console_to_browser
-        # Only use os.dup2-based fd redirection in process-based modes
-        # (edit mode / IPC).  Thread-based run mode uses the lighter-weight
-        # thread-local proxy instead to avoid process-global fd mutations.
-        use_fd_redirect = is_subprocess
-        streams = _create_streams(
-            stream_target,
-            stream_queue,
-            input_queue,
-            is_edit_mode,
-            should_redirect_stdio,
-            use_fd_redirect,
+        from marimo._runtime.kernel_lifecycle import (
+            KernelArgs,
+            kernel_session,
+            listen_messages,
+            threaded_queue_reader,
         )
-        if streams is None:
-            return
 
-        with kernel_session(
-            KernelArgs(
-                streams=streams.kernel_streams,
-                debugger=streams.debugger,
-                configs=configs,
-                app_metadata=app_metadata,
-                user_config=user_config,
-                config_overrides=config_overrides,
-                defer_import_paths=is_subprocess,
-                mode=SessionMode.EDIT if is_edit_mode else SessionMode.RUN,
-                control_queue=control_queue,
-                set_ui_element_queue=set_ui_element_queue,
-                virtual_file_storage=virtual_file_storage,
+        LOGGER.debug("Launching kernel")
+        loop_factory = _bootstrap_subprocess(
+            parent_pid, log_level, is_subprocess
+        )
+
+        with _maybe_profile(profile_path):
+            should_redirect_stdio = is_edit_mode or redirect_console_to_browser
+            # Only use os.dup2-based fd redirection in process-based modes
+            # (edit mode / IPC).  Thread-based run mode uses the lighter-weight
+            # thread-local proxy instead to avoid process-global fd mutations.
+            use_fd_redirect = is_subprocess
+            streams = _create_streams(
+                stream_target,
+                stream_queue,
+                input_queue,
+                is_edit_mode,
+                should_redirect_stdio,
+                use_fd_redirect,
             )
-        ) as (kernel, _ctx):
-            if is_edit_mode:
-                # out-of-band commands are only processed in edit mode
-                kernel.start_out_of_band_worker(completion_queue)
+            if streams is None:
+                return
 
-            if is_subprocess:
-                _install_subprocess_handlers(kernel, interrupt_queue)
-                # Local modules must not shadow imports during kernel setup.
-                kernel.install_import_paths()
+            with kernel_session(
+                KernelArgs(
+                    streams=streams.kernel_streams,
+                    debugger=streams.debugger,
+                    configs=configs,
+                    app_metadata=app_metadata,
+                    user_config=user_config,
+                    config_overrides=config_overrides,
+                    defer_import_paths=is_subprocess,
+                    mode=SessionMode.EDIT if is_edit_mode else SessionMode.RUN,
+                    control_queue=control_queue,
+                    set_ui_element_queue=set_ui_element_queue,
+                    virtual_file_storage=virtual_file_storage,
+                )
+            ) as (kernel, _ctx):
+                if is_edit_mode:
+                    # out-of-band commands are only processed in edit mode
+                    kernel.start_out_of_band_worker(completion_queue)
 
-            # The control loop is asynchronous so that (a) user code can use
-            # top-level await, and (b) background asyncio tasks created by
-            # user code (via create_task / ensure_future) are not starved by
-            # a blocking queue.get().  The queue read is offloaded to a
-            # thread via run_in_executor; avoid adding further async
-            # primitives elsewhere in the runtime unless there is a very
-            # good reason.
-            coro = listen_messages(
-                kernel.handle_message,
-                control_queue,
-                set_ui_element_queue,
-                threaded_queue_reader,
-            )
-            if loop_factory is not None:
-                asyncio.run(coro, loop_factory=loop_factory)
-            else:
-                asyncio.run(coro)
+                if is_subprocess:
+                    _install_subprocess_handlers(kernel, interrupt_queue)
 
-        streams.close(use_fd_redirect)
+                # The control loop is asynchronous so that (a) user code can use
+                # top-level await, and (b) background asyncio tasks created by
+                # user code (via create_task / ensure_future) are not starved by
+                # a blocking queue.get().  The queue read is offloaded to a
+                # thread via run_in_executor; avoid adding further async
+                # primitives elsewhere in the runtime unless there is a very
+                # good reason.
+                async def run_control_loop() -> None:
+                    if is_subprocess:
+                        startup.close()
+                        kernel.install_import_paths()
+                    await listen_messages(
+                        kernel.handle_message,
+                        control_queue,
+                        set_ui_element_queue,
+                        threaded_queue_reader,
+                    )
+
+                coro = run_control_loop()
+                if loop_factory is not None:
+                    asyncio.run(coro, loop_factory=loop_factory)
+                else:
+                    asyncio.run(coro)
+
+            streams.close(use_fd_redirect)
