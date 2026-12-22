@@ -15,6 +15,8 @@ import time
 import traceback
 from copy import copy, deepcopy
 from functools import cached_property
+from importlib.abc import MetaPathFinder
+from importlib.machinery import ModuleSpec, PathFinder
 from multiprocessing import connection
 from typing import (
     TYPE_CHECKING,
@@ -572,6 +574,45 @@ def _in_memory_qualified_name(
     return quote_qualified_name(catalog, schema, name)
 
 
+@contextlib.contextmanager
+def _startup_imports(filename: str | None) -> Iterator[None]:
+    """Exclude the notebook directory from marimo's eager imports."""
+    if not filename:
+        yield
+        return
+
+    directory = pathlib.Path(filename).parent.resolve()
+    thread = threading.get_ident()
+
+    class StartupFinder(MetaPathFinder):
+        def find_spec(
+            self, fullname: str, path: Any = None, target: Any = None
+        ) -> ModuleSpec | None:
+            if fullname not in {"getpass", "webbrowser", "comm"}:
+                return None
+            if path is not None or threading.get_ident() != thread:
+                return None
+
+            search = [
+                entry
+                for entry in sys.path
+                if isinstance(entry, str)
+                and pathlib.Path(entry).resolve() != directory
+            ]
+            spec = PathFinder.find_spec(fullname, search, target)
+            if spec is None:
+                # Returning None would retry the unfiltered path for optional comm.
+                raise ModuleNotFoundError(fullname, name=fullname)
+            return spec
+
+    finder = StartupFinder()
+    sys.meta_path.insert(0, finder)
+    try:
+        yield
+    finally:
+        sys.meta_path.remove(finder)
+
+
 class Kernel:
     """Kernel that manages the dependency graph and its execution.
 
@@ -733,16 +774,17 @@ class Kernel:
         # was invoked. New state updates evict older ones.
         self.state_updates: dict[State[Any], CellId_t] = {}
 
-        # Override getpass.getpass to route through marimo's stdin with
-        # password masking, instead of trying /dev/tty or falling back
-        # to plaintext with warnings.
-        import getpass
+        with _startup_imports(self.app_metadata.filename):
+            # Override getpass.getpass to route through marimo's stdin with
+            # password masking, instead of trying /dev/tty or falling back
+            # to plaintext with warnings.
+            import getpass
 
-        getpass.getpass = getpass_override
-        # Route webbrowser.open() to an iframe in the cell output when the
-        # browser cannot launch or the module is a stub (Pyodide).
-        # Browser discovery runs on first use, never at startup.
-        patches.patch_webbrowser()
+            getpass.getpass = getpass_override
+            # Route webbrowser.open() to an iframe in the cell output when the
+            # browser cannot launch or the module is a stub (Pyodide).
+            # Browser discovery runs on first use, never at startup.
+            patches.patch_webbrowser()
         # micropip only patched in non-pyodide environments.
         if not is_pyodide():
             patches.patch_micropip()
@@ -3274,7 +3316,8 @@ def _install_subprocess_handlers(
     # their own formatter import hooks and signal handlers.
     from marimo._output.formatters.formatters import register_formatters
 
-    register_formatters()
+    with _startup_imports(kernel.app_metadata.filename):
+        register_formatters()
 
     signal.signal(signal.SIGINT, handlers.construct_interrupt_handler())
 
