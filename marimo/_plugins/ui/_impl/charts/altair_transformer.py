@@ -9,6 +9,7 @@ import narwhals.stable.v2 as nw
 from narwhals.stable.v2.dependencies import (
     is_polars_dataframe,
     is_polars_lazyframe,
+    is_pyarrow_table,
 )
 from narwhals.stable.v2.typing import IntoFrame
 
@@ -82,7 +83,11 @@ def _to_marimo_arrow(data: Data, **kwargs: Any) -> _TransformResult:
     prepared = _prepare_chart_data(data)
     try:
         arrow_data = prepared
-        if is_polars_dataframe(prepared) or is_polars_lazyframe(prepared):
+        if (
+            is_polars_dataframe(prepared)
+            or is_polars_lazyframe(prepared)
+            or is_pyarrow_table(prepared)
+        ):
             arrow_data = _normalize_frame_floats(prepared, target="arrow")
         data_arrow = get_table_manager(arrow_data).to_arrow_ipc()
     except NotImplementedError:
