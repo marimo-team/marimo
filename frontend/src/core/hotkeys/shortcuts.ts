@@ -1,8 +1,32 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import type { KeyBinding } from "@codemirror/view";
+import { base, shift } from "w3c-keyname";
 import { Logger } from "@/utils/Logger";
 import { NOT_SET } from "./hotkeys";
+
+const unshiftedKeys = new Map<string, string>();
+for (const [code, shifted] of Object.entries(shift)) {
+  const key = base[Number(code)];
+  if (key !== shifted) {
+    unshiftedKeys.set(shifted, key);
+  }
+}
+
+// The recorder saves event.key. CodeMirror looks up the base key for
+// Shift combined with another modifier, e.g. Ctrl-Shift-$ → Ctrl-Shift-4.
+export function normalizeShiftedKey(shortcut: string): string {
+  const parts = shortcut.split(/-(?!$)/);
+  if (
+    parts.length < 3 ||
+    !parts.some((part) => part.toLowerCase() === "shift")
+  ) {
+    return shortcut;
+  }
+  const last = parts.length - 1;
+  parts[last] = unshiftedKeys.get(parts[last]) ?? parts[last];
+  return parts.join("-");
+}
 
 /**
  * Check if the current platform is Mac

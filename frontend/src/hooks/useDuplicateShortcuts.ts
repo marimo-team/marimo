@@ -6,6 +6,7 @@ import type {
   HotkeyGroup,
   HotkeyProvider,
 } from "@/core/hotkeys/hotkeys";
+import { normalizeShiftedKey } from "@/core/hotkeys/shortcuts";
 
 export interface DuplicateGroup {
   key: string;
@@ -53,7 +54,7 @@ export function normalizeShortcutKey(key: string): string {
       (a, b) => MODIFIER_ORDER.indexOf(a) - MODIFIER_ORDER.indexOf(b),
     );
   }
-  return [...modifiers, baseKey].join("-");
+  return normalizeShiftedKey([...modifiers, baseKey].join("-"));
 }
 
 /**

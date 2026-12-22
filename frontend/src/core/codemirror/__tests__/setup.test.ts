@@ -295,6 +295,21 @@ test.each([
   },
 );
 
+test("folds with a recorded shifted digit", () => {
+  const hotkeys = new OverridingHotkeyProvider({ "cell.fold": "Ctrl-Shift-$" });
+  const view = new EditorView({
+    doc: "def a():\n    pass",
+    extensions: setup({ hotkeys }),
+    parent: document.body,
+  });
+  try {
+    press(view, "$", { shiftKey: true, keyCode: 52 });
+    expect(foldedRanges(view.state).size).toBe(1);
+  } finally {
+    view.destroy();
+  }
+});
+
 test("go to definition falls through to lower-priority LSP keymap", () => {
   const lspGoToDefinition = vi.fn(() => true);
   const goToDefinitionKey = getOpts().hotkeys.getHotkey(

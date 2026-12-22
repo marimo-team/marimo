@@ -73,6 +73,16 @@ describe("findDuplicateShortcuts", () => {
     },
   );
 
+  it("detects a recorded shifted bracket colliding with the default fold shortcut", () => {
+    const keys = new OverridingHotkeyProvider(
+      { "cell.foldAll": "Ctrl-Shift-{" },
+      { platform: "linux" },
+    );
+    const result = findDuplicateShortcuts(keys, "Markdown");
+    expect(result.getDuplicatesFor("cell.foldAll")).toEqual(["cell.fold"]);
+    expect(result.getDuplicatesFor("cell.fold")).toEqual(["cell.foldAll"]);
+  });
+
   it("reports overrides colliding with completion navigation", () => {
     const keys = new OverridingHotkeyProvider(
       {

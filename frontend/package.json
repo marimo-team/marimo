@@ -157,6 +157,7 @@
     "vega-tooltip": "^1.1.0",
     "vscode-jsonrpc": "^8.2.1",
     "vscode-languageserver-protocol": "^3.18.4",
+    "w3c-keyname": "^2.2.8",
     "web-vitals": "^4.2.4",
     "zod": "^4.6.7"
   },

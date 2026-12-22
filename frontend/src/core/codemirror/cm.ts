@@ -50,6 +50,7 @@ import type {
   LSPConfig,
 } from "../config/config-schema";
 import type { HotkeyAction, HotkeyProvider } from "../hotkeys/hotkeys";
+import { normalizeShiftedKey } from "../hotkeys/shortcuts";
 import { requestEditCompletion } from "./ai/request";
 import { cellBundle } from "./cells/extensions";
 import type { CodemirrorCellActions } from "./cells/state";
@@ -240,13 +241,8 @@ export const basicBundle = (opts: CodeMirrorSetupOpts): Extension[] => {
   const placeholderType = getPlaceholderType(opts);
   const autoClosePairs = completionConfig.auto_close_pairs !== false;
 
-  // The recorder stores the shifted character, but CodeMirror expects
-  // the base bracket when Shift is an explicit modifier.
   const foldKey = (action: HotkeyAction) =>
-    hotkeys
-      .getHotkey(action)
-      .key.replace("Shift-{", "Shift-[")
-      .replace("Shift-}", "Shift-]");
+    normalizeShiftedKey(hotkeys.getHotkey(action).key);
 
   return [
     ///// View

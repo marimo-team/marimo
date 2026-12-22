@@ -604,6 +604,9 @@ importers:
       vscode-languageserver-protocol:
         specifier: ^3.18.4
         version: 3.18.4
+      w3c-keyname:
+        specifier: ^2.2.8
+        version: 2.2.8
       web-vitals:
         specifier: ^4.2.4
         version: 4.2.4
