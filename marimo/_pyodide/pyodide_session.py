@@ -357,7 +357,7 @@ class PyodideBridge:
         self.session.put_completion_request(parsed)
 
     def read_code(self) -> str:
-        contents: str = self.session.app_manager.read_file()
+        contents = self.session.app_manager.app.to_py()
         response = ReadCodeResponse(contents=contents)
         return self._dump(response)
 
@@ -444,10 +444,28 @@ class PyodideBridge:
         request: str,
     ) -> str:
         body = self._parse(request, FileDetailsRequest)
+        manager = self.session.app_manager
+        contents = None
+        if (
+            self.session.mode is SessionMode.EDIT
+            and manager.filename is not None
+            and Path(body.path).resolve() == Path(manager.filename).resolve()
+        ):
+            contents = manager.app.to_py()
         response = self.file_system.get_details(
             body.path,
+            contents=contents,
             max_bytes=body.max_bytes,
         )
+        if contents is not None:
+            response.file.size = len(contents.encode("utf-8"))
+            response.file.is_marimo_file = True
+            if (
+                body.max_bytes is not None
+                and response.file.size > body.max_bytes
+            ):
+                response.contents = None
+                response.is_too_large = True
         return self._dump(response)
 
     def create_file_or_directory(
