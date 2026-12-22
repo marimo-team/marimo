@@ -8,7 +8,7 @@ import time
 from contextlib import contextmanager
 from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TextIO
 
 from marimo._utils.log_formatter import LogFormatter
 
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 # will be updated to use the new level.
 #
 # Our loggers contain two handlers:
-# - A StreamHandler to stdout
+# - A StreamHandler to stderr
 # - A FileHandler to a rotating log file
 #
 # The stream handler is set to the global log level, but the file handler
@@ -42,6 +42,18 @@ _LOG_FORMATTER = LogFormatter(
 
 # Cache of initialized loggers
 _LOGGERS: dict[str, logging.Logger] = {}
+
+
+class _MarimoStreamHandler(logging.StreamHandler[TextIO]):
+    def handleError(self, record: logging.LogRecord) -> None:
+        error = sys.exception()
+        # A spawned Windows kernel can inherit an unusable stderr handle.
+        if (
+            isinstance(error, OSError)
+            and getattr(error, "winerror", None) == 1
+        ):
+            return
+        super().handleError(record)
 
 
 class _MarimoFileHandler(TimedRotatingFileHandler):
@@ -169,10 +181,10 @@ def get_logger(name: str, level: int | None = None) -> logging.Logger:
     # Create logger
     logger = logging.getLogger(name)
 
-    # Stream to stdout
+    # Stream to stderr
     # We set the level on the StreamHandler, instead of the Logger,
     # because the FileHandler may have a different level
-    stream_handler = logging.StreamHandler()
+    stream_handler = _MarimoStreamHandler()
     stream_handler.setFormatter(_LOG_FORMATTER)
     if level is None:
         stream_handler.setLevel(_LOG_LEVEL)
