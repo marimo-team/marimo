@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Any, cast
-from unittest.mock import Mock
+from typing import Any, Literal, cast
+from unittest.mock import Mock, patch
 
 import narwhals.stable.v2 as nw
 import pytest
@@ -1276,82 +1276,40 @@ class TestTransformHandler:
 
     @staticmethod
     @pytest.mark.parametrize(
-        ("df", "expected"),
-        [
-            *zip(
-                create_test_dataframes(
-                    {"A": [1, 2, 3, None], "B": [4, 5, 6, 7]},
-                    exclude=["ibis"],
-                ),
-                create_test_dataframes({"A": [3], "B": [6]}, exclude=["ibis"]),
-                strict=False,
-            ),
-        ],
+        "df",
+        create_dataframes({"A": [1, 2, 3, None], "row_id": [0, 1, 2, 3]}),
     )
-    def test_filter_rows_not_in_operator_with_nulls(
-        df: DataFrameType, expected: DataFrameType
-    ) -> None:
-        # not_in with None in value should exclude rows where A is 1, 2, or null
-        transform = FilterRowsTransform(
-            type=TransformType.FILTER_ROWS,
-            operation="keep_rows",
-            where=FilterGroup(
-                type="group",
-                operator="and",
-                children=[
-                    FilterCondition(
-                        type="condition",
-                        column_id="A",
-                        operator="not_in",
-                        value=[1, 2, None],
-                    )
-                ],
-            ),
-        )
-        result = apply(df, transform)
-        assert_frame_equal(result, expected)
-
-    @staticmethod
     @pytest.mark.parametrize(
-        ("df", "expected"),
+        ("values", "matching", "remaining"),
         [
-            *zip(
-                create_test_dataframes(
-                    {"A": [1, 2, 3, None], "B": [4, 5, 6, 7]},
-                    exclude=["ibis"],
-                ),
-                create_test_dataframes(
-                    {"A": [3, None], "B": [6, 7]}, exclude=["ibis"]
-                ),
-                strict=False,
-            ),
+            ([], [], [0, 1, 2, 3]),
+            ([None], [3], [0, 1, 2]),
+            ([1, 2], [0, 1], [2, 3]),
+            ([1, 2, None], [0, 1, 3], [2]),
         ],
+        ids=["empty", "null-only", "non-null", "mixed"],
     )
-    def test_filter_rows_not_in_operator_keep_nulls(
-        df: DataFrameType, expected: DataFrameType
+    @pytest.mark.parametrize("operator", ["in", "not_in"])
+    @pytest.mark.parametrize("operation", ["keep_rows", "remove_rows"])
+    def test_filter_rows_membership_with_nulls(
+        df: DataFrameType,
+        values: list[int | None],
+        matching: list[int],
+        remaining: list[int],
+        operator: Literal["in", "not_in"],
+        operation: Literal["keep_rows", "remove_rows"],
     ) -> None:
-        # not_in WITHOUT None in value should keep null rows (only exclude 1 and 2)
+        condition = FilterCondition("A", operator, value=values)
         transform = FilterRowsTransform(
             type=TransformType.FILTER_ROWS,
-            operation="keep_rows",
-            where=FilterGroup(
-                type="group",
-                operator="and",
-                children=[
-                    FilterCondition(
-                        type="condition",
-                        column_id="A",
-                        operator="not_in",
-                        value=[1, 2],
-                    )
-                ],
-            ),
+            operation=operation,
+            where=FilterGroup(children=(condition,)),
         )
-        result = apply(df, transform)
-        if nw.dependencies.is_pandas_dataframe(result):
-            assert_frame_equal_with_nans(result, expected)
-        else:
-            assert_frame_equal(result, expected)
+        result = collect_df(apply(df, transform))
+        if operator == "not_in":
+            matching, remaining = remaining, matching
+        expected = matching if operation == "keep_rows" else remaining
+        assert result.get_column("row_id").to_list() == expected
 
     @staticmethod
     @pytest.mark.parametrize(
@@ -2012,6 +1970,52 @@ class TestTransformHandler:
         )
         result = collect_df(apply(df, transform))
         assert result.columns == ["id", "x", "y", "name"]
+
+    @staticmethod
+    @pytest.mark.parametrize(
+        "df",
+        create_test_dataframes(
+            {"id": [1], "d": [{"d": "x"}], "end": [2]},
+        ),
+    )
+    def test_expand_dict_field_named_like_parent(df: DataFrameType) -> None:
+        transform = ExpandDictTransform(
+            type=TransformType.EXPAND_DICT, column_id="d"
+        )
+        result = collect_df(apply(df, transform))
+        assert result.columns == ["id", "d", "end"]
+        assert result.rows() == [(1, "x", 2)]
+
+    @staticmethod
+    def test_expand_dict_projects_before_collect() -> None:
+        import polars as pl
+
+        df, _ = make_lazy(
+            pl.LazyFrame({"id": [1], "d": [{"z": 2, "d": "x", "a": 3}]})
+        )
+        transform = ExpandDictTransform(
+            type=TransformType.EXPAND_DICT, column_id="d"
+        )
+        with patch.object(nw.LazyFrame, "collect") as collect:
+            result = NarwhalsTransformHandler.handle_expand_dict(df, transform)
+            collect.assert_not_called()
+
+        assert result.collect_schema().names() == ["id", "z", "d", "a"]
+        assert result.collect().rows() == [(1, 2, "x", 3)]
+
+    @staticmethod
+    def test_expand_dict_pandas_duplicate_index() -> None:
+        df = pd.DataFrame(
+            {"id": [1, 2], "d": [{"x": 10}, {"x": 20}]}, index=[7, 7]
+        )
+        original = df.copy()
+        transform = ExpandDictTransform(
+            type=TransformType.EXPAND_DICT, column_id="d"
+        )
+        result = apply(df, transform)
+        expected = pd.DataFrame({"id": [1, 2], "x": [10, 20]}, index=[7, 7])
+        pd.testing.assert_frame_equal(result, expected)
+        pd.testing.assert_frame_equal(df, original)
 
     @staticmethod
     def test_expand_dict_pandas_na_like_values_treated_as_empty() -> None:

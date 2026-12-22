@@ -95,7 +95,7 @@ class GetColumnValuesArgs:
 
 @dataclass
 class GetColumnValuesResponse:
-    values: list[str | int | float]
+    values: list[str | int | float | None]
     too_many_values: bool
 
 
@@ -297,16 +297,17 @@ class dataframe(UIElement[dict[str, Any], DataFrameType]):
     def _get_column_values(
         self, args: GetColumnValuesArgs
     ) -> GetColumnValuesResponse:
-        """Get all the unique values in a column."""
+        """Get filter choices for a column."""
         LIMIT = 500
 
         columns = self._manager.get_column_names()
         if args.column not in columns:
             raise ColumnNotFound(args.column)
 
-        # We get the unique values from the original dataframe, not the
-        # transformed one
-        unique_values = self._manager.get_unique_column_values(args.column)
+        # One extra value tells us whether the list is complete.
+        unique_values = self._manager.get_unique_column_values(
+            args.column, limit=LIMIT + 1
+        )
         if len(unique_values) <= LIMIT:
             return GetColumnValuesResponse(
                 values=[

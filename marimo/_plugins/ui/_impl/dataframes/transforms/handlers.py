@@ -8,11 +8,9 @@ from typing import TYPE_CHECKING, Any, assert_never, overload
 
 import narwhals.stable.v2 as nw
 from narwhals.stable.v2 import col
-from narwhals.typing import IntoLazyFrame
+from narwhals.stable.v2.typing import IntoLazyFrame
 
-from marimo._dependencies.dependencies import DependencyManager
 from marimo._plugins.ui._impl.dataframes.transforms.print_code import (
-    POLARS_EXPLICIT_EXPLODE_MIN_VERSION,
     python_print_ibis,
     python_print_narwhals,
     python_print_pandas,
@@ -39,6 +37,7 @@ from marimo._plugins.ui._impl.dataframes.transforms.types import (
     TransformHandler,
     UniqueTransform,
     ibis_decimal_literal,
+    split_membership_values,
     temporal_filter_type,
 )
 from marimo._plugins.ui._impl.tables.narwhals_table import (
@@ -46,17 +45,15 @@ from marimo._plugins.ui._impl.tables.narwhals_table import (
     NEGATIVE_INF,
     POSITIVE_INF,
 )
-from marimo._plugins.ui._impl.tables.table_manager import regex_literal
 from marimo._utils.narwhals_utils import collect_and_preserve_type
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     import pandas as pd
-    import polars as pl
-    from narwhals import Schema
-    from narwhals.expr import Expr
-    from typing_extensions import TypeIs
+    from narwhals.stable.v2 import Expr
+
+    from marimo._utils.narwhals_utils import FrameSchema
 
 
 __all__ = [
@@ -122,65 +119,48 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
     def handle_column_conversion(
         df: DataFrame, transform: ColumnConversionTransform
     ) -> DataFrame:
-        # Convert numpy dtype string to narwhals dtype
-        data_type_str = transform.data_type.replace("_", "").lower()
-
-        # Map numpy/pandas dtype strings to narwhals dtypes
-        dtype_map = {
-            "int8": nw.Int8,
-            "int16": nw.Int16,
-            "int32": nw.Int32,
-            "int64": nw.Int64,
-            "uint8": nw.UInt8,
-            "uint16": nw.UInt16,
-            "uint32": nw.UInt32,
-            "uint64": nw.UInt64,
-            "float32": nw.Float32,
-            "float64": nw.Float64,
-            "bool": nw.Boolean,
-            "str": nw.String,
-            "string": nw.String,
-            "datetime64": nw.Datetime,
-            "date": nw.Date,
-        }
-
-        narwhals_dtype = dtype_map.get(data_type_str)
-        if narwhals_dtype is None:
-            raise ValueError(f"Unsupported dtype: {transform.data_type}")
-
-        # Narwhals' temporal parsers do not expose Polars' strict option.
+        dtype = transform.narwhals_dtype
         native_df = df.to_native()
-        if (
-            nw.dependencies.is_polars_lazyframe(native_df)
-            and data_type_str in {"date", "datetime64"}
-            and df.collect_schema()[transform.column_id] == nw.String
-        ):
+        if nw.dependencies.is_polars_lazyframe(native_df):
             import polars as pl
 
-            column = pl.col(f"^{regex_literal(transform.column_id)}$")
+            # Lazy casts fail at collection, so set strictness on the expression.
             strict = transform.errors == "raise"
-            if data_type_str == "date":
-                parsed = column.str.to_date(strict=strict)
-            else:
-                parsed = column.str.to_datetime(strict=strict)
-            return nw.from_native(native_df.with_columns(parsed))
+            name = transform.column_id
+            selector = transform.polars_selector
+            # Regex selectors silently match zero columns after a rename.
+            if selector != name and name not in df.collect_schema():
+                raise nw.exceptions.ColumnNotFoundError(
+                    f"Column {name!r} not found"
+                )
+            column = pl.col(selector)
+            if (
+                dtype in (nw.Date, nw.Datetime)
+                and df.collect_schema().get(name) == nw.String
+            ):
+                if dtype == nw.Date:
+                    parsed = column.str.to_date(strict=strict)
+                else:
+                    parsed = column.str.to_datetime(strict=strict)
+                return nw.from_native(native_df.with_columns(parsed))
 
-        if transform.errors == "ignore":
-            # For ignore mode, wrap cast in a try-except at the expression level
-            # This will set invalid values to null rather than failing
-            try:
-                # Try casting with null handling for errors
-                casted = col(transform.column_id).cast(narwhals_dtype)  # type: ignore[arg-type]
-                result = df.with_columns(casted)
-            except Exception:
-                # If cast fails entirely, return original dataframe
-                result = df
-        else:
-            # For raise mode, let exceptions propagate
-            result = df.with_columns(
-                col(transform.column_id).cast(narwhals_dtype)  # type: ignore[arg-type]
+            # Unsupported boolean casts fail even with strict=False.
+            if not strict and dtype == nw.Boolean:
+                column = pl.selectors.matches(selector) & (
+                    pl.selectors.numeric() | pl.selectors.by_dtype(pl.Null)
+                )
+
+            target = nw.Schema({name: dtype}).to_polars()[name]
+            return nw.from_native(
+                native_df.with_columns(column.cast(target, strict=strict))
             )
-        return result
+
+        try:
+            return df.cast({transform.column_id: dtype})
+        except Exception:
+            if transform.errors == "ignore":
+                return df
+            raise
 
     @staticmethod
     def handle_rename_column(
@@ -229,21 +209,16 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
                     .head(1)
                     .collect()
                     .get_column(column_name)
-                    .to_list()
+                    .first()
                 )
-                if sample:
-                    if isinstance(sample[0], datetime.datetime):
-                        value = convert_value(
-                            value, datetime.datetime.fromisoformat
-                        )
-                    elif isinstance(sample[0], datetime.date):
-                        value = convert_value(
-                            value, datetime.date.fromisoformat
-                        )
-                    elif isinstance(sample[0], datetime.time):
-                        value = convert_value(
-                            value, datetime.time.fromisoformat
-                        )
+                if isinstance(sample, datetime.datetime):
+                    value = convert_value(
+                        value, datetime.datetime.fromisoformat
+                    )
+                elif isinstance(sample, datetime.date):
+                    value = convert_value(value, datetime.date.fromisoformat)
+                elif isinstance(sample, datetime.time):
+                    value = convert_value(value, datetime.time.fromisoformat)
             except Exception:
                 pass
 
@@ -347,23 +322,24 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
                     ~base_expr & ~column.is_null() if is_negated else base_expr
                 )
             case "in" | "not_in":
-                assert isinstance(value, (tuple, list))
-                # SQL NOT IN (..., NULL) never returns true.
-                items = [item for item in value if item is not None]
-                exclude = operator == "not_in"
-                if is_decimal and items and df.implementation.is_polars():
-                    # Polars 1.x requires equal scales for is_in. Casting the
-                    # operands to the column scale can round them into a match.
-                    matches = nw.any_horizontal(
-                        [column == item for item in items], ignore_nulls=False
-                    )
+                items, includes_null = split_membership_values(value)
+                if not items:
+                    # Arrow rejects is_in([]), and filter needs a row-sized mask.
+                    matches = column.is_null() & includes_null
                 else:
-                    matches = column.is_in(items)
-                if is_decimal or not items or exclude:
+                    if is_decimal and df.implementation.is_polars():
+                        # Polars 1.x requires equal scales for is_in. Casting the
+                        # operands to the column scale can round them into a match.
+                        matches = nw.any_horizontal(
+                            [column == item for item in items],
+                            ignore_nulls=False,
+                        )
+                    else:
+                        matches = column.is_in(items)
                     matches = matches.fill_null(False)
-                if len(items) != len(value):
-                    matches = matches | column.is_null()
-                condition_expr = ~matches if exclude else matches
+                    if includes_null:
+                        matches = matches | column.is_null()
+                condition_expr = ~matches if operator == "not_in" else matches
             case "between":
                 if isinstance(value, RangeValue):
                     if is_negated:
@@ -571,117 +547,76 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
     def handle_explode_columns(
         df: nw.DataFrame[Any] | DataFrame, transform: ExplodeColumnsTransform
     ) -> nw.DataFrame[Any] | DataFrame:
-        native_df = df.to_native()
-        if _is_polars_dataframe_or_lazyframe(native_df):
-            # Polars 2 drops empty-list rows unless empty_as_null=True.
-            # Narwhals >=2.23 sets these options, available since Polars 1.36.
-            # Set them here too so older Narwhals preserves the same rows.
-            if DependencyManager.polars.has_at_version(
-                min_version=POLARS_EXPLICIT_EXPLODE_MIN_VERSION, quiet=True
-            ):
-                return nw.from_native(
-                    native_df.explode(
-                        transform.column_ids,
-                        empty_as_null=True,
-                        keep_nulls=True,
-                    )
-                )
         return df.explode(transform.column_ids)
 
     @staticmethod
     def handle_expand_dict(
         df: DataFrame, transform: ExpandDictTransform
     ) -> DataFrame:
-        collected_df, undo = collect_and_preserve_type(df)
-        native_df = collected_df.to_native()
+        column_id = transform.column_id
+        native_df = df.to_native()
 
-        # Keep pandas handling fully pandas-native so mixed/object columns in
-        # unrelated fields do not trigger Arrow coercion errors.
+        def check_collisions(columns: list[str], fields: list[str]) -> None:
+            duplicates = sorted((set(columns) - {column_id}) & set(fields))
+            if duplicates:
+                raise nw.exceptions.InvalidOperationError(
+                    "Cannot expand dict because it would duplicate existing "
+                    f"columns: {duplicates}"
+                )
+
+        # Keep mixed pandas object columns out of Arrow conversion.
         if nw.dependencies.is_pandas_dataframe(native_df):
             import pandas as pd
 
-            result_df = native_df.copy()
-            columns = list(result_df.columns)
-            column_index = columns.index(transform.column_id)
+            columns = list(native_df.columns)
+            index = columns.index(column_id)
+            column = native_df[column_id]
+            records = []
+            for value in column:
+                if isinstance(value, dict):
+                    records.append(value)
+                elif pd.api.types.is_scalar(value) and pd.isna(value):
+                    records.append({})
+                else:
+                    raise nw.exceptions.InvalidOperationError(
+                        "Expand dict requires a struct-like column with named "
+                        f"fields on this backend; got column "
+                        f"'{column_id}' with dtype {column.dtype!r}."
+                    )
 
-            def is_na_like(value: Any) -> bool:
-                # is_scalar guards pd.isna, which returns an array for dicts.
-                return pd.api.types.is_scalar(value) and bool(pd.isna(value))
+            expanded = pd.json_normalize(records, max_level=0)
+            check_collisions(columns, list(expanded.columns))
+            # Identical indexes keep rows paired even with duplicate labels.
+            expanded.index = native_df.index
+            result = pd.concat(
+                [
+                    native_df.iloc[:, :index],
+                    expanded,
+                    native_df.iloc[:, index + 1 :],
+                ],
+                axis=1,
+            )
+            return nw.from_native(result, eager_only=True).lazy()
 
-            def normalise_empty_dict(value: Any) -> Any:
-                return {} if is_na_like(value) else value
-
-            column = result_df.pop(transform.column_id)
-            if not all(
-                isinstance(value, dict) or is_na_like(value)
-                for value in column
-            ):
-                raise nw.exceptions.InvalidOperationError(
-                    "Expand dict requires a struct-like column with named "
-                    f"fields on this backend; got column "
-                    f"'{transform.column_id}' with dtype {column.dtype!r}."
-                )
-
-            # Keep expansion shallow and replace top-level null/nan entries so
-            # pandas and other backends agree on expand-dict behaviour.
-            expanded = pd.json_normalize(
-                column.map(normalise_empty_dict),  # type: ignore[arg-type]
-                max_level=0,
-            )
-            duplicate_columns = sorted(
-                set(result_df.columns) & set(expanded.columns)
-            )
-            if duplicate_columns:
-                raise nw.exceptions.InvalidOperationError(
-                    "Cannot expand dict because it would duplicate existing "
-                    f"columns: {duplicate_columns}"
-                )
-            expanded.index = result_df.index
-            field_names = list(expanded.columns)
-            new_order = (
-                columns[:column_index]
-                + field_names
-                + columns[column_index + 1 :]
-            )
-            return undo(nw.from_native(result_df.join(expanded)[new_order]))
-
-        schema = collected_df.collect_schema()
-        dtype = schema.get(transform.column_id)
-        if isinstance(dtype, nw.Struct):
-            fields = dtype.fields
-            field_names = [field.name for field in fields]
-            columns = schema.names()
-            column_index = columns.index(transform.column_id)
-            expanded_columns = (
-                columns[:column_index]
-                + field_names
-                + columns[column_index + 1 :]
-            )
-            duplicate_columns = sorted(
-                (set(columns) - {transform.column_id}) & set(field_names)
-            )
-            if duplicate_columns:
-                raise nw.exceptions.InvalidOperationError(
-                    "Cannot expand dict because it would duplicate existing "
-                    f"columns: {duplicate_columns}"
-                )
-            return undo(
-                collected_df.with_columns(
-                    [
-                        nw.col(transform.column_id)
-                        .struct.field(field_name)
-                        .alias(field_name)
-                        for field_name in field_names
-                    ]
-                )
-                .drop(transform.column_id)
-                .select(expanded_columns)
+        schema = df.collect_schema()
+        dtype = schema.get(column_id)
+        if not isinstance(dtype, nw.Struct):
+            raise nw.exceptions.InvalidOperationError(
+                "Expand dict requires a struct-like column with named fields on "
+                f"this backend; got column '{column_id}' with dtype {dtype!r}."
             )
 
-        raise nw.exceptions.InvalidOperationError(
-            "Expand dict requires a struct-like column with named fields on "
-            f"this backend; got column '{transform.column_id}' with dtype "
-            f"{dtype!r}."
+        columns = schema.names()
+        index = columns.index(column_id)
+        field_names = [field.name for field in dtype.fields]
+        check_collisions(columns, field_names)
+        return df.select(
+            *columns[:index],
+            *[
+                nw.col(column_id).struct.field(name).alias(name)
+                for name in field_names
+            ],
+            *columns[index + 1 :],
         )
 
     @staticmethod
@@ -691,29 +626,13 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
             return df.unique(subset=transform.column_ids, keep=keep)
         if keep == "first" or keep == "last":
             # Narwhals needs an eager frame to preserve input order.
-            frame = df.collect()
-            if (
-                frame.implementation is nw.Implementation.PYARROW
-                and not DependencyManager.narwhals.has_at_version(
-                    min_version="2.29.0", quiet=True
+            return (
+                df.collect()
+                .unique(
+                    subset=transform.column_ids, keep=keep, maintain_order=True
                 )
-            ):
-                # Older Narwhals ignores maintain_order on PyArrow.
-                index = "__marimo_row_index"
-                while index in frame.columns:
-                    index += "_"
-                return (
-                    frame.with_row_index(index)
-                    .unique(
-                        subset=transform.column_ids or frame.columns, keep=keep
-                    )
-                    .sort(index)
-                    .drop(index)
-                    .lazy()
-                )
-            return frame.unique(
-                subset=transform.column_ids, keep=keep, maintain_order=True
-            ).lazy()
+                .lazy()
+            )
         assert_never(keep)
 
     @staticmethod
@@ -868,14 +787,14 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
         columns: list[str],
         transforms: list[Transform],
         *,
-        filter_schemas: dict[int, Schema] | None = None,
+        filter_schemas: dict[int, FrameSchema] | None = None,
     ) -> str | None:
-        native_df = df.to_native()
-        if nw.dependencies.is_pandas_dataframe(native_df):
+        backend = df.implementation
+        if backend.is_pandas():
             printer = python_print_pandas
-        elif _is_polars_dataframe_or_lazyframe(native_df):
+        elif backend.is_polars():
             printer = python_print_polars
-        elif df.implementation.is_pyarrow() or df.implementation.is_duckdb():
+        elif backend.is_pyarrow() or backend.is_duckdb():
             if filter_schemas is None:
                 filter_schemas = dict.fromkeys(
                     range(len(transforms)), df.collect_schema()
@@ -897,11 +816,3 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
                 # In case it is not a SQL backend
                 return None
         return None
-
-
-def _is_polars_dataframe_or_lazyframe(
-    df: Any,
-) -> TypeIs[pl.DataFrame | pl.LazyFrame]:
-    return nw.dependencies.is_polars_dataframe(
-        df
-    ) or nw.dependencies.is_polars_lazyframe(df)

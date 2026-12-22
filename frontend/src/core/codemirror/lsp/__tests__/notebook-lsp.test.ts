@@ -1807,6 +1807,36 @@ describe("NotebookLanguageServerClient", () => {
       expect(forwarded?.diagnostics[0].message).toBe("Shadowed import");
     });
 
+    it("keeps forwarded versions increasing when a reconnected server restarts its counter", async () => {
+      const versions: (number | undefined)[] = [];
+      mockClient.processNotification = vi.fn(
+        (notification: ClientNotification) => {
+          if (isPublishDiagnosticsNotification(notification)) {
+            versions.push(notification.params.version);
+          }
+        },
+      );
+      notebookClient.patchProcessNotification();
+      await notebookClient.textDocumentDidOpen({
+        textDocument: {
+          uri: CellDocumentUri.of(Cells.cell1),
+          languageId: "python",
+          version: 1,
+          text: "import math",
+        },
+      });
+      const publish = (version: number) =>
+        mockClient.processNotification({
+          method: "textDocument/publishDiagnostics",
+          params: { uri: notebookClient.documentUri, version, diagnostics: [] },
+        });
+      publish(5);
+      publish(4);
+      await notebookClient.resyncAllDocuments();
+      publish(1);
+      expect(versions).toEqual([1, 2]);
+    });
+
     it("should clear diagnostics for all cells when receiving empty diagnostics", async () => {
       await notebookClient.sync();
 

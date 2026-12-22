@@ -561,7 +561,7 @@ def test_get_datasets_from_variables_skips_builtin_scalars() -> None:
     variables.append((VariableName("custom_name"), CustomName("x")))
 
     with assert_call_counts(
-        {"marimo._plugins.ui._impl.tables.utils.can_narwhalify": 2}
+        {"marimo._plugins.ui._impl.tables.utils.try_from_native": 2}
     ):
         assert get_datasets_from_variables(variables) == []
 

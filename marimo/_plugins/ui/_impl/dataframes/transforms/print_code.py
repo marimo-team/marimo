@@ -14,21 +14,20 @@ from marimo._plugins.ui._impl.dataframes.transforms.types import (
     Transform,
     TransformType,
     ibis_decimal_literal,
+    split_membership_values,
     temporal_filter_type,
 )
-from marimo._plugins.ui._impl.tables.table_manager import regex_literal
 
 POLARS_EXPLICIT_EXPLODE_MIN_VERSION = "1.36.0"
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from narwhals import Schema
-
     from marimo._plugins.ui._impl.dataframes.transforms.types import (
         Operator,
         RangeBound,
     )
+    from marimo._utils.narwhals_utils import FrameSchema
 
 
 def python_print_transforms(
@@ -139,21 +138,24 @@ def _comparison_or_membership(
             return f"(({column} < {low}) | ({column} > {high}))"
         return f"(({column} >= {low}) & ({column} <= {high}))"
 
-    assert isinstance(value, tuple)
-    method = "isin" if backend in ("pandas", "ibis") else "is_in"
+    values, includes_null = split_membership_values(value)
     null = {"pandas": "isna", "ibis": "isnull"}.get(backend, "is_null")
-    items = [literal(v) for v in value if v is not None]
-    if decimal and items and backend == "polars":
-        comparisons = ", ".join(f"{column} == {item}" for item in items)
-        matches = f"pl.any_horizontal({comparisons})"
+    is_null = f"{column}.{null}()"
+    if not values:
+        matches = is_null if includes_null else f"({is_null} & False)"
     else:
-        matches = f"{column}.{method}([{', '.join(items)}])"
-    exclude = node.comparison_operator == "not_in"
-    if backend != "pandas" and (decimal or not items or exclude):
-        matches += ".fill_null(False)"
-    if None in value:
-        matches = f"({matches} | {column}.{null}())"
-    return f"~{matches}" if exclude else matches
+        items = [literal(v) for v in values]
+        if decimal and backend == "polars":
+            comparisons = ", ".join(f"{column} == {item}" for item in items)
+            matches = f"pl.any_horizontal({comparisons})"
+        else:
+            method = "isin" if backend in ("pandas", "ibis") else "is_in"
+            matches = f"{column}.{method}([{', '.join(items)}])"
+        if backend != "pandas":
+            matches += ".fill_null(False)"
+        if includes_null:
+            matches = f"({matches} | {is_null})"
+    return f"~{matches}" if node.comparison_operator == "not_in" else matches
 
 
 def _comparison_operator(operator: Operator) -> str | None:
@@ -194,6 +196,14 @@ for _i, _row in sorted(enumerate(_rows), key=lambda item: (None in item[1], repr
     _used.add(_names[_i])"""
 
 
+def _check_expanded_columns_code(
+    df_name: str, column_id: str, fields: str
+) -> str:
+    return f"""_duplicates = sorted((set({df_name}.columns) - {{{column_id}}}) & set({fields}))
+if _duplicates:
+    raise ValueError(f"Cannot expand dict because it would duplicate existing columns: {{_duplicates}}")"""
+
+
 def python_print_pandas(
     df_name: str, all_columns: list[str], transform: Transform
 ) -> str:
@@ -232,7 +242,7 @@ def python_print_pandas(
             args = _range_args(value, _pandas_comparison_literal)
             result = f"{col}.between({args})"
         elif operator == "is_empty":
-            result = f"({col} == '')"
+            result = f"(({col} == '') & {col}.notna())"
         else:
             raise ValueError(f"Unknown operator: {operator}")
 
@@ -371,13 +381,29 @@ def python_print_pandas(
         return f"{df_name}.explode({_list_of_strings(column_ids)})"
 
     elif transform.type == TransformType.EXPAND_DICT:
-        column_id = _as_literal(transform.column_id)
-        return (
-            f"{df_name}\n"
-            f"_dict_index = {df_name}.columns.get_loc({column_id})\n"
-            f"_expanded = pd.json_normalize({df_name}.pop({column_id}).map(lambda value: {{}} if value is None or (isinstance(value, float) and value != value) else value), max_level=0).set_axis({df_name}.index, axis=0)\n"
-            f"{df_name} = pd.concat([{df_name}.iloc[:, :_dict_index], _expanded, {df_name}.iloc[:, _dict_index:]], axis=1)"
+        column_id = repr(transform.column_id)
+        error = f"Expected dictionaries or nulls in column {column_id}"
+        check = _check_expanded_columns_code(
+            df_name, column_id, "_expanded.columns"
         )
+        return f"""{df_name}
+_dict_index = {df_name}.columns.get_loc({column_id})
+_records = []
+for _value in {df_name}[{column_id}]:
+    if isinstance(_value, dict):
+        _records.append(_value)
+    elif pd.api.types.is_scalar(_value) and pd.isna(_value):
+        _records.append({{}})
+    else:
+        raise ValueError({error!r})
+_expanded = pd.json_normalize(_records, max_level=0)
+{check}
+_expanded.index = {df_name}.index
+{df_name} = pd.concat([
+    {df_name}.iloc[:, :_dict_index],
+    _expanded,
+    {df_name}.iloc[:, _dict_index + 1:],
+], axis=1)"""
 
     elif transform.type == TransformType.UNIQUE:
         column_ids = transform.column_ids
@@ -502,7 +528,7 @@ def python_print_polars(
             args = _range_args(value, _polars_comparison_literal)
             result = f"{col}.is_between({args})"
         elif operator == "is_empty":
-            result = f'({col} == "")'
+            result = f'(({col} == "") & {col}.is_not_null())'
         else:
             raise ValueError(f"Unknown operator: {operator}")
 
@@ -514,35 +540,41 @@ def python_print_polars(
         return result
 
     if transform.type == TransformType.COLUMN_CONVERSION:
-        column_id, data_type = transform.column_id, transform.data_type
-        temporal_parsers = {
-            "date": ("Date", "to_date"),
-            "datetime64": ("Datetime", "to_datetime"),
-        }
-        temporal_parser = temporal_parsers.get(
-            data_type.replace("_", "").lower()
-        )
-        if temporal_parser is not None:
-            dtype, parser = temporal_parser
-            column = repr(column_id)
-            selector = repr(f"^{regex_literal(column_id)}$")
-            strict = transform.errors == "raise"
-            return "\n".join(
+        column = repr(transform.column_id)
+        selector = repr(transform.polars_selector)
+        lines = [df_name]
+        if selector != column:
+            message = f"Column {transform.column_id!r} not found"
+            lines.extend(
                 [
-                    df_name,
-                    f"if {df_name}.collect_schema()[{column}] == pl.String:",
-                    f"    {df_name} = {df_name}.with_columns(pl.col({selector}).str.{parser}(strict={strict}))",
-                    "else:",
-                    f"    {df_name} = {df_name}.cast({{{column}: pl.{dtype}}}, strict={strict})",
+                    f"if {column} not in {df_name}.collect_schema():",
+                    f"    raise pl.exceptions.ColumnNotFoundError({message!r})",
                 ]
             )
-        try:
-            import polars.datatypes as pl_datatypes
-
-            data_type = str(pl_datatypes.numpy_char_code_to_dtype(data_type))
-        except Exception:
-            pass
-        return f"{df_name}.cast({{{_as_literal(column_id)}: pl.{data_type}}}, strict={transform.errors == 'raise'})"
+        dtype = type(transform.narwhals_dtype).__name__
+        strict = transform.errors == "raise"
+        expression = f"pl.col({selector})"
+        if dtype == "Boolean" and not strict:
+            expression = (
+                f"(pl.selectors.matches({selector}) & "
+                "(pl.selectors.numeric() | pl.selectors.by_dtype(pl.Null)))"
+            )
+        cast = f"{df_name}.with_columns({expression}.cast(pl.{dtype}, strict={strict}))"
+        if dtype in ("Date", "Datetime"):
+            parser = "to_date" if dtype == "Date" else "to_datetime"
+            lines.extend(
+                [
+                    f"if {df_name}.collect_schema().get({column}) == pl.String:",
+                    f"    {df_name} = {df_name}.with_columns({expression}.str.{parser}(strict={strict}))",
+                    "else:",
+                    f"    {df_name} = {cast}",
+                ]
+            )
+        elif selector != column:
+            lines.append(f"{df_name} = {cast}")
+        else:
+            return cast
+        return "\n".join(lines)
 
     elif transform.type == TransformType.RENAME_COLUMN:
         column_id, new_column_id = (
@@ -565,12 +597,12 @@ def python_print_polars(
         return f"{df_name}.sort({_as_literal(column_id)}, descending={not ascending}, nulls_last={na_position == 'last'})"
 
     elif transform.type == TransformType.FILTER_ROWS:
-        expression = _filter_expression(
+        filter_expr = _filter_expression(
             transform.where,
             generate_where_clause_polars,
             remove=transform.operation == "remove_rows",
         )
-        return f"{df_name}.filter({expression})" if expression else df_name
+        return f"{df_name}.filter({filter_expr})" if filter_expr else df_name
 
     elif transform.type == TransformType.AGGREGATE:
         column_ids, aggregations = transform.column_ids, transform.aggregations
@@ -656,7 +688,7 @@ def python_print_polars(
         )
 
     elif transform.type == TransformType.EXPAND_DICT:
-        column_id = _as_literal(transform.column_id)
+        column_id = repr(transform.column_id)
         return f"{df_name}.unnest({column_id})"
 
     elif transform.type == TransformType.UNIQUE:
@@ -735,14 +767,14 @@ def python_print_polars(
 def python_print_narwhals(
     df_name: str,
     transforms: list[Transform],
-    filter_schemas: dict[int, Schema],
+    filter_schemas: dict[int, FrameSchema],
 ) -> str | None:
     """Print comparisons and projections for PyArrow tables and DuckDB relations."""
     imports: set[str] = set()
     nw_alias = "_narwhals" if df_name == "_nw" else "_nw"
     dt_alias = "_datetime" if df_name == "_dt" else "_dt"
 
-    def predicate(node: FilterCondition, schema: Schema) -> str | None:
+    def predicate(node: FilterCondition, schema: FrameSchema) -> str | None:
         op = _comparison_operator(node.comparison_operator)
         column = f"{nw_alias}.col({node.column_id!r})"
         value = repr(node.value)
@@ -834,7 +866,7 @@ def python_print_ibis(
                     f"between requires RangeValue, got {type(value)}"
                 )
         elif operator == "is_empty":
-            result = f'({col} == "")'
+            result = f'(({col} == "") & {col}.notnull())'
         else:
             raise ValueError(f"Unknown operator: {operator}")
 
@@ -924,8 +956,11 @@ def python_print_ibis(
         return f"{df_name}.unnest({_list_of_strings(column_ids)})"
 
     elif transform.type == TransformType.EXPAND_DICT:
-        column_id = transform.column_id
-        return f"{df_name}.unpack({_as_literal(column_id)})"
+        column_id = repr(transform.column_id)
+        check = _check_expanded_columns_code(
+            df_name, column_id, f"{df_name}[{column_id}].type().names"
+        )
+        return f"{df_name}\n{check}\n{df_name} = {df_name}.unpack({column_id})"
 
     elif transform.type == TransformType.UNIQUE:
         column_ids = transform.column_ids

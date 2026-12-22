@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import logging
 import os
 import time
@@ -134,6 +135,36 @@ def test_marimo_logger(logger: logging.Logger):
         h for h in logger.handlers if isinstance(h, logging.FileHandler)
     )
     assert isinstance(file_handler, TimedRotatingFileHandler)
+
+
+@pytest.mark.parametrize("operation", ["write", "flush"])
+def test_broken_windows_stderr(
+    logger: logging.Logger, capsys: pytest.CaptureFixture[str], operation: str
+):
+    console, file_handler = logger.handlers[:2]
+    assert isinstance(file_handler, logging.FileHandler)
+    error = OSError(1, "Incorrect function")
+    error.winerror = 1
+    stream = io.StringIO()
+    with patch.object(console, "stream", stream):
+        with patch.object(stream, operation, side_effect=error):
+            logger.warning("broken stderr")
+        logger.warning("working stderr")
+
+    assert not capsys.readouterr().err
+    assert stream.getvalue().count("working stderr") == 1
+    log_file = Path(file_handler.baseFilename)
+    assert "broken stderr" in log_file.read_text(encoding="utf-8")
+
+
+def test_unexpected_stream_error(
+    logger: logging.Logger, capsys: pytest.CaptureFixture[str]
+):
+    with patch.object(logger.handlers[0], "stream") as stream:
+        stream.write.side_effect = PermissionError(1, "not permitted")
+        logger.warning("test")
+
+    assert "PermissionError" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("rollover", [False, True])

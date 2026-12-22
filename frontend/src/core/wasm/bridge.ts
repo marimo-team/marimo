@@ -461,6 +461,14 @@ export class PyodideBridge implements RunRequests, EditRequests {
   };
 
   public readCode: EditRequests["readCode"] = async () => {
+    if (getInitialAppMode() !== "read") {
+      await flushDocument();
+      const response = await this.rpc.proxy.request.bridge({
+        functionName: "read_code",
+        payload: undefined,
+      });
+      return response as Awaited<ReturnType<EditRequests["readCode"]>>;
+    }
     if (!this.saveRpc) {
       Logger.warn("Save RPC not initialized");
       return { contents: "" };
@@ -589,6 +597,7 @@ export class PyodideBridge implements RunRequests, EditRequests {
   };
 
   public sendFileDetails: EditRequests["sendFileDetails"] = async (request) => {
+    await flushDocument();
     const response = await this.rpc.proxy.request.bridge({
       functionName: "file_details",
       payload: request,

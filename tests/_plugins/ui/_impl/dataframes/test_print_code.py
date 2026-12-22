@@ -28,6 +28,7 @@ from marimo._plugins.ui._impl.dataframes.transforms.print_code import (
 from marimo._plugins.ui._impl.dataframes.transforms.types import (
     AggregateTransform,
     ColumnConversionTransform,
+    DataFrameType,
     ExpandDictTransform,
     ExplodeColumnsTransform,
     FilterCondition,
@@ -48,6 +49,8 @@ from marimo._plugins.ui._impl.dataframes.transforms.types import (
     UniqueTransform,
 )
 from marimo._runtime.functions import EmptyArgs
+from marimo._utils.narwhals_utils import make_lazy
+from tests._data.mocks import create_dataframes
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -532,11 +535,14 @@ def test_temporal_filter_history_matches_runtime() -> None:
     pd.testing.assert_frame_equal(namespace["df_next"], df)
 
 
+_STRING_FILTER_BACKENDS = ["pandas-object", "pandas-string", "polars", "ibis"]
+
+
 def _assert_string_filter_matches_runtime(
     backend: str,
     strings: list[str | None],
     operator: Operator,
-    value: str,
+    value: str | tuple[str | None, ...] | None,
     negate: bool,
     operation: Literal["keep_rows", "remove_rows"],
 ) -> None:
@@ -566,9 +572,54 @@ def _assert_string_filter_matches_runtime(
     )
 
 
+@pytest.mark.parametrize("backend", _STRING_FILTER_BACKENDS)
+@pytest.mark.parametrize("operator", ["in", "not_in"])
 @pytest.mark.parametrize(
-    "backend", ["pandas-object", "pandas-string", "polars", "ibis"]
+    "value",
+    [(), (None,), ("apple",), ("apple", None)],
+    ids=["empty", "null-only", "non-null", "mixed"],
 )
+@pytest.mark.parametrize("negate", [False, True])
+@pytest.mark.parametrize("operation", ["keep_rows", "remove_rows"])
+def test_print_code_membership_with_nulls(
+    backend: str,
+    operator: Operator,
+    value: tuple[str | None, ...],
+    negate: bool,
+    operation: Literal["keep_rows", "remove_rows"],
+) -> None:
+    _assert_string_filter_matches_runtime(
+        backend,
+        ["apple", None, "", "pear"],
+        operator,
+        value,
+        negate,
+        operation,
+    )
+
+
+def test_print_code_pandas_membership_with_missing_values() -> None:
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame({"x": [1, None, 2]})
+    _assert_filter_matches_runtime(
+        {"pd": pd, "df": df}, FilterCondition("x", "not_in", value=(1, None))
+    )
+
+
+@pytest.mark.parametrize("backend", _STRING_FILTER_BACKENDS)
+@pytest.mark.parametrize("negate", [False, True])
+@pytest.mark.parametrize("operation", ["keep_rows", "remove_rows"])
+def test_print_code_is_empty_with_nulls(
+    backend: str,
+    negate: bool,
+    operation: Literal["keep_rows", "remove_rows"],
+) -> None:
+    _assert_string_filter_matches_runtime(
+        backend, [None, "", "apple"], "is_empty", None, negate, operation
+    )
+
+
+@pytest.mark.parametrize("backend", _STRING_FILTER_BACKENDS)
 @pytest.mark.parametrize(
     "operator", ["contains", "regex", "starts_with", "ends_with"]
 )
@@ -592,9 +643,7 @@ def test_print_code_string_filters_with_nulls(
     )
 
 
-@pytest.mark.parametrize(
-    "backend", ["pandas-object", "pandas-string", "polars", "ibis"]
-)
+@pytest.mark.parametrize("backend", _STRING_FILTER_BACKENDS)
 @given(
     strings=st.lists(
         st.one_of(st.none(), st.text(alphabet="abc .", max_size=10)),
@@ -873,14 +922,13 @@ def test_print_code_result_matches_actual_transform_pandas(
         real_result, Exception
     ):
         # Allow different error types between pandas and narwhals
-        import narwhals.exceptions as nw_exc
 
-        if isinstance(real_result, nw_exc.DuplicateError):
+        if isinstance(real_result, nw.exceptions.DuplicateError):
             # Pandas doesn't raise DuplicateError, it just creates duplicate columns
             # So if narwhals raised DuplicateError, it's expected that pandas succeeded
             assert not isinstance(code_result, Exception)
             return
-        if isinstance(real_result, nw_exc.InvalidOperationError):
+        if isinstance(real_result, nw.exceptions.InvalidOperationError):
             # Pandas may allow some operations that narwhals doesn't
             # If narwhals raised InvalidOperationError, pandas might have succeeded
             # or raised a different error - just skip comparison
@@ -996,9 +1044,11 @@ def test_print_code_expand_dict_nan_pandas() -> None:
     transformations = Transformations([transform])
     my_df = pd.DataFrame(
         {
-            "dicts": [{"a": 1}, float("nan"), {"a": 3}],
-            "other": [10, 20, 30],
-        }
+            "id": [1, 2, 3, 4, 5],
+            "dicts": [{"dicts": 1}, float("nan"), {"dicts": 3}, pd.NA, pd.NaT],
+            "other": [10, 20, 30, 40, 50],
+        },
+        index=[7, 7, 8, 9, 9],
     )
 
     pandas_code = python_print_transforms(
@@ -1009,22 +1059,90 @@ def test_print_code_expand_dict_nan_pandas() -> None:
     )
     assert pandas_code
 
-    loc = {"pd": pd, "my_df": my_df.copy()}
+    source = my_df.copy()
+    loc = {"pd": pd, "my_df": source}
     exec(pandas_code, {}, loc)
-    code_result = loc["my_df_next"]
-
-    nw_df = nw.from_native(my_df.copy(), eager_only=True).lazy()
-    result_nw = _apply_transforms(
-        nw_df,
+    pd.testing.assert_frame_equal(source, my_df)
+    result = loc["my_df_next"]
+    assert isinstance(result, pd.DataFrame)
+    actual = _apply_transforms(
+        nw.from_native(my_df, eager_only=True).lazy(),
         NarwhalsTransformHandler(),
         transformations,
     )
-    real_result = result_nw.collect().to_native().reset_index(drop=True)
-
-    pd.testing.assert_frame_equal(
-        code_result.reset_index(drop=True),
-        real_result,
+    expected = pd.DataFrame(
+        {
+            "id": [1, 2, 3, 4, 5],
+            "dicts": [1, None, 3, None, None],
+            "other": [10, 20, 30, 40, 50],
+        },
+        index=[7, 7, 8, 9, 9],
     )
+    pd.testing.assert_frame_equal(result, expected)
+    pd.testing.assert_frame_equal(actual.collect().to_native(), expected)
+
+
+@pytest.mark.parametrize(
+    "df",
+    create_dataframes(
+        {"d\nx": [{"value": 1}], "d x": [{"other": 2}]},
+        include=["pandas", "polars", "ibis"],
+    ),
+)
+def test_print_code_expand_dict_exact_column_name(df: DataFrameType) -> None:
+    frame, _ = make_lazy(df)
+    transform = ExpandDictTransform(
+        type=TransformType.EXPAND_DICT, column_id="d\nx"
+    )
+    code = NarwhalsTransformHandler.as_python_code(
+        frame, "df", frame.collect_schema().names(), [transform]
+    )
+    assert code
+    loc: dict[str, Any] = {"df": df}
+    if nw.dependencies.is_pandas_dataframe(df):
+        import pandas as pd
+
+        loc["pd"] = pd
+    exec(code, {}, loc)
+    expanded, _ = make_lazy(loc["df_next"])
+    result = expanded.collect()
+    assert result.columns == ["value", "d x"]
+    assert result.rows() == [(1, {"other": 2})]
+
+
+def test_print_code_expand_dict_invalid_pandas_column() -> None:
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame({"details": [{"x": 1}, 2]})
+    transform = ExpandDictTransform(
+        type=TransformType.EXPAND_DICT, column_id="details"
+    )
+    code = python_print_transforms(
+        "df", list(df.columns), [transform], python_print_pandas
+    )
+    with pytest.raises(ValueError, match="details"):
+        exec(code, {}, {"pd": pd, "df": df})
+
+
+@pytest.mark.parametrize("backend", ["pandas", "ibis"])
+def test_print_code_expand_dict_collision(backend: str) -> None:
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame({"id": [1], "d": [{"id": 2}]})
+    if backend == "ibis":
+        ibis = pytest.importorskip("ibis")
+        df = ibis.memtable(
+            df, schema={"id": "int64", "d": "struct<id: int64>"}
+        )
+    transform = ExpandDictTransform(
+        type=TransformType.EXPAND_DICT, column_id="d"
+    )
+    code = python_print_transforms(
+        "df",
+        list(df.columns),
+        [transform],
+        python_print_pandas if backend == "pandas" else python_print_ibis,
+    )
+    with pytest.raises(ValueError, match="duplicate existing columns"):
+        exec(code, {}, {"pd": pd, "df": df})
 
 
 # The values here are valid strings that are also regexes: "a.c" matches
@@ -1300,25 +1418,24 @@ def test_print_code_result_matches_actual_transform_polars(
         real_result, Exception
     ):
         # Allow different error types between polars and narwhals
-        import narwhals.exceptions as nw_exc
         import polars.exceptions as pl_exc
 
-        if isinstance(real_result, nw_exc.DuplicateError) and isinstance(
-            code_result, pl_exc.DuplicateError
-        ):
+        if isinstance(
+            real_result, nw.exceptions.DuplicateError
+        ) and isinstance(code_result, pl_exc.DuplicateError):
             # Both raised duplicate errors, just different types - this is OK
             return
-        if isinstance(real_result, nw_exc.DuplicateError):
+        if isinstance(real_result, nw.exceptions.DuplicateError):
             # Polars raised DuplicateError from the generated code
             # but narwhals also raised DuplicateError - this is OK
             assert isinstance(code_result, pl_exc.DuplicateError)
             return
         if isinstance(
-            real_result, nw_exc.InvalidOperationError
+            real_result, nw.exceptions.InvalidOperationError
         ) and isinstance(code_result, pl_exc.InvalidOperationError):
             # Both raised invalid operation errors, just different types - this is OK
             return
-        if isinstance(real_result, nw_exc.InvalidOperationError):
+        if isinstance(real_result, nw.exceptions.InvalidOperationError):
             # Polars may allow some operations that narwhals doesn't
             # If narwhals raised InvalidOperationError, just skip comparison
             return
@@ -1382,6 +1499,7 @@ def test_print_code_result_matches_actual_transform_polars(
 @pytest.mark.parametrize(
     ("data_type", "values", "expected_values"),
     [
+        ("bool", [0, 1, None], [False, True, None]),
         (
             "date",
             ["2026-10-07", None, "2026-10-08"],
@@ -1416,12 +1534,12 @@ def test_print_code_result_matches_actual_transform_polars(
         ),
     ],
 )
-def test_polars_temporal_conversion_code_matches_runtime(
+def test_polars_column_conversion_code_matches_runtime(
     lazy: bool,
     errors: Literal["raise", "ignore"],
     data_type: str,
     values: list[str | datetime.date | int | None],
-    expected_values: list[datetime.date | None],
+    expected_values: list[datetime.date | bool | None],
 ) -> None:
     import polars as pl
     import polars.testing as pl_testing
@@ -1564,6 +1682,40 @@ def test_polars_temporal_conversion_without_non_null_values(
     pl_testing.assert_frame_equal(namespace["df_next"].collect(), expected)
 
 
+@pytest.mark.parametrize("generated", [False, True])
+@pytest.mark.parametrize("errors", ["raise", "ignore"])
+@pytest.mark.parametrize("data_type", ["int64", "bool"])
+@pytest.mark.parametrize("column", ["qty", "^count$", "*"])
+def test_polars_column_conversion_after_changed_rename(
+    generated: bool,
+    errors: Literal["raise", "ignore"],
+    data_type: str,
+    column: str,
+) -> None:
+    pl = pytest.importorskip("polars")
+    source = pl.LazyFrame({"units": ["3"]})
+    transforms: list[Transform] = [
+        RenameColumnTransform(TransformType.RENAME_COLUMN, "units", "count"),
+        ColumnConversionTransform(
+            TransformType.COLUMN_CONVERSION, column, data_type, errors
+        ),
+    ]
+
+    if generated:
+        code = python_print_transforms(
+            "df", ["units"], transforms, python_print_polars
+        )
+        with pytest.raises(pl.exceptions.ColumnNotFoundError):
+            exec(f"{code}\ndf_next.collect()", {"pl": pl, "df": source})
+    else:
+        with pytest.raises(nw.exceptions.ColumnNotFoundError):
+            _apply_transforms(
+                nw.from_native(source),
+                NarwhalsTransformHandler(),
+                Transformations(transforms),
+            ).collect()
+
+
 @pytest.mark.skipif(
     not DependencyManager.polars.has(), reason="polars not installed"
 )
@@ -1583,6 +1735,10 @@ def test_polars_temporal_conversion_without_non_null_values(
 @pytest.mark.parametrize(
     ("data_type", "valid", "expected_value"),
     [
+        ("int64", "3", 3),
+        ("float64", "3.5", 3.5),
+        ("bool", "1", None),
+        ("bool", datetime.date(2026, 10, 7), None),
         ("date", "2026-10-07", datetime.date(2026, 10, 7)),
         (
             "datetime64",
@@ -1591,24 +1747,23 @@ def test_polars_temporal_conversion_without_non_null_values(
         ),
     ],
 )
-def test_polars_temporal_conversion_invalid_strings(
+def test_polars_column_conversion_invalid_values(
     lazy: bool,
     errors: Literal["raise", "ignore"],
     column: str,
     other_column: str,
     data_type: str,
-    valid: str,
-    expected_value: datetime.date,
+    valid: str | datetime.date,
+    expected_value: datetime.date | float | None,
 ) -> None:
     import polars as pl
-    import polars.testing as pl_testing
 
-    original = pl.DataFrame(
-        {
-            column: ["invalid", valid, None, ""],
-            other_column: [valid, "untouched", None, ""],
-        }
+    values = (
+        [valid, None, valid, None]
+        if isinstance(valid, datetime.date)
+        else ["invalid", valid, None, ""]
     )
+    original = pl.DataFrame({column: values, other_column: [1, 2, 3, 4]})
     source = original.lazy() if lazy else original
     transform = ColumnConversionTransform(
         type=TransformType.COLUMN_CONVERSION,
@@ -1617,14 +1772,13 @@ def test_polars_temporal_conversion_invalid_strings(
         errors=errors,
     )
 
+    transformed = NarwhalsTransformHandler.handle_column_conversion(
+        nw.from_native(source).lazy(), transform
+    )
+    assert isinstance(transformed, nw.LazyFrame)
+
     def runtime() -> pl.DataFrame:
-        return (
-            NarwhalsTransformHandler.handle_column_conversion(
-                nw.from_native(source).lazy(), transform
-            )
-            .collect()
-            .to_native()
-        )
+        return transformed.collect().to_native()
 
     def generated() -> pl.DataFrame:
         namespace = {"pl": pl, "df": source}
@@ -1650,15 +1804,19 @@ def test_polars_temporal_conversion_invalid_strings(
         if errors == "raise":
             with pytest.raises(error_types):
                 convert()
-        else:
-            pl_testing.assert_frame_equal(
-                convert(),
-                original.with_columns(
-                    pl.Series(
-                        "parsed", [None, expected_value, None, None]
-                    ).alias(column)
-                ),
+            continue
+
+        expected = original
+        if data_type != "bool":
+            expected = original.with_columns(
+                pl.Series("parsed", [None, expected_value, None, None]).alias(
+                    column
+                )
             )
+        # Older assert_frame_equal treats regex-like column names as patterns.
+        actual = convert()
+        assert actual.schema == expected.schema
+        assert actual.equals(expected)
 
 
 @pytest.mark.skipif(

@@ -24,7 +24,7 @@ def _():
     import polars as pl
     import ibis
     import pandas as pd
-    import narwhals as nw
+    import narwhals.stable.v2 as nw
 
     ibis.options.interactive = True
     return mo, nw, pl

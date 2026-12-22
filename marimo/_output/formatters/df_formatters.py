@@ -5,8 +5,6 @@ import re
 from enum import Enum
 from typing import Any
 
-import narwhals.stable.v2 as nw
-
 from marimo import Html, _loggers
 from marimo._messaging.mimetypes import KnownMimeType
 from marimo._output.formatters.formatter_factory import (
@@ -233,19 +231,7 @@ class PySparkFormatter(FormatterFactory):
             def _show_connect_df(
                 df: pyspark_connect_DataFrame,
             ) -> tuple[KnownMimeType, str]:
-                # narwhals (1.37.0) supports pyspark.sql.connect.dataframe.DataFrame
-                if hasattr(nw.dependencies, "is_pyspark_connect_dataframe"):
-                    return table.lazy(df)._mime_()
-
-                # Otherwise, we convert to Arrow and load the first page of data
-                # NOTE: this is no longer lazy, but will only load the first page of data
-                return table(
-                    df.limit(get_default_table_page_size()).toArrow(),
-                    selection=None,
-                    pagination=False,
-                    _internal_lazy=True,
-                    _internal_preload=True,
-                )._mime_()
+                return table.lazy(df)._mime_()
 
         if pyspark_DataFrame is not None:
 
