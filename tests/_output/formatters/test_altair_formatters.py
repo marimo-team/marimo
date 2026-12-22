@@ -252,6 +252,42 @@ def test_altair_formatter_sanitize_nan_infs(df: IntoDataFrame):
 
 
 @pytest.mark.skipif(not HAS_DEPS, reason="altair not installed")
+def test_altair_formatter_allows_concat_after_display() -> None:
+    AltairFormatter().register()
+    import altair as alt
+
+    chart = alt.Chart(get_data()).mark_point()
+    formatter = get_formatter(chart)
+    assert formatter is not None
+    formatter(chart)
+
+    assert len((chart | chart).to_dict()["hconcat"]) == 2
+    assert chart.usermeta is alt.Undefined
+
+
+@pytest.mark.skipif(not HAS_DEPS, reason="altair not installed")
+def test_altair_formatter_preserves_usermeta() -> None:
+    AltairFormatter().register()
+    import altair as alt
+
+    chart = alt.Chart(
+        get_data(), usermeta={"id": 1, "embedOptions": {"actions": False}}
+    ).mark_point()
+    formatter = get_formatter(chart)
+    assert formatter is not None
+    with alt.renderers.enable(
+        "default", embed_options={"actions": True, "renderer": "svg"}
+    ):
+        _, content = formatter(chart)
+
+    assert chart.usermeta == {"id": 1, "embedOptions": {"actions": False}}
+    assert json.loads(content)["usermeta"] == {
+        "id": 1,
+        "embedOptions": {"actions": False, "renderer": "svg"},
+    }
+
+
+@pytest.mark.skipif(not HAS_DEPS, reason="altair not installed")
 def test_altair_formatter_embed_options():
     AltairFormatter().register()
     import altair as alt

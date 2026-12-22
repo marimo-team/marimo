@@ -165,6 +165,8 @@ def _apply_embed_options(chart: AltairChartType) -> AltairChartType:
 
     embed_options = _apply_format_locales(embed_options)
 
+    # Adding top-level usermeta to the original would break composition.
+    chart = chart.copy(deep=False)
     chart["usermeta"] = {
         **prev_usermeta,
         "embedOptions": {
