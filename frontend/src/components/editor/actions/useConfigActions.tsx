@@ -1,5 +1,9 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import { useAtomValue, useSetAtom } from "jotai";
+import { sourceNames, sources } from "@/components/app-config/setting-source";
+import { settingDialogAtom } from "@/components/app-config/state";
+import { displayedConfigurationAtom } from "@/core/config/configuration";
 import { useAppConfig, useResolvedMarimoConfig } from "@/core/config/config";
 import type { AppConfig } from "@/core/config/config-schema";
 import { getAppWidths } from "@/core/config/widths";
@@ -8,6 +12,8 @@ import type { ActionButton } from "./types";
 
 export function useConfigActions() {
   const [config] = useResolvedMarimoConfig();
+  const configuration = useAtomValue(displayedConfigurationAtom);
+  const setSettingsSource = useSetAtom(settingDialogAtom);
   const appConfig = useAppConfig();
   const { saveAppConfig, saveUserConfig } = useRequestClient();
 
@@ -17,6 +23,15 @@ export function useConfigActions() {
   };
 
   const actions: ActionButton[] = [
+    ...sources
+      .filter((source) =>
+        configuration?.sources.some((item) => item.id === source),
+      )
+      .map((source) => ({
+        label: `${sourceNames[source]} settings`,
+        additionalKeywords: ["preferences", "options", "configuration"],
+        handle: () => setSettingsSource(source),
+      })),
     ...getAppWidths()
       .filter((width) => width !== appConfig.width)
       .map((width) => ({

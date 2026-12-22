@@ -2,10 +2,17 @@
 
 import { useMediaQuery } from "@uidotdev/usehooks";
 import { atom, useAtom, useAtomValue, useSetAtom } from "jotai";
-import { AlertTriangleIcon, ArrowUpRightIcon } from "lucide-react";
+import {
+  AlertTriangleIcon,
+  ArrowUpRightIcon,
+  ChevronRightIcon,
+} from "lucide-react";
 import React, { useEffect, useId, useRef, useState } from "react";
 import { useLocale } from "react-aria";
-import { useForm } from "react-hook-form";
+import useEvent from "react-use-event-hook";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { type FieldPath, useForm } from "react-hook-form";
 import { MinimalShortcut } from "@/components/shortcuts/renderShortcut";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -30,11 +37,22 @@ import {
   TYPE_INFERENCE_MODES,
   type UserConfig,
 } from "@/core/config/config-schema";
-import { canEditConfigurationAtom } from "@/core/config/configuration";
+import {
+  SettingSourceContext,
+  type Source,
+  sources,
+  sourceNames,
+  sourceConfig,
+} from "./setting-source";
+import {
+  canEditConfigurationAtom,
+  displayedConfigurationAtom,
+} from "@/core/config/configuration";
 import { dequal } from "dequal";
 import { getAppWidths } from "@/core/config/widths";
 import { marimoVersionAtom } from "@/core/meta/state";
-import { viewStateAtom } from "@/core/mode";
+import { TakeoverButton } from "../editor/viewer-banner";
+import { kioskModeAtom, viewStateAtom } from "@/core/mode";
 import { activeNotebookAtom } from "@/core/session/active-notebook";
 import { useRequestClient } from "@/core/network/requests";
 import { isWasm } from "@/core/wasm/utils";
@@ -42,20 +60,22 @@ import { useDebouncedCallback } from "@/hooks/useDebounce";
 import { Banner } from "@/plugins/impl/common/error-banner";
 import { THEMES } from "@/theme/useTheme";
 import { arrayToggle } from "@/utils/arrays";
+import { Paths } from "@/utils/paths";
 import { autoPopulateModels } from "../ai/ai-utils";
 import { keyboardShortcutsAtom } from "../editor/controls/keyboard-shortcuts";
 import { Badge } from "../ui/badge";
+import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { ExternalLink } from "../ui/links";
 import { Tooltip } from "../ui/tooltip";
-import { AiConfig } from "./ai-config";
+import { AiConfig, UserAiProvidersLink } from "./ai-config";
 import { pendingConfigSavesAtom } from "./state";
 import { formItemClasses, SettingGroup } from "./common";
 import { DataForm } from "./data-form";
 import { getDirtyConfigurationChanges } from "./get-configuration-changes";
 import {
-  IsOverridden,
+  ResetSetting,
+  SettingLabel,
   OverriddenFormField,
-  useConfigOverride,
 } from "./is-overridden";
 import { OptionalFeatures } from "./optional-features";
 import "./user-config-form.css";
@@ -100,26 +120,93 @@ export const activeUserConfigCategoryAtom = atom<SettingCategoryId>(
 const FORM_DEBOUNCE = 100; // ms;
 const LOCALE_SYSTEM_VALUE = "__system__";
 
-export const UserConfigForm: React.FC = () => {
+const sourceHelp = {
+  user: "These are your defaults for all notebooks. Project and notebook settings can override them.",
+  project:
+    "These settings override your user defaults for notebooks in this project. Individual notebooks can override them.",
+  notebook:
+    "These settings apply only to this notebook and override project and user settings. They travel with the file when you share it.",
+} satisfies Record<Source, string>;
+
+interface SettingTarget {
+  name: string;
+  top: number;
+}
+
+function findSetting(panel: HTMLElement, name: string) {
+  return [...panel.querySelectorAll<HTMLElement>("[data-setting]")].find(
+    (item) => item.dataset.setting === name,
+  );
+}
+
+export const UserConfigForm = ({
+  initialSource = "user",
+  children,
+}: {
+  initialSource?: Source;
+  children?: React.ReactNode;
+}) => {
   const notebook = useAtomValue(activeNotebookAtom);
-  return <ConfigurationEditor key={notebook?.id ?? "disconnected"} />;
+  const record = useAtomValue(displayedConfigurationAtom);
+  const [selection, select] = useState<{
+    source: Source;
+    target?: SettingTarget;
+    notebook?: string;
+  }>({ source: initialSource, notebook: notebook?.id });
+  const source =
+    selection.notebook === notebook?.id &&
+    record?.sources.some((item) => item.id === selection.source)
+      ? selection.source
+      : "user";
+  return (
+    <ConfigurationEditor
+      key={JSON.stringify([notebook?.id, source])}
+      title={children}
+      source={source}
+      target={selection.target}
+      select={(next, target) =>
+        select({ source: next, target, notebook: notebook?.id })
+      }
+    />
+  );
 };
 
-const ConfigurationEditor: React.FC = () => {
-  const [config] = useUserConfig();
-  const canEdit = useAtomValue(canEditConfigurationAtom);
+const ConfigurationEditor = ({
+  title,
+  source,
+  target,
+  select,
+}: {
+  title?: React.ReactNode;
+  source: Source;
+  target?: SettingTarget;
+  select: (source: Source, target?: SettingTarget) => void;
+}) => {
+  const [effective] = useUserConfig();
+  const record = useAtomValue(displayedConfigurationAtom);
+  const config = React.useMemo(
+    () => (record ? sourceConfig(record, source, effective) : effective),
+    [effective, record, source],
+  );
+  const canEdit =
+    useAtomValue(canEditConfigurationAtom) &&
+    Boolean(
+      record?.sources.some((item) => item.id === source && item.writable),
+    );
+  const pending = useRef<Promise<boolean>>(Promise.resolve(true));
   const [saveError, setSaveError] = useState<string | null>(null);
   const isWideLayout = useMediaQuery("(min-width: 640px)");
   const [acceptOnEnter, setAcceptOnEnter] = useAtom(
     acceptCompletionOnEnterAtom,
   );
-  const formElement = useRef<HTMLFormElement>(null);
+  const content = useRef<HTMLDivElement>(null);
   const setKeyboardShortcutsOpen = useSetAtom(keyboardShortcutsAtom);
   const [activeCategory, setActiveCategory] = useAtom(
     activeUserConfigCategoryAtom,
   );
 
   let capabilities = useAtomValue(capabilitiesAtom);
+  const isViewer = useAtomValue(kioskModeAtom);
   const isHome = useAtomValue(viewStateAtom).mode === "home";
   // The home page does not fetch kernel capabilities, so we just turn them all on
   if (isHome) {
@@ -153,6 +240,14 @@ const ConfigurationEditor: React.FC = () => {
       form.formState.dirtyFields,
       form.formState.touchedFields,
     );
+    for (const change of changes) {
+      if (
+        change.path.join(".") === "display.custom_css" &&
+        Array.isArray(change.value)
+      ) {
+        change.value = change.value.filter((path) => path !== "");
+      }
+    }
     if (changes.length === 0) {
       setSaveError(null);
       return;
@@ -180,29 +275,74 @@ const ConfigurationEditor: React.FC = () => {
     }
 
     const submitted = structuredClone(form.getValues());
-    await saveUserConfig(changes);
+    await saveUserConfig(changes, source);
     setSaveError(null);
     if (dequal(form.getValues(), submitted)) {
       form.reset(form.getValues());
     }
   };
-  const onSubmit = useDebouncedCallback((values: UserConfig) => {
-    const save = onSubmitNotDebounced(values);
-
+  const track = (save: Promise<unknown>) => {
     setPendingConfigSaves((count) => count + 1);
-    void save
-      .finally(() => {
-        setPendingConfigSaves((count) => Math.max(0, count - 1));
-      })
-      .catch((error: unknown) => {
-        setSaveError(error instanceof Error ? error.message : String(error));
-      });
+    pending.current = save
+      .then(
+        () => true,
+        (error: unknown) => {
+          setSaveError(error instanceof Error ? error.message : String(error));
+          return false;
+        },
+      )
+      .finally(() => setPendingConfigSaves((count) => count - 1));
+    return pending.current;
+  };
+  const onSubmit = useDebouncedCallback((values: UserConfig) => {
+    void track(onSubmitNotDebounced(values));
   }, FORM_DEBOUNCE);
 
   useEffect(() => () => onSubmit.cancel(), [onSubmit]);
+  React.useLayoutEffect(() => {
+    const panel = content.current;
+    if (!target || !panel) {
+      return;
+    }
+    const row = findSetting(panel, target.name);
+    if (row) {
+      panel.scrollTop += row.getBoundingClientRect().top - target.top;
+      row.focus({ preventScroll: true });
+    }
+  }, [target]);
+
+  const navigate = useEvent(async (next: Source, name?: string) => {
+    if (next === source) {
+      return;
+    }
+    const row =
+      name && content.current ? findSetting(content.current, name) : undefined;
+    const destination =
+      name && row ? { name, top: row.getBoundingClientRect().top } : undefined;
+    onSubmit.flush();
+    if (!canEdit || (await pending.current)) {
+      select(next, destination);
+    }
+  });
+  const reset = useEvent(async (name: FieldPath<UserConfig>) => {
+    onSubmit.flush();
+    await pending.current;
+    if (
+      await track(
+        saveUserConfig([{ path: name.split("."), unset: true }], source),
+      )
+    ) {
+      setSaveError(null);
+      form.resetField(name);
+    }
+  });
+  const editor = React.useMemo(
+    () => ({ source, navigate, reset }),
+    [source, navigate, reset],
+  );
 
   const isWasmRuntime = isWasm();
-  const getOverride = useConfigOverride();
+  const autosave = form.watch("save.autosave");
   const htmlCheckboxId = useId();
   const ipynbCheckboxId = useId();
 
@@ -217,7 +357,7 @@ const ConfigurationEditor: React.FC = () => {
                 name="save.autosave"
                 render={({ field, override }) => (
                   <FormItem className={formItemClasses}>
-                    <FormLabel>Autosave</FormLabel>
+                    <SettingLabel override={override}>Autosave</SettingLabel>
                     <FormControl>
                       <Checkbox
                         data-testid="autosave-checkbox"
@@ -228,11 +368,11 @@ const ConfigurationEditor: React.FC = () => {
                         }}
                       />
                     </FormControl>
+                    <ResetSetting override={override} />
                     <FormDescription>
                       Automatically save changes to the notebook.
                     </FormDescription>
                     <FormMessage />
-                    <IsOverridden override={override} />
                   </FormItem>
                 )}
               />
@@ -240,13 +380,11 @@ const ConfigurationEditor: React.FC = () => {
                 control={form.control}
                 name="save.autosave_delay"
                 render={({ field, override }) => {
-                  const autosave = getOverride(
-                    "save.autosave",
-                    form.getValues("save.autosave"),
-                  );
                   return (
                     <FormItem className={formItemClasses}>
-                      <FormLabel>Autosave delay (seconds)</FormLabel>
+                      <SettingLabel override={override}>
+                        Autosave delay (seconds)
+                      </SettingLabel>
                       <FormDescription>
                         Time to wait after the last change before saving.
                       </FormDescription>
@@ -256,8 +394,7 @@ const ConfigurationEditor: React.FC = () => {
                           data-testid="autosave-delay-input"
                           className="m-0 w-24"
                           isDisabled={
-                            autosave.value !== "after_delay" ||
-                            override.isOverridden
+                            autosave !== "after_delay" || override.isOverridden
                           }
                           {...field}
                           value={override.value / 1000}
@@ -270,8 +407,8 @@ const ConfigurationEditor: React.FC = () => {
                           }}
                         />
                       </FormControl>
+                      <ResetSetting override={override} />
                       <FormMessage />
-                      <IsOverridden override={override} />
                     </FormItem>
                   );
                 }}
@@ -284,7 +421,9 @@ const ConfigurationEditor: React.FC = () => {
                 render={({ field, override }) => (
                   <div className="settings-field flex flex-col gap-y-1">
                     <FormItem className={formItemClasses}>
-                      <FormLabel>Save cell outputs as</FormLabel>
+                      <SettingLabel override={override}>
+                        Save cell outputs as
+                      </SettingLabel>
                       <FormDescription>
                         When enabled, marimo will periodically save notebooks in
                         your selected formats (HTML, IPYNB) to a folder named{" "}
@@ -335,8 +474,8 @@ const ConfigurationEditor: React.FC = () => {
                           </div>
                         </div>
                       </FormControl>
+                      <ResetSetting override={override} />
                       <FormMessage />
-                      <IsOverridden override={override} />
                     </FormItem>
                   </div>
                 )}
@@ -348,7 +487,9 @@ const ConfigurationEditor: React.FC = () => {
                 name="save.format_on_save"
                 render={({ field, override }) => (
                   <FormItem className={formItemClasses}>
-                    <FormLabel>Format on save</FormLabel>
+                    <SettingLabel override={override}>
+                      Format on save
+                    </SettingLabel>
                     <FormControl>
                       <Checkbox
                         data-testid="format-on-save-checkbox"
@@ -359,11 +500,11 @@ const ConfigurationEditor: React.FC = () => {
                         }}
                       />
                     </FormControl>
+                    <ResetSetting override={override} />
                     <FormDescription>
                       Automatically format code when saving the notebook.
                     </FormDescription>
                     <FormMessage />
-                    <IsOverridden override={override} />
                   </FormItem>
                 )}
               />
@@ -373,7 +514,9 @@ const ConfigurationEditor: React.FC = () => {
                 render={({ field, override }) => (
                   <div className="settings-field flex flex-col space-y-1">
                     <FormItem className={formItemClasses}>
-                      <FormLabel>Line length</FormLabel>
+                      <SettingLabel override={override}>
+                        Line length
+                      </SettingLabel>
                       <FormDescription>
                         Maximum line length when formatting code.
                       </FormDescription>
@@ -396,8 +539,8 @@ const ConfigurationEditor: React.FC = () => {
                           }}
                         />
                       </FormControl>
+                      <ResetSetting override={override} />
                       <FormMessage />
-                      <IsOverridden override={override} />
                     </FormItem>
                   </div>
                 )}
@@ -409,7 +552,9 @@ const ConfigurationEditor: React.FC = () => {
                   render={({ field, override }) => (
                     <div className="settings-field flex flex-col space-y-1">
                       <FormItem className={formItemClasses}>
-                        <FormLabel>Infer types on save</FormLabel>
+                        <SettingLabel override={override}>
+                          Infer types on save
+                        </SettingLabel>
                         <FormDescription>
                           Add inferred type annotations to cell signatures when
                           saving.
@@ -429,127 +574,138 @@ const ConfigurationEditor: React.FC = () => {
                             ))}
                           </NativeSelect>
                         </FormControl>
+                        <ResetSetting override={override} />
                         <FormMessage />
-                        <IsOverridden override={override} />
                       </FormItem>
                     </div>
                   )}
                 />
               )}
             </SettingGroup>
-            <SettingGroup title="Autocomplete">
-              <OverriddenFormField
-                control={form.control}
-                name="completion.activate_on_typing"
-                render={({ field, override }) => (
+            {source !== "notebook" && (
+              <SettingGroup title="Autocomplete">
+                <OverriddenFormField
+                  control={form.control}
+                  name="completion.activate_on_typing"
+                  render={({ field, override }) => (
+                    <div className="settings-field flex flex-col space-y-1">
+                      <FormItem className={formItemClasses}>
+                        <SettingLabel override={override}>
+                          Autocomplete
+                        </SettingLabel>
+                        <FormControl>
+                          <Checkbox
+                            data-testid="autocomplete-checkbox"
+                            checked={override.value}
+                            disabled={field.disabled || override.isOverridden}
+                            onCheckedChange={(checked) => {
+                              field.onChange(Boolean(checked));
+                            }}
+                          />
+                        </FormControl>
+                        <ResetSetting override={override} />
+                        <FormMessage />
+                      </FormItem>
+                      <FormDescription>
+                        When unchecked, code completion is still available with{" "}
+                        <Kbd className="inline-flex">
+                          <MinimalShortcut
+                            shortcut="cell.complete"
+                            className="inline-flex ml-0 tracking-normal opacity-100"
+                          />
+                        </Kbd>
+                        .
+                      </FormDescription>
+                    </div>
+                  )}
+                />
+                {source === "user" && (
                   <div className="settings-field flex flex-col space-y-1">
                     <FormItem className={formItemClasses}>
-                      <FormLabel>Autocomplete</FormLabel>
+                      <FormLabel>Accept suggestion on Enter</FormLabel>
                       <FormControl>
                         <Checkbox
-                          data-testid="autocomplete-checkbox"
-                          checked={override.value}
-                          disabled={field.disabled || override.isOverridden}
-                          onCheckedChange={(checked) => {
-                            field.onChange(Boolean(checked));
-                          }}
+                          data-testid="accept-completion-on-enter-checkbox"
+                          checked={acceptOnEnter}
+                          onCheckedChange={(checked) =>
+                            setAcceptOnEnter(Boolean(checked))
+                          }
                         />
                       </FormControl>
-                      <FormMessage />
-                      <IsOverridden override={override} />
                     </FormItem>
                     <FormDescription>
-                      When unchecked, code completion is still available with{" "}
-                      <Kbd className="inline-flex">
-                        <MinimalShortcut
-                          shortcut="cell.complete"
-                          className="inline-flex ml-0 tracking-normal opacity-100"
-                        />
-                      </Kbd>
-                      .
+                      When unchecked, pressing{" "}
+                      <Kbd className="inline">Enter</Kbd> inserts a new line
+                      instead of accepting an autocomplete suggestion. Use{" "}
+                      <Kbd className="inline">Tab</Kbd> to accept suggestions.
                     </FormDescription>
                   </div>
-                )}
-              />
-              <div className="settings-field flex flex-col space-y-1">
-                <FormItem className={formItemClasses}>
-                  <FormLabel>Accept suggestion on Enter</FormLabel>
-                  <FormControl>
-                    <Checkbox
-                      data-testid="accept-completion-on-enter-checkbox"
-                      checked={acceptOnEnter}
-                      onCheckedChange={(checked) =>
-                        setAcceptOnEnter(Boolean(checked))
-                      }
-                    />
-                  </FormControl>
-                </FormItem>
-                <FormDescription>
-                  When unchecked, pressing <Kbd className="inline">Enter</Kbd>{" "}
-                  inserts a new line instead of accepting an autocomplete
-                  suggestion. Use <Kbd className="inline">Tab</Kbd> to accept
-                  suggestions.
-                </FormDescription>
-              </div>
-              <OverriddenFormField
-                control={form.control}
-                name="completion.signature_hint_on_typing"
-                render={({ field, override }) => (
-                  <div className="settings-field flex flex-col space-y-1">
-                    <FormItem className={formItemClasses}>
-                      <FormLabel>Signature hints</FormLabel>
-                      <FormControl>
-                        <Checkbox
-                          data-testid="signature-hint-on-type-checkbox"
-                          checked={override.value ?? false}
-                          disabled={field.disabled || override.isOverridden}
-                          onCheckedChange={(checked) => {
-                            field.onChange(Boolean(checked));
-                          }}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                      <IsOverridden override={override} />
-                    </FormItem>
-                    <FormDescription>
-                      Display signature hints while typing within function
-                      calls.
-                    </FormDescription>
-                  </div>
-                )}
-              />
-              <OverriddenFormField
-                control={form.control}
-                name="completion.auto_close_pairs"
-                render={({ field, override }) => (
-                  <div className="settings-field flex flex-col space-y-1">
-                    <FormItem className={formItemClasses}>
-                      <FormLabel>Auto-close pairs</FormLabel>
-                      <FormControl>
-                        <Checkbox
-                          data-testid="auto-close-pairs-checkbox"
-                          checked={override.value ?? true}
-                          disabled={field.disabled || override.isOverridden}
-                          onCheckedChange={(checked) => {
-                            field.onChange(Boolean(checked));
-                          }}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                      <IsOverridden override={override} />
-                    </FormItem>
-                    <FormDescription>
-                      Automatically insert closing brackets{" "}
-                      <code className="text-xs">{"()"}</code>,{" "}
-                      <code className="text-xs">{"[]"}</code>,{" "}
-                      <code className="text-xs">{"{}"}</code>, and quotes{" "}
-                      <code className="text-xs">{`""`}</code>,{" "}
-                      <code className="text-xs">{`''`}</code> when opening one.
-                    </FormDescription>
-                  </div>
-                )}
-              />
-            </SettingGroup>
+                )}{" "}
+                <OverriddenFormField
+                  control={form.control}
+                  name="completion.signature_hint_on_typing"
+                  render={({ field, override }) => (
+                    <div className="settings-field flex flex-col space-y-1">
+                      <FormItem className={formItemClasses}>
+                        <SettingLabel override={override}>
+                          Signature hints
+                        </SettingLabel>
+                        <FormControl>
+                          <Checkbox
+                            data-testid="signature-hint-on-type-checkbox"
+                            checked={override.value ?? false}
+                            disabled={field.disabled || override.isOverridden}
+                            onCheckedChange={(checked) => {
+                              field.onChange(Boolean(checked));
+                            }}
+                          />
+                        </FormControl>
+                        <ResetSetting override={override} />
+                        <FormMessage />
+                      </FormItem>
+                      <FormDescription>
+                        Display signature hints while typing within function
+                        calls.
+                      </FormDescription>
+                    </div>
+                  )}
+                />
+                <OverriddenFormField
+                  control={form.control}
+                  name="completion.auto_close_pairs"
+                  render={({ field, override }) => (
+                    <div className="settings-field flex flex-col space-y-1">
+                      <FormItem className={formItemClasses}>
+                        <SettingLabel override={override}>
+                          Auto-close pairs
+                        </SettingLabel>
+                        <FormControl>
+                          <Checkbox
+                            data-testid="auto-close-pairs-checkbox"
+                            checked={override.value ?? true}
+                            disabled={field.disabled || override.isOverridden}
+                            onCheckedChange={(checked) => {
+                              field.onChange(Boolean(checked));
+                            }}
+                          />
+                        </FormControl>
+                        <ResetSetting override={override} />
+                        <FormMessage />
+                      </FormItem>
+                      <FormDescription>
+                        Automatically insert closing brackets{" "}
+                        <code className="text-xs">{"()"}</code>,{" "}
+                        <code className="text-xs">{"[]"}</code>,{" "}
+                        <code className="text-xs">{"{}"}</code>, and quotes{" "}
+                        <code className="text-xs">{`""`}</code>,{" "}
+                        <code className="text-xs">{`''`}</code> when opening
+                        one.
+                      </FormDescription>
+                    </div>
+                  )}
+                />
+              </SettingGroup>
+            )}{" "}
             <SettingGroup title="Keymap">
               <Button
                 variant="link"
@@ -566,7 +722,7 @@ const ConfigurationEditor: React.FC = () => {
                 render={({ field, override }) => (
                   <div className="settings-field flex flex-col space-y-1">
                     <FormItem className={formItemClasses}>
-                      <FormLabel>Keymap</FormLabel>
+                      <SettingLabel override={override}>Keymap</SettingLabel>
                       <FormControl>
                         <NativeSelect
                           data-testid="keymap-select"
@@ -582,8 +738,8 @@ const ConfigurationEditor: React.FC = () => {
                           ))}
                         </NativeSelect>
                       </FormControl>
+                      <ResetSetting override={override} />
                       <FormMessage />
-                      <IsOverridden override={override} />
                     </FormItem>
                   </div>
                 )}
@@ -594,7 +750,9 @@ const ConfigurationEditor: React.FC = () => {
                 render={({ field, override }) => (
                   <div className="settings-field flex flex-col space-y-1">
                     <FormItem className={formItemClasses}>
-                      <FormLabel>Destructive delete</FormLabel>
+                      <SettingLabel override={override}>
+                        Destructive delete
+                      </SettingLabel>
                       <FormControl>
                         <Checkbox
                           data-testid="destructive-delete-checkbox"
@@ -605,8 +763,8 @@ const ConfigurationEditor: React.FC = () => {
                           }}
                         />
                       </FormControl>
+                      <ResetSetting override={override} />
                       <FormMessage />
-                      <IsOverridden override={override} />
                     </FormItem>
                     <FormDescription className="flex items-center gap-1">
                       Allow deleting non-empty cells
@@ -643,7 +801,7 @@ const ConfigurationEditor: React.FC = () => {
                 render={({ field, override }) => (
                   <div className="settings-field flex flex-col gap-1">
                     <FormItem className={formItemClasses}>
-                      <FormLabel>
+                      <SettingLabel override={override}>
                         <Badge variant="defaultOutline" className="mr-2">
                           Beta
                         </Badge>
@@ -652,7 +810,7 @@ const ConfigurationEditor: React.FC = () => {
                           docs
                         </ExternalLink>
                         )
-                      </FormLabel>
+                      </SettingLabel>
                       <FormControl>
                         <Checkbox
                           data-testid="pylsp-checkbox"
@@ -663,8 +821,8 @@ const ConfigurationEditor: React.FC = () => {
                           }}
                         />
                       </FormControl>
+                      <ResetSetting override={override} />
                       <FormMessage />
-                      <IsOverridden override={override} />
                     </FormItem>
                     {override.value && !capabilities.pylsp && (
                       <Banner kind="danger">
@@ -683,7 +841,7 @@ const ConfigurationEditor: React.FC = () => {
                 render={({ field, override }) => (
                   <div className="settings-field flex flex-col gap-1">
                     <FormItem className={formItemClasses}>
-                      <FormLabel>
+                      <SettingLabel override={override}>
                         <Badge variant="defaultOutline" className="mr-2">
                           Beta
                         </Badge>
@@ -692,7 +850,7 @@ const ConfigurationEditor: React.FC = () => {
                           docs
                         </ExternalLink>
                         )
-                      </FormLabel>
+                      </SettingLabel>
                       <FormControl>
                         <Checkbox
                           data-testid="basedpyright-checkbox"
@@ -703,8 +861,8 @@ const ConfigurationEditor: React.FC = () => {
                           }}
                         />
                       </FormControl>
+                      <ResetSetting override={override} />
                       <FormMessage />
-                      <IsOverridden override={override} />
                     </FormItem>
                     {override.value && !capabilities.basedpyright && (
                       <Banner kind="danger">
@@ -723,7 +881,7 @@ const ConfigurationEditor: React.FC = () => {
                 render={({ field, override }) => (
                   <div className="settings-field flex flex-col gap-1">
                     <FormItem className={formItemClasses}>
-                      <FormLabel>
+                      <SettingLabel override={override}>
                         <Badge variant="defaultOutline" className="mr-2">
                           Beta
                         </Badge>
@@ -732,7 +890,7 @@ const ConfigurationEditor: React.FC = () => {
                           docs
                         </ExternalLink>
                         )
-                      </FormLabel>
+                      </SettingLabel>
                       <FormControl>
                         <Checkbox
                           data-testid="pyrefly-checkbox"
@@ -743,8 +901,8 @@ const ConfigurationEditor: React.FC = () => {
                           }}
                         />
                       </FormControl>
+                      <ResetSetting override={override} />
                       <FormMessage />
-                      <IsOverridden override={override} />
                     </FormItem>
                     {override.value && !capabilities.pyrefly && (
                       <Banner kind="danger">
@@ -762,7 +920,7 @@ const ConfigurationEditor: React.FC = () => {
                 render={({ field, override }) => (
                   <div className="settings-field flex flex-col gap-1">
                     <FormItem className={formItemClasses}>
-                      <FormLabel>
+                      <SettingLabel override={override}>
                         <Badge variant="defaultOutline" className="mr-2">
                           Beta
                         </Badge>
@@ -771,7 +929,7 @@ const ConfigurationEditor: React.FC = () => {
                           docs
                         </ExternalLink>
                         )
-                      </FormLabel>
+                      </SettingLabel>
                       <FormControl>
                         <Checkbox
                           data-testid="ty-checkbox"
@@ -782,8 +940,8 @@ const ConfigurationEditor: React.FC = () => {
                           }}
                         />
                       </FormControl>
+                      <ResetSetting override={override} />
                       <FormMessage />
-                      <IsOverridden override={override} />
                     </FormItem>
                     {override.value && !capabilities.ty && (
                       <Banner kind="danger">
@@ -800,12 +958,12 @@ const ConfigurationEditor: React.FC = () => {
                 name="diagnostics.enabled"
                 render={({ field, override }) => (
                   <FormItem className={formItemClasses}>
-                    <FormLabel>
+                    <SettingLabel override={override}>
                       <Badge variant="defaultOutline" className="mr-2">
                         Beta
                       </Badge>
                       Diagnostics
-                    </FormLabel>
+                    </SettingLabel>
                     <FormControl>
                       <Checkbox
                         data-testid="diagnostics-checkbox"
@@ -816,8 +974,8 @@ const ConfigurationEditor: React.FC = () => {
                         }}
                       />
                     </FormControl>
+                    <ResetSetting override={override} />
                     <FormMessage />
-                    <IsOverridden override={override} />
                   </FormItem>
                 )}
               />
@@ -834,10 +992,11 @@ const ConfigurationEditor: React.FC = () => {
                 render={({ field, override }) => (
                   <div className="settings-field flex flex-col space-y-1">
                     <FormItem className={formItemClasses}>
-                      <FormLabel>Default width</FormLabel>
+                      <SettingLabel override={override}>
+                        Notebook width
+                      </SettingLabel>
                       <FormDescription>
-                        The default app width for new notebooks; overridden by
-                        "width" in the application config.
+                        Set the width of the notebook.
                       </FormDescription>
                       <FormControl>
                         <NativeSelect
@@ -854,8 +1013,8 @@ const ConfigurationEditor: React.FC = () => {
                           ))}
                         </NativeSelect>
                       </FormControl>
+                      <ResetSetting override={override} />
                       <FormMessage />
-                      <IsOverridden override={override} />
                     </FormItem>
                   </div>
                 )}
@@ -866,10 +1025,9 @@ const ConfigurationEditor: React.FC = () => {
                 render={({ field, override }) => (
                   <div className="settings-field flex flex-col space-y-1">
                     <FormItem className={formItemClasses}>
-                      <FormLabel>Theme</FormLabel>
+                      <SettingLabel override={override}>Theme</SettingLabel>
                       <FormDescription>
-                        This theme will be applied to the user's configuration;
-                        it does not affect theme when sharing the notebook.
+                        Choose the color theme for the notebook.
                       </FormDescription>
                       <FormControl>
                         <NativeSelect
@@ -886,8 +1044,8 @@ const ConfigurationEditor: React.FC = () => {
                           ))}
                         </NativeSelect>
                       </FormControl>
+                      <ResetSetting override={override} />
                       <FormMessage />
-                      <IsOverridden override={override} />
                     </FormItem>
                   </div>
                 )}
@@ -897,7 +1055,9 @@ const ConfigurationEditor: React.FC = () => {
                 name="display.code_editor_font_size"
                 render={({ field, override }) => (
                   <FormItem className={formItemClasses}>
-                    <FormLabel>Code editor font size (px)</FormLabel>
+                    <SettingLabel override={override}>
+                      Code editor font size (px)
+                    </SettingLabel>
                     <FormControl>
                       <span className="inline-flex mr-2">
                         <NumberField
@@ -916,8 +1076,8 @@ const ConfigurationEditor: React.FC = () => {
                         />
                       </span>
                     </FormControl>
+                    <ResetSetting override={override} />
                     <FormMessage />
-                    <IsOverridden override={override} />
                   </FormItem>
                 )}
               />
@@ -927,7 +1087,7 @@ const ConfigurationEditor: React.FC = () => {
                 render={({ field, override }) => (
                   <div className="settings-field flex flex-col space-y-1">
                     <FormItem className={formItemClasses}>
-                      <FormLabel>Locale</FormLabel>
+                      <SettingLabel override={override}>Locale</SettingLabel>
                       <FormDescription>
                         The locale to use for the notebook. If your desired
                         locale is not listed, you can change it manually via{" "}
@@ -955,8 +1115,8 @@ const ConfigurationEditor: React.FC = () => {
                           ))}
                         </NativeSelect>
                       </FormControl>
+                      <ResetSetting override={override} />
                       <FormMessage />
-                      <IsOverridden override={override} />
                     </FormItem>
                   </div>
                 )}
@@ -967,7 +1127,9 @@ const ConfigurationEditor: React.FC = () => {
                 render={({ field, override }) => (
                   <div className="settings-field flex flex-col space-y-1">
                     <FormItem className={formItemClasses}>
-                      <FormLabel>Reference highlighting</FormLabel>
+                      <SettingLabel override={override}>
+                        Reference highlighting
+                      </SettingLabel>
                       <FormControl>
                         <Checkbox
                           data-testid="reference-highlighting-checkbox"
@@ -976,8 +1138,8 @@ const ConfigurationEditor: React.FC = () => {
                           onCheckedChange={field.onChange}
                         />
                       </FormControl>
+                      <ResetSetting override={override} />
                       <FormMessage />
-                      <IsOverridden override={override} />
                     </FormItem>
 
                     <FormDescription>
@@ -993,7 +1155,7 @@ const ConfigurationEditor: React.FC = () => {
                 render={({ field, override }) => (
                   <div className="settings-field flex flex-col space-y-1">
                     <FormItem className={formItemClasses}>
-                      <FormLabel>Code lens</FormLabel>
+                      <SettingLabel override={override}>Code lens</SettingLabel>
                       <FormControl>
                         <Checkbox
                           data-testid="code-lens-checkbox"
@@ -1002,8 +1164,8 @@ const ConfigurationEditor: React.FC = () => {
                           onCheckedChange={field.onChange}
                         />
                       </FormControl>
+                      <ResetSetting override={override} />
                       <FormMessage />
-                      <IsOverridden override={override} />
                     </FormItem>
 
                     <FormDescription>
@@ -1014,6 +1176,59 @@ const ConfigurationEditor: React.FC = () => {
                 )}
               />
             </SettingGroup>
+            <SettingGroup title="Custom styling">
+              <OverriddenFormField
+                control={form.control}
+                name="display.custom_css"
+                render={({ field, override }) => (
+                  <FormItem className={formItemClasses}>
+                    <SettingLabel override={override}>Custom CSS</SettingLabel>
+                    <FormDescription>
+                      Enter one stylesheet path per line. Reload the session to
+                      apply changes.
+                    </FormDescription>
+                    <FormControl>
+                      <Textarea
+                        rows={2}
+                        placeholder="custom.css"
+                        disabled={override.isOverridden}
+                        value={override.value?.join("\n") ?? ""}
+                        onChange={(event) =>
+                          field.onChange(
+                            event.target.value
+                              ? event.target.value.split("\n")
+                              : [],
+                          )
+                        }
+                      />
+                    </FormControl>
+                    <ResetSetting override={override} />
+                  </FormItem>
+                )}
+              />
+              <OverriddenFormField
+                control={form.control}
+                name="display.html_head_file"
+                render={({ field, override }) => (
+                  <FormItem className={formItemClasses}>
+                    <SettingLabel override={override}>HTML head</SettingLabel>
+                    <FormDescription>
+                      Path to an HTML file to include in the page head. Reload
+                      the session to apply changes.
+                    </FormDescription>
+                    <FormControl>
+                      <Input
+                        placeholder="head.html"
+                        disabled={override.isOverridden}
+                        value={override.value ?? ""}
+                        onChange={field.onChange}
+                      />
+                    </FormControl>
+                    <ResetSetting override={override} />
+                  </FormItem>
+                )}
+              />
+            </SettingGroup>
             <SettingGroup title="Outputs">
               <OverriddenFormField
                 control={form.control}
@@ -1021,7 +1236,9 @@ const ConfigurationEditor: React.FC = () => {
                 render={({ field, override }) => (
                   <div className="settings-field flex flex-col space-y-1">
                     <FormItem className={formItemClasses}>
-                      <FormLabel>Cell output area</FormLabel>
+                      <SettingLabel override={override}>
+                        Cell output area
+                      </SettingLabel>
                       <FormDescription>
                         Where to display cell's output.
                       </FormDescription>
@@ -1040,8 +1257,8 @@ const ConfigurationEditor: React.FC = () => {
                           ))}
                         </NativeSelect>
                       </FormControl>
+                      <ResetSetting override={override} />
                       <FormMessage />
-                      <IsOverridden override={override} />
                     </FormItem>
                   </div>
                 )}
@@ -1060,7 +1277,7 @@ const ConfigurationEditor: React.FC = () => {
                 render={({ field, override }) => (
                   <div className="settings-field flex flex-col space-y-1">
                     <FormItem className={formItemClasses}>
-                      <FormLabel>Manager</FormLabel>
+                      <SettingLabel override={override}>Manager</SettingLabel>
                       <FormDescription>
                         When marimo comes across a module that is not installed,
                         you will be prompted to install it using your preferred
@@ -1092,8 +1309,8 @@ const ConfigurationEditor: React.FC = () => {
                           ))}
                         </NativeSelect>
                       </FormControl>
+                      <ResetSetting override={override} />
                       <FormMessage />
-                      <IsOverridden override={override} />
                     </FormItem>
                   </div>
                 )}
@@ -1111,7 +1328,9 @@ const ConfigurationEditor: React.FC = () => {
               render={({ field, override }) => (
                 <div className="settings-field flex flex-col gap-y-1">
                   <FormItem className={formItemClasses}>
-                    <FormLabel>Autorun on startup</FormLabel>
+                    <SettingLabel override={override}>
+                      Autorun on startup
+                    </SettingLabel>
                     <FormControl>
                       <Checkbox
                         data-testid="auto-instantiate-checkbox"
@@ -1120,8 +1339,8 @@ const ConfigurationEditor: React.FC = () => {
                         onCheckedChange={field.onChange}
                       />
                     </FormControl>
+                    <ResetSetting override={override} />
                     <FormMessage />
-                    <IsOverridden override={override} />
                   </FormItem>
 
                   <FormDescription>
@@ -1136,7 +1355,9 @@ const ConfigurationEditor: React.FC = () => {
               render={({ field, override }) => (
                 <div className="settings-field flex flex-col gap-y-1">
                   <FormItem className={formItemClasses}>
-                    <FormLabel>On cell change</FormLabel>
+                    <SettingLabel override={override}>
+                      On cell change
+                    </SettingLabel>
                     <FormDescription>
                       Whether marimo should automatically run cells or just mark
                       them as stale. If "autorun", marimo will automatically run
@@ -1159,8 +1380,8 @@ const ConfigurationEditor: React.FC = () => {
                         ))}
                       </NativeSelect>
                     </FormControl>
+                    <ResetSetting override={override} />
                     <FormMessage />
-                    <IsOverridden override={override} />
                   </FormItem>
                 </div>
               )}
@@ -1171,7 +1392,9 @@ const ConfigurationEditor: React.FC = () => {
               render={({ field, override }) => (
                 <div className="settings-field flex flex-col gap-y-1">
                   <FormItem className={formItemClasses}>
-                    <FormLabel>On module change</FormLabel>
+                    <SettingLabel override={override}>
+                      On module change
+                    </SettingLabel>
                     <FormDescription>
                       Whether marimo should automatically reload modules before
                       executing cells. If "lazy", marimo will mark cells
@@ -1193,8 +1416,8 @@ const ConfigurationEditor: React.FC = () => {
                         ))}
                       </NativeSelect>
                     </FormControl>
+                    <ResetSetting override={override} />
                     <FormMessage />
-                    <IsOverridden override={override} />
                   </FormItem>
                 </div>
               )}
@@ -1206,7 +1429,9 @@ const ConfigurationEditor: React.FC = () => {
               render={({ field, override }) => (
                 <div className="settings-field flex flex-col gap-y-1">
                   <FormItem className={formItemClasses}>
-                    <FormLabel>Autorun Unit Tests</FormLabel>
+                    <SettingLabel override={override}>
+                      Autorun Unit Tests
+                    </SettingLabel>
                     <FormControl>
                       <Checkbox
                         data-testid="reactive-test-checkbox"
@@ -1215,8 +1440,8 @@ const ConfigurationEditor: React.FC = () => {
                         onCheckedChange={field.onChange}
                       />
                     </FormControl>
+                    <ResetSetting override={override} />
                   </FormItem>
-                  <IsOverridden override={override} />
                   <FormMessage />
                   <FormDescription>
                     Enable reactive pytest tests in notebook. When a cell
@@ -1238,6 +1463,14 @@ const ConfigurationEditor: React.FC = () => {
           </SettingGroup>
         );
       case "ai":
+        if (source === "notebook") {
+          return (
+            <p>
+              AI settings aren’t stored in notebooks because notebook files can
+              be shared. <UserAiProvidersLink />
+            </p>
+          );
+        }
         return <AiConfig form={form} config={config} onSubmit={onSubmit} />;
       case "optionalDeps":
         return <OptionalFeatures />;
@@ -1255,7 +1488,7 @@ const ConfigurationEditor: React.FC = () => {
               render={({ field, override }) => (
                 <div className="settings-field flex flex-col gap-y-1">
                   <FormItem className={formItemClasses}>
-                    <FormLabel>Debugger</FormLabel>
+                    <SettingLabel override={override}>Debugger</SettingLabel>
                     <FormControl>
                       <Checkbox
                         data-testid="debugger-checkbox"
@@ -1264,8 +1497,8 @@ const ConfigurationEditor: React.FC = () => {
                         onCheckedChange={field.onChange}
                       />
                     </FormControl>
+                    <ResetSetting override={override} />
                   </FormItem>
-                  <IsOverridden override={override} />
                   <FormDescription>
                     Enable the live debugger: a clickable breakpoint gutter,
                     current-line highlighting while a cell runs, and dropping
@@ -1281,7 +1514,7 @@ const ConfigurationEditor: React.FC = () => {
               render={({ field, override }) => (
                 <div className="settings-field flex flex-col gap-y-1">
                   <FormItem className={formItemClasses}>
-                    <FormLabel>Line Timing</FormLabel>
+                    <SettingLabel override={override}>Line Timing</SettingLabel>
                     <FormControl>
                       <Checkbox
                         data-testid="line-timing-checkbox"
@@ -1290,8 +1523,8 @@ const ConfigurationEditor: React.FC = () => {
                         onCheckedChange={field.onChange}
                       />
                     </FormControl>
+                    <ResetSetting override={override} />
                   </FormItem>
-                  <IsOverridden override={override} />
                   <FormDescription>
                     Highlight the line a cell is currently executing in green,
                     with an elapsed timer next to long-running lines. Adds
@@ -1306,78 +1539,203 @@ const ConfigurationEditor: React.FC = () => {
     }
   };
 
-  const configMessage = (
-    <p className="text-muted-foreground">
-      Run <Kbd className="inline">marimo config show</Kbd> in your terminal to
-      show your current configuration and file location.
-    </p>
+  const sourceLabel = record?.sources.find((item) => item.id === source)?.label;
+  const sourceFile = Paths.basename(sourceLabel ?? "");
+  const sourceDirectory = sourceLabel?.slice(0, -sourceFile.length);
+  const sourceTabs = record && (
+    <Tabs
+      value={source}
+      onValueChange={(value) => void navigate(value as Source)}
+      className="-mb-px min-w-0 self-end"
+    >
+      <TabsList
+        aria-label="Settings source"
+        aria-description="Settings on the right override those on the left"
+        className="flex max-w-full justify-start gap-0 overflow-x-auto rounded-none bg-transparent px-2 py-0 sm:gap-1"
+      >
+        {sources
+          .filter((id) => record.sources.some((item) => item.id === id))
+          .map((id, index) => (
+            <React.Fragment key={id}>
+              {index > 0 && (
+                <span
+                  aria-hidden="true"
+                  title="Settings on the right override those on the left"
+                >
+                  <ChevronRightIcon className="size-3 text-muted-foreground sm:size-4" />
+                </span>
+              )}
+              <TabsTrigger
+                value={id}
+                className="settings-source-tab relative h-8 shrink-0 rounded-none rounded-t-lg px-1 py-0 text-xs transition-colors focus-visible:ring-inset focus-visible:ring-offset-0 sm:min-w-20 sm:px-3 sm:text-sm data-[state=active]:shadow-none data-[state=inactive]:hover:bg-muted data-[state=inactive]:hover:text-foreground"
+              >
+                {sourceNames[id]}
+              </TabsTrigger>
+            </React.Fragment>
+          ))}
+      </TabsList>
+    </Tabs>
   );
 
   return (
-    <Form {...form}>
-      <form
-        ref={formElement}
-        onChange={form.handleSubmit((values) => onSubmit(values))}
-        className="user-config-form flex min-h-0 flex-1 text-sm overflow-hidden"
-      >
-        <Tabs
-          value={activeCategory}
-          onValueChange={(value) =>
-            setActiveCategory(value as SettingCategoryId)
-          }
-          orientation={isWideLayout ? "vertical" : "horizontal"}
-          className="flex min-h-0 min-w-0 flex-1 flex-col sm:flex-row"
+    <SettingSourceContext.Provider value={editor}>
+      {(title || sourceTabs) && (
+        <div className="flex h-10 shrink-0 items-center justify-between gap-1 border-b bg-muted/70 pl-3 pr-10 sm:pl-6 sm:pr-14">
+          {title}
+          {sourceTabs}
+        </div>
+      )}
+      <Form {...form}>
+        <form
+          onChange={form.handleSubmit((values) => onSubmit(values))}
+          className="user-config-form flex min-h-0 flex-1 text-sm overflow-hidden"
         >
-          <aside className="flex shrink-0 flex-col border-b bg-muted/20 p-3 sm:w-52 sm:overflow-y-auto sm:border-b-0 sm:border-r">
-            <TabsList
-              aria-label="Settings categories"
-              className="max-h-none justify-start gap-1 overflow-x-auto rounded-none bg-transparent p-0 sm:flex-col sm:items-stretch"
-            >
-              {categories.map((category) => (
-                <TabsTrigger
-                  key={category.id}
-                  value={category.id}
-                  className="justify-start px-3 py-2 text-left font-normal hover:bg-muted/60 hover:text-foreground focus-visible:ring-inset focus-visible:ring-offset-0 data-[state=active]:bg-muted data-[state=active]:font-medium data-[state=active]:shadow-none"
-                >
-                  {category.label}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-            <div className="mt-auto hidden pt-6 px-3 text-xs leading-relaxed text-muted-foreground sm:flex sm:flex-col sm:gap-3">
-              {!isWasm() && configMessage}
-              <div>
-                <div>Version: {marimoVersion}</div>
-                <div>Locale: {locale}</div>
-              </div>
-            </div>
-          </aside>
-          <TabsContent
-            key={activeCategory}
+          <Tabs
             value={activeCategory}
-            className="settings-content m-0 min-h-0 min-w-0 flex-1 overflow-auto p-5 sm:p-6"
+            onValueChange={(value) =>
+              setActiveCategory(value as SettingCategoryId)
+            }
+            orientation={isWideLayout ? "vertical" : "horizontal"}
+            className="flex min-h-0 min-w-0 flex-1 flex-col sm:flex-row"
           >
-            {!canEdit && (
-              <Banner kind="info">
-                {isHome
-                  ? "Open a notebook to edit configuration."
-                  : "Configuration editing is currently unavailable."}
-              </Banner>
-            )}
-            {saveError && (
-              <Banner kind="danger">
-                <div role="alert">Configuration was not saved: {saveError}</div>
-              </Banner>
-            )}
-            <fieldset
-              disabled={!canEdit}
-              inert={!canEdit}
-              className="flex min-w-0 flex-col gap-6"
-            >
-              {renderBody()}
-            </fieldset>
-          </TabsContent>
-        </Tabs>
-      </form>
-    </Form>
+            <aside className="flex shrink-0 flex-col border-b bg-muted/20 p-3 sm:w-52 sm:overflow-y-auto sm:border-b-0 sm:border-r">
+              <TabsList
+                aria-label="Settings categories"
+                className="max-h-none justify-start gap-1 overflow-x-auto rounded-none bg-transparent p-0 sm:flex-col sm:items-stretch"
+              >
+                {categories.map((category) => (
+                  <TabsTrigger
+                    key={category.id}
+                    value={category.id}
+                    className="justify-start px-3 py-2 text-left font-normal hover:bg-muted/60 hover:text-foreground focus-visible:ring-inset focus-visible:ring-offset-0 data-[state=active]:bg-muted data-[state=active]:font-medium data-[state=active]:shadow-none"
+                  >
+                    {category.label}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+              <div className="mt-auto hidden px-3 pt-6 text-xs text-muted-foreground sm:block">
+                <div className="mb-2 flex flex-col items-start gap-2">
+                  <ExternalLink href="https://docs.marimo.io/guides/configuration/">
+                    <span className="whitespace-nowrap text-sm">
+                      Configuration guide
+                      <ArrowUpRightIcon
+                        className="ml-0.5 inline size-3"
+                        aria-hidden={true}
+                      />
+                    </span>
+                    <span className="sr-only"> (opens in a new tab)</span>
+                  </ExternalLink>
+                  {!isWasmRuntime && (
+                    <code className="whitespace-nowrap rounded border border-foreground/15 bg-muted px-1 py-0.5 font-mono text-foreground">
+                      marimo config show
+                    </code>
+                  )}
+                </div>
+                marimo {marimoVersion} · {locale}
+              </div>
+            </aside>
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              {sourceLabel && (
+                <div className="grid max-h-[40%] shrink-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 overflow-y-auto border-b px-5 py-2.5 text-sm leading-5 sm:px-6">
+                  <Popover>
+                    <PopoverTrigger asChild={true}>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="-m-0.5 h-6 w-6 rounded-full border-0 bg-muted p-0 text-muted-foreground hover:bg-muted-foreground/20 hover:text-foreground hover:shadow-none data-[state=open]:bg-muted-foreground/20 data-[state=open]:text-foreground"
+                        aria-label={`About ${source} settings`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="inline-flex size-3.5 items-center justify-center rounded-full border border-muted-foreground/50"
+                        >
+                          <svg
+                            className="size-3"
+                            viewBox="0 0 12 12"
+                            fill="currentColor"
+                          >
+                            <circle cx="6" cy="3" r="0.8" />
+                            <rect
+                              x="5.4"
+                              y="5.5"
+                              width="1.2"
+                              height="4"
+                              rx="0.6"
+                            />
+                          </svg>
+                        </span>
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent
+                      align="start"
+                      aria-label={`About ${source} settings`}
+                      className="text-sm"
+                    >
+                      <div className="mb-1 font-semibold">
+                        {sourceNames[source]} settings
+                      </div>
+                      <p>{sourceHelp[source]}</p>
+                    </PopoverContent>
+                  </Popover>
+                  <div
+                    className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-1"
+                    title={sourceLabel}
+                  >
+                    <code className="wrap-anywhere font-medium">
+                      <span className="sr-only">Source </span>
+                      {sourceFile}
+                    </code>
+                    {sourceDirectory && (
+                      <code className="ml-auto wrap-anywhere text-right text-muted-foreground">
+                        {sourceDirectory}
+                      </code>
+                    )}
+                  </div>
+                </div>
+              )}
+              <TabsContent
+                ref={content}
+                key={activeCategory}
+                value={activeCategory}
+                className="settings-content m-0 min-h-0 min-w-0 flex-1 overflow-auto p-5 sm:p-6"
+              >
+                {isViewer ? (
+                  <Banner
+                    kind="info"
+                    className="mb-4 flex flex-wrap items-center gap-2"
+                  >
+                    Settings are read-only in this tab.
+                    <TakeoverButton />
+                  </Banner>
+                ) : (
+                  !canEdit && (
+                    <Banner kind="info">
+                      {isHome
+                        ? "Open a notebook to edit configuration."
+                        : "Configuration editing is currently unavailable."}
+                    </Banner>
+                  )
+                )}
+                {saveError && (
+                  <Banner kind="danger">
+                    <div role="alert">
+                      Configuration was not saved: {saveError}
+                    </div>
+                  </Banner>
+                )}
+                <fieldset
+                  disabled={!canEdit}
+                  inert={!canEdit}
+                  className="flex min-w-0 flex-col gap-6"
+                >
+                  {renderBody()}
+                </fieldset>
+              </TabsContent>
+            </div>
+          </Tabs>
+        </form>
+      </Form>
+    </SettingSourceContext.Provider>
   );
 };

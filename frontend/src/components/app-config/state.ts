@@ -1,5 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 import { atom, useSetAtom } from "jotai";
+import type { Source } from "./setting-source";
 import type { AiSettingsSubTab } from "./ai-config";
 import {
   activeUserConfigCategoryAtom,
@@ -8,7 +9,7 @@ import {
 
 export const aiSettingsSubTabAtom = atom<AiSettingsSubTab>("ai-features");
 
-export const settingDialogAtom = atom<boolean>(false);
+export const settingDialogAtom = atom<Source | null>(null);
 
 export const pendingConfigSavesAtom = atom<number>(0);
 
@@ -24,7 +25,7 @@ export function useOpenSettingsToTab() {
     if (tab === "ai") {
       setAiSubTab(subTab ?? "ai-features");
     }
-    setSettingsDialog(true);
+    setSettingsDialog("user");
   };
   return { handleClick };
 }

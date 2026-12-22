@@ -4,6 +4,10 @@ import type { JSX } from "react";
 import { FilenameInput } from "@/components/editor/header/filename-input";
 import { useUpdateFilename } from "@/core/saving/filename";
 import { useSaveNotebook } from "@/core/saving/save-component";
+import { useAtomValue } from "jotai";
+import { useImperativeModal } from "@/components/modal/ImperativeModal";
+import { canEditAtom } from "@/core/notebook";
+import { UpdateAppTitleDialog } from "./update-app-title-dialog";
 import { Paths } from "@/utils/paths";
 
 export const FilenameForm = ({
@@ -11,6 +15,8 @@ export const FilenameForm = ({
 }: {
   filename: string | null;
 }): JSX.Element => {
+  const { openModal, closeModal } = useImperativeModal();
+  const canEdit = useAtomValue(canEditAtom);
   const updateFilename = useUpdateFilename();
   const { saveNotebook } = useSaveNotebook();
 
@@ -31,6 +37,11 @@ export const FilenameForm = ({
       }
       initialValue={filename}
       onNameChange={handleNameChange}
+      onUpdateAppTitle={
+        canEdit
+          ? () => openModal(<UpdateAppTitleDialog onClose={closeModal} />)
+          : undefined
+      }
       flexibleWidth={true}
       resetOnBlur={true}
       data-testid="filename-input"

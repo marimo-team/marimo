@@ -1,8 +1,9 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import { dequal } from "dequal";
-import { useAtom, useAtomValue } from "jotai";
+import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import {
+  ArrowUpRightIcon,
   BotIcon,
   BrainIcon,
   ChevronRightIcon,
@@ -24,7 +25,6 @@ import {
   FormControl,
   FormDescription,
   FormErrorsBanner,
-  FormField,
   FormItem,
   FormLabel,
   FormMessage,
@@ -91,10 +91,13 @@ import { getModelProviderConfig } from "./model-provider-config";
 import { IncorrectModelId } from "./incorrect-model-id";
 import {
   IsOverridden,
+  ResetSetting,
+  SettingLabel,
   OverriddenFormField,
   useConfigOverride,
 } from "./is-overridden";
 import { MCPConfig } from "./mcp-config";
+import { SettingSourceContext } from "./setting-source";
 import { aiSettingsSubTabAtom, pendingConfigSavesAtom } from "./state";
 
 interface AiConfigProps {
@@ -155,7 +158,7 @@ export const ApiKey: React.FC<ApiKeyProps> = ({
       render={({ field, override }) => (
         <div className="settings-field flex flex-col space-y-1">
           <FormItem className={formItemClasses}>
-            <FormLabel>API key</FormLabel>
+            <SettingLabel override={override}>API key</SettingLabel>
             {description && <FormDescription>{description}</FormDescription>}
             <FormControl>
               <Input
@@ -176,8 +179,8 @@ export const ApiKey: React.FC<ApiKeyProps> = ({
                 }}
               />
             </FormControl>
+            <ResetSetting override={override} />
             <FormMessage />
-            <IsOverridden override={override} />
           </FormItem>
         </div>
       )}
@@ -224,7 +227,7 @@ export const BaseUrl: React.FC<BaseUrlProps> = ({
       render={({ field, override }) => (
         <div className="settings-field flex flex-col space-y-1">
           <FormItem className={formItemClasses}>
-            <FormLabel>Base URL</FormLabel>
+            <SettingLabel override={override}>Base URL</SettingLabel>
             {description && <FormDescription>{description}</FormDescription>}
             <FormControl>
               <Input
@@ -241,8 +244,8 @@ export const BaseUrl: React.FC<BaseUrlProps> = ({
                 }}
               />
             </FormControl>
+            <ResetSetting override={override} />
             <FormMessage />
-            <IsOverridden override={override} />
           </FormItem>
         </div>
       )}
@@ -286,7 +289,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
 
         const renderFormItem = () => (
           <FormItem className={formItemClasses}>
-            <FormLabel>{label}</FormLabel>
+            <SettingLabel override={override}>{label}</SettingLabel>
             {description && <FormDescription>{description}</FormDescription>}
             <FormControl>
               <AIModelDropdown
@@ -325,6 +328,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
                 forRole={forRole}
               />
             </FormControl>
+            <ResetSetting override={override} />
             <FormMessage />
           </FormItem>
         );
@@ -332,7 +336,6 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
         return (
           <div className="settings-field flex flex-col space-y-1">
             {renderFormItem()}
-            <IsOverridden override={override} />
             <IncorrectModelId value={value} />
           </div>
         );
@@ -366,7 +369,7 @@ export const ProviderSelect: React.FC<ProviderSelectProps> = ({
       render={({ field, override }) => (
         <div className="settings-field flex flex-col space-y-1">
           <FormItem className={formItemClasses}>
-            <FormLabel>Provider</FormLabel>
+            <SettingLabel override={override}>Provider</SettingLabel>
             {description && <FormDescription>{description}</FormDescription>}
             <FormControl>
               <NativeSelect
@@ -395,8 +398,8 @@ export const ProviderSelect: React.FC<ProviderSelectProps> = ({
                 ))}
               </NativeSelect>
             </FormControl>
+            <ResetSetting override={override} />
             <FormMessage />
-            <IsOverridden override={override} />
           </FormItem>
         </div>
       )}
@@ -641,10 +644,10 @@ export const CustomProvidersConfig: React.FC<AiConfigProps> = ({
   };
 
   return (
-    <FormField
+    <OverriddenFormField
       control={form.control}
       name="ai.custom_providers"
-      render={({ field }) => {
+      render={({ field, override }) => {
         const customProviders = (field.value || {}) as Record<
           string,
           CustomProviderConfig
@@ -831,7 +834,14 @@ export const CustomProvidersConfig: React.FC<AiConfigProps> = ({
 
         return (
           <SettingGroup>
-            <SettingSubtitle>Custom providers</SettingSubtitle>
+            <div
+              className="flex flex-wrap items-baseline gap-2"
+              data-setting={override.name}
+              tabIndex={-1}
+            >
+              <SettingSubtitle>Custom providers</SettingSubtitle>
+              <IsOverridden override={override} />
+            </div>
             <p className="text-sm text-muted-secondary">
               Add your own OpenAI-compatible provider. Once added, you can
               configure models in the AI models tab.
@@ -859,6 +869,7 @@ export const CustomProvidersConfig: React.FC<AiConfigProps> = ({
                 label="Add provider"
               />
             )}
+            <ResetSetting override={override} />
           </SettingGroup>
         );
       }}
@@ -1194,7 +1205,7 @@ export const AiProvidersConfig: React.FC<AiConfigProps> = ({
             render={({ field, override }) => (
               <div className="settings-field flex flex-col space-y-1">
                 <FormItem className={formItemClasses}>
-                  <FormLabel>AWS region</FormLabel>
+                  <SettingLabel override={override}>AWS region</SettingLabel>
                   <FormDescription>
                     The AWS region where Bedrock service is available.
                   </FormDescription>
@@ -1217,8 +1228,8 @@ export const AiProvidersConfig: React.FC<AiConfigProps> = ({
                       ))}
                     </NativeSelect>
                   </FormControl>
+                  <ResetSetting override={override} />
                   <FormMessage />
-                  <IsOverridden override={override} />
                 </FormItem>
               </div>
             )}
@@ -1231,7 +1242,9 @@ export const AiProvidersConfig: React.FC<AiConfigProps> = ({
             render={({ field, override }) => (
               <div className="settings-field flex flex-col space-y-1">
                 <FormItem className={formItemClasses}>
-                  <FormLabel>AWS profile name (optional)</FormLabel>
+                  <SettingLabel override={override}>
+                    AWS profile name (optional)
+                  </SettingLabel>
                   <FormDescription>
                     The AWS profile name from your ~/.aws/credentials file.
                     Leave blank to use your default AWS credentials.
@@ -1247,8 +1260,8 @@ export const AiProvidersConfig: React.FC<AiConfigProps> = ({
                       disabled={field.disabled || override.isOverridden}
                     />
                   </FormControl>
+                  <ResetSetting override={override} />
                   <FormMessage />
-                  <IsOverridden override={override} />
                 </FormItem>
               </div>
             )}
@@ -1341,14 +1354,16 @@ export const AiAssistConfig: React.FC<AiConfigProps> = ({
         onSubmit={onSubmit}
       />
 
-      <FormField
+      <OverriddenFormField
         control={form.control}
         name="ai.max_tokens"
-        render={({ field }) => {
+        render={({ field, override }) => {
           return (
             <div className="settings-field flex flex-col gap-y-1">
               <FormItem className={formItemClasses}>
-                <FormLabel className="font-normal">Max output tokens</FormLabel>
+                <SettingLabel override={override} className="font-normal">
+                  Max output tokens
+                </SettingLabel>
                 <FormDescription>
                   Limit output tokens for both chat and code edits. When not
                   overridden, each provider uses its default (Anthropic uses a
@@ -1360,7 +1375,7 @@ export const AiAssistConfig: React.FC<AiConfigProps> = ({
                       data-testid="ai-max-tokens-input"
                       type="number"
                       min={1}
-                      disabled={!maxTokensEnabled}
+                      disabled={!maxTokensEnabled || override.isOverridden}
                       className="w-20 h-7"
                       value={field.value ?? (maxTokensEnabled ? "" : 32768)}
                       onChange={(e) => {
@@ -1373,6 +1388,7 @@ export const AiAssistConfig: React.FC<AiConfigProps> = ({
                     <FormControl>
                       <Checkbox
                         data-testid="ai-max-tokens-checkbox"
+                        disabled={override.isOverridden}
                         checked={maxTokensEnabled}
                         onCheckedChange={(checked) => {
                           const isChecked = checked === true;
@@ -1397,6 +1413,7 @@ export const AiAssistConfig: React.FC<AiConfigProps> = ({
                     <FormLabel className="font-normal">Override</FormLabel>
                   </FormItem>
                 </div>
+                <ResetSetting override={override} />
               </FormItem>
             </div>
           );
@@ -1409,7 +1426,7 @@ export const AiAssistConfig: React.FC<AiConfigProps> = ({
         render={({ field, override }) => (
           <div className="settings-field flex flex-col">
             <FormItem>
-              <FormLabel>Custom rules</FormLabel>
+              <SettingLabel override={override}>Custom rules</SettingLabel>
               <FormDescription>
                 Custom rules to include in all AI completion prompts.
               </FormDescription>
@@ -1423,28 +1440,30 @@ export const AiAssistConfig: React.FC<AiConfigProps> = ({
                   disabled={override.isOverridden}
                 />
               </FormControl>
+              <ResetSetting override={override} />
               <FormMessage />
-              <IsOverridden override={override} />
             </FormItem>
           </div>
         )}
       />
-      <FormField
+      <OverriddenFormField
         control={form.control}
         name="ai.inline_tooltip"
-        render={({ field }) => (
+        render={({ field, override }) => (
           <div className="settings-field flex flex-col gap-y-1">
             <FormItem className={formItemClasses}>
-              <FormLabel className="font-normal">
+              <SettingLabel override={override} className="font-normal">
                 Show “Edit with AI” on text selection
-              </FormLabel>
+              </SettingLabel>
               <FormControl>
                 <Checkbox
+                  disabled={override.isOverridden}
                   data-testid="inline-ai-checkbox"
                   checked={field.value === true}
                   onCheckedChange={field.onChange}
                 />
               </FormControl>
+              <ResetSetting override={override} />
             </FormItem>
             <FormDescription>
               Enable "Edit with AI" tooltip when selecting code.
@@ -1952,7 +1971,9 @@ const AiEnabledConfig: React.FC<AiConfigProps> = ({ form }) => {
         render={({ field, override }) => (
           <div className="settings-field flex flex-col gap-y-1">
             <FormItem className={formItemClasses}>
-              <FormLabel className="font-normal">Show AI features</FormLabel>
+              <SettingLabel override={override} className="font-normal">
+                Show AI features
+              </SettingLabel>
               <FormControl>
                 <Checkbox
                   data-testid="ai-enabled-checkbox"
@@ -1963,7 +1984,7 @@ const AiEnabledConfig: React.FC<AiConfigProps> = ({ form }) => {
                   }
                 />
               </FormControl>
-              <IsOverridden override={override} />
+              <ResetSetting override={override} />
             </FormItem>
             <FormDescription>
               When disabled, various AI-related features are hidden from the
@@ -1975,6 +1996,24 @@ const AiEnabledConfig: React.FC<AiConfigProps> = ({ form }) => {
     </SettingGroup>
   );
 };
+
+export function UserAiProvidersLink() {
+  const editor = React.useContext(SettingSourceContext);
+  const setActiveTab = useSetAtom(aiSettingsSubTabAtom);
+  return (
+    <button
+      type="button"
+      className="mt-1 flex items-center gap-1 text-left text-link hover:underline"
+      onClick={() => {
+        setActiveTab("ai-providers");
+        editor?.navigate("user");
+      }}
+    >
+      Edit AI providers in User settings
+      <ArrowUpRightIcon aria-hidden={true} className="size-3.5 shrink-0" />
+    </button>
+  );
+}
 
 export const AiConfig: React.FC<AiConfigProps> = ({
   form,
@@ -1990,10 +2029,9 @@ export const AiConfig: React.FC<AiConfigProps> = ({
     name: "ai.enabled",
   });
   const { value: aiEnabled } = getOverride("ai.enabled", watchedAiEnabled);
-  const activeVisibleTab =
-    aiEnabled === false && activeTab !== "ai-features"
-      ? "ai-features"
-      : activeTab;
+  const isProject =
+    React.useContext(SettingSourceContext)?.source === "project";
+  const activeVisibleTab = aiEnabled === false ? "ai-features" : activeTab;
 
   return (
     <Tabs
@@ -2027,11 +2065,20 @@ export const AiConfig: React.FC<AiConfigProps> = ({
       {aiEnabled !== false && (
         <>
           <TabsContent value="ai-providers">
-            <AiProvidersConfig
-              form={form}
-              config={config}
-              onSubmit={onSubmit}
-            />
+            {isProject ? (
+              <p>
+                marimo reads provider settings from project files. To keep API
+                keys private, this editor only lets you change providers in User
+                settings.
+                <UserAiProvidersLink />
+              </p>
+            ) : (
+              <AiProvidersConfig
+                form={form}
+                config={config}
+                onSubmit={onSubmit}
+              />
+            )}
           </TabsContent>
           <TabsContent value="ai-models">
             <AiModelDisplayConfig

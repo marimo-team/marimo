@@ -6,7 +6,6 @@ import {
   FormControl,
   FormDescription,
   FormItem,
-  FormLabel,
   FormMessage,
 } from "@/components/ui/form";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -18,7 +17,11 @@ import {
   SettingGroup,
   SQL_OUTPUT_SELECT_OPTIONS,
 } from "./common";
-import { IsOverridden, OverriddenFormField } from "./is-overridden";
+import {
+  ResetSetting,
+  SettingLabel,
+  OverriddenFormField,
+} from "./is-overridden";
 
 const DISCOVERY_OPTIONS = ["auto", "true", "false"];
 
@@ -43,9 +46,12 @@ export const DataForm = ({
           };
           return (
             <FormItem className={formItemClasses}>
-              <FormLabel className="text-sm font-normal w-16">
+              <SettingLabel
+                override={override}
+                className="text-sm font-normal w-16"
+              >
                 {label}
-              </FormLabel>
+              </SettingLabel>
               <FormControl>
                 <NativeSelect
                   data-testid="auto-discover-schemas-select"
@@ -63,7 +69,7 @@ export const DataForm = ({
                   ))}
                 </NativeSelect>
               </FormControl>
-              <IsOverridden override={override} />
+              <ResetSetting override={override} />
             </FormItem>
           );
         }}
@@ -80,7 +86,9 @@ export const DataForm = ({
           render={({ field, override }) => (
             <div className="settings-field flex flex-col space-y-1">
               <FormItem className={formItemClasses}>
-                <FormLabel>Dataframe viewer</FormLabel>
+                <SettingLabel override={override}>
+                  Dataframe viewer
+                </SettingLabel>
                 <FormDescription>
                   Whether to use marimo's rich dataframe viewer or a plain HTML
                   table. This requires restarting your notebook to take effect.
@@ -100,8 +108,8 @@ export const DataForm = ({
                     ))}
                   </NativeSelect>
                 </FormControl>
+                <ResetSetting override={override} />
                 <FormMessage />
-                <IsOverridden override={override} />
               </FormItem>
             </div>
           )}
@@ -112,7 +120,9 @@ export const DataForm = ({
           render={({ field, override }) => (
             <div className="settings-field flex flex-col space-y-1">
               <FormItem className={formItemClasses}>
-                <FormLabel>Default table page size</FormLabel>
+                <SettingLabel override={override}>
+                  Default table page size
+                </SettingLabel>
                 <FormDescription>
                   The default number of rows displayed in dataframes and SQL
                   results.
@@ -135,8 +145,8 @@ export const DataForm = ({
                     }}
                   />
                 </FormControl>
+                <ResetSetting override={override} />
                 <FormMessage />
-                <IsOverridden override={override} />
               </FormItem>
             </div>
           )}
@@ -147,7 +157,9 @@ export const DataForm = ({
           render={({ field, override }) => (
             <div className="settings-field flex flex-col space-y-1">
               <FormItem className={formItemClasses}>
-                <FormLabel>Default table max columns</FormLabel>
+                <SettingLabel override={override}>
+                  Default table max columns
+                </SettingLabel>
                 <FormDescription>
                   The default maximum number of columns displayed in dataframes
                   and SQL results.
@@ -170,8 +182,8 @@ export const DataForm = ({
                     }}
                   />
                 </FormControl>
+                <ResetSetting override={override} />
                 <FormMessage />
-                <IsOverridden override={override} />
               </FormItem>
             </div>
           )}
@@ -212,7 +224,7 @@ export const DataForm = ({
           render={({ field, override }) => (
             <div className="settings-field flex flex-col space-y-1">
               <FormItem className={formItemClasses}>
-                <FormLabel>SQL Linter</FormLabel>
+                <SettingLabel override={override}>SQL Linter</SettingLabel>
                 <FormControl>
                   <Checkbox
                     data-testid="sql-linter-checkbox"
@@ -221,8 +233,8 @@ export const DataForm = ({
                     onCheckedChange={field.onChange}
                   />
                 </FormControl>
+                <ResetSetting override={override} />
                 <FormMessage />
-                <IsOverridden override={override} />
               </FormItem>
               <FormDescription>
                 Better linting and autocompletions for SQL cells.
@@ -237,7 +249,9 @@ export const DataForm = ({
           render={({ field, override }) => (
             <div className="settings-field flex flex-col space-y-1">
               <FormItem className={formItemClasses}>
-                <FormLabel>Default SQL output</FormLabel>
+                <SettingLabel override={override}>
+                  Default SQL output
+                </SettingLabel>
                 <FormDescription>
                   The default SQL output type for new notebooks; overridden by
                   "sql_output" in the application config.
@@ -257,8 +271,8 @@ export const DataForm = ({
                     ))}
                   </NativeSelect>
                 </FormControl>
+                <ResetSetting override={override} />
                 <FormMessage />
-                <IsOverridden override={override} />
               </FormItem>
             </div>
           )}

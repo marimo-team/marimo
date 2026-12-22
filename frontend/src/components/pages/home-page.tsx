@@ -129,7 +129,7 @@ const HomePage: React.FC = () => {
             <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-5 sm:px-10">
               <img src="logo.png" alt="marimo" className="w-28" />
               <div className="flex items-center gap-3">
-                <ConfigButton showAppConfig={false} />
+                <ConfigButton />
                 <ShutdownButton
                   description={`This will shutdown the notebook server and terminate all running notebooks (${running.size}). You'll lose all data that's in memory.`}
                 />
