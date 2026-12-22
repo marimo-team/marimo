@@ -90,6 +90,7 @@ def __(mo):
                     "button": mo.ui.button,
                     "checkbox": mo.ui.checkbox,
                     "date": mo.ui.date,
+                    "disabled buttons": "disabled-buttons",
                     "dropdown": mo.ui.dropdown,
                     "file button": file_button,
                     "file area": file_area,
@@ -125,6 +126,25 @@ def __(file_area, file_area_single, file_button, mo):
             return mo.ui.button(
                 value=0, label="click me", on_click=lambda value: value + 1, keyboard_shortcut="Cmd-l"
             )
+        elif value == "disabled-buttons":
+            return mo.hstack([
+                mo.ui.button(
+                    label="<div data-tooltip='Missing input'>"
+                    "<a href='#submit' tabindex='0'>Submit</a></div>",
+                    disabled=True,
+                ),
+                mo.ui.button(label="Save", tooltip="Read only", disabled=True),
+                mo.ui.button(
+                    label='<div data-tooltip="Why"><svg width="110" height="22">'
+                    '<a xlink:href="#submit"><text x="5" y="15">Send</text></a></svg></div>',
+                    disabled=True,
+                ),
+                mo.ui.button(
+                    label='<div data-tooltip="Why"><form action="#sent">'
+                    '<input type="submit" value="Go"></form></div>',
+                    disabled=True,
+                ),
+            ])
         elif value == mo.ui.checkbox:
             return mo.ui.checkbox(label="check me")
         elif value == mo.ui.date:

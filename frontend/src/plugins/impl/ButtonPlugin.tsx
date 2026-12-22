@@ -1,5 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import { type DOMNode, Element } from "html-react-parser";
 import type { JSX } from "react";
 import { z } from "zod";
 import { KeyboardHotkeys } from "@/components/shortcuts/renderShortcut";
@@ -19,6 +20,30 @@ interface Data {
   keyboardShortcut?: string;
 }
 
+// A disabled button does not disable interactive descendants in an HTML label.
+function disableLabelControls(node: DOMNode) {
+  if (!(node instanceof Element)) {
+    return;
+  }
+  delete node.attribs.tabindex;
+  if (node.name === "a") {
+    delete node.attribs.href;
+    delete node.attribs["xlink:href"];
+  } else if (["button", "input", "select", "textarea"].includes(node.name)) {
+    node.attribs.disabled = "";
+  }
+}
+
+// Clicks inside disabled buttons can stop before React's delegated handlers.
+function blockLabelClicks(label: HTMLSpanElement | null) {
+  if (label) {
+    label.onclick = (evt) => {
+      evt.preventDefault();
+      evt.stopPropagation();
+    };
+  }
+}
+
 export class ButtonPlugin implements IPlugin<number, Data> {
   public tagName = "marimo-button";
 
@@ -35,6 +60,18 @@ export class ButtonPlugin implements IPlugin<number, Data> {
     const {
       data: { disabled, kind, label, fullWidth, tooltip, keyboardShortcut },
     } = props;
+    const tooltipContent =
+      keyboardShortcut && !tooltip ? (
+        <KeyboardHotkeys shortcut={keyboardShortcut} />
+      ) : (
+        tooltip
+      );
+
+    const content = renderHTML({
+      html: label,
+      additionalReplacements: disabled ? [disableLabelControls] : undefined,
+    });
+
     // value counts number of times button was clicked
     const button = (
       <Button
@@ -46,6 +83,8 @@ export class ButtonPlugin implements IPlugin<number, Data> {
         className={cn({
           "w-full": fullWidth,
           "w-fit": !fullWidth,
+          "[&_[data-tooltip]]:pointer-events-auto": disabled,
+          "disabled:pointer-events-auto": disabled && tooltipContent,
         })}
         onClick={(evt) => {
           if (disabled) {
@@ -56,16 +95,15 @@ export class ButtonPlugin implements IPlugin<number, Data> {
         }}
         type="submit"
       >
-        {renderHTML({ html: label })}
+        {disabled ? (
+          <span className="contents" ref={blockLabelClicks}>
+            {content}
+          </span>
+        ) : (
+          content
+        )}
       </Button>
     );
-
-    const tooltipContent =
-      keyboardShortcut && !tooltip ? (
-        <KeyboardHotkeys shortcut={keyboardShortcut} />
-      ) : (
-        tooltip
-      );
 
     if (tooltipContent) {
       return (
