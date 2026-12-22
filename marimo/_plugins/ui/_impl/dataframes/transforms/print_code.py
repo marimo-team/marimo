@@ -508,7 +508,7 @@ def python_print_polars(
         return (
             f"{df_name}.filter({expression})"
             if operation == "keep_rows"
-            else f"{df_name}.filter(~({expression}))"
+            else f"{df_name}.filter(~(({expression}).fill_null(False)))"
         )
 
     elif transform.type == TransformType.AGGREGATE:
@@ -727,7 +727,7 @@ def python_print_narwhals(
             if expr is None:
                 return None
             if transform.operation == "remove_rows":
-                expr = f"~{expr}"
+                expr = f"~({expr}).fill_null(False)"
             method = f"filter({expr})"
         elif transform.type == TransformType.SELECT_COLUMNS:
             method = f"select({transform.column_ids!r})"
@@ -845,7 +845,7 @@ def python_print_ibis(
         return (
             f"{df_name}.filter({expression})"
             if operation == "keep_rows"
-            else f"{df_name}.filter(~({expression}))"
+            else f"{df_name}.filter(~(({expression}).fill_null(False)))"
         )
 
     elif transform.type == TransformType.AGGREGATE:
