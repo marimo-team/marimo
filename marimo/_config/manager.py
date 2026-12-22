@@ -635,6 +635,7 @@ class ScriptConfigReader(ConfigReader):
                     ("tool", "marimo", "runtime", "auto_instantiate"),
                     ("tool", "marimo", "experimental", "isolate_apps"),
                     ("tool", "marimo", "display", "custom_css"),
+                    ("tool", "marimo", "snippets", "custom_paths"),
                 ),
             )
 
