@@ -151,6 +151,31 @@ def polars_geometry_values(
     return pl.select(geo.to_wkt(column).ext.storage()).to_series()
 
 
+def polars_geometry_cell_values(
+    column: pl.Series, info: GeometryColumnInfo, *, preview: bool
+) -> pl.Series | pl.Expr:
+    """Keep full text for copying and bound the visible cell values."""
+    import polars as pl
+
+    try:
+        values = polars_geometry_values(column, info)
+    except (ImportError, pl.exceptions.PolarsError):
+        # Some native layouts (such as boxes) have no WKT.
+        return (
+            pl.when(column.is_not_null())
+            .then(pl.lit(f"<{info.external_type}>"))
+            .alias(column.name)
+        )
+    if not preview:
+        return values.bin.encode("hex") if info.encoding == "wkb" else values
+    encoding: GeometryEncoding = "wkb" if info.encoding == "wkb" else "wkt"
+    return pl.Series(
+        column.name,
+        [format_geometry_cell(value, encoding) for value in values],
+        dtype=pl.String,
+    )
+
+
 def _pyarrow_geometry_columns(
     native: pa.Table,
 ) -> dict[str, GeometryColumnInfo]:

@@ -22,10 +22,7 @@ from marimo._plugins.ui._impl.tables.format import (
     format_value,
 )
 from marimo._plugins.ui._impl.tables.geometry import (
-    GeometryColumnInfo,
-    GeometryEncoding,
-    format_geometry_cell,
-    polars_geometry_values,
+    polars_geometry_cell_values,
 )
 from marimo._plugins.ui._impl.tables.narwhals_table import NarwhalsTableManager
 from marimo._plugins.ui._impl.tables.table_manager import (
@@ -132,27 +129,6 @@ class PolarsTableManagerFactory(TableManagerFactory):
                     ]
                 ).struct.rename_fields([field.name for field in dtype.fields])
             return expression
-
-        def geometry_preview(
-            column: pl.Series, info: GeometryColumnInfo
-        ) -> pl.Series | pl.Expr:
-            try:
-                values = polars_geometry_values(column, info)
-            except (ImportError, pl.exceptions.PolarsError):
-                # Some native layouts (such as boxes) have no WKT.
-                return (
-                    pl.when(column.is_not_null())
-                    .then(pl.lit(f"<{info.external_type}>"))
-                    .alias(column.name)
-                )
-            encoding: GeometryEncoding = (
-                "wkb" if info.encoding == "wkb" else "wkt"
-            )
-            return pl.Series(
-                column.name,
-                [format_geometry_cell(value, encoding) for value in values],
-                dtype=pl.String,
-            )
 
         class PolarsTableManager(
             NarwhalsTableManager[pl.DataFrame, pl.LazyFrame]
@@ -324,7 +300,9 @@ class PolarsTableManagerFactory(TableManagerFactory):
                 result = self.apply_formatting(format_mapping).collect()
                 if self._geometry_columns:
                     result = result.with_columns(
-                        geometry_preview(result[name], info)
+                        polars_geometry_cell_values(
+                            result[name], info, preview=True
+                        )
                         for name, info in self._geometry_columns.items()
                     )
                 try:

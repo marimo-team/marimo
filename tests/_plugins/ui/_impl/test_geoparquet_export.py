@@ -69,6 +69,31 @@ def test_native_parquet_preserves_polars_geometry_and_scope(
 
 
 @pytest.mark.requires("geopolars")
+def test_ordinary_parquet_rechecks_polars_geoparquet_opt_in(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import geopolars as geo
+    import polars as pl
+
+    subject = ui.table(pl.DataFrame(schema={"bounds": geo.BoxXY()}))
+    monkeypatch.delenv("POLARS_GEOPARQUET_WRITE", raising=False)
+    assert (
+        subject._get_export_metadata(EmptyArgs())
+        .formats["native_parquet"]
+        .available
+    )
+    monkeypatch.setenv("POLARS_GEOPARQUET_WRITE", "1.1")
+    assert (
+        "native_parquet"
+        not in subject._get_export_metadata(EmptyArgs()).formats
+    )
+    result = subject._download_as(
+        DownloadAsArgs(format="parquet", native_parquet=True)
+    )
+    assert (result.code, result.url) == ("unsupported_representation", "")
+
+
+@pytest.mark.requires("geopolars")
 def test_native_parquet_rejects_conflicting_and_stale_requests() -> None:
     subject = ui.dataframe(fixtures.geopolars_frame().select("id", "point"))
     with patch.object(DependencyManager.geopandas, "has", return_value=False):

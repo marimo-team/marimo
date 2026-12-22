@@ -1785,6 +1785,71 @@ def test_geopolars_box_has_preview_but_no_lossy_text_download() -> None:
     assert response.column == "bounds"
 
 
+@pytest.mark.requires("geopolars")
+def test_polars_box_size_uses_bounded_parquet_sample() -> None:
+    import geopolars as geo
+    import polars as pl
+
+    source = pl.DataFrame({"x": range(10)}).with_columns(
+        geo.box("x", pl.lit(1), pl.lit(20), pl.lit(3)).alias("bounds")
+    )
+    manager = get_table_manager(source)
+    sample_size = len(manager.take(2, 0).to_parquet())
+    assert manager.estimate_size_bytes(sample_rows=2) == 5 * sample_size
+
+
+@pytest.mark.requires("geopolars")
+@pytest.mark.parametrize("wrapped", [True, False])
+@pytest.mark.parametrize("formatted", [True, False])
+def test_polars_geometry_page_separates_preview_and_copy(
+    wrapped: bool, formatted: bool
+) -> None:
+    import narwhals.stable.v2 as nw
+
+    from tests._plugins.ui._impl.tables import geometry_fixtures as fixtures
+
+    source = fixtures.geopolars_frame()
+    data = nw.from_native(source) if wrapped else source
+    table = ui.table(
+        data,
+        selection=None,
+        format_mapping={"id": lambda x: f"row {x}"} if formatted else None,
+    )
+    page = table._search(SearchTableArgs(page_size=1, page_number=0))
+    (preview,) = json.loads(page.data)
+    assert preview["point"] == "POINT(1 2)"
+    assert (
+        json.loads(get_table_manager(data).to_json_str())[0]["point"]
+        == preview["point"]
+    )
+    assert preview["polygon"].endswith("...")
+    assert preview["wkb"] == "<geometry, 21 B>"
+    assert page.raw_data is not None
+    (raw,) = json.loads(page.raw_data)
+    assert raw["polygon"] == raw["wkt"] == source["wkt"].ext.storage()[0]
+    assert raw["wkb"] == fixtures.WKB_POINT_1_2.hex()
+    if formatted:
+        assert preview["id"] == "row 1"
+        assert raw["id"] == 1
+    else:
+        assert "id" not in raw
+
+
+@pytest.mark.requires("geopolars")
+def test_dataframe_copies_geometry_on_initial_and_later_pages() -> None:
+    from tests._plugins.ui._impl.tables import geometry_fixtures as fixtures
+
+    subject = ui.dataframe(fixtures.geopolars_frame(), page_size=1)
+    initial = subject._get_dataframe(EmptyArgs())
+    assert initial.raw_data is not None
+    assert (
+        json.loads(initial.raw_data)[0]["wkb"] == fixtures.WKB_POINT_1_2.hex()
+    )
+    page = subject._search(SearchTableArgs(page_size=1, page_number=1))
+    assert page.raw_data is not None
+    assert json.loads(page.raw_data)[0]["wkb"] is None
+
+
 @pytest.mark.requires("geopandas")
 @pytest.mark.parametrize("format_type", TEXT_DOWNLOAD_FORMATS)
 def test_download_geopandas_geometry_as_complete_text(

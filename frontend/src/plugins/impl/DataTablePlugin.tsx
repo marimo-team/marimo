@@ -674,6 +674,7 @@ export const LoadingDataTableComponent = memo(
       searchQuery,
       useDeepCompareMemoize(props.fieldTypes),
       props.data,
+      props.rawData,
       props.totalRows,
       props.lazy,
       props.cellHoverTexts,

@@ -169,12 +169,11 @@ class TableManager(abc.ABC, Generic[T]):
         self,
         sample_rows: int = SIZE_ESTIMATE_SAMPLE_ROWS,
     ) -> int | None:
-        """Estimate JSON-download byte size by extrapolating from a head sample.
+        """Estimate download size by extrapolating from a head sample.
 
-        Always models a JSON download (raw values, `strict_json=True`,
-        `ensure_ascii=True`) since the frontend gates downloads before the
-        user picks a format; JSON with ASCII escaping is the upper-bound
-        proxy.
+        The frontend checks sizes before the user chooses a format. Use
+        ASCII-escaped JSON for the estimate, or ordinary Parquet for geometry
+        without a text encoding.
 
         Returns the exact size when the table fits within `sample_rows`,
         otherwise scales the sample size by `total_rows / sample_rows`.
@@ -186,16 +185,27 @@ class TableManager(abc.ABC, Generic[T]):
         n = min(total_rows, sample_rows)
         try:
             from marimo._plugins.ui._impl.tables.geometry_export import (
+                GeometryExportError,
+                get_export_metadata,
                 prepare_geometry_text_export,
             )
 
-            sample_manager = prepare_geometry_text_export(self.take(n, 0))
-            sample = sample_manager.to_json_str(
-                strict_json=True, ensure_ascii=True
-            )
+            sample = self.take(n, 0)
+            try:
+                text = prepare_geometry_text_export(sample)
+            except GeometryExportError:
+                fallback = get_export_metadata(sample).formats.get(
+                    "native_parquet"
+                )
+                if fallback is None or not fallback.available:
+                    return None
+                sample_bytes = len(sample.to_parquet())
+            else:
+                sample_bytes = len(
+                    text.to_json(strict_json=True, ensure_ascii=True)
+                )
         except Exception:
             return None
-        sample_bytes = len(sample.encode("utf-8"))
         if n == total_rows:
             return sample_bytes
         return math.ceil(sample_bytes * total_rows / n)

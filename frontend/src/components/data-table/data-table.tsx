@@ -79,7 +79,7 @@ interface DataTableProps<TData> extends Partial<ExportActionProps> {
   maxHeight?: number;
   columns: ColumnDef<TData>[];
   data: TData[];
-  rawData?: TData[]; // raw data for filtering/copying (present only if format_mapping is provided)
+  rawData?: TData[]; // Unformatted values for filtering and copying.
   // Sorting
   manualSorting?: boolean; // server-side sorting
   sorting?: SortingState; // controlled sorting

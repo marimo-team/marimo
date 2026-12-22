@@ -34,6 +34,7 @@ from marimo._plugins.ui._impl.table import (
     SearchTableResponse,
     SortArgs,
     TableSearchError,
+    serialize_table_page,
 )
 from marimo._plugins.ui._impl.tables.format import FormatMapping
 from marimo._plugins.ui._impl.tables.geometry_export import (
@@ -83,6 +84,7 @@ class GetDataFrameResponse:
     field_types: FieldTypes
     # Column types at each transform step (index 0 = original, index N = after N transforms)
     column_types_per_step: list[FieldTypes]
+    raw_data: str | None = None
     python_code: str | None = None
     sql_code: str | None = None
 
@@ -279,6 +281,7 @@ class dataframe(UIElement[dict[str, Any], DataFrameType]):
         container = self._transform_container
         return GetDataFrameResponse(
             url=str(response.data),
+            raw_data=response.raw_data,
             total_rows=response.total_rows,
             row_headers=manager.get_row_headers(),
             field_types=manager.get_field_types(),
@@ -341,8 +344,8 @@ class dataframe(UIElement[dict[str, Any], DataFrameType]):
 
         # Save the manager to be used for selection
         try:
-            data = result.take(args.page_size, offset).to_json_str(
-                self._format_mapping
+            data, raw_data = serialize_table_page(
+                result.take(args.page_size, offset), self._format_mapping
             )
         except BaseException as e:
             # Catch and re-raise the error as a non-BaseException
@@ -351,6 +354,7 @@ class dataframe(UIElement[dict[str, Any], DataFrameType]):
 
         return SearchTableResponse(
             data=data,
+            raw_data=raw_data,
             total_rows=result.get_num_rows(force=True) or 0,
         )
 

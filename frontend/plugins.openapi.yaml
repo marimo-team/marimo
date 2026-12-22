@@ -3534,6 +3534,10 @@ components:
       properties:
         url:
           type: string
+        raw_data:
+          type:
+            - string
+            - "null"
         total_rows:
           type: number
         row_headers:
@@ -3813,6 +3817,10 @@ components:
                 type: object
                 properties: {}
                 additionalProperties: {}
+        raw_data:
+          type:
+            - string
+            - "null"
         total_rows:
           type: number
       required:

@@ -27,6 +27,7 @@ from marimo._plugins.ui._impl.tables.geometry import (
     GeometryColumnInfo,
     find_geometry_columns,
     format_geometry_cell,
+    polars_geometry_cell_values,
 )
 from marimo._plugins.ui._impl.tables.selection import INDEX_COLUMN_NAME
 from marimo._plugins.ui._impl.tables.table_manager import (
@@ -228,8 +229,17 @@ class NarwhalsTableManager(
         del strict_json
         formatted_manager = self.apply_formatting(format_mapping)
         frame = formatted_manager.as_frame()
-        rows = frame.rows(named=True)
         geometry_columns = formatted_manager._geometry_columns
+        if geometry_columns and frame.implementation.is_polars():
+            native = frame.to_native()
+            preview = native.with_columns(
+                polars_geometry_cell_values(native[name], info, preview=True)
+                for name, info in geometry_columns.items()
+            )
+            return sanitize_json_bigint(
+                preview.to_dicts(), ensure_ascii=ensure_ascii
+            )
+        rows = frame.rows(named=True)
         if geometry_columns:
             rows = [
                 {

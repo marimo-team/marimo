@@ -41,6 +41,10 @@ from marimo._plugins.ui._impl.dataframes.transforms.types import (
     TransformType,
     validate_operator_for_dtype,
 )
+from marimo._plugins.ui._impl.tables.format import FormatMapping
+from marimo._plugins.ui._impl.tables.geometry import (
+    polars_geometry_cell_values,
+)
 from marimo._plugins.ui._impl.tables.geometry_export import (
     ExportMetadata,
     GeometryExportError,
@@ -259,8 +263,7 @@ class SearchTableResponse:
     cell_styles: CellStyles | None = None
     # Mapping of rowId -> columnName -> hover text (plain string or None to suppress)
     cell_hover_texts: dict[RowId, dict[ColumnName, str | None]] | None = None
-    # Unformatted data mirroring the same shape/page as `data`,
-    # provided when format_mapping is applied.
+    # Unformatted values for cells whose display differs from their value.
     raw_data: str | None = None
     has_next_page: bool | None = None
 
@@ -269,6 +272,33 @@ class SearchTableResponse:
 class _TablePage:
     manager: TableManager[Any]
     has_next_page: bool | None = None
+
+
+def serialize_table_page(
+    manager: TableManager[Any], format_mapping: FormatMapping | None
+) -> tuple[str, str | None]:
+    if (
+        isinstance(manager, NarwhalsTableManager)
+        and manager.data.implementation.is_polars()
+        and manager._geometry_columns
+    ):
+        frame = manager.as_frame().to_native()
+        # Use the same materialized page for the visible cells and the clipboard.
+        formatted = get_table_manager(frame).to_json_str(format_mapping)
+        columns = [
+            polars_geometry_cell_values(frame[name], info, preview=False)
+            for name, info in manager._geometry_columns.items()
+        ]
+        # The clipboard falls back to the displayed value for omitted columns.
+        raw = (
+            frame.with_columns(columns)
+            if format_mapping
+            else frame.select(columns)
+        )
+        return formatted, get_table_manager(raw).to_json_str()
+    formatted = manager.to_json_str(format_mapping)
+    raw_data = manager.to_json_str() if format_mapping else None
+    return formatted, raw_data
 
 
 @dataclass(frozen=True)
@@ -1825,13 +1855,6 @@ class table(
             has_next_page=frame.shape[0] > page_size,
         )
 
-    def _serialize_page(
-        self, manager: TableManager[Any]
-    ) -> tuple[str, str | None]:
-        formatted = manager.to_json_str(self._format_mapping)
-        raw = manager.to_json_str() if self._format_mapping else None
-        return formatted, raw
-
     def _search(self, args: SearchTableArgs) -> SearchTableResponse:
         """Search and filter the table data.
 
@@ -1891,7 +1914,9 @@ class table(
         data = self._clamp_columns(result.take(count, offset), max_columns)
         try:
             page = self._prepare_page(data, args.page_size)
-            formatted_data, raw_data = self._serialize_page(page.manager)
+            formatted_data, raw_data = serialize_table_page(
+                page.manager, self._format_mapping
+            )
         except BaseException as e:
             # Translate native panics so they do not crash the kernel.
             raise TableSearchError(str(e)) from e

@@ -5,7 +5,7 @@ import type { DataType } from "@/core/kernel/messages";
 
 declare module "@tanstack/react-table" {
   interface TableMeta<TData extends RowData> {
-    rawData?: TData[]; // raw data for filtering/copying (present only if format_mapping is provided)
+    rawData?: TData[]; // Unformatted values for filtering and copying.
     highlightPattern?: RegExp; // built from the committed search query that produced the current rows
   }
 }

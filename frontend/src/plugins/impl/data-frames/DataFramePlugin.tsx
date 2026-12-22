@@ -62,6 +62,7 @@ interface Data {
 type PluginFunctions = {
   get_dataframe: (req: {}) => Promise<{
     url: string;
+    raw_data?: string | null;
     total_rows: number;
     row_headers: FieldTypesWithExternalType;
     field_types: FieldTypesWithExternalType | null;
@@ -84,6 +85,7 @@ type PluginFunctions = {
     page_size: number;
   }) => Promise<{
     data: TableData<T>;
+    raw_data?: string | null;
     total_rows: number;
   }>;
   download_as: DownloadAsFunction;
@@ -121,6 +123,7 @@ export const DataFramePlugin = createPlugin<S>("marimo-dataframe")
     get_dataframe: rpc.input(z.object({})).output(
       z.object({
         url: z.string(),
+        raw_data: z.string().nullish(),
         total_rows: z.number(),
         row_headers: columnToFieldTypesSchema,
         field_types: columnToFieldTypesSchema,
@@ -155,6 +158,7 @@ export const DataFramePlugin = createPlugin<S>("marimo-dataframe")
       .output(
         z.object({
           data: z.union([z.string(), z.array(z.looseObject({}))]),
+          raw_data: z.string().nullish(),
           total_rows: z.number(),
         }),
       ),
@@ -213,6 +217,7 @@ export const DataFrameComponent = memo(
 
     const {
       url,
+      raw_data,
       total_rows,
       row_headers,
       field_types,
@@ -336,6 +341,7 @@ export const DataFrameComponent = memo(
           label={null}
           className="rounded-b border-x border-b"
           data={url || ""}
+          rawData={raw_data}
           hasStableRowId={false}
           totalRows={total_rows ?? 0}
           totalColumns={totalColumns ?? 0}

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from dataclasses import dataclass, field
 from io import BytesIO
 from typing import TYPE_CHECKING, Any, Literal
@@ -327,6 +328,8 @@ def _describe_export_source(manager: TableManager[Any]) -> _ExportSource:
         source.implementation.is_polars()
         and not formats["parquet"].available
         and manager.supports_download()
+        # Polars can add a GeoParquet footer even for an ordinary write.
+        and not os.getenv("POLARS_GEOPARQUET_WRITE")
     ):
         formats["native_parquet"] = ExportFormatEligibility(available=True)
 
