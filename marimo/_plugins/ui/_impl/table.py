@@ -29,7 +29,7 @@ from marimo._output.hypertext import is_non_interactive
 from marimo._output.mime import MIME
 from marimo._output.rich_help import mddoc
 from marimo._plugins.core.web_component import JSONType
-from marimo._plugins.ui._core.ui_element import InitializationArgs, UIElement
+from marimo._plugins.ui._core.ui_element import UIElement
 from marimo._plugins.ui._impl.charts.altair_transformer import _to_marimo_arrow
 from marimo._plugins.ui._impl.dataframes.transforms.apply import (
     apply_transforms_to_df,
@@ -605,6 +605,9 @@ class table(
         label (str, optional): A descriptive name for the table. Defaults to "".
     """
 
+    # Clones and UIElementStub copy __dict__. Keep the transient cache separate.
+    __slots__ = ("_cached_search",)
+
     Display = TableDisplay
 
     _name: Final[str] = "marimo-table"
@@ -1047,18 +1050,9 @@ class table(
             ),
         )
 
-    def _initialize(
-        self,
-        initialization_args: InitializationArgs[
-            list[str] | list[int] | list[dict[str, Any]],
-            list[JSONType] | IntoDataFrame | list[TableCell],
-        ],
-    ) -> None:
-        # Clones skip __init__ and need a cache bound to their own manager.
-        self._apply_filters_query_sort_cached = functools.lru_cache(maxsize=2)(
-            self._apply_filters_query_sort
-        )
-        super()._initialize(initialization_args)
+    def __getstate__(self) -> dict[str, Any]:
+        # Pickle also reaches the table through its bound callbacks.
+        return self.__dict__
 
     @property
     def data(self) -> TableData:
@@ -1862,12 +1856,15 @@ class table(
             result = self._manager
         else:
             sort = tuple(args.sort) if args.sort else None
-            filter_function = (
-                self._apply_filters_query_sort_cached
-                if is_hashable(args.filters, args.query, sort)
-                else self._apply_filters_query_sort
-            )
-            result = filter_function(args.filters, args.query, sort)
+            key = (args.filters, args.query, sort)
+            if is_hashable(*key):
+                if not hasattr(self, "_cached_search"):
+                    self._cached_search = functools.lru_cache(maxsize=2)(
+                        self._apply_filters_query_sort
+                    )
+                result = self._cached_search(*key)
+            else:
+                result = self._apply_filters_query_sort(*key)
 
         # Save the manager to be used for selection
         self._searched_manager = result

@@ -5,6 +5,7 @@ import csv
 import gc
 import io
 import json
+import pickle
 import weakref
 from asyncio import CancelledError
 from datetime import date, timedelta
@@ -43,6 +44,7 @@ from marimo._plugins.ui._impl.tables.table_manager import TableCell
 from marimo._plugins.ui._impl.utils.dataframe import TableData
 from marimo._runtime.functions import EmptyArgs
 from marimo._runtime.runtime import Kernel
+from marimo._save.stubs.ui_element_stub import UIElementStub
 from marimo._utils.data_uri import from_data_uri
 from marimo._utils.platform import is_windows
 from tests._data.mocks import NON_EAGER_LIBS, create_dataframes
@@ -918,6 +920,31 @@ def test_clone_starts_with_an_empty_search_cache() -> None:
         clone._search(args)
         clone._search(args)
         search.assert_called_once_with("apple")
+
+
+@pytest.mark.parametrize("searched", [False, True])
+def test_table_stub_is_pickleable(searched: bool) -> None:
+    table = ui.table(["apple", "banana"])
+    if searched:
+        table._search(
+            SearchTableArgs(page_size=1, page_number=0, query="apple")
+        )
+
+    pickle.dumps(UIElementStub(table))
+
+
+def test_unpickled_table_starts_with_an_empty_search_cache() -> None:
+    table = ui.table(["apple", "banana"])
+    args = SearchTableArgs(page_size=1, page_number=0, query="apple")
+    table._search(args)
+
+    restored = pickle.loads(pickle.dumps(table))
+    previous = restored._searched_manager
+    assert restored._search(args).total_rows == 1
+    manager = restored._searched_manager
+    assert manager is not previous
+    restored._search(args)
+    assert restored._searched_manager is manager
 
 
 def test_search_cache_releases_table() -> None:
