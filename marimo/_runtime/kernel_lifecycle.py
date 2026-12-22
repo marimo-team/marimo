@@ -80,6 +80,7 @@ class KernelArgs:
     set_ui_element_queue: UIElementQueue
     virtual_file_storage: VirtualFileStorageType | None
     config_overrides: tuple[ConfigPath, ...] = ()
+    defer_import_paths: bool = False
 
     @property
     def is_edit_mode(self) -> bool:
@@ -228,6 +229,7 @@ def create_kernel(
         debugger_override=args.debugger,
         user_config=user_config,
         config_overrides=args.config_overrides,
+        defer_import_paths=args.defer_import_paths,
         enqueue_control_request=make_control_enqueuer(
             args.control_queue,
             args.set_ui_element_queue,

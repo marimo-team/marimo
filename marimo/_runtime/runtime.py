@@ -638,6 +638,7 @@ class Kernel:
         hooks: NotebookCellHooks,
         debugger_override: marimo_pdb.MarimoPdb | None = None,
         config_overrides: tuple[ConfigPath, ...] = (),
+        defer_import_paths: bool = False,
     ) -> None:
         self.app_metadata = app_metadata
         self.query_params = QueryParams(app_metadata.query_params)
@@ -687,13 +688,6 @@ class Kernel:
         for cb in self._callbacks:
             cb.register(self.router)
 
-        # Apply pythonpath from config at initialization
-        pythonpath = user_config.runtime.pythonpath
-        if pythonpath:
-            for path in pythonpath:
-                if path not in sys.path:
-                    sys.path.insert(0, path)
-
         self._hooks = hooks.copy()
         self._hooks.add_post_execution(self._bind_variables)
 
@@ -707,29 +701,6 @@ class Kernel:
             patches.patch_pdb(self.debugger)
 
         self._module = module
-        if self.app_metadata.filename is not None:
-            # TODO(akshayka): When a file is renamed / moved to another folder,
-            # we need to update sys.path.
-            try:
-                notebook_directory = str(
-                    normalize_path(
-                        pathlib.Path(self.app_metadata.filename).parent
-                    )
-                )
-                if notebook_directory not in sys.path:
-                    sys.path.insert(0, notebook_directory)
-            except Exception as e:
-                LOGGER.warning(
-                    "Failed to add directory to path (error %e)", str(e)
-                )
-        elif "" not in sys.path:
-            # an empty string represents ...
-            #   the current directory, when using
-            #      marimo edit filename.py / marimo run
-            #   the marimo home directory, when using
-            #      marimo edit (ie homepage)
-            sys.path.insert(0, "")
-
         self.graph = dataflow.DirectedGraph()
         self._last_variables_version: int | None = None
         self._last_variables: list[VariableDeclarationNotification] | None = (
@@ -801,6 +772,38 @@ class Kernel:
         # A kernel can be torn down without ever being instantiated, and
         # exiting a lifespan that was never entered raises.
         self._lifespan_entered = False
+
+        if not defer_import_paths:
+            self.install_import_paths()
+
+    def install_import_paths(self) -> None:
+        """Make configured paths and local modules available to notebook code."""
+        for path in self.user_config.runtime.pythonpath or ():
+            if path not in sys.path:
+                sys.path.insert(0, path)
+
+        if self.app_metadata.filename is not None:
+            # TODO(akshayka): When a file is renamed / moved to another folder,
+            # we need to update sys.path.
+            try:
+                notebook_directory = str(
+                    normalize_path(
+                        pathlib.Path(self.app_metadata.filename).parent
+                    )
+                )
+                if notebook_directory not in sys.path:
+                    sys.path.insert(0, notebook_directory)
+            except Exception as e:
+                LOGGER.warning(
+                    "Failed to add directory to path (error %e)", str(e)
+                )
+        elif "" not in sys.path:
+            # an empty string represents ...
+            #   the current directory, when using
+            #      marimo edit filename.py / marimo run
+            #   the marimo home directory, when using
+            #      marimo edit (ie homepage)
+            sys.path.insert(0, "")
 
     @property
     def stream(self) -> Stream:
@@ -3390,6 +3393,7 @@ def launch_kernel(
                 app_metadata=app_metadata,
                 user_config=user_config,
                 config_overrides=config_overrides,
+                defer_import_paths=is_subprocess,
                 mode=SessionMode.EDIT if is_edit_mode else SessionMode.RUN,
                 control_queue=control_queue,
                 set_ui_element_queue=set_ui_element_queue,
@@ -3402,6 +3406,8 @@ def launch_kernel(
 
             if is_subprocess:
                 _install_subprocess_handlers(kernel, interrupt_queue)
+                # Local modules must not shadow imports during kernel setup.
+                kernel.install_import_paths()
 
             # The control loop is asynchronous so that (a) user code can use
             # top-level await, and (b) background asyncio tasks created by
