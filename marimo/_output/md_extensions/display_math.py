@@ -17,6 +17,18 @@ if TYPE_CHECKING:
 LIST_MARKER_PATTERN = re.compile(r"^\s*([0-9]+\.|[-*+])\s+")
 
 
+def starts_with_math_list(text: str) -> bool:
+    """Check for display math on a list marker line or a continuation."""
+    if not LIST_MARKER_PATTERN.match(text.partition("\n")[0]):
+        return False
+    return any(
+        LIST_MARKER_PATTERN.sub("", line)
+        .lstrip()
+        .startswith(("$$", "\\[", "\\begin{", ".. math::"))
+        for line in text.splitlines()
+    )
+
+
 def _reindent_equation(
     equation: str, source_indent: int, target_indent: int
 ) -> str:

@@ -930,6 +930,23 @@ def test_md_display_math_as_nested_list_item() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "- $$x$$\n  Tail",
+        "1. \\[x\\]\n   Tail",
+        "- Item\n  More\n  $$x$$\n  Tail",
+    ],
+)
+def test_md_display_math_list_item_with_continuation(text: str) -> None:
+    root = ET.fromstring(_md(text).text)
+    (item,) = root.findall("*/li")
+    assert [(node.tag, node.text) for node in item[-2:]] == [
+        ("marimo-tex", "||[x||]"),
+        ("span", "Tail"),
+    ]
+
+
 def test_md_display_math_list_item_before_prose() -> None:
     text = "- $$a\n  + b$$\nEnd"
     assert _md(text, apply_markdown_class=False).text == snapshot(

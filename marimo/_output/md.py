@@ -20,8 +20,8 @@ from marimo._output.md_extensions.breakless_lists import (
     BreaklessListsExtension,
 )
 from marimo._output.md_extensions.display_math import (
-    LIST_MARKER_PATTERN,
     DisplayMathExtension,
+    starts_with_math_list,
 )
 from marimo._output.md_extensions.external_links import ExternalLinksExtension
 from marimo._output.md_extensions.flexible_indent import (
@@ -265,12 +265,9 @@ class _md(Html):
         apply_markdown_class: bool = True,
         size: MarkdownSize | None = None,
     ) -> None:
-        # cleandoc excludes the first line when measuring indentation. Include
-        # the list marker so a final equation stays inside the item.
-        first, _, rest = text.partition("\n")
-        if LIST_MARKER_PATTERN.match(first) and rest.lstrip().startswith(
-            ("$$", "\\[", "\\begin{", ".. math::")
-        ):
+        # cleandoc ignores the first line when measuring indentation. Include
+        # the list marker so continuations stay inside the item.
+        if starts_with_math_list(text):
             text = "\n" + text
         text = cleandoc(text)
         self._markdown_text = text
