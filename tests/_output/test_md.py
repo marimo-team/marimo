@@ -967,6 +967,26 @@ def test_md_math_delimiter_inside_multiline_code_span() -> None:
     )
 
 
+def test_md_unmatched_backticks_before_code_span() -> None:
+    # Python-Markdown can pair a longer opener with a shorter closer.
+    assert "marimo-tex" not in _md(r"Text ``unfinished `\[x\]`").text
+    assert r"<code>\[x\]</code>" in _md(r"Text `unfinished ``\[x\]``").text
+    assert r"<code>\[x\]</code>" in _md("Text ``unfinished\n\n`\\[x\\]`").text
+
+
+def test_md_display_math_in_footnote() -> None:
+    text = (
+        "Reference[^1]\n\n[^1]: Note\n    $$x$$\n    Tail\n\n        $$code$$"
+    )
+    result = _md(text, apply_markdown_class=False).text
+    assert (
+        '<span class="paragraph">Note</span>\n'
+        '<marimo-tex class="arithmatex">||[x||]</marimo-tex>'
+        '<span class="paragraph">Tail</span>'
+    ) in result
+    assert "<code>$$code$$\n</code>" in re.sub(r"</?span[^>]*>", "", result)
+
+
 def test_md_list_markers_in_fenced_code() -> None:
     text = "~~~text\n$$a\n+ b$$\n~~~"
     assert "<code>$$a\n+ b$$\n</code>" in _md(text).text

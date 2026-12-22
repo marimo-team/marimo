@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from markdown import Extension, Markdown, preprocessors  # type: ignore
 from markdown.blockprocessors import BlockProcessor, HRProcessor  # type: ignore
+from markdown.extensions.footnotes import FootnoteBlockProcessor  # type: ignore
 
 if TYPE_CHECKING:
     from xml.etree.ElementTree import Element
@@ -177,9 +178,9 @@ class DisplayMathPreprocessor(preprocessors.Preprocessor):  # type: ignore[misc]
         return result
 
     def _normalize_display_math_spacing(self, lines: list[str]) -> list[str]:
-        """Separate equations without moving them out of their list item."""
+        """Separate equations without moving them out of lists or footnotes."""
         result: list[str] = []
-        list_indents: list[int] = []
+        continuation_indents: list[int] = []
         after_math = False
         for i, line in enumerate(lines):
             if not line.strip():
@@ -187,11 +188,11 @@ class DisplayMathPreprocessor(preprocessors.Preprocessor):  # type: ignore[misc]
                 continue
 
             indent = self._count_indent(line)
-            while list_indents and indent <= list_indents[-1]:
-                list_indents.pop()
+            while continuation_indents and indent < continuation_indents[-1]:
+                continuation_indents.pop()
                 after_math = False
 
-            target = len(list_indents) * self.md.tab_length
+            target = len(continuation_indents) * self.md.tab_length
             if indent >= target + self.md.tab_length:
                 # An extra level of indentation is literal code.
                 result.append(line)
@@ -202,19 +203,22 @@ class DisplayMathPreprocessor(preprocessors.Preprocessor):  # type: ignore[misc]
             if marker and not HRProcessor.SEARCH_RE.fullmatch(line):
                 # A top-level marker can have up to three leading spaces.
                 # FlexibleIndent would otherwise turn it into indented code.
-                if not list_indents and indent:
+                if not continuation_indents and indent:
                     line = textwrap.dedent(line)
-                list_indents.append(indent)
+                continuation_indents.append(indent + 1)
+                after_math = False
+            elif FootnoteBlockProcessor.RE.match(line):
+                continuation_indents.append(self.md.tab_length)
                 after_math = False
 
             equation = self.DISPLAY_BLOCK.fullmatch(content) is not None
             if not marker:
-                # FlexibleIndent maps each list level to one Markdown tab.
+                # Each container adds one Markdown tab to its content.
                 if equation:
                     line = _reindent_equation(
                         line, source_indent=indent, target_indent=target
                     )
-                elif list_indents and (
+                elif continuation_indents and (
                     after_math or self.DOLLAR_DOLLAR_PATTERN.match(line)
                 ):
                     line = textwrap.indent(line, " " * (target - indent))
@@ -238,6 +242,7 @@ class DisplayMathPreprocessor(preprocessors.Preprocessor):  # type: ignore[misc]
         ```:math:`x``` remain literal.
         """
         segments: list[tuple[str, bool]] = []
+        last_run = {m[0]: m.start() for m in re.finditer(r"`+", text)}
         current: list[str] = []
         i = 0
         in_code = False
@@ -269,15 +274,16 @@ class DisplayMathPreprocessor(preprocessors.Preprocessor):  # type: ignore[misc]
                     i = j
                     continue
 
-                if not in_code:
+                # An unmatched run must not hide later spans of another length.
+                if not in_code and i < last_run.get(ticks, i):
                     if current:
                         segments.append(("".join(current), False))
                         current = []
                     in_code = True
                     delimiter = ticks
-                    current.append(ticks)
-                    i = j
-                    continue
+                current.append(ticks)
+                i = j
+                continue
 
             current.append(char)
             i += 1
