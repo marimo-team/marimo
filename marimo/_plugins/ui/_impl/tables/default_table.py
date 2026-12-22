@@ -418,10 +418,13 @@ class DefaultTableManager(TableManager[JsonTableData]):
 
         return list(seen)
 
-    def get_unique_column_values(self, column: str) -> list[str | int | float]:
-        return sorted(
-            self._as_table_manager().get_unique_column_values(column)
+    def get_unique_column_values(
+        self, column: str, *, limit: int | None = None
+    ) -> list[str | int | float]:
+        values = self._as_table_manager().get_unique_column_values(
+            column, limit=limit
         )
+        return sorted(values)
 
     def get_sample_values(self, column: str) -> list[Any]:
         return self._as_table_manager().get_sample_values(column)

@@ -261,6 +261,57 @@ def test_dataframe_downloads_transformed_geometry_as_complete_text(
     pd.testing.assert_frame_equal(source, original)
 
 
+@pytest.mark.parametrize("backend", ["polars", "duckdb", "ibis"])
+def test_lazy_filter_choices(
+    backend: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = {
+        "few values": ["b", None, "a", None] * 250,
+        "at_limit": [i // 2 for i in range(1000)],
+        "over_limit": [str(i // 2) for i in range(999)] + [None],
+        "many": range(1000),
+    }
+    if backend == "polars":
+        df = pytest.importorskip("polars").LazyFrame(data)
+    elif backend == "duckdb":
+        duckdb = pytest.importorskip("duckdb")
+        df = duckdb.from_arrow(pytest.importorskip("pyarrow").table(data))
+    else:
+        pytest.importorskip("duckdb")
+        df = pytest.importorskip("ibis").memtable(data)
+
+    subject = ui.dataframe(df)
+    collected: list[tuple[int, int]] = []
+    collect = nw.LazyFrame.collect
+
+    def track_collect(
+        frame: nw.LazyFrame[Any], *args: Any, **kwargs: Any
+    ) -> nw.DataFrame[Any]:
+        result = collect(frame, *args, **kwargs)
+        collected.append(result.shape)
+        return result
+
+    monkeypatch.setattr(nw.LazyFrame, "collect", track_collect)
+    assert subject._get_column_values(
+        GetColumnValuesArgs(column="few values")
+    ) == GetColumnValuesResponse(
+        values=[None, "a", "b"], too_many_values=False
+    )
+    assert subject._get_column_values(
+        GetColumnValuesArgs(column="at_limit")
+    ) == GetColumnValuesResponse(
+        values=sorted(range(500), key=str), too_many_values=False
+    )
+    for column in ("over_limit", "many"):
+        assert subject._get_column_values(
+            GetColumnValuesArgs(column=column)
+        ) == GetColumnValuesResponse(values=[], too_many_values=True)
+    assert collected == [(3, 1), (500, 1), (501, 1), (501, 1)]
+
+    all_values = subject._manager.get_unique_column_values("many")
+    assert sorted(all_values) == list(range(1000))
+
+
 @pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")
 class TestDataframes:
     @staticmethod
