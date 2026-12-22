@@ -405,10 +405,11 @@ class DisplayMathPreprocessor(preprocessors.Preprocessor):  # type: ignore[misc]
         if (
             (first or start > 0)
             and (last or end >= 0)
-            and (not before.strip() or LIST_MARKER_PATTERN.fullmatch(before))
+            and (before.isspace() or LIST_MARKER_PATTERN.fullmatch(before))
             and not after.strip()
             and "\n\n" not in match[1]
         ):
+            # Preserve the source until list indentation and code are resolved.
             return match[0]
         return f"\n\n$$\n{math}\n$$\n\n"
 

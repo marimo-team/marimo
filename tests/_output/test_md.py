@@ -1006,6 +1006,12 @@ def test_md_bracket_math_in_prose(text: str) -> None:
     assert "$" not in result
 
 
+def test_md_standalone_bracket_math_preserves_display_newlines() -> None:
+    assert _md(r"\[x\]", apply_markdown_class=False).text == snapshot(
+        '<marimo-tex class="arithmatex">||[\nx\n||]</marimo-tex>'
+    )
+
+
 def test_md_normalizes_rst_math_directives() -> None:
     result = _md(
         "For t > 0:\n\n.. math::\n\n    m_t = \\beta_1 \\cdot g_t",
