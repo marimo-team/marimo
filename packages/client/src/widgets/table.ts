@@ -86,6 +86,19 @@ export const FilterGroup: zod.ZodType<FilterGroup, FilterGroup> = zod.object({
 
 export type FilterGroupOutput = zod.output<typeof FilterGroup>;
 
+export const getRowIdsResponseErrorDefault = null;
+
+export const GetRowIdsResponse = zod.object({
+  row_ids: zod.array(zod.int()),
+  all_rows: zod.boolean(),
+  error: zod
+    .union([zod.string(), zod.null()])
+    .default(getRowIdsResponseErrorDefault),
+});
+
+export type GetRowIdsResponse = zod.input<typeof GetRowIdsResponse>;
+export type GetRowIdsResponseOutput = zod.output<typeof GetRowIdsResponse>;
+
 export const SortArgs = zod.object({
   by: zod.string(),
   descending: zod.boolean(),
@@ -127,6 +140,7 @@ export const searchTableResponseCellStylesDefault = null;
 export const searchTableResponseCellHoverTextsDefault = null;
 export const searchTableResponseRawDataDefault = null;
 export const searchTableResponseHasNextPageDefault = null;
+export const searchTableResponseRowIdsDefault = null;
 
 export const SearchTableResponse = zod.object({
   data: zod.string(),
@@ -155,6 +169,9 @@ export const SearchTableResponse = zod.object({
   has_next_page: zod
     .union([zod.boolean(), zod.null()])
     .default(searchTableResponseHasNextPageDefault),
+  row_ids: zod
+    .union([zod.array(zod.int()), zod.null()])
+    .default(searchTableResponseRowIdsDefault),
 });
 
 export type SearchTableResponse = zod.input<typeof SearchTableResponse>;
@@ -265,9 +282,23 @@ export const TableState = zod.object({
 export type TableState = zod.input<typeof TableState>;
 export type TableStateOutput = zod.output<typeof TableState>;
 
+export const tableViewArgsSearchDefault = null;
+
+export const TableViewArgs = zod.object({
+  search: zod
+    .union([SearchTableArgs, zod.null()])
+    .default(tableViewArgsSearchDefault),
+});
+
+export type TableViewArgs = zod.input<typeof TableViewArgs>;
+export type TableViewArgsOutput = zod.output<typeof TableViewArgs>;
+
 export const Table = {
   id: "marimo.ui.table.v1",
   config: TableConfig,
   state: TableState,
-  rpcs: { search: { args: SearchTableArgs, result: SearchTableResponse } },
+  rpcs: {
+    search: { args: SearchTableArgs, result: SearchTableResponse },
+    get_row_ids: { args: TableViewArgs, result: GetRowIdsResponse },
+  },
 } as const;

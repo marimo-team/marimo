@@ -50,6 +50,20 @@ class SearchTableResponse:
     # provided when format_mapping is applied.
     raw_data: str | None = None
     has_next_page: bool | None = None
+    # Source positions for reordered pages without a dataframe index column.
+    row_ids: list[int] | None = None
+
+
+@dataclass(kw_only=True)
+class TableViewArgs:
+    search: SearchTableArgs | None = None
+
+
+@dataclass
+class GetRowIdsResponse:
+    row_ids: list[int]
+    all_rows: bool
+    error: str | None = None
 
 
 TableConfig = TypedDict(
@@ -112,5 +126,8 @@ TABLE_CONTRACT = ModelContract(
     id="marimo.ui.table.v1",
     config=TableConfig,
     state=TableState,
-    rpcs={"search": RPC(args=SearchTableArgs, result=SearchTableResponse)},
+    rpcs={
+        "search": RPC(args=SearchTableArgs, result=SearchTableResponse),
+        "get_row_ids": RPC(args=TableViewArgs, result=GetRowIdsResponse),
+    },
 )

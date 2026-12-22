@@ -5021,6 +5021,63 @@ components:
     marimo-table.calculate_top_k_rows.input:
       type: object
       properties:
+        search:
+          anyOf:
+            - type: object
+              properties:
+                page_size:
+                  type: integer
+                  minimum: -9007199254740991
+                  maximum: 9007199254740991
+                page_number:
+                  type: integer
+                  minimum: -9007199254740991
+                  maximum: 9007199254740991
+                query:
+                  default: null
+                  type:
+                    - string
+                    - "null"
+                sort:
+                  default: null
+                  anyOf:
+                    - type: array
+                      items:
+                        type: object
+                        properties:
+                          by:
+                            type: string
+                          descending:
+                            type: boolean
+                        required:
+                          - by
+                          - descending
+                    - type: "null"
+                filters:
+                  default: null
+                  anyOf:
+                    - $ref: "#/components/schemas/marimo-table.calculate_top_k_rows.input.def.schema0"
+                    - type: "null"
+                limit:
+                  default: null
+                  anyOf:
+                    - type: integer
+                      minimum: -9007199254740991
+                      maximum: 9007199254740991
+                    - type: "null"
+                max_columns:
+                  default: inherit
+                  anyOf:
+                    - type: integer
+                      minimum: -9007199254740991
+                      maximum: 9007199254740991
+                    - type: string
+                      const: inherit
+                    - type: "null"
+              required:
+                - page_size
+                - page_number
+            - type: "null"
         column:
           type: string
         k:
@@ -5028,6 +5085,73 @@ components:
       required:
         - column
         - k
+    marimo-table.calculate_top_k_rows.input.def.schema0:
+      type: object
+      properties:
+        children:
+          type: array
+          items:
+            anyOf:
+              - type: object
+                properties:
+                  column_id:
+                    type: string
+                  operator:
+                    type: string
+                    enum:
+                      - ==
+                      - "!="
+                      - <
+                      - ">"
+                      - <=
+                      - ">="
+                      - is_true
+                      - is_false
+                      - is_null
+                      - is_not_null
+                      - equals
+                      - does_not_equal
+                      - contains
+                      - regex
+                      - starts_with
+                      - ends_with
+                      - in
+                      - not_in
+                      - between
+                      - is_empty
+                  type:
+                    default: condition
+                    title: Type
+                    type: string
+                    const: condition
+                  value:
+                    default: null
+                    anyOf:
+                      - {}
+                      - type: "null"
+                  negate:
+                    default: false
+                    type: boolean
+                required:
+                  - column_id
+                  - operator
+              - $ref: "#/components/schemas/marimo-table.calculate_top_k_rows.input.def.schema0"
+        type:
+          default: group
+          title: Type
+          type: string
+          const: group
+        operator:
+          default: and
+          type: string
+          enum:
+            - and
+            - or
+        negate:
+          default: false
+          type: boolean
+      required:
+        - children
     marimo-table.calculate_top_k_rows.output:
       type: object
       properties:
@@ -5068,8 +5192,132 @@ components:
             - json
             - parquet
             - tsv
+        search:
+          anyOf:
+            - type: object
+              properties:
+                page_size:
+                  type: integer
+                  minimum: -9007199254740991
+                  maximum: 9007199254740991
+                page_number:
+                  type: integer
+                  minimum: -9007199254740991
+                  maximum: 9007199254740991
+                query:
+                  default: null
+                  type:
+                    - string
+                    - "null"
+                sort:
+                  default: null
+                  anyOf:
+                    - type: array
+                      items:
+                        type: object
+                        properties:
+                          by:
+                            type: string
+                          descending:
+                            type: boolean
+                        required:
+                          - by
+                          - descending
+                    - type: "null"
+                filters:
+                  default: null
+                  anyOf:
+                    - $ref: "#/components/schemas/marimo-table.download_as.input.def.schema0"
+                    - type: "null"
+                limit:
+                  default: null
+                  anyOf:
+                    - type: integer
+                      minimum: -9007199254740991
+                      maximum: 9007199254740991
+                    - type: "null"
+                max_columns:
+                  default: inherit
+                  anyOf:
+                    - type: integer
+                      minimum: -9007199254740991
+                      maximum: 9007199254740991
+                    - type: string
+                      const: inherit
+                    - type: "null"
+              required:
+                - page_size
+                - page_number
+            - type: "null"
       required:
         - format
+    marimo-table.download_as.input.def.schema0:
+      type: object
+      properties:
+        children:
+          type: array
+          items:
+            anyOf:
+              - type: object
+                properties:
+                  column_id:
+                    type: string
+                  operator:
+                    type: string
+                    enum:
+                      - ==
+                      - "!="
+                      - <
+                      - ">"
+                      - <=
+                      - ">="
+                      - is_true
+                      - is_false
+                      - is_null
+                      - is_not_null
+                      - equals
+                      - does_not_equal
+                      - contains
+                      - regex
+                      - starts_with
+                      - ends_with
+                      - in
+                      - not_in
+                      - between
+                      - is_empty
+                  type:
+                    default: condition
+                    title: Type
+                    type: string
+                    const: condition
+                  value:
+                    default: null
+                    anyOf:
+                      - {}
+                      - type: "null"
+                  negate:
+                    default: false
+                    type: boolean
+                required:
+                  - column_id
+                  - operator
+              - $ref: "#/components/schemas/marimo-table.download_as.input.def.schema0"
+        type:
+          default: group
+          title: Type
+          type: string
+          const: group
+        operator:
+          default: and
+          type: string
+          enum:
+            - and
+            - or
+        negate:
+          default: false
+          type: boolean
+      required:
+        - children
     marimo-table.download_as.output:
       type: object
       properties:
@@ -5127,8 +5375,132 @@ components:
         format:
           type: string
           const: geojson
+        search:
+          anyOf:
+            - type: object
+              properties:
+                page_size:
+                  type: integer
+                  minimum: -9007199254740991
+                  maximum: 9007199254740991
+                page_number:
+                  type: integer
+                  minimum: -9007199254740991
+                  maximum: 9007199254740991
+                query:
+                  default: null
+                  type:
+                    - string
+                    - "null"
+                sort:
+                  default: null
+                  anyOf:
+                    - type: array
+                      items:
+                        type: object
+                        properties:
+                          by:
+                            type: string
+                          descending:
+                            type: boolean
+                        required:
+                          - by
+                          - descending
+                    - type: "null"
+                filters:
+                  default: null
+                  anyOf:
+                    - $ref: "#/components/schemas/marimo-table.download_geojson.input.def.schema0"
+                    - type: "null"
+                limit:
+                  default: null
+                  anyOf:
+                    - type: integer
+                      minimum: -9007199254740991
+                      maximum: 9007199254740991
+                    - type: "null"
+                max_columns:
+                  default: inherit
+                  anyOf:
+                    - type: integer
+                      minimum: -9007199254740991
+                      maximum: 9007199254740991
+                    - type: string
+                      const: inherit
+                    - type: "null"
+              required:
+                - page_size
+                - page_number
+            - type: "null"
       required:
         - format
+    marimo-table.download_geojson.input.def.schema0:
+      type: object
+      properties:
+        children:
+          type: array
+          items:
+            anyOf:
+              - type: object
+                properties:
+                  column_id:
+                    type: string
+                  operator:
+                    type: string
+                    enum:
+                      - ==
+                      - "!="
+                      - <
+                      - ">"
+                      - <=
+                      - ">="
+                      - is_true
+                      - is_false
+                      - is_null
+                      - is_not_null
+                      - equals
+                      - does_not_equal
+                      - contains
+                      - regex
+                      - starts_with
+                      - ends_with
+                      - in
+                      - not_in
+                      - between
+                      - is_empty
+                  type:
+                    default: condition
+                    title: Type
+                    type: string
+                    const: condition
+                  value:
+                    default: null
+                    anyOf:
+                      - {}
+                      - type: "null"
+                  negate:
+                    default: false
+                    type: boolean
+                required:
+                  - column_id
+                  - operator
+              - $ref: "#/components/schemas/marimo-table.download_geojson.input.def.schema0"
+        type:
+          default: group
+          title: Type
+          type: string
+          const: group
+        operator:
+          default: and
+          type: string
+          enum:
+            - and
+            - or
+        negate:
+          default: false
+          type: boolean
+      required:
+        - children
     marimo-table.download_geojson.output:
       type: object
       properties:
@@ -5170,8 +5542,132 @@ components:
         - filename
     marimo-table.get_column_summaries.input:
       type: object
-      properties: {}
+      properties:
+        search:
+          anyOf:
+            - type: object
+              properties:
+                page_size:
+                  type: integer
+                  minimum: -9007199254740991
+                  maximum: 9007199254740991
+                page_number:
+                  type: integer
+                  minimum: -9007199254740991
+                  maximum: 9007199254740991
+                query:
+                  default: null
+                  type:
+                    - string
+                    - "null"
+                sort:
+                  default: null
+                  anyOf:
+                    - type: array
+                      items:
+                        type: object
+                        properties:
+                          by:
+                            type: string
+                          descending:
+                            type: boolean
+                        required:
+                          - by
+                          - descending
+                    - type: "null"
+                filters:
+                  default: null
+                  anyOf:
+                    - $ref: "#/components/schemas/marimo-table.get_column_summaries.input.def.schema0"
+                    - type: "null"
+                limit:
+                  default: null
+                  anyOf:
+                    - type: integer
+                      minimum: -9007199254740991
+                      maximum: 9007199254740991
+                    - type: "null"
+                max_columns:
+                  default: inherit
+                  anyOf:
+                    - type: integer
+                      minimum: -9007199254740991
+                      maximum: 9007199254740991
+                    - type: string
+                      const: inherit
+                    - type: "null"
+              required:
+                - page_size
+                - page_number
+            - type: "null"
       additionalProperties: {}
+    marimo-table.get_column_summaries.input.def.schema0:
+      type: object
+      properties:
+        children:
+          type: array
+          items:
+            anyOf:
+              - type: object
+                properties:
+                  column_id:
+                    type: string
+                  operator:
+                    type: string
+                    enum:
+                      - ==
+                      - "!="
+                      - <
+                      - ">"
+                      - <=
+                      - ">="
+                      - is_true
+                      - is_false
+                      - is_null
+                      - is_not_null
+                      - equals
+                      - does_not_equal
+                      - contains
+                      - regex
+                      - starts_with
+                      - ends_with
+                      - in
+                      - not_in
+                      - between
+                      - is_empty
+                  type:
+                    default: condition
+                    title: Type
+                    type: string
+                    const: condition
+                  value:
+                    default: null
+                    anyOf:
+                      - {}
+                      - type: "null"
+                  negate:
+                    default: false
+                    type: boolean
+                required:
+                  - column_id
+                  - operator
+              - $ref: "#/components/schemas/marimo-table.get_column_summaries.input.def.schema0"
+        type:
+          default: group
+          title: Type
+          type: string
+          const: group
+        operator:
+          default: and
+          type: string
+          enum:
+            - and
+            - or
+        negate:
+          default: false
+          type: boolean
+      required:
+        - children
     marimo-table.get_column_summaries.output:
       type: object
       properties:
@@ -5327,8 +5823,132 @@ components:
         - show_charts
     marimo-table.get_data_url.input:
       type: object
-      properties: {}
+      properties:
+        search:
+          anyOf:
+            - type: object
+              properties:
+                page_size:
+                  type: integer
+                  minimum: -9007199254740991
+                  maximum: 9007199254740991
+                page_number:
+                  type: integer
+                  minimum: -9007199254740991
+                  maximum: 9007199254740991
+                query:
+                  default: null
+                  type:
+                    - string
+                    - "null"
+                sort:
+                  default: null
+                  anyOf:
+                    - type: array
+                      items:
+                        type: object
+                        properties:
+                          by:
+                            type: string
+                          descending:
+                            type: boolean
+                        required:
+                          - by
+                          - descending
+                    - type: "null"
+                filters:
+                  default: null
+                  anyOf:
+                    - $ref: "#/components/schemas/marimo-table.get_data_url.input.def.schema0"
+                    - type: "null"
+                limit:
+                  default: null
+                  anyOf:
+                    - type: integer
+                      minimum: -9007199254740991
+                      maximum: 9007199254740991
+                    - type: "null"
+                max_columns:
+                  default: inherit
+                  anyOf:
+                    - type: integer
+                      minimum: -9007199254740991
+                      maximum: 9007199254740991
+                    - type: string
+                      const: inherit
+                    - type: "null"
+              required:
+                - page_size
+                - page_number
+            - type: "null"
       additionalProperties: {}
+    marimo-table.get_data_url.input.def.schema0:
+      type: object
+      properties:
+        children:
+          type: array
+          items:
+            anyOf:
+              - type: object
+                properties:
+                  column_id:
+                    type: string
+                  operator:
+                    type: string
+                    enum:
+                      - ==
+                      - "!="
+                      - <
+                      - ">"
+                      - <=
+                      - ">="
+                      - is_true
+                      - is_false
+                      - is_null
+                      - is_not_null
+                      - equals
+                      - does_not_equal
+                      - contains
+                      - regex
+                      - starts_with
+                      - ends_with
+                      - in
+                      - not_in
+                      - between
+                      - is_empty
+                  type:
+                    default: condition
+                    title: Type
+                    type: string
+                    const: condition
+                  value:
+                    default: null
+                    anyOf:
+                      - {}
+                      - type: "null"
+                  negate:
+                    default: false
+                    type: boolean
+                required:
+                  - column_id
+                  - operator
+              - $ref: "#/components/schemas/marimo-table.get_data_url.input.def.schema0"
+        type:
+          default: group
+          title: Type
+          type: string
+          const: group
+        operator:
+          default: and
+          type: string
+          enum:
+            - and
+            - or
+        negate:
+          default: false
+          type: boolean
+      required:
+        - children
     marimo-table.get_data_url.output:
       type: object
       properties:
@@ -5418,8 +6038,132 @@ components:
         - formats
     marimo-table.get_row_ids.input:
       type: object
-      properties: {}
+      properties:
+        search:
+          anyOf:
+            - type: object
+              properties:
+                page_size:
+                  type: integer
+                  minimum: -9007199254740991
+                  maximum: 9007199254740991
+                page_number:
+                  type: integer
+                  minimum: -9007199254740991
+                  maximum: 9007199254740991
+                query:
+                  default: null
+                  type:
+                    - string
+                    - "null"
+                sort:
+                  default: null
+                  anyOf:
+                    - type: array
+                      items:
+                        type: object
+                        properties:
+                          by:
+                            type: string
+                          descending:
+                            type: boolean
+                        required:
+                          - by
+                          - descending
+                    - type: "null"
+                filters:
+                  default: null
+                  anyOf:
+                    - $ref: "#/components/schemas/marimo-table.get_row_ids.input.def.schema0"
+                    - type: "null"
+                limit:
+                  default: null
+                  anyOf:
+                    - type: integer
+                      minimum: -9007199254740991
+                      maximum: 9007199254740991
+                    - type: "null"
+                max_columns:
+                  default: inherit
+                  anyOf:
+                    - type: integer
+                      minimum: -9007199254740991
+                      maximum: 9007199254740991
+                    - type: string
+                      const: inherit
+                    - type: "null"
+              required:
+                - page_size
+                - page_number
+            - type: "null"
       additionalProperties: {}
+    marimo-table.get_row_ids.input.def.schema0:
+      type: object
+      properties:
+        children:
+          type: array
+          items:
+            anyOf:
+              - type: object
+                properties:
+                  column_id:
+                    type: string
+                  operator:
+                    type: string
+                    enum:
+                      - ==
+                      - "!="
+                      - <
+                      - ">"
+                      - <=
+                      - ">="
+                      - is_true
+                      - is_false
+                      - is_null
+                      - is_not_null
+                      - equals
+                      - does_not_equal
+                      - contains
+                      - regex
+                      - starts_with
+                      - ends_with
+                      - in
+                      - not_in
+                      - between
+                      - is_empty
+                  type:
+                    default: condition
+                    title: Type
+                    type: string
+                    const: condition
+                  value:
+                    default: null
+                    anyOf:
+                      - {}
+                      - type: "null"
+                  negate:
+                    default: false
+                    type: boolean
+                required:
+                  - column_id
+                  - operator
+              - $ref: "#/components/schemas/marimo-table.get_row_ids.input.def.schema0"
+        type:
+          default: group
+          title: Type
+          type: string
+          const: group
+        operator:
+          default: and
+          type: string
+          enum:
+            - and
+            - or
+        negate:
+          default: false
+          type: boolean
+      required:
+        - children
     marimo-table.get_row_ids.output:
       type: object
       properties:
@@ -5439,7 +6183,131 @@ components:
         - error
     marimo-table.get_size_bytes.input:
       type: object
-      properties: {}
+      properties:
+        search:
+          anyOf:
+            - type: object
+              properties:
+                page_size:
+                  type: integer
+                  minimum: -9007199254740991
+                  maximum: 9007199254740991
+                page_number:
+                  type: integer
+                  minimum: -9007199254740991
+                  maximum: 9007199254740991
+                query:
+                  default: null
+                  type:
+                    - string
+                    - "null"
+                sort:
+                  default: null
+                  anyOf:
+                    - type: array
+                      items:
+                        type: object
+                        properties:
+                          by:
+                            type: string
+                          descending:
+                            type: boolean
+                        required:
+                          - by
+                          - descending
+                    - type: "null"
+                filters:
+                  default: null
+                  anyOf:
+                    - $ref: "#/components/schemas/marimo-table.get_size_bytes.input.def.schema0"
+                    - type: "null"
+                limit:
+                  default: null
+                  anyOf:
+                    - type: integer
+                      minimum: -9007199254740991
+                      maximum: 9007199254740991
+                    - type: "null"
+                max_columns:
+                  default: inherit
+                  anyOf:
+                    - type: integer
+                      minimum: -9007199254740991
+                      maximum: 9007199254740991
+                    - type: string
+                      const: inherit
+                    - type: "null"
+              required:
+                - page_size
+                - page_number
+            - type: "null"
+    marimo-table.get_size_bytes.input.def.schema0:
+      type: object
+      properties:
+        children:
+          type: array
+          items:
+            anyOf:
+              - type: object
+                properties:
+                  column_id:
+                    type: string
+                  operator:
+                    type: string
+                    enum:
+                      - ==
+                      - "!="
+                      - <
+                      - ">"
+                      - <=
+                      - ">="
+                      - is_true
+                      - is_false
+                      - is_null
+                      - is_not_null
+                      - equals
+                      - does_not_equal
+                      - contains
+                      - regex
+                      - starts_with
+                      - ends_with
+                      - in
+                      - not_in
+                      - between
+                      - is_empty
+                  type:
+                    default: condition
+                    title: Type
+                    type: string
+                    const: condition
+                  value:
+                    default: null
+                    anyOf:
+                      - {}
+                      - type: "null"
+                  negate:
+                    default: false
+                    type: boolean
+                required:
+                  - column_id
+                  - operator
+              - $ref: "#/components/schemas/marimo-table.get_size_bytes.input.def.schema0"
+        type:
+          default: group
+          title: Type
+          type: string
+          const: group
+        operator:
+          default: and
+          type: string
+          enum:
+            - and
+            - or
+        negate:
+          default: false
+          type: boolean
+      required:
+        - children
     marimo-table.get_size_bytes.output:
       type: object
       properties:
@@ -5450,10 +6318,134 @@ components:
     marimo-table.preview_column.input:
       type: object
       properties:
+        search:
+          anyOf:
+            - type: object
+              properties:
+                page_size:
+                  type: integer
+                  minimum: -9007199254740991
+                  maximum: 9007199254740991
+                page_number:
+                  type: integer
+                  minimum: -9007199254740991
+                  maximum: 9007199254740991
+                query:
+                  default: null
+                  type:
+                    - string
+                    - "null"
+                sort:
+                  default: null
+                  anyOf:
+                    - type: array
+                      items:
+                        type: object
+                        properties:
+                          by:
+                            type: string
+                          descending:
+                            type: boolean
+                        required:
+                          - by
+                          - descending
+                    - type: "null"
+                filters:
+                  default: null
+                  anyOf:
+                    - $ref: "#/components/schemas/marimo-table.preview_column.input.def.schema0"
+                    - type: "null"
+                limit:
+                  default: null
+                  anyOf:
+                    - type: integer
+                      minimum: -9007199254740991
+                      maximum: 9007199254740991
+                    - type: "null"
+                max_columns:
+                  default: inherit
+                  anyOf:
+                    - type: integer
+                      minimum: -9007199254740991
+                      maximum: 9007199254740991
+                    - type: string
+                      const: inherit
+                    - type: "null"
+              required:
+                - page_size
+                - page_number
+            - type: "null"
         column:
           type: string
       required:
         - column
+    marimo-table.preview_column.input.def.schema0:
+      type: object
+      properties:
+        children:
+          type: array
+          items:
+            anyOf:
+              - type: object
+                properties:
+                  column_id:
+                    type: string
+                  operator:
+                    type: string
+                    enum:
+                      - ==
+                      - "!="
+                      - <
+                      - ">"
+                      - <=
+                      - ">="
+                      - is_true
+                      - is_false
+                      - is_null
+                      - is_not_null
+                      - equals
+                      - does_not_equal
+                      - contains
+                      - regex
+                      - starts_with
+                      - ends_with
+                      - in
+                      - not_in
+                      - between
+                      - is_empty
+                  type:
+                    default: condition
+                    title: Type
+                    type: string
+                    const: condition
+                  value:
+                    default: null
+                    anyOf:
+                      - {}
+                      - type: "null"
+                  negate:
+                    default: false
+                    type: boolean
+                required:
+                  - column_id
+                  - operator
+              - $ref: "#/components/schemas/marimo-table.preview_column.input.def.schema0"
+        type:
+          default: group
+          title: Type
+          type: string
+          const: group
+        operator:
+          default: and
+          type: string
+          enum:
+            - and
+            - or
+        negate:
+          default: false
+          type: boolean
+      required:
+        - children
     marimo-table.preview_column.output:
       type: object
       properties:

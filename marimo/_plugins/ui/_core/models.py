@@ -25,7 +25,6 @@ if TYPE_CHECKING:
     from marimo._plugins.core.web_component import JSONType
     from marimo._plugins.ui._contracts.model import ModelContract
     from marimo._plugins.ui._core.ui_element import UIElement
-    from marimo._plugins.ui._impl.input import slider
     from marimo._runtime.commands import WriteModelCommand
     from marimo._types.ids import CellId_t
 
@@ -147,18 +146,19 @@ class WidgetModels:
 
     def resolve(
         self, write: WriteModelCommand
-    ) -> tuple[slider, CellId_t, int | float]:
+    ) -> tuple[UIElement[Any, Any], CellId_t, JSONType]:
         from marimo._plugins.ui._impl.input import slider
+        from marimo._plugins.ui._impl.table import table
 
         element = self._live.get(write.model_id)
-        if not isinstance(element, slider):
+        if not isinstance(element, (slider, table)) or element._is_clone:
             raise ValueError("This model does not accept writes")
         registration = self._known[write.model_id]
         if registration.config.get("disabled"):
             raise ValueError("The slider is disabled")
         if write.state.keys() != {"value"}:
-            raise ValueError("Expected only the slider value")
-        state = msgspec.convert(write.state, type=element._contract.state)
+            raise ValueError("Expected only the widget value")
+        state = msgspec.convert(write.state, type=registration.contract.state)
         element._validate_model_value(state["value"])
         return element, registration.cell_id, state["value"]
 

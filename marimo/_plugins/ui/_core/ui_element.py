@@ -118,6 +118,7 @@ class UIElement(Html, Generic[S, T]):
 
     _value_frontend: S
     _value: T
+    _ctx: RuntimeContext | None = None
     _is_clone: bool = False
     _contract: ClassVar[ModelContract[Any, Any] | None] = None
 
@@ -228,7 +229,6 @@ class UIElement(Html, Generic[S, T]):
         except (ids.NoIDProviderException, ContextNotInitializedError):
             self._id = UIElementId(self._random_id)
 
-        self._ctx: RuntimeContext | None
         try:
             # cache the context in case the UI element is constructed
             # in a nested context -- so that if the UI element is accessed
@@ -292,6 +292,8 @@ class UIElement(Html, Generic[S, T]):
             and models.register(self, config)
         ):
             marker = f" data-model-id='{self._random_id}'"
+            if self._is_clone:
+                marker += " data-model-clone='true'"
         text = (
             f"<marimo-ui-element object-id='{self._id}' "
             + f"random-id='{self._random_id}'{marker}>"
