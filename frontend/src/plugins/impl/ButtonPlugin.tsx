@@ -25,6 +25,7 @@ function disableLabelControls(node: DOMNode) {
   if (!(node instanceof Element)) {
     return;
   }
+  delete node.attribs.tabindex;
   if (node.name === "a") {
     delete node.attribs.href;
     delete node.attribs["xlink:href"];

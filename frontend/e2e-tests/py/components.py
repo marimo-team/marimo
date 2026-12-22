@@ -129,7 +129,8 @@ def __(file_area, file_area_single, file_button, mo):
         elif value == "disabled-buttons":
             return mo.hstack([
                 mo.ui.button(
-                    label="<div data-tooltip='Missing input'><a href='#submit'>Submit</a></div>",
+                    label="<div data-tooltip='Missing input'>"
+                    "<a href='#submit' tabindex='0'>Submit</a></div>",
                     disabled=True,
                 ),
                 mo.ui.button(label="Save", tooltip="Read only", disabled=True),
