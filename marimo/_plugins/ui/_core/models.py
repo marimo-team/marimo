@@ -1,0 +1,168 @@
+# Copyright 2026 Marimo. All rights reserved.
+"""Kernel ownership of widget models in the native editor."""
+
+from __future__ import annotations
+
+import re
+import weakref
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+import msgspec
+
+from marimo._core import protocol
+from marimo._messaging.msgspec_encoder import encode_json_bytes
+from marimo._messaging.notification import (
+    ModelPatchedNotification,
+    ModelPublishedNotification,
+    ModelRemovedNotification,
+    ModelWriteResultNotification,
+)
+from marimo._messaging.notification_utils import broadcast_notification
+from marimo._runtime.context import get_context
+
+if TYPE_CHECKING:
+    from marimo._plugins.core.web_component import JSONType
+    from marimo._plugins.ui._core.ui_element import UIElement
+    from marimo._plugins.ui._impl.input import slider
+    from marimo._runtime.commands import WriteModelCommand
+    from marimo._types.ids import CellId_t
+
+_MODEL_ID = re.compile(
+    r"""data-model-id=(?:['"]|&#x27;|&#39;|&quot;)([a-f0-9-]+)"""
+)
+
+
+@dataclass
+class _Registration:
+    element: weakref.ref[slider]
+    cell_id: CellId_t
+    config: dict[str, protocol.JsonValue]
+
+
+class WidgetModels:
+    """Keep models live while a cell displays or binds their widgets."""
+
+    def __init__(self) -> None:
+        # A cached widget can reappear after its last view disappears.
+        self._known: dict[protocol.ModelId, _Registration] = {}
+        self._created: list[slider] = []
+        self._live: dict[protocol.ModelId, slider] = {}
+        self._outputs: dict[CellId_t, set[protocol.ModelId]] = {}
+
+    def register(
+        self, element: UIElement[Any, Any], config: dict[str, JSONType]
+    ) -> bool:
+        from marimo._plugins.ui._impl.input import slider
+
+        if not isinstance(element, slider):
+            return False
+        cell_id = get_context().cell_id
+        assert cell_id is not None
+        # An f-string can drop the last Python reference before display.
+        self._created.append(element)
+        self._known[protocol.ModelId(element._random_id)] = _Registration(
+            weakref.ref(element),
+            cell_id,
+            msgspec.json.decode(encode_json_bytes(config)),
+        )
+        return True
+
+    def display(self, cell_id: CellId_t, data: str) -> None:
+        self.invalidate(cell_id)
+        if not self._known or "data-model-id" not in data:
+            return
+        models = set[protocol.ModelId]()
+        for token in _MODEL_ID.findall(data):
+            model_id = protocol.ModelId(token)
+            if model_id in self._known:
+                models.add(model_id)
+                self._publish(model_id)
+        if models:
+            self._outputs[cell_id] = models
+
+    def _publish(self, model_id: protocol.ModelId) -> None:
+        if model_id in self._live:
+            return
+        registration = self._known[model_id]
+        element = registration.element()
+        if element is None:
+            return
+        self._live[model_id] = element
+        broadcast_notification(
+            ModelPublishedNotification(
+                model=protocol.Model(
+                    id=model_id,
+                    contract=element._contract.id,
+                    config=registration.config,
+                    state={"value": element._value_frontend},
+                ),
+            )
+        )
+
+    def invalidate(self, cell_id: CellId_t) -> None:
+        self._outputs.pop(cell_id, None)
+
+    def finish(self) -> None:
+        """Remove unused models after all cells in the command have run."""
+        if not self._known:
+            return
+        self._created.clear()
+        ctx = get_context()
+        bound = {id(ctx.globals.get(name)) for name in ctx.graph.definitions}
+        visible = {
+            model_id
+            for cell_id, models in self._outputs.items()
+            if (cell := ctx.graph.cells.get(cell_id)) is not None
+            and not cell.stale
+            for model_id in models
+        }
+        for model_id, registration in list(self._known.items()):
+            element = registration.element()
+            if element is None:
+                del self._known[model_id]
+            elif id(element) in bound or model_id in visible:
+                self._publish(model_id)
+            elif self._live.pop(model_id, None) is not None:
+                broadcast_notification(
+                    ModelRemovedNotification(model_id=model_id)
+                )
+
+    def resolve(
+        self, write: WriteModelCommand
+    ) -> tuple[slider, CellId_t, int | float]:
+        element = self._live.get(write.model_id)
+        if element is None:
+            raise ValueError("The slider is no longer available")
+        registration = self._known[write.model_id]
+        if registration.config.get("disabled"):
+            raise ValueError("The slider is disabled")
+        if write.state.keys() != {"value"}:
+            raise ValueError("Expected only the slider value")
+        state = msgspec.convert(write.state, type=element._contract.state)
+        element._validate_model_value(state["value"])
+        return element, registration.cell_id, state["value"]
+
+    def report_value(
+        self, element: UIElement[Any, Any], write_id: str | None
+    ) -> None:
+        model_id = protocol.ModelId(element._random_id)
+        widget = self._live.get(model_id)
+        if widget is None:
+            return
+        state: dict[str, protocol.JsonValue] = {
+            "value": widget._value_frontend
+        }
+        if write_id is not None:
+            broadcast_notification(
+                ModelWriteResultNotification(
+                    write_id=write_id,
+                    result=protocol.ModelWriteResponse(state=state),
+                )
+            )
+        else:
+            broadcast_notification(
+                ModelPatchedNotification(
+                    patch=protocol.ModelPatch(id=model_id, state=state),
+                )
+            )

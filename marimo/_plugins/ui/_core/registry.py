@@ -13,13 +13,16 @@ from marimo._types.ids import CellId_t, UIElementId
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
+    from marimo._plugins.ui._core.models import WidgetModels
+
 T = TypeVar("T")
 
 LensValue: TypeAlias = T | dict[str, "LensValue[T]"]
 
 
 class UIElementRegistry:
-    def __init__(self) -> None:
+    def __init__(self, *, models: WidgetModels | None = None) -> None:
+        self.models = models
         # mapping from object id to UIElement object that has that id
         self._objects: dict[UIElementId, weakref.ref[UIElement[Any, Any]]] = {}
         # mapping from object id to set of names that are bound to it

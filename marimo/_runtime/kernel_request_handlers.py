@@ -20,6 +20,7 @@ from marimo._messaging.notebook.outputs import notebook_outputs_context
 from marimo._messaging.notification import (
     CompletedRunNotification,
     FunctionCallResultNotification,
+    ModelWriteResultNotification,
 )
 from marimo._messaging.notification_utils import broadcast_notification
 from marimo._plugins.ui._impl.anywidget.init import WIDGET_COMM_MANAGER
@@ -42,8 +43,9 @@ from marimo._runtime.commands import (
     UpdateCellConfigCommand,
     UpdateUIElementCommand,
     UpdateUserConfigCommand,
+    WriteModelCommand,
 )
-from marimo._runtime.context import safe_get_context
+from marimo._runtime.context import get_context, safe_get_context
 from marimo._runtime.context.kernel_context import KernelRuntimeContext
 from marimo._runtime.redirect_streams import stdin_context
 from marimo._types.ids import UIElementId
@@ -100,6 +102,7 @@ class KernelRequestHandlers:
             UpdateUIElementCommand, self._handle_set_ui_element_value
         )
         router.register(ModelCommand, self._handle_receive_model_message)
+        router.register(WriteModelCommand, self._handle_write_model)
         router.register(UpdateUserConfigCommand, self._handle_set_user_config)
         router.register(
             UpdateAgentAttachmentsCommand, self._handle_agent_attachments
@@ -113,6 +116,11 @@ class KernelRequestHandlers:
         parent = _COMMAND_CYCLE.get()
         owner = asyncio.current_task()
         runtime_context = safe_get_context()
+        models = (
+            runtime_context.ui_element_registry.models
+            if runtime_context is not None
+            else None
+        )
         scheduler = (
             runtime_context.active_scheduler
             if isinstance(runtime_context, KernelRuntimeContext)
@@ -151,6 +159,8 @@ class KernelRequestHandlers:
                 finally:
                     if not nested:
                         cycle.active = False
+                        if models is not None:
+                            models.finish()
                         self._kernel.stream.flush_console()
                         broadcast_notification(
                             CompletedRunNotification(
@@ -256,6 +266,35 @@ class KernelRequestHandlers:
         with self._run_context(), http_request_context(request.request):
             await self._kernel.set_ui_element_value(
                 request, notify_frontend=False
+            )
+
+    async def _handle_write_model(self, request: WriteModelCommand) -> None:
+        with (
+            self._run_context(request.write_id),
+            http_request_context(request.request),
+        ):
+            models = get_context().ui_element_registry.models
+            try:
+                if models is None:
+                    raise ValueError(
+                        "This kernel does not support model writes"
+                    )
+                element, cell_id, value = models.resolve(request)
+            except ValueError as exc:
+                broadcast_notification(
+                    ModelWriteResultNotification(
+                        write_id=request.write_id, result=str(exc)
+                    )
+                )
+                return
+            if value == element._value_frontend:
+                models.report_value(element, request.write_id)
+                return
+            await self._kernel.apply_ui_updates(
+                [(element, cell_id, value)],
+                set(),
+                notify_frontend=False,
+                write_id=request.write_id,
             )
 
     async def _handle_pdb_request(self, request: DebugCellCommand) -> None:

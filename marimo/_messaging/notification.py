@@ -18,7 +18,14 @@ import msgspec
 from marimo import _loggers as loggers
 from marimo._ast.app_config import _AppConfig
 from marimo._ast.cell import RuntimeStateType
-from marimo._core.protocol import Revision
+from marimo._core.protocol import (
+    Model,
+    ModelId,
+    ModelPatch,
+    ModelWriteResponse,
+    Revision,
+    RunId,
+)
 from marimo._data._external_storage.models import (
     StorageEntry,
     StorageNamespace,
@@ -85,6 +92,35 @@ class Notification(msgspec.Struct, tag_field="op"):
     """
 
     name: ClassVar[str]
+
+
+def _current_run_id() -> RunId | None:
+    run_id = RUN_ID_CTX.get(None)
+    return RunId(run_id) if run_id else None
+
+
+class ModelPublishedNotification(Notification, tag="model-published"):
+    name: ClassVar[str] = "model-published"
+    model: Model
+    run_id: RunId | None = msgspec.field(default_factory=_current_run_id)
+
+
+class ModelRemovedNotification(Notification, tag="model-removed"):
+    name: ClassVar[str] = "model-removed"
+    model_id: ModelId
+    run_id: RunId | None = msgspec.field(default_factory=_current_run_id)
+
+
+class ModelPatchedNotification(Notification, tag="model-patched"):
+    name: ClassVar[str] = "model-patched"
+    patch: ModelPatch
+    run_id: RunId | None = msgspec.field(default_factory=_current_run_id)
+
+
+class ModelWriteResultNotification(Notification, tag="model-write-result"):
+    name: ClassVar[str] = "model-write-result"
+    write_id: str
+    result: ModelWriteResponse | str
 
 
 class ExecutionNotification(Notification, tag="execution"):
@@ -1196,6 +1232,10 @@ NotificationMessage = (
     | CompletedRunNotification
     | CellNotification
     | ExecutionNotification
+    | ModelPublishedNotification
+    | ModelRemovedNotification
+    | ModelPatchedNotification
+    | ModelWriteResultNotification
     | InterruptedNotification
     | VariablesNotification
     | VariableValuesNotification

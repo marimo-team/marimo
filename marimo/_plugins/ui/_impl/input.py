@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import dataclasses
+import math
 import sys
 import traceback
 from collections.abc import Callable, Iterable, Sequence
@@ -380,6 +381,15 @@ class slider(UIElement[Numeric, Numeric]):
             )
         label = kwargs.pop("label", info.label)
         return slider(start=start, stop=stop, label=label, **kwargs)
+
+    def _validate_model_value(self, value: Numeric) -> None:
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ValueError("Expected a finite slider value")
+        if self._mapping is not None:
+            if value not in self._mapping:
+                raise ValueError("Invalid slider step index")
+        elif not self.start <= value <= self.stop:
+            raise ValueError("Slider value out of bounds")
 
     def _convert_value(self, value: Numeric) -> Numeric:
         if self._mapping is not None:

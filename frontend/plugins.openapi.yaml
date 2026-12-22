@@ -4671,33 +4671,49 @@ components:
     marimo-slider.data:
       type: object
       properties:
-        initialValue:
-          type: number
+        debounce:
+          default: false
+          type: boolean
+        disabled:
+          type: boolean
         label:
           type:
             - string
             - "null"
-        start:
-          type: number
-        stop:
-          type: number
-        step:
-          type: number
-        steps:
-          anyOf:
-            - type: array
-              items:
-                type: number
-            - type: "null"
-        debounce:
-          default: false
-          type: boolean
         orientation:
           default: horizontal
           type: string
           enum:
             - horizontal
             - vertical
+        start:
+          anyOf:
+            - type: integer
+              minimum: -9007199254740991
+              maximum: 9007199254740991
+            - type: number
+        step:
+          anyOf:
+            - type: integer
+              minimum: -9007199254740991
+              maximum: 9007199254740991
+            - type: number
+        steps:
+          anyOf:
+            - type: array
+              items:
+                anyOf:
+                  - type: integer
+                    minimum: -9007199254740991
+                    maximum: 9007199254740991
+                  - type: number
+            - type: "null"
+        stop:
+          anyOf:
+            - type: integer
+              minimum: -9007199254740991
+              maximum: 9007199254740991
+            - type: number
         showValue:
           default: false
           type: boolean
@@ -4707,14 +4723,18 @@ components:
         includeInput:
           default: false
           type: boolean
-        disabled:
-          type: boolean
+        initialValue:
+          anyOf:
+            - type: integer
+              minimum: -9007199254740991
+              maximum: 9007199254740991
+            - type: number
       required:
-        - initialValue
         - label
         - start
-        - stop
         - steps
+        - stop
+        - initialValue
     marimo-stat.data:
       type: object
       properties:

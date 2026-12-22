@@ -1,0 +1,156 @@
+# Copyright 2026 Marimo. All rights reserved.
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import pytest
+
+from marimo._core import protocol
+from marimo._messaging.notification import (
+    ModelPatchedNotification,
+    ModelPublishedNotification,
+    ModelRemovedNotification,
+    ModelWriteResultNotification,
+)
+from marimo._runtime.commands import (
+    ExecuteCellCommand,
+    ExecuteCellsCommand,
+    UpdateUIElementCommand,
+    WriteModelCommand,
+)
+from marimo._types.ids import CellId_t
+from tests._runtime._helpers.factories import default_app_metadata
+from tests._runtime._helpers.session import mocked_kernel_session
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from tests._runtime._helpers.session import TestKernel
+
+
+@pytest.fixture
+def editor() -> Iterator[TestKernel]:
+    with mocked_kernel_session(
+        app_metadata=default_app_metadata(publish_widget_models=True)
+    ) as tk:
+        yield tk
+
+
+def command(code: str, cell: str = "widget") -> ExecuteCellsCommand:
+    return ExecuteCellsCommand(
+        execution_requests=[
+            ExecuteCellCommand(cell_id=CellId_t(cell), code=code)
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        "mo.vstack([mo.ui.slider(0, 10)])",
+        "mo.md(f'{mo.ui.slider(0, 10)}')",
+    ],
+)
+async def test_layout_retains_unnamed_slider(
+    editor: TestKernel, output: str
+) -> None:
+    await editor.kernel.handle_message(
+        command("import marimo as mo\n" + output)
+    )
+    [model] = [
+        op.model
+        for op in editor.stream.operations
+        if isinstance(op, ModelPublishedNotification)
+    ]
+    assert not any(
+        isinstance(op, ModelRemovedNotification)
+        for op in editor.stream.operations
+    )
+    await editor.kernel.handle_message(command("42"))
+    assert [
+        op.model_id
+        for op in editor.stream.operations
+        if isinstance(op, ModelRemovedNotification)
+    ] == [model.id]
+
+
+async def test_only_standalone_sliders_use_models(editor: TestKernel) -> None:
+    await editor.kernel.handle_message(
+        command(
+            "import marimo as mo\n"
+            "s = mo.ui.slider(0, 10)\n"
+            "a = mo.ui.array([s])\n"
+            "f = s.form()\ns"
+        )
+    )
+    s = editor.kernel.globals["s"]
+    assert "data-model-id" in s.text
+    assert "data-model-id" not in editor.kernel.globals["a"][0].text
+    assert "data-model-id" not in editor.kernel.globals["f"].element.text
+    await editor.kernel.handle_message(
+        UpdateUIElementCommand(object_ids=[s._id], values=[5])
+    )
+    [patch] = [
+        op.patch
+        for op in editor.stream.operations
+        if isinstance(op, ModelPatchedNotification)
+    ]
+    assert (patch.id, patch.state) == (s._random_id, {"value": 5})
+
+
+@pytest.mark.parametrize(
+    ("args", "state"),
+    [
+        ("steps=[1, 3, 6]", {"value": 1.5}),
+        ("0, 10", {"value": False}),
+        ("0, 10", {"value": 2, "extra": 3}),
+        ("0, 10", {"value": 11}),
+        ("0, 10, disabled=True", {"value": 2}),
+    ],
+)
+async def test_rejected_write_preserves_slider(
+    editor: TestKernel, args: str, state: dict[str, protocol.JsonValue]
+) -> None:
+    await editor.kernel.handle_message(
+        command(f"import marimo as mo\ns = mo.ui.slider({args})")
+    )
+    s = editor.kernel.globals["s"]
+    await editor.kernel.handle_message(
+        WriteModelCommand(
+            write_id="test", model_id=s._random_id, state=state, request=None
+        )
+    )
+    [reply] = [
+        op
+        for op in editor.stream.operations
+        if isinstance(op, ModelWriteResultNotification)
+    ]
+    assert isinstance(reply.result, str)
+    assert s._value_frontend == 0
+
+
+async def test_private_cache_does_not_own_a_model(editor: TestKernel) -> None:
+    await editor.kernel.handle_message(
+        command(
+            "import functools, marimo as mo\n"
+            "@functools.cache\n"
+            "def cached(): return mo.ui.slider(0, 10)",
+            cell="factory",
+        )
+    )
+    show = command("s = cached()")
+    await editor.kernel.handle_message(show)
+    model_id = editor.kernel.globals["s"]._random_id
+    await editor.kernel.handle_message(show)
+    assert not any(
+        isinstance(op, ModelRemovedNotification)
+        for op in editor.stream.operations
+    )
+    await editor.kernel.handle_message(command("42"))
+    await editor.kernel.handle_message(show)
+    assert [
+        op.name
+        for op in editor.stream.operations
+        if op.name.startswith("model-")
+    ] == ["model-published", "model-removed", "model-published"]
+    assert editor.kernel.globals["s"]._random_id == model_id

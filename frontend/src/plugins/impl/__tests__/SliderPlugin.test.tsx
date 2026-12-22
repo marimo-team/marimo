@@ -1,6 +1,8 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import { Slider } from "@marimo-team/client/widgets/slider";
 import { act, fireEvent, render } from "@testing-library/react";
+import { Provider } from "jotai";
 import {
   afterEach,
   beforeEach,
@@ -12,6 +14,7 @@ import {
 } from "vitest";
 import type { z } from "zod";
 import { SetupMocks } from "@/__mocks__/common";
+import { mockModel } from "@/__mocks__/model";
 import { initialModeAtom } from "@/core/mode";
 import { store } from "@/core/state/jotai";
 import type { IPluginProps, Setter } from "../../types";
@@ -91,9 +94,7 @@ describe("SliderPlugin", () => {
     };
   };
 
-  // When `steps` are provided, the slider works in *index* space: `value`,
-  // `start`, `stop` and `step` are all indices into the `steps` array, while
-  // the editable input shows/accepts the actual step values.
+  // The wire value is an index. The input displays the corresponding step.
   const createStepsProps = ({
     steps,
     valueIndex,
@@ -102,28 +103,21 @@ describe("SliderPlugin", () => {
     steps: number[];
     valueIndex: number;
     setValue: Mock<Setter<number>>;
-  }): IPluginProps<
-    number,
-    z.infer<typeof SliderPlugin.prototype.validator>
-  > => {
-    return {
-      host: document.createElement("div"),
-      value: valueIndex,
+  }) => {
+    const props = createProps({
+      debounce: false,
+      includeInput: true,
       setValue,
+    });
+    return {
+      ...props,
+      value: valueIndex,
       data: {
+        ...props.data,
         initialValue: valueIndex,
-        start: 0,
         stop: steps.length - 1,
-        step: 1,
-        label: "Test Slider",
-        debounce: false,
-        orientation: "horizontal" as const,
-        showValue: false,
-        fullWidth: false,
-        includeInput: true,
         steps,
       },
-      functions: {},
     };
   };
 
@@ -133,6 +127,139 @@ describe("SliderPlugin", () => {
       fireEvent.blur(input);
     });
   };
+
+  function accepted(value: number) {
+    return { status: 200, body: { state: { value } } };
+  }
+
+  function modelViews() {
+    const model = mockModel({
+      id: "m",
+      contract: Slider.id,
+      config: {
+        start: 0,
+        stop: 3,
+        steps: [1, 3, 6, 10],
+        step: 1,
+        label: null,
+        "show-value": true,
+      },
+      state: { value: 0 },
+    });
+    const connected = (ready: boolean) => act(() => model.connected(ready));
+    const publish = (value: number) => act(() => model.publish({ value }));
+    const plugin = new SliderPlugin();
+    const setValue = vi.fn();
+    const view = () => {
+      const props = createProps({
+        debounce: false,
+        includeInput: false,
+        setValue,
+      });
+      const wrapper = document.createElement("marimo-ui-element");
+      wrapper.dataset.modelId = model.id;
+      wrapper.append(props.host);
+      return plugin.render(props);
+    };
+    const { getAllByRole, getAllByText } = render(
+      <Provider store={model.store}>
+        <div>{view()}</div>
+        <div>{view()}</div>
+      </Provider>,
+    );
+    const buttons = () => getAllByRole("button", { name: "Slider change" });
+    const expectBoth = (text: string) =>
+      expect(getAllByText(text)).toHaveLength(2);
+    const reset = () => act(model.reset);
+    return {
+      send: model.send,
+      reply: model.reply,
+      buttons,
+      expectBoth,
+      publish,
+      reset,
+      connected,
+      setValue,
+    };
+  }
+
+  it("shares step indices across views and submits only the latest queued edit", async () => {
+    const { send, reply, buttons, expectBoth, publish, setValue } =
+      modelViews();
+    send.mockResolvedValueOnce(accepted(3));
+    expectBoth("1");
+    fireEvent.click(buttons()[0]);
+    expectBoth("3");
+    fireEvent.click(buttons()[1]);
+    fireEvent.click(buttons()[0]);
+    expectBoth("10");
+    expect(send).toHaveBeenCalledOnce();
+    publish(1);
+    expectBoth("10");
+    await act(async () => reply.resolve(accepted(1)));
+    expect(send.mock.calls.map(([call]) => call.body)).toEqual([
+      { state: { value: 1 } },
+      { state: { value: 3 } },
+    ]);
+    expectBoth("10");
+    publish(3);
+    publish(2);
+    expectBoth("6");
+    expect(setValue).not.toHaveBeenCalled();
+  });
+
+  it("restores the latest confirmed value in both views on rejection", async () => {
+    const { send, reply, buttons, expectBoth, publish } = modelViews();
+    fireEvent.click(buttons()[1]);
+    expect(send).toHaveBeenCalledOnce();
+    publish(2);
+    expectBoth("3");
+    await act(async () =>
+      reply.resolve({
+        status: 400,
+        body: {
+          status: 400,
+          title: "Invalid value",
+          type: "urn:marimo:problem:invalid",
+        },
+      }),
+    );
+    expectBoth("6");
+  });
+
+  it("resumes the latest queued edit after replay and accepts a no-op without a patch", async () => {
+    const { send, reply, buttons, expectBoth, publish, connected } =
+      modelViews();
+    send.mockResolvedValueOnce(accepted(2));
+    fireEvent.click(buttons()[0]);
+    fireEvent.click(buttons()[1]);
+    connected(false);
+    expectBoth("6");
+    expect(buttons()[0]).toBeDisabled();
+    await act(async () => reply.resolve(accepted(1)));
+    publish(1);
+    publish(2);
+    expect(send).toHaveBeenCalledOnce();
+    await act(async () => {
+      connected(true);
+    });
+    expect(send).toHaveBeenCalledTimes(2);
+    expectBoth("6");
+    publish(0);
+    expectBoth("1");
+  });
+
+  it("discards pending and queued edits before a replacement snapshot", async () => {
+    const { send, reply, buttons, expectBoth, reset, publish } = modelViews();
+    fireEvent.click(buttons()[0]);
+    fireEvent.click(buttons()[0]);
+    reset();
+    expect(buttons()[0]).toBeDisabled();
+    publish(0);
+    await act(async () => reply.resolve(accepted(1)));
+    expectBoth("1");
+    expect(send).toHaveBeenCalledOnce();
+  });
 
   it.each([
     { step: 1 / 30, value: 35.86666666666667, expected: "35.87" },

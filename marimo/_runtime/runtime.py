@@ -1288,6 +1288,8 @@ class Kernel:
         self._delete_variables(variables, exclude_defs)
 
         cell.set_output(None)
+        if ctx.ui_element_registry.models is not None:
+            ctx.ui_element_registry.models.invalidate(cell_id)
         ctx.cell_lifecycle_registry.dispose(cell_id, deletion=deletion)
         if deletion:
             # Traverse before the cell and its outgoing edges disappear.
@@ -2622,8 +2624,6 @@ class Kernel:
 
         Returns True if any ui elements were set, False otherwise
         """
-        updated_components: list[UIElement[Any, Any]] = []
-
         # Resolve lenses on request, if any: any element that is a view
         # of another parent element is resolved to its parent. In particular,
         # interacting with a view triggers reactive execution through the
@@ -2673,6 +2673,7 @@ class Kernel:
             resolved_requests[resolved_id] = resolved_value
         del request
 
+        updates = []
         for object_id, value in resolved_requests.items():
             try:
                 component = ui_element_registry.get_object(object_id)
@@ -2688,6 +2689,24 @@ class Kernel:
                 continue
 
             cell_id = ui_element_registry.get_cell(object_id)
+            updates.append((component, cell_id, value))
+
+        return await self.apply_ui_updates(
+            updates, referring_cells, notify_frontend=notify_frontend
+        )
+
+    async def apply_ui_updates(
+        self,
+        updates: list[tuple[UIElement[Any, Any], CellId_t, Any]],
+        referring_cells: set[CellId_t],
+        *,
+        notify_frontend: bool,
+        write_id: str | None = None,
+    ) -> bool:
+        ctx = get_context()
+        updated_components: list[UIElement[Any, Any]] = []
+        for component, cell_id, value in updates:
+            object_id = component._id
             with (
                 command_console(cell_id, CallbackOutputNotification),
                 self._install_execution_context(
@@ -2734,12 +2753,24 @@ class Kernel:
                             ),
                             self.stream,
                         )
-
-            bound_names = {
-                name
-                for name in ctx.ui_element_registry.bound_names(object_id)
-                if not is_local(name)
-            }
+                finally:
+                    # The value is already set if on_change fails or is interrupted.
+                    if (models := ctx.ui_element_registry.models) is not None:
+                        models.report_value(component, write_id)
+            if write_id is not None:
+                # A stale binding can still refer to an earlier instance
+                # with the same legacy object ID.
+                bound_names = {
+                    name
+                    for name in self.graph.definitions
+                    if self.globals.get(name) is component
+                }
+            else:
+                bound_names = {
+                    name
+                    for name in ctx.ui_element_registry.bound_names(object_id)
+                    if not is_local(name)
+                }
             self._update_variables(bound_names)
             for name in bound_names:
                 try:

@@ -372,9 +372,11 @@ def _connection_may_call(request: Request, operation: _Operation) -> bool:
     session = app_state.get_current_session()
     if session is None:
         return False
-    if operation in extensions.OPERATIONS and session is not _context(
-        request
-    ).bridge.session_for_notebook(request.path_params["notebook_id"]):
+    if (
+        operation in extensions.OPERATIONS or operation is api.Notebook.Write
+    ) and session is not _context(request).bridge.session_for_notebook(
+        request.path_params["notebook_id"]
+    ):
         return False
     consumer = session.room.get_consumer(ConsumerId(session_id))
     capabilities = (
@@ -384,6 +386,6 @@ def _connection_may_call(request: Request, operation: _Operation) -> bool:
     )
     return (
         capabilities.interact
-        if operation is api.Notebook.Reply
+        if operation in (api.Notebook.Reply, api.Notebook.Write)
         else capabilities.edit
     )

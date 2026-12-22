@@ -102,6 +102,71 @@ const notebook = {
 };
 
 describe("NotebookReplica lifetime", () => {
+  it("retains patches to different fields across a resume and clears them on reset", async () => {
+    vi.useFakeTimers();
+    const { connect, opened, client, store } = setup();
+    connect(lifetime().signal);
+    const first = await opened();
+    const model = {
+      id: "m",
+      contract: "test.v1",
+      config: {},
+      state: { count: 1, label: "A" },
+    };
+    first.receive({ event: "model", data: { model } });
+    first.receive({ event: "ready", id: "1", data: {} });
+    first.drop();
+    await backoff();
+    const second = await opened();
+    expect(second.cursor).toBe("1");
+    const time = "2026-10-01T09:21:00Z";
+    for (const [id, state] of [
+      ["2", { count: 2 }],
+      ["3", { label: null }],
+    ]) {
+      second.receive({
+        event: "model.patched",
+        id,
+        data: { time, patch: { id: model.id, state } },
+      });
+    }
+    second.receive({ event: "ready", id: "4", data: {} });
+    expect(store.get(client.modelsAtom).get("m")).toEqual({
+      ...model,
+      state: { count: 2, label: null },
+    });
+    second.receive({ event: "reset", data: {} });
+    expect(store.get(client.modelsAtom).size).toBe(0);
+    second.receive({ event: "model", data: { model } });
+    second.receive({ event: "ready", id: "5", data: {} });
+    expect(store.get(client.modelsAtom).get("m")).toEqual(model);
+  });
+
+  it("delivers messages only to mounted views of a live model", async () => {
+    const { connect, opened, client, store } = setup();
+    connect(lifetime().signal);
+    const { receive } = await opened();
+    const model = { id: "m", contract: "test.v1", config: {}, state: {} };
+    receive({ event: "model", data: { model } });
+    receive({ event: "ready", id: "1", data: {} });
+    const time = "2026-10-01T09:21:00Z";
+    const message = { id: "m", content: "hello", buffers: ["AQID"] };
+    const post = (id: string) =>
+      receive({ event: "model.posted", id, data: { time, message } });
+    const first = vi.fn();
+    const second = vi.fn();
+    const unsubscribe = client.subscribeModelMessages("m", first);
+    post("2");
+    onTestFinished(client.subscribeModelMessages("m", second));
+    unsubscribe();
+    post("3");
+    receive({ event: "model.removed", id: "4", data: { time, id: "m" } });
+    post("5");
+    expect(store.get(client.modelsAtom).size).toBe(0);
+    expect(first.mock.calls).toEqual([[message]]);
+    expect(second.mock.calls).toEqual([[message]]);
+  });
+
   it("installs configuration with the initial snapshot and replaces it from live events", async () => {
     const { connect, opened, client, store } = setup();
     connect(lifetime().signal);

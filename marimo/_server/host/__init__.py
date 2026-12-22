@@ -20,6 +20,7 @@ OPERATIONS = [
     "runtime.restart",
     "runtime.run",
     "input.reply",
+    "model.write",
     "runtime.execute",
     "runtime.interrupt",
     "runtime.cancel",
