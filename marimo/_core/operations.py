@@ -27,7 +27,7 @@ from marimo._core.stream import RoutedEvent
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Mapping, Sequence
 
-Reply = tuple[int, msgspec.Struct | None]
+Reply = tuple[int, protocol.api.ResponseBody]
 Outcome = Result[Reply, protocol.Problem]
 """A reply, or the problem the operation answered with."""
 """A status and body, for a transport to encode."""

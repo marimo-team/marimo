@@ -16,13 +16,16 @@ from marimo._core import backend as be, protocol
 from marimo._core.document import Stale
 from marimo._core.errors import (
     Conflict,
+    HostError,
     Invalid,
     NoRuntime,
     NotFound,
     PreconditionFailed,
+    Unsupported,
 )
 from marimo._core.executions import Executions, InputChanged, Released, Removed
 from marimo._core.ids import mint
+from marimo._core.models import PendingRequests, apply_patch
 from marimo._core.result import Err, Ok, Result
 from marimo._core.stream import RoutedEvent, snapshot_event, utcnow
 
@@ -92,6 +95,11 @@ class Notebook:
         # it the same publishes nothing.
         self._published: protocol.Document | None = self._document_record
         self._executions = executions
+        self._models: dict[protocol.ModelId, protocol.Model] = {}
+        self._writes = PendingRequests[
+            be.ModelWrite, protocol.ModelWriteResponse
+        ]()
+        self._calls = PendingRequests[be.ModelCall, protocol.JsonValue]()
         self.backend = backend
         self.sink = sink
         self._analyzer = analyzer
@@ -485,6 +493,7 @@ class Notebook:
             )
         else:
             self._apply(self.executions.interrupt())
+        self._clear_models(self._runtime_request)
         self._set_runtime(
             replace(
                 runtime,
@@ -712,14 +721,126 @@ class Notebook:
         """Apply a backend report and publish what changed."""
         if self._closed:
             return
-        match msg:
-            case be.Starting() | be.Running() | be.Stopped() | be.Exited():
-                runtime = self._runtime
-                if runtime is None or msg.runtime_id != runtime.id:
-                    return  # A kernel this notebook no longer tracks.
+        if isinstance(msg, be.RuntimeReport):
+            runtime = self.live_runtime
+            if runtime is not None and msg.runtime_id == runtime.id:
                 self._observe_runtime(runtime, msg)
-            case _:
-                self._apply(self.executions.observe(msg, self._runtime))
+        else:
+            self._apply(self.executions.observe(msg, self._runtime))
+
+    def _require_model(self, model_id: protocol.ModelId) -> None:
+        self._require_open()
+        runtime = self._require_runtime().unwrap()
+        if not isinstance(runtime.state, protocol.RuntimeReady):
+            raise Conflict(f"the runtime is {_status(runtime)}.")
+        if model_id not in self._models:
+            raise NotFound(f"Unknown model {model_id}")
+
+    def send_model_message(
+        self,
+        model_id: protocol.ModelId,
+        message: protocol.ModelSendRequest,
+        *,
+        request_id: str,
+        request: be.RequestInfo | None,
+    ) -> None:
+        """Queue a message for the runtime without publishing it."""
+        self._require_model(model_id)
+        if not isinstance(self.backend, be.ModelMessenger):
+            raise Unsupported("This backend does not support model messages")
+        if not self.backend.enqueue_model_message(
+            model_id, message, request_id=request_id, request=request
+        ):
+            raise Conflict(f"Cannot queue a message for model {model_id}")
+
+    async def call_model(
+        self,
+        model_id: protocol.ModelId,
+        function: str,
+        args: protocol.ModelCallRequest,
+        *,
+        request_id: str,
+        request: be.RequestInfo | None,
+    ) -> protocol.JsonValue:
+        """Return a registered function's result only to its caller."""
+        self._require_model(model_id)
+        if not isinstance(self.backend, be.ModelCaller):
+            raise Unsupported("This backend does not support model calls")
+        call = be.ModelCall(
+            mint(str, "call"), request_id, model_id, function, args, request
+        )
+        return await self._calls.send(call, self.backend.call_model)
+
+    async def write_model(
+        self,
+        model_id: protocol.ModelId,
+        body: protocol.ModelWriteRequest,
+        *,
+        request_id: str,
+        request: be.RequestInfo | None,
+    ) -> protocol.ModelWriteResponse:
+        """Wait for the runtime to accept or reject the write."""
+        self._require_model(model_id)
+        if not isinstance(self.backend, be.ModelWriter):
+            raise Unsupported("This backend does not support model writes")
+        write = be.ModelWrite(
+            mint(str, "write"), request_id, model_id, body.state, request
+        )
+        return await self._writes.send(write, self.backend.write_model)
+
+    def _finish_call(self, report: be.ModelCallResult) -> None:
+        pending = self._calls.take(report.call_id)
+        if pending is None:
+            return
+        _, reply = pending
+        if report.result.ok:
+            reply.set_result(deepcopy(report.result.value))
+        else:
+            reply.set_exception(report.result.error)
+
+    def _finish_write(self, report: be.ModelWriteResult) -> None:
+        pending = self._writes.take(report.write_id)
+        if pending is None:
+            return
+        write, reply = pending
+        if not report.result.ok:
+            reply.set_exception(report.result.error)
+            return
+        confirmed = deepcopy(report.result.value)
+        if confirmed.state.keys() != write.state.keys():
+            reply.set_exception(
+                HostError("Incomplete model write confirmation")
+            )
+            return
+        # Apply in report order, even when several replies arrive in one turn.
+        self._patch_model(
+            protocol.ModelPatch(id=write.model_id, state=confirmed.state),
+            write.request_id,
+        )
+        reply.set_result(confirmed)
+
+    def _patch_model(
+        self, patch: protocol.ModelPatch, request_id: str | None
+    ) -> None:
+        current = self._models.get(patch.id)
+        if current is None:
+            return
+        change = apply_patch(current, patch)
+        if change is not None:
+            self._models[patch.id], changed = change
+            self._publish(changed, request_id)
+
+    def _cancel_model_requests(
+        self, model_id: protocol.ModelId | None = None
+    ) -> None:
+        self._writes.cancel(model_id)
+        self._calls.cancel(model_id)
+
+    def _clear_models(self, request_id: str | None) -> None:
+        self._cancel_model_requests()
+        for model_id in self._models:
+            self._remove(protocol.Model, model_id, request_id)
+        self._models.clear()
 
     def _observe_runtime(
         self, runtime: protocol.Runtime, report: be.RuntimeReport
@@ -748,12 +869,37 @@ class Notebook:
             case be.Stopped() | be.Exited():
                 with self.sink.deferred():
                     self._observe_exited(runtime, report)
+            case _:
+                self._observe_model(report)
+
+    def _observe_model(self, report: be.ModelReport) -> None:
+        if isinstance(report, be.ModelWriteResult):
+            self._finish_write(report)
+            return
+        if isinstance(report, be.ModelCallResult):
+            self._finish_call(report)
+            return
+
+        request_id = self.executions.request_id(report.run_id)
+        # A backend can reuse its mutable dictionaries after publication.
+        match report:
+            case be.ModelPublished():
+                model = deepcopy(report.model)
+                self._models[model.id] = model
+                self._publish(model, request_id)
+            case be.ModelPatched(patch=patch):
+                self._patch_model(patch, request_id)
+            case be.ModelPosted(message=message):
+                if message.id in self._models:
+                    self._publish(deepcopy(message), request_id)
+            case be.ModelRemoved(model_id=model_id):
+                if self._models.pop(model_id, None) is not None:
+                    self._cancel_model_requests(model_id)
+                    self._remove(protocol.Model, model_id, request_id)
 
     def _observe_exited(
         self, runtime: protocol.Runtime, report: be.Stopped | be.Exited
     ) -> None:
-        if isinstance(runtime.state, protocol.RuntimeEnded):
-            return
         request_id = self._runtime_request
         if isinstance(report, be.Exited) and not isinstance(
             runtime.state, protocol.RuntimeStopping
@@ -811,6 +957,8 @@ class Notebook:
             yield self._runtime, None
         for attachment in self._attachments.values():
             yield attachment, None
+        for model in self._models.values():
+            yield model, None
         for record in self.executions._records():
             yield record, self.executions.run_id_of(record)
 
@@ -835,6 +983,7 @@ class Notebook:
         if self._analysis_task is not None:
             self._analysis_task.cancel()
         self._apply(self.executions.interrupt())
+        self._clear_models(request_id)
         self._apply(self.executions.clear())
         for attachment_id in list(self._attachments):
             self.detach(attachment_id)

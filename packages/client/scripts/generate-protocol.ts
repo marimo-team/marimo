@@ -206,6 +206,11 @@ try {
     /^export const JsonValue = zod\.unknown\(\)/m,
     "export const JsonValue = zod.json()",
   );
+  // Effect's generated Base64 pattern overflows the JS stack on large buffers.
+  generated = generated.replace(
+    /^export const Base64BufferRegExp = [^;]+;\s*export const Base64Buffer = [^;]+;/m,
+    "export const Base64Buffer = zod.base64();",
+  );
   // Brand IDs when decoding the records and removal messages that name them.
   for (const id of ["CellId", "RunId"]) {
     const scalar = new RegExp(
