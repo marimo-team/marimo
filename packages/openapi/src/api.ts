@@ -7103,7 +7103,7 @@ export interface components {
      *     Attributes:
      *         message (str): Description of the error.
      *         line (int): Line number where the error occurred (1-based).
-     *         column (int): Column number where the error occurred (1-based).
+     *         column (int): Column number where the error occurred (0-based).
      *         severity (Literal["error", "warning"]): Severity of the error.
      */
     SqlParseError: {
