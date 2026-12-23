@@ -12,6 +12,8 @@ on:
       - '[0-9]+.[0-9]+.[0-9]+'
   workflow_dispatch: {}
 
+permissions: {}
+
 concurrency:
   # On main: unique group per run so nothing is cancelled (avoids a red X on the commit
   # when a newer push supersedes this one). On tags: per-ref group with cancel-in-progress,
