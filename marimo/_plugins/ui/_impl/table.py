@@ -605,6 +605,9 @@ class table(
         label (str, optional): A descriptive name for the table. Defaults to "".
     """
 
+    # Clones and UIElementStub copy __dict__. Keep the transient cache separate.
+    __slots__ = ("_cached_search",)
+
     Display = TableDisplay
 
     _name: Final[str] = "marimo-table"
@@ -1046,6 +1049,10 @@ class table(
                 ),
             ),
         )
+
+    def __getstate__(self) -> dict[str, Any]:
+        # Pickle also reaches the table through its bound callbacks.
+        return self.__dict__
 
     @property
     def data(self) -> TableData:
@@ -1524,25 +1531,11 @@ class table(
             format=data_format,
         )
 
-    @functools.lru_cache(maxsize=1)  # noqa: B019
-    def _apply_filters_query_sort_cached(
-        self,
-        filters: FilterGroup | None,
-        query: str | None,
-        sort: tuple[SortArgs, ...] | None,
-    ) -> TableManager[Any]:
-        """Cached version that expects hashable arguments."""
-        return self._apply_filters_query_sort(
-            filters,
-            query,
-            list(sort) if sort else None,
-        )
-
     def _apply_filters_query_sort(
         self,
         filters: FilterGroup | None,
         query: str | None,
-        sort: list[SortArgs] | None,
+        sort: tuple[SortArgs, ...] | None,
     ) -> TableManager[Any]:
         result = self._manager
 
@@ -1862,16 +1855,16 @@ class table(
         if not args.query and not args.sort and not args.filters:
             result = self._manager
         else:
-            filter_function = (
-                self._apply_filters_query_sort_cached
-                if is_hashable(args.filters, args.query, args.sort)
-                else self._apply_filters_query_sort
-            )
-            result = filter_function(
-                args.filters,
-                args.query,
-                tuple(args.sort) if args.sort else None,  # type: ignore
-            )
+            sort = tuple(args.sort) if args.sort else None
+            key = (args.filters, args.query, sort)
+            if is_hashable(*key):
+                if not hasattr(self, "_cached_search"):
+                    self._cached_search = functools.lru_cache(maxsize=2)(
+                        self._apply_filters_query_sort
+                    )
+                result = self._cached_search(*key)
+            else:
+                result = self._apply_filters_query_sort(*key)
 
         # Save the manager to be used for selection
         self._searched_manager = result

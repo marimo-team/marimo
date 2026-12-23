@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import csv
+import gc
 import io
 import json
+import pickle
+import weakref
 from asyncio import CancelledError
 from datetime import date, timedelta
 from enum import Enum
@@ -42,6 +45,7 @@ from marimo._plugins.ui._impl.tables.utils import get_table_manager
 from marimo._plugins.ui._impl.utils.dataframe import TableData
 from marimo._runtime.functions import EmptyArgs
 from marimo._runtime.runtime import Kernel
+from marimo._save.stubs.ui_element_stub import UIElementStub
 from marimo._utils.data_uri import from_data_uri
 from marimo._utils.platform import is_windows
 from tests._data.mocks import NON_EAGER_LIBS, create_dataframes
@@ -844,6 +848,127 @@ def test_can_get_second_page_with_search() -> None:
     assert len(result_data) == 5
     assert result_data[0]["a"] == 23
     assert result_data[-1]["a"] == 27
+
+
+def test_sorted_search_reuses_manager_across_pages() -> None:
+    table = ui.table({"a": [21, 12, 22, 30]})
+    sort = [SortArgs(by="a", descending=True)]
+    first = table._search(
+        SearchTableArgs(page_size=1, page_number=0, query="2", sort=sort)
+    )
+    assert json.loads(first.data)[0]["a"] == 22
+    manager = table._searched_manager
+
+    page = table._search(
+        SearchTableArgs(page_size=1, page_number=1, query="2", sort=sort)
+    )
+    assert table._searched_manager is manager
+    assert json.loads(page.data)[0]["a"] == 21
+
+    ascending = table._search(
+        SearchTableArgs(
+            page_size=1,
+            page_number=0,
+            query="2",
+            sort=[SortArgs(by="a", descending=False)],
+        )
+    )
+    assert json.loads(ascending.data)[0]["a"] == 12
+    assert table._searched_manager is not manager
+
+
+def test_search_evicts_least_recently_used_query() -> None:
+    table = ui.table(["apple", "banana", "cherry"])
+    apple = SearchTableArgs(1, 0, query="apple")
+    banana = SearchTableArgs(1, 0, query="banana")
+    table._search(apple)
+    first = table._searched_manager
+    table._search(banana)
+    second = table._searched_manager
+
+    table._search(apple)
+    assert table._searched_manager is first
+    assert table._convert_value([0]) == [{"value": "apple"}]
+
+    table._search(SearchTableArgs(1, 0, query="cherry"))
+    table._search(apple)
+    assert table._searched_manager is first
+    table._search(banana)
+    assert table._searched_manager is not second
+
+
+def test_search_cache_is_per_table() -> None:
+    table = ui.table(["apple"])
+    other = ui.table(["pear", "banana"])
+    args = SearchTableArgs(1, 0, query="a")
+    table._search(args)
+    manager = table._searched_manager
+    other._search(args)
+    other._search(SearchTableArgs(1, 0, query="pear"))
+    table._search(args)
+    assert table._searched_manager is manager
+
+
+def test_clone_starts_with_an_empty_search_cache() -> None:
+    table = ui.table(["apple"])
+    args = SearchTableArgs(1, 0, query="apple")
+    table._search(args)
+    clone = table._clone()
+    assert isinstance(clone, ui.table)
+    with patch.object(
+        clone._manager, "search", wraps=clone._manager.search
+    ) as search:
+        clone._search(args)
+        clone._search(args)
+        search.assert_called_once_with("apple")
+
+
+@pytest.mark.parametrize("searched", [False, True])
+def test_table_stub_is_pickleable(searched: bool) -> None:
+    table = ui.table(["apple", "banana"])
+    if searched:
+        table._search(
+            SearchTableArgs(page_size=1, page_number=0, query="apple")
+        )
+
+    pickle.dumps(UIElementStub(table))
+
+
+def test_unpickled_table_starts_with_an_empty_search_cache() -> None:
+    table = ui.table(["apple", "banana"])
+    args = SearchTableArgs(page_size=1, page_number=0, query="apple")
+    table._search(args)
+
+    restored = pickle.loads(pickle.dumps(table))
+    previous = restored._searched_manager
+    assert restored._search(args).total_rows == 1
+    manager = restored._searched_manager
+    assert manager is not previous
+    restored._search(args)
+    assert restored._searched_manager is manager
+
+
+def test_search_cache_releases_table() -> None:
+    table = ui.table(["apple"])
+    table._search(SearchTableArgs(1, 0, query="apple"))
+    ref = weakref.ref(table)
+    del table
+    gc.collect()
+    assert ref() is None
+
+
+@pytest.mark.parametrize(
+    "df", create_dataframes({"a": [1, None, 2]}, exclude=NON_EAGER_LIBS)
+)
+def test_search_with_unhashable_filter(df: Any) -> None:
+    table = ui.table(df)
+    filters = FilterGroup(
+        children=(
+            FilterCondition(column_id="a", operator="is_null", value=[]),
+        )
+    )
+    args = SearchTableArgs(page_size=1, page_number=0, filters=filters)
+    assert table._search(args).total_rows == 1
 
 
 @pytest.mark.parametrize(
@@ -3177,6 +3302,25 @@ def _filter_country_eq(value: str) -> FilterGroup:
             )
         ],
     )
+
+
+@pytest.mark.parametrize(
+    "df", create_dataframes(_TOP_K_DATA, exclude=NON_EAGER_LIBS)
+)
+def test_search_cache_distinguishes_filters(df: Any) -> None:
+    table = ui.table(df)
+    us = SearchTableArgs(
+        page_size=1, page_number=0, filters=_filter_country_eq("US")
+    )
+    uk = SearchTableArgs(
+        page_size=1, page_number=0, filters=_filter_country_eq("UK")
+    )
+
+    assert table._search(us).total_rows == 3
+    manager = table._searched_manager
+    assert table._search(uk).total_rows == 2
+    table._search(us)
+    assert table._searched_manager is manager
 
 
 @pytest.mark.parametrize("df", create_dataframes(_TOP_K_DATA))
