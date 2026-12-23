@@ -2,13 +2,16 @@
 from __future__ import annotations
 
 import ast
+import io
 import json
 import logging
 import re
-import sys
+import tokenize
+import unicodedata
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
+from itertools import count
 from typing import Any
 
 from pymdownx.superfences import RE_NESTED_FENCE_START  # type: ignore
@@ -16,16 +19,21 @@ from pymdownx.superfences import RE_NESTED_FENCE_START  # type: ignore
 from marimo._ast.cell import CellConfig
 from marimo._ast.compiler import compile_cell
 from marimo._ast.names import DEFAULT_CELL_NAME
-from marimo._ast.transformers import RemoveImportTransformer
 from marimo._ast.variables import is_local
-from marimo._ast.visitor import Block, NamedNode, ScopedVisitor
+from marimo._ast.visitor import (
+    Block,
+    LexicalScope,
+    NamedNode,
+    ScopedVisitor,
+    is_lazy_import,
+)
 from marimo._convert.common.format import (
     DEFAULT_MARKDOWN_PREFIX,
     markdown_to_marimo,
     needs_marimo_import,
 )
 from marimo._convert.ipynb.from_ir import NBCONVERT_REMOVE_INPUT_TAG
-from marimo._runtime.dataflow import DirectedGraph
+from marimo._runtime.dataflow.definitions import DefinitionRegistry
 from marimo._schemas.serialization import (
     AppInstantiation,
     CellDef,
@@ -151,40 +159,64 @@ def _strip_paragraph_tags(source: str) -> str:
 CellsTransform = Callable[[list[CodeCell]], list[CodeCell]]
 
 
-def transform_fixup_multiple_definitions(sources: list[str]) -> list[str]:
-    """
-    Fixup multiple definitions of the same name in different cells,
-    by making the name private (underscore) to each cell.
+def _identifiers(sources: list[str]) -> set[str]:
+    names: set[str] = set()
+    for source in sources:
+        try:
+            tokens = tokenize.generate_tokens(io.StringIO(source).readline)
+            names.update(
+                unicodedata.normalize("NFKC", t.string)
+                for t in tokens
+                if t.type == tokenize.NAME
+            )
+        except (SyntaxError, tokenize.TokenError):
+            continue
+    return names
 
-    This only takes effect if the declaration and reference are in
-    the same cell.
-    """
+
+def _fresh_name(base: str, taken: set[str]) -> str:
+    if base not in taken:
+        taken.add(base)
+        return base
+    return next(_numbered_names(base, taken))
+
+
+def _numbered_names(base: str, taken: set[str]) -> Iterator[str]:
+    for index in count(1):
+        name = f"{base}_{index}"
+        if name not in taken:
+            taken.add(name)
+            yield name
+
+
+def transform_fixup_multiple_definitions(sources: list[str]) -> list[str]:
+    """Make repeated non-import definitions private when used only within a cell."""
+    # Only conflicts and references matter here. Building edges between
+    # every pair of cells that read and redefine a name is quadratic.
+    definitions = DefinitionRegistry()
+    shared: set[str] = set()
     try:
-        cells = [
-            compile_cell(source, cell_id=CellId_t(str(i)))
-            for i, source in enumerate(sources)
-        ]
+        for i, source in enumerate(sources):
+            cell = compile_cell(source, cell_id=CellId_t(str(i)))
+            shared.update(cell.refs)
+            # Keep the first import public. Eager reads before a reimport
+            # and string annotations can depend on its original name.
+            shared.update(item.definition for item in cell.imports)
+            for name, data in cell.variable_data.items():
+                definitions.register_definition(cell.cell_id, name, data)
     except SyntaxError:
         return sources
 
-    graph = DirectedGraph()
-    for cell in cells:
-        graph.register_cell(cell_id=cell.cell_id, cell=cell)
-
-    multiply_defined_names = graph.get_multiply_defined()
-    if not multiply_defined_names:
+    private = {name for name, _ in definitions.get_multiply_defined()} - shared
+    if not private:
         return sources
 
-    name_transformations: dict[str, str] = {}
-    for name in multiply_defined_names:
-        if not graph.get_referring_cells(name, language="python"):
-            name_transformations[name] = (
-                "_" + name if not name.startswith("_") else name
-            )
-
+    taken = _identifiers(sources)
+    name_transformations = {
+        name: _fresh_name(f"_{name}", taken) for name in sorted(private)
+    }
     return [
-        _rename_in_scope(source, i, PrivateRenamer(name_transformations))
-        for i, source in enumerate(sources)
+        _rename_in_scope(source, name_transformations) for source in sources
     ]
 
 
@@ -893,7 +925,6 @@ def transform_exclamation_mark(sources: list[str]) -> ExclamationMarkResult:
 
     Uses tokenization to detect: newline + "!" + optional whitespace + command
     """
-    import io
     from tokenize import (
         COMMENT,
         ENCODING,
@@ -1067,130 +1098,125 @@ def transform_exclamation_mark(sources: list[str]) -> ExclamationMarkResult:
     )
 
 
-class Renamer:
-    """Rename nodes in place from per-cell name mappings.
-
-    `cell_remappings` maps each cell index to the names redefined there.
-    A definition uses the latest mapping up to and including its own cell.
-    A reference uses the latest mapping from earlier cells only, because
-    the notebook is assumed to run top-to-bottom.
-    """
-
-    def __init__(self, cell_remappings: dict[int, dict[str, str]]) -> None:
-        self.cell_remappings = cell_remappings
-        self.made_changes = False
-
-    def _maybe_rename(self, cell: int, name: str, is_reference: bool) -> str:
-        latest_mapping: dict[str, str] = {}
-        until = cell if is_reference else cell + 1
-        for idx in range(until):
-            if (
-                idx in self.cell_remappings
-                and name in self.cell_remappings[idx]
-            ):
-                latest_mapping = self.cell_remappings[idx]
-        if name in latest_mapping:
-            return latest_mapping[name]
-        else:
-            return name
-
-    def rename_named_node(
-        self, cell: int, node: NamedNode, is_reference: bool
-    ) -> None:
-        name: str | None = None
-        new_name: str | None = None
-
-        if isinstance(node, ast.Name):
-            name = node.id
-            new_name = self._maybe_rename(cell, name, is_reference)
-            node.id = new_name
-        elif isinstance(
-            node,
-            (
-                ast.ClassDef,
-                ast.FunctionDef,
-                ast.AsyncFunctionDef,
-            ),
-        ):
-            name = node.name
-            new_name = self._maybe_rename(cell, name, is_reference)
-            node.name = new_name
-
-        if isinstance(node, (ast.MatchAs, ast.MatchStar)):
-            name = node.name
-            if name is not None:
-                new_name = self._maybe_rename(cell, name, is_reference)
-                node.name = new_name
-        elif isinstance(node, ast.MatchMapping):
-            name = node.rest
-            if name is not None:
-                new_name = self._maybe_rename(cell, name, is_reference)
-                node.rest = new_name
-        if sys.version_info >= (3, 12):
-            if isinstance(
-                node, (ast.TypeVar, ast.ParamSpec, ast.TypeVarTuple)
-            ):
-                name = node.name
-                new_name = self._maybe_rename(cell, name, is_reference)
-                node.name = new_name
-
-        if not self.made_changes:
-            self.made_changes = name != new_name
-
-
-class PrivateRenamer(Renamer):
-    """Apply one flat name mapping to definitions and references alike."""
-
-    def __init__(self, mapping: dict[str, str]) -> None:
-        super().__init__({})
-        self._mapping = mapping
-
-    def _maybe_rename(self, cell: int, name: str, is_reference: bool) -> str:
-        del cell, is_reference
-        return self._mapping.get(name, name)
-
-
-def _rename_in_scope(source: str, cell_idx: int, renamer: Renamer) -> str:
-    """Rename top-level names in `source`. Inner scopes that rebind a name
-    are left alone.
-
-    Returns `source` unchanged when nothing was renamed, so comments and
-    formatting survive.
-    """
+def _rename_in_scope(
+    source: str,
+    references: Mapping[str, str],
+    redefinitions: Mapping[str, str] | None = None,
+) -> str:
+    """Use the previous cell's binding until the name is redefined."""
+    if not references and not redefinitions:
+        return source
     try:
         tree = ast.parse(source)
     except SyntaxError:
         return source
 
+    def definition(name: str) -> str:
+        if redefinitions and name in redefinitions:
+            return redefinitions[name]
+        return references.get(name, name)
+
+    changed = False
+    dotted: set[ast.alias] = set()
+    reads: list[tuple[ast.Name, str, list[Block]]] = []
+
+    def on_read(node: ast.Name) -> None:
+        name = (
+            definition(node.id)
+            if node.id in visitor.defs
+            else references.get(node.id, node.id)
+        )
+        if name == node.id:
+            return
+        scopes = []
+        for block in visitor.visible_blocks():
+            if (
+                block is visitor.block_stack[0]
+                or node.id in block.global_names
+            ):
+                break
+            if block.scope_kind is LexicalScope.FUNCTION:
+                scopes.append(block)
+            elif block.is_defined(node.id):
+                return
+            elif block.scope_kind is LexicalScope.CLASS:
+                scopes.append(block)
+        reads.append((node, name, scopes))
+
     def on_def(node: NamedNode, name: str, block_stack: list[Block]) -> None:
-        # NB. a load that resolves to a definition also arrives here. Rename
-        # it only when the top-level block defines the name and no inner
-        # block, such as a parameter or comprehension target, rebinds it.
-        if name in block_stack[-1].global_names or (
-            block_stack[0].is_defined(name)
-            and not any(block.is_defined(name) for block in block_stack[1:])
-        ):
-            renamer.rename_named_node(cell_idx, node, is_reference=False)
+        nonlocal changed
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            on_read(node)
+            return
+        if len(block_stack) > 1 and name not in block_stack[-1].global_names:
+            return
+        new_name = definition(name)
+        if name == new_name:
+            return
+        if isinstance(node, ast.Name):
+            node.id = new_name
+        elif isinstance(node, ast.alias):
+            if node.asname is None and "." in node.name:
+                dotted.add(node)
+            node.asname = new_name
+        elif isinstance(node, ast.MatchMapping):
+            node.rest = new_name
+        elif isinstance(node, (ast.Global, ast.arg)):
+            return
+        else:
+            node.name = new_name
+        changed = True
 
     def on_ref(node: NamedNode) -> None:
-        renamer.rename_named_node(cell_idx, node, is_reference=True)
+        if isinstance(node, ast.Name):
+            on_read(node)
 
     visitor = ScopedVisitor(ignore_local=True, on_def=on_def, on_ref=on_ref)
     try:
-        new_tree = visitor.visit(tree)
+        visitor.visit(tree)
     except SyntaxError:
         # NB. the visitor raises on constructs marimo rejects, such as
         # `import *`. Keep the cell as-is.
         return source
 
-    if not renamer.made_changes:
-        return source
-    return ast.unparse(new_tree)
+    # A later local import captures a function's reads. A class that binds
+    # the name later instead looks it up in globals, skipping outer functions.
+    for node, name, scopes in reads:
+        owner = next(
+            (scope for scope in scopes if scope.is_defined(node.id)), None
+        )
+        if owner is None or owner.scope_kind is LexicalScope.CLASS:
+            node.id = name
+            changed = True
+
+    taken = _identifiers([ast.unparse(tree)]) if dotted else set()
+    for stmt in ast.walk(tree):
+        if isinstance(stmt, ast.Global):
+            names = [definition(name) for name in stmt.names]
+            changed |= names != stmt.names
+            stmt.names = names
+        elif dotted and isinstance(stmt, ast.Import):
+            # An alias on import a.b would bind a.b instead of a.
+            aliases = []
+            for alias in stmt.names:
+                aliases.append(alias)
+                if alias in dotted:
+                    root = alias.name.split(".")[0]
+                    aliases.append(ast.alias(name=root, asname=alias.asname))
+                    alias.asname = _fresh_name(
+                        "_" + alias.name.replace(".", "_"), taken
+                    )
+            stmt.names = aliases
+    return ast.unparse(tree) if changed else source
 
 
-def _transform_aug_assign(sources: list[str]) -> list[str]:
+def _transform_aug_assign(
+    sources: list[str], remappings: dict[int, dict[str, str]]
+) -> list[str]:
     new_sources = sources.copy()
     for i, source in enumerate(sources):
+        if i not in remappings:
+            continue
         try:
             tree = ast.parse(source)
         except SyntaxError:
@@ -1199,8 +1225,15 @@ def _transform_aug_assign(sources: list[str]) -> list[str]:
         made_changes = False
 
         class AugAssignTransformer(ast.NodeTransformer):
-            def visit_AugAssign(self, node: ast.AugAssign) -> ast.Assign:
+            renamed = remappings[i]
+
+            def visit_AugAssign(self, node: ast.AugAssign) -> ast.stmt:
                 nonlocal made_changes
+                if (
+                    not isinstance(node.target, ast.Name)
+                    or node.target.id not in self.renamed
+                ):
+                    return node
                 made_changes = True
                 return ast.Assign(
                     targets=[node.target],
@@ -1261,69 +1294,35 @@ def transform_duplicate_definitions(sources: list[str]) -> list[str]:
     ```
     """
 
-    # Find all definitions in the AST
-    def find_definitions(node: ast.AST) -> list[str]:
+    definitions: dict[str, list[int]] = defaultdict(list)
+    for i, source in enumerate(sources):
         visitor = ScopedVisitor("", ignore_local=True)
-        visitor.visit(node)
-        # Remove local variables
-        defs = list(visitor.defs)
-        return [def_ for def_ in defs if not is_local(def_)]
+        try:
+            visitor.visit(ast.parse(source))
+        except SyntaxError:
+            continue
+        for name in visitor.defs:
+            if not is_local(name):
+                definitions[name].append(i)
 
-    # Collect all definitions for each cell
-    def get_definitions(sources: list[str]) -> dict[str, list[int]]:
-        definitions: dict[str, list[int]] = defaultdict(list)
-        for i, source in enumerate(sources):
-            try:
-                tree = ast.parse(source)
-                for name in find_definitions(tree):
-                    definitions[name].append(i)
-            except SyntaxError:
-                continue
-        return definitions
-
-    # Collect all definitions that are duplicates
-    def get_duplicates(
-        definitions: dict[str, list[int]],
-    ) -> dict[str, list[int]]:
-        return {
-            name: cells
-            for name, cells in definitions.items()
-            if len(cells) > 1
-        }
-
-    # Create mappings for renaming duplicates
-    def create_name_mappings(
-        duplicates: dict[str, list[int]], definitions: set[str]
-    ) -> dict[int, dict[str, str]]:
-        new_definitions: set[str] = set()
-        name_mappings: dict[int, dict[str, str]] = defaultdict(dict)
-        for name, cells in duplicates.items():
-            for i, cell in enumerate(cells[1:], start=1):
-                counter = i
-                new_name = f"{name}_{counter}"
-                while new_name in definitions or new_name in new_definitions:
-                    # handles the user defining variables like df_1 in their
-                    # original notebook
-                    counter += 1
-                    new_name = f"{name}_{counter}"
-                counter += 1
-                name_mappings[cell][name] = new_name
-                new_definitions.add(new_name)
-        return name_mappings
-
-    definitions = get_definitions(sources)
-    duplicates = get_duplicates(definitions)
-
-    if not duplicates:
+    if all(len(cells) == 1 for cells in definitions.values()):
         return sources
 
-    sources = _transform_aug_assign(sources)
+    taken = _identifiers(sources) | definitions.keys()
+    name_mappings: dict[int, dict[str, str]] = defaultdict(dict)
+    for name, cells in definitions.items():
+        available = _numbered_names(name, taken)
+        for cell in cells[1:]:
+            name_mappings[cell][name] = next(available)
 
-    name_mappings = create_name_mappings(duplicates, set(definitions.keys()))
-    return [
-        _rename_in_scope(source, cell_idx, Renamer(name_mappings))
-        for cell_idx, source in enumerate(sources)
-    ]
+    sources = _transform_aug_assign(sources, name_mappings)
+    references: dict[str, str] = {}
+    result = []
+    for i, source in enumerate(sources):
+        redefinitions = name_mappings.get(i, {})
+        result.append(_rename_in_scope(source, references, redefinitions))
+        references.update(redefinitions)
+    return result
 
 
 def bind_cell_metadata(
@@ -1391,35 +1390,125 @@ def bind_cell_metadata(
     return cells
 
 
+@dataclass(frozen=True)
+class _ImportTarget:
+    path: str
+    binds_root: bool
+    lazy: bool
+
+    @classmethod
+    def from_alias(
+        cls, stmt: ast.Import | ast.ImportFrom, alias: ast.alias
+    ) -> _ImportTarget:
+        if isinstance(stmt, ast.ImportFrom):
+            prefix = "." * stmt.level
+            if stmt.module:
+                prefix += stmt.module + "."
+            return cls(prefix + alias.name, False, is_lazy_import(stmt))
+
+        binds_root = alias.asname is None and "." in alias.name
+        return cls(alias.name, binds_root, is_lazy_import(stmt))
+
+
+def _import_fallback(name: str, *, maybe_unbound: bool) -> ast.stmt:
+    # The renaming pass turns m = m into m_1 = m.
+    source = f"{name} = {name}"
+    if maybe_unbound:
+        source = f"try:\n    {source}\nexcept NameError:\n    pass"
+    return ast.parse(source).body[0]
+
+
+def _deduplicate_imports(
+    tree: ast.Module,
+    bindings: dict[str, _ImportTarget | None],
+    imported: set[str],
+) -> bool:
+    """Only unconditional, module-level imports can be safely deduplicated."""
+    changed = False
+    defined_here: set[str] = set()
+    fallbacks: dict[ast.stmt, list[tuple[str, bool]]] = defaultdict(list)
+    kept: list[ast.stmt] = []
+    for stmt in tree.body:
+        if not isinstance(stmt, (ast.Import, ast.ImportFrom)):
+            visitor = ScopedVisitor("", ignore_local=True)
+            visitor.visit(stmt)
+            for name in visitor.deleted_refs:
+                bindings.pop(name, None)
+            conditional = isinstance(
+                stmt,
+                (
+                    ast.If,
+                    ast.Try,
+                    ast.TryStar,
+                    ast.Match,
+                    ast.For,
+                    ast.AsyncFor,
+                    ast.While,
+                ),
+            )
+            for name, data in sorted(visitor.variable_data.items()):
+                if is_local(name):
+                    continue
+                nested_import = any(item.kind == "import" for item in data)
+                if nested_import:
+                    imported.add(name)
+                if (
+                    name in bindings
+                    and name not in defined_here
+                    and (conditional or nested_import)
+                ):
+                    fallbacks[stmt].append((name, bindings[name] is None))
+                bindings[name] = None
+                defined_here.add(name)
+            kept.append(stmt)
+            continue
+
+        aliases: list[ast.alias] = []
+        for alias in stmt.names:
+            name = alias.asname or alias.name.split(".")[0]
+            if name == "*":
+                bindings.clear()
+            elif not is_local(name):
+                imported.add(name)
+                target = _ImportTarget.from_alias(stmt, alias)
+                if bindings.get(name) == target:
+                    changed = True
+                    continue
+                defined_here.add(name)
+                bindings[name] = target
+            aliases.append(alias)
+        if aliases:
+            stmt.names = aliases
+            kept.append(stmt)
+    # A skipped assignment can precede the first import of the name.
+    # Seed the previous value before either branch has a chance to run.
+    tree.body = []
+    for stmt in kept:
+        for name, maybe_unbound in fallbacks.get(stmt, ()):
+            if name in imported:
+                tree.body.append(
+                    _import_fallback(name, maybe_unbound=maybe_unbound)
+                )
+                changed = True
+        tree.body.append(stmt)
+    return changed
+
+
 def transform_remove_duplicate_imports(sources: list[str]) -> list[str]:
-    """
-    Remove duplicate imports appearing in any cell.
-    """
-    imports: set[str] = set()
-    new_sources: list[str] = []
+    """Drop imports only while the same name still refers to the same target."""
+    # None marks a name that may be bound, but not to a known import.
+    bindings: dict[str, _ImportTarget | None] = {}
+    imported: set[str] = set()
+    result: list[str] = []
     for source in sources:
         try:
-            cell = compile_cell(source, cell_id=CellId_t("temp"))
+            tree = ast.parse(source)
+            if _deduplicate_imports(tree, bindings, imported):
+                source = ast.unparse(tree)
         except SyntaxError:
-            new_sources.append(source)
-            continue
-        scoped = set()
-        for var, instances in cell.variable_data.items():
-            for instance in instances:
-                if (
-                    var in imports or var in scoped
-                ) and instance.kind == "import":
-                    # If it's not in global imports, we keep one instance
-                    keep_one = var not in imports
-                    transformer = RemoveImportTransformer(
-                        var, keep_one=keep_one
-                    )
-                    source = transformer.strip_imports(source)
-                scoped.add(var)
-        imports.update(scoped)
-        new_sources.append(source)
-
-    return new_sources
+            bindings.clear()
+        result.append(source)
+    return result
 
 
 def transform_remove_empty_cells(cells: list[CodeCell]) -> list[CodeCell]:
