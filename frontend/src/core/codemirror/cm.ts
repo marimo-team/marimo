@@ -3,7 +3,7 @@ import {
   acceptCompletion,
   closeBrackets,
   closeBracketsKeymap,
-  completionStatus,
+  currentCompletions,
   moveCompletionSelection,
   startCompletion,
 } from "@codemirror/autocomplete";
@@ -16,11 +16,14 @@ import {
 import {
   bracketMatching,
   defaultHighlightStyle,
+  foldAll,
+  foldCode,
   foldGutter,
-  foldKeymap,
   indentOnInput,
   indentUnit,
   syntaxHighlighting,
+  unfoldAll,
+  unfoldCode,
 } from "@codemirror/language";
 import { lintGutter } from "@codemirror/lint";
 import { EditorState, type Extension, Prec } from "@codemirror/state";
@@ -46,7 +49,8 @@ import type {
   KeymapConfig,
   LSPConfig,
 } from "../config/config-schema";
-import type { HotkeyProvider } from "../hotkeys/hotkeys";
+import type { HotkeyAction, HotkeyProvider } from "../hotkeys/hotkeys";
+import { normalizeShiftedKey } from "../hotkeys/shortcuts";
 import { requestEditCompletion } from "./ai/request";
 import { cellBundle } from "./cells/extensions";
 import type { CodemirrorCellActions } from "./cells/state";
@@ -237,6 +241,9 @@ export const basicBundle = (opts: CodeMirrorSetupOpts): Extension[] => {
   const placeholderType = getPlaceholderType(opts);
   const autoClosePairs = completionConfig.auto_close_pairs !== false;
 
+  const foldKey = (action: HotkeyAction) =>
+    normalizeShiftedKey(hotkeys.getHotkey(action).key);
+
   return [
     ///// View
     EditorView.lineWrapping,
@@ -270,7 +277,12 @@ export const basicBundle = (opts: CodeMirrorSetupOpts): Extension[] => {
     indentOnInput(),
     indentUnit.of("    "),
     syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-    keymap.of(foldKeymap),
+    keymap.of([
+      { key: foldKey("cell.fold"), run: foldCode },
+      { key: foldKey("cell.unfold"), run: unfoldCode },
+      { key: foldKey("cell.foldAll"), run: foldAll },
+      { key: foldKey("cell.unfoldAll"), run: unfoldAll },
+    ]),
 
     ///// Language Support
     adaptiveLanguageConfiguration({
@@ -300,24 +312,22 @@ export const basicBundle = (opts: CodeMirrorSetupOpts): Extension[] => {
       {
         key: hotkeys.getHotkey("completion.moveDown").key,
         run: (cm) => {
-          if (completionStatus(cm.state) !== null) {
+          if (currentCompletions(cm.state).length > 0) {
             moveCompletionSelection(true)(cm);
             return true;
           }
           return false;
         },
-        preventDefault: true,
       },
       {
         key: hotkeys.getHotkey("completion.moveUp").key,
         run: (cm) => {
-          if (completionStatus(cm.state) !== null) {
+          if (currentCompletions(cm.state).length > 0) {
             moveCompletionSelection(false)(cm);
             return true;
           }
           return false;
         },
-        preventDefault: true,
       },
     ]),
     keymap.of([...historyKeymap, indentWithTab]),
