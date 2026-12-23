@@ -461,6 +461,7 @@ class TestGetStatus:
     def test_get_status_with_parse_error(
         tmp_path: Path, filename: str, expected_status: str
     ) -> None:
+        # Store intentionally invalid Python as text to avoid CodeQL parse warnings.
         fixture = Path(f"{get_filepath(filename)}.txt")
         filepath = tmp_path / fixture.stem
         filepath.write_bytes(fixture.read_bytes())
