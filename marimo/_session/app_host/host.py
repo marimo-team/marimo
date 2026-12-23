@@ -241,20 +241,17 @@ class AppHost:
     def send_command(
         self, session_id: str, channel: Channel, payload: KernelCommand
     ) -> None:
-        """Send a command to a kernel in the app host."""
+        """Queue a kernel command, raising if encoding or sending fails."""
         conn = self._conn
         if conn is None or self._closed.is_set():
-            return
-        try:
-            conn.cmd.send_multipart(
-                [
-                    session_id.encode(),
-                    channel.value,
-                    encode_kernel_command(payload),
-                ]
-            )
-        except Exception:
-            pass
+            raise RuntimeError("The app host command queue is unavailable")
+        conn.cmd.send_multipart(
+            [
+                session_id.encode(),
+                channel.value,
+                encode_kernel_command(payload),
+            ]
+        )
 
     def register_stream(
         self, session_id: str, q: queue.Queue[KernelMessage | None]
