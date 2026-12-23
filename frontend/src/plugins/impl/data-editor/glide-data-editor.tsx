@@ -13,10 +13,9 @@ import DataEditor, {
   type Item,
   type Rectangle,
 } from "@glideapps/glide-data-grid";
-import {
-  DropdownCell as DropdownCellRenderer,
-  type DropdownCellType,
-} from "@glideapps/glide-data-grid-cells";
+import DropdownCellRenderer, {
+  type DropdownCell,
+} from "@glideapps/glide-data-grid-cells/dropdown-cell";
 import { CopyIcon, TrashIcon } from "lucide-react";
 import React, { useCallback, useMemo, useRef, useState } from "react";
 import useEvent from "react-use-event-hook";
@@ -175,7 +174,7 @@ const GlideDataEditorInner = ({
             value,
             allowedValues: configuredType,
           },
-        } satisfies DropdownCellType;
+        } satisfies DropdownCell;
       }
 
       if (columnKind === GridCellKind.Boolean) {

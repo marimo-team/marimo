@@ -19,7 +19,12 @@ overrides:
   "compassql@0.21.2>typescript-json-schema": "-"
   "datalib@1.7.3>request": "-"
   "datalib@1.7.3>sync-request": "-"
+  # Glide's main entry loads the article editor. The patch exposes only the
+  # dropdown and its styles, which don't need Toast UI or its DOMPurify 2.x.
+  "@glideapps/glide-data-grid-cells@6.0.4-alpha24>@toast-ui/editor": "-"
+  "@glideapps/glide-data-grid-cells@6.0.4-alpha24>@toast-ui/react-editor": "-"
 patchedDependencies:
+  "@glideapps/glide-data-grid-cells@6.0.4-alpha24": patches/glide-data-grid-cells@6.0.4-alpha24.patch
   html-to-image@1.11.13: patches/html-to-image@1.11.13.patch
   vega-view@6.2.0: patches/vega-view@6.2.0.patch
 peerDependencyRules:
