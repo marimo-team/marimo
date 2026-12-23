@@ -65,8 +65,10 @@ export function sanitizeHtml(html: string): string {
 
 /** Read text and markup from the sanitized document without reparsing in the page. */
 export function sanitizeHtmlToDom(html: string): Element {
-  return DOMPurify.sanitize(html, {
+  const body = DOMPurify.sanitize(html, {
     ...sanitizationOptions(html),
     RETURN_DOM: true,
   });
+  // DOMPurify returns null for documents without a body, such as framesets.
+  return body ?? document.createElement("div");
 }

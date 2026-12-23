@@ -213,13 +213,16 @@ describe("getClipboardContent", () => {
       text: '<img alt="Chart">',
       html: '<img alt="Chart">',
     });
-    expect(
-      getClipboardContent(undefined, {
-        mimetype: "text/html",
-        data: "<iframe></iframe>",
-      }),
-    ).toEqual({ text: "", html: undefined });
   });
+
+  it.each(["<iframe></iframe>", "<frameset></frameset>"])(
+    "copies empty text when sanitizing %s leaves no content",
+    (data) => {
+      expect(
+        getClipboardContent(undefined, { mimetype: "text/html", data }),
+      ).toEqual({ text: "", html: undefined });
+    },
+  );
 
   it("should handle null rawValue as a real value", () => {
     const displayed = {
