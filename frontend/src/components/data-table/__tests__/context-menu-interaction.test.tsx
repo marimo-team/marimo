@@ -5,18 +5,26 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { useRef } from "react";
 import { expect, it, vi } from "vitest";
 import { SetupMocks } from "@/__mocks__/common";
+import { copyToClipboard } from "@/utils/copy";
 import { DataTableContextMenu } from "../context-menu";
+
+vi.mock("@/utils/copy", () => ({ copyToClipboard: vi.fn() }));
 
 SetupMocks.resizeObserver();
 
-const rows = [{ value: "first" }, { value: "second" }];
+interface Row {
+  value: string | null;
+}
+
+const rows: Row[] = [{ value: "first" }, { value: "second" }];
 const columns = [
   { accessorKey: "value", meta: { filterType: "text" as const } },
 ];
 
-function createCells() {
+function createCells(rawData?: Row[]) {
   const table = createTable({
     data: rows,
+    meta: { rawData },
     columns,
     locale: "en-US",
     getCoreRowModel: getCoreRowModel(),
@@ -28,10 +36,8 @@ function createCells() {
   return table.getRowModel().rows.map((row) => row.getAllCells()[0]);
 }
 
-function Harness({ cells }: { cells: Cell<(typeof rows)[number], unknown>[] }) {
-  const contextMenuRef = useRef<Cell<(typeof rows)[number], unknown> | null>(
-    null,
-  );
+function Harness({ cells }: { cells: Cell<Row, unknown>[] }) {
+  const contextMenuRef = useRef<Cell<Row, unknown> | null>(null);
   const tableRef = useRef<HTMLTableSectionElement>(null);
   const tableBody = (
     <tbody ref={tableRef}>
@@ -65,6 +71,13 @@ function Harness({ cells }: { cells: Cell<(typeof rows)[number], unknown>[] }) {
     </table>
   );
 }
+
+it("copies a raw null instead of the displayed label", () => {
+  render(<Harness cells={createCells([{ value: null }])} />);
+  fireEvent.contextMenu(screen.getByText("first"));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Copy cell" }));
+  expect(copyToClipboard).toHaveBeenCalledWith("null", undefined);
+});
 
 it("filters the latest right-clicked cell when the menu is already open", () => {
   const onFilter = vi.fn();

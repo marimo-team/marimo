@@ -37,11 +37,8 @@ if (typeof document !== "undefined") {
   });
 }
 
-/**
- * This removes script tags, form tags, iframe tags, and other potentially dangerous tags
- */
-export function sanitizeHtml(html: string) {
-  const sanitizationOptions: Config = {
+function sanitizationOptions(html: string): Config {
+  return {
     // Default to permit HTML, SVG and MathML, this limits to HTML only
     USE_PROFILES: { html: true, svg: true, mathMl: true },
     // Allow SVG <use> elements and their href attributes, which are needed
@@ -60,5 +57,16 @@ export function sanitizeHtml(html: string) {
     // but this is only used for HTML content.
     SAFE_FOR_XML: !html.includes("marimo-mermaid"),
   };
-  return DOMPurify.sanitize(html, sanitizationOptions);
+}
+
+export function sanitizeHtml(html: string): string {
+  return DOMPurify.sanitize(html, sanitizationOptions(html));
+}
+
+/** Read text and markup from the sanitized document without reparsing in the page. */
+export function sanitizeHtmlToDom(html: string): Element {
+  return DOMPurify.sanitize(html, {
+    ...sanitizationOptions(html),
+    RETURN_DOM: true,
+  });
 }

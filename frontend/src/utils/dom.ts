@@ -1,6 +1,7 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import { AnsiUp } from "ansi_up";
+import { sanitizeHtmlToDom } from "@/plugins/core/sanitize-html";
 import { Logger } from "./Logger";
 
 // Create a shared AnsiUp instance
@@ -14,12 +15,10 @@ const ansiUp = new AnsiUp();
  */
 export function parseHtmlContent(htmlString: string): string {
   try {
-    // Create a temporary DOM element to parse HTML
-    const tempDiv = document.createElement("div");
-    tempDiv.innerHTML = htmlString;
-
-    // Extract text content, removing HTML tags
-    const textContent = tempDiv.textContent || tempDiv.innerText || "";
+    // The HTML parser also normalizes carriage returns and null characters.
+    const textContent = /[<&\r\0]/.test(htmlString)
+      ? sanitizeHtmlToDom(htmlString).textContent
+      : htmlString;
     const lines = textContent.split("\n");
     return lines.map((line) => line.trimEnd()).join("\n");
   } catch (error) {
