@@ -72,19 +72,30 @@ import { Strings } from "@/utils/strings";
 import { generateUUID } from "@/utils/uuid";
 import { ErrorBanner } from "../common/error-banner";
 import type { PluginFunctions } from "./ChatPlugin";
-import type { ChatConfig } from "./types";
+import { useChatMessages } from "./messages";
+import type { ChatConfig, SendMessageRequest } from "./types";
 
-interface Props extends PluginFunctions {
+interface ChatProps {
   prompts: string[];
   config: ChatConfig;
   showConfigurationControls: boolean;
-  maxHeight: number | undefined;
+  maxHeight?: number;
   allowAttachments: boolean | string[];
   disabled: boolean;
   value: UIMessage[];
   setValue: (messages: UIMessage[]) => void;
+  send_prompt: (request: SendMessageRequest<UIMessage>) => Promise<unknown>;
+  cancel_prompt: PluginFunctions["cancel_prompt"];
   host: HTMLElement;
 }
+
+type Props = ChatProps &
+  (
+    | (Omit<PluginFunctions, "send_prompt" | "cancel_prompt"> & {
+        modelId?: undefined;
+      })
+    | { modelId: string }
+  );
 
 const ChatMessageIncomingSchema = z.object({
   type: z.literal("stream_chunk"),
@@ -175,6 +186,7 @@ export const Chatbot: React.FC<Props> = (props) => {
   // different message_id are stale (from an aborted-but-not-yet-cancelled run
   // on the kernel) and must be dropped
   const activeRequestIdRef = useRef<string | null>(null);
+  const submitReply = useRef(false);
   const lastAbortReasonRef = useRef<string | null>(null);
   const [abortNotice, setAbortNotice] = useState<string | null>(null);
   const clearAbortState = () => {
@@ -183,6 +195,9 @@ export const Chatbot: React.FC<Props> = (props) => {
   };
 
   const { data: backendMessages } = useAsyncData(async () => {
+    if (props.modelId !== undefined) {
+      return [];
+    }
     const response = await props.get_chat_history({});
     return response.messages;
   }, []);
@@ -191,10 +206,10 @@ export const Chatbot: React.FC<Props> = (props) => {
   // otherwise fall back to backend messages.
   // This ensures messages persist when switching between edit/app views.
   const initialMessages =
-    props.value.length > 0 ? props.value : backendMessages;
+    props.modelId || props.value.length > 0 ? props.value : backendMessages;
 
   const {
-    messages,
+    messages: localMessages,
     sendMessage,
     setMessages,
     status,
@@ -231,16 +246,6 @@ export const Chatbot: React.FC<Props> = (props) => {
         };
 
         try {
-          // Content is added for backwards compatibility
-          const messages = body.messages.map((m) => {
-            return {
-              ...m,
-              content: m.parts
-                ?.map((p) => ("text" in p ? p.text : ""))
-                .join("\n"),
-            };
-          });
-
           // Client-generated id used to (a) route chunks back to this stream
           // and (b) ask the kernel to cancel just this run on Stop.
           const requestId = generateUUID();
@@ -250,8 +255,13 @@ export const Chatbot: React.FC<Props> = (props) => {
             start(controller) {
               frontendStreamControllerRef.current = controller;
               activeRequestIdRef.current = requestId;
+              submitReply.current = false;
 
               const abortHandler = () => {
+                if (activeRequestIdRef.current !== requestId) {
+                  return;
+                }
+                submitReply.current = true;
                 // Close the local controller first so the chat status flips to
                 // "ready" immediately and any racing chunks are dropped; then
                 // fire-and-forget the backend cancel so the kernel stops the
@@ -286,10 +296,13 @@ export const Chatbot: React.FC<Props> = (props) => {
           void props
             .send_prompt({
               request_id: requestId,
-              messages: messages,
+              messages: body.messages,
               config: chatConfig,
             })
             .catch((error: Error) => {
+              if (activeRequestIdRef.current !== requestId) {
+                return;
+              }
               frontendStreamControllerRef.current?.error(error);
               frontendStreamControllerRef.current = null;
               activeRequestIdRef.current = null;
@@ -311,7 +324,7 @@ export const Chatbot: React.FC<Props> = (props) => {
       },
     }),
     messages: initialMessages,
-    onFinish: ({ messages, isAbort, finishReason }) => {
+    onFinish: ({ messages, isAbort, finishReason, isError }) => {
       setFiles(undefined);
 
       if (fileInputRef.current) {
@@ -334,49 +347,93 @@ export const Chatbot: React.FC<Props> = (props) => {
         clearAbortState();
       }
 
-      props.setValue(messages);
+      if (!props.modelId || (submitReply.current && !isError)) {
+        submitReply.current = false;
+        props.setValue(messages);
+      }
     },
     onError: (error) => {
       Logger.error("An error occurred:", error);
     },
   });
 
-  // Listen for streaming chunks from backend
+  const isLoading = status === "submitted" || status === "streaming";
+  const applied = useRef(props.value);
+  useLayoutEffect(() => {
+    if (props.modelId && !isLoading && applied.current !== props.value) {
+      applied.current = props.value;
+      setMessages(props.value);
+    }
+  }, [props.modelId, props.value, isLoading, setMessages]);
+
+  function receiveChunk(chunk: ChatMessageIncoming) {
+    if (chunk.content && chunk.message_id === activeRequestIdRef.current) {
+      const reason = getAbortReasonFromChunk(chunk.content);
+      if (reason !== undefined) {
+        lastAbortReasonRef.current = reason;
+      }
+    }
+    routeIncomingChatChunk(chunk, {
+      controllerRef: frontendStreamControllerRef,
+      activeRequestIdRef,
+    });
+  }
+
+  const {
+    messages,
+    observing,
+    streaming: observerStreaming,
+    error: observerError,
+  } = useChatMessages(props.modelId, props.value, localMessages, (event) => {
+    if (event.message_id !== activeRequestIdRef.current) {
+      return false;
+    }
+    if (event.type === "error") {
+      frontendStreamControllerRef.current?.error(new Error(event.error));
+      frontendStreamControllerRef.current = null;
+      activeRequestIdRef.current = null;
+    } else if (event.type !== "start") {
+      submitReply.current =
+        event.type === "finish" && event.status === "client";
+      receiveChunk({
+        type: "stream_chunk",
+        message_id: event.message_id,
+        content:
+          event.type === "chunk" ? (event.content as UIMessageChunk) : null,
+        is_final: event.type === "finish",
+      });
+    }
+    return true;
+  });
+
+  // Legacy hosts deliver chunks as DOM events.
   useEventListener(
     props.host as HTMLElementNotDerivedFromRef,
     MarimoIncomingMessageEvent.TYPE,
     (e) => {
+      if (props.modelId) {
+        return;
+      }
       const parsedMessage = ChatMessageIncomingSchema.safeParse(
         e.detail.message,
       );
       if (!parsedMessage.success) {
         return;
       }
-      // Only record abort reasons for the active request. Late chunks from a
-      // cancelled run must not overwrite the next turn's reason
-      if (
-        parsedMessage.data.content &&
-        parsedMessage.data.message_id === activeRequestIdRef.current
-      ) {
-        const abortReason = getAbortReasonFromChunk(parsedMessage.data.content);
-        if (abortReason !== undefined) {
-          lastAbortReasonRef.current = abortReason;
-        }
-      }
-      routeIncomingChatChunk(parsedMessage.data, {
-        controllerRef: frontendStreamControllerRef,
-        activeRequestIdRef,
-      });
+      receiveChunk(parsedMessage.data);
     },
   );
 
-  const isLoading = status === "submitted" || status === "streaming";
+  const editingDisabled =
+    observing || Boolean(props.modelId && (props.disabled || isLoading));
 
   const handleDelete = (id: string) => {
     const index = messages.findIndex((message) => message.id === id);
     if (index !== -1) {
       const newMessages = messages.filter((message) => message.id !== id);
-      props.delete_chat_message({ index });
+      if (props.modelId === undefined) {
+        props.delete_chat_message({ index });
+      }
       setMessages(newMessages);
 
       props.setValue(newMessages);
@@ -429,7 +486,9 @@ export const Chatbot: React.FC<Props> = (props) => {
   const resetChatbot = () => {
     setMessages([]);
     props.setValue([]);
-    props.delete_chat_history({});
+    if (props.modelId === undefined) {
+      props.delete_chat_history({});
+    }
     clearError();
     clearAbortState();
   };
@@ -444,7 +503,7 @@ export const Chatbot: React.FC<Props> = (props) => {
           aria-label="Reset chat"
           variant="text"
           size="icon"
-          disabled={messages.length === 0}
+          disabled={editingDisabled || messages.length === 0}
           onClick={resetChatbot}
         >
           <RotateCwIcon className="h-3 w-3" />
@@ -488,10 +547,9 @@ export const Chatbot: React.FC<Props> = (props) => {
                 {renderUIMessage({
                   message,
                   isLast,
-                  isActive: isLoading,
-                  addToolApprovalResponse: isLast
-                    ? addToolApprovalResponse
-                    : undefined,
+                  isActive: isLoading || observerStreaming,
+                  addToolApprovalResponse:
+                    isLast && !observing ? addToolApprovalResponse : undefined,
                 })}
               </div>
               <div className="flex justify-end text-xs gap-2 opacity-0 group-hover:opacity-100 focus-within:opacity-100">
@@ -503,6 +561,7 @@ export const Chatbot: React.FC<Props> = (props) => {
                 <button
                   type="button"
                   aria-label="Delete message"
+                  disabled={editingDisabled}
                   onClick={() => handleDelete(message.id)}
                   className="text-xs text-(--slate-9) hover:text-(--slate-11)"
                 >
@@ -519,6 +578,7 @@ export const Chatbot: React.FC<Props> = (props) => {
           </div>
         )}
 
+        {observerError && <ErrorBanner error={observerError} />}
         {error && (
           <div className="flex items-center justify-center space-x-2 mb-4">
             <ErrorBanner error={error} />
@@ -537,7 +597,7 @@ export const Chatbot: React.FC<Props> = (props) => {
       <form
         onSubmit={async (evt) => {
           evt.preventDefault();
-          if (props.disabled) {
+          if (props.disabled || observerStreaming) {
             return;
           }
 
@@ -553,7 +613,7 @@ export const Chatbot: React.FC<Props> = (props) => {
         }}
         ref={formRef}
         // oxlint-ignore-next-line -- inert is used to disable the entire form
-        inert={props.disabled || undefined}
+        inert={props.disabled || (observerStreaming && !isLoading) || undefined}
         className={cn(
           "flex w-full border-t border-(--slate-6) px-2 py-1 items-center",
           props.disabled && "opacity-50 cursor-not-allowed",
@@ -656,6 +716,7 @@ export const Chatbot: React.FC<Props> = (props) => {
         {isLoading ? (
           <Tooltip content="Stop generating">
             <Button
+              aria-label="Stop generating"
               type="button"
               variant="link"
               size="xs"
