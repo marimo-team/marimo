@@ -1,7 +1,6 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
-import os
 import textwrap
 from pathlib import Path
 
@@ -463,13 +462,15 @@ class TestScanParseIntegration:
         assert notebook.cells[0].code == "if if if\nreturn return return"
 
     @staticmethod
-    def test_parse_error_in_notebook_file() -> None:
-        """Test the actual _test_parse_error_in_notebook.py file."""
-        filepath = os.path.join(
-            os.path.dirname(os.path.realpath(__file__)),
-            "codegen_data/_test_parse_error_in_notebook.py",
+    def test_parse_error_in_notebook_file(tmp_path: Path) -> None:
+        fixture = (
+            Path(__file__).with_name("codegen_data")
+            / "_test_parse_error_in_notebook.py.txt"
         )
-        result = get_notebook_status(filepath)
+        filepath = tmp_path / fixture.stem
+        filepath.write_bytes(fixture.read_bytes())
+
+        result = get_notebook_status(str(filepath))
         # Should load with errors, not be broken
         assert result.status == "has_errors"
         assert result.notebook is not None

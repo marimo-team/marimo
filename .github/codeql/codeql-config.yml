@@ -1,4 +1,0 @@
-# These fixtures intentionally contain syntax errors to exercise parser recovery.
-paths-ignore:
-  - tests/_ast/codegen_data/_test_not_parsable.py
-  - tests/_ast/codegen_data/_test_parse_error_in_notebook.py

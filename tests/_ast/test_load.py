@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import os
 import textwrap
+from pathlib import Path
 
 import pytest
 
@@ -433,9 +434,6 @@ class TestGetStatus:
             ("test_generate_filecontents_empty", "has_errors"),  # no body
             # Invalid decorator order creates an error.
             ("test_decorators", "has_errors"),
-            # Syntax errors in code — non-marimo file returns empty gracefully
-            ("_test_not_parsable", "empty"),
-            ("_test_parse_error_in_notebook", "has_errors"),
             # A script that is not a marimo notebook, but uses marimo is
             # indeterminant, so throws an exception.
             ("test_non_marimo", "broken"),
@@ -451,6 +449,24 @@ class TestGetStatus:
             load.get_notebook_status(get_filepath(filename)).status
             == expected_status
         )
+
+    @staticmethod
+    @pytest.mark.parametrize(
+        ("filename", "expected_status"),
+        [
+            ("_test_not_parsable", "empty"),
+            ("_test_parse_error_in_notebook", "has_errors"),
+        ],
+    )
+    def test_get_status_with_parse_error(
+        tmp_path: Path, filename: str, expected_status: str
+    ) -> None:
+        fixture = Path(f"{get_filepath(filename)}.txt")
+        filepath = tmp_path / fixture.stem
+        filepath.write_bytes(fixture.read_bytes())
+
+        result = load.get_notebook_status(str(filepath))
+        assert result.status == expected_status
 
 
 def test_extensionless_marimo_notebook(tmp_path):
