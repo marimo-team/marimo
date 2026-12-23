@@ -86,16 +86,25 @@ class _ScreenshotDataUrl(str):
         return _ScreenshotOutput(self)
 
 
+def _chromium_install_command() -> str:
+    from marimo._cli.install_hints import (
+        get_playwright_chromium_setup_commands,
+    )
+
+    return get_playwright_chromium_setup_commands()[0]
+
+
 def _require_playwright() -> Any:
     """Import `async_playwright`, raising :class:`ScreenshotError` if missing."""
+    from marimo._cli.install_hints import get_install_hint
     from marimo._dependencies.dependencies import DependencyManager
 
     if not DependencyManager.playwright.has():
         raise ScreenshotError(
             "Playwright is not installed.\n"
             "Fix:\n"
-            "  1. pip install playwright\n"
-            "  2. python -m playwright install chromium"
+            f"  1. {get_install_hint('playwright')}\n"
+            f"  2. {_chromium_install_command()}"
         )
 
     from playwright.async_api import (  # type: ignore[import-not-found]
@@ -109,7 +118,7 @@ def _raise_browser_missing(err: Exception) -> None:
     """Raise :class:`ScreenshotError` for a missing Chromium binary."""
     raise ScreenshotError(
         "Chromium browser binary is not installed.\n"
-        "Fix: python -m playwright install chromium\n"
+        f"Fix: {_chromium_install_command()}\n"
         f"Underlying error: {err}"
     ) from err
 
