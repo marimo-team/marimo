@@ -2,7 +2,7 @@
 
 import type React from "react";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useCellDataAtoms, useCellIds } from "@/core/cells/cells";
+import { useDocumentCellAtoms, useCellIds } from "@/core/cells/cells";
 import { useVariables } from "@/core/variables/state";
 import { cn } from "@/utils/cn";
 import { DependencyGraph } from "../../../dependency-graph/dependency-graph";
@@ -14,7 +14,7 @@ const DependencyGraphPanel: React.FC = () => {
   const { dependencyPanelTab, setDependencyPanelTab } = useDependencyPanelTab();
   const variables = useVariables();
   const cellIds = useCellIds();
-  const [cells] = useCellDataAtoms();
+  const cells = useDocumentCellAtoms();
   const panelSection = usePanelSection();
 
   // Show toggle inside panel when in developer panel (horizontal layout)

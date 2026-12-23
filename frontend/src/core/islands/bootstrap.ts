@@ -1,4 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { getCellActions, type CellActions } from "../cells/actions";
 
 import { toast } from "@/components/ui/use-toast";
 import { ISLAND_CSS_CLASSES, ISLAND_TAG_NAMES } from "@/core/islands/constants";
@@ -12,12 +13,8 @@ import { Functions } from "@/utils/functions";
 import { safeExtractSetUIElementMessageBuffers } from "@/utils/json/base64";
 import { Logger } from "@/utils/Logger";
 import { logNever } from "@/utils/assertNever";
-import {
-  createNotebookActions,
-  notebookAtom,
-  notebookReducer,
-} from "../cells/cells";
-import { followDocument } from "../cells/document";
+import { readNotebook } from "../cells/cells";
+import { watchEditorDocument } from "../cells/document";
 import { notebookCells } from "../cells/utils";
 import { createDocumentModel } from "../notebook/document";
 import { defineCustomElement } from "../dom/defineCustomElement";
@@ -49,7 +46,6 @@ import {
 import { dismissIslandsLoadingToast, toastIslandsLoading } from "./toast";
 
 type Store = typeof defaultStore;
-type NotebookActions = ReturnType<typeof createNotebookActions>;
 
 /**
  * Configuration for the islands bootstrap process
@@ -101,11 +97,7 @@ export async function initializeIslands(
   }
 
   // Setup notebook actions
-  const actions = createNotebookActions((action) => {
-    store.set(notebookAtom, (state: typeof notebookAtom.init) =>
-      notebookReducer(state, action),
-    );
-  });
+  const actions = getCellActions(store);
 
   // Loading indicator: dim islands while Pyodide initializes
   store.sub(shouldShowIslandsWarningIndicatorAtom, () => {
@@ -150,10 +142,9 @@ export async function initializeIslands(
   });
   documentModel.start({ signal: lifetime.signal });
   store.set(activeDocumentModelAtom, documentModel);
-  followDocument({
+  watchEditorDocument({
     store,
     model: documentModel,
-    reconcile: actions.reconcileDocument,
     signal: lifetime.signal,
   });
 
@@ -174,7 +165,7 @@ export async function initializeIslands(
 // oxlint-disable-next-line marimo/prefer-object-params
 function handleNotification(
   msg: NotificationMessage,
-  actions: NotebookActions,
+  actions: CellActions,
   store: Store,
 ): void {
   try {
@@ -212,7 +203,7 @@ function handleNotification(
 
       case "kernel-ready":
         handleKernelReady(msg, {
-          cells: notebookCells(store.get(notebookAtom)),
+          cells: notebookCells(readNotebook(store.get)),
           resetCellRuntimes: actions.resetCellRuntimes,
           setLayoutData: Functions.NOOP,
           setCapabilities: Functions.NOOP,

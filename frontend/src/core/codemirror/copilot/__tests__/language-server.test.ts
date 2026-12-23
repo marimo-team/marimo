@@ -1,4 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { seedEditor, initialEditorFixture } from "@/__mocks__/editor";
 import type {
   JSONRPCMessage,
   JSONRPCNotification,
@@ -8,8 +9,9 @@ import type {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InlineCompletionParams } from "vscode-languageserver-protocol";
 import { cellId } from "@/__tests__/branded";
-import { initialNotebookState, notebookAtom } from "@/core/cells/cells";
-import { createCell } from "@/core/cells/types";
+
+import { createCell } from "@/__mocks__/editor";
+
 import { store } from "@/core/state/jotai";
 import { CopilotDocument } from "../document";
 import { CopilotLanguageServerClient } from "../language-server";
@@ -553,10 +555,10 @@ describe("Copilot completion requests", () => {
   }
 
   function setUpstreamCode(code: string) {
-    store.set(notebookAtom, {
-      ...initialNotebookState(),
+    seedEditor(store, {
+      ...initialEditorFixture(),
       cellIds: [upstreamId],
-      cellData: { [upstreamId]: createCell({ id: upstreamId, code }) },
+      cells: new Map([[upstreamId, createCell({ id: upstreamId, code })]]),
     });
   }
 
@@ -592,7 +594,7 @@ describe("Copilot completion requests", () => {
     }
     vi.useRealTimers();
     vi.restoreAllMocks();
-    store.set(notebookAtom, initialNotebookState());
+    seedEditor(store, initialEditorFixture());
   });
 
   it("coalesces edits and sends the latest document before the completion", async () => {
@@ -700,10 +702,10 @@ describe("Copilot completion requests", () => {
 
   it("preserves the document and version when a move keeps the cell code map in the same order", async () => {
     const ids = ["10", "upstream", "02", "2", "1"].map((id) => cellId(id));
-    store.set(notebookAtom, {
-      ...initialNotebookState(),
+    seedEditor(store, {
+      ...initialEditorFixture(),
       cellIds: ids,
-      cellData: Object.fromEntries(
+      cells: new Map(
         ids.map((id) => [id, createCell({ id, code: `import cell_${id}` })]),
       ),
     });
@@ -712,7 +714,7 @@ describe("Copilot completion requests", () => {
       "import cell_1\nimport cell_2\nimport cell_10\nimport cell_upstream\nimport cell_02\nx";
     expect(await client.flushDocumentChanges("x")).toBe(text);
     await request(2);
-    store.set(notebookAtom, (notebook) => ({
+    seedEditor(store, (notebook) => ({
       ...notebook,
       cellIds: [...ids.slice(3), ...ids.slice(0, 3)],
     }));

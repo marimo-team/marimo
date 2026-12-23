@@ -1,4 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { seedEditor } from "@/__mocks__/editor";
 
 import { defaultUserConfig } from "@/core/config/config-schema";
 
@@ -9,7 +10,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mockDocumentModel } from "@/__mocks__/document";
 import { MockNotebook } from "@/__mocks__/notebook";
 import { cellId } from "@/__tests__/branded";
-import { notebookAtom } from "@/core/cells/cells";
+
 import type { CellId } from "@/core/cells/ids";
 import { OverridingHotkeyProvider } from "@/core/hotkeys/hotkeys";
 import {
@@ -117,12 +118,12 @@ describe("EditNotebookTool", () => {
       // Create notebook state with mock editor view
       const editorView = createMockEditorView(oldCode);
       const notebook = MockNotebook.notebookState({
-        cellData: {
+        cells: {
           [cellId1]: { code: oldCode },
         },
       });
       notebook.cellHandles[cellId1] = { current: { editorView } } as never;
-      store.set(notebookAtom, notebook);
+      seedEditor(store, notebook);
 
       const result = await tool.handler(
         {
@@ -174,12 +175,12 @@ describe("EditNotebookTool", () => {
 
       const editorView = createMockEditorView(code);
       const notebook = MockNotebook.notebookState({
-        cellData: {
+        cells: {
           [cellId1]: { code },
         },
       });
       notebook.cellHandles[cellId1] = { current: { editorView } } as never;
-      store.set(notebookAtom, notebook);
+      seedEditor(store, notebook);
 
       const result = await tool.handler(
         {
@@ -209,12 +210,12 @@ describe("EditNotebookTool", () => {
 
       const editorView = createMockEditorView(originalCode);
       const notebook = MockNotebook.notebookState({
-        cellData: {
+        cells: {
           [cellId1]: { code: originalCode },
         },
       });
       notebook.cellHandles[cellId1] = { current: { editorView } } as never;
-      store.set(notebookAtom, notebook);
+      seedEditor(store, notebook);
 
       // First edit: change the code
       await tool.handler(
@@ -250,11 +251,11 @@ describe("EditNotebookTool", () => {
 
     it("should throw error when cell ID doesn't exist", async () => {
       const notebook = MockNotebook.notebookState({
-        cellData: {
+        cells: {
           [cellId1]: { code: "x = 1" },
         },
       });
-      store.set(notebookAtom, notebook);
+      seedEditor(store, notebook);
 
       await expect(
         tool.handler(
@@ -285,13 +286,13 @@ describe("EditNotebookTool", () => {
 
     it("should throw error when cell editor not found", async () => {
       const notebook = MockNotebook.notebookState({
-        cellData: {
+        cells: {
           [cellId1]: { code: "x = 1" },
         },
       });
       // Don't set editorView
       notebook.cellHandles[cellId1] = { current: null } as never;
-      store.set(notebookAtom, notebook);
+      seedEditor(store, notebook);
 
       await expect(
         tool.handler(
@@ -309,11 +310,11 @@ describe("EditNotebookTool", () => {
 
     it("should throw error when cellId is missing for update_cell", async () => {
       const notebook = MockNotebook.notebookState({
-        cellData: {
+        cells: {
           [cellId1]: { code: "x = 1" },
         },
       });
-      store.set(notebookAtom, notebook);
+      seedEditor(store, notebook);
 
       await expect(
         tool.handler(
@@ -332,12 +333,12 @@ describe("EditNotebookTool", () => {
     it("should throw error when code is missing for update_cell", async () => {
       const editorView = createMockEditorView("x = 1");
       const notebook = MockNotebook.notebookState({
-        cellData: {
+        cells: {
           [cellId1]: { code: "x = 1" },
         },
       });
       notebook.cellHandles[cellId1] = { current: { editorView } } as never;
-      store.set(notebookAtom, notebook);
+      seedEditor(store, notebook);
 
       await expect(
         tool.handler(
@@ -356,11 +357,11 @@ describe("EditNotebookTool", () => {
   describe("add_cell operation", () => {
     it("should add cell at the end of the notebook", async () => {
       const notebook = MockNotebook.notebookState({
-        cellData: {
+        cells: {
           [cellId1]: { code: "x = 1" },
         },
       });
-      store.set(notebookAtom, notebook);
+      seedEditor(store, notebook);
 
       const newCode = "y = 2";
       const result = await tool.handler(
@@ -386,12 +387,12 @@ describe("EditNotebookTool", () => {
 
     it("should add cell before a specific cell", async () => {
       const notebook = MockNotebook.notebookState({
-        cellData: {
+        cells: {
           [cellId1]: { code: "x = 1" },
           [cellId2]: { code: "x = 2" },
         },
       });
-      store.set(notebookAtom, notebook);
+      seedEditor(store, notebook);
 
       const newCode = "y = 2";
       const result = await tool.handler(
@@ -416,12 +417,12 @@ describe("EditNotebookTool", () => {
 
     it("should add cell after a specific cell", async () => {
       const notebook = MockNotebook.notebookState({
-        cellData: {
+        cells: {
           [cellId1]: { code: "x = 1" },
           [cellId2]: { code: "x = 2" },
         },
       });
-      store.set(notebookAtom, notebook);
+      seedEditor(store, notebook);
 
       const newCode = "y = 2";
       const result = await tool.handler(
@@ -444,12 +445,12 @@ describe("EditNotebookTool", () => {
 
     it("should add cell at the end of a specific column", async () => {
       const notebook = MockNotebook.notebookState({
-        cellData: {
+        cells: {
           [cellId1]: { code: "x = 1" },
           [cellId2]: { code: "x = 2" },
         },
       });
-      store.set(notebookAtom, notebook);
+      seedEditor(store, notebook);
       // The layout reads columns from the document's cells.
       const { stop } = mockDocumentModel(
         store,
@@ -484,11 +485,11 @@ describe("EditNotebookTool", () => {
 
     it("should throw error when cell ID doesn't exist for position", async () => {
       const notebook = MockNotebook.notebookState({
-        cellData: {
+        cells: {
           [cellId1]: { code: "x = 1" },
         },
       });
-      store.set(notebookAtom, notebook);
+      seedEditor(store, notebook);
 
       await expect(
         tool.handler(
@@ -510,11 +511,11 @@ describe("EditNotebookTool", () => {
 
     it("should throw error when column index is out of range", async () => {
       const notebook = MockNotebook.notebookState({
-        cellData: {
+        cells: {
           [cellId1]: { code: "x = 1" },
         },
       });
-      store.set(notebookAtom, notebook);
+      seedEditor(store, notebook);
 
       await expect(
         tool.handler(
@@ -535,11 +536,11 @@ describe("EditNotebookTool", () => {
 
     it("should throw error when cellId is missing for add_cell with relative position", async () => {
       const notebook = MockNotebook.notebookState({
-        cellData: {
+        cells: {
           [cellId1]: { code: "x = 1" },
         },
       });
-      store.set(notebookAtom, notebook);
+      seedEditor(store, notebook);
 
       await expect(
         tool.handler(
@@ -562,11 +563,11 @@ describe("EditNotebookTool", () => {
 
     it("should throw error when before is missing for add_cell with relative position", async () => {
       const notebook = MockNotebook.notebookState({
-        cellData: {
+        cells: {
           [cellId1]: { code: "x = 1" },
         },
       });
-      store.set(notebookAtom, notebook);
+      seedEditor(store, notebook);
 
       await expect(
         tool.handler(
@@ -589,11 +590,11 @@ describe("EditNotebookTool", () => {
 
     it("should throw error when columnIndex is missing for add_cell with column_end position", async () => {
       const notebook = MockNotebook.notebookState({
-        cellData: {
+        cells: {
           [cellId1]: { code: "x = 1" },
         },
       });
-      store.set(notebookAtom, notebook);
+      seedEditor(store, notebook);
 
       await expect(
         tool.handler(
@@ -619,13 +620,13 @@ describe("EditNotebookTool", () => {
       const cellCode = "x = 1";
       const editorView = createMockEditorView(cellCode);
       const notebook = MockNotebook.notebookState({
-        cellData: {
+        cells: {
           [cellId1]: { code: cellCode },
           [cellId2]: { code: "x = 2" },
         },
       });
       notebook.cellHandles[cellId1] = { current: { editorView } } as never;
-      store.set(notebookAtom, notebook);
+      seedEditor(store, notebook);
 
       const result = await tool.handler(
         {
@@ -650,11 +651,11 @@ describe("EditNotebookTool", () => {
 
     it("should throw error when cell ID doesn't exist", async () => {
       const notebook = MockNotebook.notebookState({
-        cellData: {
+        cells: {
           [cellId1]: { code: "x = 1" },
         },
       });
-      store.set(notebookAtom, notebook);
+      seedEditor(store, notebook);
 
       await expect(
         tool.handler(
@@ -671,12 +672,12 @@ describe("EditNotebookTool", () => {
 
     it("stages a cell without building its editor", async () => {
       const notebook = MockNotebook.notebookState({
-        cellData: {
+        cells: {
           [cellId1]: { code: "x = 1" },
         },
       });
       notebook.cellHandles[cellId1] = { current: { editorView: null } };
-      store.set(notebookAtom, notebook);
+      seedEditor(store, notebook);
 
       await tool.handler(
         {
@@ -696,11 +697,11 @@ describe("EditNotebookTool", () => {
 
     it("should throw error when cellId is missing for delete_cell", async () => {
       const notebook = MockNotebook.notebookState({
-        cellData: {
+        cells: {
           [cellId1]: { code: "x = 1" },
         },
       });
-      store.set(notebookAtom, notebook);
+      seedEditor(store, notebook);
 
       await expect(
         tool.handler(
@@ -719,11 +720,11 @@ describe("EditNotebookTool", () => {
   describe("return value", () => {
     it("should return success status with next steps", async () => {
       const notebook = MockNotebook.notebookState({
-        cellData: {
+        cells: {
           [cellId1]: { code: "x = 1" },
         },
       });
-      store.set(notebookAtom, notebook);
+      seedEditor(store, notebook);
 
       const result = await tool.handler(
         {

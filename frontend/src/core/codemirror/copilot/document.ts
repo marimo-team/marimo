@@ -28,12 +28,16 @@ export class CopilotDocument {
   }
 
   public assemble(currentCode: string): string {
-    const { cellIds, cellHandles, cellData } = getNotebook();
+    const { cellIds, cellHandles, cells } = getNotebook();
     const prefixCells: string[] = [];
     for (const id of this.cellCodeOrder(cellIds)) {
       // Mounted editors can have newer text than the notebook store.
+      const source = cells.get(id)?.code;
+      if (source == null) {
+        continue;
+      }
       const state = cellHandles[id]?.current?.editorView?.state;
-      const code = state ? this.codeForEditor(state) : cellData[id]?.code;
+      const code = state ? this.codeForEditor(state) : source;
       if (code && code !== currentCode) {
         prefixCells.push(code);
       }

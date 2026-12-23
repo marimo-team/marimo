@@ -1,7 +1,12 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import {
+  editorFixtureAtom,
+  seedEditor,
+  initialEditorFixture,
+} from "@/__mocks__/editor";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { initialNotebookState, notebookAtom } from "@/core/cells/cells";
+
 import { store } from "@/core/state/jotai";
 import { createTransport } from "../transports";
 
@@ -64,7 +69,7 @@ describe("createTransport", () => {
     FakeWebSocket.instances.length = 0;
     vi.stubGlobal("WebSocket", FakeWebSocket);
     vi.spyOn(console, "log").mockImplementation(() => undefined);
-    store.set(notebookAtom, initialNotebookState());
+    seedEditor(store, initialEditorFixture());
   });
 
   afterEach(() => {
@@ -96,7 +101,7 @@ describe("createTransport", () => {
       params: { uri: "file:///a", diagnostics: [] },
     });
 
-    expect(store.get(notebookAtom).cellLogs.flat()).toMatchObject([
+    expect(store.get(editorFixtureAtom).cellLogs.flat()).toMatchObject([
       {
         level: "stderr",
         message: "pylsp failed to start",

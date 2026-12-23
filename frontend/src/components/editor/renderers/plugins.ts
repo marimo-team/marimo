@@ -1,6 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import type { CellData } from "@/core/cells/types";
+import type { EditableCell } from "@/core/notebook/document";
 import { Logger } from "@/utils/Logger";
 import { GridLayoutPlugin } from "./grid-layout/plugin";
 import { SlidesLayoutPlugin } from "./slides-layout/plugin";
@@ -22,7 +22,7 @@ export function deserializeLayout({
 }: {
   type: LayoutType;
   data: unknown;
-  cells: CellData[];
+  cells: EditableCell[];
 }) {
   const plugin = cellRendererPlugins.find((plugin) => plugin.type === type);
   if (plugin === undefined) {

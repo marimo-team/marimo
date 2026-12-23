@@ -1,4 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { seedEditor } from "@/__mocks__/editor";
 // @vitest-environment jsdom
 
 import type { EditorView } from "@codemirror/view";
@@ -25,7 +26,7 @@ import { MockNotebook } from "@/__mocks__/notebook";
 import { MockRequestClient } from "@/__mocks__/requests";
 import { aiCompletionCellAtom } from "@/core/ai/state";
 import type { CellActions } from "@/core/cells/actions";
-import { notebookAtom } from "@/core/cells/cells";
+
 import type { CellId } from "@/core/cells/ids";
 import { layoutAtom } from "@/core/cells/layout";
 import type { DocumentModel } from "@/core/notebook/document";
@@ -219,7 +220,7 @@ describe("useCellNavigationProps", () => {
 
     // Setup notebook state with test cells - cellId1 first, cellId3 last for bulk selection tests
     const notebookState = MockNotebook.notebookState({
-      cellData: {
+      cells: {
         [cellId1]: {
           id: cellId1,
           config: { hide_code: false, disabled: false },
@@ -234,7 +235,7 @@ describe("useCellNavigationProps", () => {
         },
       },
     });
-    store.set(notebookAtom, notebookState);
+    seedEditor(store, notebookState);
     stopModel();
     ({ model, stop: stopModel } = mockDocumentModel(
       store,
@@ -1391,7 +1392,7 @@ describe("useCellNavigationProps", () => {
        * - cellId5 → cellId3 (closest center)
        */
       const notebookState = MockNotebook.notebookState({
-        cellData: {
+        cells: {
           [cellId1]: {
             id: cellId1,
             config: { hide_code: false, disabled: false, column: 0 },
@@ -1414,7 +1415,7 @@ describe("useCellNavigationProps", () => {
           },
         },
       });
-      store.set(notebookAtom, notebookState);
+      seedEditor(store, notebookState);
       // The layout reads columns from the document's cells.
       stopModel();
       const inColumn = (id: CellId, column: number) =>

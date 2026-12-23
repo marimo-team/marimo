@@ -22,7 +22,7 @@ function renderErroredCell(cells: GridLayout["cells"]) {
   const store = createStore();
   MockExecutions.seed(store, [MockExecutions.errored(ERRORED)]);
   const notebook = MockNotebook.notebookState({
-    cellData: { [ERRORED]: { code: "raise ValueError('boom')" } },
+    cells: { [ERRORED]: { code: "raise ValueError('boom')" } },
   });
   render(
     <Provider store={store}>
@@ -39,7 +39,7 @@ function renderErroredCell(cells: GridLayout["cells"]) {
         setLayout={vi.fn()}
         cells={[
           {
-            ...notebook.cellData[ERRORED],
+            ...notebook.cells.get(ERRORED)!,
             consoleOutputs: [],
             output: null,
           },

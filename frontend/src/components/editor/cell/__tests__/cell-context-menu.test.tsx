@@ -15,7 +15,7 @@ vi.mock("@/core/codemirror/go-to-definition/utils", () => ({
 }));
 
 vi.mock("@/core/cells/cells", () => ({
-  useCellData: () => ({ name: "cell", config: {} }),
+  useDocumentCell: () => ({ name: "cell", config: {} }),
   useCellRuntime: () => ({ consoleOutputs: [] }),
 }));
 vi.mock("@/core/executions", () => ({

@@ -29,10 +29,12 @@ describe("useFocusFirstEditor", () => {
       .spyOn(cellsModule, "getNotebook")
       .mockReturnValue({
         cellIds: ["cell-1", "cell-2"],
-        cellData: {
-          "cell-1": { config: { hide_code: false } },
-          "cell-2": { config: { hide_code: false } },
-        },
+        cells: new Map(
+          Object.entries({
+            "cell-1": { config: { hide_code: false } },
+            "cell-2": { config: { hide_code: false } },
+          }),
+        ),
         cellHandles: {
           "cell-1": { current: { editorView: mockEditor } },
           "cell-2": { current: { editorView: mockEditor } },
@@ -96,10 +98,12 @@ describe("useFocusFirstEditor", () => {
       .spyOn(cellsModule, "getNotebook")
       .mockReturnValue({
         cellIds: ["cell-1", "cell-2"],
-        cellData: {
-          "cell-1": { config: { hide_code: true } }, // hidden
-          "cell-2": { config: { hide_code: false } }, // visible
-        },
+        cells: new Map(
+          Object.entries({
+            "cell-1": { config: { hide_code: true } }, // hidden
+            "cell-2": { config: { hide_code: false } }, // visible
+          }),
+        ),
         cellHandles: {
           "cell-1": { current: { editorView: mockEditor } },
           "cell-2": { current: { editorView: mockEditor } },
@@ -170,9 +174,7 @@ describe("useFocusFirstEditor", () => {
     const mockEditor = { focus: vi.fn() };
     vi.spyOn(cellsModule, "getNotebook").mockReturnValue({
       cellIds: ["cell-1"],
-      cellData: {
-        "cell-1": { config: { hide_code: false } },
-      },
+      cells: new Map([["cell-1", { config: { hide_code: false } }]]),
       cellHandles: {
         "cell-1": { current: { editorView: mockEditor } },
       },

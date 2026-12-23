@@ -5,7 +5,6 @@ import type { PropsWithChildren } from "react";
 import { afterEach, expect, it } from "vitest";
 import { cellId } from "@/__tests__/branded";
 import { useCellActions } from "../actions";
-import { useReducerActions } from "../cells";
 import { setupNotebook } from "./harness";
 
 const stops: Array<() => void> = [];
@@ -18,9 +17,7 @@ it("shares cell actions across consumers of the same store", () => {
   );
   const first = renderHook(useCellActions, { wrapper });
   const second = renderHook(useCellActions, { wrapper });
-  const session = renderHook(useReducerActions, { wrapper });
   expect(second.result.current).toBe(first.result.current);
-  expect(first.result.current.clearLogs).toBe(session.result.current.clearLogs);
 });
 
 it("writes to the current notebook when the Provider switches stores", () => {

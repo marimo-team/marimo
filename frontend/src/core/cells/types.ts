@@ -2,42 +2,8 @@
 
 import type { CellOutput } from "../executions";
 import type { OutputMessage } from "../kernel/messages";
-import type { CellConfig } from "../network/types";
+import type { EditableCell } from "../notebook/document";
 import type { CommandConsole, CommandOutputMessage } from "./command-console";
-import type { CellId } from "./ids";
-import { DEFAULT_CELL_NAME } from "./names";
-
-/**
- * Create a new cell with default state.
- */
-export function createCell({
-  id,
-  name = DEFAULT_CELL_NAME,
-  code = "",
-  config,
-}: Partial<CellData> & { id: CellId }): CellData {
-  return {
-    id: id,
-    config: config || {
-      hide_code: false,
-      disabled: false,
-      column: null,
-      expand_output: false,
-    },
-    name: name,
-    code: code,
-  };
-}
-
-export function createCellConfig(config?: Partial<CellConfig>): CellConfig {
-  return {
-    hide_code: false,
-    disabled: false,
-    column: null,
-    expand_output: false,
-    ...config,
-  };
-}
 
 export function createCellRuntimeState(
   state?: Partial<CellRuntimeState>,
@@ -46,19 +12,6 @@ export function createCellRuntimeState(
     embeddedConsole: [],
     ...state,
   };
-}
-
-/**
- * Data of the cell
- */
-export interface CellData {
-  id: CellId;
-  /** user-given name, or default */
-  name: string;
-  /** current contents of the editor */
-  code: string;
-  /** cell configuration */
-  config: CellConfig;
 }
 
 /** Console presentation and editor-session hints for a cell. */
@@ -86,7 +39,7 @@ export interface CellRuntimeView {
 }
 
 /** A cell as the layout renderers take it, with what it shows from the host. */
-export type RuntimeCell = CellData &
+export type RuntimeCell = EditableCell &
   CellRuntimeView & {
     output: CellOutput | null;
   };

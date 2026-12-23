@@ -1,4 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { showFixtureDocument } from "@/__mocks__/editor";
+import { seedEditor } from "@/__mocks__/editor";
 
 import { createStore } from "jotai";
 import { describe, expect, it, vi } from "vitest";
@@ -6,13 +8,7 @@ import { MockExecutions } from "@/__mocks__/executions";
 import { MockNotebook } from "@/__mocks__/notebook";
 import { cellId } from "@/__tests__/branded";
 import { CONFIG } from "@/core/notebook/document/__tests__/fixtures";
-import {
-  cellOutlinesAtom,
-  createNotebookActions,
-  notebookAtom,
-  notebookOutline,
-  notebookReducer,
-} from "../cells";
+import { cellOutlinesAtom, notebookOutline } from "../cells";
 
 const first = cellId("first");
 const second = cellId("second");
@@ -27,26 +23,23 @@ const secondItem = { name: "Second", level: 2, id: "second", cellId: second };
 
 function setup() {
   const store = createStore();
-  store.set(
-    notebookAtom,
+  seedEditor(
+    store,
     MockNotebook.notebookState({
-      cellData: { [first]: { code: "x = 1" }, [second]: {} },
+      cells: { [first]: { code: "x = 1" }, [second]: {} },
     }),
   );
   const replica = MockExecutions.seed(store, [
     showed(first, '<h1 id="first">First</h1>'),
     showed(second, '<h2 id="second">Second</h2>'),
   ]);
-  const actions = createNotebookActions((action) =>
-    store.set(notebookAtom, (state) => notebookReducer(state, action)),
-  );
   /** Replace what the host reports for the cells. */
   const report = (records: ReturnType<typeof showed>[]) => {
     const next = MockExecutions.inputs(records);
     store.set(replica.executionsAtom, next.executions);
     store.set(replica.resultsAtom, next.results);
   };
-  return { store, actions, report };
+  return { store, report };
 }
 
 describe("notebookOutline", () => {
@@ -90,12 +83,12 @@ describe("notebookOutline", () => {
     const listener = vi.fn();
     const unsubscribe = store.sub(notebookOutline, listener);
 
-    store.set(notebookAtom, (state) => ({
+    seedEditor(store, (state) => ({
       ...state,
-      cellData: {
-        ...state.cellData,
-        [first]: { ...state.cellData[first], code: "x = 2" },
-      },
+      cells: new Map([
+        ...state.cells,
+        [first, { ...state.cells.get(first)!, code: "x = 2" }],
+      ]),
     }));
 
     expect(store.get(notebookOutline)).toBe(initial);
@@ -119,8 +112,8 @@ describe("notebookOutline", () => {
   });
 
   it("keeps headings in cell order after moving and deleting cells", () => {
-    const { store, actions } = setup();
-    actions.reconcileDocument({
+    const { store } = setup();
+    showFixtureDocument(store, {
       order: [second, first],
       cells: new Map([
         [first, { id: first, code: "x = 1", name: "_", config: CONFIG }],
@@ -131,7 +124,7 @@ describe("notebookOutline", () => {
       items: [secondItem, firstItem],
     });
 
-    actions.reconcileDocument({
+    showFixtureDocument(store, {
       order: [first],
       cells: new Map([
         [first, { id: first, code: "x = 1", name: "_", config: CONFIG }],

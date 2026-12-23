@@ -1,16 +1,16 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { seedEditor } from "@/__mocks__/editor";
 import { render } from "@testing-library/react";
-import { createStore, Provider } from "jotai";
+import { createStore } from "jotai";
 import { beforeAll, describe, expect, it } from "vitest";
 import { SetupMocks } from "@/__mocks__/common";
-import { mockDocumentModel } from "@/__mocks__/document";
 import { MockExecutions } from "@/__mocks__/executions";
 import { MockNotebook } from "@/__mocks__/notebook";
 import { MockRequestClient } from "@/__mocks__/requests";
 import { cellId } from "@/__tests__/branded";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { notebookAtom } from "@/core/cells/cells";
-import { DocumentProvider } from "@/core/notebook/document";
+
+import { DocumentWrapper } from "@/__mocks__/document";
 import {
   cell,
   document as documentOf,
@@ -26,31 +26,21 @@ const PERSIST = { mimetype: "text/html", data: "<span>persist me</span>" };
 
 function createTestWrapper() {
   const store = createStore();
-  const { model } = mockDocumentModel(store, null);
+  const model = seedEditor(
+    store,
+    MockNotebook.notebookState({
+      cells: {
+        [cid]: { code: "1 + 1", name: "test_cell" },
+      },
+    }),
+  );
   store.set(requestClientAtom, MockRequestClient.create());
   const wrapper = ({ children }: { children: React.ReactNode }) => (
-    <Provider store={store}>
-      <DocumentProvider model={model}>{children}</DocumentProvider>
-    </Provider>
+    <DocumentWrapper store={store} model={model}>
+      {children}
+    </DocumentWrapper>
   );
   return { wrapper, store };
-}
-
-function seedNotebook(store: ReturnType<typeof createStore>) {
-  const notebook = MockNotebook.notebookState({
-    cellData: {
-      [cid]: {
-        code: "1 + 1",
-        name: "test_cell",
-        config: {
-          disabled: false,
-          hide_code: false,
-          column: null,
-        },
-      },
-    },
-  });
-  store.set(notebookAtom, notebook);
 }
 
 function renderCell(mode: AppMode) {
@@ -82,7 +72,6 @@ describe("output persistence across mode changes", () => {
   it("preserves the output DOM node when toggling edit <-> present", () => {
     const { store, wrapper } = createTestWrapper();
     MockExecutions.seed(store, [MockExecutions.shown(cid, PERSIST)]);
-    seedNotebook(store);
 
     const { container, rerender } = render(renderCell("edit"), { wrapper });
 
@@ -133,7 +122,6 @@ describe("output persistence across mode changes", () => {
   it("hides all edit chrome while presenting", () => {
     const { store, wrapper } = createTestWrapper();
     MockExecutions.seed(store, [MockExecutions.shown(cid, PERSIST)]);
-    seedNotebook(store);
 
     const { container, rerender } = render(renderCell("edit"), { wrapper });
 
@@ -196,7 +184,6 @@ describe("output persistence across mode changes", () => {
         [cid],
       ),
     );
-    seedNotebook(store);
 
     const { container, rerender } = render(renderCell("edit"), { wrapper });
     expect(container.querySelector(".marimo-output-stale")).toBeTruthy();
@@ -212,7 +199,6 @@ describe("output persistence across mode changes", () => {
   it("hides errored cells while presenting without unmounting them", () => {
     const { store, wrapper } = createTestWrapper();
     MockExecutions.seed(store, [MockExecutions.errored(cid)]);
-    seedNotebook(store);
 
     const { container, rerender } = render(renderCell("edit"), { wrapper });
 

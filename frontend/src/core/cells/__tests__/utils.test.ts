@@ -1,11 +1,13 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import type { NotebookState } from "@/core/cells/cells";
+import { initialEditorFixture } from "@/__mocks__/editor";
 /* oxlint-disable typescript/no-explicit-any */
 import { cellId } from "@/__tests__/branded";
 import { describe, expect, it } from "vitest";
 import { MockExecutions } from "@/__mocks__/executions";
-import { initialNotebookState, type NotebookState } from "@/core/cells/cells";
+
 import { CellId } from "@/core/cells/ids";
-import type { CellData } from "@/core/cells/types";
+import type { EditableCell } from "@/core/notebook/document";
 import type { CellFreshnessLookup } from "@/core/executions";
 import type { OutputMessage } from "@/core/kernel/messages";
 import {
@@ -25,7 +27,7 @@ type Cells = Record<
 function notebook(cells: Cells): NotebookState {
   return {
     cellIds: Object.keys(cells),
-    cellData: Object.fromEntries(
+    cells: new Map(
       Object.entries(cells).map(([id, cell]) => [
         id,
         { code: "x", config: { disabled: cell.disabled } },
@@ -223,13 +225,13 @@ describe("disabledCellIds", () => {
     const cellId3 = CellId.create();
 
     const state: NotebookState = {
-      ...initialNotebookState(),
+      ...initialEditorFixture(),
       cellIds: [cellId1, cellId2, cellId3],
-      cellData: {
-        [cellId1]: { id: cellId1, config: { disabled: true } } as CellData,
-        [cellId2]: { id: cellId2, config: { disabled: false } } as CellData,
-        [cellId3]: { id: cellId3, config: { disabled: true } } as CellData,
-      },
+      cells: new Map([
+        [cellId1, { id: cellId1, config: { disabled: true } } as EditableCell],
+        [cellId2, { id: cellId2, config: { disabled: false } } as EditableCell],
+        [cellId3, { id: cellId3, config: { disabled: true } } as EditableCell],
+      ]),
     };
 
     const result = disabledCellIds(state);
@@ -244,13 +246,13 @@ describe("enabledCellIds", () => {
     const cellId3 = CellId.create();
 
     const state: NotebookState = {
-      ...initialNotebookState(),
+      ...initialEditorFixture(),
       cellIds: [cellId1, cellId2, cellId3],
-      cellData: {
-        [cellId1]: { id: cellId1, config: { disabled: true } } as CellData,
-        [cellId2]: { id: cellId2, config: { disabled: false } } as CellData,
-        [cellId3]: { id: cellId3, config: { disabled: false } } as CellData,
-      },
+      cells: new Map([
+        [cellId1, { id: cellId1, config: { disabled: true } } as EditableCell],
+        [cellId2, { id: cellId2, config: { disabled: false } } as EditableCell],
+        [cellId3, { id: cellId3, config: { disabled: false } } as EditableCell],
+      ]),
     };
 
     const result = enabledCellIds(state);

@@ -1,12 +1,18 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import {
+  editorFixtureAtom,
+  seedEditor,
+  initialEditorFixture,
+} from "@/__mocks__/editor";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cellId } from "@/__tests__/branded";
 import type { CellHandle } from "@/components/editor/notebook-cell";
-import { initialNotebookState, notebookAtom } from "@/core/cells/cells";
+
 import type { CellId } from "@/core/cells/ids";
-import { createCell } from "@/core/cells/types";
+import { createCell } from "@/__mocks__/editor";
+
 import { store } from "@/core/state/jotai";
 import { cellIdState } from "../../config/extension";
 import { editorMountScheduler } from "../../editor-mount-scheduler";
@@ -23,25 +29,23 @@ vi.mock("@/core/cells/actions", async () => {
 
 /** Follow the document, as the real action does. */
 function writeToNotebook({ cellId, code }: { cellId: CellId; code: string }) {
-  const notebook = store.get(notebookAtom);
-  store.set(notebookAtom, {
+  const notebook = store.get(editorFixtureAtom);
+  seedEditor(store, {
     ...notebook,
-    cellData: {
-      ...notebook.cellData,
-      [cellId]: createCell({ id: cellId, code }),
-    },
+    cells: new Map([
+      ...notebook.cells,
+      [cellId, createCell({ id: cellId, code })],
+    ]),
   });
 }
 
 const withoutEditor: CellHandle = { editorView: null };
 
 function setNotebook(cells: [CellId, string, CellHandle | null][]) {
-  store.set(notebookAtom, {
-    ...initialNotebookState(),
+  seedEditor(store, {
+    ...initialEditorFixture(),
     cellIds: cells.map(([id]) => id),
-    cellData: Object.fromEntries(
-      cells.map(([id, code]) => [id, createCell({ id, code })]),
-    ),
+    cells: new Map(cells.map(([id, code]) => [id, createCell({ id, code })])),
     cellHandles: Object.fromEntries(
       cells.map(([id, , handle]) => [id, { current: handle }]),
     ),
@@ -54,7 +58,7 @@ beforeEach(() => {
 
 afterEach(() => {
   writes.mockReset();
-  store.set(notebookAtom, initialNotebookState());
+  seedEditor(store, initialEditorFixture());
   store.set(findReplaceAtom, { type: "clearCurrentView" });
   store.set(findReplaceAtom, { type: "setRegex", regexp: false });
 });
@@ -72,12 +76,12 @@ it("counts matches in cells without editors and builds only the navigation targe
   ];
   const [view, otherView] = views;
   const build = vi.fn(() => {
-    store.get(notebookAtom).cellHandles[b].current = {
+    store.get(editorFixtureAtom).cellHandles[b].current = {
       editorView: view,
     };
   });
   const buildOther = vi.fn(() => {
-    store.get(notebookAtom).cellHandles[c].current = {
+    store.get(editorFixtureAtom).cellHandles[c].current = {
       editorView: otherView,
     };
   });
@@ -124,7 +128,7 @@ it("moves past a match whose editor cannot be built", () => {
     }),
   });
   editorMountScheduler.register(buildable, () => {
-    store.get(notebookAtom).cellHandles[buildable].current = {
+    store.get(editorFixtureAtom).cellHandles[buildable].current = {
       editorView: view,
     };
   });

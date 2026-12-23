@@ -1,17 +1,22 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import {
+  createCell,
+  editorFixtureAtom,
+  seedEditor,
+  initialEditorFixture,
+} from "@/__mocks__/editor";
 
 import { defaultUserConfig } from "@/core/config/config-schema";
 
 import { python } from "@codemirror/lang-python";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { atom } from "jotai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MockRequestClient } from "@/__mocks__/requests";
 import { cellId } from "@/__tests__/branded";
-import { initialNotebookState, notebookAtom } from "@/core/cells/cells";
+
 import type { CellId } from "@/core/cells/ids";
-import { createCell } from "@/core/cells/types";
+
 import { getResolvedMarimoConfig } from "@/core/config/config";
 import type { ConnectionName } from "@/core/datasets/engines";
 import { OverridingHotkeyProvider } from "@/core/hotkeys/hotkeys";
@@ -34,14 +39,17 @@ vi.mock("@/core/cells/actions", async () => {
     setCellCodeAtom: atom(null, (_get, _set, value) => writtenCodes(value)),
   };
 });
-vi.mock("@/core/config/config", () => ({
-  getResolvedMarimoConfig: vi.fn(),
-  resolvedMarimoConfigAtom: atom({
-    display: {
-      theme: "light",
-    },
-  }),
-}));
+vi.mock("@/core/config/config", async () => {
+  const { atom } = await import("jotai");
+  return {
+    getResolvedMarimoConfig: vi.fn(),
+    resolvedMarimoConfigAtom: atom({
+      display: {
+        theme: "light",
+      },
+    }),
+  };
+});
 
 const createdViews: EditorView[] = [];
 
@@ -97,16 +105,19 @@ describe("format", () => {
     const dormant = cellId("dormant");
 
     function setNotebook(view: EditorView) {
-      store.set(notebookAtom, {
-        ...initialNotebookState(),
+      seedEditor(store, {
+        ...initialEditorFixture(),
         cellIds: [mounted, dormant],
-        cellData: {
-          [mounted]: createCell({ id: mounted, code: "import numpy as    np" }),
-          [dormant]: createCell({
-            id: dormant,
-            code: "import pandas as    pd",
-          }),
-        },
+        cells: new Map([
+          [mounted, createCell({ id: mounted, code: "import numpy as    np" })],
+          [
+            dormant,
+            createCell({
+              id: dormant,
+              code: "import pandas as    pd",
+            }),
+          ],
+        ]),
         cellHandles: {
           [mounted]: { current: { editorView: view } },
           [dormant]: { current: { editorView: null } },
@@ -124,7 +135,7 @@ describe("format", () => {
     }
 
     afterEach(() => {
-      store.set(notebookAtom, initialNotebookState());
+      seedEditor(store, initialEditorFixture());
     });
 
     it("formats an editor in place and a cell without one through the document", async () => {
@@ -169,13 +180,13 @@ describe("format", () => {
       const view = createEditor("import numpy as    np", mounted);
       setNotebook(view);
       mockRequestClient.sendFormat.mockImplementationOnce(async () => {
-        const notebook = store.get(notebookAtom);
-        store.set(notebookAtom, {
+        const notebook = store.get(editorFixtureAtom);
+        seedEditor(store, {
           ...notebook,
-          cellData: {
-            ...notebook.cellData,
-            [dormant]: createCell({ id: dormant, code: "x = 1" }),
-          },
+          cells: new Map([
+            ...notebook.cells,
+            [dormant, createCell({ id: dormant, code: "x = 1" })],
+          ]),
         });
         return formatted();
       });

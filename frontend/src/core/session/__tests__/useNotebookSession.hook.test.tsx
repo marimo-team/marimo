@@ -1,4 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { editorFixtureAtom, seedEditor } from "@/__mocks__/editor";
 // @vitest-environment jsdom
 
 import {
@@ -42,7 +43,7 @@ import { alertAtom, getPackageAlert } from "@/core/alerts/state";
 import { stagedAICellsAtom } from "@/core/ai/staged-cells";
 import { cellRuntimeAtom } from "@/core/cells/cells";
 import { clearCellConsoleOutputAtom } from "@/core/cells/actions";
-import { notebookAtom } from "@/core/cells/cells";
+
 import { SCRATCH_CELL_ID } from "@/core/cells/ids";
 import {
   breakpointsAtom,
@@ -328,7 +329,7 @@ describe("useNotebookSession document model", () => {
         tx.deleteCell(removed),
       ),
     );
-    expect(store.get(notebookAtom).cellIds).not.toContain(removed);
+    expect(store.get(editorFixtureAtom).cellIds).not.toContain(removed);
     expect(store.get(stagedAICellsAtom)).toEqual(
       new Map([[retained, { type: "add_cell" }]]),
     );
@@ -346,9 +347,9 @@ describe("useNotebookSession document model", () => {
       fixtureMessages("notebook-events.sse").forEach(connection(fake).receive);
     });
 
-    let notebook = store.get(notebookAtom);
+    let notebook = store.get(editorFixtureAtom);
     expect(notebook.cellIds).toEqual(["c1", "c3", "k7f2"]);
-    expect(notebook.cellData[cellId("k7f2")]).toMatchObject({
+    expect(notebook.cells.get(cellId("k7f2"))).toMatchObject({
       code: "y = x * 2",
       config: { hide_code: true },
     });
@@ -357,8 +358,8 @@ describe("useNotebookSession document model", () => {
     act(() =>
       store.set(model.editAtom, (tx) => tx.setCode(cellId("c3"), "x = 42")),
     );
-    notebook = store.get(notebookAtom);
-    expect(notebook.cellData[cellId("c3")].code).toBe("x = 42");
+    notebook = store.get(editorFixtureAtom);
+    expect(notebook.cells.get(cellId("c3"))?.code).toBe("x = 42");
 
     unmount();
   });
@@ -1081,7 +1082,7 @@ it.each(["live", "replay", "batched"])(
     expect(rows()).toEqual(["ABC"]);
     const messages = () =>
       store
-        .get(notebookAtom)
+        .get(editorFixtureAtom)
         .cellLogs.flat()
         .map((log) => log.message);
     expect(messages()).toEqual(mode === "replay" ? [] : ["B", "C"]);
@@ -1331,7 +1332,7 @@ it("clears the private debugger prompt and transcript when editing moves to anot
   expect(rows()).toEqual([]);
   expect(
     store
-      .get(notebookAtom)
+      .get(editorFixtureAtom)
       .cellLogs.flat()
       .map((log) => log.message),
   ).not.toContain("private debugger");
@@ -1499,10 +1500,10 @@ describe("connection notice", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Starting kernel");
     expect(screen.getByText("Elapsed 35s")).toBeInTheDocument();
     act(() =>
-      store.set(
-        notebookAtom,
+      seedEditor(
+        store,
         MockNotebook.notebookState({
-          cellData: { [cellId("test")]: { code: "answer = 42" } },
+          cells: { [cellId("test")]: { code: "answer = 42" } },
         }),
       ),
     );

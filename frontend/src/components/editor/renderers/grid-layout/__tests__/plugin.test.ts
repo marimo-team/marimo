@@ -9,8 +9,8 @@ describe("GridLayoutPlugin validation", () => {
   it("preserves valid cell positions while normalizing optional fields", () => {
     const a = cellId("a");
     const b = cellId("b");
-    const { cellData } = MockNotebook.notebookState({
-      cellData: { [a]: {}, [b]: {} },
+    const { cells } = MockNotebook.notebookState({
+      cells: { [a]: {}, [b]: {} },
     });
     const layout = deserializeLayout({
       type: "grid",
@@ -29,7 +29,7 @@ describe("GridLayoutPlugin validation", () => {
           },
         ],
       },
-      cells: [cellData[a], cellData[b]],
+      cells: [...cells.values()],
     });
 
     expect(layout.maxWidth).toBeUndefined();

@@ -3,7 +3,7 @@
 import type { Completion } from "@codemirror/autocomplete";
 import type { FileUIPart } from "ai";
 import { processOutput } from "@/components/editor/output/console/process-output";
-import { type NotebookState, notebookAtom } from "@/core/cells/cells";
+import { type NotebookState, readNotebook } from "@/core/cells/cells";
 import { type CellId, CellOutputId } from "@/core/cells/ids";
 import { displayCellName } from "@/core/cells/names";
 import { isOutputEmpty } from "@/core/cells/outputs";
@@ -91,7 +91,7 @@ export class CellOutputContextProvider extends AIContextProvider<CellOutputConte
   }
 
   public getItems(): CellOutputContextItem[] {
-    const notebook = this.store.get(notebookAtom);
+    const notebook = readNotebook(this.store.get);
     const items: CellOutputContextItem[] = [];
 
     for (const cellId of notebook.cellIds) {
@@ -358,9 +358,9 @@ export function getCellContextData(
   output: CellOutput | null,
   rows?: readonly OutputMessage[],
 ): CellOutputData {
-  const cellData = notebook.cellData[cellId];
+  const cellData = notebook.cells.get(cellId);
   const cellIndex = notebook.cellIds.indexOf(cellId);
-  const cellName = displayCellName(cellData.name, cellIndex);
+  const cellName = displayCellName(cellData?.name ?? "_", cellIndex);
 
   const consoleOutputs = rows
     ?.map(getBaseOutput)
@@ -374,7 +374,7 @@ export function getCellContextData(
   return {
     cellId,
     cellName,
-    cellCode: cellData.code,
+    cellCode: cellData?.code ?? "",
     cellOutput,
     consoleOutputs,
   };
