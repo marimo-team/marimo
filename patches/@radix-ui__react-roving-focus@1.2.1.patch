@@ -1,0 +1,42 @@
+diff --git a/dist/index.js b/dist/index.js
+index 3e7d36c508597ae5923ee7c88f86d69cf6235a73..aabd41c083caf354d8895509e496c01a152cc2f8 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -274,11 +274,14 @@ function getFocusIntent(event, orientation, dir) {
+ }
+ __name(getFocusIntent, "getFocusIntent");
+ function focusFirst(candidates, preventScroll = false) {
+-  const PREVIOUSLY_FOCUSED_ELEMENT = document.activeElement;
++  // Inside a shadow root, `document.activeElement` is the host, so read the candidates' own root.
++  const root = candidates[0]?.getRootNode() ?? document;
++  const getActiveElement = () => root.activeElement ?? document.activeElement;
++  const PREVIOUSLY_FOCUSED_ELEMENT = getActiveElement();
+   for (const candidate of candidates) {
+     if (candidate === PREVIOUSLY_FOCUSED_ELEMENT) return;
+     candidate.focus({ preventScroll });
+-    if (document.activeElement !== PREVIOUSLY_FOCUSED_ELEMENT) return;
++    if (getActiveElement() !== PREVIOUSLY_FOCUSED_ELEMENT) return;
+   }
+ }
+ __name(focusFirst, "focusFirst");
+diff --git a/dist/index.mjs b/dist/index.mjs
+index 4ddf08025f14b83c4ebaa00d3fc75359f1d7b64b..67c10afbdfb1e0aee8484e68101d497875f5661d 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -236,11 +236,14 @@ function getFocusIntent(event, orientation, dir) {
+ }
+ __name(getFocusIntent, "getFocusIntent");
+ function focusFirst(candidates, preventScroll = false) {
+-  const PREVIOUSLY_FOCUSED_ELEMENT = document.activeElement;
++  // Inside a shadow root, `document.activeElement` is the host, so read the candidates' own root.
++  const root = candidates[0]?.getRootNode() ?? document;
++  const getActiveElement = () => root.activeElement ?? document.activeElement;
++  const PREVIOUSLY_FOCUSED_ELEMENT = getActiveElement();
+   for (const candidate of candidates) {
+     if (candidate === PREVIOUSLY_FOCUSED_ELEMENT) return;
+     candidate.focus({ preventScroll });
+-    if (document.activeElement !== PREVIOUSLY_FOCUSED_ELEMENT) return;
++    if (getActiveElement() !== PREVIOUSLY_FOCUSED_ELEMENT) return;
+   }
+ }
+ __name(focusFirst, "focusFirst");
