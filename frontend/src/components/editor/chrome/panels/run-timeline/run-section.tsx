@@ -82,8 +82,8 @@ export function RunSection({
         >
           <Chevron size={12} className="trace-node" aria-hidden="true" />
           <span className="trace-run-summary">
-            <span className="sr-only">Run </span>
-            <code className="truncate font-mono font-medium">{shortId}</code>
+            <span className="sr-only">Run</span>{" "}
+            <code className="truncate font-mono font-medium">{shortId}</code>{" "}
             <span className="trace-run-count truncate" title={count}>
               {count}
             </span>
