@@ -11,6 +11,27 @@ test.beforeEach(async ({ page }) => {
   await pressShortcut(page, "global.runStale");
 });
 
+test("both views write step indices and show the selected Python value", async ({ page }) => {
+  const views = page.getByRole("slider", { name: "Size", exact: true });
+  await expect(views).toHaveCount(2);
+  await expect(page.getByText("Selected size is 3", { exact: true })).toBeVisible();
+  for (const [view, key, index, value] of [
+    [views.first(), "End", 2, 6],
+    [views.last(), "Home", 0, 1],
+  ] as const) {
+    const response = page.waitForResponse((res) =>
+      res.request().method() === "PATCH" && res.url().includes("/models/"),
+    );
+    await view.press(key);
+    const write = await response;
+    expect(write.status()).toBe(200);
+    expect(write.request().postDataJSON()).toEqual({ state: { value: index } });
+    await expect(views.first()).toHaveAttribute("aria-valuenow", String(index));
+    await expect(views.last()).toHaveAttribute("aria-valuenow", String(index));
+    await expect(page.getByText(`Selected size is ${value}`, { exact: true })).toBeVisible();
+  }
+});
+
 for (const label of ["Repeating step", "Editable value"]) {
   test(`${label} keeps its track stable while dragging`, async ({ page }) => {
     const thumb = page.getByRole("slider", { name: label, exact: true });

@@ -807,28 +807,32 @@ class Notebook:
             reply.set_exception(report.result.error)
             return
         confirmed = deepcopy(report.result.value)
-        if confirmed.state.keys() != write.state.keys():
+        if confirmed.keys() != write.state.keys():
             reply.set_exception(
                 HostError("Incomplete model write confirmation")
             )
             return
         # Apply in report order, even when several replies arrive in one turn.
-        self._patch_model(
-            protocol.ModelPatch(id=write.model_id, state=confirmed.state),
+        patched = self._patch_model(
+            protocol.ModelPatch(id=write.model_id, state=confirmed),
             write.request_id,
         )
-        reply.set_result(confirmed)
+        reply.set_result(
+            protocol.ModelWriteResponse(state=confirmed, patched=patched)
+        )
 
     def _patch_model(
         self, patch: protocol.ModelPatch, request_id: str | None
-    ) -> None:
+    ) -> bool:
         current = self._models.get(patch.id)
         if current is None:
-            return
+            return False
         change = apply_patch(current, patch)
-        if change is not None:
-            self._models[patch.id], changed = change
-            self._publish(changed, request_id)
+        if change is None:
+            return False
+        self._models[patch.id], changed = change
+        self._publish(changed, request_id)
+        return True
 
     def _cancel_model_requests(
         self, model_id: protocol.ModelId | None = None

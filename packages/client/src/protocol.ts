@@ -2711,6 +2711,11 @@ export type ModelCallRequest = zod.input<typeof ModelCallRequest>;
 export type ModelCallRequestOutput = zod.output<typeof ModelCallRequest>;
 
 export const ModelWriteResponse = zod.object({
+  patched: zod
+    .boolean()
+    .describe(
+      "Whether the host published a model.patched event for this write.",
+    ),
   state: zod
     .record(zod.string(), JsonValue)
     .describe(

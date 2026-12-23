@@ -134,6 +134,10 @@ export const ModelWriteRequest = Schema.Struct({
 }).annotate({ identifier: "ModelWriteRequest" });
 
 export const ModelWriteResponse = Schema.Struct({
+  patched: Schema.Boolean.annotateKey({
+    description:
+      "Whether the host published a model.patched event for this write.",
+  }),
   state: Members.annotateKey({
     description:
       "Confirmed values for all requested fields, including unchanged ones.",

@@ -16,6 +16,7 @@ import type {
   NotificationMessage,
   NotificationPayload,
 } from "../kernel/messages";
+import { activeModelDraftsAtom, createModelDrafts } from "@/core/notebook";
 import {
   createNotebookReplica,
   createReplicaFrame,
@@ -74,6 +75,10 @@ export function useNotebookReplica(options: Options): NotebookReplica {
     const { signal } = lifetime;
     const frame = createReplicaFrame(store, replica, { signal });
     store.set(activeRunHistoryAtom, followRunHistory(store, replica, signal));
+    store.set(
+      activeModelDraftsAtom,
+      createModelDrafts({ store, replica, frame, signal }),
+    );
     store.set(activeNotebookFrameAtom, frame);
     store.set(activeNotebookReplicaAtom, replica);
     const disconnect = replica.connect(backend, {
@@ -90,6 +95,7 @@ export function useNotebookReplica(options: Options): NotebookReplica {
       if (store.get(activeNotebookFrameAtom) === frame) {
         store.set(activeNotebookFrameAtom, null);
         store.set(activeRunHistoryAtom, null);
+        store.set(activeModelDraftsAtom, null);
       }
       if (store.get(activeNotebookReplicaAtom) === replica) {
         store.set(activeNotebookReplicaAtom, null);

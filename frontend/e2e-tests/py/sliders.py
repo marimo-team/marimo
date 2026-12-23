@@ -39,5 +39,18 @@ def _(mo):
     return (sliders,)
 
 
+@app.cell
+def _(mo):
+    size = mo.ui.slider(steps=[1, 3, 6], value=3, label="Size")
+    mo.vstack([size, size])
+    return (size,)
+
+
+@app.cell
+def _(mo, size):
+    mo.md(f"Selected size is {size.value}")
+    return
+
+
 if __name__ == "__main__":
     app.run()
