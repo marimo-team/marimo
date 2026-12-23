@@ -1748,6 +1748,27 @@ def test_polars_geometry_without_geopolars(
 
 
 @pytest.mark.requires("geopolars")
+def test_polars_geometry_size_keeps_json_when_parquet_fails() -> None:
+    import geopolars as geo
+    import polars as pl
+
+    from marimo._plugins.ui._impl.tables.geometry_export import (
+        prepare_geometry_text_export,
+    )
+
+    frame = pl.DataFrame(
+        {"g": ["POINT (1 2)"], "other": ["large payload"]},
+        schema={"g": geo.Wkt(), "other": pl.Object},
+    )
+    manager = get_table_manager(frame)
+    with patch.object(DependencyManager.geopandas, "has", return_value=False):
+        expected = prepare_geometry_text_export(manager).to_json(
+            strict_json=True
+        )
+        assert manager.estimate_size_bytes() == len(expected)
+
+
+@pytest.mark.requires("geopolars")
 @pytest.mark.parametrize("format_type", TEXT_DOWNLOAD_FORMATS)
 def test_download_geopolars_geometry_as_complete_text(
     format_type: str,
@@ -1816,8 +1837,8 @@ def test_polars_geometry_page_separates_preview_and_copy(
         format_mapping={"id": lambda x: f"row {x}"} if formatted else None,
     )
     page = table._search(SearchTableArgs(page_size=1, page_number=0))
-    assert table._component_args["supports-geometry-copy"] is True
-    assert page.supports_geometry_copy
+    assert table._component_args["geometry-copy-token"]
+    assert page.geometry_copy_token
     (preview,) = json.loads(page.data)
     assert preview["point"] == "POINT(1 2)"
     assert (
@@ -1832,8 +1853,10 @@ def test_polars_geometry_page_separates_preview_and_copy(
         assert json.loads(page.raw_data) == [{"id": 1}]
     else:
         assert page.raw_data is None
+    full_page = table._search(SearchTableArgs(page_size=2, page_number=0))
     copy = table._search(
         SearchTableArgs(
+            geometry_copy_token=full_page.geometry_copy_token,
             page_size=2,
             page_number=0,
             copy_cells={"wkb": [0], "polygon": [0], "wkt": [1]},
@@ -1858,7 +1881,10 @@ def test_geometry_copy_preserves_search_and_skips_display_callbacks() -> None:
     style = Mock(return_value={})
     hover = Mock(return_value="hover")
     table = ui.table(
-        fixtures.geopolars_frame(), style_cell=style, hover_template=hover
+        fixtures.geopolars_frame(),
+        page_size=1,
+        style_cell=style,
+        hover_template=hover,
     )
     table._search(SearchTableArgs(page_size=1, page_number=0, query="2"))
     active = table._searched_manager
@@ -1866,7 +1892,12 @@ def test_geometry_copy_preserves_search_and_skips_display_callbacks() -> None:
     hover.reset_mock()
 
     copy = table._search(
-        SearchTableArgs(page_size=1, page_number=0, copy_cells={"wkb": [0]})
+        SearchTableArgs(
+            page_size=1,
+            page_number=0,
+            copy_cells={"wkb": [0]},
+            geometry_copy_token=table._component_args["geometry-copy-token"],
+        )
     )
     assert copy.raw_data is not None
     assert json.loads(copy.raw_data) == [{"wkb": fixtures.WKB_POINT_1_2.hex()}]
@@ -1885,13 +1916,89 @@ def test_dataframe_copies_geometry_on_initial_and_later_pages() -> None:
     )
     initial = subject._get_dataframe(EmptyArgs())
     assert initial.raw_data is None
-    assert initial.supports_geometry_copy
-    for i, value in enumerate([fixtures.WKB_POINT_1_2.hex(), None]):
+    second = subject._search(SearchTableArgs(page_size=1, page_number=1))
+    subject._update(
+        {
+            "transforms": [
+                {
+                    "type": "sort_column",
+                    "column_id": "id",
+                    "ascending": False,
+                    "na_position": "last",
+                }
+            ]
+        }
+    )
+    transformed = subject._get_dataframe(EmptyArgs())
+    assert json.loads(transformed.url)[0]["id"] == 2
+    for i, (token, value) in enumerate(
+        [
+            (initial.geometry_copy_token, fixtures.WKB_POINT_1_2.hex()),
+            (second.geometry_copy_token, None),
+        ]
+    ):
         page = subject._search(
-            SearchTableArgs(page_size=1, page_number=i, copy_cells={"": [0]})
+            SearchTableArgs(
+                page_size=1,
+                page_number=i,
+                copy_cells={"": [0]},
+                geometry_copy_token=token,
+            )
         )
         assert page.raw_data is not None
         assert json.loads(page.raw_data) == [{"": value}]
+
+
+@pytest.mark.requires("geopolars")
+def test_lazy_geometry_copy_does_not_query_again() -> None:
+    from tests._plugins.ui._impl.tables import geometry_fixtures as fixtures
+
+    table = ui.table.lazy(fixtures.geopolars_frame().lazy())
+    page = table._search(SearchTableArgs(page_size=1, page_number=0))
+    with patch.object(table._manager, "take") as take:
+        copy = table._search(
+            SearchTableArgs(
+                page_size=1,
+                page_number=0,
+                copy_cells={"wkb": [0]},
+                geometry_copy_token=page.geometry_copy_token,
+            )
+        )
+        take.assert_not_called()
+    assert copy.raw_data is not None
+    assert json.loads(copy.raw_data) == [{"wkb": fixtures.WKB_POINT_1_2.hex()}]
+
+
+@pytest.mark.requires("geopolars")
+def test_geometry_copy_expires_old_pages_but_keeps_embedded_page() -> None:
+    from tests._plugins.ui._impl.tables import geometry_fixtures as fixtures
+
+    table = ui.table(fixtures.geopolars_frame(), page_size=1)
+    args = SearchTableArgs(page_size=1, page_number=1)
+    old = table._search(args)
+    for _ in range(table._geometry_pages.MAX_PAGES):
+        table._search(args)
+
+    for token in (None, old.geometry_copy_token):
+        with pytest.raises(TableSearchError, match="expired"):
+            table._search(
+                SearchTableArgs(
+                    page_size=1,
+                    page_number=1,
+                    copy_cells={"wkb": [0]},
+                    geometry_copy_token=token,
+                )
+            )
+    copy = table._search(
+        SearchTableArgs(
+            page_size=1,
+            page_number=0,
+            copy_cells={"wkb": [0]},
+            geometry_copy_token=table._component_args["geometry-copy-token"],
+        )
+    )
+    assert copy.raw_data is not None
+    assert json.loads(copy.raw_data) == [{"wkb": fixtures.WKB_POINT_1_2.hex()}]
 
 
 @pytest.mark.requires("geopolars")
@@ -4061,7 +4168,7 @@ def test_initial_args_no_raw_data_without_format_mapping() -> None:
     table = ui.table(data)  # pyright: ignore[reportArgumentType]
 
     assert table._component_args["raw-data"] is None
-    assert table._component_args["supports-geometry-copy"] is False
+    assert table._component_args["geometry-copy-token"] is None
 
 
 def test_search_raw_data_with_query_and_format_mapping() -> None:

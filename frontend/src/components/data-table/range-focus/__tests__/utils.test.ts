@@ -55,14 +55,27 @@ describe("getCellValues", () => {
     expect(result.html).toBeUndefined();
   });
 
-  it("should ignore select checkbox in tables", () => {
-    const cell = createMockCell(`row_${SELECT_COLUMN_ID}`, "test");
-    const row = createMockRow("0", [cell]);
-    const table = createMockTable([row], []);
-
-    const result = getCellValues(table, new Set());
-    expect(result.text).toBe("");
-    expect(result.html).toBeUndefined();
+  it("excludes only the checkbox when a column contains its ID", async () => {
+    const name = "geom__select__backup";
+    const geometry = createMockColumn(name);
+    geometry.columnDef.meta = { dataType: "geometry" };
+    const row = createMockRow("0", [
+      createMockCell(`0_${SELECT_COLUMN_ID}`, true),
+      createMockCell(`0_${name}`, "preview"),
+      createMockCell("0_n__select__", 42),
+    ]);
+    const table = createMockTable([row], [geometry]);
+    const loadGeometry = vi.fn().mockResolvedValue([{ [name]: "0101" }]);
+    table.options.meta = { loadGeometry };
+    const selection = new Set([
+      `0_${SELECT_COLUMN_ID}`,
+      `0_${name}`,
+      "0_n__select__",
+    ]);
+    expect(countDataCellsInSelection(selection)).toBe(2);
+    expect(getNumericValuesFromSelectedCells(table, selection)).toEqual([42]);
+    expect(await getCellValues(table, selection).text).toBe("0101\t42");
+    expect(loadGeometry).toHaveBeenCalledExactlyOnceWith({ [name]: [0] });
   });
 
   it("should return single cell value", () => {

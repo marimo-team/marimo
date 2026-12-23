@@ -3538,8 +3538,10 @@ components:
           type:
             - string
             - "null"
-        supports_geometry_copy:
-          type: boolean
+        geometry_copy_token:
+          type:
+            - string
+            - "null"
         total_rows:
           type: number
         row_headers:
@@ -3739,6 +3741,8 @@ components:
           type: number
         page_size:
           type: number
+        geometry_copy_token:
+          type: string
         copy_cells:
           type: object
           propertyNames:
@@ -3833,8 +3837,10 @@ components:
           type:
             - string
             - "null"
-        supports_geometry_copy:
-          type: boolean
+        geometry_copy_token:
+          type:
+            - string
+            - "null"
         total_rows:
           type: number
       required:
@@ -4811,8 +4817,10 @@ components:
                 type: object
                 properties: {}
                 additionalProperties: {}
-        supportsGeometryCopy:
-          type: boolean
+        geometryCopyToken:
+          type:
+            - string
+            - "null"
         rawData:
           anyOf:
             - anyOf:
@@ -5597,6 +5605,8 @@ components:
           type: number
         page_size:
           type: number
+        geometry_copy_token:
+          type: string
         copy_cells:
           type: object
           propertyNames:
@@ -5728,8 +5738,10 @@ components:
                     - string
                     - "null"
             - type: "null"
-        supports_geometry_copy:
-          type: boolean
+        geometry_copy_token:
+          type:
+            - string
+            - "null"
         raw_data:
           anyOf:
             - anyOf:

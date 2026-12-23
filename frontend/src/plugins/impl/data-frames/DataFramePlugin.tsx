@@ -63,7 +63,7 @@ type PluginFunctions = {
   get_dataframe: (req: {}) => Promise<{
     url: string;
     raw_data?: string | null;
-    supports_geometry_copy?: boolean;
+    geometry_copy_token?: string | null;
     total_rows: number;
     row_headers: FieldTypesWithExternalType;
     field_types: FieldTypesWithExternalType | null;
@@ -84,11 +84,12 @@ type PluginFunctions = {
     filters?: FilterGroupType;
     page_number: number;
     page_size: number;
+    geometry_copy_token?: string;
     copy_cells?: Record<string, number[]>;
   }) => Promise<{
     data: TableData<T>;
     raw_data?: string | null;
-    supports_geometry_copy?: boolean;
+    geometry_copy_token?: string | null;
     total_rows: number;
   }>;
   download_as: DownloadAsFunction;
@@ -127,7 +128,7 @@ export const DataFramePlugin = createPlugin<S>("marimo-dataframe")
       z.object({
         url: z.string(),
         raw_data: z.string().nullish(),
-        supports_geometry_copy: z.boolean().optional(),
+        geometry_copy_token: z.string().nullish(),
         total_rows: z.number(),
         row_headers: columnToFieldTypesSchema,
         field_types: columnToFieldTypesSchema,
@@ -157,6 +158,7 @@ export const DataFramePlugin = createPlugin<S>("marimo-dataframe")
           filters: FilterGroupSchema.optional(),
           page_number: z.number(),
           page_size: z.number(),
+          geometry_copy_token: z.string().optional(),
           copy_cells: z
             .record(z.string(), z.array(z.number().int().nonnegative()))
             .optional(),
@@ -166,7 +168,7 @@ export const DataFramePlugin = createPlugin<S>("marimo-dataframe")
         z.object({
           data: z.union([z.string(), z.array(z.looseObject({}))]),
           raw_data: z.string().nullish(),
-          supports_geometry_copy: z.boolean().optional(),
+          geometry_copy_token: z.string().nullish(),
           total_rows: z.number(),
         }),
       ),
@@ -226,7 +228,7 @@ export const DataFrameComponent = memo(
     const {
       url,
       raw_data,
-      supports_geometry_copy,
+      geometry_copy_token,
       total_rows,
       row_headers,
       field_types,
@@ -351,7 +353,7 @@ export const DataFrameComponent = memo(
           className="rounded-b border-x border-b"
           data={url || ""}
           rawData={raw_data}
-          supportsGeometryCopy={supports_geometry_copy}
+          geometryCopyToken={geometry_copy_token}
           hasStableRowId={false}
           totalRows={total_rows ?? 0}
           totalColumns={totalColumns ?? 0}

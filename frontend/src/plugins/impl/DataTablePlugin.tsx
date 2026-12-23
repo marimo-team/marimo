@@ -65,6 +65,7 @@ import { ErrorBoundary } from "@/components/editor/boundary/ErrorBoundary";
 import { ContextAwarePanelItem } from "@/components/editor/chrome/panels/context-aware-panel/context-aware-panel";
 import { Alert, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { toast } from "@/components/ui/use-toast";
 import { DelayMount } from "@/components/utils/delay-mount";
 import { type CellId, findCellId, UIElementId } from "@/core/cells/ids";
 import {
@@ -187,7 +188,7 @@ interface Data<T> {
   label: string | null;
   data: TableData<T>;
   rawData?: TableData<T> | null;
-  supportsGeometryCopy?: boolean;
+  geometryCopyToken?: string | null;
   totalRows: number | TooManyRows;
   pagination: boolean;
   pageSize: number;
@@ -233,6 +234,7 @@ type DataTableFunctions = {
     filters?: FilterGroupType;
     page_number: number;
     page_size: number;
+    geometry_copy_token?: string;
     copy_cells?: Record<string, number[]>;
     max_columns?: number | null;
   }) => Promise<{
@@ -242,7 +244,7 @@ type DataTableFunctions = {
     cell_styles?: CellStyleState | null;
     cell_hover_texts?: Record<string, Record<string, string | null>> | null;
     raw_data?: TableData<T> | null;
-    supports_geometry_copy?: boolean;
+    geometry_copy_token?: string | null;
   }>;
   get_data_url?: GetDataUrl;
   get_row_ids?: GetRowIds;
@@ -268,7 +270,7 @@ export const DataTablePlugin = createPlugin<S>("marimo-table")
       ]),
       label: z.string().nullable(),
       data: z.union([z.string(), z.array(z.looseObject({}))]),
-      supportsGeometryCopy: z.boolean().optional(),
+      geometryCopyToken: z.string().nullish(),
       rawData: z.union([z.string(), z.array(z.looseObject({}))]).nullish(),
       totalRows: z.union([z.number(), z.literal(TOO_MANY_ROWS)]),
       pagination: z.boolean().default(false),
@@ -346,6 +348,7 @@ export const DataTablePlugin = createPlugin<S>("marimo-table")
           filters: FilterGroupSchema.optional(),
           page_number: z.number(),
           page_size: z.number(),
+          geometry_copy_token: z.string().optional(),
           copy_cells: z
             .record(z.string(), z.array(z.number().int().nonnegative()))
             .optional(),
@@ -361,7 +364,7 @@ export const DataTablePlugin = createPlugin<S>("marimo-table")
             .record(z.string(), z.record(z.string(), z.looseObject({})))
             .nullable(),
           cell_hover_texts: cellHoverTextSchema.nullable(),
-          supports_geometry_copy: z.boolean().optional(),
+          geometry_copy_token: z.string().nullish(),
           raw_data: z.union([z.string(), z.array(z.looseObject({}))]).nullish(),
         }),
       ),
@@ -591,10 +594,7 @@ export const LoadingDataTableComponent = memo(
     });
 
     const searchPage = useCallback(
-      (
-        page: PaginationState,
-        options?: { max_columns: null; copy_cells?: Record<string, number[]> },
-      ) =>
+      (page: PaginationState, options?: { max_columns: null }) =>
         search<T>({
           page_number: page.pageIndex,
           page_size: page.pageSize,
@@ -612,22 +612,34 @@ export const LoadingDataTableComponent = memo(
     const geometryLoader = useCallback(
       (
         page: PaginationState,
-        supported?: boolean,
+        token?: string | null,
       ): LoadGeometry | undefined => {
-        if (!supported || isStaticNotebook()) {
+        if (!token || isStaticNotebook()) {
           return undefined;
         }
         return async (cells) => {
-          const result = await searchPage(page, {
-            max_columns: null,
-            copy_cells: cells,
-          });
-          return result.raw_data
-            ? loadTableData(result.raw_data, outputCell)
-            : [];
+          try {
+            const result = await search<T>({
+              page_number: page.pageIndex,
+              page_size: page.pageSize,
+              geometry_copy_token: token,
+              copy_cells: cells,
+            });
+            if (!result.raw_data) {
+              throw new Error("Missing geometry copy data");
+            }
+            return await loadTableData(result.raw_data, outputCell);
+          } catch (error) {
+            toast({
+              title: "Could not copy geometry",
+              description: "Refresh the table and try again.",
+              variant: "danger",
+            });
+            throw error;
+          }
         };
       },
-      [searchPage, outputCell],
+      [search, outputCell],
     );
 
     // Data loading
@@ -655,7 +667,7 @@ export const LoadingDataTableComponent = memo(
       // Table data is a url string or an array of objects
       let tableData = props.data;
       let rawTableData: TableData<T> | undefined | null = props.rawData;
-      let supportsGeometryCopy = props.supportsGeometryCopy;
+      let geometryCopyToken = props.geometryCopyToken;
       let totalRows = props.totalRows;
       let hasNextPage: boolean | undefined;
       let cellStyles = props.cellStyles;
@@ -687,7 +699,7 @@ export const LoadingDataTableComponent = memo(
         const searchResults = await searchResultsPromise;
         tableData = searchResults.data;
         rawTableData = searchResults.raw_data;
-        supportsGeometryCopy = searchResults.supports_geometry_copy;
+        geometryCopyToken = searchResults.geometry_copy_token;
         totalRows = searchResults.total_rows;
         hasNextPage = searchResults.has_next_page ?? undefined;
         cellStyles = searchResults.cell_styles || {};
@@ -703,7 +715,7 @@ export const LoadingDataTableComponent = memo(
         rows: tableData,
         alwaysSanitizeHtml,
         rawRows: rawData,
-        loadGeometry: geometryLoader(paginationState, supportsGeometryCopy),
+        loadGeometry: geometryLoader(paginationState, geometryCopyToken),
         totalRows: totalRows,
         hasNextPage,
         cellStyles,
@@ -712,7 +724,7 @@ export const LoadingDataTableComponent = memo(
     }, [
       searchPage,
       geometryLoader,
-      props.supportsGeometryCopy,
+      props.geometryCopyToken,
       useDeepCompareMemoize(props.fieldTypes),
       props.data,
       props.rawData,
@@ -765,7 +777,7 @@ export const LoadingDataTableComponent = memo(
         return {
           rows,
           rawRows,
-          loadGeometry: geometryLoader(page, result.supports_geometry_copy),
+          loadGeometry: geometryLoader(page, result.geometry_copy_token),
         };
       },
       [searchPage, geometryLoader, outputCell],

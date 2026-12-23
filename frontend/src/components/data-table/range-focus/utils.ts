@@ -34,10 +34,10 @@ export function getCellValues<TData>(
   let hasHtml = false;
 
   for (const cellId of selectedCellIds) {
-    if (cellId.includes(SELECT_COLUMN_ID)) {
+    const { rowId, columnId } = getRowAndColumnId(cellId);
+    if (columnId === SELECT_COLUMN_ID) {
       continue;
     }
-    const { rowId, columnId } = getRowAndColumnId(cellId);
     const row = table.getRow(rowId);
     if (!row) {
       continue;
@@ -99,7 +99,7 @@ export function countDataCellsInSelection(
 ): number {
   let count = 0;
   for (const cellId of selectedCellIds) {
-    if (!cellId.includes(SELECT_COLUMN_ID)) {
+    if (getRowAndColumnId(cellId).columnId !== SELECT_COLUMN_ID) {
       count += 1;
     }
   }
@@ -117,10 +117,10 @@ export function getNumericValuesFromSelectedCells<TData>(
 ): number[] {
   const numericValues: number[] = [];
   for (const cellId of selectedCellIds) {
-    if (cellId.includes(SELECT_COLUMN_ID)) {
+    const { rowId, columnId } = getRowAndColumnId(cellId);
+    if (columnId === SELECT_COLUMN_ID) {
       continue;
     }
-    const { rowId, columnId } = getRowAndColumnId(cellId);
     const row = table.getRow(rowId);
     if (!row) {
       continue;

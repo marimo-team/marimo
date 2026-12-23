@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import abc
 import math
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import (
     TYPE_CHECKING,
@@ -177,42 +178,35 @@ class TableManager(abc.ABC, Generic[T]):
 
         Returns the exact size when the table fits within `sample_rows`,
         otherwise scales the sample size by `total_rows / sample_rows`.
-        Returns `None` if serialization fails.
+        Returns `None` if no available format can be serialized.
         """
         total_rows = self.get_num_rows(force=True) or 0
         n = min(total_rows, sample_rows)
         try:
             from marimo._plugins.ui._impl.tables.geometry_export import (
-                GeometryExportError,
                 prepare_geometry_text_export,
                 supports_native_parquet,
             )
 
-            if total_rows == 0:
-                return (
-                    len(self.to_parquet())
-                    if supports_native_parquet(self)
-                    else 0
-                )
-            sample = self.take(n, 0)
-            parquet_size = (
-                len(sample.to_parquet())
-                if supports_native_parquet(sample)
-                else None
-            )
-            try:
-                text = prepare_geometry_text_export(sample)
-            except GeometryExportError:
-                if parquet_size is None:
-                    return None
-                sample_bytes = parquet_size
-            else:
-                sample_bytes = max(
-                    len(text.to_json(strict_json=True, ensure_ascii=True)),
-                    parquet_size or 0,
-                )
+            if total_rows == 0 and not supports_native_parquet(self):
+                return 0
+            sample = self if total_rows == 0 else self.take(n, 0)
         except Exception:
             return None
+
+        # A writer can reject a column type that the other writer supports.
+        sizes: list[int] = []
+        with suppress(Exception):
+            text = prepare_geometry_text_export(sample)
+            sizes.append(
+                len(text.to_json(strict_json=True, ensure_ascii=True))
+            )
+        with suppress(Exception):
+            if supports_native_parquet(sample):
+                sizes.append(len(sample.to_parquet()))
+        if not sizes:
+            return None
+        sample_bytes = max(sizes)
         if n == total_rows:
             return sample_bytes
         return math.ceil(sample_bytes * total_rows / n)

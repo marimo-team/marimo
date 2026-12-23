@@ -570,7 +570,7 @@ describe("table pagination and static notebook control suppression", () => {
                 ["id", ["integer", "integer"]],
                 ["name", ["geometry", "geoarrow.wkb"]],
               ]}
-              supportsGeometryCopy={supported}
+              geometryCopyToken={supported ? "first-page" : null}
             />
           </Wrapper>,
         );
@@ -594,6 +594,7 @@ describe("table pagination and static notebook control suppression", () => {
         );
         const copyRequest = expect.objectContaining({
           page_number: 0,
+          geometry_copy_token: "first-page",
           copy_cells: { name: [0] },
         });
         expect(props.search.mock.calls).toEqual(
