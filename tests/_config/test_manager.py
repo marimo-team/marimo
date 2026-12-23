@@ -1200,6 +1200,46 @@ def test_script_config_manager_no_marimo_section(tmp_path: Path) -> None:
     assert manager.read() == {}
 
 
+@pytest.mark.parametrize(
+    "user_keymap",
+    [
+        {},
+        {"preset": "vim", "overrides": {"global.runAll": "Ctrl-Shift-Enter"}},
+    ],
+)
+def test_script_config_manager_ignores_keymap(
+    tmp_path: Path,
+    user_config_store: UserConfigStore,
+    user_keymap: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    user_config = user_config_store.save_config({"keymap": user_keymap})
+    notebook_path = tmp_path / "notebook.py"
+    notebook_path.write_text(
+        textwrap.dedent("""\
+        # /// script
+        # [tool.marimo.keymap]
+        # preset = "emacs"
+        # [tool.marimo.keymap.overrides]
+        # "global.runAll" = "space"
+        # [tool.marimo.formatting]
+        # line_length = 79
+        # ///
+        """)
+    )
+    reader = ScriptConfigReader(str(notebook_path))
+    manager = MarimoConfigManager(user_config_store, reader)
+
+    with caplog.at_level("WARNING"):
+        assert reader.read() == {"formatting": {"line_length": 79}}
+
+    assert "tool.marimo.keymap in script metadata is ignored" in caplog.text
+    assert manager.get_config_overrides() == {
+        "formatting": {"line_length": 79}
+    }
+    assert manager.get_config().keymap == user_config.keymap
+
+
 def test_script_config_manager_sanitizes_auto_instantiate(
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
