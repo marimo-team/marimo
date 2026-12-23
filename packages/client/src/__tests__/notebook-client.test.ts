@@ -11,6 +11,9 @@ import {
 import type { ExtensionId, OperationsBelow, ProblemOf } from "../request.ts";
 import * as Protocol from "../protocol.ts";
 import {
+  Chat,
+  type ChatEvent,
+  type ChatState,
   type SearchTableArgs,
   type SearchTableResponseOutput,
   Slider,
@@ -188,6 +191,58 @@ describe("NotebookClient.model", () => {
     await expect(
       table.rpcs.search({ page_number: 0, page_size: 1 }),
     ).rejects.toMatchObject({ cause: problem });
+  });
+
+  it("separates live chat events from the saved transcript", async () => {
+    const state: ChatState = {
+      value: {
+        messages: [
+          {
+            role: "assistant",
+            id: "reply",
+            content: null,
+            parts: [{ type: "data-source", data: { pages: [1, 2] } }],
+          },
+        ],
+      },
+    };
+    const { notebook, sent } = connect(() =>
+      json(200, { state, patched: true }),
+    );
+    const chat = notebook.model(
+      {
+        id: "chat",
+        contract: Chat.id,
+        config: {
+          label: null,
+          "show-configuration-controls": false,
+          "allow-attachments": false,
+          config: {
+            max_tokens: 100,
+            temperature: 1,
+            top_p: 1,
+            top_k: 40,
+            frequency_penalty: 0,
+            presence_penalty: 0,
+          },
+        },
+        state: { value: { messages: [] } },
+      },
+      Chat,
+    );
+    expectTypeOf(chat.state).toEqualTypeOf<ChatState>();
+    const event = Chat.messages.parse({
+      type: "finish",
+      message_id: "turn",
+      status: "client",
+    });
+    expectTypeOf(event).toEqualTypeOf<ChatEvent>();
+    expect(Chat.messages.safeParse({ ...event, status: "other" }).success).toBe(
+      false,
+    );
+    expect(chat.state.value.messages).toEqual([]);
+    await chat.patch(state);
+    expect(await sent().json()).toEqual({ state });
   });
 
   it("binds a typed slider snapshot and returns the confirmed value", async () => {
