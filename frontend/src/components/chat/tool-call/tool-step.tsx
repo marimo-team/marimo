@@ -11,6 +11,7 @@ import {
 import React from "react";
 import { cn } from "@/utils/cn";
 import {
+  formatToolName,
   PENDING_TOOL_STATES,
   type ToolApproval,
   type ToolState,
@@ -44,11 +45,10 @@ export const ToolStep: React.FC<ToolStepProps> = ({
 }) => {
   const [open, setOpen] = React.useState(false);
   const pending = PENDING_TOOL_STATES.has(state);
-  const { label, detail, icon } = describeToolCall(
-    toolName,
-    input,
-    pending ? "running" : "done",
-  );
+  const { label, detail, icon } =
+    state === "output-denied"
+      ? { label: "Denied", detail: formatToolName(toolName), icon: BanIcon }
+      : describeToolCall(toolName, input, pending ? "running" : "done");
   const status = getStatus(state, pending && !isActive, icon);
   const failed = state === "output-error";
 
@@ -114,7 +114,6 @@ function getStatus(
     case "output-error":
       return { icon: XCircleIcon, suffix: "Failed" };
     case "output-denied":
-      return { icon: BanIcon, suffix: "Denied" };
     case "output-available":
       return { icon: doneIcon };
     default:

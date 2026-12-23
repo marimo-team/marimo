@@ -5,9 +5,6 @@ import type { ToolUIPart, UIMessage } from "ai";
 import { describe, expect, it, vi } from "vitest";
 import { getAnswerText, renderUIMessage } from "../chat-display";
 
-vi.mock("../tool-call/tool-call-view", () => ({
-  ToolCallView: ({ toolName }: { toolName: string }) => <div>{toolName}</div>,
-}));
 vi.mock("../../markdown/markdown-renderer", () => ({
   MarkdownRenderer: ({ content }: { content: string }) => <p>{content}</p>,
 }));
@@ -31,26 +28,27 @@ const reasoning = (text: string): UIMessage["parts"][number] => ({
   state: "done",
 });
 
-function show(
+function turn(
   parts: UIMessage["parts"],
   {
     isActive = false,
     metadata,
   }: { isActive?: boolean; metadata?: Record<string, number | boolean> } = {},
 ) {
-  return render(
-    <div>
-      {renderUIMessage({
-        message: { id: "message", role: "assistant", parts, metadata },
-        isLast: true,
-        isActive,
-      })}
-    </div>,
-  );
+  return renderUIMessage({
+    message: { id: "message", role: "assistant", parts, metadata },
+    isLast: true,
+    isActive,
+    addToolApprovalResponse: vi.fn(),
+  });
+}
+
+function show(...args: Parameters<typeof turn>) {
+  return render(turn(...args));
 }
 
 describe("assistant turn rendering", () => {
-  it("folds interleaved reasoning, narration, and tools into one block above the answer", () => {
+  it("folds interleaved reasoning and tools without hiding assistant text", () => {
     show([
       reasoning("Plan the cells"),
       tool("get_lightweight_cell_map"),
@@ -65,14 +63,15 @@ describe("assistant turn rendering", () => {
       name: "Worked through 2 steps",
     });
     expect(summary.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByText("Adding the function now.")).toBeTruthy();
     expect(screen.getByText("Added `fib`.")).toBeTruthy();
     expect(screen.queryByText("Plan the cells")).toBeNull();
 
     fireEvent.click(summary);
     expect(screen.getByText("Plan the cells")).toBeTruthy();
     expect(screen.getByText("Adding the function now.")).toBeTruthy();
-    expect(screen.getByText("tool-get_lightweight_cell_map")).toBeTruthy();
-    expect(screen.getByText("tool-edit_notebook_tool")).toBeTruthy();
+    expect(screen.getByText("Read notebook")).toBeTruthy();
+    expect(screen.getByText("Edited notebook")).toBeTruthy();
   });
 
   it("reports how long the turn took", () => {
@@ -90,36 +89,100 @@ describe("assistant turn rendering", () => {
     expect(screen.getByRole("button", { name: "Thought for 8s" })).toBeTruthy();
   });
 
-  it("stays open while running and collapses once the answer is in", () => {
-    const parts: UIMessage["parts"] = [
-      reasoning("Plan"),
-      tool("edit_notebook_tool", "input-available"),
-    ];
-    const view = show(parts, { isActive: true });
-    expect(screen.getByRole("status").textContent).toBe("Working…");
-    expect(screen.getByText("tool-edit_notebook_tool")).toBeTruthy();
+  it("updates one collapsed status row as reasoning, tools, and the answer stream", () => {
+    const plan = reasoning("Plan");
+    const view = show([plan], { isActive: true });
+    const summary = screen.getByRole("button", { name: "Thinking…" });
+    expect(summary.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("Plan")).toBeNull();
 
     view.rerender(
-      <div>
-        {renderUIMessage({
-          message: {
-            id: "message",
-            role: "assistant",
-            parts: [
-              ...parts.slice(0, 1),
-              tool(),
-              { type: "text", text: "Done." },
-            ],
-          },
-          isLast: true,
-          isActive: false,
-        })}
-      </div>,
+      turn([plan, tool("get_lightweight_cell_map", "input-available")], {
+        isActive: true,
+      }),
     );
+    expect(screen.getByRole("button", { name: "Reading notebook…" })).toBe(
+      summary,
+    );
+    expect(screen.queryByText("Reading notebook")).toBeNull();
+
+    view.rerender(
+      turn(
+        [
+          plan,
+          tool("get_lightweight_cell_map"),
+          { type: "text", text: "Here is" },
+        ],
+        { isActive: true },
+      ),
+    );
+    expect(summary.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByText("Here is")).toBeTruthy();
+  });
+
+  it("keeps streamed content mounted when a later tool starts", () => {
+    const parts: UIMessage["parts"] = [
+      reasoning("Plan"),
+      { type: "text", text: "Here is the chart." },
+      { type: "file", url: "/chart.png", mediaType: "image/png" },
+      {
+        type: "source-url",
+        sourceId: "data",
+        url: "https://example.com",
+        title: "Source",
+      },
+    ];
+    const view = show(parts, { isActive: true });
+    const text = screen.getByText("Here is the chart.");
+    const image = screen.getByRole("img");
+    const source = screen.getByRole("link", { name: /Source/ });
+
+    view.rerender(
+      turn([...parts, tool("lint_notebook", "input-streaming")], {
+        isActive: true,
+      }),
+    );
+    expect(screen.getByRole("status").textContent).toBe("Linting notebook…");
+    expect(screen.getByText("Here is the chart.")).toBe(text);
+    expect(screen.getByRole("img")).toBe(image);
+    expect(screen.getByRole("link", { name: /Source/ })).toBe(source);
+  });
+
+  it("keeps a manually expanded turn open through completion", () => {
+    const plan = reasoning("Plan");
+    const view = show([plan], { isActive: true });
+    fireEvent.click(screen.getByRole("button"));
+    expect(screen.getByText("Plan")).toBeTruthy();
+
+    view.rerender(turn([plan, tool(), { type: "text", text: "Done." }]));
     const summary = screen.getByRole("button", {
       name: "Worked through 1 step",
     });
-    expect(summary.getAttribute("aria-expanded")).toBe("false");
+    expect(summary.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("Edited notebook")).toBeTruthy();
+    expect(screen.getByText("Done.")).toBeTruthy();
+  });
+
+  it("shows failures alongside the active tool until the turn finishes", () => {
+    show(
+      [
+        tool("lint_notebook", "output-error"),
+        {
+          type: "dynamic-tool",
+          toolName: "search_docs",
+          toolCallId: "search",
+          state: "input-available",
+          input: {},
+        },
+      ],
+      { isActive: true },
+    );
+    expect(screen.getByRole("status").textContent).toBe("Calling search_docs…");
+    expect(
+      screen
+        .getByRole("button", { name: /1 failed/ })
+        .getAttribute("aria-expanded"),
+    ).toBe("false");
   });
 
   it("leaves a stopped turn open since there is no answer to read", () => {
@@ -158,11 +221,35 @@ describe("assistant turn rendering", () => {
       tool("run_query", "approval-requested"),
     ]);
     expect(screen.getByText("I'll run a query.")).toBeTruthy();
-    expect(screen.getByText("tool-run_query")).toBeTruthy();
+    expect(screen.getByRole("alertdialog", { name: /run_query/ })).toBeTruthy();
     expect(
       screen.getByRole("button", { name: "Thought process" }),
     ).toBeTruthy();
   });
+
+  it.each([
+    { approved: false, status: "Thinking…", step: "Denied" },
+    { approved: true, status: "Running code…", step: "Running code" },
+  ])(
+    "reflects approved=$approved before the tool result arrives",
+    ({ approved, status, step }) => {
+      show(
+        [
+          {
+            type: "tool-execute_code",
+            toolCallId: "call",
+            state: "approval-responded",
+            input: { code: "print(1)" },
+            approval: { id: "approval", approved },
+          },
+        ],
+        { isActive: true },
+      );
+      expect(screen.getByRole("status").textContent).toBe(status);
+      fireEvent.click(screen.getByRole("button", { name: status }));
+      expect(screen.getByText(step)).toBeTruthy();
+    },
+  );
 
   it("renders plain answers without an activity block", () => {
     show([{ type: "text", text: "Hello!" }]);
@@ -172,7 +259,7 @@ describe("assistant turn rendering", () => {
 });
 
 describe("getAnswerText", () => {
-  it("copies the visible answer, not the narration folded into the block", () => {
+  it("copies just the final answer after the last tool call", () => {
     const message: UIMessage = {
       id: "m",
       role: "assistant",
