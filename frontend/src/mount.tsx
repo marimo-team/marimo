@@ -20,7 +20,7 @@ import {
 } from "@/core/meta/state";
 import { Logger } from "@/utils/Logger";
 import { ErrorBoundary } from "./components/editor/boundary/ErrorBoundary";
-import { notebookAtom } from "./core/cells/cells";
+import { runtimesAtom } from "./core/cells/cells";
 import { readExport } from "./core/cells/session";
 import {
   parseAppConfig,
@@ -376,10 +376,7 @@ function initStore(options: unknown) {
   store.set(layoutStateAtom, initialLayoutState(parsedOptions.data.layout));
   if (snapshot !== null) {
     // The scratch cell keeps its own runtime; the snapshot has none for it.
-    store.set(notebookAtom, (state) => ({
-      ...state,
-      cellRuntime: { ...state.cellRuntime, ...cellRuntime },
-    }));
+    store.set(runtimesAtom, (previous) => ({ ...previous, ...cellRuntime }));
   }
 }
 
