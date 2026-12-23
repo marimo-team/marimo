@@ -1,6 +1,6 @@
 import marimo
 
-__generated_with = "0.21.0"
+__generated_with = "0.25.2"
 app = marimo.App(width="medium")
 
 
@@ -24,7 +24,6 @@ def _(mo):
     - **Ctrl+C multi-cell** should produce an HTML table alongside tab-separated text
     - **Right-click → Filter by this value** should use the raw value, not the HTML
     """)
-    return
 
 
 @app.cell(hide_code=True)
@@ -32,7 +31,6 @@ def _(mo):
     mo.md("""
     ## Table with `format_mapping` (hyperlinks)
     """)
-    return
 
 
 @app.cell
@@ -61,7 +59,6 @@ def _(mo):
         },
         label="Hyperlinks via format_mapping",
     )
-    return
 
 
 @app.cell
@@ -69,7 +66,6 @@ def _(mo):
     mo.md("""
     ## Table with mixed content (UI elements + plain values)
     """)
-    return
 
 
 @app.cell
@@ -86,7 +82,6 @@ def _(mo):
         },
         label="Mixed: UI elements + plain values",
     )
-    return
 
 
 @app.cell
@@ -94,7 +89,6 @@ def _(mo):
     mo.md("""
     ## Table with `mo.Html()` (text/html mime)
     """)
-    return
 
 
 @app.cell
@@ -121,7 +115,6 @@ def _(mo):
         },
         label="Raw HTML via mo.Html()",
     )
-    return
 
 
 @app.cell
@@ -129,7 +122,6 @@ def _(mo):
     mo.md("""
     ## Table with inline markdown (no format_mapping)
     """)
-    return
 
 
 @app.cell
@@ -145,7 +137,6 @@ def _(mo):
         },
         label="Inline markdown as values (text/markdown mime)",
     )
-    return
 
 
 @app.cell
@@ -158,7 +149,6 @@ def _(mo, pl, random):
     df = pl.DataFrame({"filter_by_this": _random_numbers})
 
     mo.ui.table(df, format_mapping={"filter_by_this": url})
-    return
 
 
 if __name__ == "__main__":

@@ -121,6 +121,19 @@ describe("getCellValues", () => {
     );
   });
 
+  it("preserves the range when rich cells have null payloads", () => {
+    const row = createMockRow("0", [
+      createMockCell("0_a", { mimetype: "text/markdown", data: null }),
+      createMockCell("0_b", { mimetype: "text/html", data: null }),
+      createMockCell("0_c", { mimetype: "text/html", data: "<b>valid</b>" }),
+    ]);
+    const table = createMockTable([row], [], { rawData: [{ b: 42 }] });
+    expect(getCellValues(table, new Set(["0_a", "0_b", "0_c"]))).toEqual({
+      text: "\t42\tvalid",
+      html: "<table><tr><td></td><td>42</td><td><b>valid</b></td></tr></table>",
+    });
+  });
+
   it("should fall back to displayed value when rawData is not set", () => {
     const cell = createMockCell("0_name", "displayed");
     const row = createMockRow("0", [cell]);
@@ -134,8 +147,8 @@ describe("getCellValues", () => {
   it("should return html table when cells contain mime bundles", () => {
     const mimeBundle = {
       _serialized_mime_bundle: {
-        mimetype: "text/html",
-        data: '<a href="https://example.com">link</a>',
+        mimetype: "text/markdown",
+        data: '<a href="https://example.com" onclick="ignored()">link</a>',
       },
     };
     const cell1 = createMockCell("0_url", mimeBundle);
@@ -146,7 +159,7 @@ describe("getCellValues", () => {
     const result = getCellValues(table, new Set(["0_url", "0_name"]));
     expect(result.text).toBe("link\tplain text");
     expect(result.html).toBe(
-      '<table><tr><td><a href="https://example.com">link</a></td><td>plain text</td></tr></table>',
+      '<table><tr><td><a href="https://example.com" target="_self">link</a></td><td>plain text</td></tr></table>',
     );
   });
 

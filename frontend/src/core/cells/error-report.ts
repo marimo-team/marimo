@@ -2,7 +2,6 @@
 
 import { describeError } from "@/core/errors/error-entries";
 import type { MarimoError } from "@/core/kernel/messages";
-import { sanitizeHtml } from "@/plugins/core/sanitize-html";
 import { parseHtmlContent } from "@/utils/dom";
 import type { CellId } from "./ids";
 
@@ -36,14 +35,14 @@ export function buildErrorReport(
     traceback = evidence.errors
       .flatMap((error) =>
         "traceback" in error && error.traceback
-          ? [parseHtmlContent(sanitizeHtml(error.traceback))]
+          ? [parseHtmlContent(error.traceback)]
           : [],
       )
       .join("\n\n");
   } else {
     traceback =
       evidence.tracebackFormat === "html"
-        ? parseHtmlContent(sanitizeHtml(evidence.traceback))
+        ? parseHtmlContent(evidence.traceback)
         : evidence.traceback;
     message = traceback.split("\n").findLast((line) => line.length > 0) ?? "";
   }

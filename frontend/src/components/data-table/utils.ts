@@ -3,6 +3,7 @@
 import type { Table } from "@tanstack/react-table";
 import type { TableData } from "@/plugins/impl/DataTablePlugin";
 import type { CellId } from "@/core/cells/ids";
+import { sanitizeHtmlToDom } from "@/plugins/core/sanitize-html";
 import { vegaLoadData } from "@/plugins/impl/vega/loader";
 import { jsonParseWithSpecialChar } from "@/utils/json/json-parser";
 import { isRecord } from "@/utils/records";
@@ -272,13 +273,7 @@ export function stringifyUnknownValue(opts: {
   return String(value);
 }
 
-function stripHtml(html: string): string {
-  const div = document.createElement("div");
-  div.innerHTML = html;
-  const text = (div.textContent || div.innerText || "").trim();
-  return text || html;
-}
-
+// text/markdown from mo.md() contains rendered HTML.
 const HTML_MIMETYPES = new Set(["text/html", "text/markdown"]);
 
 /**
@@ -296,27 +291,29 @@ export function getClipboardContent(
       ? getMimeValues(displayedValue)
       : undefined;
 
-  let html: string | undefined;
-  if (mimeValues) {
-    // text/markdown from mo.md() contains rendered HTML
-    const htmlParts = mimeValues
-      .filter((v) => HTML_MIMETYPES.has(v.mimetype))
-      .map((v) => v.data);
-    html = htmlParts.length > 0 ? htmlParts.join("") : undefined;
+  if (!mimeValues) {
+    const value = rawValue === undefined ? displayedValue : rawValue;
+    return { text: stringifyUnknownValue({ value }) };
   }
 
-  let text: string;
-  if (rawValue !== undefined && rawValue !== displayedValue) {
-    text = stringifyUnknownValue({ value: rawValue });
-  } else if (mimeValues) {
-    text = mimeValues
-      .map((v) => (HTML_MIMETYPES.has(v.mimetype) ? stripHtml(v.data) : v.data))
-      .join(", ");
-  } else {
-    text = stringifyUnknownValue({ value: displayedValue });
+  const useRawText = rawValue !== undefined && rawValue !== displayedValue;
+  const textParts: string[] | undefined = useRawText ? undefined : [];
+  const htmlParts: string[] = [];
+  for (const { mimetype, data } of mimeValues) {
+    if (!HTML_MIMETYPES.has(mimetype) || typeof data !== "string") {
+      textParts?.push(String(data ?? ""));
+      continue;
+    }
+
+    const body = sanitizeHtmlToDom(data);
+    const html = body.innerHTML;
+    htmlParts.push(html);
+    textParts?.push(body.textContent.trim() || html);
   }
 
-  return { text, html };
+  const text =
+    textParts?.join(", ") ?? stringifyUnknownValue({ value: rawValue });
+  return { text, html: htmlParts.join("") || undefined };
 }
 
 /**
