@@ -3,6 +3,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Protocol, TypeVar, get_args
 
+import msgspec
+
+from marimo._tracer import capture_trace_context
+
 if TYPE_CHECKING:
     from marimo._runtime import commands
 
@@ -45,6 +49,13 @@ def route_control_request(
     - Everything else → control_queue only
     """
     from marimo._runtime import commands
+
+    # Keep the original command free of host baggage for replay and observers.
+    carrier = capture_trace_context()
+    if carrier or request.trace_context is not msgspec.UNSET:
+        request = msgspec.structs.replace(
+            request, trace_context=carrier or msgspec.UNSET
+        )
 
     if isinstance(request, get_args(commands.OutOfBandCommand)):
         completion_queue.put(request)

@@ -114,6 +114,10 @@ def test_openapi_exports_only_client_commands() -> None:
         if isinstance(model, type) and issubclass(model, commands.Command)
     }
 
+    assert all(
+        "traceContext" not in schema.get("properties", {})
+        for schema in schemas.values()
+    )
     assert command_names & schemas.keys() == {
         command.__name__
         for command in (
