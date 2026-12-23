@@ -1477,6 +1477,73 @@ export const AnalysisEvent = zod
 export type AnalysisEvent = zod.input<typeof AnalysisEvent>;
 export type AnalysisEventOutput = zod.output<typeof AnalysisEvent>;
 
+export const ModelId = zod
+  .string()
+  .min(1)
+  .describe("Opaque identifier for one model within a notebook.");
+
+export type ModelId = zod.input<typeof ModelId>;
+export type ModelIdOutput = zod.output<typeof ModelId>;
+
+export const JsonValue = zod.json();
+
+export type JsonValue = zod.input<typeof JsonValue>;
+export type JsonValueOutput = zod.output<typeof JsonValue>;
+
+export const Model = zod
+  .object({
+    id: ModelId,
+    contract: zod
+      .string()
+      .min(1)
+      .describe(
+        "Name and version of the widget contract, such as marimo.ui.slider.v1.",
+      ),
+    config: zod
+      .record(zod.string(), JsonValue)
+      .describe("Configuration that the widget received at construction."),
+    state: zod
+      .record(zod.string(), JsonValue)
+      .describe("Current state shared by all views of the widget."),
+  })
+  .describe("One record per widget, independent of how many views display it.");
+
+export type Model = zod.input<typeof Model>;
+export type ModelOutput = zod.output<typeof Model>;
+
+export const ModelMessage = zod
+  .object({
+    request_id: zod
+      .string()
+      .optional()
+      .describe(
+        "The `Idempotency-Key` of the request that caused this event. Omitted when no request did, and on snapshots unless that request's work is still in progress.",
+      ),
+    time: Timestamp.optional().describe(
+      "When the host published this event. Present on live and replayed events; omitted on snapshots.",
+    ),
+    model: Model,
+  })
+  .describe("The data of the `model` event. The model as it now is.");
+
+export type ModelMessage = zod.input<typeof ModelMessage>;
+export type ModelMessageOutput = zod.output<typeof ModelMessage>;
+
+export const ModelEvent = zod
+  .object({
+    event: zod.enum(["model"]),
+    id: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe("The resume cursor. Omitted on snapshot and reset events."),
+    data: ModelMessage,
+  })
+  .describe("The `model` event, carried by the notebook stream.");
+
+export type ModelEvent = zod.input<typeof ModelEvent>;
+export type ModelEventOutput = zod.output<typeof ModelEvent>;
+
 export const BreakpointLine = zod.int().min(1);
 
 export type BreakpointLine = zod.input<typeof BreakpointLine>;
@@ -1535,11 +1602,6 @@ export type MarimoBreakpointsEvent = zod.input<typeof MarimoBreakpointsEvent>;
 export type MarimoBreakpointsEventOutput = zod.output<
   typeof MarimoBreakpointsEvent
 >;
-
-export const JsonValue = zod.json();
-
-export type JsonValue = zod.input<typeof JsonValue>;
-export type JsonValueOutput = zod.output<typeof JsonValue>;
 
 export const ConfigurationSource = zod.object({
   id: zod.string(),
@@ -1666,6 +1728,99 @@ export const CustomEvent = zod
 
 export type CustomEvent = zod.input<typeof CustomEvent>;
 export type CustomEventOutput = zod.output<typeof CustomEvent>;
+
+export const ModelPatch = zod.object({
+  id: ModelId,
+  state: zod
+    .record(zod.string(), JsonValue)
+    .describe(
+      "Changed top-level fields. Each value replaces the previous value, including when it is null.",
+    ),
+});
+
+export type ModelPatch = zod.input<typeof ModelPatch>;
+export type ModelPatchOutput = zod.output<typeof ModelPatch>;
+
+export const ModelPatchedMessage = zod.object({
+  patch: ModelPatch,
+  request_id: zod
+    .string()
+    .optional()
+    .describe(
+      "The `Idempotency-Key` of the request that caused this event. Omitted when no request did, and on snapshots unless that request's work is still in progress.",
+    ),
+  time: Timestamp.describe(
+    "When the host published this event. Preserved on replay.",
+  ),
+});
+
+export type ModelPatchedMessage = zod.input<typeof ModelPatchedMessage>;
+export type ModelPatchedMessageOutput = zod.output<typeof ModelPatchedMessage>;
+
+export const ModelPatchedEvent = zod
+  .object({
+    event: zod.enum(["model.patched"]),
+    id: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe("The resume cursor. Omitted on snapshot and reset events."),
+    data: ModelPatchedMessage,
+  })
+  .describe("The `model.patched` event, carried by the notebook stream.");
+
+export type ModelPatchedEvent = zod.input<typeof ModelPatchedEvent>;
+export type ModelPatchedEventOutput = zod.output<typeof ModelPatchedEvent>;
+
+export const Base64Buffer = zod.base64();
+
+export type Base64Buffer = zod.input<typeof Base64Buffer>;
+export type Base64BufferOutput = zod.output<typeof Base64Buffer>;
+
+export const ModelPost = zod.object({
+  id: ModelId,
+  content: JsonValue.describe(
+    "Message content defined by the widget contract.",
+  ),
+  buffers: zod
+    .array(Base64Buffer)
+    .optional()
+    .describe("Base64-encoded binary buffers in message order."),
+});
+
+export type ModelPost = zod.input<typeof ModelPost>;
+export type ModelPostOutput = zod.output<typeof ModelPost>;
+
+export const ModelPostedMessage = zod.object({
+  message: ModelPost,
+  request_id: zod
+    .string()
+    .optional()
+    .describe(
+      "The `Idempotency-Key` of the request that caused this event. Omitted when no request did, and on snapshots unless that request's work is still in progress.",
+    ),
+  time: Timestamp.describe(
+    "When the host published this event. Preserved on replay.",
+  ),
+});
+
+export type ModelPostedMessage = zod.input<typeof ModelPostedMessage>;
+export type ModelPostedMessageOutput = zod.output<typeof ModelPostedMessage>;
+
+export const ModelPostedEvent = zod
+  .object({
+    event: zod.enum(["model.posted"]),
+    id: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe("The resume cursor. Omitted on snapshot and reset events."),
+    data: ModelPostedMessage,
+  })
+  .describe("The `model.posted` event, carried by the notebook stream.");
+
+export type ModelPostedEvent = zod.input<typeof ModelPostedEvent>;
+export type ModelPostedEventOutput = zod.output<typeof ModelPostedEvent>;
 
 export const ProjectRemovedMessage = zod
   .object({
@@ -2012,6 +2167,41 @@ export type VariableRemovedEventOutput = zod.output<
   typeof VariableRemovedEvent
 >;
 
+export const ModelRemovedMessage = zod
+  .object({
+    request_id: zod
+      .string()
+      .optional()
+      .describe(
+        "The `Idempotency-Key` of the request that caused this event. Omitted when no request did, and on snapshots unless that request's work is still in progress.",
+      ),
+    time: Timestamp.optional().describe(
+      "When the host published this event. Present on live and replayed events; omitted on snapshots.",
+    ),
+    id: ModelId,
+  })
+  .describe(
+    "The data of the `model.removed` event. The id of the model to delete from the client's view.",
+  );
+
+export type ModelRemovedMessage = zod.input<typeof ModelRemovedMessage>;
+export type ModelRemovedMessageOutput = zod.output<typeof ModelRemovedMessage>;
+
+export const ModelRemovedEvent = zod
+  .object({
+    event: zod.enum(["model.removed"]),
+    id: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe("The resume cursor. Omitted on snapshot and reset events."),
+    data: ModelRemovedMessage,
+  })
+  .describe("The `model.removed` event, carried by the notebook stream.");
+
+export type ModelRemovedEvent = zod.input<typeof ModelRemovedEvent>;
+export type ModelRemovedEventOutput = zod.output<typeof ModelRemovedEvent>;
+
 export const ResetEvent = zod
   .object({
     event: zod.enum(["reset"]),
@@ -2057,9 +2247,12 @@ export const Event = zod
     InputEvent,
     VariableEvent,
     AnalysisEvent,
+    ModelEvent,
     MarimoBreakpointsEvent,
     MarimoConfigurationEvent,
     CustomEvent,
+    ModelPatchedEvent,
+    ModelPostedEvent,
     ProjectRemovedEvent,
     NotebookRemovedEvent,
     CellRemovedEvent,
@@ -2069,6 +2262,7 @@ export const Event = zod
     ExecutionRemovedEvent,
     ConsoleRemovedEvent,
     VariableRemovedEvent,
+    ModelRemovedEvent,
     ResetEvent,
     ReadyEvent,
   ])
@@ -2112,9 +2306,12 @@ export const NotebookStreamEvent = zod
     InputEvent,
     VariableEvent,
     AnalysisEvent,
+    ModelEvent,
     MarimoBreakpointsEvent,
     MarimoConfigurationEvent,
     CustomEvent,
+    ModelPatchedEvent,
+    ModelPostedEvent,
     NotebookRemovedEvent,
     CellRemovedEvent,
     RuntimeRemovedEvent,
@@ -2123,6 +2320,7 @@ export const NotebookStreamEvent = zod
     ExecutionRemovedEvent,
     ConsoleRemovedEvent,
     VariableRemovedEvent,
+    ModelRemovedEvent,
     ResetEvent,
     ReadyEvent,
   ])
@@ -2147,12 +2345,13 @@ export const ObjectKind = zod
     "input",
     "variable",
     "analysis",
+    "model",
     "marimo.breakpoints",
     "marimo.configuration",
     "custom",
   ])
   .describe(
-    "The kinds a stream carries, and the values `kinds` accepts. The catalog stream carries host, project, notebook, runtime, and attachment. A notebook's stream carries notebook, document, cell, runtime, attachment, run, execution, output, console, input, variable, analysis, marimo.breakpoints, marimo.configuration, and custom. Custom events describe occurrences rather than object state.",
+    "The kinds a stream carries, and the values `kinds` accepts. The catalog stream carries host, project, notebook, runtime, and attachment. A notebook's stream carries notebook, document, cell, runtime, attachment, run, execution, output, console, input, variable, analysis, model, marimo.breakpoints, marimo.configuration, and custom. Custom events describe occurrences rather than object state.",
   );
 
 export type ObjectKind = zod.input<typeof ObjectKind>;
@@ -2490,6 +2689,46 @@ export type ReplaceBreakpointsRequest = zod.input<
 export type ReplaceBreakpointsRequestOutput = zod.output<
   typeof ReplaceBreakpointsRequest
 >;
+
+export const ModelSendRequest = zod.strictObject({
+  content: JsonValue.describe(
+    "Message content defined by the widget contract.",
+  ),
+  buffers: zod
+    .array(Base64Buffer)
+    .optional()
+    .describe("Base64-encoded binary buffers in message order."),
+});
+
+export type ModelSendRequest = zod.input<typeof ModelSendRequest>;
+export type ModelSendRequestOutput = zod.output<typeof ModelSendRequest>;
+
+export const ModelCallRequest = zod
+  .record(zod.string(), JsonValue)
+  .describe("Named arguments for the function registered on this model.");
+
+export type ModelCallRequest = zod.input<typeof ModelCallRequest>;
+export type ModelCallRequestOutput = zod.output<typeof ModelCallRequest>;
+
+export const ModelWriteResponse = zod.object({
+  state: zod
+    .record(zod.string(), JsonValue)
+    .describe(
+      "Confirmed values for all requested fields, including unchanged ones.",
+    ),
+});
+
+export type ModelWriteResponse = zod.input<typeof ModelWriteResponse>;
+export type ModelWriteResponseOutput = zod.output<typeof ModelWriteResponse>;
+
+export const ModelWriteRequest = zod.strictObject({
+  state: zod
+    .record(zod.string(), JsonValue)
+    .describe("Top-level fields to write together."),
+});
+
+export type ModelWriteRequest = zod.input<typeof ModelWriteRequest>;
+export type ModelWriteRequestOutput = zod.output<typeof ModelWriteRequest>;
 
 export const EmitRequest = zod
   .strictObject({

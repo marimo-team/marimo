@@ -29,11 +29,10 @@ function json(status: number, body: unknown, type = "application/json") {
   });
 }
 
+const notebookUrl = "http://127.0.0.1:2718/api/marimo/v1/notebooks/n1";
+
 /** A notebook client whose requests are answered by `answer`. */
-function connect(
-  answer: (request: Request) => Response,
-  url = "http://127.0.0.1:2718/api/marimo/v1/notebooks/n1",
-) {
+function connect(answer: (request: Request) => Response, url = notebookUrl) {
   const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
     answer(new Request(input, init)),
   );
@@ -43,6 +42,21 @@ function connect(
   });
   const sent = () => new Request(...fetch.mock.calls[0]);
   return { notebook, fetch, sent };
+}
+
+async function expectModelRequest(
+  request: Request,
+  expected: {
+    method: "PATCH" | "POST";
+    path: string;
+    key: string;
+    body: unknown;
+  },
+) {
+  expect(request.method).toBe(expected.method);
+  expect(request.url).toBe(`${notebookUrl}/models/${expected.path}`);
+  expect(request.headers.get("Idempotency-Key")).toBe(expected.key);
+  expect(await request.json()).toEqual(expected.body);
 }
 
 type NotebookOperationId = OperationsBelow<"/notebooks/{notebook_id}">;
@@ -74,6 +88,83 @@ describe("NotebookClient", () => {
     expect(await request.json()).toEqual({ cells });
   });
 
+  it("returns the runtime's confirmed model fields", async () => {
+    const confirmed = { state: { value: 4 } };
+    const { notebook, sent } = connect(() => json(200, confirmed));
+    const write = { state: { value: 4.1 } };
+    expect(
+      await notebook.writeModel("my slider", write, {
+        idempotencyKey: "write-1",
+      }),
+    ).toEqual({
+      ok: true,
+      status: 200,
+      data: confirmed,
+    });
+    await expectModelRequest(sent(), {
+      method: "PATCH",
+      path: "my%20slider",
+      key: "write-1",
+      body: write,
+    });
+  });
+
+  it("sends named arguments and returns the function result directly", async () => {
+    const args = Protocol.ModelCallRequest.parse(
+      readFixture("../experimental/model/fixtures/call-request.json"),
+    );
+    const page = readFixture(
+      "../experimental/model/fixtures/call-response.json",
+    );
+    const { notebook, sent } = connect(() => json(200, page));
+    expect(
+      await notebook.callModel("table", "search", args, {
+        idempotencyKey: "page",
+      }),
+    ).toEqual({
+      ok: true,
+      status: 200,
+      data: page,
+    });
+    await expectModelRequest(sent(), {
+      method: "POST",
+      path: "table/calls/search",
+      key: "page",
+      body: args,
+    });
+  });
+
+  it("queues a model message without waiting for a runtime reply", async () => {
+    const message = Protocol.ModelSendRequest.parse(
+      readFixture("../experimental/model/fixtures/send-request.json"),
+    );
+    const { notebook, sent } = connect(
+      () => new Response(null, { status: 202 }),
+    );
+    expect(
+      await notebook.sendModelMessage("counter-1", message, {
+        idempotencyKey: "read",
+      }),
+    ).toEqual({
+      ok: true,
+      status: 202,
+      data: undefined,
+    });
+    await expectModelRequest(sent(), {
+      method: "POST",
+      path: "counter-1/messages",
+      key: "read",
+      body: message,
+    });
+  });
+
+  it("validates large model buffers without exhausting the stack", () => {
+    expect(
+      Protocol.Base64Buffer.safeParse("A".repeat(4 * 1024 * 1024)).success,
+    ).toBe(true);
+    expect(Protocol.Base64Buffer.safeParse("AQI!").success).toBe(false);
+  });
+
   it("rejects non-JSON event data before sending it", async () => {
     const { notebook, fetch } = connect(
       () => new Response(null, { status: 204 }),
@@ -83,7 +174,7 @@ describe("NotebookClient", () => {
       z.input<typeof json>
     >();
     await expect(
-      notebook.emit({ type: "example.message", data: [NaN] }),
+      notebook.emit({ type: "example.message", data: [Number.NaN] }),
     ).rejects.toBeInstanceOf(z.ZodError);
     expect(fetch).not.toHaveBeenCalled();
   });
@@ -446,6 +537,9 @@ describe("NotebookClient", () => {
       "notebook.open": "open",
       "notebook.edit": "edit",
       "notebook.emit": "emit",
+      "model.write": "writeModel",
+      "model.call": "callModel",
+      "model.send": "sendModelMessage",
       "notebook.save": "save",
       "runtime.start": "start",
       "runtime.stop": "stop",
@@ -467,6 +561,15 @@ function over(reply: (call: unstable_NotebookCall) => unknown) {
 }
 
 describe("NotebookClient.unstable_over", () => {
+  it("preserves a JSON null result on the call transport", async () => {
+    const { notebook } = over(() => ({ status: 200, body: null }));
+    expect(await notebook.callModel("widget", "clear", {})).toEqual({
+      ok: true,
+      status: 200,
+      data: null,
+    });
+  });
+
   it("decodes a bodyless emit reply on the call transport", async () => {
     const { notebook } = over(() => ({ status: 204, body: null }));
     const event = { type: "example.message", data: null };
