@@ -5,6 +5,7 @@ import ast
 import json
 import logging
 import re
+import symtable
 import sys
 from collections import defaultdict
 from collections.abc import Callable
@@ -151,6 +152,113 @@ def _strip_paragraph_tags(source: str) -> str:
 CellsTransform = Callable[[list[CodeCell]], list[CodeCell]]
 
 
+def _notebook_global_writes(sources: list[str]) -> set[str]:
+    return {name for source in sources for name in _global_writes(source)}
+
+
+def _global_writes(source: str) -> set[str]:
+    """Find assignments and imports through explicit global declarations."""
+    if "global" not in source:
+        return set()
+    try:
+        module = symtable.symtable(source, "<cell>", "exec")
+        body = ast.parse(source).body
+    except SyntaxError:
+        return set()
+
+    # The module table also marks ordinary top-level assignments as
+    # declared global when a nested function only reads the name.
+    module_globals = {
+        name
+        for node in body
+        if isinstance(node, ast.Global)
+        for name in node.names
+    }
+    writes = set()
+    scopes = [module]
+    while scopes:
+        scope = scopes.pop()
+        scopes.extend(scope.get_children())
+        for symbol in scope.get_symbols():
+            if not symbol.is_declared_global():
+                continue
+            name = symbol.get_name()
+            if scope is module and name not in module_globals:
+                continue
+            if symbol.is_assigned() or symbol.is_imported():
+                writes.add(name)
+    return writes
+
+
+def _combine_global_initializers(
+    sources: list[str], metadata: list[dict[str, Any]]
+) -> list[str]:
+    """Keep a standalone initializer and its global update in one cell."""
+    sources = sources.copy()
+    for i in range(1, len(sources)):
+        if "global" not in sources[i] or metadata[i - 1] or metadata[i]:
+            continue
+        try:
+            updates = _global_writes(sources[i])
+            match ast.parse(sources[i - 1]).body:
+                case [ast.Assign(targets=[ast.Name(id=name)])]:
+                    if is_local(name) or name not in updates:
+                        continue
+                case _:
+                    continue
+            combined = sources[i - 1] + "\n" + sources[i]
+            # A module-level global after an assignment is invalid Python.
+            compile_cell(combined, cell_id=CellId_t(str(i)))
+        except SyntaxError:
+            continue
+        # Keep indices aligned with metadata until empty cells are removed.
+        sources[i - 1], sources[i] = "", combined
+    return sources
+
+
+def _rename_conflicts(source: str, name: str, candidate: str) -> bool:
+    """Check for capture where a notebook binding is used or declared."""
+    if candidate not in source and source.isascii():
+        return False
+    try:
+        module = symtable.symtable(source, "<cell>", "exec")
+    except SyntaxError:
+        return False
+
+    scopes = [(module, False)]
+    while scopes:
+        scope, shadowed = scopes.pop()
+        identifiers = scope.get_identifiers()
+        if candidate in identifiers:
+            if scope.lookup(candidate).is_global():
+                return True
+            shadowed = True
+        if shadowed and name in identifiers and scope.lookup(name).is_global():
+            return True
+        scopes.extend((child, shadowed) for child in scope.get_children())
+    return False
+
+
+def _fresh_name(
+    name: str,
+    sources: list[str],
+    reserved: set[str],
+    *,
+    version: int | None = None,
+) -> str:
+    """Use a private name or a numbered version, skipping existing bindings."""
+    base = f"_{name}" if version is None else name
+    index = version or 0
+    while True:
+        candidate = f"{base}_{index}" if index else base
+        if candidate not in reserved and not any(
+            _rename_conflicts(source, name, candidate) for source in sources
+        ):
+            reserved.add(candidate)
+            return candidate
+        index += 1
+
+
 def transform_fixup_multiple_definitions(sources: list[str]) -> list[str]:
     """
     Fixup multiple definitions of the same name in different cells,
@@ -175,12 +283,22 @@ def transform_fixup_multiple_definitions(sources: list[str]) -> list[str]:
     if not multiply_defined_names:
         return sources
 
+    global_writes = _notebook_global_writes(sources)
     name_transformations: dict[str, str] = {}
+    reserved = {f"_{name}" for name in multiply_defined_names}
     for name in multiply_defined_names:
-        if not graph.get_referring_cells(name, language="python"):
-            name_transformations[name] = (
-                "_" + name if not name.startswith("_") else name
-            )
+        if name in global_writes:
+            continue
+        if name.startswith("_") or graph.get_referring_cells(
+            name, language="python"
+        ):
+            continue
+        reserved.remove(f"_{name}")
+        name_transformations[name] = _fresh_name(
+            name,
+            [sources[int(i)] for i in graph.get_defining_cells(name)],
+            reserved,
+        )
 
     return [
         _rename_in_scope(source, i, PrivateRenamer(name_transformations))
@@ -1175,7 +1293,24 @@ def _rename_in_scope(source: str, cell_idx: int, renamer: Renamer) -> str:
     def on_ref(node: NamedNode) -> None:
         renamer.rename_named_node(cell_idx, node, is_reference=True)
 
-    visitor = ScopedVisitor(ignore_local=True, on_def=on_def, on_ref=on_ref)
+    class RenameVisitor(ScopedVisitor):
+        def visit_Global(self, node: ast.Global) -> ast.Global:
+            # Register the original names before rewriting the declaration.
+            super().visit_Global(node)
+            names = [
+                renamer._maybe_rename(
+                    cell_idx,
+                    name,
+                    is_reference=not self.block_stack[0].is_defined(name),
+                )
+                for name in node.names
+            ]
+            if names != node.names:
+                node.names = names
+                renamer.made_changes = True
+            return node
+
+    visitor = RenameVisitor(ignore_local=True, on_def=on_def, on_ref=on_ref)
     try:
         new_tree = visitor.visit(tree)
     except SyntaxError:
@@ -1199,8 +1334,15 @@ def _transform_aug_assign(sources: list[str]) -> list[str]:
         made_changes = False
 
         class AugAssignTransformer(ast.NodeTransformer):
-            def visit_AugAssign(self, node: ast.AugAssign) -> ast.Assign:
+            global_writes = _global_writes(source)
+
+            def visit_AugAssign(self, node: ast.AugAssign) -> ast.stmt:
                 nonlocal made_changes
+                if (
+                    isinstance(node.target, ast.Name)
+                    and node.target.id in self.global_writes
+                ):
+                    return node
                 made_changes = True
                 return ast.Assign(
                     targets=[node.target],
@@ -1295,24 +1437,33 @@ def transform_duplicate_definitions(sources: list[str]) -> list[str]:
     def create_name_mappings(
         duplicates: dict[str, list[int]], definitions: set[str]
     ) -> dict[int, dict[str, str]]:
-        new_definitions: set[str] = set()
         name_mappings: dict[int, dict[str, str]] = defaultdict(dict)
         for name, cells in duplicates.items():
             for i, cell in enumerate(cells[1:], start=1):
-                counter = i
-                new_name = f"{name}_{counter}"
-                while new_name in definitions or new_name in new_definitions:
-                    # handles the user defining variables like df_1 in their
-                    # original notebook
-                    counter += 1
-                    new_name = f"{name}_{counter}"
-                counter += 1
-                name_mappings[cell][name] = new_name
-                new_definitions.add(new_name)
+                # The next redefinition can still read this binding on its RHS.
+                end = cells[i + 1] + 1 if i + 1 < len(cells) else len(sources)
+                name_mappings[cell][name] = _fresh_name(
+                    name, sources[cell:end], definitions, version=i
+                )
         return name_mappings
 
     definitions = get_definitions(sources)
     duplicates = get_duplicates(definitions)
+
+    for name in _notebook_global_writes(sources):
+        if is_local(name):
+            logging.getLogger(__name__).warning(
+                "Cannot convert 'global %s' safely because marimo treats "
+                "it as cell-private. Use a name without a leading underscore.",
+                name,
+            )
+        elif name in duplicates:
+            del duplicates[name]
+            logging.getLogger(__name__).warning(
+                "Cannot safely rename 'global %s' defined in multiple "
+                "cells. Combine its definitions in one cell.",
+                name,
+            )
 
     if not duplicates:
         return sources
@@ -1395,6 +1546,9 @@ def transform_remove_duplicate_imports(sources: list[str]) -> list[str]:
     """
     Remove duplicate imports appearing in any cell.
     """
+    # An import may initialize a later global update, even if an earlier
+    # assignment used the same name.
+    global_writes = _notebook_global_writes(sources)
     imports: set[str] = set()
     new_sources: list[str] = []
     for source in sources:
@@ -1405,6 +1559,8 @@ def transform_remove_duplicate_imports(sources: list[str]) -> list[str]:
             continue
         scoped = set()
         for var, instances in cell.variable_data.items():
+            if var in global_writes:
+                continue
             for instance in instances:
                 if (
                     var in imports or var in scoped
@@ -1580,6 +1736,8 @@ def _transform_sources(
     exclamation_result = transform_exclamation_mark(sources)
     sources = exclamation_result.transformed_sources
     exclamation_metadata = exclamation_result
+
+    sources = _combine_global_initializers(sources, metadata)
 
     # Create comment preserver from the simplified sources
     comment_preserver = CommentPreserver(sources)
