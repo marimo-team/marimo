@@ -32,6 +32,7 @@ class Capability(Enum):
 _INTERACT_COMMANDS: frozenset[type] = frozenset(
     {
         commands.UpdateUIElementCommand,
+        commands.UpdateModelValueCommand,
         commands.WriteModelCommand,
         commands.CallModelCommand,
         commands.ModelCommand,

@@ -17,18 +17,31 @@ from marimo._ai._types import (
     ChatModelConfigDict,
     TextPart,
 )
+from marimo._core import protocol
 from marimo._dependencies.dependencies import DependencyManager
 from marimo._output.formatting import as_html
 from marimo._output.rich_help import mddoc
 from marimo._plugins.core.web_component import JSONType
+from marimo._plugins.ui._contracts.chat import (
+    CHAT_CONTRACT,
+    CancelPromptRequest,
+    ChatEvent,
+    ChatValue,
+    ChatWireMessage,
+    SendMessageRequest,
+)
 from marimo._plugins.ui._core.ui_element import UIElement
-from marimo._runtime.commands import UpdateUIElementCommand
+from marimo._runtime.commands import (
+    UpdateModelValueCommand,
+    UpdateUIElementCommand,
+)
 from marimo._runtime.context import get_context
 from marimo._runtime.context.types import ContextNotInitializedError
 from marimo._runtime.functions import EmptyArgs, Function
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
 
 LOGGER = _loggers.marimo_logger()
 
@@ -44,11 +57,16 @@ DEFAULT_CONFIG = ChatModelConfigDict(
 USER_CANCELLED_ABORT_REASON: Final[str] = "user_cancelled"
 
 
-@dataclass
-class SendMessageRequest:
-    messages: list[ChatMessage]
-    config: ChatModelConfig
-    request_id: str | None = None
+def _wire_message(message: ChatMessage) -> ChatWireMessage:
+    parts = message.raw_or_dumped_parts()
+    # Rich Python objects stay in chat.value. Only their rendered parts cross the wire.
+    return ChatWireMessage(
+        id=message.id,
+        role=message.role,
+        content=message.content if isinstance(message.content, str) else None,
+        parts=parts,
+        metadata=message.metadata,
+    )
 
 
 @dataclass
@@ -59,11 +77,6 @@ class GetChatHistoryResponse:
 @dataclass
 class DeleteChatMessageRequest:
     index: int
-
-
-@dataclass
-class CancelPromptRequest:
-    request_id: str
 
 
 @mddoc
@@ -212,6 +225,7 @@ class chat(UIElement[dict[str, Any], list[ChatMessage]]):
     """
 
     _name: Final[str] = "marimo-chatbot"
+    _contract = CHAT_CONTRACT
 
     def __init__(
         self,
@@ -266,16 +280,6 @@ class chat(UIElement[dict[str, Any], list[ChatMessage]]):
                     arg_cls=DeleteChatMessageRequest,
                     function=self._delete_chat_message,
                 ),
-                Function(
-                    name="send_prompt",
-                    arg_cls=SendMessageRequest,
-                    function=self._send_prompt,
-                ),
-                Function(
-                    name="cancel_prompt",
-                    arg_cls=CancelPromptRequest,
-                    function=self._cancel_prompt,
-                ),
             ),
         )
 
@@ -293,6 +297,31 @@ class chat(UIElement[dict[str, Any], list[ChatMessage]]):
         del self._chat_history[index]
         self._value = self._chat_history
 
+    def __deepcopy__(self, memo: dict[int, Any]) -> chat:
+        # Only the original chat owns its running prompts.
+        memo[id(self._in_flight)] = {}
+        return cast("chat", super().__deepcopy__(memo))
+
+    def _post(self, event: ChatEvent) -> None:
+        if (models := self._models) is not None:
+            models.post(self, cast("protocol.JsonValue", event))
+
+    def _on_model_removed(self) -> None:
+        for task in self._in_flight.values():
+            task.cancel()
+
+    def _validate_model_value(self, value: ChatValue) -> None:
+        seen: set[str] = set()
+        for message in value["messages"]:
+            if not message["id"] or message["id"] in seen:
+                raise ValueError("Expected unique, nonempty chat message IDs")
+            seen.add(message["id"])
+            if any(
+                not isinstance(part.get("type"), str)
+                for part in message["parts"]
+            ):
+                raise ValueError("Expected a chat part type")
+
     def _send_chat_message(
         self,
         *,
@@ -301,6 +330,16 @@ class chat(UIElement[dict[str, Any], list[ChatMessage]]):
         is_final: bool,
     ) -> None:
         """Helper method to send a chat message to the frontend."""
+        if self._models is not None:
+            if isinstance(content, dict):
+                self._post(
+                    {
+                        "type": "chunk",
+                        "message_id": message_id,
+                        "content": content,
+                    }
+                )
+            return
         self._send_message(
             {
                 "type": "stream_chunk",
@@ -316,6 +355,7 @@ class chat(UIElement[dict[str, Any], list[ChatMessage]]):
         response: Any,
         *,
         message_id: str | None = None,
+        history: list[ChatMessage] | None = None,
     ) -> None:
         """Handle streaming from both sync and async generators, and lists.
 
@@ -338,7 +378,16 @@ class chat(UIElement[dict[str, Any], list[ChatMessage]]):
             )
 
         serializer = ChunkSerializer(on_send_chunk=send_chunk)
-        accumulated_text = ""
+        text: list[str] = []
+        structured = False
+
+        def consume(delta: Any) -> None:
+            nonlocal structured
+            if isinstance(delta, str):
+                text.append(delta)
+            else:
+                structured = True
+            serializer.handle_chunk(delta)
 
         is_generator = inspect.isasyncgen(response) or inspect.isgenerator(
             response
@@ -347,14 +396,10 @@ class chat(UIElement[dict[str, Any], list[ChatMessage]]):
         try:
             if inspect.isasyncgen(response):
                 async for delta in response:
-                    if isinstance(delta, str):
-                        accumulated_text += delta
-                    serializer.handle_chunk(delta)
+                    consume(delta)
             else:
                 for delta in response:
-                    if isinstance(delta, str):
-                        accumulated_text += delta
-                    serializer.handle_chunk(delta)
+                    consume(delta)
                     # Yield to the event loop so cancellation can propagate
                     # promptly into sync generators that don't await.
                     await asyncio.sleep(0)
@@ -381,13 +426,26 @@ class chat(UIElement[dict[str, Any], list[ChatMessage]]):
                     response.close()
             raise
 
-        # Generators that yield strings should update the 'content' field of the assistant message
+        serializer.on_end()
+        accumulated_text = "".join(text)
+        if self._models is not None:
+            self._post(
+                {
+                    "type": "finish",
+                    "message_id": message_id,
+                    "status": "client" if structured else "python",
+                }
+            )
+            if is_generator and not structured:
+                self._add_assistant_message_to_chat_history(
+                    accumulated_text, accumulated_text, history=history
+                )
+            return
+
         if accumulated_text and is_generator:
             self._add_assistant_message_to_chat_history(
                 accumulated_text, accumulated_text
             )
-
-        serializer.on_end()
 
         # Send final message to indicate streaming is complete
         self._send_chat_message(
@@ -442,8 +500,6 @@ class chat(UIElement[dict[str, Any], list[ChatMessage]]):
 
     def _update_chat_history(self, chat_history: list[ChatMessage]) -> None:
         self._chat_history = chat_history
-        # The frontend doesn't manage state, so we have to manually enqueue
-        # a control request.
         try:
             ctx = get_context()
         except ContextNotInitializedError:
@@ -451,21 +507,33 @@ class chat(UIElement[dict[str, Any], list[ChatMessage]]):
             self._value = self._chat_history
             if self._on_change is not None:
                 self._on_change(self._value)
+            return
+
+        from marimo._runtime.context.kernel_context import KernelRuntimeContext
+
+        if not isinstance(ctx, KernelRuntimeContext):
+            return
+        if self._models is not None:
+            value = ChatValue(
+                messages=[_wire_message(m) for m in chat_history]
+            )
+            ctx._kernel.enqueue_control_request(
+                UpdateModelValueCommand(
+                    model_id=protocol.ModelId(self._random_id),
+                    value=cast("protocol.JsonValue", value),
+                )
+            )
         else:
-            from marimo._runtime.context.kernel_context import (
-                KernelRuntimeContext,
+            ctx._kernel.enqueue_control_request(
+                UpdateUIElementCommand(
+                    object_ids=[self._id],
+                    values=[{"messages": chat_history}],
+                )
             )
 
-            if isinstance(ctx, KernelRuntimeContext):
-                ctx._kernel.enqueue_control_request(
-                    UpdateUIElementCommand(
-                        object_ids=[self._id],
-                        values=[{"messages": self._chat_history}],
-                        request=None,
-                    )
-                )
-
     async def _send_prompt(self, args: SendMessageRequest) -> None:
+        if self._models is not None and self._component_args["disabled"]:
+            raise ValueError("Chat is disabled")
         request_id = args.request_id or str(uuid.uuid4())
         if args.request_id is None:
             LOGGER.debug(
@@ -476,8 +544,19 @@ class chat(UIElement[dict[str, Any], list[ChatMessage]]):
                 request_id,
             )
 
+        if request_id in self._in_flight:
+            raise ValueError(
+                "A prompt with this request ID is already running"
+            )
         task = asyncio.create_task(self._run_prompt(request_id, args))
         self._in_flight[request_id] = task
+        if self._models is not None:
+            # The kernel dispatches commands serially. Let Stop reach the
+            # same widget while the reply is still being generated.
+            task.add_done_callback(
+                lambda done: self._prompt_done(request_id, done)
+            )
+            return
         try:
             await task
         except asyncio.CancelledError:
@@ -500,6 +579,21 @@ class chat(UIElement[dict[str, Any], list[ChatMessage]]):
         finally:
             self._in_flight.pop(request_id, None)
 
+    def _prompt_done(self, request_id: str, task: asyncio.Task[None]) -> None:
+        self._in_flight.pop(request_id, None)
+        if task.cancelled():
+            self._post(
+                {
+                    "type": "finish",
+                    "message_id": request_id,
+                    "status": "cancelled",
+                }
+            )
+        elif (exc := task.exception()) is not None:
+            self._post(
+                {"type": "error", "message_id": request_id, "error": str(exc)}
+            )
+
     async def _cancel_prompt(self, args: CancelPromptRequest) -> None:
         """Cancel an in-flight prompt by request_id. No-op if already done."""
         task = self._in_flight.get(args.request_id)
@@ -511,7 +605,18 @@ class chat(UIElement[dict[str, Any], list[ChatMessage]]):
     ) -> None:
         messages = args.messages
 
-        self._chat_history = messages
+        if self._models is not None:
+            self._restore_rich_content(messages)
+            if messages:
+                self._post(
+                    {
+                        "type": "start",
+                        "message_id": request_id,
+                        "message": _wire_message(messages[-1]),
+                    }
+                )
+        else:
+            self._chat_history = messages
 
         # If the model is a callable that takes a single argument,
         # call it with just the messages.
@@ -529,10 +634,8 @@ class chat(UIElement[dict[str, Any], list[ChatMessage]]):
             # We support functions that stream the response with generators
             # (both sync and async)
             await self._handle_streaming_response(
-                response, message_id=request_id
+                response, message_id=request_id, history=messages
             )
-            # For streaming, we don't have a final response string to add to history
-            # The frontend will add the accumulated message
             return
 
         if inspect.isawaitable(response):
@@ -548,10 +651,16 @@ class chat(UIElement[dict[str, Any], list[ChatMessage]]):
             [response_str], message_id=request_id
         )
         # Update the chat history to trigger UI updates and on_message callback
-        self._add_assistant_message_to_chat_history(response, response_str)
+        self._add_assistant_message_to_chat_history(
+            response, response_str, history=messages
+        )
 
     def _add_assistant_message_to_chat_history(
-        self, content: str | object, text: str
+        self,
+        content: str | object,
+        text: str,
+        *,
+        history: list[ChatMessage] | None = None,
     ) -> None:
         assistant_message = ChatMessage(
             role="assistant",
@@ -559,8 +668,19 @@ class chat(UIElement[dict[str, Any], list[ChatMessage]]):
             id=f"message_{uuid.uuid4().hex}",
             parts=[TextPart(type="text", text=text)],
         )
-        self._chat_history.append(assistant_message)
-        self._update_chat_history(self._chat_history)
+        current = history if history is not None else self._chat_history
+        self._update_chat_history([*current, assistant_message])
+
+    def _restore_rich_content(self, messages: list[ChatMessage]) -> None:
+        # The client sends rendered text back, including after a history edit.
+        rich = {
+            msg.id: msg.content
+            for msg in self._chat_history
+            if msg.content is not None and not isinstance(msg.content, str)
+        }
+        for msg in messages:
+            if msg.id in rich:
+                msg.content = rich[msg.id]
 
     def _convert_value(self, value: dict[str, Any]) -> list[ChatMessage]:
         """Convert the frontend's chat history format to a list of ChatMessage objects."""
@@ -577,18 +697,18 @@ class chat(UIElement[dict[str, Any], list[ChatMessage]]):
             # as Vercel UIMessagePart
             part_validator_class = UIMessagePart
 
-        def get_prev_content(idx: int) -> Any:
-            # Only get the prev content if messages are the same size
-            if len(messages) == len(self._chat_history):
-                return self._chat_history[idx].content
-            return None
-
+        use_previous = self._models is None and len(messages) == len(
+            self._chat_history
+        )
         result: list[ChatMessage] = []
         for i, msg in enumerate(messages):
-            prev_content = get_prev_content(i)
+            prev_content = (
+                self._chat_history[i].content if use_previous else None
+            )
             if isinstance(msg, ChatMessage):
                 if prev_content is not None:
                     msg.content = prev_content
+                result.append(msg)
                 continue
 
             msg_id = msg.get("id")
@@ -609,6 +729,10 @@ class chat(UIElement[dict[str, Any], list[ChatMessage]]):
                     part_validator_class=part_validator_class,
                 )
             )
+            result[-1].metadata = msg.get("metadata")
+        if self._models is not None:
+            self._restore_rich_content(result)
+            self._chat_history = result
         return result
 
 
