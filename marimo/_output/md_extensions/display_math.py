@@ -2,32 +2,87 @@
 from __future__ import annotations
 
 import re
+import textwrap
+from functools import partial
+from typing import TYPE_CHECKING
 
 from markdown import Extension, Markdown, preprocessors  # type: ignore
-from markdown.blockprocessors import HRProcessor  # type: ignore
+from markdown.blockprocessors import BlockProcessor, HRProcessor  # type: ignore
+from markdown.extensions.footnotes import FootnoteBlockProcessor  # type: ignore
+
+if TYPE_CHECKING:
+    from xml.etree.ElementTree import Element
+
+# Python-Markdown accepts "1." markers, but not "1)".
+LIST_MARKER_PATTERN = re.compile(r"^\s*([0-9]+\.|[-*+])\s+")
+
+
+def starts_with_math_list(text: str) -> bool:
+    """Check for display math on a list marker line or a continuation."""
+    if not LIST_MARKER_PATTERN.match(text.partition("\n")[0]):
+        return False
+    return any(
+        LIST_MARKER_PATTERN.sub("", line)
+        .lstrip()
+        .startswith(("$$", "\\[", "\\begin{", ".. math::"))
+        for line in text.splitlines()
+    )
+
+
+def _reindent_equation(
+    equation: str, source_indent: int, target_indent: int
+) -> str:
+    prefix = " " * source_indent
+    body = "\n".join(
+        line.removeprefix(prefix) for line in equation.split("\n")
+    )
+    return textwrap.indent(body, " " * target_indent)
+
+
+class MathListItemProcessor(BlockProcessor):  # type: ignore[misc]
+    """Keep the list parser from splitting an equation that starts an item."""
+
+    def test(self, parent: Element, block: str) -> bool:
+        if (
+            "\n" not in block
+            or "arithmatex-block" not in self.parser.blockprocessors
+        ):
+            return False
+        marker = LIST_MARKER_PATTERN.match(block)
+        if not marker:
+            return False
+        math = block[marker.end() :]
+        if not any(
+            LIST_MARKER_PATTERN.match(line) for line in math.split("\n")[1:]
+        ):
+            return False
+        return bool(
+            self.parser.blockprocessors["arithmatex-block"].test(parent, math)
+        )
+
+    def run(self, _parent: Element, blocks: list[str]) -> None:
+        # Hide internal line breaks only after indented code has been excluded.
+        blocks[0] = blocks[0].replace(
+            "\n", self.parser.md.htmlStash.store("\n")
+        )
 
 
 class DisplayMathPreprocessor(preprocessors.Preprocessor):  # type: ignore[misc]
-    """
-    Ensures $$...$$ display math blocks are surrounded by blank lines.
+    """Group display equations before marimo adjusts list spacing and indentation.
 
-    The pymdownx.arithmatex block processor requires $$...$$ to be in its
-    own markdown "block" (between blank lines) to recognize it as display
-    math. Without blank lines, it either produces nested tags with inline
-    delimiters or fails entirely.
-
-    This preprocessor inserts blank lines around $$...$$ blocks so that
-    arithmatex always processes them as display math.
+    Arithmatex expects a separate Markdown block for each equation.
+    Inside a list, the block must stay indented under its owning item.
     """
 
-    # Single-line display math: $$...$$  on its own line
-    SINGLE_LINE_PATTERN = re.compile(r"^\s*\$\$(.+)\$\$\s*$")
+    DISPLAY_BLOCK = re.compile(
+        r"(?:\$\$.+\$\$|\\\[.+\\\]|\\begin\{([a-z]+\*?)\}.+\\end\{\1\})\s*",
+        re.DOTALL,
+    )
 
-    # Opening or closing $$ on its own line
+    # Blocks with blank lines still need list indentation across paragraphs.
     DOLLAR_DOLLAR_PATTERN = re.compile(r"^\s*\$\$\s*$")
 
-    # Python-Markdown accepts "1." markers, but not "1)".
-    LIST_MARKER_PATTERN = re.compile(r"^\s*([0-9]+\.|[-*+])\s+")
+    TEX_ENVIRONMENT = re.compile(r"^\\begin\{([a-z]+\*?)\}")
 
     # Matches inline RST math role: :math:`...`
     INLINE_MATH_ROLE_PATTERN = re.compile(r"(?<!`):math:`([^`\n]+)`")
@@ -41,25 +96,18 @@ class DisplayMathPreprocessor(preprocessors.Preprocessor):  # type: ignore[misc]
     # Matches inline paren delimiters: \(...\)
     INLINE_PAREN_PATTERN = re.compile(r"\\\((.+?)\\\)", re.DOTALL)
 
-    def __init__(self, md: Markdown) -> None:
-        super().__init__(md)
-
     def run(self, lines: list[str]) -> list[str]:
-        """Normalize math syntaxes before markdown parsing.
-
-        This keeps legacy/reStructuredText math forms renderable by arithmatex
-        and preserves the existing $$ block-spacing fix from #8348.
-        """
         text = "\n".join(lines)
         if not self._contains_math_syntax(text):
             return lines
 
-        text = self._normalize_math_syntax(text)
-        return self._normalize_display_math_spacing(text.split("\n"))
+        blocks = self._group_display_math(self._normalize_math_syntax(text))
+        return self._normalize_display_math_spacing(blocks)
 
     def _contains_math_syntax(self, text: str) -> bool:
         return (
             "$$" in text
+            or "\\begin{" in text
             or ".. math::" in text
             or ":math:`" in text
             or ":math:<code>" in text
@@ -67,19 +115,21 @@ class DisplayMathPreprocessor(preprocessors.Preprocessor):  # type: ignore[misc]
             or "\\[" in text
         )
 
-    def _normalize_math_syntax(self, text: str) -> str:
+    def _normalize_math_syntax(self, text: str) -> list[str]:
         r"""Convert supported math delimiters in non-inline-code regions.
 
         Supported conversions:
         - `:math:` inline roles and `:math:<code>` HTML variants -> `$...$`
         - `.. math::` blocks -> `$$...$$`
         - `\(...\)` -> `$...$`
-        - `\[...\]` -> `$$...$$`
+        - Bracketed display math embedded in prose -> standalone blocks
         """
-        converted_segments: list[str] = []
-        for segment, is_inline_code in self._split_by_inline_code(text):
+        lines = [""]
+        segments = self._split_by_inline_code(text)
+        for i, (segment, is_inline_code) in enumerate(segments):
             if is_inline_code:
-                converted_segments.append(segment)
+                # A delimiter inside a code span cannot open a math block.
+                lines[-1] += segment
                 continue
 
             segment = self.INLINE_MATH_ROLE_PATTERN.sub(
@@ -92,137 +142,110 @@ class DisplayMathPreprocessor(preprocessors.Preprocessor):  # type: ignore[misc]
             )
             segment = self._convert_rst_math_blocks(segment)
             segment = self.DISPLAY_BRACKET_PATTERN.sub(
-                lambda match: self._to_display_math(match.group(1)),
+                partial(
+                    self._to_display_math,
+                    first=i == 0,
+                    last=i == len(segments) - 1,
+                ),
                 segment,
             )
             segment = self.INLINE_PAREN_PATTERN.sub(
                 lambda match: f"${match.group(1).strip()}$",
                 segment,
             )
-            converted_segments.append(segment)
+            first, *remaining = segment.split("\n")
+            lines[-1] += first
+            lines.extend(remaining)
+        return lines
 
-        return "".join(converted_segments)
+    def _group_display_math(self, lines: list[str]) -> list[str]:
+        """Keep each complete equation together through list preprocessing."""
+        result: list[str] = []
+        start = 0
+        closing: str | None = None
+        for line in lines:
+            result.append(line)
+            stripped = line.strip()
+            if not stripped or "\n" in line or stripped.count("$$") > 1:
+                # Arithmatex cannot match across paragraphs or separate equations.
+                closing = None
+            elif closing and stripped.endswith(closing):
+                result[start:] = ["\n".join(result[start:])]
+                closing = None
+            elif "$$" in stripped or (
+                closing is None
+                and ("\\begin{" in stripped or "\\[" in stripped)
+            ):
+                content = LIST_MARKER_PATTERN.sub("", stripped)
+                start = len(result) - 1
+                if content.startswith("$$"):
+                    closing = "$$"
+                elif content.startswith("\\[") and "\\]" not in content:
+                    closing = "\\]"
+                elif match := self.TEX_ENVIRONMENT.match(content):
+                    end = rf"\end{{{match[1]}}}"
+                    closing = None if end in content else end
+                else:
+                    closing = None
+        return result
 
     def _normalize_display_math_spacing(self, lines: list[str]) -> list[str]:
-        lines = self._reindent_list_continuations(lines)
-
+        """Separate equations without moving them out of lists or footnotes."""
         result: list[str] = []
-        i = 0
-        in_multiline = False
-
-        while i < len(lines):
-            line = lines[i]
-
-            if in_multiline:
-                # Looking for closing $$
-                if self.DOLLAR_DOLLAR_PATTERN.match(line):
-                    result.append(line)
-                    # Add blank line after closing $$ if next line is non-empty
-                    if i + 1 < len(lines) and lines[i + 1].strip() != "":
-                        result.append("")
-                    in_multiline = False
-                else:
-                    result.append(line)
-            elif self.SINGLE_LINE_PATTERN.match(line):
-                # Single-line $$...$$ — add blank lines around it
-                if result and result[-1].strip() != "":
-                    result.append("")
+        continuation_indents: list[int] = []
+        after_math = False
+        for i, line in enumerate(lines):
+            if not line.strip():
                 result.append(line)
-                if i + 1 < len(lines) and lines[i + 1].strip() != "":
-                    result.append("")
-            elif self.DOLLAR_DOLLAR_PATTERN.match(line):
-                # Opening $$ of a multi-line block
-                if result and result[-1].strip() != "":
-                    result.append("")
-                result.append(line)
-                in_multiline = True
-            else:
-                result.append(line)
-
-            i += 1
-
-        return result
-
-    def _reindent_list_continuations(self, lines: list[str]) -> list[str]:
-        """Keep list continuations inside the item after adding blank lines.
-
-        Python-Markdown requires loose list content to use `tab_length`
-        indentation, even when the list marker is narrower.
-        """
-        result = list(lines)
-        n = len(result)
-        i = 0
-        while i < n:
-            line = result[i]
-            if not line.strip() or self._count_indent(line) == 0:
-                i += 1
                 continue
 
-            start = i
-            in_dollar_block = False
-            while i < n:
-                current = result[i]
-                if not current.strip():
-                    # Keep blank lines inside a math block in the same run.
-                    if not in_dollar_block:
-                        break
-                elif self._count_indent(current) == 0:
-                    break
-                elif self.DOLLAR_DOLLAR_PATTERN.match(current):
-                    in_dollar_block = not in_dollar_block
-                i += 1
-            end = i
+            indent = self._count_indent(line)
+            while continuation_indents and indent < continuation_indents[-1]:
+                continuation_indents.pop()
+                after_math = False
 
-            preceding = result[start - 1] if start > 0 else ""
-            if self.LIST_MARKER_PATTERN.match(
-                preceding
-            ) and not HRProcessor.SEARCH_RE.fullmatch(preceding):
-                self._pad_math_segments(result, start, end, self.md.tab_length)
+            target = len(continuation_indents) * self.md.tab_length
+            if indent >= target + self.md.tab_length:
+                # An extra level of indentation is literal code.
+                result.append(line)
+                continue
+
+            marker = LIST_MARKER_PATTERN.match(line)
+            content = line[marker.end() :] if marker else line.lstrip()
+            if marker and not HRProcessor.SEARCH_RE.fullmatch(line):
+                # A top-level marker can have up to three leading spaces.
+                # FlexibleIndent would otherwise turn it into indented code.
+                if not continuation_indents and indent:
+                    line = textwrap.dedent(line)
+                continuation_indents.append(indent + 1)
+                after_math = False
+            elif FootnoteBlockProcessor.RE.match(line):
+                continuation_indents.append(self.md.tab_length)
+                after_math = False
+
+            equation = self.DISPLAY_BLOCK.fullmatch(content) is not None
+            if not marker:
+                # Each container adds one Markdown tab to its content.
+                if equation:
+                    line = _reindent_equation(
+                        line, source_indent=indent, target_indent=target
+                    )
+                elif continuation_indents and (
+                    after_math or self.DOLLAR_DOLLAR_PATTERN.match(line)
+                ):
+                    line = textwrap.indent(line, " " * (target - indent))
+                if equation and result and result[-1].strip():
+                    result.append("")
+
+            result.append(line)
+            if equation:
+                after_math = True
+                if i + 1 < len(lines) and lines[i + 1].strip():
+                    result.append("")
+            elif self.DOLLAR_DOLLAR_PATTERN.match(line):
+                after_math = True
 
         return result
-
-    def _pad_math_segments(
-        self, result: list[str], start: int, end: int, tab_length: int
-    ) -> None:
-        """Pad each block separately so deeper math keeps its indentation."""
-        j = start
-        while j < end:
-            seg_start = j
-            if self.SINGLE_LINE_PATTERN.match(result[j]):
-                j += 1
-            elif self.DOLLAR_DOLLAR_PATTERN.match(result[j]):
-                j += 1
-                while j < end and not self.DOLLAR_DOLLAR_PATTERN.match(
-                    result[j]
-                ):
-                    j += 1
-                if j < end:
-                    j += 1  # include the closing "$$" line
-            else:
-                while j < end and not (
-                    self.SINGLE_LINE_PATTERN.match(result[j])
-                    or self.DOLLAR_DOLLAR_PATTERN.match(result[j])
-                ):
-                    j += 1
-                if seg_start == start:
-                    # Leading prose stays in the list marker's paragraph.
-                    continue
-
-            segment = result[seg_start:j]
-            min_indent = min(
-                (
-                    self._count_indent(line_)
-                    for line_ in segment
-                    if line_.strip()
-                ),
-                default=0,
-            )
-            if 0 < min_indent < tab_length:
-                padding = " " * (tab_length - min_indent)
-                result[seg_start:j] = [
-                    padding + line_ if line_.strip() else line_
-                    for line_ in segment
-                ]
 
     def _split_by_inline_code(self, text: str) -> list[tuple[str, bool]]:
         """Split text into inline-code and non-code segments.
@@ -231,6 +254,7 @@ class DisplayMathPreprocessor(preprocessors.Preprocessor):  # type: ignore[misc]
         ```:math:`x``` remain literal.
         """
         segments: list[tuple[str, bool]] = []
+        last_run = {m[0]: m.start() for m in re.finditer(r"`+", text)}
         current: list[str] = []
         i = 0
         in_code = False
@@ -262,21 +286,23 @@ class DisplayMathPreprocessor(preprocessors.Preprocessor):  # type: ignore[misc]
                     i = j
                     continue
 
-                if not in_code:
+                # An unmatched run must not hide later spans of another length.
+                if not in_code and i < last_run.get(ticks, i):
                     if current:
                         segments.append(("".join(current), False))
                         current = []
                     in_code = True
                     delimiter = ticks
-                    current.append(ticks)
-                    i = j
-                    continue
+                current.append(ticks)
+                i = j
+                continue
 
             current.append(char)
             i += 1
 
         if current:
-            segments.append(("".join(current), in_code))
+            # Only a matching closing delimiter makes this a code span.
+            segments.append(("".join(current), False))
         return segments
 
     def _convert_rst_math_blocks(self, text: str) -> str:
@@ -380,20 +406,40 @@ class DisplayMathPreprocessor(preprocessors.Preprocessor):  # type: ignore[misc]
         match = re.match(r"^[ \t]*", line)
         return len(match.group(0).expandtabs(4)) if match else 0
 
-    def _to_display_math(self, math: str) -> str:
-        math = math.strip()
+    def _to_display_math(
+        self, match: re.Match[str], *, first: bool, last: bool
+    ) -> str:
+        math = match[1].strip()
         if not math:
             return ""
+
+        # Inline code splits the source into segments. A segment boundary
+        # only starts or ends a line at the edge of the document.
+        text = match.string
+        start = text.rfind("\n", 0, match.start()) + 1
+        end = text.find("\n", match.end())
+        before = text[start : match.start()]
+        after = text[match.end() : end if end >= 0 else None]
+        if (
+            (first or start > 0)
+            and (last or end >= 0)
+            and (before.isspace() or LIST_MARKER_PATTERN.fullmatch(before))
+            and not after.strip()
+            and "\n\n" not in match[1]
+        ):
+            # Preserve the source until list indentation and code are resolved.
+            return match[0]
         return f"\n\n$$\n{math}\n$$\n\n"
 
 
 class DisplayMathExtension(Extension):  # type: ignore[misc]
-    """
-    Extension to ensure $$...$$ display math renders correctly
-    without requiring surrounding blank lines.
-    """
+    """Keep display equations intact during both stages of list parsing."""
 
     def extendMarkdown(self, md: Markdown) -> None:
+        # After indented code (80), before ordered and unordered lists (40, 30).
+        md.parser.blockprocessors.register(
+            MathListItemProcessor(md.parser), "math_list_item", 41
+        )
         md.preprocessors.register(
             DisplayMathPreprocessor(md),
             "display_math_preproc",
