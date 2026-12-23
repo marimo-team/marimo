@@ -61,7 +61,7 @@ def _(datetime, pl, print_df):
 
 @app.cell
 def _(df, print_df):
-    import narwhals as nw
+    import narwhals.stable.v2 as nw
 
     _df = (
         nw.from_native(df)

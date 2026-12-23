@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any, Literal, cast
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import narwhals.stable.v2 as nw
 import pytest
@@ -27,6 +27,7 @@ from marimo._plugins.ui._impl.dataframes.transforms.types import (
     FilterGroup,
     FilterRowsTransform,
     GroupByTransform,
+    Operator,
     PivotTransform,
     RangeValue,
     RenameColumnTransform,
@@ -705,43 +706,126 @@ class TestTransformHandler:
         result = apply(df, transform)
         assert_frame_equal(result, expected)
 
-    @pytest.mark.xfail(
-        reason="Casting both sides to Float64 causes precision loss at ~15 decimal places."
-    )
     @staticmethod
     @pytest.mark.parametrize(
-        "df",
-        create_test_dataframes(
-            {
-                "A": [
-                    Decimal("1.12345678901234567"),
-                    Decimal("1.12345678901234568"),
-                ]
-            },
-            exclude=["pandas"],
-        ),
+        "backend",
+        [
+            "pandas",
+            "pandas-arrow",
+            "polars",
+            "lazy-polars",
+            "pyarrow",
+            "ibis",
+            "duckdb",
+        ],
     )
-    def test_filter_rows_in_decimal_precision_loss(
-        df: DataFrameType,
+    @pytest.mark.parametrize(
+        ("operator", "value", "expected"),
+        [
+            ("==", "1.12345678901234567", [1]),
+            ("==", "1.123456789012345675", []),
+            (">", "1.12345678901234567", [2]),
+            ("in", ["1.1", "1.12345678901234567", None], [0, 1]),
+            ("in", ["1.123456789012345670", "1.123456789012345675"], [1]),
+            ("in", ["1.123456789012345675"], []),
+            ("in", [None], [0]),
+            ("not_in", [], [0, 1, 2]),
+            ("not_in", ["1.12345678901234567"], [0, 2]),
+            ("between", {"min": "1.1", "max": "1.12345678901234567"}, [1]),
+        ],
+    )
+    def test_decimal_filter_precision(
+        backend: str, operator: Operator, value: object, expected: list[int]
     ) -> None:
+        import polars as pl
+        import pyarrow as pa
+
+        data = {
+            "A": [
+                None,
+                Decimal("1.12345678901234567"),
+                Decimal("1.12345678901234568"),
+            ],
+            "id": [0, 1, 2],
+        }
+        if backend == "duckdb":
+            df = pytest.importorskip("duckdb").from_arrow(pa.table(data))
+        elif backend == "ibis":
+            df = pytest.importorskip("ibis").memtable(pa.table(data))
+        elif backend == "pandas-arrow":
+            df = pa.table(data).to_pandas(types_mapper=pd.ArrowDtype)
+        else:
+            (df,) = create_test_dataframes(data, include=[backend])
+
         transform = FilterRowsTransform(
             type=TransformType.FILTER_ROWS,
             operation="keep_rows",
             where=FilterGroup(
-                type="group",
-                operator="and",
-                children=[
-                    FilterCondition(
-                        type="condition",
-                        column_id="A",
-                        operator="in",
-                        value=["1.12345678901234567"],
-                    ),
-                ],
+                children=(FilterCondition("A", operator, value=value),),
             ),
         )
-        result = apply(df, transform)
-        assert df_size(result) == 1
+        handler = NarwhalsTransformHandler()
+        frame, _ = make_lazy(df)
+        container = TransformsContainer(frame, handler)
+        result = container.apply(Transformations(transforms=[transform]))
+        assert sorted(result.collect()["id"].to_list()) == expected
+
+        name = "_ibis" if backend == "ibis" else "_decimal"
+        code = handler.as_python_code(
+            frame,
+            name,
+            ["A", "id"],
+            container.transforms_for_code,
+            filter_schemas=container.filter_schemas,
+        )
+        assert code is not None
+        namespace: dict[str, Any] = {name: df, "pl": pl}
+        exec(code, namespace)
+        assert namespace[name] is df
+        actual = collect_df(namespace[f"{name}_next"])
+        assert sorted(actual["id"].to_list()) == expected
+
+    @staticmethod
+    @pytest.mark.parametrize(
+        "backend", ["ibis", "polars", "pandas", "pyarrow"]
+    )
+    def test_decimal_filter_group(backend: str) -> None:
+        import polars as pl
+
+        low = "0.000000012345678901234567"
+        high = "0.000000012345678901234568"
+        data = {
+            "x": [Decimal(low), Decimal(high), Decimal(0)],
+            "__decimal_0": [1, 2, 3],
+        }
+        (df,) = create_test_dataframes(data, include=[backend])
+        group = FilterGroup(
+            children=(
+                FilterGroup(
+                    operator="or",
+                    children=(
+                        FilterCondition("x", "==", value=low),
+                        FilterCondition("x", "in", value=["0"]),
+                    ),
+                ),
+                FilterCondition("x", ">", value=high, negate=True),
+            ),
+        )
+        transform = FilterRowsTransform(
+            type=TransformType.FILTER_ROWS,
+            operation="remove_rows",
+            where=group,
+        )
+        frame, _ = make_lazy(df)
+        handler = NarwhalsTransformHandler()
+        result, resolved = handler.handle_filter_rows(frame, transform)
+        assert result.collect()["__decimal_0"].to_list() == [2]
+        assert result.collect_schema().names() == list(data)
+        code = handler.as_python_code(frame, "df", list(data), [resolved])
+        assert code is not None
+        namespace: dict[str, Any] = {"df": df, "pl": pl}
+        exec(code, namespace)
+        assert collect_df(namespace["df_next"])["__decimal_0"].to_list() == [2]
 
     @staticmethod
     @pytest.mark.parametrize(
@@ -1886,6 +1970,52 @@ class TestTransformHandler:
         )
         result = collect_df(apply(df, transform))
         assert result.columns == ["id", "x", "y", "name"]
+
+    @staticmethod
+    @pytest.mark.parametrize(
+        "df",
+        create_test_dataframes(
+            {"id": [1], "d": [{"d": "x"}], "end": [2]},
+        ),
+    )
+    def test_expand_dict_field_named_like_parent(df: DataFrameType) -> None:
+        transform = ExpandDictTransform(
+            type=TransformType.EXPAND_DICT, column_id="d"
+        )
+        result = collect_df(apply(df, transform))
+        assert result.columns == ["id", "d", "end"]
+        assert result.rows() == [(1, "x", 2)]
+
+    @staticmethod
+    def test_expand_dict_projects_before_collect() -> None:
+        import polars as pl
+
+        df, _ = make_lazy(
+            pl.LazyFrame({"id": [1], "d": [{"z": 2, "d": "x", "a": 3}]})
+        )
+        transform = ExpandDictTransform(
+            type=TransformType.EXPAND_DICT, column_id="d"
+        )
+        with patch.object(nw.LazyFrame, "collect") as collect:
+            result = NarwhalsTransformHandler.handle_expand_dict(df, transform)
+            collect.assert_not_called()
+
+        assert result.collect_schema().names() == ["id", "z", "d", "a"]
+        assert result.collect().rows() == [(1, 2, "x", 3)]
+
+    @staticmethod
+    def test_expand_dict_pandas_duplicate_index() -> None:
+        df = pd.DataFrame(
+            {"id": [1, 2], "d": [{"x": 10}, {"x": 20}]}, index=[7, 7]
+        )
+        original = df.copy()
+        transform = ExpandDictTransform(
+            type=TransformType.EXPAND_DICT, column_id="d"
+        )
+        result = apply(df, transform)
+        expected = pd.DataFrame({"id": [1, 2], "x": [10, 20]}, index=[7, 7])
+        pd.testing.assert_frame_equal(result, expected)
+        pd.testing.assert_frame_equal(df, original)
 
     @staticmethod
     def test_expand_dict_pandas_na_like_values_treated_as_empty() -> None:

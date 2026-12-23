@@ -4,6 +4,7 @@ import csv
 import datetime
 import io
 import json
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 from unittest.mock import Mock, patch
 
@@ -52,6 +53,81 @@ if HAS_DEPS:
 else:
     pd = Mock()
     pl = Mock()
+
+
+def test_decimal_filter_inputs() -> None:
+    pandas = pytest.importorskip("pandas")
+    texts = ["1.12345678901234567", "1.12345678901234568"]
+    df = pandas.DataFrame({"amount": [Decimal(s) for s in texts]})
+    widget = ui.dataframe(df)
+    response = widget._get_dataframe(EmptyArgs())
+    assert response.column_types_per_step == [
+        [("amount", ("number", "Decimal"))]
+    ]
+    choices = widget._get_column_values(GetColumnValuesArgs(column="amount"))
+    assert choices.values == texts
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [([], [0]), ([0], []), ([0.5], []), ([0] * 101, []), ([None] * 101, [0])],
+    ids=[
+        "decimal-first",
+        "integer-first",
+        "float-first",
+        "late-decimal",
+        "leading-nulls",
+    ],
+)
+def test_pandas_object_decimal_filter(
+    before: list[float | None], after: list[float]
+) -> None:
+    pandas = pytest.importorskip("pandas")
+    value = "1.12345678901234567"
+    df = pandas.DataFrame({"amount": [*before, Decimal(value), *after]})
+    widget = ui.dataframe(df)
+    widget._update(
+        {
+            "transforms": [
+                {
+                    "type": "filter_rows",
+                    "operation": "keep_rows",
+                    "where": [
+                        {
+                            "column_id": "amount",
+                            "operator": "==",
+                            "value": value,
+                        }
+                    ],
+                }
+            ]
+        }
+    )
+    assert isinstance(widget.value, pandas.DataFrame)
+    expected = df.iloc[[len(before)]]
+    pandas.testing.assert_frame_equal(widget.value, expected)
+    response = widget._get_dataframe(EmptyArgs())
+    assert response.column_types_per_step[0] == [
+        ("amount", ("number", "Decimal"))
+    ]
+    assert response.python_code is not None
+    namespace = {"df": df}
+    exec(response.python_code, namespace)
+    pandas.testing.assert_frame_equal(namespace["df_next"], expected)
+
+
+def test_pandas_decimal_filter_requires_numeric_values() -> None:
+    pandas = pytest.importorskip("pandas")
+    df = pandas.DataFrame(
+        {
+            "mixed": [Decimal("1.99"), "1.99"],
+            "numbers": pandas.Series([0, 1.99], dtype=object),
+        }
+    )
+    fields = (
+        ui.dataframe(df)._get_dataframe(EmptyArgs()).column_types_per_step[0]
+    )
+    assert all(external_type != "Decimal" for _, (_, external_type) in fields)
 
 
 @pytest.mark.parametrize("backend", ["pyarrow", "duckdb"])

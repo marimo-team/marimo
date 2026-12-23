@@ -19,7 +19,10 @@ from marimo._output.hypertext import Html, is_non_interactive
 from marimo._output.md_extensions.breakless_lists import (
     BreaklessListsExtension,
 )
-from marimo._output.md_extensions.display_math import DisplayMathExtension
+from marimo._output.md_extensions.display_math import (
+    DisplayMathExtension,
+    starts_with_math_list,
+)
 from marimo._output.md_extensions.external_links import ExternalLinksExtension
 from marimo._output.md_extensions.flexible_indent import (
     FlexibleIndentExtension,
@@ -262,8 +265,10 @@ class _md(Html):
         apply_markdown_class: bool = True,
         size: MarkdownSize | None = None,
     ) -> None:
-        # cleandoc uniformly strips leading whitespace; useful for
-        # indented multiline strings
+        # cleandoc ignores the first line when measuring indentation. Include
+        # the list marker so continuations stay inside the item.
+        if starts_with_math_list(text):
+            text = "\n" + text
         text = cleandoc(text)
         self._markdown_text = text
 

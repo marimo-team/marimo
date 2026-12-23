@@ -4,17 +4,17 @@ from __future__ import annotations
 import abc
 import datetime
 from dataclasses import dataclass
+from decimal import Decimal
 from enum import Enum
-from typing import Any, Generic, Literal, TypeVar, Union
+from typing import Any, Generic, Literal, TypeVar
 
 import narwhals.stable.v2 as nw
-from narwhals.typing import IntoDataFrame, IntoLazyFrame
+from narwhals.stable.v2.typing import IntoDataFrame, IntoLazyFrame
 
 from marimo._plugins.ui._impl.tables.table_manager import regex_literal
 
 # Could be a DataFrame from pandas, polars, pyarrow, DataFrameProtocol, etc.
-# Use Union[] instead of X | Y — see altair_transformer.py for rationale.
-DataFrameType = Union[IntoDataFrame, IntoLazyFrame]
+DataFrameType = IntoDataFrame | IntoLazyFrame
 
 ColumnId = str
 ColumnIds = list[ColumnId]
@@ -68,7 +68,17 @@ class TransformType(Enum):
     PIVOT = "pivot"
 
 
-RangeBound = int | float | str | datetime.date | datetime.time
+RangeBound = int | float | Decimal | str | datetime.date | datetime.time
+
+
+def ibis_decimal_literal(value: Decimal) -> tuple[str, str]:
+    # Ibis defaults to scale 3. The column scale can also round a filter bound.
+    scale = max(0, -int(value.as_tuple().exponent))
+    precision = max(0, value.adjusted() + 1) + scale
+    # Use fixed-point text for Decimal256 and smaller. Do not expand an
+    # arbitrary exponent from user input into a string of zeros.
+    text = format(value, "f") if precision <= 76 else str(value)
+    return text, f"decimal({precision}, {scale})"
 
 
 @dataclass(frozen=True)
@@ -82,6 +92,8 @@ _INVERSE_COMPARISON: dict[Operator, Operator] = {
     "!=": "==",
     "equals": "does_not_equal",
     "does_not_equal": "equals",
+    "in": "not_in",
+    "not_in": "in",
     ">": "<=",
     "<": ">=",
     ">=": "<",
@@ -191,7 +203,8 @@ def split_membership_values(values: object) -> tuple[list[object], bool]:
     if not isinstance(values, (list, tuple)):
         raise TypeError("Membership filters require a list or tuple")
     # A NULL in a SQL IN list makes non-matches unknown.
-    return [v for v in values if v is not None], None in values
+    non_null = [v for v in values if v is not None]
+    return non_null, len(non_null) != len(values)
 
 
 def temporal_filter_type(

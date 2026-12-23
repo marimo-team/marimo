@@ -1276,6 +1276,21 @@ def test_script_config_manager_sanitizes_custom_css(
     assert config.get("display") == {"theme": "dark"}
 
 
+def test_script_config_manager_sanitizes_snippet_paths(tmp_path: Path) -> None:
+    notebook_path = tmp_path / "notebook.py"
+    notebook_path.write_text(
+        "# /// script\n"
+        "# [tool.marimo.snippets]\n"
+        '# custom_paths = ["./snippets"]\n'
+        "# include_default_snippets = false\n"
+        "# ///\n"
+    )
+
+    config = ScriptConfigReader(str(notebook_path)).read()
+
+    assert config.get("snippets") == {"include_default_snippets": False}
+
+
 def test_script_config_manager_drops_credential_affecting_sections(
     tmp_path: Path,
 ) -> None:

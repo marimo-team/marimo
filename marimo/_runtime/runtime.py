@@ -572,6 +572,34 @@ def _in_memory_qualified_name(
     return quote_qualified_name(catalog, schema, name)
 
 
+@contextlib.contextmanager
+def _startup_imports(filename: str | None) -> Iterator[None]:
+    """Hide inherited notebook paths while a kernel subprocess starts."""
+    if not filename:
+        yield
+        return
+
+    directory = pathlib.Path(filename).parent
+    path_snapshot = sys.path.copy()
+    visible = []
+    for entry in path_snapshot:
+        try:
+            if isinstance(entry, str) and directory.samefile(
+                entry or os.curdir
+            ):
+                continue
+        except (OSError, ValueError):
+            # sys.path can include missing paths and paths inside archives.
+            pass
+        visible.append(entry)
+
+    sys.path[:] = visible
+    try:
+        yield
+    finally:
+        sys.path[:] = path_snapshot
+
+
 class Kernel:
     """Kernel that manages the dependency graph and its execution.
 
@@ -597,6 +625,7 @@ class Kernel:
         hooks: NotebookCellHooks,
         debugger_override: marimo_pdb.MarimoPdb | None = None,
         config_overrides: tuple[ConfigPath, ...] = (),
+        defer_import_paths: bool = False,
     ) -> None:
         self.app_metadata = app_metadata
         self.query_params = QueryParams(app_metadata.query_params)
@@ -646,13 +675,6 @@ class Kernel:
         for cb in self._callbacks:
             cb.register(self.router)
 
-        # Apply pythonpath from config at initialization
-        pythonpath = user_config.runtime.pythonpath
-        if pythonpath:
-            for path in pythonpath:
-                if path not in sys.path:
-                    sys.path.insert(0, path)
-
         self._hooks = hooks.copy()
         self._hooks.add_post_execution(self._bind_variables)
 
@@ -666,29 +688,6 @@ class Kernel:
             patches.patch_pdb(self.debugger)
 
         self._module = module
-        if self.app_metadata.filename is not None:
-            # TODO(akshayka): When a file is renamed / moved to another folder,
-            # we need to update sys.path.
-            try:
-                notebook_directory = str(
-                    normalize_path(
-                        pathlib.Path(self.app_metadata.filename).parent
-                    )
-                )
-                if notebook_directory not in sys.path:
-                    sys.path.insert(0, notebook_directory)
-            except Exception as e:
-                LOGGER.warning(
-                    "Failed to add directory to path (error %e)", str(e)
-                )
-        elif "" not in sys.path:
-            # an empty string represents ...
-            #   the current directory, when using
-            #      marimo edit filename.py / marimo run
-            #   the marimo home directory, when using
-            #      marimo edit (ie homepage)
-            sys.path.insert(0, "")
-
         self.graph = dataflow.DirectedGraph()
         self._last_variables_version: int | None = None
         self._last_variables: list[VariableDeclarationNotification] | None = (
@@ -759,6 +758,38 @@ class Kernel:
         # A kernel can be torn down without ever being instantiated, and
         # exiting a lifespan that was never entered raises.
         self._lifespan_entered = False
+
+        if not defer_import_paths:
+            self.install_import_paths()
+
+    def install_import_paths(self) -> None:
+        """Make configured paths and local modules available to notebook code."""
+        for path in self.user_config.runtime.pythonpath or ():
+            if path not in sys.path:
+                sys.path.insert(0, path)
+
+        if self.app_metadata.filename is not None:
+            # TODO(akshayka): When a file is renamed / moved to another folder,
+            # we need to update sys.path.
+            try:
+                notebook_directory = str(
+                    normalize_path(
+                        pathlib.Path(self.app_metadata.filename).parent
+                    )
+                )
+                if notebook_directory not in sys.path:
+                    sys.path.insert(0, notebook_directory)
+            except Exception as e:
+                LOGGER.warning(
+                    "Failed to add directory to path (error %e)", str(e)
+                )
+        elif "" not in sys.path:
+            # an empty string represents ...
+            #   the current directory, when using
+            #      marimo edit filename.py / marimo run
+            #   the marimo home directory, when using
+            #      marimo edit (ie homepage)
+            sys.path.insert(0, "")
 
     @property
     def stream(self) -> Stream:
@@ -3319,77 +3350,90 @@ def launch_kernel(
     parent_pid: int | None = None,
     config_overrides: tuple[ConfigPath, ...] = (),
 ) -> None:
-    from marimo._runtime.kernel_lifecycle import (
-        KernelArgs,
-        kernel_session,
-        listen_messages,
-        threaded_queue_reader,
-    )
-
-    LOGGER.debug("Launching kernel")
     is_subprocess = is_edit_mode or is_ipc
-    loop_factory = _bootstrap_subprocess(parent_pid, log_level, is_subprocess)
+    with contextlib.ExitStack() as startup:
+        # Threaded kernels share sys.path with the server and other sessions.
+        if is_subprocess:
+            startup.enter_context(_startup_imports(app_metadata.filename))
 
-    with _maybe_profile(profile_path):
-        should_redirect_stdio = is_edit_mode or redirect_console_to_browser
-        # Only use os.dup2-based fd redirection in process-based modes
-        # (edit mode / IPC).  Thread-based run mode uses the lighter-weight
-        # thread-local proxy instead to avoid process-global fd mutations.
-        use_fd_redirect = is_subprocess
-        streams = _create_streams(
-            stream_target,
-            stream_queue,
-            input_queue,
-            is_edit_mode,
-            should_redirect_stdio,
-            use_fd_redirect,
+        from marimo._runtime.kernel_lifecycle import (
+            KernelArgs,
+            kernel_session,
+            listen_messages,
+            threaded_queue_reader,
         )
-        if streams is None:
-            return
 
-        with kernel_session(
-            KernelArgs(
-                streams=streams.kernel_streams,
-                debugger=streams.debugger,
-                configs=configs,
-                app_metadata=app_metadata,
-                user_config=user_config,
-                config_overrides=config_overrides,
-                mode=SessionMode.EDIT if is_edit_mode else SessionMode.RUN,
-                control_queue=control_queue,
-                set_ui_element_queue=set_ui_element_queue,
-                virtual_file_storage=virtual_file_storage,
+        LOGGER.debug("Launching kernel")
+        loop_factory = _bootstrap_subprocess(
+            parent_pid, log_level, is_subprocess
+        )
+
+        with _maybe_profile(profile_path):
+            should_redirect_stdio = is_edit_mode or redirect_console_to_browser
+            # Only use os.dup2-based fd redirection in process-based modes
+            # (edit mode / IPC).  Thread-based run mode uses the lighter-weight
+            # thread-local proxy instead to avoid process-global fd mutations.
+            use_fd_redirect = is_subprocess
+            streams = _create_streams(
+                stream_target,
+                stream_queue,
+                input_queue,
+                is_edit_mode,
+                should_redirect_stdio,
+                use_fd_redirect,
             )
-        ) as (kernel, _ctx):
-            if is_edit_mode:
-                # out-of-band commands are only processed in edit mode
-                kernel.start_out_of_band_worker(completion_queue)
+            if streams is None:
+                return
 
-            if is_subprocess:
-                _install_subprocess_handlers(kernel, interrupt_queue)
-
-            # The control loop is asynchronous so that (a) user code can use
-            # top-level await, and (b) background asyncio tasks created by
-            # user code (via create_task / ensure_future) are not starved by
-            # a blocking queue.get().  The queue read is offloaded to a
-            # thread via run_in_executor; avoid adding further async
-            # primitives elsewhere in the runtime unless there is a very
-            # good reason.
-            async def run() -> None:
-                if is_subprocess and sys.platform != "win32":
-                    loop = asyncio.get_running_loop()
-                    if isinstance(loop, asyncio.SelectorEventLoop):
-                        _schedule_signal_check(loop)
-                await listen_messages(
-                    kernel.handle_message,
-                    control_queue,
-                    set_ui_element_queue,
-                    threaded_queue_reader,
+            with kernel_session(
+                KernelArgs(
+                    streams=streams.kernel_streams,
+                    debugger=streams.debugger,
+                    configs=configs,
+                    app_metadata=app_metadata,
+                    user_config=user_config,
+                    config_overrides=config_overrides,
+                    defer_import_paths=is_subprocess,
+                    mode=SessionMode.EDIT if is_edit_mode else SessionMode.RUN,
+                    control_queue=control_queue,
+                    set_ui_element_queue=set_ui_element_queue,
+                    virtual_file_storage=virtual_file_storage,
                 )
+            ) as (kernel, _ctx):
+                if is_edit_mode:
+                    # out-of-band commands are only processed in edit mode
+                    kernel.start_out_of_band_worker(completion_queue)
 
-            if loop_factory is not None:
-                asyncio.run(run(), loop_factory=loop_factory)
-            else:
-                asyncio.run(run())
+                if is_subprocess:
+                    _install_subprocess_handlers(kernel, interrupt_queue)
 
-        streams.close(use_fd_redirect)
+                # The control loop is asynchronous so that (a) user code can use
+                # top-level await, and (b) background asyncio tasks created by
+                # user code (via create_task / ensure_future) are not starved by
+                # a blocking queue.get().  The queue read is offloaded to a
+                # thread via run_in_executor; avoid adding further async
+                # primitives elsewhere in the runtime unless there is a very
+                # good reason.
+                async def run_control_loop() -> None:
+                    if is_subprocess:
+                        loop = asyncio.get_running_loop()
+                        if sys.platform != "win32" and isinstance(
+                            loop, asyncio.SelectorEventLoop
+                        ):
+                            _schedule_signal_check(loop)
+                        startup.close()
+                        kernel.install_import_paths()
+                    await listen_messages(
+                        kernel.handle_message,
+                        control_queue,
+                        set_ui_element_queue,
+                        threaded_queue_reader,
+                    )
+
+                coro = run_control_loop()
+                if loop_factory is not None:
+                    asyncio.run(coro, loop_factory=loop_factory)
+                else:
+                    asyncio.run(coro)
+
+            streams.close(use_fd_redirect)

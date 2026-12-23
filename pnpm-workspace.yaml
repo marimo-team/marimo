@@ -5,7 +5,7 @@ packages:
 overrides:
   react: "^19.3.1"
   react-dom: "^19.3.1"
-  vite: "^8.3.5"
+  vite: "8.3.7"
   form-data: ">=4.0.6"
   katex: "^0.19.0"
   # docgen 0.9.1 replaces glob/minimatch with tinyglobby.

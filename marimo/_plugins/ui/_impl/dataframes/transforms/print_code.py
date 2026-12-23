@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import datetime
-from typing import TYPE_CHECKING, Any, assert_never
+import math
+from decimal import Decimal
+from functools import partial
+from typing import TYPE_CHECKING, Any, Literal, assert_never
 
 from marimo._plugins.ui._impl.dataframes.transforms.types import (
     FilterCondition,
@@ -10,6 +13,7 @@ from marimo._plugins.ui._impl.dataframes.transforms.types import (
     RangeValue,
     Transform,
     TransformType,
+    ibis_decimal_literal,
     split_membership_values,
     temporal_filter_type,
 )
@@ -19,12 +23,11 @@ POLARS_EXPLICIT_EXPLODE_MIN_VERSION = "1.36.0"
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from narwhals import Schema
-
     from marimo._plugins.ui._impl.dataframes.transforms.types import (
         Operator,
         RangeBound,
     )
+    from marimo._utils.narwhals_utils import FrameSchema
 
 
 def python_print_transforms(
@@ -34,12 +37,125 @@ def python_print_transforms(
     print_transform: Callable[[str, list[str], Transform], str],
 ) -> str:
     df_next_name = f"{df_name}_next"
-    strs: list[str] = []
+    strs = [f"{df_next_name} = {df_name}"]
     for transform in transforms:
+        if transform.type == TransformType.FILTER_ROWS and _has_decimal(
+            transform.where
+        ):
+            module = (
+                "ibis" if print_transform is python_print_ibis else "decimal"
+            )
+            statement = (
+                f"import {module} as {_module_alias(module, df_next_name)}"
+            )
+            if statement not in strs:
+                strs.append(statement)
         strs.append(
             f"{df_next_name} = {print_transform(df_next_name, all_columns, transform)}"
         )
-    return "\n".join([f"{df_next_name} = {df_name}"] + strs)
+    return "\n".join(strs)
+
+
+def _module_alias(module: str, result_name: str) -> str:
+    # The input frame can itself be named _decimal or _ibis.
+    return (
+        f"_{module}_mod" if result_name == f"_{module}_next" else f"_{module}"
+    )
+
+
+def _has_decimal(value: object) -> bool:
+    if isinstance(value, FilterGroup):
+        return any(_has_decimal(child) for child in value.children)
+    if isinstance(value, FilterCondition):
+        value = value.value
+    if isinstance(value, RangeValue):
+        value = value.min
+    if isinstance(value, tuple):
+        return any(isinstance(item, Decimal) for item in value)
+    return isinstance(value, Decimal)
+
+
+def _filter_expression(
+    group: FilterGroup,
+    predicate: Callable[[FilterCondition], str | None],
+    *,
+    remove: bool = False,
+) -> str | None:
+    parts = []
+    for child in group.children:
+        part = (
+            _filter_expression(child, predicate)
+            if isinstance(child, FilterGroup)
+            else predicate(child)
+        )
+        if part is None:
+            return None
+        if part:
+            parts.append(part)
+    if not parts:
+        return ""
+    separator = " & " if group.operator == "and" else " | "
+    expr = (
+        parts[0]
+        if len(parts) == 1
+        else separator.join(f"({part})" for part in parts)
+    )
+    return f"~({expr})" if group.negate != remove else expr
+
+
+def _comparison_or_membership(
+    node: FilterCondition,
+    column: str,
+    backend: Literal["pandas", "polars", "ibis", "narwhals"],
+    result_name: str,
+) -> str | None:
+    decimal = _has_decimal(node.value) or backend == "narwhals"
+    if not decimal and node.operator not in ("in", "not_in"):
+        return None
+    alias = _module_alias(
+        "ibis" if backend == "ibis" else "decimal", result_name
+    )
+
+    def literal(value: object) -> str:
+        if not decimal:
+            if isinstance(value, float) and not math.isfinite(value):
+                return f"float({str(value)!r})"
+            return repr(value)
+        if value is None:
+            return "None"
+        if backend == "ibis":
+            assert isinstance(value, Decimal)
+            text, dtype = ibis_decimal_literal(value)
+            return f"{alias}.literal({text!r}).cast({dtype!r})"
+        return f"{alias}.Decimal({str(value)!r})"
+
+    value = node.value
+    if op := _comparison_operator(node.comparison_operator):
+        return f"({column} {op} {literal(value)})"
+    if isinstance(value, RangeValue):
+        low, high = literal(value.min), literal(value.max)
+        if node.negate:
+            return f"(({column} < {low}) | ({column} > {high}))"
+        return f"(({column} >= {low}) & ({column} <= {high}))"
+
+    values, includes_null = split_membership_values(value)
+    null = {"pandas": "isna", "ibis": "isnull"}.get(backend, "is_null")
+    is_null = f"{column}.{null}()"
+    if not values:
+        matches = is_null if includes_null else f"({is_null} & False)"
+    else:
+        items = [literal(v) for v in values]
+        if decimal and backend == "polars":
+            comparisons = ", ".join(f"{column} == {item}" for item in items)
+            matches = f"pl.any_horizontal({comparisons})"
+        else:
+            method = "isin" if backend in ("pandas", "ibis") else "is_in"
+            matches = f"{column}.{method}([{', '.join(items)}])"
+        if backend != "pandas":
+            matches += ".fill_null(False)"
+        if includes_null:
+            matches = f"({matches} | {is_null})"
+    return f"~{matches}" if node.comparison_operator == "not_in" else matches
 
 
 def _comparison_operator(operator: Operator) -> str | None:
@@ -56,23 +172,6 @@ def _range_args(value: object, literal: Callable[[RangeBound], str]) -> str:
     if not isinstance(value, RangeValue):
         raise ValueError(f"between requires RangeValue, got {type(value)}")
     return f"{literal(value.min)}, {literal(value.max)}"
-
-
-def _render_membership_condition(
-    where: FilterCondition,
-    *,
-    is_in: Callable[[list[object]], str],
-    is_null: str,
-) -> str:
-    non_null_values, includes_null = split_membership_values(where.value)
-    exclude_matches = (where.operator == "not_in") != where.negate
-    if includes_null and not non_null_values:
-        expr = is_null
-    else:
-        expr = is_in(non_null_values)
-        if includes_null:
-            expr = f"({expr} | {is_null})"
-    return f"~{expr}" if exclude_matches else expr
 
 
 def _pandas_comparison_literal(value: object) -> str:
@@ -97,10 +196,18 @@ for _i, _row in sorted(enumerate(_rows), key=lambda item: (None in item[1], repr
     _used.add(_names[_i])"""
 
 
+def _check_expanded_columns_code(
+    df_name: str, column_id: str, fields: str
+) -> str:
+    return f"""_duplicates = sorted((set({df_name}.columns) - {{{column_id}}}) & set({fields}))
+if _duplicates:
+    raise ValueError(f"Cannot expand dict because it would duplicate existing columns: {{_duplicates}}")"""
+
+
 def python_print_pandas(
     df_name: str, all_columns: list[str], transform: Transform
 ) -> str:
-    def generate_where_clause(df_name: str, where: FilterCondition) -> str:
+    def generate_where_clause(where: FilterCondition) -> str:
         column_id, operator, value = (
             where.column_id,
             where.operator,
@@ -109,6 +216,10 @@ def python_print_pandas(
         col = f"{df_name}[{_as_literal(column_id)}]"
 
         result: str
+        if predicate := _comparison_or_membership(
+            where, col, "pandas", df_name
+        ):
+            return predicate
         if op := _comparison_operator(operator):
             result = f"{col} {op} {_pandas_comparison_literal(value)}"
         elif operator == "contains":
@@ -119,12 +230,6 @@ def python_print_pandas(
             result = f'{col}.fillna("").str.startswith({_as_literal(value)})'
         elif operator == "ends_with":
             result = f'{col}.fillna("").str.endswith({_as_literal(value)})'
-        elif operator in {"in", "not_in"}:
-            return _render_membership_condition(
-                where,
-                is_in=lambda values: f"{col}.isin({values!r})",
-                is_null=f"{col}.isna()",
-            )
         elif operator == "is_null":
             result = f"{col}.isna()"
         elif operator == "is_not_null":
@@ -177,24 +282,12 @@ def python_print_pandas(
         return f"{df_name}.sort_values({args})"
 
     elif transform.type == TransformType.FILTER_ROWS:
-        operation, group = transform.operation, transform.where
-        if not group.children:
-            return df_name
-        where_clauses = [
-            generate_where_clause(df_name, condition)
-            for condition in group.children
-            if isinstance(
-                condition, FilterCondition
-            )  # TODO: handle nested FilterGroup (OR, negate)
-        ]
-        if operation == "keep_rows" and len(where_clauses) == 1:
-            return f"{df_name}[{where_clauses[0]}]"
-        expression = " & ".join(f"({clause})" for clause in where_clauses)
-        return (
-            f"{df_name}[{expression}]"
-            if operation == "keep_rows"
-            else f"{df_name}[~({expression})]"
+        expression = _filter_expression(
+            transform.where,
+            generate_where_clause,
+            remove=transform.operation == "remove_rows",
         )
+        return f"{df_name}[{expression}]" if expression else df_name
 
     elif transform.type == TransformType.AGGREGATE:
         column_ids, aggregations = (
@@ -288,13 +381,29 @@ def python_print_pandas(
         return f"{df_name}.explode({_list_of_strings(column_ids)})"
 
     elif transform.type == TransformType.EXPAND_DICT:
-        column_id = _as_literal(transform.column_id)
-        return (
-            f"{df_name}\n"
-            f"_dict_index = {df_name}.columns.get_loc({column_id})\n"
-            f"_expanded = pd.json_normalize({df_name}.pop({column_id}).map(lambda value: {{}} if value is None or (isinstance(value, float) and value != value) else value), max_level=0).set_axis({df_name}.index, axis=0)\n"
-            f"{df_name} = pd.concat([{df_name}.iloc[:, :_dict_index], _expanded, {df_name}.iloc[:, _dict_index:]], axis=1)"
+        column_id = repr(transform.column_id)
+        error = f"Expected dictionaries or nulls in column {column_id}"
+        check = _check_expanded_columns_code(
+            df_name, column_id, "_expanded.columns"
         )
+        return f"""{df_name}
+_dict_index = {df_name}.columns.get_loc({column_id})
+_records = []
+for _value in {df_name}[{column_id}]:
+    if isinstance(_value, dict):
+        _records.append(_value)
+    elif pd.api.types.is_scalar(_value) and pd.isna(_value):
+        _records.append({{}})
+    else:
+        raise ValueError({error!r})
+_expanded = pd.json_normalize(_records, max_level=0)
+{check}
+_expanded.index = {df_name}.index
+{df_name} = pd.concat([
+    {df_name}.iloc[:, :_dict_index],
+    _expanded,
+    {df_name}.iloc[:, _dict_index + 1:],
+], axis=1)"""
 
     elif transform.type == TransformType.UNIQUE:
         column_ids = transform.column_ids
@@ -391,6 +500,10 @@ def python_print_polars(
         col = f"pl.col({_as_literal(column_id)})"
 
         result: str
+        if predicate := _comparison_or_membership(
+            where, col, "polars", df_name
+        ):
+            return predicate
         if op := _comparison_operator(operator):
             result = f"{col} {op} {_polars_comparison_literal(value)}"
         elif operator == "contains":
@@ -403,14 +516,6 @@ def python_print_polars(
             )
         elif operator == "ends_with":
             result = f'{col}.fill_null("").str.ends_with({_as_literal(value)})'
-        elif operator in {"in", "not_in"}:
-            return _render_membership_condition(
-                where,
-                is_in=lambda values: (
-                    f"{col}.is_in({values!r}).fill_null(False)"
-                ),
-                is_null=f"{col}.is_null()",
-            )
         elif operator == "is_null":
             result = f"{col}.is_null()"
         elif operator == "is_not_null":
@@ -492,24 +597,12 @@ def python_print_polars(
         return f"{df_name}.sort({_as_literal(column_id)}, descending={not ascending}, nulls_last={na_position == 'last'})"
 
     elif transform.type == TransformType.FILTER_ROWS:
-        operation, group = transform.operation, transform.where
-        if not group.children:
-            return df_name
-        where_clauses = [
-            generate_where_clause_polars(condition)
-            for condition in group.children
-            if isinstance(
-                condition, FilterCondition
-            )  # TODO: handle nested FilterGroup (OR, negate)
-        ]
-        if operation == "keep_rows" and len(where_clauses) == 1:
-            return f"{df_name}.filter({where_clauses[0]})"
-        expression = " & ".join(f"({clause})" for clause in where_clauses)
-        return (
-            f"{df_name}.filter({expression})"
-            if operation == "keep_rows"
-            else f"{df_name}.filter(~({expression}))"
+        filter_expr = _filter_expression(
+            transform.where,
+            generate_where_clause_polars,
+            remove=transform.operation == "remove_rows",
         )
+        return f"{df_name}.filter({filter_expr})" if filter_expr else df_name
 
     elif transform.type == TransformType.AGGREGATE:
         column_ids, aggregations = transform.column_ids, transform.aggregations
@@ -595,7 +688,7 @@ def python_print_polars(
         )
 
     elif transform.type == TransformType.EXPAND_DICT:
-        column_id = _as_literal(transform.column_id)
+        column_id = repr(transform.column_id)
         return f"{df_name}.unnest({column_id})"
 
     elif transform.type == TransformType.UNIQUE:
@@ -674,44 +767,31 @@ def python_print_polars(
 def python_print_narwhals(
     df_name: str,
     transforms: list[Transform],
-    filter_schemas: dict[int, Schema],
+    filter_schemas: dict[int, FrameSchema],
 ) -> str | None:
     """Print comparisons and projections for PyArrow tables and DuckDB relations."""
     imports: set[str] = set()
     nw_alias = "_narwhals" if df_name == "_nw" else "_nw"
     dt_alias = "_datetime" if df_name == "_dt" else "_dt"
 
-    def predicate(
-        node: FilterGroup | FilterCondition, schema: Schema
-    ) -> str | None:
-        if isinstance(node, FilterGroup):
-            parts = []
-            for child in node.children:
-                part = predicate(child, schema)
-                if part is None:
-                    return None
-                if part:
-                    parts.append(part)
-            separator = " & " if node.operator == "and" else " | "
-            expr = separator.join(parts)
-            if len(parts) > 1:
-                expr = f"({expr})"
-            return f"~{expr}" if node.negate and expr else expr
-
+    def predicate(node: FilterCondition, schema: FrameSchema) -> str | None:
         op = _comparison_operator(node.comparison_operator)
-        if op is None:
-            return None
         column = f"{nw_alias}.col({node.column_id!r})"
         value = repr(node.value)
         dtype = schema.get(node.column_id)
+        if (
+            dtype is not None
+            and dtype.is_decimal()
+            and (op or node.operator in ("in", "not_in", "between"))
+        ):
+            imports.add(f"import decimal as {_module_alias('decimal', name)}")
+            return _comparison_or_membership(node, column, "narwhals", name)
+        if op is None:
+            return None
         temporal = temporal_filter_type(dtype)
         if temporal and node.value is not None:
             imports.add(f"import datetime as {dt_alias}")
             value = f"{dt_alias}.{temporal.__name__}.fromisoformat({str(node.value)!r})"
-        elif dtype is not None and dtype.is_decimal():
-            column += f".cast({nw_alias}.Float64)"
-            if node.value is not None:
-                value = f"float({str(node.value)!r})"
         return f"({column} {op} {value})"
 
     name = f"{df_name}_next"
@@ -721,13 +801,15 @@ def python_print_narwhals(
             schema = filter_schemas.get(index)
             if schema is None:
                 return None
-            expr = predicate(transform.where, schema)
+            expr = _filter_expression(
+                transform.where,
+                partial(predicate, schema=schema),
+                remove=transform.operation == "remove_rows",
+            )
             if expr == "":
                 continue
             if expr is None:
                 return None
-            if transform.operation == "remove_rows":
-                expr = f"~{expr}"
             method = f"filter({expr})"
         elif transform.type == TransformType.SELECT_COLUMNS:
             method = f"select({transform.column_ids!r})"
@@ -743,7 +825,7 @@ def python_print_narwhals(
 def python_print_ibis(
     df_name: str, all_columns: list[str], transform: Transform
 ) -> str:
-    def generate_where_clause(df_name: str, where: FilterCondition) -> str:
+    def generate_where_clause(where: FilterCondition) -> str:
         column_id, operator, value = (
             where.column_id,
             where.operator,
@@ -752,6 +834,8 @@ def python_print_ibis(
         col = f"{df_name}[{_as_literal(column_id)}]"
 
         result: str
+        if predicate := _comparison_or_membership(where, col, "ibis", df_name):
+            return predicate
         if operator == "==" or operator == "equals":
             result = f"({col} == {_as_literal(value)})"
         elif operator == "!=" or operator == "does_not_equal":
@@ -766,14 +850,6 @@ def python_print_ibis(
             result = f'({col}.fill_null("").startswith({_as_literal(value)}))'
         elif operator == "ends_with":
             result = f'({col}.fill_null("").endswith({_as_literal(value)}))'
-        elif operator in {"in", "not_in"}:
-            return _render_membership_condition(
-                where,
-                is_in=lambda values: (
-                    f"{col}.isin({values!r}).fill_null(False)"
-                ),
-                is_null=f"{col}.isnull()",
-            )
         elif operator == "is_null":
             result = f"({col}.isnull())"
         elif operator == "is_not_null":
@@ -833,20 +909,12 @@ def python_print_ibis(
         return f"{df_name}.order_by([{df_name}[{_as_literal(column_id)}].{'asc' if ascending else 'desc'}()])"
 
     elif transform.type == TransformType.FILTER_ROWS:
-        group, operation = transform.where, transform.operation
-        expressions = [
-            generate_where_clause(df_name, condition)
-            for condition in group.children
-            if isinstance(
-                condition, FilterCondition
-            )  # TODO: handle nested FilterGroup (OR, negate)
-        ]
-        expression = " & ".join(expressions)
-        return (
-            f"{df_name}.filter({expression})"
-            if operation == "keep_rows"
-            else f"{df_name}.filter(~({expression}))"
+        expression = _filter_expression(
+            transform.where,
+            generate_where_clause,
+            remove=transform.operation == "remove_rows",
         )
+        return f"{df_name}.filter({expression})" if expression else df_name
 
     elif transform.type == TransformType.AGGREGATE:
         agg_dict = []
@@ -888,8 +956,11 @@ def python_print_ibis(
         return f"{df_name}.unnest({_list_of_strings(column_ids)})"
 
     elif transform.type == TransformType.EXPAND_DICT:
-        column_id = transform.column_id
-        return f"{df_name}.unpack({_as_literal(column_id)})"
+        column_id = repr(transform.column_id)
+        check = _check_expanded_columns_code(
+            df_name, column_id, f"{df_name}[{column_id}].type().names"
+        )
+        return f"{df_name}\n{check}\n{df_name} = {df_name}.unpack({column_id})"
 
     elif transform.type == TransformType.UNIQUE:
         column_ids = transform.column_ids

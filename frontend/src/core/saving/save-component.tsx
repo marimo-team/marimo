@@ -8,7 +8,6 @@ import { Button as ControlButton } from "@/components/editor/inputs/Inputs";
 import { RecoveryButton } from "@/components/editor/RecoveryButton";
 import { renderShortcut } from "@/components/shortcuts/renderShortcut";
 import { Tooltip } from "@/components/ui/tooltip";
-import { useEventListener } from "@/hooks/useEventListener";
 import { useHotkey } from "@/hooks/useHotkey";
 import { useImperativeModal } from "../../components/modal/ImperativeModal";
 import { Button } from "../../components/ui/button";
@@ -38,6 +37,7 @@ import { useFilename, useUpdateFilename } from "./filename";
 import { useNotebookDocumentSave } from "./document";
 import { documentVersionAtom, needsSaveAtom, savedLayoutAtom } from "./state";
 import { useAutoSave } from "./useAutoSave";
+import { useNotebookBeforeUnload } from "./useNotebookBeforeUnload";
 
 let notebookSaveQueue: Promise<void> = Promise.resolve();
 
@@ -59,18 +59,7 @@ export const SaveComponent = () => {
 
   useAutoExport();
 
-  // Add beforeunload event listener to prevent accidental closing when there are unsaved changes
-  useEventListener(window, "beforeunload", (event) => {
-    // Only prevent unload if we have unsaved changes
-    if (needsSave) {
-      // Standard way to show a confirmation dialog before closing
-      event.preventDefault();
-      // Required for older browsers
-      event.returnValue =
-        "You have unsaved changes. Are you sure you want to leave?";
-      return event.returnValue;
-    }
-  });
+  useNotebookBeforeUnload(needsSave);
 
   const handleSaveClick = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.preventDefault();

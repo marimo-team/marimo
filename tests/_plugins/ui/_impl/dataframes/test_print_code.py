@@ -28,6 +28,7 @@ from marimo._plugins.ui._impl.dataframes.transforms.print_code import (
 from marimo._plugins.ui._impl.dataframes.transforms.types import (
     AggregateTransform,
     ColumnConversionTransform,
+    DataFrameType,
     ExpandDictTransform,
     ExplodeColumnsTransform,
     FilterCondition,
@@ -48,6 +49,8 @@ from marimo._plugins.ui._impl.dataframes.transforms.types import (
     UniqueTransform,
 )
 from marimo._runtime.functions import EmptyArgs
+from marimo._utils.narwhals_utils import make_lazy
+from tests._data.mocks import create_dataframes
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -919,14 +922,13 @@ def test_print_code_result_matches_actual_transform_pandas(
         real_result, Exception
     ):
         # Allow different error types between pandas and narwhals
-        import narwhals.exceptions as nw_exc
 
-        if isinstance(real_result, nw_exc.DuplicateError):
+        if isinstance(real_result, nw.exceptions.DuplicateError):
             # Pandas doesn't raise DuplicateError, it just creates duplicate columns
             # So if narwhals raised DuplicateError, it's expected that pandas succeeded
             assert not isinstance(code_result, Exception)
             return
-        if isinstance(real_result, nw_exc.InvalidOperationError):
+        if isinstance(real_result, nw.exceptions.InvalidOperationError):
             # Pandas may allow some operations that narwhals doesn't
             # If narwhals raised InvalidOperationError, pandas might have succeeded
             # or raised a different error - just skip comparison
@@ -1042,9 +1044,11 @@ def test_print_code_expand_dict_nan_pandas() -> None:
     transformations = Transformations([transform])
     my_df = pd.DataFrame(
         {
-            "dicts": [{"a": 1}, float("nan"), {"a": 3}],
-            "other": [10, 20, 30],
-        }
+            "id": [1, 2, 3, 4, 5],
+            "dicts": [{"dicts": 1}, float("nan"), {"dicts": 3}, pd.NA, pd.NaT],
+            "other": [10, 20, 30, 40, 50],
+        },
+        index=[7, 7, 8, 9, 9],
     )
 
     pandas_code = python_print_transforms(
@@ -1055,22 +1059,90 @@ def test_print_code_expand_dict_nan_pandas() -> None:
     )
     assert pandas_code
 
-    loc = {"pd": pd, "my_df": my_df.copy()}
+    source = my_df.copy()
+    loc = {"pd": pd, "my_df": source}
     exec(pandas_code, {}, loc)
-    code_result = loc["my_df_next"]
-
-    nw_df = nw.from_native(my_df.copy(), eager_only=True).lazy()
-    result_nw = _apply_transforms(
-        nw_df,
+    pd.testing.assert_frame_equal(source, my_df)
+    result = loc["my_df_next"]
+    assert isinstance(result, pd.DataFrame)
+    actual = _apply_transforms(
+        nw.from_native(my_df, eager_only=True).lazy(),
         NarwhalsTransformHandler(),
         transformations,
     )
-    real_result = result_nw.collect().to_native().reset_index(drop=True)
-
-    pd.testing.assert_frame_equal(
-        code_result.reset_index(drop=True),
-        real_result,
+    expected = pd.DataFrame(
+        {
+            "id": [1, 2, 3, 4, 5],
+            "dicts": [1, None, 3, None, None],
+            "other": [10, 20, 30, 40, 50],
+        },
+        index=[7, 7, 8, 9, 9],
     )
+    pd.testing.assert_frame_equal(result, expected)
+    pd.testing.assert_frame_equal(actual.collect().to_native(), expected)
+
+
+@pytest.mark.parametrize(
+    "df",
+    create_dataframes(
+        {"d\nx": [{"value": 1}], "d x": [{"other": 2}]},
+        include=["pandas", "polars", "ibis"],
+    ),
+)
+def test_print_code_expand_dict_exact_column_name(df: DataFrameType) -> None:
+    frame, _ = make_lazy(df)
+    transform = ExpandDictTransform(
+        type=TransformType.EXPAND_DICT, column_id="d\nx"
+    )
+    code = NarwhalsTransformHandler.as_python_code(
+        frame, "df", frame.collect_schema().names(), [transform]
+    )
+    assert code
+    loc: dict[str, Any] = {"df": df}
+    if nw.dependencies.is_pandas_dataframe(df):
+        import pandas as pd
+
+        loc["pd"] = pd
+    exec(code, {}, loc)
+    expanded, _ = make_lazy(loc["df_next"])
+    result = expanded.collect()
+    assert result.columns == ["value", "d x"]
+    assert result.rows() == [(1, {"other": 2})]
+
+
+def test_print_code_expand_dict_invalid_pandas_column() -> None:
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame({"details": [{"x": 1}, 2]})
+    transform = ExpandDictTransform(
+        type=TransformType.EXPAND_DICT, column_id="details"
+    )
+    code = python_print_transforms(
+        "df", list(df.columns), [transform], python_print_pandas
+    )
+    with pytest.raises(ValueError, match="details"):
+        exec(code, {}, {"pd": pd, "df": df})
+
+
+@pytest.mark.parametrize("backend", ["pandas", "ibis"])
+def test_print_code_expand_dict_collision(backend: str) -> None:
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame({"id": [1], "d": [{"id": 2}]})
+    if backend == "ibis":
+        ibis = pytest.importorskip("ibis")
+        df = ibis.memtable(
+            df, schema={"id": "int64", "d": "struct<id: int64>"}
+        )
+    transform = ExpandDictTransform(
+        type=TransformType.EXPAND_DICT, column_id="d"
+    )
+    code = python_print_transforms(
+        "df",
+        list(df.columns),
+        [transform],
+        python_print_pandas if backend == "pandas" else python_print_ibis,
+    )
+    with pytest.raises(ValueError, match="duplicate existing columns"):
+        exec(code, {}, {"pd": pd, "df": df})
 
 
 # The values here are valid strings that are also regexes: "a.c" matches
@@ -1346,25 +1418,24 @@ def test_print_code_result_matches_actual_transform_polars(
         real_result, Exception
     ):
         # Allow different error types between polars and narwhals
-        import narwhals.exceptions as nw_exc
         import polars.exceptions as pl_exc
 
-        if isinstance(real_result, nw_exc.DuplicateError) and isinstance(
-            code_result, pl_exc.DuplicateError
-        ):
+        if isinstance(
+            real_result, nw.exceptions.DuplicateError
+        ) and isinstance(code_result, pl_exc.DuplicateError):
             # Both raised duplicate errors, just different types - this is OK
             return
-        if isinstance(real_result, nw_exc.DuplicateError):
+        if isinstance(real_result, nw.exceptions.DuplicateError):
             # Polars raised DuplicateError from the generated code
             # but narwhals also raised DuplicateError - this is OK
             assert isinstance(code_result, pl_exc.DuplicateError)
             return
         if isinstance(
-            real_result, nw_exc.InvalidOperationError
+            real_result, nw.exceptions.InvalidOperationError
         ) and isinstance(code_result, pl_exc.InvalidOperationError):
             # Both raised invalid operation errors, just different types - this is OK
             return
-        if isinstance(real_result, nw_exc.InvalidOperationError):
+        if isinstance(real_result, nw.exceptions.InvalidOperationError):
             # Polars may allow some operations that narwhals doesn't
             # If narwhals raised InvalidOperationError, just skip comparison
             return

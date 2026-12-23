@@ -10,11 +10,12 @@ import type {
 } from "../../kernel/messages";
 import "../../../components/editor/documentation.css";
 import { getRequestClient } from "@/core/network/requests";
+import { sanitizeHtml } from "@/plugins/core/sanitize-html";
 
 function constructCompletionInfoNode(
   innerHtml?: string | null,
   showGoToDefinitionHint = false,
-): HTMLElement | null {
+): { dom: HTMLElement; html: string } | null {
   if (!innerHtml) {
     return null;
   }
@@ -27,7 +28,9 @@ function constructCompletionInfoNode(
   container.style.display = "flex";
   container.style.flexDirection = "column";
   container.style.gap = ".8rem";
-  container.innerHTML = innerHtml;
+  // Jedi can read docstrings from cells that have never been run.
+  const html = sanitizeHtml(innerHtml);
+  container.innerHTML = html;
 
   if (showGoToDefinitionHint) {
     const instructionDiv = document.createElement("div");
@@ -55,7 +58,7 @@ function constructCompletionInfoNode(
     container.append(instructionDiv);
   }
 
-  return container;
+  return { dom: container, html };
 }
 
 export const AUTOCOMPLETER = new DeferredRequestRegistry<
@@ -96,7 +99,8 @@ export const Autocompleter = {
           label: option.name,
           type: option.type,
           boost: BOOSTS[option.type] ?? 1,
-          info: () => constructCompletionInfoNode(option.completion_info),
+          info: () =>
+            constructCompletionInfoNode(option.completion_info)?.dom ?? null,
         };
       }),
       validFor: /^\w*$/,
@@ -126,15 +130,6 @@ export const Autocompleter = {
       return undefined;
     }
 
-    const from = position - message.prefix_length;
-    const dom = constructCompletionInfoNode(
-      firstOption.completion_info,
-      showGoToDefinitionHint,
-    );
-    if (!dom) {
-      return;
-    }
-
     if (limitToType && firstOption.type !== limitToType) {
       return;
     }
@@ -143,12 +138,21 @@ export const Autocompleter = {
       return;
     }
 
+    const from = position - message.prefix_length;
+    const info = constructCompletionInfoNode(
+      firstOption.completion_info,
+      showGoToDefinitionHint,
+    );
+    if (!info) {
+      return;
+    }
+
     return {
       pos: from,
-      html: firstOption.completion_info,
+      html: info.html,
       end: from + firstOption.name.length,
       above: true,
-      create: () => ({ dom, resize: false }),
+      create: () => ({ dom: info.dom, resize: false }),
     };
   },
 };
