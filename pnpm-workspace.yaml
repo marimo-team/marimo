@@ -10,6 +10,15 @@ overrides:
   katex: "^0.19.0"
   # docgen 0.9.1 replaces glob/minimatch with tinyglobby.
   "@storybook/react-vite@10.6.2>@joshwooding/vite-plugin-react-docgen-typescript": "0.9.1"
+  # These parents pin older releases instead of accepting security fixes.
+  "@scalar/json-magic@0.15.7 || 0.16.0>undici": "7.30.5"
+  "@tailwindcss/typography@0.5.20>postcss-selector-parser": "6.1.6"
+  "vega-lite@3.4.0>vega-util": "1.17.4"
+  # Data Explorer uses CompassQL's browser API, without its schema generator
+  # or datalib's Node-only URL loaders.
+  "compassql@0.21.2>typescript-json-schema": "-"
+  "datalib@1.7.3>request": "-"
+  "datalib@1.7.3>sync-request": "-"
 patchedDependencies:
   html-to-image@1.11.13: patches/html-to-image@1.11.13.patch
   vega-view@6.2.0: patches/vega-view@6.2.0.patch
@@ -43,13 +52,9 @@ trustPolicyExclude:
   # Transitive/direct deps where the resolved version lacks SLSA provenance
   # but an earlier-published version had it. Verified no known takeovers as
   # of 2026-05-12 — these are publishing-pipeline changes, not incidents.
-  - "@octokit/endpoint@9.0.6"
-  - "@octokit/plugin-paginate-rest@9.2.2"
   - "@swc/core@1.12.14"
   - "chokidar@4.0.3"
-  - "semver@5.7.2 || 6.3.1"
   - "tailwind-merge@2.6.0"
-  - "undici@5.29.0"
   - "undici-types@6.21.0"
 # pnpm fails the install on undeclared build scripts; none of these need theirs.
 allowBuilds:
@@ -57,5 +62,4 @@ allowBuilds:
   es5-ext: false
   esbuild: false
   msw: false
-  spawn-sync: false
 onlyBuiltDependencies: []
