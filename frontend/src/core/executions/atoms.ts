@@ -4,7 +4,7 @@
 
 import type * as Protocol from "@marimo-team/client/protocol";
 import { dequal } from "dequal";
-import { atom, type Atom, type createStore } from "jotai";
+import { atom, type Atom, type createStore, type Getter } from "jotai";
 import { atomFamily, selectAtom } from "jotai/utils";
 import type { CellId } from "@/core/cells/ids";
 import { parseOutline } from "@/core/dom/outline";
@@ -480,14 +480,7 @@ export const notebookQueuedOrRunningCountAtom = atom((get) =>
 
 type RuntimeReadiness = "running" | "waiting" | { refused: string };
 
-/**
- * Whether a run can go to the host now, should wait, or has nothing to wait for.
- *
- * A runtime that is starting, or a stream that has not reported yet, will
- * settle one way or the other. An ended or absent runtime, or a connection
- * that has closed, will not, so a run waiting on it is refused instead.
- */
-const runtimeReadinessAtom = atom((get): RuntimeReadiness => {
+function runtimeReadiness(get: Getter, attaching: boolean): RuntimeReadiness {
   const replica = get(activeNotebookReplicaAtom);
   if (replica === null) {
     return { refused: "No notebook is connected" };
@@ -502,7 +495,8 @@ const runtimeReadinessAtom = atom((get): RuntimeReadiness => {
   }
   const runtime = get(replica.runtimeAtom);
   if (runtime === null) {
-    return { refused: "The notebook has no runtime" };
+    // A cold editor can publish its document before creating the kernel.
+    return attaching ? "waiting" : { refused: "The notebook has no runtime" };
   }
   switch (runtime.state.status) {
     case "ready":
@@ -519,18 +513,38 @@ const runtimeReadinessAtom = atom((get): RuntimeReadiness => {
     default:
       return "waiting";
   }
-});
+}
+
+const runtimeReadinessAtom = atom((get) => runtimeReadiness(get, false));
+const attachingReadinessAtom = atom((get) => runtimeReadiness(get, true));
 
 /** Resolve once the host reports the runtime running; reject once it cannot. */
-export function waitForRuntimeRunning(store: Store): Promise<void> {
+export function waitForRuntimeRunning(
+  store: Store,
+  options?: { attaching: AbortSignal },
+): Promise<void> {
+  const attaching = options?.attaching;
+  const readinessAtom = attaching
+    ? attachingReadinessAtom
+    : runtimeReadinessAtom;
   return new Promise((resolve, reject) => {
-    const unsubscribe = store.sub(runtimeReadinessAtom, check);
+    const unsubscribe = store.sub(readinessAtom, check);
+    function abort() {
+      unsubscribe();
+      reject(attaching?.reason);
+    }
+    if (attaching?.aborted) {
+      abort();
+      return;
+    }
+    attaching?.addEventListener("abort", abort, { once: true });
     function check() {
-      const readiness = store.get(runtimeReadinessAtom);
+      const readiness = store.get(readinessAtom);
       if (readiness === "waiting") {
         return;
       }
       unsubscribe();
+      attaching?.removeEventListener("abort", abort);
       if (readiness === "running") {
         resolve();
       } else {

@@ -25,6 +25,45 @@ describe("RuntimeManager", () => {
     url: "http://localhost:8080",
   };
 
+  it("refuses a healthy server that cannot suppress autorun", async () => {
+    const runtime = new RuntimeManager(mockConfig);
+    const fetch = vi
+      .fn()
+      .mockResolvedValue(Response.json({ status: "healthy" }));
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const { signal } = new AbortController();
+      await expect(runtime.initDeferred(signal)).rejects.toThrow(
+        /cannot run a saved cell/,
+      );
+      expect(fetch).toHaveBeenCalledWith(
+        "https://example.com/health?deferred=1",
+        expect.objectContaining({ cache: "no-store", redirect: "error" }),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("bounds the deferred capability check even if the server stalls", async () => {
+    const timeout = new AbortController();
+    const timer = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockReturnValue(timeout.signal);
+    const fetch = vi.fn().mockResolvedValue(Response.json({ deferred: true }));
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const runtime = new RuntimeManager(mockConfigWithoutToken);
+      const probe = runtime.initDeferred(new AbortController().signal);
+      timeout.abort(new DOMException("Timed out", "TimeoutError"));
+      await expect(probe).rejects.toMatchObject({ name: "TimeoutError" });
+      expect(fetch.mock.calls[0][1].signal.aborted).toBe(true);
+    } finally {
+      timer.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   describe("constructor", () => {
     it("should create instance with config", () => {
       const runtime = new RuntimeManager(mockConfig);
