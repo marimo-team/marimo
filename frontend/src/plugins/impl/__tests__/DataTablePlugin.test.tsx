@@ -29,6 +29,7 @@ import { OutputCellContext } from "@/plugins/core/output-cell";
 import type { DownloadAsFunction } from "@/components/data-table/schemas";
 import type { FieldTypesWithExternalType } from "@/components/data-table/types";
 import { store } from "@/core/state/jotai";
+import * as clipboard from "@/utils/copy";
 import { Deferred } from "@/utils/Deferred";
 import {
   type GetDataUrl,
@@ -551,6 +552,58 @@ describe("table pagination and static notebook control suppression", () => {
   beforeEach(() => {
     mockIsStatic.mockReturnValue(false);
   });
+
+  it.each([true, false])(
+    "copies from the visible page while the next loads (geometry lookup %s)",
+    async (supported) => {
+      const props = makeProps();
+      const pending = new Deferred<unknown>();
+      const copy = vi
+        .spyOn(clipboard, "copyToClipboard")
+        .mockResolvedValue(undefined);
+      try {
+        render(
+          <Wrapper>
+            <LoadingDataTableComponent
+              {...props}
+              fieldTypes={[
+                ["id", ["integer", "integer"]],
+                ["name", ["geometry", "geoarrow.wkb"]],
+              ]}
+              supportsGeometryCopy={supported}
+            />
+          </Wrapper>,
+        );
+        await screen.findByText("item-1");
+        props.search.mockReturnValueOnce(pending.promise);
+        fireEvent.click(screen.getByTestId("next-page-button"));
+        await waitFor(() =>
+          expect(props.search).toHaveBeenLastCalledWith(
+            expect.objectContaining({ page_number: 1 }),
+          ),
+        );
+        props.search
+          .mockClear()
+          .mockResolvedValue({ raw_data: JSON.stringify([{ name: "0101" }]) });
+        fireEvent.contextMenu(screen.getByText("item-1"));
+        fireEvent.click(
+          await screen.findByRole("menuitem", { name: "Copy cell" }),
+        );
+        expect(await copy.mock.lastCall?.[0]).toBe(
+          supported ? "0101" : "item-1",
+        );
+        const copyRequest = expect.objectContaining({
+          page_number: 0,
+          copy_cells: { name: [0] },
+        });
+        expect(props.search.mock.calls).toEqual(
+          supported ? [[copyRequest]] : [],
+        );
+      } finally {
+        copy.mockRestore();
+      }
+    },
+  );
 
   it("keeps restored rows sanitized while live rows are loading", async () => {
     const config = store.get(userConfigAtom);

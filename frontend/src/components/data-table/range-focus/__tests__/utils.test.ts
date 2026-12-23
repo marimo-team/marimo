@@ -7,7 +7,6 @@ import {
   getCellsBetween,
   getCellValues,
   getNumericValuesFromSelectedCells,
-  loadSelectedGeometry,
 } from "../utils";
 import {
   createMockCell,
@@ -23,21 +22,30 @@ describe("getCellValues", () => {
     const id = "__m_column__0";
     const row = createMockRow("0", [
       createMockCell(`0_${id}`, "<geometry, 21 B>"),
-      createMockCell("0_n", 12),
+      createMockCell("0_n", {
+        _serialized_mime_bundle: { mimetype: "text/html", data: "<b>12</b>" },
+      }),
     ]);
     const column = createMockColumn(id);
     column.columnDef.meta = { dataType: "geometry", sourceName: "" };
     const table = createMockTable([row], [column, createMockColumn("n")]);
     const loadGeometry = vi.fn().mockResolvedValue([{ "": hex }]);
-    table.options.meta = { loadGeometry };
+    table.options.meta = { loadGeometry, rawData: [{ n: 12 }] };
     const selection = new Set([`0_${id}`, "0_n"]);
-    expect(loadSelectedGeometry(table, ["0_n"])).toBeUndefined();
+    expect(getCellValues(table, new Set(["0_n"])).text).toBe("12");
     expect(loadGeometry).not.toHaveBeenCalled();
-    const rows = await loadSelectedGeometry(table, selection);
-    expect(loadGeometry).toHaveBeenCalledExactlyOnceWith({ "": [0] });
-    expect(getCellValues(table, selection, rows).text).toBe(`${hex}\t12`);
-    table.options.meta.rawData = rows;
+    const result = getCellValues(table, selection);
+    table.options.meta.rawData = [{ "": hex, n: 12 }];
     expect(getNumericValuesFromSelectedCells(table, selection)).toEqual([12]);
+    expect(loadGeometry).toHaveBeenCalledExactlyOnceWith({ "": [0] });
+    // Switch pages before the kernel response reaches the clipboard.
+    table.getRow = vi.fn().mockImplementation(() => {
+      throw new Error("Row is no longer visible");
+    });
+    expect(await result.text).toBe(`${hex}\t12`);
+    expect(await result.html).toBe(
+      `<table><tr><td>${hex}</td><td><b>12</b></td></tr></table>`,
+    );
   });
 
   it("should return empty string for empty selection", () => {

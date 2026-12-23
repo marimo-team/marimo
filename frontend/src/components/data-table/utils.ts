@@ -327,14 +327,9 @@ export function getRawValue<TData>(
   table: Table<TData>,
   rowIndex: number,
   columnId: string,
-  geometryRows?: unknown[],
 ): unknown {
   const column = table.getColumn(columnId);
   const key = column?.columnDef.meta?.sourceName ?? columnId;
-  const geometry = geometryRows?.[rowIndex];
-  if (isRecord(geometry) && Object.hasOwn(geometry, key)) {
-    return geometry[key];
-  }
   const rawRow = table.options.meta?.rawData?.[rowIndex];
   if (!isRecord(rawRow)) {
     return undefined;

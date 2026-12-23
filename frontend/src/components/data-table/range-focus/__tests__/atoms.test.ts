@@ -6,7 +6,7 @@ import { visibleForTesting } from "../atoms";
 
 // Mock dependencies
 vi.mock("@/utils/copy", () => ({
-  copyToClipboard: vi.fn(),
+  copyToClipboard: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("../utils", async (importOriginal) => {

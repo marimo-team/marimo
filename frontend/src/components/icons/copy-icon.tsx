@@ -37,9 +37,7 @@ export const CopyClipboardIcon: React.FC<Props> = ({
 
   const handleCopy = Events.stopPropagation(async (event: React.MouseEvent) => {
     const valueToCopy = typeof value === "function" ? value(event) : value;
-    await copyToClipboard(
-      typeof valueToCopy === "string" ? valueToCopy : await valueToCopy,
-    ).then(() => {
+    await copyToClipboard(valueToCopy).then(() => {
       setIsCopied(true);
       if (toastTitle) {
         toast({ title: toastTitle });

@@ -1,7 +1,7 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import { type Cell, createTable, getCoreRowModel } from "@tanstack/react-table";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { useRef } from "react";
 import { expect, it, vi } from "vitest";
 import { SetupMocks } from "@/__mocks__/common";
@@ -140,9 +140,7 @@ it("loads the source column for Copy cell on unnamed geometry", async () => {
   fireEvent.contextMenu(screen.getByText("second"));
   expect(loadGeometry).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("menuitem", { name: "Copy cell" }));
-  await waitFor(() =>
-    expect(copyToClipboard).toHaveBeenCalledWith("0101", undefined),
-  );
+  expect(await vi.mocked(copyToClipboard).mock.lastCall?.[0]).toBe("0101");
   expect(loadGeometry).toHaveBeenCalledExactlyOnceWith({ "": [1] });
 });
 

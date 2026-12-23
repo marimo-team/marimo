@@ -187,6 +187,7 @@ interface Data<T> {
   label: string | null;
   data: TableData<T>;
   rawData?: TableData<T> | null;
+  supportsGeometryCopy?: boolean;
   totalRows: number | TooManyRows;
   pagination: boolean;
   pageSize: number;
@@ -241,6 +242,7 @@ type DataTableFunctions = {
     cell_styles?: CellStyleState | null;
     cell_hover_texts?: Record<string, Record<string, string | null>> | null;
     raw_data?: TableData<T> | null;
+    supports_geometry_copy?: boolean;
   }>;
   get_data_url?: GetDataUrl;
   get_row_ids?: GetRowIds;
@@ -266,6 +268,7 @@ export const DataTablePlugin = createPlugin<S>("marimo-table")
       ]),
       label: z.string().nullable(),
       data: z.union([z.string(), z.array(z.looseObject({}))]),
+      supportsGeometryCopy: z.boolean().optional(),
       rawData: z.union([z.string(), z.array(z.looseObject({}))]).nullish(),
       totalRows: z.union([z.number(), z.literal(TOO_MANY_ROWS)]),
       pagination: z.boolean().default(false),
@@ -358,6 +361,7 @@ export const DataTablePlugin = createPlugin<S>("marimo-table")
             .record(z.string(), z.record(z.string(), z.looseObject({})))
             .nullable(),
           cell_hover_texts: cellHoverTextSchema.nullable(),
+          supports_geometry_copy: z.boolean().optional(),
           raw_data: z.union([z.string(), z.array(z.looseObject({}))]).nullish(),
         }),
       ),
@@ -586,11 +590,52 @@ export const LoadingDataTableComponent = memo(
       resetLazyPage();
     });
 
+    const searchPage = useCallback(
+      (
+        page: PaginationState,
+        options?: { max_columns: null; copy_cells?: Record<string, number[]> },
+      ) =>
+        search<T>({
+          page_number: page.pageIndex,
+          page_size: page.pageSize,
+          sort:
+            sorting.length > 0
+              ? sorting.map((s) => ({ by: s.id, descending: s.desc }))
+              : undefined,
+          query: searchQuery,
+          filters: filtersToFilterGroup(filters),
+          ...options,
+        }),
+      [search, sorting, filters, searchQuery],
+    );
+
+    const geometryLoader = useCallback(
+      (
+        page: PaginationState,
+        supported?: boolean,
+      ): LoadGeometry | undefined => {
+        if (!supported || isStaticNotebook()) {
+          return undefined;
+        }
+        return async (cells) => {
+          const result = await searchPage(page, {
+            max_columns: null,
+            copy_cells: cells,
+          });
+          return result.raw_data
+            ? loadTableData(result.raw_data, outputCell)
+            : [];
+        };
+      },
+      [searchPage, outputCell],
+    );
+
     // Data loading
     const { data, error, isPending, isFetching } = useAsyncData<{
       rows: T[];
       alwaysSanitizeHtml: boolean;
       rawRows?: T[];
+      loadGeometry?: LoadGeometry;
       totalRows: number | TooManyRows;
       hasNextPage?: boolean;
       cellStyles: CellStyleState | undefined | null;
@@ -610,6 +655,7 @@ export const LoadingDataTableComponent = memo(
       // Table data is a url string or an array of objects
       let tableData = props.data;
       let rawTableData: TableData<T> | undefined | null = props.rawData;
+      let supportsGeometryCopy = props.supportsGeometryCopy;
       let totalRows = props.totalRows;
       let hasNextPage: boolean | undefined;
       let cellStyles = props.cellStyles;
@@ -627,20 +673,7 @@ export const LoadingDataTableComponent = memo(
         !props.lazy &&
         !pageSizeChanged;
 
-      // Convert sorting state to API format
-      const sortArgs =
-        sorting.length > 0
-          ? sorting.map((s) => ({ by: s.id, descending: s.desc }))
-          : undefined;
-
-      // If we have sort/search/filter, use the search function
-      const searchResultsPromise = search<T>({
-        sort: sortArgs,
-        query: searchQuery,
-        page_number: paginationState.pageIndex,
-        page_size: paginationState.pageSize,
-        filters: filtersToFilterGroup(filters),
-      });
+      const searchResultsPromise = searchPage(paginationState);
 
       if (canShowInitialPage) {
         // We still want to run the search,
@@ -654,6 +687,7 @@ export const LoadingDataTableComponent = memo(
         const searchResults = await searchResultsPromise;
         tableData = searchResults.data;
         rawTableData = searchResults.raw_data;
+        supportsGeometryCopy = searchResults.supports_geometry_copy;
         totalRows = searchResults.total_rows;
         hasNextPage = searchResults.has_next_page ?? undefined;
         cellStyles = searchResults.cell_styles || {};
@@ -669,16 +703,16 @@ export const LoadingDataTableComponent = memo(
         rows: tableData,
         alwaysSanitizeHtml,
         rawRows: rawData,
+        loadGeometry: geometryLoader(paginationState, supportsGeometryCopy),
         totalRows: totalRows,
         hasNextPage,
         cellStyles,
         cellHoverTexts,
       };
     }, [
-      sorting,
-      search,
-      filters,
-      searchQuery,
+      searchPage,
+      geometryLoader,
+      props.supportsGeometryCopy,
       useDeepCompareMemoize(props.fieldTypes),
       props.data,
       props.rawData,
@@ -719,42 +753,10 @@ export const LoadingDataTableComponent = memo(
     const sizeBytesIsLoading =
       !!policy && props.showDownload && sizeBytesPending;
 
-    const searchPage = useCallback(
-      (page: PaginationState, copyCells?: Record<string, number[]>) =>
-        search<T>({
-          page_number: page.pageIndex,
-          page_size: page.pageSize,
-          sort:
-            sorting.length > 0
-              ? sorting.map((s) => ({ by: s.id, descending: s.desc }))
-              : undefined,
-          query: searchQuery,
-          filters: filtersToFilterGroup(filters),
-          max_columns: null,
-          copy_cells: copyCells,
-        }),
-      [search, sorting, filters, searchQuery],
-    );
-
-    const geometryLoader = useCallback(
-      (page: PaginationState): LoadGeometry | undefined => {
-        if (isStaticNotebook()) {
-          return undefined;
-        }
-        return async (cells) => {
-          const result = await searchPage(page, cells);
-          return result.raw_data
-            ? loadTableData(result.raw_data, outputCell)
-            : [];
-        };
-      },
-      [searchPage, outputCell],
-    );
-
     const getRow = useCallback(
       async (rowId: number) => {
         const page = { pageIndex: rowId, pageSize: 1 };
-        const result = await searchPage(page);
+        const result = await searchPage(page, { max_columns: null });
         const [rows, rawRows] = await loadTableAndRawData(
           result.data,
           result.raw_data,
@@ -763,7 +765,7 @@ export const LoadingDataTableComponent = memo(
         return {
           rows,
           rawRows,
-          loadGeometry: geometryLoader(page),
+          loadGeometry: geometryLoader(page, result.supports_geometry_copy),
         };
       },
       [searchPage, geometryLoader, outputCell],
@@ -847,7 +849,7 @@ export const LoadingDataTableComponent = memo(
         data={data?.rows ?? Arrays.EMPTY}
         alwaysSanitizeHtml={data?.alwaysSanitizeHtml ?? true}
         rawData={data?.rawRows}
-        loadGeometry={geometryLoader(paginationState)}
+        loadGeometry={data?.loadGeometry}
         columnSummaries={columnSummaries}
         sorting={sorting}
         setSorting={handleSortingChange}

@@ -1,97 +1,88 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import type { Table } from "@tanstack/react-table";
+import { isRecord } from "@/utils/records";
 import { SELECT_COLUMN_ID } from "../types";
 import { getClipboardContent, getRawValue } from "../utils";
 import type { SelectedCell } from "./atoms";
 
-export interface CellValuesResult {
+interface ClipboardCell {
   text: string;
-  html: string | undefined;
+  html?: string;
+  geometry?: { name: string; index: number };
 }
 
-export function loadSelectedGeometry<TData>(
-  table: Table<TData>,
-  cellIds: Iterable<string>,
-): Promise<unknown[]> | undefined {
-  const load = table.options.meta?.loadGeometry;
-  if (!load) {
-    return;
-  }
-  const cells = new Map<string, number[]>();
-  for (const cellId of cellIds) {
-    const { rowId, columnId } = getRowAndColumnId(cellId);
-    const meta = table.getColumn(columnId)?.columnDef.meta;
-    if (meta?.dataType !== "geometry") {
-      continue;
+function cellText(cell: ClipboardCell, values?: unknown[]): string {
+  if (cell.geometry) {
+    const { name, index } = cell.geometry;
+    const row = values?.[index];
+    if (isRecord(row) && typeof row[name] === "string") {
+      return row[name];
     }
-    const name = meta.sourceName ?? columnId;
-    const indices = cells.get(name) ?? [];
-    indices.push(table.getRow(rowId).index);
-    cells.set(name, indices);
   }
-  return cells.size > 0 ? load(Object.fromEntries(cells)) : undefined;
+  return cell.text;
 }
 
-/**
- * Get the values of the selected cells, preferring raw (unformatted) values
- * for plain text. If any cell contains HTML (e.g. a hyperlink), also builds
- * an HTML table so rich content can be preserved on paste.
- */
+/** Snapshot the visible cells before a page change can replace the table rows. */
 export function getCellValues<TData>(
   table: Table<TData>,
   selectedCellIds: Set<string>,
-  geometryRows?: unknown[],
-): CellValuesResult {
-  const rows = new Map<string, { text: string; html?: string }[]>();
+) {
+  const rows = new Map<string, ClipboardCell[]>();
+  const load = table.options.meta?.loadGeometry;
+  const requested = new Map<string, number[]>();
   let hasHtml = false;
 
   for (const cellId of selectedCellIds) {
     if (cellId.includes(SELECT_COLUMN_ID)) {
-      // Ignore select checkbox in tables
       continue;
     }
-
     const { rowId, columnId } = getRowAndColumnId(cellId);
     const row = table.getRow(rowId);
     if (!row) {
       continue;
     }
-
-    const rawValue = getRawValue(table, row.index, columnId, geometryRows);
-    const { text, html } = getClipboardContent(
-      rawValue,
+    const cell: ClipboardCell = getClipboardContent(
+      getRawValue(table, row.index, columnId),
       row.getValue(columnId),
     );
-
-    if (html) {
-      hasHtml = true;
+    const meta = table.getColumn(columnId)?.columnDef.meta;
+    if (load && meta?.dataType === "geometry") {
+      const name = meta.sourceName ?? columnId;
+      const indices = requested.get(name) ?? [];
+      indices.push(row.index);
+      requested.set(name, indices);
+      cell.geometry = { name, index: row.index };
     }
+    hasHtml ||= Boolean(cell.html);
     const cells = rows.get(rowId) ?? [];
-    cells.push({ text, html });
+    cells.push(cell);
     rows.set(rowId, cells);
   }
 
   const rowValues = [...rows.values()];
-  const tabSeparatedText = rowValues
-    .map((cells) => cells.map((c) => c.text).join("\t"))
-    .join("\n");
-
-  let htmlTable: string | undefined;
-  if (hasHtml) {
+  const toText = (values?: unknown[]) =>
+    rowValues
+      .map((cells) => cells.map((cell) => cellText(cell, values)).join("\t"))
+      .join("\n");
+  const toHtml = (values?: unknown[]) => {
     const htmlTableRows = rowValues
       .map(
         (cells) =>
-          `<tr>${cells.map((c) => `<td>${c.html ?? escapeHtml(c.text)}</td>`).join("")}</tr>`,
+          `<tr>${cells.map((cell) => `<td>${cell.html ?? escapeHtml(cellText(cell, values))}</td>`).join("")}</tr>`,
       )
       .join("");
-    htmlTable = `<table>${htmlTableRows}</table>`;
-  }
-
-  return {
-    text: tabSeparatedText,
-    html: htmlTable,
+    return `<table>${htmlTableRows}</table>`;
   };
+
+  if (load && requested.size > 0) {
+    const values = load(Object.fromEntries(requested));
+    return {
+      text: values.then(toText),
+      html: hasHtml ? values.then(toHtml) : undefined,
+    };
+  }
+  return { text: toText(), html: hasHtml ? toHtml() : undefined };
 }
 
 function escapeHtml(str: string): string {

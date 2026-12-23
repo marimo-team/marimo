@@ -3538,6 +3538,8 @@ components:
           type:
             - string
             - "null"
+        supports_geometry_copy:
+          type: boolean
         total_rows:
           type: number
         row_headers:
@@ -3831,6 +3833,8 @@ components:
           type:
             - string
             - "null"
+        supports_geometry_copy:
+          type: boolean
         total_rows:
           type: number
       required:
@@ -4807,6 +4811,8 @@ components:
                 type: object
                 properties: {}
                 additionalProperties: {}
+        supportsGeometryCopy:
+          type: boolean
         rawData:
           anyOf:
             - anyOf:
@@ -5722,6 +5728,8 @@ components:
                     - string
                     - "null"
             - type: "null"
+        supports_geometry_copy:
+          type: boolean
         raw_data:
           anyOf:
             - anyOf:

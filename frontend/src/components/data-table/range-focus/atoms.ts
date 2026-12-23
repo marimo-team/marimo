@@ -5,7 +5,7 @@ import { atom } from "jotai";
 import { copyToClipboard } from "@/utils/copy";
 import { Logger } from "@/utils/Logger";
 import { createReducerAndAtoms } from "@/utils/createReducer";
-import { getCellsBetween, getCellValues, loadSelectedGeometry } from "./utils";
+import { getCellsBetween, getCellValues } from "./utils";
 
 export interface SelectedCell {
   rowId: string;
@@ -168,22 +168,10 @@ const {
       return state;
     }
 
-    const pending = loadSelectedGeometry(table, state.selectedCells);
-    if (pending) {
-      void pending
-        .then((rows) => {
-          const { text, html } = getCellValues(
-            table,
-            state.selectedCells,
-            rows,
-          );
-          return copyToClipboard(text, html);
-        })
-        .catch((error) => Logger.error("Failed to copy selected cells", error));
-    } else {
-      const { text, html } = getCellValues(table, state.selectedCells);
-      void copyToClipboard(text, html);
-    }
+    const { text, html } = getCellValues(table, state.selectedCells);
+    void copyToClipboard(text, html).catch((error) =>
+      Logger.error("Failed to copy selected cells", error),
+    );
     onCopyComplete();
 
     return {

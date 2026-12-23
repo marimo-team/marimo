@@ -9,7 +9,34 @@ import { Logger } from "./Logger";
  * As of 2024-10-29, Safari does not support navigator.clipboard.writeText
  * when running localhost http.
  */
-export async function copyToClipboard(text: string, html?: string) {
+export async function copyToClipboard(
+  text: string | Promise<string>,
+  html?: string | Promise<string>,
+): Promise<void> {
+  if (text instanceof Promise || html instanceof Promise) {
+    if (
+      isSafari() &&
+      navigator.clipboard?.write &&
+      typeof ClipboardItem !== "undefined"
+    ) {
+      // Safari requires write() in the original gesture, before the data arrives.
+      const blob = (value: string | Promise<string>, type: string) =>
+        Promise.resolve(value).then((data) => new Blob([data], { type }));
+      try {
+        const item = new ClipboardItem({
+          "text/plain": blob(text, "text/plain"),
+          ...(html && { "text/html": blob(html, "text/html") }),
+        });
+        await navigator.clipboard.write([item]);
+        return;
+      } catch {
+        Logger.warn("Failed to write deferred clipboard data");
+      }
+    }
+    const [plain, rich] = await Promise.all([text, html]);
+    return copyToClipboard(plain, rich);
+  }
+
   if (navigator.clipboard === undefined) {
     Logger.warn("navigator.clipboard is not supported");
     window.prompt("Copy to clipboard: Ctrl+C, Enter", text);

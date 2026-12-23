@@ -49,7 +49,7 @@ describe("RowExpandedPanel", () => {
     await waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith("raw"));
     expect(loadGeometry).not.toHaveBeenCalled();
     fireEvent.click(geom);
-    await waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith("0101"));
+    expect(await vi.mocked(copyToClipboard).mock.lastCall?.[0]).toBe("0101");
     expect(loadGeometry).toHaveBeenCalledExactlyOnceWith({ geom: [0] });
   });
 

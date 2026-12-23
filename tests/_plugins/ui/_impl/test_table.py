@@ -1816,6 +1816,8 @@ def test_polars_geometry_page_separates_preview_and_copy(
         format_mapping={"id": lambda x: f"row {x}"} if formatted else None,
     )
     page = table._search(SearchTableArgs(page_size=1, page_number=0))
+    assert table._component_args["supports-geometry-copy"] is True
+    assert page.supports_geometry_copy
     (preview,) = json.loads(page.data)
     assert preview["point"] == "POINT(1 2)"
     assert (
@@ -1848,6 +1850,33 @@ def test_polars_geometry_page_separates_preview_and_copy(
 
 
 @pytest.mark.requires("geopolars")
+def test_geometry_copy_preserves_search_and_skips_display_callbacks() -> None:
+    from unittest.mock import Mock
+
+    from tests._plugins.ui._impl.tables import geometry_fixtures as fixtures
+
+    style = Mock(return_value={})
+    hover = Mock(return_value="hover")
+    table = ui.table(
+        fixtures.geopolars_frame(), style_cell=style, hover_template=hover
+    )
+    table._search(SearchTableArgs(page_size=1, page_number=0, query="2"))
+    active = table._searched_manager
+    style.reset_mock()
+    hover.reset_mock()
+
+    copy = table._search(
+        SearchTableArgs(page_size=1, page_number=0, copy_cells={"wkb": [0]})
+    )
+    assert copy.raw_data is not None
+    assert json.loads(copy.raw_data) == [{"wkb": fixtures.WKB_POINT_1_2.hex()}]
+    assert table._searched_manager is active
+    assert table._current_query == "2"
+    style.assert_not_called()
+    hover.assert_not_called()
+
+
+@pytest.mark.requires("geopolars")
 def test_dataframe_copies_geometry_on_initial_and_later_pages() -> None:
     from tests._plugins.ui._impl.tables import geometry_fixtures as fixtures
 
@@ -1856,6 +1885,7 @@ def test_dataframe_copies_geometry_on_initial_and_later_pages() -> None:
     )
     initial = subject._get_dataframe(EmptyArgs())
     assert initial.raw_data is None
+    assert initial.supports_geometry_copy
     for i, value in enumerate([fixtures.WKB_POINT_1_2.hex(), None]):
         page = subject._search(
             SearchTableArgs(page_size=1, page_number=i, copy_cells={"": [0]})
@@ -4031,6 +4061,7 @@ def test_initial_args_no_raw_data_without_format_mapping() -> None:
     table = ui.table(data)  # pyright: ignore[reportArgumentType]
 
     assert table._component_args["raw-data"] is None
+    assert table._component_args["supports-geometry-copy"] is False
 
 
 def test_search_raw_data_with_query_and_format_mapping() -> None:

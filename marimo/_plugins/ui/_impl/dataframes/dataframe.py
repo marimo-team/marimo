@@ -34,7 +34,9 @@ from marimo._plugins.ui._impl.table import (
     SearchTableResponse,
     SortArgs,
     TableSearchError,
+    copy_geometry_cells,
     serialize_table_page,
+    supports_geometry_copy,
 )
 from marimo._plugins.ui._impl.tables.format import FormatMapping
 from marimo._plugins.ui._impl.tables.geometry_export import (
@@ -85,6 +87,7 @@ class GetDataFrameResponse:
     # Column types at each transform step (index 0 = original, index N = after N transforms)
     column_types_per_step: list[FieldTypes]
     raw_data: str | None = None
+    supports_geometry_copy: bool = False
     python_code: str | None = None
     sql_code: str | None = None
 
@@ -282,6 +285,7 @@ class dataframe(UIElement[dict[str, Any], DataFrameType]):
         return GetDataFrameResponse(
             url=str(response.data),
             raw_data=response.raw_data,
+            supports_geometry_copy=response.supports_geometry_copy,
             total_rows=response.total_rows,
             row_headers=manager.get_row_headers(),
             field_types=manager.get_field_types(),
@@ -342,13 +346,11 @@ class dataframe(UIElement[dict[str, Any], DataFrameType]):
         # Apply filters, query, and functools.sort using the cached method
         result = self._apply_filters_query_sort(args.query, args.sort)
 
-        # Save the manager to be used for selection
         try:
-            data, raw_data = serialize_table_page(
-                result.take(args.page_size, offset),
-                self._format_mapping,
-                args.copy_cells,
-            )
+            page = result.take(args.page_size, offset)
+            if args.copy_cells is not None:
+                return copy_geometry_cells(page, args.copy_cells)
+            data, raw_data = serialize_table_page(page, self._format_mapping)
         except BaseException as e:
             # Catch and re-raise the error as a non-BaseException
             # to avoid crashing the kernel
@@ -357,6 +359,7 @@ class dataframe(UIElement[dict[str, Any], DataFrameType]):
         return SearchTableResponse(
             data=data,
             raw_data=raw_data,
+            supports_geometry_copy=supports_geometry_copy(page),
             total_rows=result.get_num_rows(force=True) or 0,
         )
 
