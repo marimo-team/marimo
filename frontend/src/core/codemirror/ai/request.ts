@@ -15,6 +15,7 @@ export async function requestEditCompletion(opts: {
   codeBefore: string;
   codeAfter: string;
   language: LanguageAdapterType;
+  signal?: AbortSignal;
 }): Promise<string> {
   // TODO: maybe include other code
   // const otherCodes = getCodes(currentCode);
@@ -35,6 +36,7 @@ ${opts.codeAfter}
     runtimeManager.getAiURL("completion").toString(),
     {
       method: "POST",
+      signal: opts.signal,
       headers: runtimeManager.headers(),
       body: JSON.stringify({
         prompt: opts.prompt,

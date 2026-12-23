@@ -190,6 +190,7 @@ export const setupCodeMirror = (opts: CodeMirrorSetupOpts): Extension[] => {
                 codeBefore: req.codeBefore,
                 codeAfter: req.codeAfter,
                 language: getCurrentLanguageAdapter(req.editorView),
+                signal: req.signal,
               });
             },
           }),
