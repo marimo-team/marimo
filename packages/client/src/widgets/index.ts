@@ -1,0 +1,5 @@
+/* Copyright 2026 Marimo. All rights reserved. */
+// Generated from marimo/_plugins/ui/_contracts. Do not edit.
+// Regenerate with: pnpm --dir packages/client codegen:widgets
+
+export * from "./slider.ts";

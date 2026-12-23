@@ -1,29 +1,15 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import NodeChildProcess from "node:child_process";
 import NodeFs from "node:fs";
-import NodeOs from "node:os";
-import NodePath from "node:path";
-import NodeUrl from "node:url";
-import NodeUtil from "node:util";
-import { generate, type OpenApiDocument } from "orval";
+import { isDeepStrictEqual } from "node:util";
+import type { OpenApiDocument } from "orval";
+import {
+  generateBindings,
+  generateSchemas,
+  refName,
+} from "./generate-schemas.ts";
 
-const root = NodeUrl.fileURLToPath(new URL("../../../", import.meta.url));
-const { values: args } = NodeUtil.parseArgs({
-  options: {
-    check: { type: "boolean", default: false },
-    "output-dir": { type: "string" },
-  },
-});
-const source = args["output-dir"] ?? NodePath.join(root, "packages/client/src");
-// The host protocol package prints its OpenAPI document, piped in on stdin.
 const spec: OpenApiDocument = JSON.parse(NodeFs.readFileSync(0, "utf8"));
-const header = [
-  "/* Copyright 2026 Marimo. All rights reserved. */",
-  "// Generated from packages/host-protocol. Do not edit.",
-  "// Regenerate with: pnpm --dir packages/client codegen",
-  "\n",
-].join("\n");
 
 interface Parameter {
   name: string;
@@ -47,15 +33,6 @@ interface Operation {
     content: Record<string, { schema: { $ref: string } }>;
   };
   responses: Record<string, Response>;
-}
-
-/** The last segment of a local `$ref`, such as `EditRequest`. */
-function refName(ref: string | undefined): string {
-  const name = ref?.match(/^#\/components\/\w+\/(\w+)$/)?.[1];
-  if (name === undefined) {
-    throw new Error(`Unsupported reference: ${ref}`);
-  }
-  return name;
 }
 
 /**
@@ -149,7 +126,7 @@ function operationsModule(spec: OpenApiDocument): string {
     extensionMethods,
     ([name, methods]) => `${JSON.stringify(name)}: { ${methods.join(", ")} }`,
   );
-  return `${header}import * as Protocol from "./protocol.ts";
+  return `import * as Protocol from "./protocol.ts";
 import type { bindNotebookExtension } from "./request.ts";
 
 /**
@@ -173,34 +150,12 @@ export function notebookExtensions(bind: ReturnType<typeof bindNotebookExtension
 `;
 }
 
-const temporary = NodeFs.mkdtempSync(
-  NodePath.join(NodeOs.tmpdir(), "marimo-host-protocol-"),
-);
-try {
+async function protocolFiles(temporary: string) {
   const schemas = spec.components?.schemas;
   if (!schemas) {
     throw new Error("Host protocol has no component schemas");
   }
-  const output = NodePath.join(temporary, "protocol.ts");
-  await generate({
-    input: {
-      target: { ...spec, paths: {}, components: { schemas } },
-    },
-    output: {
-      target: NodePath.join(temporary, "operations.ts"),
-      client: "zod",
-      schemas: { path: output, type: "zod", mode: "single" },
-      override: {
-        header: false,
-        zod: {
-          version: 4,
-          generateReusableSchemas: true,
-          dateTimeOptions: { offset: true },
-        },
-      },
-    },
-  });
-  let generated = NodeFs.readFileSync(output, "utf8");
+  let generated = await generateSchemas(spec, temporary);
   // OpenAPI represents any JSON value with {}, which Orval emits as unknown.
   generated = generated.replace(
     /^export const JsonValue = zod\.unknown\(\)/m,
@@ -232,7 +187,7 @@ try {
         if (
           typeof property === "object" &&
           "propertyNames" in property &&
-          NodeUtil.isDeepStrictEqual(property.propertyNames, schemas.CellId)
+          isDeepStrictEqual(property.propertyNames, schemas.CellId)
         ) {
           const keys = new RegExp(
             `(export const ${name} = [^;]*?"${field}": zod\\.record\\()zod\\.string\\(\\)`,
@@ -266,35 +221,17 @@ export type RemovedMessage = zod.input<typeof RemovedMessage>;
 export type RemovedMessageOutput = zod.output<typeof RemovedMessage>;
 `;
   }
-  NodeFs.writeFileSync(output, header + generated);
-  const table = NodePath.join(temporary, "operations-table.ts");
-  NodeFs.writeFileSync(table, operationsModule(spec));
-  NodeChildProcess.execFileSync(
-    NodePath.join(root, "node_modules/.bin/oxfmt"),
-    ["--config", NodePath.join(root, ".oxfmtrc.json"), output, table],
-  );
-  if (!args.check) {
-    NodeFs.mkdirSync(source, { recursive: true });
-  }
-  for (const [generated, name] of [
-    [output, "protocol.ts"],
-    [table, "operations.ts"],
-  ] as const) {
-    const content = NodeFs.readFileSync(generated, "utf8");
-    const destination = NodePath.join(source, name);
-    if (args.check) {
-      if (
-        !NodeFs.existsSync(destination) ||
-        NodeFs.readFileSync(destination, "utf8") !== content
-      ) {
-        throw new Error(
-          `${name} is stale; regenerate with the same feature selection and output directory`,
-        );
-      }
-    } else {
-      NodeFs.writeFileSync(destination, content);
-    }
-  }
-} finally {
-  NodeFs.rmSync(temporary, { recursive: true, force: true });
+  return new Map([
+    ["protocol.ts", generated],
+    ["operations.ts", operationsModule(spec)],
+  ]);
 }
+
+await generateBindings(
+  {
+    source: "packages/host-protocol",
+    command: "codegen",
+    directory: "src",
+  },
+  protocolFiles,
+);
