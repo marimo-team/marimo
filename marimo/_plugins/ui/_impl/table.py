@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import functools
+import json
 from asyncio import CancelledError
 from dataclasses import dataclass
 from typing import (
@@ -251,6 +252,8 @@ class SearchTableArgs:
     filters: FilterGroup | None = None
     limit: int | None = None
     max_columns: int | MaxColumnsNotProvided | None = MAX_COLUMNS_NOT_PROVIDED
+    # Page-relative row indices by source column, only sent on copy.
+    copy_cells: dict[str, list[int]] | None = None
 
 
 CellStyles = dict[RowId, dict[ColumnName, dict[str, Any]]]
@@ -275,7 +278,9 @@ class _TablePage:
 
 
 def serialize_table_page(
-    manager: TableManager[Any], format_mapping: FormatMapping | None
+    manager: TableManager[Any],
+    format_mapping: FormatMapping | None,
+    copy_cells: dict[str, list[int]] | None = None,
 ) -> tuple[str, str | None]:
     if (
         isinstance(manager, NarwhalsTableManager)
@@ -283,19 +288,39 @@ def serialize_table_page(
         and manager._geometry_columns
     ):
         frame = manager.as_frame().to_native()
-        # Use the same materialized page for the visible cells and the clipboard.
+        if copy_cells:
+            import polars as pl
+
+            rows: list[dict[str, str | None]] = [
+                {} for _ in range(frame.height)
+            ]
+            for name, indices in copy_cells.items():
+                info = manager._geometry_columns.get(name)
+                if info is None or not indices:
+                    continue
+                if any(i < 0 or i >= frame.height for i in indices):
+                    raise ValueError("Invalid row index for geometry copy.")
+                values = polars_geometry_cell_values(
+                    frame[name].gather(indices), info, preview=False
+                )
+                for i, value in zip(
+                    indices, pl.select(values).to_series(), strict=True
+                ):
+                    rows[i][name] = value
+            return "[]", json.dumps(rows)
         formatted = get_table_manager(frame).to_json_str(format_mapping)
-        columns = [
-            polars_geometry_cell_values(frame[name], info, preview=False)
-            for name, info in manager._geometry_columns.items()
+        # Omitted cells fall back to their displayed values on the client.
+        ordinary = [
+            name
+            for name in format_mapping or ()
+            if name in frame.columns and name not in manager._geometry_columns
         ]
-        # The clipboard falls back to the displayed value for omitted columns.
         raw = (
-            frame.with_columns(columns)
-            if format_mapping
-            else frame.select(columns)
+            get_table_manager(frame[ordinary]).to_json_str()
+            if ordinary
+            else None
         )
-        return formatted, get_table_manager(raw).to_json_str()
+        return formatted, raw
     formatted = manager.to_json_str(format_mapping)
     raw_data = manager.to_json_str() if format_mapping else None
     return formatted, raw_data
@@ -1915,7 +1940,7 @@ class table(
         try:
             page = self._prepare_page(data, args.page_size)
             formatted_data, raw_data = serialize_table_page(
-                page.manager, self._format_mapping
+                page.manager, self._format_mapping, args.copy_cells
             )
         except BaseException as e:
             # Translate native panics so they do not crash the kernel.

@@ -3,8 +3,9 @@
 import type { Cell, Table } from "@tanstack/react-table";
 import { atom } from "jotai";
 import { copyToClipboard } from "@/utils/copy";
+import { Logger } from "@/utils/Logger";
 import { createReducerAndAtoms } from "@/utils/createReducer";
-import { getCellsBetween, getCellValues } from "./utils";
+import { getCellsBetween, getCellValues, loadSelectedGeometry } from "./utils";
 
 export interface SelectedCell {
   rowId: string;
@@ -167,8 +168,22 @@ const {
       return state;
     }
 
-    const { text, html } = getCellValues(table, state.selectedCells);
-    copyToClipboard(text, html);
+    const pending = loadSelectedGeometry(table, state.selectedCells);
+    if (pending) {
+      void pending
+        .then((rows) => {
+          const { text, html } = getCellValues(
+            table,
+            state.selectedCells,
+            rows,
+          );
+          return copyToClipboard(text, html);
+        })
+        .catch((error) => Logger.error("Failed to copy selected cells", error));
+    } else {
+      const { text, html } = getCellValues(table, state.selectedCells);
+      void copyToClipboard(text, html);
+    }
     onCopyComplete();
 
     return {

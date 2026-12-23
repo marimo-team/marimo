@@ -50,6 +50,7 @@ import {
   type ColumnName,
   type DataTableSelection,
   type FieldTypesWithExternalType,
+  type LoadGeometry,
   TOO_MANY_ROWS,
   type TooManyRows,
   toFieldTypes,
@@ -139,6 +140,8 @@ export type PreviewColumn = (opts: { column: string }) => Promise<{
 
 export interface GetRowResult {
   rows: unknown[];
+  rawRows?: unknown[];
+  loadGeometry?: LoadGeometry;
 }
 
 const maybeNumber = z.union([z.number(), z.nan(), z.string()]).nullable();
@@ -229,6 +232,7 @@ type DataTableFunctions = {
     filters?: FilterGroupType;
     page_number: number;
     page_size: number;
+    copy_cells?: Record<string, number[]>;
     max_columns?: number | null;
   }) => Promise<{
     data: TableData<T>;
@@ -339,6 +343,9 @@ export const DataTablePlugin = createPlugin<S>("marimo-table")
           filters: FilterGroupSchema.optional(),
           page_number: z.number(),
           page_size: z.number(),
+          copy_cells: z
+            .record(z.string(), z.array(z.number().int().nonnegative()))
+            .optional(),
           max_columns: z.number().nullable().optional(),
         }),
       )
@@ -712,28 +719,54 @@ export const LoadingDataTableComponent = memo(
     const sizeBytesIsLoading =
       !!policy && props.showDownload && sizeBytesPending;
 
-    const getRow = useCallback(
-      async (rowId: number) => {
-        const sortArgs =
-          sorting.length > 0
-            ? sorting.map((s) => ({ by: s.id, descending: s.desc }))
-            : undefined;
-
-        const result = await search<T>({
-          page_number: rowId,
-          page_size: 1,
-          sort: sortArgs,
+    const searchPage = useCallback(
+      (page: PaginationState, copyCells?: Record<string, number[]>) =>
+        search<T>({
+          page_number: page.pageIndex,
+          page_size: page.pageSize,
+          sort:
+            sorting.length > 0
+              ? sorting.map((s) => ({ by: s.id, descending: s.desc }))
+              : undefined,
           query: searchQuery,
           filters: filtersToFilterGroup(filters),
-          // Do not clamp number of columns since we are viewing a single row
           max_columns: null,
-        });
-        const loadedData = await loadTableData(result.data, outputCell);
-        return {
-          rows: loadedData,
+          copy_cells: copyCells,
+        }),
+      [search, sorting, filters, searchQuery],
+    );
+
+    const geometryLoader = useCallback(
+      (page: PaginationState): LoadGeometry | undefined => {
+        if (isStaticNotebook()) {
+          return undefined;
+        }
+        return async (cells) => {
+          const result = await searchPage(page, cells);
+          return result.raw_data
+            ? loadTableData(result.raw_data, outputCell)
+            : [];
         };
       },
-      [search, sorting, filters, searchQuery, outputCell],
+      [searchPage, outputCell],
+    );
+
+    const getRow = useCallback(
+      async (rowId: number) => {
+        const page = { pageIndex: rowId, pageSize: 1 };
+        const result = await searchPage(page);
+        const [rows, rawRows] = await loadTableAndRawData(
+          result.data,
+          result.raw_data,
+          outputCell,
+        );
+        return {
+          rows,
+          rawRows,
+          loadGeometry: geometryLoader(page),
+        };
+      },
+      [searchPage, geometryLoader, outputCell],
     );
 
     const [previousTotalRows, setPreviousTotalRows] = useState(data?.totalRows);
@@ -814,6 +847,7 @@ export const LoadingDataTableComponent = memo(
         data={data?.rows ?? Arrays.EMPTY}
         alwaysSanitizeHtml={data?.alwaysSanitizeHtml ?? true}
         rawData={data?.rawRows}
+        loadGeometry={geometryLoader(paginationState)}
         columnSummaries={columnSummaries}
         sorting={sorting}
         setSorting={handleSortingChange}
@@ -875,6 +909,7 @@ const DataTableComponent = ({
   data,
   alwaysSanitizeHtml,
   rawData,
+  loadGeometry,
   totalRows,
   hasNextPage,
   sizeBytes,
@@ -932,6 +967,7 @@ const DataTableComponent = ({
     data: unknown[];
     alwaysSanitizeHtml: boolean;
     rawData?: unknown[];
+    loadGeometry?: LoadGeometry;
     columnSummaries?: ColumnSummaries;
     getRow: (rowIdx: number) => Promise<GetRowResult>;
     sizeBytes?: number | null;
@@ -1213,6 +1249,7 @@ const DataTableComponent = ({
           <DataTable
             data={data}
             rawData={rawData}
+            loadGeometry={loadGeometry}
             columns={columns}
             className={className}
             maxHeight={maxHeight}

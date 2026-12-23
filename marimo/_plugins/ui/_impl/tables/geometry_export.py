@@ -493,6 +493,17 @@ def _arrow_geometry_rejection(
     return None
 
 
+def supports_native_parquet(manager: TableManager[Any]) -> bool:
+    """Check whether the Polars fallback is available for the effective rows."""
+    if (
+        not isinstance(manager, NarwhalsTableManager)
+        or not manager.data.implementation.is_polars()
+    ):
+        return False
+    fallback = get_export_metadata(manager).formats.get("native_parquet")
+    return fallback is not None and fallback.available
+
+
 def has_geometry_columns(manager: TableManager[Any]) -> bool:
     """Check geometry declarations without inspecting rows.
 
@@ -1224,6 +1235,8 @@ def _prepare_polars_export(
 ) -> TableManager[Any]:
     import polars as pl
 
+    from marimo._plugins.ui._impl.tables.utils import get_table_manager
+
     native = manager.as_frame().to_native()
     columns: list[pl.Series] = []
     for name, info in geometry_columns.items():
@@ -1238,7 +1251,7 @@ def _prepare_polars_export(
         if info.encoding == "wkb":
             values = values.bin.encode("hex")
         columns.append(values)
-    return _with_native_data(manager, native.with_columns(columns))
+    return get_table_manager(native.with_columns(columns))
 
 
 def _prepare_pandas_export(

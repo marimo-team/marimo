@@ -83,6 +83,7 @@ type PluginFunctions = {
     filters?: FilterGroupType;
     page_number: number;
     page_size: number;
+    copy_cells?: Record<string, number[]>;
   }) => Promise<{
     data: TableData<T>;
     raw_data?: string | null;
@@ -153,6 +154,9 @@ export const DataFramePlugin = createPlugin<S>("marimo-dataframe")
           filters: FilterGroupSchema.optional(),
           page_number: z.number(),
           page_size: z.number(),
+          copy_cells: z
+            .record(z.string(), z.array(z.number().int().nonnegative()))
+            .optional(),
         }),
       )
       .output(

@@ -109,6 +109,7 @@ function createMockTable(): Table<T> {
   ];
 
   const table = {
+    options: {},
     getRowModel: () => ({ rows }),
     getRow: (rowId: string) => rows.find((row) => row.id === rowId),
   } as unknown as Table<T>;

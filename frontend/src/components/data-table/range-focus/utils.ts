@@ -10,6 +10,29 @@ export interface CellValuesResult {
   html: string | undefined;
 }
 
+export function loadSelectedGeometry<TData>(
+  table: Table<TData>,
+  cellIds: Iterable<string>,
+): Promise<unknown[]> | undefined {
+  const load = table.options.meta?.loadGeometry;
+  if (!load) {
+    return;
+  }
+  const cells = new Map<string, number[]>();
+  for (const cellId of cellIds) {
+    const { rowId, columnId } = getRowAndColumnId(cellId);
+    const meta = table.getColumn(columnId)?.columnDef.meta;
+    if (meta?.dataType !== "geometry") {
+      continue;
+    }
+    const name = meta.sourceName ?? columnId;
+    const indices = cells.get(name) ?? [];
+    indices.push(table.getRow(rowId).index);
+    cells.set(name, indices);
+  }
+  return cells.size > 0 ? load(Object.fromEntries(cells)) : undefined;
+}
+
 /**
  * Get the values of the selected cells, preferring raw (unformatted) values
  * for plain text. If any cell contains HTML (e.g. a hyperlink), also builds
@@ -18,6 +41,7 @@ export interface CellValuesResult {
 export function getCellValues<TData>(
   table: Table<TData>,
   selectedCellIds: Set<string>,
+  geometryRows?: unknown[],
 ): CellValuesResult {
   const rows = new Map<string, { text: string; html?: string }[]>();
   let hasHtml = false;
@@ -34,7 +58,7 @@ export function getCellValues<TData>(
       continue;
     }
 
-    const rawValue = getRawValue(table, row.index, columnId);
+    const rawValue = getRawValue(table, row.index, columnId, geometryRows);
     const { text, html } = getClipboardContent(
       rawValue,
       row.getValue(columnId),
@@ -111,6 +135,9 @@ export function getNumericValuesFromSelectedCells<TData>(
       continue;
     }
 
+    if (table.getColumn(columnId)?.columnDef.meta?.dataType === "geometry") {
+      continue;
+    }
     const value =
       getRawValue(table, row.index, columnId) ?? row.getValue(columnId);
 

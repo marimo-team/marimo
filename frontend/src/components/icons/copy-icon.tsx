@@ -9,7 +9,7 @@ import { Tooltip } from "../ui/tooltip";
 import { toast } from "../ui/use-toast";
 
 interface Props {
-  value: string | ((event: React.MouseEvent) => string);
+  value: string | ((event: React.MouseEvent) => string | Promise<string>);
   className?: string;
   buttonClassName?: string;
   tooltip?: React.ReactNode | false;
@@ -37,7 +37,9 @@ export const CopyClipboardIcon: React.FC<Props> = ({
 
   const handleCopy = Events.stopPropagation(async (event: React.MouseEvent) => {
     const valueToCopy = typeof value === "function" ? value(event) : value;
-    await copyToClipboard(valueToCopy).then(() => {
+    await copyToClipboard(
+      typeof valueToCopy === "string" ? valueToCopy : await valueToCopy,
+    ).then(() => {
       setIsCopied(true);
       if (toastTitle) {
         toast({ title: toastTitle });

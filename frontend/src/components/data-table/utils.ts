@@ -327,13 +327,17 @@ export function getRawValue<TData>(
   table: Table<TData>,
   rowIndex: number,
   columnId: string,
+  geometryRows?: unknown[],
 ): unknown {
-  const rawData = table.options.meta?.rawData;
-  if (rawData) {
-    const rawRow = rawData[rowIndex];
-    if (isRecord(rawRow)) {
-      return rawRow[columnId];
-    }
+  const column = table.getColumn(columnId);
+  const key = column?.columnDef.meta?.sourceName ?? columnId;
+  const geometry = geometryRows?.[rowIndex];
+  if (isRecord(geometry) && Object.hasOwn(geometry, key)) {
+    return geometry[key];
   }
-  return undefined;
+  const rawRow = table.options.meta?.rawData?.[rowIndex];
+  if (!isRecord(rawRow)) {
+    return undefined;
+  }
+  return column?.accessorFn ? column.accessorFn(rawRow, rowIndex) : rawRow[key];
 }

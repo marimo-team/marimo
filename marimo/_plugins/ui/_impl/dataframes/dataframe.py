@@ -345,7 +345,9 @@ class dataframe(UIElement[dict[str, Any], DataFrameType]):
         # Save the manager to be used for selection
         try:
             data, raw_data = serialize_table_page(
-                result.take(args.page_size, offset), self._format_mapping
+                result.take(args.page_size, offset),
+                self._format_mapping,
+                args.copy_cells,
             )
         except BaseException as e:
             # Catch and re-raise the error as a non-BaseException

@@ -6,6 +6,7 @@ import type { DataType } from "@/core/kernel/messages";
 declare module "@tanstack/react-table" {
   //allows us to define custom properties for our columns
   interface ColumnMeta<TData extends RowData, TValue> {
+    sourceName?: string;
     rowHeader?: boolean;
     /** Normalized marimo type used for backend-independent UI behavior. */
     dataType?: DataType;

@@ -1,11 +1,16 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import { type Cell, createTable, getCoreRowModel } from "@tanstack/react-table";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useRef } from "react";
 import { expect, it, vi } from "vitest";
 import { SetupMocks } from "@/__mocks__/common";
 import { DataTableContextMenu } from "../context-menu";
+import { copyToClipboard } from "@/utils/copy";
+
+vi.mock("@/utils/copy", () => ({
+  copyToClipboard: vi.fn().mockResolvedValue(undefined),
+}));
 
 SetupMocks.resizeObserver();
 
@@ -107,6 +112,38 @@ it("filters the latest right-clicked cell when the menu is already open", () => 
       value: { type: "text", operator: "equals", text: "second" },
     },
   ]);
+});
+
+it("loads the source column for Copy cell on unnamed geometry", async () => {
+  const loadGeometry = vi.fn().mockResolvedValue([{}, { "": "0101" }]);
+  const table = createTable({
+    data: rows,
+    columns: [
+      {
+        id: "__m_column__0",
+        accessorFn: (row) => row.value,
+        meta: { sourceName: "", dataType: "geometry" },
+      },
+    ],
+    meta: { loadGeometry },
+    locale: "en-US",
+    getCoreRowModel: getCoreRowModel(),
+    state: {},
+    onStateChange: () => undefined,
+    renderFallbackValue: null,
+  });
+  render(
+    <Harness
+      cells={table.getRowModel().rows.map((row) => row.getAllCells()[0])}
+    />,
+  );
+  fireEvent.contextMenu(screen.getByText("second"));
+  expect(loadGeometry).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Copy cell" }));
+  await waitFor(() =>
+    expect(copyToClipboard).toHaveBeenCalledWith("0101", undefined),
+  );
+  expect(loadGeometry).toHaveBeenCalledExactlyOnceWith({ "": [1] });
 });
 
 it("does not reuse a previous cell after the menu closes", () => {

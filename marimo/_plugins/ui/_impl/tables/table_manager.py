@@ -172,37 +172,44 @@ class TableManager(abc.ABC, Generic[T]):
         """Estimate download size by extrapolating from a head sample.
 
         The frontend checks sizes before the user chooses a format. Use
-        ASCII-escaped JSON for the estimate, or ordinary Parquet for geometry
-        without a text encoding.
+        ASCII-escaped JSON and include ordinary Parquet when it is offered
+        as a geometry fallback. Use the larger estimate.
 
         Returns the exact size when the table fits within `sample_rows`,
         otherwise scales the sample size by `total_rows / sample_rows`.
         Returns `None` if serialization fails.
         """
         total_rows = self.get_num_rows(force=True) or 0
-        if total_rows == 0:
-            return 0
         n = min(total_rows, sample_rows)
         try:
             from marimo._plugins.ui._impl.tables.geometry_export import (
                 GeometryExportError,
-                get_export_metadata,
                 prepare_geometry_text_export,
+                supports_native_parquet,
             )
 
+            if total_rows == 0:
+                return (
+                    len(self.to_parquet())
+                    if supports_native_parquet(self)
+                    else 0
+                )
             sample = self.take(n, 0)
+            parquet_size = (
+                len(sample.to_parquet())
+                if supports_native_parquet(sample)
+                else None
+            )
             try:
                 text = prepare_geometry_text_export(sample)
             except GeometryExportError:
-                fallback = get_export_metadata(sample).formats.get(
-                    "native_parquet"
-                )
-                if fallback is None or not fallback.available:
+                if parquet_size is None:
                     return None
-                sample_bytes = len(sample.to_parquet())
+                sample_bytes = parquet_size
             else:
-                sample_bytes = len(
-                    text.to_json(strict_json=True, ensure_ascii=True)
+                sample_bytes = max(
+                    len(text.to_json(strict_json=True, ensure_ascii=True)),
+                    parquet_size or 0,
                 )
         except Exception:
             return None

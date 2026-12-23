@@ -1,12 +1,13 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SELECT_COLUMN_ID } from "../../types";
 import {
   countDataCellsInSelection,
   getCellsBetween,
   getCellValues,
   getNumericValuesFromSelectedCells,
+  loadSelectedGeometry,
 } from "../utils";
 import {
   createMockCell,
@@ -17,6 +18,28 @@ import {
 } from "./test-utils";
 
 describe("getCellValues", () => {
+  it("loads unnamed WKB only for copy and excludes it from numeric stats", async () => {
+    const hex = "010100000000000000000000000000000000000000";
+    const id = "__m_column__0";
+    const row = createMockRow("0", [
+      createMockCell(`0_${id}`, "<geometry, 21 B>"),
+      createMockCell("0_n", 12),
+    ]);
+    const column = createMockColumn(id);
+    column.columnDef.meta = { dataType: "geometry", sourceName: "" };
+    const table = createMockTable([row], [column, createMockColumn("n")]);
+    const loadGeometry = vi.fn().mockResolvedValue([{ "": hex }]);
+    table.options.meta = { loadGeometry };
+    const selection = new Set([`0_${id}`, "0_n"]);
+    expect(loadSelectedGeometry(table, ["0_n"])).toBeUndefined();
+    expect(loadGeometry).not.toHaveBeenCalled();
+    const rows = await loadSelectedGeometry(table, selection);
+    expect(loadGeometry).toHaveBeenCalledExactlyOnceWith({ "": [0] });
+    expect(getCellValues(table, selection, rows).text).toBe(`${hex}\t12`);
+    table.options.meta.rawData = rows;
+    expect(getNumericValuesFromSelectedCells(table, selection)).toEqual([12]);
+  });
+
   it("should return empty string for empty selection", () => {
     const mockTable = createMockTable([], []);
     const result = getCellValues(mockTable, new Set());

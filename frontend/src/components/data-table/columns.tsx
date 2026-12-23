@@ -330,6 +330,7 @@ export function generateColumns<T>({
     enableSorting: !!key && getMeta(key).dataType !== "geometry",
     meta: {
       ...getMeta(key),
+      sourceName: key,
       width: columnWidths?.[key],
     },
     // size seeds the width before measurement; minSize/maxSize pin

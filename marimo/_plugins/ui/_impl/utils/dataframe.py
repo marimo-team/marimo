@@ -12,10 +12,10 @@ from marimo._output.mime import MIME
 from marimo._plugins.core.web_component import JSONType
 from marimo._plugins.ui._impl.tables.geometry_export import (
     GeometryExportError,
-    get_export_metadata,
     prepare_geometry_text_export,
     serialize_geojson,
     serialize_geoparquet,
+    supports_native_parquet,
 )
 from marimo._plugins.ui._impl.tables.selection import INDEX_COLUMN_NAME
 from marimo._plugins.ui._impl.tables.table_manager import TableManager
@@ -218,14 +218,10 @@ def download_as(
 
     artifact = None
     if native_parquet:
-        eligibility = get_export_metadata(manager).formats.get(
-            "native_parquet"
-        )
         if (
             ext != "parquet"
             or geometry_column is not None
-            or eligibility is None
-            or not eligibility.available
+            or not supports_native_parquet(manager)
         ):
             raise GeometryExportError(
                 "unsupported_representation",

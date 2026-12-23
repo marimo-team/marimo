@@ -1824,30 +1824,75 @@ def test_polars_geometry_page_separates_preview_and_copy(
     )
     assert preview["polygon"].endswith("...")
     assert preview["wkb"] == "<geometry, 21 B>"
-    assert page.raw_data is not None
-    (raw,) = json.loads(page.raw_data)
-    assert raw["polygon"] == raw["wkt"] == source["wkt"].ext.storage()[0]
-    assert raw["wkb"] == fixtures.WKB_POINT_1_2.hex()
     if formatted:
         assert preview["id"] == "row 1"
-        assert raw["id"] == 1
+        assert page.raw_data is not None
+        assert json.loads(page.raw_data) == [{"id": 1}]
     else:
-        assert "id" not in raw
+        assert page.raw_data is None
+    copy = table._search(
+        SearchTableArgs(
+            page_size=2,
+            page_number=0,
+            copy_cells={"wkb": [0], "polygon": [0], "wkt": [1]},
+        )
+    )
+    assert copy.raw_data is not None
+    assert json.loads(copy.raw_data) == [
+        {
+            "wkb": fixtures.WKB_POINT_1_2.hex(),
+            "polygon": source["wkt"].ext.storage()[0],
+        },
+        {"wkt": None},
+    ]
 
 
 @pytest.mark.requires("geopolars")
 def test_dataframe_copies_geometry_on_initial_and_later_pages() -> None:
     from tests._plugins.ui._impl.tables import geometry_fixtures as fixtures
 
-    subject = ui.dataframe(fixtures.geopolars_frame(), page_size=1)
-    initial = subject._get_dataframe(EmptyArgs())
-    assert initial.raw_data is not None
-    assert (
-        json.loads(initial.raw_data)[0]["wkb"] == fixtures.WKB_POINT_1_2.hex()
+    subject = ui.dataframe(
+        fixtures.geopolars_frame().rename({"wkb": ""}), page_size=1
     )
-    page = subject._search(SearchTableArgs(page_size=1, page_number=1))
-    assert page.raw_data is not None
-    assert json.loads(page.raw_data)[0]["wkb"] is None
+    initial = subject._get_dataframe(EmptyArgs())
+    assert initial.raw_data is None
+    for i, value in enumerate([fixtures.WKB_POINT_1_2.hex(), None]):
+        page = subject._search(
+            SearchTableArgs(page_size=1, page_number=i, copy_cells={"": [0]})
+        )
+        assert page.raw_data is not None
+        assert json.loads(page.raw_data) == [{"": value}]
+
+
+@pytest.mark.requires("geopolars")
+def test_wrapped_polars_geometry_download_uses_strict_json() -> None:
+    import narwhals.stable.v2 as nw
+    import polars as pl
+
+    from tests._plugins.ui._impl.tables import geometry_fixtures as fixtures
+
+    frame = (
+        fixtures.geopolars_frame()
+        .select("point")
+        .with_columns(pl.lit(float("nan")).alias("value"))
+    )
+    table = ui.table(nw.from_native(frame), selection=None)
+    assert _download_text_rows(table, "json")[0] == {
+        "point": "POINT(1 2)",
+        "value": None,
+    }
+
+
+@pytest.mark.requires("geopolars")
+@pytest.mark.parametrize("count", [0, 1])
+def test_polars_geometry_size_includes_parquet_overhead(count: int) -> None:
+    import geopolars as geo
+    import polars as pl
+
+    frame = pl.DataFrame({"g": [None] * count}, schema={"g": geo.Wkt()})
+    manager = get_table_manager(frame)
+    with patch.object(DependencyManager.geopandas, "has", return_value=False):
+        assert manager.estimate_size_bytes() == len(manager.to_parquet())
 
 
 @pytest.mark.requires("geopandas")
