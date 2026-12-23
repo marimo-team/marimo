@@ -102,6 +102,7 @@ export interface RawBridge {
     request: ExportAsMarkdownRequest,
   ): Promise<ExportedFile<string>>;
   export_script(request: ExportAsScriptRequest): Promise<ExportedFile<string>>;
+  export_notebook_source(notebookId: string): Promise<ExportedFile<string>>;
 }
 
 export type BridgePayload<T extends keyof RawBridge> = T extends keyof RawBridge

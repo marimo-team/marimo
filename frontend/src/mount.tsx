@@ -104,12 +104,12 @@ export function mount(options: unknown, el: Element): Error | undefined {
     }
 
     // Init store
-    initStore(options);
+    const { sourceExportParentOrigin } = initStore(options);
 
     root.render(
       <Provider store={store}>
         <ThemeProvider>
-          <MarimoApp />
+          <MarimoApp sourceExportParentOrigin={sourceExportParentOrigin} />
         </ThemeProvider>
       </Provider>,
     );
@@ -201,6 +201,8 @@ const mountOptionsSchema = z.object({
       }
       return val;
     }),
+  /** The parent origin authorized to export source from a WASM editor. */
+  sourceExportParentOrigin: z.string().nullish(),
   /**
    * marimo config
    */
@@ -381,6 +383,9 @@ function initStore(options: unknown) {
       cellRuntime: { ...state.cellRuntime, ...cellRuntime },
     }));
   }
+  return {
+    sourceExportParentOrigin: parsedOptions.data.sourceExportParentOrigin,
+  };
 }
 
 /**

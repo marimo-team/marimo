@@ -58,7 +58,9 @@ export function preloadPage(mode: string) {
 /**
  * The root component of the Marimo app.
  */
-export const MarimoApp: React.FC = memo(() => {
+export const MarimoApp: React.FC<{
+  sourceExportParentOrigin?: string | null;
+}> = memo(({ sourceExportParentOrigin }) => {
   useFullScreenClass();
   const [userConfig] = useResolvedMarimoConfig();
   const appConfig = useAppConfig();
@@ -76,7 +78,11 @@ export const MarimoApp: React.FC = memo(() => {
       return <LazyRunPage.NonSuspendingComponent appConfig={appConfig} />;
     }
     return (
-      <LazyEditPage.Component userConfig={userConfig} appConfig={appConfig} />
+      <LazyEditPage.Component
+        userConfig={userConfig}
+        appConfig={appConfig}
+        sourceExportParentOrigin={sourceExportParentOrigin}
+      />
     );
   };
 
