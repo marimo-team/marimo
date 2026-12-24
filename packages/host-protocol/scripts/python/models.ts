@@ -543,6 +543,7 @@ export function models(
 # Generated from packages/host-protocol.
 # Regenerate with \`${options.command}\`.
 # ruff: noqa: TC003 - msgspec resolves annotations at runtime
+"""Python types for the marimo host protocol."""
 
 from __future__ import annotations
 

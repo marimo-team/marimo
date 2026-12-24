@@ -95,7 +95,9 @@ ${cases.join("\n")}
     assert_never(call)
 `;
   const uses = (name: string) =>
-    new RegExp(`(?<![.\\w])${name}\\b`).test(source);
+    new RegExp(`(?<![.\\w])${name}\\b`).test(
+      portable.has(name) ? body : source,
+    );
   const imports = (module: string, candidates: ReadonlyArray<string>) => {
     const needed = candidates.filter(uses);
     return needed.length ? [`from ${module} import ${needed.join(", ")}`] : [];
@@ -104,24 +106,18 @@ ${cases.join("\n")}
 # AUTO-GENERATED FILE — DO NOT EDIT.
 # Regenerate with \`${command}\`.
 # ruff: noqa: TC003 - msgspec resolves annotations at runtime
-"""Python bindings for the \`${extension.name}\` notebook extension.
-
-Each operation defines a \`Call\` type for its decoded request and a
-\`Result\` type for its handler's response. The host uses \`event\`
-to publish the extension's record and \`handle\` to dispatch a call to
-the handlers for one notebook.
-"""
+"""Python bindings for the \`${extension.name}\` notebook extension."""
 
 from __future__ import annotations
 
 from datetime import datetime
-${imports("typing", ["TYPE_CHECKING", "Annotated", "Any", "Final", "Literal", "Never", "NewType", "Protocol", "TypeAlias", "TypeVar", "assert_never"]).join("\n")}
+${imports("typing", ["TYPE_CHECKING", "Annotated", "Any", "ClassVar", "Literal", "Never", "NewType", "Protocol", "TypeAlias", "TypeVar", "assert_never"]).join("\n")}
 
 import msgspec
 ${imports("msgspec", ["UNSET", "Meta", "Struct", "UnsetType"]).join("\n")}
 
 from marimo._core import protocol, result
-${[...imports("marimo._core.protocol", [...portable].toSorted()), ...imports("marimo._core.protocol.api", ["CommonProblem", "MutationProblem"])].join("\n")}
+${[...imports("marimo._core.protocol", [...portable].toSorted()), ...imports("marimo._core.protocol.api", ["CommonProblem", "MutationProblem", "Responses"])].join("\n")}
 from marimo._core.stream import ExtensionEvent
 
 ${source}`;
