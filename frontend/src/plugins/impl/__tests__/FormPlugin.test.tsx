@@ -1,10 +1,64 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
-import { FormWrapper } from "../FormPlugin";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { uiElementId } from "@/__tests__/branded";
+import { UI_ELEMENT_REGISTRY } from "@/core/dom/uiregistry";
+import { DictPlugin } from "../DictPlugin";
+import { FormPlugin, FormWrapper } from "../FormPlugin";
 
 describe("FormPlugin", () => {
+  it("includes a saved child value in the next submission without echoing it", () => {
+    function register(name: string, value: unknown) {
+      const id = uiElementId(name);
+      const wrapper = document.createElement("marimo-ui-element");
+      wrapper.setAttribute("object-id", id);
+      const host = document.createElement("div");
+      wrapper.append(host);
+      document.body.append(wrapper);
+      UI_ELEMENT_REGISTRY.set(id, value);
+      UI_ELEMENT_REGISTRY.registerInstance(id, host);
+      onTestFinished(() => {
+        wrapper.remove();
+        UI_ELEMENT_REGISTRY.entries.delete(id);
+      });
+      return { id, host };
+    }
+    const child = register("cell-0", 1);
+    const dict = register("cell-1", { size: 1, color: "red" });
+    const edit = vi.fn();
+    const submit = vi.fn();
+    render(
+      new DictPlugin().render({
+        host: dict.host,
+        data: { label: null, elementIds: { [child.id]: "size" } },
+        functions: {},
+        value: null,
+        setValue: edit,
+      }),
+    );
+    render(
+      FormPlugin.render({
+        host: document.createElement("div"),
+        data: FormPlugin.validator.parse({ label: null, elementId: dict.id }),
+        functions: { validate: vi.fn() },
+        value: null,
+        setValue: submit,
+      }),
+    );
+    act(() => UI_ELEMENT_REGISTRY.syncModelValue(child.id, 3));
+    expect(edit).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+    expect(submit).toHaveBeenCalledWith({ size: 3, color: "red" });
+  });
+
   it("submits the form on Ctrl+Enter and calls setValue", async () => {
     const setValue = vi.fn();
     const validate = vi.fn().mockResolvedValue(null);

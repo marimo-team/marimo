@@ -305,9 +305,11 @@ export const MockExecutions = {
     const documentAtom = atom<Document | null>(document);
     const replica = {
       attachmentsAtom: atom([]),
+      subscribeModelMessages: () => () => undefined,
       connect: () => () => undefined,
       reconnect: () => Promise.resolve(),
       ...current,
+      modelsAtom: atom(new Map<Protocol.ModelId, Protocol.Model>()),
       // Settable, so a test can close the connection or give the replica a
       // backend to command.
       connectionAtom: atom<ConnectionStatus>({ state: ConnectionState.OPEN }),

@@ -1,5 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import { dequal } from "dequal";
 import { Logger } from "@/utils/Logger";
 import type { CellId, UIElementId } from "../cells/ids";
 import {
@@ -33,6 +34,28 @@ interface UIElementEntry {
   // elements synchronized by a UIElement (in the DOM, each
   // <marimo-ui-element>'s first child)
   elements: Set<HTMLElement>;
+}
+
+function updateViews(
+  entry: UIElementEntry,
+  value: ValueType,
+  {
+    initiator,
+    notifyParents = false,
+  }: { initiator?: HTMLElement; notifyParents?: boolean } = {},
+) {
+  entry.value = value;
+  for (const element of entry.elements) {
+    if (element !== initiator) {
+      element.dispatchEvent(
+        MarimoValueUpdateEvent.create({
+          bubbles: notifyParents,
+          composed: true,
+          detail: { value, element },
+        }),
+      );
+    }
+  }
 }
 
 /* UIElementRegistry
@@ -152,6 +175,15 @@ export class UIElementRegistry {
     return entry === undefined ? undefined : entry.value;
   }
 
+  /** Update parent drafts and mounted views without sending a saved value back to Python. */
+  public syncModelValue(objectId: UIElementId, value: ValueType): void {
+    const entry = this.entries.get(objectId);
+    if (!entry || dequal(entry.value, value)) {
+      return;
+    }
+    updateViews(entry, value, { notifyParents: true });
+  }
+
   public broadcastMessage(
     objectId: UIElementId,
     message: unknown,
@@ -166,16 +198,7 @@ export class UIElementRegistry {
     // Kernel-initiated value update — push into DOM elements without
     // dispatching MarimoValueReadyEvent to avoid a round-trip.
     if (isUIValueUpdateMessage(message)) {
-      entry.value = message.value;
-      entry.elements.forEach((element) => {
-        element.dispatchEvent(
-          MarimoValueUpdateEvent.create({
-            bubbles: false,
-            composed: true,
-            detail: { value: message.value, element: element },
-          }),
-        );
-      });
+      updateViews(entry, message.value);
       return;
     }
 
@@ -213,18 +236,7 @@ export class UIElementRegistry {
     if (entry === undefined) {
       Logger.warn("UIElementRegistry missing entry", objectId);
     } else {
-      entry.value = value;
-      entry.elements.forEach((element) => {
-        if (element !== initiator) {
-          element.dispatchEvent(
-            MarimoValueUpdateEvent.create({
-              bubbles: false, // only the intended target gets the message
-              composed: true,
-              detail: { value: value, element: element },
-            }),
-          );
-        }
-      });
+      updateViews(entry, value, { initiator });
 
       document.dispatchEvent(
         MarimoValueReadyEvent.create({

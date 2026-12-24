@@ -5,13 +5,9 @@ import { type JSX, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { UIElementId } from "@/core/cells/ids";
-import {
-  MarimoValueInputEvent,
-  type MarimoValueInputEventType,
-} from "@/core/dom/events";
 import { UI_ELEMENT_REGISTRY } from "@/core/dom/uiregistry";
 import { Button } from "../../components/ui/button";
-import { getUIElementObjectId, isUIElement } from "../../core/dom/ui-element";
+import { isUIElement, subscribeToChildValues } from "../../core/dom/ui-element";
 import { cn } from "../../utils/cn";
 import { createPlugin } from "../core/builder";
 import { renderHTML } from "../core/RenderHTML";
@@ -234,22 +230,12 @@ const Form = ({
   }
 
   useEffect(() => {
-    // Spy on when the plugin generates an event (MarimoValueInputEvent)
-    const handleUpdate = (e: MarimoValueInputEventType) => {
-      const target = e.detail.element;
-      if (target === null || !(target instanceof Node)) {
-        return;
+    return subscribeToChildValues((id, next) => {
+      if (id === elementId) {
+        setInternalValue(next);
       }
-      const objectId = getUIElementObjectId(target);
-      if (objectId === elementId) {
-        setInternalValue(e.detail.value);
-      }
-    };
-    document.addEventListener(MarimoValueInputEvent.TYPE, handleUpdate);
-    return () => {
-      document.removeEventListener(MarimoValueInputEvent.TYPE, handleUpdate);
-    };
-  }, [elementId, setValue]);
+    });
+  }, [elementId]);
 
   return (
     <FormWrapper<T>

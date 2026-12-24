@@ -7,6 +7,8 @@ import { defineCustomElement } from "./defineCustomElement";
 import {
   MarimoValueInputEvent,
   type MarimoValueInputEventType,
+  MarimoValueUpdateEvent,
+  type MarimoValueUpdateEventType,
 } from "./events";
 import { RANDOM_ID_ATTR } from "./ui-element-constants";
 import { UI_ELEMENT_REGISTRY } from "./uiregistry";
@@ -243,6 +245,38 @@ export function getUIElementObjectId(target: HTMLElement): UIElementId | null {
   }
 
   return null;
+}
+
+/** Containers observe local edits and values already saved by the kernel. */
+export function subscribeToChildValues(
+  listener: (
+    id: UIElementId,
+    value: unknown,
+    source: "input" | "model",
+  ) => void,
+) {
+  const handleUpdate = (
+    event: MarimoValueInputEventType | MarimoValueUpdateEventType,
+  ) => {
+    const { element, value } = event.detail;
+    if (!(element instanceof Node)) {
+      return;
+    }
+    const id = getUIElementObjectId(element);
+    if (id !== null) {
+      listener(
+        id,
+        value,
+        event.type === MarimoValueInputEvent.TYPE ? "input" : "model",
+      );
+    }
+  };
+  document.addEventListener(MarimoValueInputEvent.TYPE, handleUpdate);
+  document.addEventListener(MarimoValueUpdateEvent.TYPE, handleUpdate);
+  return () => {
+    document.removeEventListener(MarimoValueInputEvent.TYPE, handleUpdate);
+    document.removeEventListener(MarimoValueUpdateEvent.TYPE, handleUpdate);
+  };
 }
 
 export function isUIElement(target: HTMLElement): target is IUIElement {
