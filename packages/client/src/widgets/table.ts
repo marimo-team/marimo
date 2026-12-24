@@ -145,6 +145,38 @@ export const FilterGroup: zod.ZodType<FilterGroup, FilterGroup> = zod
 /** A logical combination of conditions and nested groups. */
 export type FilterGroupOutput = zod.output<typeof FilterGroup>;
 
+export const getRowIdsResponseErrorDefault = null;
+
+const GetRowIdsResponseShape = {
+  /** Zero-based source positions. Empty on error or when all_rows is true. */
+  row_ids: zod
+    .array(zod.int())
+    .describe(
+      "Zero-based source positions. Empty on error or when all_rows is true.",
+    ),
+  /** If all rows match, row_ids is empty and this flag is true. */
+  all_rows: zod
+    .boolean()
+    .describe("If all rows match, row_ids is empty and this flag is true."),
+  /** Reason the row ID lookup failed. Null on success. */
+  error: zod
+    .union([zod.string(), zod.null()])
+    .default(getRowIdsResponseErrorDefault)
+    .describe("Reason the row ID lookup failed. Null on success."),
+};
+
+/** Source rows for a select-all action. Check error before using the IDs. */
+export const GetRowIdsResponse: zod.ZodObject<typeof GetRowIdsResponseShape> =
+  zod
+    .object(GetRowIdsResponseShape)
+    .describe(
+      "Source rows for a select-all action. Check error before using the IDs.",
+    );
+
+export type GetRowIdsResponse = zod.input<typeof GetRowIdsResponse>;
+/** Source rows for a select-all action. Check error before using the IDs. */
+export type GetRowIdsResponseOutput = zod.output<typeof GetRowIdsResponse>;
+
 const SortArgsShape = {
   /** Column name. The table skips missing and geometry columns. */
   by: zod
@@ -226,6 +258,7 @@ export const searchTableResponseCellStylesDefault = null;
 export const searchTableResponseCellHoverTextsDefault = null;
 export const searchTableResponseRawDataDefault = null;
 export const searchTableResponseHasNextPageDefault = null;
+export const searchTableResponseRowIdsDefault = null;
 
 const SearchTableResponseShape = {
   /** Formatted rows encoded as JSON. */
@@ -275,6 +308,13 @@ const SearchTableResponseShape = {
     .default(searchTableResponseHasNextPageDefault)
     .describe(
       "Whether a lazy table has another page. If null, use total_rows for pagination.",
+    ),
+  /** Source positions in page order for list or dictionary data. If null, use the stable row ID column when present, or the page offset plus the row index. */
+  row_ids: zod
+    .union([zod.array(zod.int()), zod.null()])
+    .default(searchTableResponseRowIdsDefault)
+    .describe(
+      "Source positions in page order for list or dictionary data. If null, use the stable row ID column when present, or the page offset plus the row index.",
     ),
 };
 
@@ -544,6 +584,27 @@ export type TableState = zod.input<typeof TableState>;
 /** The selection shared by all views of this table. */
 export type TableStateOutput = zod.output<typeof TableState>;
 
+export const tableViewArgsSearchDefault = null;
+
+const TableViewArgsShape = {
+  /** Use the filters, query and sort across all pages. Omit or use null for the full table. */
+  search: zod
+    .union([SearchTableArgs, zod.null()])
+    .default(tableViewArgsSearchDefault)
+    .describe(
+      "Use the filters, query and sort across all pages. Omit or use null for the full table.",
+    ),
+};
+
+/** The search that defines the rows in one view. */
+export const TableViewArgs: zod.ZodObject<typeof TableViewArgsShape> = zod
+  .object(TableViewArgsShape)
+  .describe("The search that defines the rows in one view.");
+
+export type TableViewArgs = zod.input<typeof TableViewArgs>;
+/** The search that defines the rows in one view. */
+export type TableViewArgsOutput = zod.output<typeof TableViewArgs>;
+
 /**
  * Display tabular data and select rows or cells.
  *
@@ -560,5 +621,11 @@ export const Table = {
      * The table applies filters, text search and sorting before it selects the page. Send the full search with each request. A search leaves the shared selection unchanged.
      */
     search: { args: SearchTableArgs, result: SearchTableResponse },
+    /**
+     * Get row IDs across all pages of a view.
+     *
+     * Pass the same search as the view. If all rows match, use all_rows instead of an explicit list. Check error when the count is unknown, the filtered subset exceeds one million rows or IDs are unavailable.
+     */
+    get_row_ids: { args: TableViewArgs, result: GetRowIdsResponse },
   },
 } as const;

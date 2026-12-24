@@ -113,6 +113,47 @@ class SearchTableResponse:
             "Whether a lazy table has another page. If null, use total_rows for pagination."
         ),
     ] = None
+    row_ids: Annotated[
+        list[int] | None,
+        Description(
+            "Source positions in page order for list or dictionary data. "
+            "If null, use the stable row ID column when present, or the page offset plus the row index."
+        ),
+    ] = None
+
+
+@dataclass(kw_only=True)
+class TableViewArgs:
+    """The search that defines the rows in one view."""
+
+    search: Annotated[
+        SearchTableArgs | None,
+        Description(
+            "Use the filters, query and sort across all pages. Omit or use null for the full table."
+        ),
+    ] = None
+
+
+@dataclass
+class GetRowIdsResponse:
+    """Source rows for a select-all action. Check error before using the IDs."""
+
+    row_ids: Annotated[
+        list[int],
+        Description(
+            "Zero-based source positions. Empty on error or when all_rows is true."
+        ),
+    ]
+    all_rows: Annotated[
+        bool,
+        Description(
+            "If all rows match, row_ids is empty and this flag is true."
+        ),
+    ]
+    error: Annotated[
+        str | None,
+        Description("Reason the row ID lookup failed. Null on success."),
+    ] = None
 
 
 TableConfig = TypedDict(
@@ -376,6 +417,15 @@ TABLE_CONTRACT = ModelContract(
             description=(
                 "The table applies filters, text search and sorting before it selects the page. "
                 "Send the full search with each request. A search leaves the shared selection unchanged."
+            ),
+        ),
+        "get_row_ids": RPC(
+            args=TableViewArgs,
+            result=GetRowIdsResponse,
+            summary="Get row IDs across all pages of a view.",
+            description=(
+                "Pass the same search as the view. If all rows match, use all_rows instead of an explicit list. "
+                "Check error when the count is unknown, the filtered subset exceeds one million rows or IDs are unavailable."
             ),
         ),
     },

@@ -35,6 +35,7 @@ it("preserves widget documentation in the declarations that editors read", () =>
     table.config.selection;
     const page = await table.rpcs.search(args);
     page.data;
+    page.row_ids;
     slider.config.steps;
     slider.state.value;
   `;
@@ -75,6 +76,7 @@ it("preserves widget documentation in the declarations that editors read", () =>
   expect(hover("children")).toContain("nested groups");
   expect(hover("table.config.selection")).toContain("disables selection");
   expect(hover("page.data")).toBe("Formatted rows encoded as JSON.");
+  expect(hover("page.row_ids")).toContain("Source positions");
   expect(hover("slider.config.steps")).toContain("slider order");
   expect(hover("slider.state.value")).toBe(SliderState.shape.value.description);
 }, 30_000);
