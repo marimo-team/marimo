@@ -1,5 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import { z } from "zod";
 import { notebookExtensions } from "../operations.ts";
 import type * as Protocol from "../protocol.ts";
 import type { NotebookKind } from "../kinds.ts";
@@ -12,7 +13,9 @@ import {
   type MutationOptions,
   type OperationCall,
   type OperationsBelow,
+  type ProblemOf,
   request,
+  type Result,
   type ResultOf,
   type Target,
 } from "../request.ts";
@@ -20,6 +23,55 @@ import { NotebookEvents, type NotebookEventsOptions } from "./events.ts";
 
 /** How a `NotebookClient` reaches and authenticates with its host. */
 export type NotebookClientOptions = ClientOptions;
+
+export type WidgetRpcs = Record<
+  string,
+  {
+    readonly args: z.ZodType<Record<string, unknown>>;
+    readonly result: z.ZodType;
+  }
+>;
+
+export interface WidgetContract<
+  Config,
+  State extends z.ZodRawShape,
+  Rpcs extends WidgetRpcs = Record<never, never>,
+> {
+  readonly id: string;
+  readonly config: z.ZodType<Config>;
+  readonly state: z.ZodObject<State>;
+  /** Payload of model.posted messages sent to live views. */
+  readonly messages?: z.ZodType;
+  readonly rpcs?: Rpcs;
+}
+
+function patchSchema<State extends z.ZodRawShape>(state: State) {
+  return z.strictObject(state).exactPartial();
+}
+
+type WidgetPatch<State extends z.ZodRawShape> = ReturnType<
+  typeof patchSchema<State>
+>;
+
+export interface WidgetModel<Config, State extends z.ZodRawShape> {
+  readonly id: Protocol.ModelId;
+  readonly config: Config;
+  readonly state: z.output<z.ZodObject<State>>;
+  patch(
+    changes: Extract<
+      z.input<WidgetPatch<State>>,
+      Protocol.ModelWriteRequest["state"]
+    >,
+    options?: MutationOptions,
+  ): Promise<
+    Result<
+      Omit<Protocol.ModelWriteResponse, "state"> & {
+        state: Partial<z.output<WidgetPatch<State>>>;
+      },
+      ProblemOf<"model.write">
+    >
+  >;
+}
 
 /** Options for a request the host may need decisions for. */
 interface DecisionOptions extends MutationOptions {
@@ -95,6 +147,49 @@ class NotebookOperations {
       body: { changes: [...changes] },
       options,
     });
+  }
+
+  /**
+   * Validate a snapshot and bind writes to its model ID. A write returns
+   * the confirmed fields and leaves the snapshot unchanged.
+   */
+  public model<Config, State extends z.ZodRawShape>(
+    record: Protocol.Model,
+    contract: WidgetContract<Config, State>,
+  ): WidgetModel<Config, State> {
+    if (record.contract !== contract.id) {
+      throw new Error(`Expected ${contract.id}, got ${record.contract}`);
+    }
+    const { id } = record;
+    const patch = patchSchema(contract.state.shape);
+    return {
+      id,
+      config: contract.config.parse(record.config),
+      state: contract.state.parse(record.state),
+      patch: async (changes, options) => {
+        // Zod can add defaults for omitted fields. Send only the caller's fields.
+        patch.parse(changes);
+        const fields = Object.keys(changes);
+        const result = await this.writeModel(id, { state: changes }, options);
+        if (!result.ok) {
+          return result;
+        }
+        const confirmed = result.data.state;
+        for (const key of fields) {
+          if (!Object.hasOwn(confirmed, key)) {
+            throw new Error(`Missing confirmed field: ${key}`);
+          }
+        }
+        const parsed = patch.parse(confirmed);
+        const state: Partial<typeof parsed> = {};
+        for (const key in parsed) {
+          if (Object.hasOwn(confirmed, key)) {
+            state[key] = parsed[key];
+          }
+        }
+        return { ...result, data: { ...result.data, state } };
+      },
+    };
   }
 
   /** Resolve when the runtime confirms all requested model fields. */
