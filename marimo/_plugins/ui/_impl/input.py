@@ -24,6 +24,7 @@ from marimo._data.series import (
 from marimo._dependencies.dependencies import DependencyManager
 from marimo._output.rich_help import mddoc
 from marimo._plugins.core.web_component import JSONType
+from marimo._plugins.ui._contracts.slider import SLIDER_CONTRACT
 from marimo._plugins.ui._core.ui_element import S as JSONTypeBound, UIElement
 from marimo._plugins.validators import (
     validate_between_range,
@@ -225,6 +226,7 @@ class slider(UIElement[Numeric, Numeric]):
 
     """
 
+    _contract: Final = SLIDER_CONTRACT
     _name: Final[str] = "marimo-slider"
     _mapping: dict[int, Numeric] | None = None
 

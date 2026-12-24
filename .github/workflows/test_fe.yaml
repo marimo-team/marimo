@@ -35,6 +35,8 @@ jobs:
               - 'frontend/**'
               - 'packages/**'
               - 'protocols/host/**'
+              - 'marimo/_plugins/ui/_contracts/**'
+              - 'scripts/generate_widget_contracts.py'
               - 'pnpm-workspace.yaml'
 
   lint_frontend:
@@ -155,6 +157,9 @@ jobs:
 
       - name: 🔎 Check host protocol bindings
         run: pnpm --dir ../packages/client codegen:check
+
+      - name: 🔎 Check widget contracts
+        run: pnpm --dir ../packages/client codegen:widgets:check
 
       - name: 🔎 Type check
         id: typecheck

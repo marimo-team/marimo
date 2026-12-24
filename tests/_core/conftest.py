@@ -140,7 +140,7 @@ def slider(value: int = 3) -> protocol.Model:
     return protocol.Model(
         id=protocol.ModelId("slider"),
         contract="marimo.ui.slider.v1",
-        config={"start": 0, "stop": 10},
+        config={"start": 0, "stop": 10, "steps": [], "label": None},
         state={"value": value},
     )
 
