@@ -315,7 +315,7 @@ async def test_confirmed_write_survives_dependent_run_failure(
     )
     write = await asyncio.wait_for(backend.writes.get(), 2)
     assert live == []
-    confirmed = protocol.ModelWriteResponse(state={"value": 4, "label": "x"})
+    confirmed: dict[str, protocol.JsonValue] = {"value": 4, "label": "x"}
     notebook.observe(be.ModelWriteResult(runtime, write.id, Ok(confirmed)))
     run = protocol.RunId("dependent")
     notebook.observe(
@@ -323,7 +323,9 @@ async def test_confirmed_write_survives_dependent_run_failure(
             run, protocol.RunRuntimeOrigin(), request_id=write.request_id
         )
     )
-    assert await asyncio.wait_for(response, 2) == confirmed
+    assert await asyncio.wait_for(response, 2) == protocol.ModelWriteResponse(
+        state=confirmed, patched=True
+    )
     assert names(live) == ["model.patched", "run"]
     assert request_ids(live) == ["edit", "edit"]
     patch = live[0].event
@@ -333,7 +335,7 @@ async def test_confirmed_write_survives_dependent_run_failure(
 
     notebook.observe(be.Done(run, "failed", message="dependent cell failed"))
     assert request_ids(live) == ["edit", "edit", "edit"]
-    assert current_model(host, notebook).state == confirmed.state
+    assert current_model(host, notebook).state == confirmed
 
 
 async def test_mutating_write_response_leaves_snapshot_and_replay_unchanged(
@@ -358,8 +360,7 @@ async def test_mutating_write_response_leaves_snapshot_and_replay_unchanged(
         )
     )
     write = await asyncio.wait_for(backend.writes.get(), 2)
-    confirmed = protocol.ModelWriteResponse(state=write.state)
-    notebook.observe(be.ModelWriteResult(runtime, write.id, Ok(confirmed)))
+    notebook.observe(be.ModelWriteResult(runtime, write.id, Ok(write.state)))
     reply = await asyncio.wait_for(response, 2)
     style = reply.state["style"]
     assert isinstance(style, dict)
@@ -398,11 +399,11 @@ async def test_concurrent_writes_follow_runtime_order(
     a = await asyncio.wait_for(backend.writes.get(), 2)
     b = await asyncio.wait_for(backend.writes.get(), 2)
     for command in (b, a):
-        confirmed = protocol.ModelWriteResponse(state=command.state.copy())
+        confirmed = command.state.copy()
         notebook.observe(
             be.ModelWriteResult(runtime, command.id, Ok(confirmed))
         )
-        confirmed.state["value"] = -1
+        confirmed["value"] = -1
 
     assert (await asyncio.wait_for(first, 2)).state == {"value": 4}
     assert (await asyncio.wait_for(second, 2)).state == {"value": 5}
@@ -446,7 +447,8 @@ async def test_model_disappears_with_pending_requests(
         await asyncio.wait_for(result, 2)
     if withdraw:
         notebook.observe(be.ModelPublished(runtime, model))
-        late = protocol.ModelWriteResponse(state={"value": 4})
-        notebook.observe(be.ModelWriteResult(runtime, write.id, Ok(late)))
+        notebook.observe(
+            be.ModelWriteResult(runtime, write.id, Ok({"value": 4}))
+        )
         notebook.observe(be.ModelCallResult(runtime, call.id, Ok(4)))
         assert current_model(host, notebook) == model

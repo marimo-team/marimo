@@ -63,10 +63,10 @@ rejects all [requested fields](fixtures/write-request.json) in `state` together.
 An invalid value returns `400`. On success, the host returns `200` with
 the [confirmed values](fixtures/write-response.json) of all requested fields.
 
-The host MUST publish only changed fields in `model.patched`. Rejected
-writes and writes that change nothing produce no patch. For example,
-setting a slider from 3 to 4 and then to 4 again with distinct keys
-produces two replies and one patch.
+The host MUST publish only changed fields in `model.patched`. The reply
+sets `patched` to `true` if the host published a patch for this write.
+If nothing changed, the host returns `patched: false` and sends no patch.
+Rejected writes also produce no patch.
 
 The patch can arrive before the reply. The patch and any run the write
 triggers carry the key in `data.request_id`. The reply does not wait for

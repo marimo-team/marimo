@@ -89,7 +89,7 @@ describe("NotebookClient", () => {
   });
 
   it("returns the runtime's confirmed model fields", async () => {
-    const confirmed = { state: { value: 4 } };
+    const confirmed = { state: { value: 4 }, patched: true };
     const { notebook, sent } = connect(() => json(200, confirmed));
     const write = { state: { value: 4.1 } };
     expect(

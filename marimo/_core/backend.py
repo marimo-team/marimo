@@ -254,7 +254,7 @@ class ModelWriteResult:
 
     runtime_id: protocol.RuntimeId
     write_id: str
-    result: Result[protocol.ModelWriteResponse, Invalid]
+    result: Result[dict[str, protocol.JsonValue], Invalid]
 
 
 @dataclass(frozen=True)

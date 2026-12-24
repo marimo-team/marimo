@@ -792,15 +792,17 @@ async def test_model_write_waits_for_confirmation(
             )
             assert (await response).status == 400
         else:
-            confirmation = protocol.ModelWriteResponse(state={"value": 4})
             notebook.observe(
-                be.ModelWriteResult(runtime, command.id, Ok(confirmation))
+                be.ModelWriteResult(runtime, command.id, Ok({"value": 4}))
             )
             result = await response
             assert result.status == 200
-            assert result.json() == {"state": {"value": 4}}
+            assert result.json() == {
+                "state": {"value": 4},
+                "patched": token == "change",
+            }
 
-    assert (await retry).json() == {"state": {"value": 4}}
+    assert (await retry).json() == {"state": {"value": 4}, "patched": True}
     assert (await write("change", 4)).status == 200
     assert (await write("change", 5)).status == 409
     assert backend.writes.empty()
