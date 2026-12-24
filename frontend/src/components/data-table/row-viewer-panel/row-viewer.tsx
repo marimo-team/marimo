@@ -45,6 +45,7 @@ import {
   TOO_MANY_ROWS,
   type TooManyRows,
 } from "../types";
+import { getStableRowId } from "../utils";
 
 export interface RowViewerPanelProps {
   rowIdx: number;
@@ -53,7 +54,7 @@ export interface RowViewerPanelProps {
   fieldTypes: FieldTypesWithExternalType | undefined | null;
   getRow: (rowIdx: number) => Promise<GetRowResult>;
   isSelectable: boolean;
-  isRowSelected: boolean;
+  rowSelection: RowSelectionState;
   handleRowSelectionChange?: OnChangeFn<RowSelectionState>;
 }
 
@@ -64,7 +65,7 @@ export const RowViewerPanel: React.FC<RowViewerPanelProps> = ({
   fieldTypes,
   getRow,
   isSelectable,
-  isRowSelected,
+  rowSelection,
   handleRowSelectionChange,
 }: RowViewerPanelProps) => {
   const [searchQuery, setSearchQuery] = useState("");
@@ -74,10 +75,20 @@ export const RowViewerPanel: React.FC<RowViewerPanelProps> = ({
 
   const tooManyRows = totalRows === TOO_MANY_ROWS;
 
-  const { data: rows, error } = useAsyncData(async () => {
+  const {
+    data: rows,
+    error,
+    status,
+  } = useAsyncData(async () => {
     const data = await getRow(rowIdx);
     return data.rows;
   }, [getRow, rowIdx, totalRows]);
+
+  const rowId =
+    status === "success" && rows.length === 1
+      ? (getStableRowId(rows[0]) ?? String(rowIdx))
+      : undefined;
+  const isRowSelected = rowId !== undefined && Boolean(rowSelection[rowId]);
 
   const setRow = (rowIdx: number) => {
     if (rowIdx < 0 || (typeof totalRows === "number" && rowIdx >= totalRows)) {
@@ -87,13 +98,14 @@ export const RowViewerPanel: React.FC<RowViewerPanelProps> = ({
   };
 
   const toggleRowSelection = () => {
+    if (!isSelectable || rowId === undefined) {
+      return;
+    }
     handleRowSelectionChange?.((prev) => {
       if (isRowSelected) {
-        // Remove this row from selection
-        return Objects.filter(prev, (_, key) => key !== String(rowIdx));
+        return Objects.filter(prev, (_, key) => key !== rowId);
       }
-      // Add this row to selection
-      return { ...prev, [rowIdx]: true };
+      return { ...prev, [rowId]: true };
     });
   };
 
@@ -262,6 +274,7 @@ export const RowViewerPanel: React.FC<RowViewerPanelProps> = ({
             <div className="flex items-center gap-1.5">
               <Checkbox
                 id={checkboxId}
+                disabled={rowId === undefined}
                 checked={isRowSelected}
                 onCheckedChange={toggleRowSelection}
                 className="h-3.5 w-3.5"

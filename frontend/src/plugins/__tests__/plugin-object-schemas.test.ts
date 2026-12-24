@@ -48,12 +48,19 @@ describe("plugin object schemas", () => {
       cell_hover_texts: null,
     };
     expect(functions.search.output.parse(searchResult)).toEqual(searchResult);
-    expect(functions.get_row_ids!.input.parse({ custom: true })).toEqual({
-      custom: true,
-    });
-    expect(functions.get_data_url!.input.parse({ custom: true })).toEqual({
-      custom: true,
-    });
+    const search = { page_number: 0, page_size: 10, query: "pear" };
+    for (const { input } of [
+      functions.get_row_ids!,
+      functions.get_data_url!,
+      functions.get_column_summaries,
+    ]) {
+      expect(input.parse({ custom: true })).toEqual({ custom: true });
+      expect(input.parse({ custom: true, search })).toMatchObject({
+        custom: true,
+        search,
+      });
+      expect(input.safeParse({ search: "pear" }).success).toBe(false);
+    }
     expect(
       functions.get_data_url!.output.parse({ data_url: rows, format: "json" }),
     ).toEqual({ data_url: rows, format: "json" });

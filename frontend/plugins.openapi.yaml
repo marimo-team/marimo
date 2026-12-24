@@ -5037,6 +5037,80 @@ components:
     marimo-table.calculate_top_k_rows.input:
       type: object
       properties:
+        search:
+          anyOf:
+            - type: object
+              properties:
+                page_size:
+                  type: integer
+                  minimum: -9007199254740991
+                  maximum: 9007199254740991
+                  description: Maximum number of rows per page.
+                page_number:
+                  type: integer
+                  minimum: -9007199254740991
+                  maximum: 9007199254740991
+                  description: Zero-based page number.
+                query:
+                  default: null
+                  description: Search across columns after applying filters. Omit or use null or
+                    empty text to skip.
+                  type:
+                    - string
+                    - "null"
+                sort:
+                  default: null
+                  description: Sort keys in priority order. Omit or use null or an empty list to
+                    preserve the result order.
+                  anyOf:
+                    - type: array
+                      items:
+                        type: object
+                        properties:
+                          by:
+                            type: string
+                            description: Column name. The table skips missing and geometry columns.
+                          descending:
+                            type: boolean
+                            description: Sort from high to low. False selects ascending order.
+                        required:
+                          - by
+                          - descending
+                        description: One key in a multi-column sort.
+                    - type: "null"
+                filters:
+                  default: null
+                  description: Keep rows that match this group. Omit or use null for no filters.
+                    The table skips unsupported conditions.
+                  anyOf:
+                    - $ref: "#/components/schemas/marimo-table.calculate_top_k_rows.input.def.schema0"
+                    - type: "null"
+                limit:
+                  default: null
+                  description: Reserved. The table ignores this field. Use page_size to bound the
+                    result.
+                  anyOf:
+                    - type: integer
+                      minimum: -9007199254740991
+                      maximum: 9007199254740991
+                    - type: "null"
+                max_columns:
+                  default: inherit
+                  description: Maximum number of data columns to return. Omit or use 'inherit' for
+                    the configured limit. Use null for all columns. The table
+                    preserves the row ID column.
+                  anyOf:
+                    - type: integer
+                      minimum: -9007199254740991
+                      maximum: 9007199254740991
+                    - type: string
+                      const: inherit
+                    - type: "null"
+              required:
+                - page_size
+                - page_number
+              description: Search parameters for one table view.
+            - type: "null"
         column:
           type: string
         k:
@@ -5044,6 +5118,88 @@ components:
       required:
         - column
         - k
+    marimo-table.calculate_top_k_rows.input.def.schema0:
+      type: object
+      properties:
+        children:
+          type: array
+          items:
+            anyOf:
+              - type: object
+                properties:
+                  column_id:
+                    type: string
+                    description: Name of the column to test.
+                  operator:
+                    type: string
+                    enum:
+                      - ==
+                      - "!="
+                      - <
+                      - ">"
+                      - <=
+                      - ">="
+                      - is_true
+                      - is_false
+                      - is_null
+                      - is_not_null
+                      - equals
+                      - does_not_equal
+                      - contains
+                      - regex
+                      - starts_with
+                      - ends_with
+                      - in
+                      - not_in
+                      - between
+                      - is_empty
+                    description: Comparison to apply. Choose an operator supported by the column
+                      type.
+                  type:
+                    default: condition
+                    title: Type
+                    description: Marks a single comparison.
+                    type: string
+                    const: condition
+                  value:
+                    default: null
+                    description: Use a list for 'in' or 'not_in', an object with min and max for
+                      'between', or a scalar for other comparisons. Omit for
+                      tests such as 'is_null'.
+                    anyOf:
+                      - {}
+                      - type: "null"
+                  negate:
+                    default: false
+                    description: Invert the comparison. Defaults to false.
+                    type: boolean
+                required:
+                  - column_id
+                  - operator
+                description: A comparison against one column.
+              - $ref: "#/components/schemas/marimo-table.calculate_top_k_rows.input.def.schema0"
+          description: Conditions or nested groups to combine. An empty group adds no
+            filter.
+        type:
+          default: group
+          title: Type
+          description: Marks a group of filters.
+          type: string
+          const: group
+        operator:
+          default: and
+          description: By default all children must match. Use 'or' to accept any match.
+          type: string
+          enum:
+            - and
+            - or
+        negate:
+          default: false
+          description: Invert the combined result. Defaults to false.
+          type: boolean
+      required:
+        - children
+      description: A logical combination of conditions and nested groups.
     marimo-table.calculate_top_k_rows.output:
       type: object
       properties:
@@ -5084,8 +5240,164 @@ components:
             - json
             - parquet
             - tsv
+        search:
+          anyOf:
+            - type: object
+              properties:
+                page_size:
+                  type: integer
+                  minimum: -9007199254740991
+                  maximum: 9007199254740991
+                  description: Maximum number of rows per page.
+                page_number:
+                  type: integer
+                  minimum: -9007199254740991
+                  maximum: 9007199254740991
+                  description: Zero-based page number.
+                query:
+                  default: null
+                  description: Search across columns after applying filters. Omit or use null or
+                    empty text to skip.
+                  type:
+                    - string
+                    - "null"
+                sort:
+                  default: null
+                  description: Sort keys in priority order. Omit or use null or an empty list to
+                    preserve the result order.
+                  anyOf:
+                    - type: array
+                      items:
+                        type: object
+                        properties:
+                          by:
+                            type: string
+                            description: Column name. The table skips missing and geometry columns.
+                          descending:
+                            type: boolean
+                            description: Sort from high to low. False selects ascending order.
+                        required:
+                          - by
+                          - descending
+                        description: One key in a multi-column sort.
+                    - type: "null"
+                filters:
+                  default: null
+                  description: Keep rows that match this group. Omit or use null for no filters.
+                    The table skips unsupported conditions.
+                  anyOf:
+                    - $ref: "#/components/schemas/marimo-table.download_as.input.def.schema0"
+                    - type: "null"
+                limit:
+                  default: null
+                  description: Reserved. The table ignores this field. Use page_size to bound the
+                    result.
+                  anyOf:
+                    - type: integer
+                      minimum: -9007199254740991
+                      maximum: 9007199254740991
+                    - type: "null"
+                max_columns:
+                  default: inherit
+                  description: Maximum number of data columns to return. Omit or use 'inherit' for
+                    the configured limit. Use null for all columns. The table
+                    preserves the row ID column.
+                  anyOf:
+                    - type: integer
+                      minimum: -9007199254740991
+                      maximum: 9007199254740991
+                    - type: string
+                      const: inherit
+                    - type: "null"
+              required:
+                - page_size
+                - page_number
+              description: Search parameters for one table view.
+            - type: "null"
       required:
         - format
+    marimo-table.download_as.input.def.schema0:
+      type: object
+      properties:
+        children:
+          type: array
+          items:
+            anyOf:
+              - type: object
+                properties:
+                  column_id:
+                    type: string
+                    description: Name of the column to test.
+                  operator:
+                    type: string
+                    enum:
+                      - ==
+                      - "!="
+                      - <
+                      - ">"
+                      - <=
+                      - ">="
+                      - is_true
+                      - is_false
+                      - is_null
+                      - is_not_null
+                      - equals
+                      - does_not_equal
+                      - contains
+                      - regex
+                      - starts_with
+                      - ends_with
+                      - in
+                      - not_in
+                      - between
+                      - is_empty
+                    description: Comparison to apply. Choose an operator supported by the column
+                      type.
+                  type:
+                    default: condition
+                    title: Type
+                    description: Marks a single comparison.
+                    type: string
+                    const: condition
+                  value:
+                    default: null
+                    description: Use a list for 'in' or 'not_in', an object with min and max for
+                      'between', or a scalar for other comparisons. Omit for
+                      tests such as 'is_null'.
+                    anyOf:
+                      - {}
+                      - type: "null"
+                  negate:
+                    default: false
+                    description: Invert the comparison. Defaults to false.
+                    type: boolean
+                required:
+                  - column_id
+                  - operator
+                description: A comparison against one column.
+              - $ref: "#/components/schemas/marimo-table.download_as.input.def.schema0"
+          description: Conditions or nested groups to combine. An empty group adds no
+            filter.
+        type:
+          default: group
+          title: Type
+          description: Marks a group of filters.
+          type: string
+          const: group
+        operator:
+          default: and
+          description: By default all children must match. Use 'or' to accept any match.
+          type: string
+          enum:
+            - and
+            - or
+        negate:
+          default: false
+          description: Invert the combined result. Defaults to false.
+          type: boolean
+      required:
+        - children
+      description: A logical combination of conditions and nested groups.
     marimo-table.download_as.output:
       type: object
       properties:
@@ -5143,8 +5455,164 @@ components:
         format:
           type: string
           const: geojson
+        search:
+          anyOf:
+            - type: object
+              properties:
+                page_size:
+                  type: integer
+                  minimum: -9007199254740991
+                  maximum: 9007199254740991
+                  description: Maximum number of rows per page.
+                page_number:
+                  type: integer
+                  minimum: -9007199254740991
+                  maximum: 9007199254740991
+                  description: Zero-based page number.
+                query:
+                  default: null
+                  description: Search across columns after applying filters. Omit or use null or
+                    empty text to skip.
+                  type:
+                    - string
+                    - "null"
+                sort:
+                  default: null
+                  description: Sort keys in priority order. Omit or use null or an empty list to
+                    preserve the result order.
+                  anyOf:
+                    - type: array
+                      items:
+                        type: object
+                        properties:
+                          by:
+                            type: string
+                            description: Column name. The table skips missing and geometry columns.
+                          descending:
+                            type: boolean
+                            description: Sort from high to low. False selects ascending order.
+                        required:
+                          - by
+                          - descending
+                        description: One key in a multi-column sort.
+                    - type: "null"
+                filters:
+                  default: null
+                  description: Keep rows that match this group. Omit or use null for no filters.
+                    The table skips unsupported conditions.
+                  anyOf:
+                    - $ref: "#/components/schemas/marimo-table.download_geojson.input.def.schema0"
+                    - type: "null"
+                limit:
+                  default: null
+                  description: Reserved. The table ignores this field. Use page_size to bound the
+                    result.
+                  anyOf:
+                    - type: integer
+                      minimum: -9007199254740991
+                      maximum: 9007199254740991
+                    - type: "null"
+                max_columns:
+                  default: inherit
+                  description: Maximum number of data columns to return. Omit or use 'inherit' for
+                    the configured limit. Use null for all columns. The table
+                    preserves the row ID column.
+                  anyOf:
+                    - type: integer
+                      minimum: -9007199254740991
+                      maximum: 9007199254740991
+                    - type: string
+                      const: inherit
+                    - type: "null"
+              required:
+                - page_size
+                - page_number
+              description: Search parameters for one table view.
+            - type: "null"
       required:
         - format
+    marimo-table.download_geojson.input.def.schema0:
+      type: object
+      properties:
+        children:
+          type: array
+          items:
+            anyOf:
+              - type: object
+                properties:
+                  column_id:
+                    type: string
+                    description: Name of the column to test.
+                  operator:
+                    type: string
+                    enum:
+                      - ==
+                      - "!="
+                      - <
+                      - ">"
+                      - <=
+                      - ">="
+                      - is_true
+                      - is_false
+                      - is_null
+                      - is_not_null
+                      - equals
+                      - does_not_equal
+                      - contains
+                      - regex
+                      - starts_with
+                      - ends_with
+                      - in
+                      - not_in
+                      - between
+                      - is_empty
+                    description: Comparison to apply. Choose an operator supported by the column
+                      type.
+                  type:
+                    default: condition
+                    title: Type
+                    description: Marks a single comparison.
+                    type: string
+                    const: condition
+                  value:
+                    default: null
+                    description: Use a list for 'in' or 'not_in', an object with min and max for
+                      'between', or a scalar for other comparisons. Omit for
+                      tests such as 'is_null'.
+                    anyOf:
+                      - {}
+                      - type: "null"
+                  negate:
+                    default: false
+                    description: Invert the comparison. Defaults to false.
+                    type: boolean
+                required:
+                  - column_id
+                  - operator
+                description: A comparison against one column.
+              - $ref: "#/components/schemas/marimo-table.download_geojson.input.def.schema0"
+          description: Conditions or nested groups to combine. An empty group adds no
+            filter.
+        type:
+          default: group
+          title: Type
+          description: Marks a group of filters.
+          type: string
+          const: group
+        operator:
+          default: and
+          description: By default all children must match. Use 'or' to accept any match.
+          type: string
+          enum:
+            - and
+            - or
+        negate:
+          default: false
+          description: Invert the combined result. Defaults to false.
+          type: boolean
+      required:
+        - children
+      description: A logical combination of conditions and nested groups.
     marimo-table.download_geojson.output:
       type: object
       properties:
@@ -5186,8 +5654,164 @@ components:
         - filename
     marimo-table.get_column_summaries.input:
       type: object
-      properties: {}
+      properties:
+        search:
+          anyOf:
+            - type: object
+              properties:
+                page_size:
+                  type: integer
+                  minimum: -9007199254740991
+                  maximum: 9007199254740991
+                  description: Maximum number of rows per page.
+                page_number:
+                  type: integer
+                  minimum: -9007199254740991
+                  maximum: 9007199254740991
+                  description: Zero-based page number.
+                query:
+                  default: null
+                  description: Search across columns after applying filters. Omit or use null or
+                    empty text to skip.
+                  type:
+                    - string
+                    - "null"
+                sort:
+                  default: null
+                  description: Sort keys in priority order. Omit or use null or an empty list to
+                    preserve the result order.
+                  anyOf:
+                    - type: array
+                      items:
+                        type: object
+                        properties:
+                          by:
+                            type: string
+                            description: Column name. The table skips missing and geometry columns.
+                          descending:
+                            type: boolean
+                            description: Sort from high to low. False selects ascending order.
+                        required:
+                          - by
+                          - descending
+                        description: One key in a multi-column sort.
+                    - type: "null"
+                filters:
+                  default: null
+                  description: Keep rows that match this group. Omit or use null for no filters.
+                    The table skips unsupported conditions.
+                  anyOf:
+                    - $ref: "#/components/schemas/marimo-table.get_column_summaries.input.def.schema0"
+                    - type: "null"
+                limit:
+                  default: null
+                  description: Reserved. The table ignores this field. Use page_size to bound the
+                    result.
+                  anyOf:
+                    - type: integer
+                      minimum: -9007199254740991
+                      maximum: 9007199254740991
+                    - type: "null"
+                max_columns:
+                  default: inherit
+                  description: Maximum number of data columns to return. Omit or use 'inherit' for
+                    the configured limit. Use null for all columns. The table
+                    preserves the row ID column.
+                  anyOf:
+                    - type: integer
+                      minimum: -9007199254740991
+                      maximum: 9007199254740991
+                    - type: string
+                      const: inherit
+                    - type: "null"
+              required:
+                - page_size
+                - page_number
+              description: Search parameters for one table view.
+            - type: "null"
       additionalProperties: {}
+    marimo-table.get_column_summaries.input.def.schema0:
+      type: object
+      properties:
+        children:
+          type: array
+          items:
+            anyOf:
+              - type: object
+                properties:
+                  column_id:
+                    type: string
+                    description: Name of the column to test.
+                  operator:
+                    type: string
+                    enum:
+                      - ==
+                      - "!="
+                      - <
+                      - ">"
+                      - <=
+                      - ">="
+                      - is_true
+                      - is_false
+                      - is_null
+                      - is_not_null
+                      - equals
+                      - does_not_equal
+                      - contains
+                      - regex
+                      - starts_with
+                      - ends_with
+                      - in
+                      - not_in
+                      - between
+                      - is_empty
+                    description: Comparison to apply. Choose an operator supported by the column
+                      type.
+                  type:
+                    default: condition
+                    title: Type
+                    description: Marks a single comparison.
+                    type: string
+                    const: condition
+                  value:
+                    default: null
+                    description: Use a list for 'in' or 'not_in', an object with min and max for
+                      'between', or a scalar for other comparisons. Omit for
+                      tests such as 'is_null'.
+                    anyOf:
+                      - {}
+                      - type: "null"
+                  negate:
+                    default: false
+                    description: Invert the comparison. Defaults to false.
+                    type: boolean
+                required:
+                  - column_id
+                  - operator
+                description: A comparison against one column.
+              - $ref: "#/components/schemas/marimo-table.get_column_summaries.input.def.schema0"
+          description: Conditions or nested groups to combine. An empty group adds no
+            filter.
+        type:
+          default: group
+          title: Type
+          description: Marks a group of filters.
+          type: string
+          const: group
+        operator:
+          default: and
+          description: By default all children must match. Use 'or' to accept any match.
+          type: string
+          enum:
+            - and
+            - or
+        negate:
+          default: false
+          description: Invert the combined result. Defaults to false.
+          type: boolean
+      required:
+        - children
+      description: A logical combination of conditions and nested groups.
     marimo-table.get_column_summaries.output:
       type: object
       properties:
@@ -5343,8 +5967,164 @@ components:
         - show_charts
     marimo-table.get_data_url.input:
       type: object
-      properties: {}
+      properties:
+        search:
+          anyOf:
+            - type: object
+              properties:
+                page_size:
+                  type: integer
+                  minimum: -9007199254740991
+                  maximum: 9007199254740991
+                  description: Maximum number of rows per page.
+                page_number:
+                  type: integer
+                  minimum: -9007199254740991
+                  maximum: 9007199254740991
+                  description: Zero-based page number.
+                query:
+                  default: null
+                  description: Search across columns after applying filters. Omit or use null or
+                    empty text to skip.
+                  type:
+                    - string
+                    - "null"
+                sort:
+                  default: null
+                  description: Sort keys in priority order. Omit or use null or an empty list to
+                    preserve the result order.
+                  anyOf:
+                    - type: array
+                      items:
+                        type: object
+                        properties:
+                          by:
+                            type: string
+                            description: Column name. The table skips missing and geometry columns.
+                          descending:
+                            type: boolean
+                            description: Sort from high to low. False selects ascending order.
+                        required:
+                          - by
+                          - descending
+                        description: One key in a multi-column sort.
+                    - type: "null"
+                filters:
+                  default: null
+                  description: Keep rows that match this group. Omit or use null for no filters.
+                    The table skips unsupported conditions.
+                  anyOf:
+                    - $ref: "#/components/schemas/marimo-table.get_data_url.input.def.schema0"
+                    - type: "null"
+                limit:
+                  default: null
+                  description: Reserved. The table ignores this field. Use page_size to bound the
+                    result.
+                  anyOf:
+                    - type: integer
+                      minimum: -9007199254740991
+                      maximum: 9007199254740991
+                    - type: "null"
+                max_columns:
+                  default: inherit
+                  description: Maximum number of data columns to return. Omit or use 'inherit' for
+                    the configured limit. Use null for all columns. The table
+                    preserves the row ID column.
+                  anyOf:
+                    - type: integer
+                      minimum: -9007199254740991
+                      maximum: 9007199254740991
+                    - type: string
+                      const: inherit
+                    - type: "null"
+              required:
+                - page_size
+                - page_number
+              description: Search parameters for one table view.
+            - type: "null"
       additionalProperties: {}
+    marimo-table.get_data_url.input.def.schema0:
+      type: object
+      properties:
+        children:
+          type: array
+          items:
+            anyOf:
+              - type: object
+                properties:
+                  column_id:
+                    type: string
+                    description: Name of the column to test.
+                  operator:
+                    type: string
+                    enum:
+                      - ==
+                      - "!="
+                      - <
+                      - ">"
+                      - <=
+                      - ">="
+                      - is_true
+                      - is_false
+                      - is_null
+                      - is_not_null
+                      - equals
+                      - does_not_equal
+                      - contains
+                      - regex
+                      - starts_with
+                      - ends_with
+                      - in
+                      - not_in
+                      - between
+                      - is_empty
+                    description: Comparison to apply. Choose an operator supported by the column
+                      type.
+                  type:
+                    default: condition
+                    title: Type
+                    description: Marks a single comparison.
+                    type: string
+                    const: condition
+                  value:
+                    default: null
+                    description: Use a list for 'in' or 'not_in', an object with min and max for
+                      'between', or a scalar for other comparisons. Omit for
+                      tests such as 'is_null'.
+                    anyOf:
+                      - {}
+                      - type: "null"
+                  negate:
+                    default: false
+                    description: Invert the comparison. Defaults to false.
+                    type: boolean
+                required:
+                  - column_id
+                  - operator
+                description: A comparison against one column.
+              - $ref: "#/components/schemas/marimo-table.get_data_url.input.def.schema0"
+          description: Conditions or nested groups to combine. An empty group adds no
+            filter.
+        type:
+          default: group
+          title: Type
+          description: Marks a group of filters.
+          type: string
+          const: group
+        operator:
+          default: and
+          description: By default all children must match. Use 'or' to accept any match.
+          type: string
+          enum:
+            - and
+            - or
+        negate:
+          default: false
+          description: Invert the combined result. Defaults to false.
+          type: boolean
+      required:
+        - children
+      description: A logical combination of conditions and nested groups.
     marimo-table.get_data_url.output:
       type: object
       properties:
@@ -5434,8 +6214,164 @@ components:
         - formats
     marimo-table.get_row_ids.input:
       type: object
-      properties: {}
+      properties:
+        search:
+          anyOf:
+            - type: object
+              properties:
+                page_size:
+                  type: integer
+                  minimum: -9007199254740991
+                  maximum: 9007199254740991
+                  description: Maximum number of rows per page.
+                page_number:
+                  type: integer
+                  minimum: -9007199254740991
+                  maximum: 9007199254740991
+                  description: Zero-based page number.
+                query:
+                  default: null
+                  description: Search across columns after applying filters. Omit or use null or
+                    empty text to skip.
+                  type:
+                    - string
+                    - "null"
+                sort:
+                  default: null
+                  description: Sort keys in priority order. Omit or use null or an empty list to
+                    preserve the result order.
+                  anyOf:
+                    - type: array
+                      items:
+                        type: object
+                        properties:
+                          by:
+                            type: string
+                            description: Column name. The table skips missing and geometry columns.
+                          descending:
+                            type: boolean
+                            description: Sort from high to low. False selects ascending order.
+                        required:
+                          - by
+                          - descending
+                        description: One key in a multi-column sort.
+                    - type: "null"
+                filters:
+                  default: null
+                  description: Keep rows that match this group. Omit or use null for no filters.
+                    The table skips unsupported conditions.
+                  anyOf:
+                    - $ref: "#/components/schemas/marimo-table.get_row_ids.input.def.schema0"
+                    - type: "null"
+                limit:
+                  default: null
+                  description: Reserved. The table ignores this field. Use page_size to bound the
+                    result.
+                  anyOf:
+                    - type: integer
+                      minimum: -9007199254740991
+                      maximum: 9007199254740991
+                    - type: "null"
+                max_columns:
+                  default: inherit
+                  description: Maximum number of data columns to return. Omit or use 'inherit' for
+                    the configured limit. Use null for all columns. The table
+                    preserves the row ID column.
+                  anyOf:
+                    - type: integer
+                      minimum: -9007199254740991
+                      maximum: 9007199254740991
+                    - type: string
+                      const: inherit
+                    - type: "null"
+              required:
+                - page_size
+                - page_number
+              description: Search parameters for one table view.
+            - type: "null"
       additionalProperties: {}
+    marimo-table.get_row_ids.input.def.schema0:
+      type: object
+      properties:
+        children:
+          type: array
+          items:
+            anyOf:
+              - type: object
+                properties:
+                  column_id:
+                    type: string
+                    description: Name of the column to test.
+                  operator:
+                    type: string
+                    enum:
+                      - ==
+                      - "!="
+                      - <
+                      - ">"
+                      - <=
+                      - ">="
+                      - is_true
+                      - is_false
+                      - is_null
+                      - is_not_null
+                      - equals
+                      - does_not_equal
+                      - contains
+                      - regex
+                      - starts_with
+                      - ends_with
+                      - in
+                      - not_in
+                      - between
+                      - is_empty
+                    description: Comparison to apply. Choose an operator supported by the column
+                      type.
+                  type:
+                    default: condition
+                    title: Type
+                    description: Marks a single comparison.
+                    type: string
+                    const: condition
+                  value:
+                    default: null
+                    description: Use a list for 'in' or 'not_in', an object with min and max for
+                      'between', or a scalar for other comparisons. Omit for
+                      tests such as 'is_null'.
+                    anyOf:
+                      - {}
+                      - type: "null"
+                  negate:
+                    default: false
+                    description: Invert the comparison. Defaults to false.
+                    type: boolean
+                required:
+                  - column_id
+                  - operator
+                description: A comparison against one column.
+              - $ref: "#/components/schemas/marimo-table.get_row_ids.input.def.schema0"
+          description: Conditions or nested groups to combine. An empty group adds no
+            filter.
+        type:
+          default: group
+          title: Type
+          description: Marks a group of filters.
+          type: string
+          const: group
+        operator:
+          default: and
+          description: By default all children must match. Use 'or' to accept any match.
+          type: string
+          enum:
+            - and
+            - or
+        negate:
+          default: false
+          description: Invert the combined result. Defaults to false.
+          type: boolean
+      required:
+        - children
+      description: A logical combination of conditions and nested groups.
     marimo-table.get_row_ids.output:
       type: object
       properties:
@@ -5455,7 +6391,163 @@ components:
         - error
     marimo-table.get_size_bytes.input:
       type: object
-      properties: {}
+      properties:
+        search:
+          anyOf:
+            - type: object
+              properties:
+                page_size:
+                  type: integer
+                  minimum: -9007199254740991
+                  maximum: 9007199254740991
+                  description: Maximum number of rows per page.
+                page_number:
+                  type: integer
+                  minimum: -9007199254740991
+                  maximum: 9007199254740991
+                  description: Zero-based page number.
+                query:
+                  default: null
+                  description: Search across columns after applying filters. Omit or use null or
+                    empty text to skip.
+                  type:
+                    - string
+                    - "null"
+                sort:
+                  default: null
+                  description: Sort keys in priority order. Omit or use null or an empty list to
+                    preserve the result order.
+                  anyOf:
+                    - type: array
+                      items:
+                        type: object
+                        properties:
+                          by:
+                            type: string
+                            description: Column name. The table skips missing and geometry columns.
+                          descending:
+                            type: boolean
+                            description: Sort from high to low. False selects ascending order.
+                        required:
+                          - by
+                          - descending
+                        description: One key in a multi-column sort.
+                    - type: "null"
+                filters:
+                  default: null
+                  description: Keep rows that match this group. Omit or use null for no filters.
+                    The table skips unsupported conditions.
+                  anyOf:
+                    - $ref: "#/components/schemas/marimo-table.get_size_bytes.input.def.schema0"
+                    - type: "null"
+                limit:
+                  default: null
+                  description: Reserved. The table ignores this field. Use page_size to bound the
+                    result.
+                  anyOf:
+                    - type: integer
+                      minimum: -9007199254740991
+                      maximum: 9007199254740991
+                    - type: "null"
+                max_columns:
+                  default: inherit
+                  description: Maximum number of data columns to return. Omit or use 'inherit' for
+                    the configured limit. Use null for all columns. The table
+                    preserves the row ID column.
+                  anyOf:
+                    - type: integer
+                      minimum: -9007199254740991
+                      maximum: 9007199254740991
+                    - type: string
+                      const: inherit
+                    - type: "null"
+              required:
+                - page_size
+                - page_number
+              description: Search parameters for one table view.
+            - type: "null"
+    marimo-table.get_size_bytes.input.def.schema0:
+      type: object
+      properties:
+        children:
+          type: array
+          items:
+            anyOf:
+              - type: object
+                properties:
+                  column_id:
+                    type: string
+                    description: Name of the column to test.
+                  operator:
+                    type: string
+                    enum:
+                      - ==
+                      - "!="
+                      - <
+                      - ">"
+                      - <=
+                      - ">="
+                      - is_true
+                      - is_false
+                      - is_null
+                      - is_not_null
+                      - equals
+                      - does_not_equal
+                      - contains
+                      - regex
+                      - starts_with
+                      - ends_with
+                      - in
+                      - not_in
+                      - between
+                      - is_empty
+                    description: Comparison to apply. Choose an operator supported by the column
+                      type.
+                  type:
+                    default: condition
+                    title: Type
+                    description: Marks a single comparison.
+                    type: string
+                    const: condition
+                  value:
+                    default: null
+                    description: Use a list for 'in' or 'not_in', an object with min and max for
+                      'between', or a scalar for other comparisons. Omit for
+                      tests such as 'is_null'.
+                    anyOf:
+                      - {}
+                      - type: "null"
+                  negate:
+                    default: false
+                    description: Invert the comparison. Defaults to false.
+                    type: boolean
+                required:
+                  - column_id
+                  - operator
+                description: A comparison against one column.
+              - $ref: "#/components/schemas/marimo-table.get_size_bytes.input.def.schema0"
+          description: Conditions or nested groups to combine. An empty group adds no
+            filter.
+        type:
+          default: group
+          title: Type
+          description: Marks a group of filters.
+          type: string
+          const: group
+        operator:
+          default: and
+          description: By default all children must match. Use 'or' to accept any match.
+          type: string
+          enum:
+            - and
+            - or
+        negate:
+          default: false
+          description: Invert the combined result. Defaults to false.
+          type: boolean
+      required:
+        - children
+      description: A logical combination of conditions and nested groups.
     marimo-table.get_size_bytes.output:
       type: object
       properties:
@@ -5466,10 +6558,166 @@ components:
     marimo-table.preview_column.input:
       type: object
       properties:
+        search:
+          anyOf:
+            - type: object
+              properties:
+                page_size:
+                  type: integer
+                  minimum: -9007199254740991
+                  maximum: 9007199254740991
+                  description: Maximum number of rows per page.
+                page_number:
+                  type: integer
+                  minimum: -9007199254740991
+                  maximum: 9007199254740991
+                  description: Zero-based page number.
+                query:
+                  default: null
+                  description: Search across columns after applying filters. Omit or use null or
+                    empty text to skip.
+                  type:
+                    - string
+                    - "null"
+                sort:
+                  default: null
+                  description: Sort keys in priority order. Omit or use null or an empty list to
+                    preserve the result order.
+                  anyOf:
+                    - type: array
+                      items:
+                        type: object
+                        properties:
+                          by:
+                            type: string
+                            description: Column name. The table skips missing and geometry columns.
+                          descending:
+                            type: boolean
+                            description: Sort from high to low. False selects ascending order.
+                        required:
+                          - by
+                          - descending
+                        description: One key in a multi-column sort.
+                    - type: "null"
+                filters:
+                  default: null
+                  description: Keep rows that match this group. Omit or use null for no filters.
+                    The table skips unsupported conditions.
+                  anyOf:
+                    - $ref: "#/components/schemas/marimo-table.preview_column.input.def.schema0"
+                    - type: "null"
+                limit:
+                  default: null
+                  description: Reserved. The table ignores this field. Use page_size to bound the
+                    result.
+                  anyOf:
+                    - type: integer
+                      minimum: -9007199254740991
+                      maximum: 9007199254740991
+                    - type: "null"
+                max_columns:
+                  default: inherit
+                  description: Maximum number of data columns to return. Omit or use 'inherit' for
+                    the configured limit. Use null for all columns. The table
+                    preserves the row ID column.
+                  anyOf:
+                    - type: integer
+                      minimum: -9007199254740991
+                      maximum: 9007199254740991
+                    - type: string
+                      const: inherit
+                    - type: "null"
+              required:
+                - page_size
+                - page_number
+              description: Search parameters for one table view.
+            - type: "null"
         column:
           type: string
       required:
         - column
+    marimo-table.preview_column.input.def.schema0:
+      type: object
+      properties:
+        children:
+          type: array
+          items:
+            anyOf:
+              - type: object
+                properties:
+                  column_id:
+                    type: string
+                    description: Name of the column to test.
+                  operator:
+                    type: string
+                    enum:
+                      - ==
+                      - "!="
+                      - <
+                      - ">"
+                      - <=
+                      - ">="
+                      - is_true
+                      - is_false
+                      - is_null
+                      - is_not_null
+                      - equals
+                      - does_not_equal
+                      - contains
+                      - regex
+                      - starts_with
+                      - ends_with
+                      - in
+                      - not_in
+                      - between
+                      - is_empty
+                    description: Comparison to apply. Choose an operator supported by the column
+                      type.
+                  type:
+                    default: condition
+                    title: Type
+                    description: Marks a single comparison.
+                    type: string
+                    const: condition
+                  value:
+                    default: null
+                    description: Use a list for 'in' or 'not_in', an object with min and max for
+                      'between', or a scalar for other comparisons. Omit for
+                      tests such as 'is_null'.
+                    anyOf:
+                      - {}
+                      - type: "null"
+                  negate:
+                    default: false
+                    description: Invert the comparison. Defaults to false.
+                    type: boolean
+                required:
+                  - column_id
+                  - operator
+                description: A comparison against one column.
+              - $ref: "#/components/schemas/marimo-table.preview_column.input.def.schema0"
+          description: Conditions or nested groups to combine. An empty group adds no
+            filter.
+        type:
+          default: group
+          title: Type
+          description: Marks a group of filters.
+          type: string
+          const: group
+        operator:
+          default: and
+          description: By default all children must match. Use 'or' to accept any match.
+          type: string
+          enum:
+            - and
+            - or
+        negate:
+          default: false
+          description: Invert the combined result. Defaults to false.
+          type: boolean
+      required:
+        - children
+      description: A logical combination of conditions and nested groups.
     marimo-table.preview_column.output:
       type: object
       properties:
