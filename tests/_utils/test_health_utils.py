@@ -1,13 +1,23 @@
 from __future__ import annotations
 
 from io import StringIO
+from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
+
+from marimo._utils import health
 from marimo._utils.health import (
+    CGROUP_V1_CPU_CFS_PERIOD_US_FILE,
+    CGROUP_V1_CPU_CFS_QUOTA_US_FILE,
+    CGROUP_V1_CPU_USAGE_FILE,
     CGROUP_V1_MEMORY_LIMIT_FILE,
     CGROUP_V1_MEMORY_USAGE_FILE,
+    CGROUP_V2_CPU_MAX_FILE,
+    CGROUP_V2_CPU_STAT_FILE,
     CGROUP_V2_MEMORY_CURRENT_FILE,
     CGROUP_V2_MEMORY_MAX_FILE,
+    _get_cgroup_allocated_cores,
     _get_versions,
     _has_cgroup_cpu_limit,
     get_cgroup_cpu_percent,
@@ -161,3 +171,101 @@ def test_cgroup_v2_memory_unlimited_returns_none():
         patch("builtins.open", side_effect=open_fn),
     ):
         assert get_cgroup_mem_stats() is None
+
+
+def test_cgroup_v2_cpu_unlimited_returns_none(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """cgroup v2 cpu.max with 'max 100000' has no limit and returns None."""
+    monkeypatch.setattr(health, "_LAST_CGROUP_CPU_SAMPLE", None)
+    exists_fn, open_fn = _mock_cgroup_files(
+        {
+            CGROUP_V2_CPU_MAX_FILE: "max 100000\n",
+            CGROUP_V2_CPU_STAT_FILE: "usage_usec 5000000\n",
+        }
+    )
+    with (
+        patch("os.path.exists", side_effect=exists_fn),
+        patch("builtins.open", side_effect=open_fn),
+    ):
+        assert _has_cgroup_cpu_limit() is False
+        assert get_cgroup_cpu_percent() is None
+
+
+def test_cgroup_v2_cpu_percent(monkeypatch: pytest.MonkeyPatch):
+    """cgroup v2 CPU percent computes usage_usec / (delta_usec * cores)."""
+    monkeypatch.setattr(health, "_LAST_CGROUP_CPU_SAMPLE", None)
+    timestamps = iter([100.0, 101.0])
+    monkeypatch.setattr(
+        health, "time", SimpleNamespace(time=lambda: next(timestamps))
+    )
+    files = {
+        CGROUP_V2_CPU_MAX_FILE: "200000 100000\n",  # 2.0 cores
+        CGROUP_V2_CPU_STAT_FILE: "usage_usec 5000000\nuser_usec 3000000\n",
+    }
+    exists_fn, open_fn = _mock_cgroup_files(files)
+    with (
+        patch("os.path.exists", side_effect=exists_fn),
+        patch("builtins.open", side_effect=open_fn),
+    ):
+        assert _has_cgroup_cpu_limit() is True
+        # First sample initializes state and returns 0.0.
+        assert get_cgroup_cpu_percent() == 0.0
+        # 1.0 CPU-second over 1.0 wall-second on 2.0 cores -> 50.0%.
+        files[CGROUP_V2_CPU_STAT_FILE] = "usage_usec 6000000\n"
+        assert get_cgroup_cpu_percent() == pytest.approx(50.0)
+
+
+def test_cgroup_v1_cpu_percent(monkeypatch: pytest.MonkeyPatch):
+    """cgroup v1 converts cpuacct.usage nanoseconds to microseconds."""
+    monkeypatch.setattr(health, "_LAST_CGROUP_CPU_SAMPLE", None)
+    timestamps = iter([100.0, 101.0])
+    monkeypatch.setattr(
+        health, "time", SimpleNamespace(time=lambda: next(timestamps))
+    )
+    files = {
+        CGROUP_V1_CPU_CFS_QUOTA_US_FILE: "200000\n",
+        CGROUP_V1_CPU_CFS_PERIOD_US_FILE: "100000\n",
+        CGROUP_V1_CPU_USAGE_FILE: "5000000000\n",  # 5.0s in ns
+    }
+    exists_fn, open_fn = _mock_cgroup_files(files)
+    with (
+        patch("os.path.exists", side_effect=exists_fn),
+        patch("builtins.open", side_effect=open_fn),
+    ):
+        assert _has_cgroup_cpu_limit() is True
+        assert get_cgroup_cpu_percent() == 0.0
+        # 1.0 CPU-second (1e9 ns) over 1.0 wall-second on 2.0 cores -> 50.0%.
+        files[CGROUP_V1_CPU_USAGE_FILE] = "6000000000\n"
+        assert get_cgroup_cpu_percent() == pytest.approx(50.0)
+
+
+def test_cgroup_v1_cpu_unlimited_returns_none(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """cgroup v1 with quota -1 has no CPU limit and returns None."""
+    monkeypatch.setattr(health, "_LAST_CGROUP_CPU_SAMPLE", None)
+    exists_fn, open_fn = _mock_cgroup_files(
+        {
+            CGROUP_V1_CPU_CFS_QUOTA_US_FILE: "-1\n",
+            CGROUP_V1_CPU_CFS_PERIOD_US_FILE: "100000\n",
+        }
+    )
+    with (
+        patch("os.path.exists", side_effect=exists_fn),
+        patch("builtins.open", side_effect=open_fn),
+    ):
+        assert _has_cgroup_cpu_limit() is False
+        assert get_cgroup_cpu_percent() is None
+
+
+def test_cgroup_cpu_zero_period_returns_none():
+    """Malformed zero period in cgroup files should not raise ZeroDivisionError."""
+    exists_fn, open_fn = _mock_cgroup_files(
+        {CGROUP_V2_CPU_MAX_FILE: "100000 0\n"}
+    )
+    with (
+        patch("os.path.exists", side_effect=exists_fn),
+        patch("builtins.open", side_effect=open_fn),
+    ):
+        assert _get_cgroup_allocated_cores() is None

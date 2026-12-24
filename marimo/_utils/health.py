@@ -248,15 +248,18 @@ def _has_cgroup_cpu_limit() -> bool:
     Returns True/False whether the container has a CPU limit set.
     This function checks for both cgroups v1 and v2.
     """
-    if os.path.exists(CGROUP_V2_CPU_MAX_FILE):
-        with open(CGROUP_V2_CPU_MAX_FILE, encoding="utf-8") as f:
-            cpu_max = f.read().strip()
-        return cpu_max != "max"
-    # Fallback to cgroup v1 (legacy)
-    if os.path.exists(CGROUP_V1_CPU_CFS_QUOTA_US_FILE):
-        with open(CGROUP_V1_CPU_CFS_QUOTA_US_FILE, encoding="utf-8") as f:
-            quota = int(f.read().strip())
+    try:
+        if os.path.exists(CGROUP_V2_CPU_MAX_FILE):
+            with open(CGROUP_V2_CPU_MAX_FILE, encoding="utf-8") as f:
+                parts = f.read().strip().split()
+            return bool(parts) and parts[0] != "max" and int(parts[0]) > 0
+        # Fallback to cgroup v1 (legacy)
+        if os.path.exists(CGROUP_V1_CPU_CFS_QUOTA_US_FILE):
+            with open(CGROUP_V1_CPU_CFS_QUOTA_US_FILE, encoding="utf-8") as f:
+                quota = int(f.read().strip())
             return quota > 0
+    except (FileNotFoundError, PermissionError, ValueError):
+        pass
     return False
 
 
@@ -326,13 +329,16 @@ def _get_cgroup_allocated_cores() -> float | None:
             with open(CGROUP_V2_CPU_MAX_FILE, encoding="utf-8") as f:
                 parts = f.read().strip().split()
             if len(parts) == 2 and parts[0] != "max":
-                return int(parts[0]) / int(parts[1])
+                quota = int(parts[0])
+                period = int(parts[1])
+                if quota > 0 and period > 0:
+                    return quota / period
         elif os.path.exists(CGROUP_V1_CPU_CFS_QUOTA_US_FILE):
             with open(CGROUP_V1_CPU_CFS_QUOTA_US_FILE, encoding="utf-8") as f:
                 quota = int(f.read().strip())
             with open(CGROUP_V1_CPU_CFS_PERIOD_US_FILE, encoding="utf-8") as f:
                 period = int(f.read().strip())
-            if quota > 0:
+            if quota > 0 and period > 0:
                 return quota / period
     except (FileNotFoundError, PermissionError, ValueError):
         pass
@@ -373,7 +379,7 @@ def get_cgroup_cpu_percent() -> float | None:
         elif os.path.exists(CGROUP_V1_CPU_USAGE_FILE):
             with open(CGROUP_V1_CPU_USAGE_FILE, encoding="utf-8") as f:
                 current_usage_microseconds = (
-                    int(f.read().strip()) // 1_000_000
+                    int(f.read().strip()) // 1_000
                 )  # ns -> μs
 
         if current_usage_microseconds is None:
@@ -404,7 +410,7 @@ def get_cgroup_cpu_percent() -> float | None:
         delta_time_microseconds = delta_time * 1_000_000
         percent = (
             delta_usage_microseconds
-            / (delta_time_microseconds * 1_000_000 * allocated_cores)
+            / (delta_time_microseconds * allocated_cores)
         ) * 100
 
         return min(100.0, max(0.0, percent))
