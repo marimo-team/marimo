@@ -5,12 +5,10 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { useRef } from "react";
 import { expect, it, vi } from "vitest";
 import { SetupMocks } from "@/__mocks__/common";
-import { DataTableContextMenu } from "../context-menu";
 import { copyToClipboard } from "@/utils/copy";
+import { DataTableContextMenu } from "../context-menu";
 
-vi.mock("@/utils/copy", () => ({
-  copyToClipboard: vi.fn().mockResolvedValue(undefined),
-}));
+vi.mock("@/utils/copy", () => ({ copyToClipboard: vi.fn() }));
 
 SetupMocks.resizeObserver();
 

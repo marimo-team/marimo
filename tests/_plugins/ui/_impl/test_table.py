@@ -1950,6 +1950,48 @@ def test_dataframe_copies_geometry_on_initial_and_later_pages() -> None:
 
 
 @pytest.mark.requires("geopolars")
+@pytest.mark.parametrize("widget", [ui.table, ui.dataframe])
+def test_geometry_copy_error_handling(
+    widget: type[ui.table | ui.dataframe],
+) -> None:
+    import polars as pl
+
+    from marimo._runtime.control_flow import MarimoInterrupt, MarimoStopError
+    from tests._plugins.ui._impl.tables import geometry_fixtures as fixtures
+
+    subject = widget(fixtures.geopolars_frame())
+    page = subject._search(SearchTableArgs(page_size=1, page_number=0))
+    copy = SearchTableArgs(
+        page_size=1,
+        page_number=0,
+        copy_cells={"wkb": [0]},
+        geometry_copy_token=page.geometry_copy_token,
+    )
+
+    with patch(
+        "marimo._plugins.ui._impl.table.polars_geometry_cell_values"
+    ) as convert:
+        for signal in (
+            MarimoInterrupt(),
+            CancelledError(),
+            MarimoStopError(None),
+        ):
+            convert.side_effect = signal
+            with pytest.raises(type(signal)) as caught:
+                subject._search(copy)
+            assert caught.value is signal
+
+        for error in (
+            ValueError("invalid geometry"),
+            pl.exceptions.PanicException("panic"),
+        ):
+            convert.side_effect = error
+            with pytest.raises(TableSearchError, match=str(error)) as failure:
+                subject._search(copy)
+            assert failure.value.__cause__ is error
+
+
+@pytest.mark.requires("geopolars")
 def test_lazy_geometry_copy_does_not_query_again() -> None:
     from tests._plugins.ui._impl.tables import geometry_fixtures as fixtures
 

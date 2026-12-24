@@ -339,8 +339,7 @@ class GeometryPageCache:
             return SearchTableResponse(
                 data="[]", total_rows=frame.height, raw_data=json.dumps(rows)
             )
-        except BaseException as e:
-            # Polars can raise native panics outside the Exception hierarchy.
+        except (Exception, pl.exceptions.PanicException) as e:
             raise TableSearchError(str(e)) from e
 
 
