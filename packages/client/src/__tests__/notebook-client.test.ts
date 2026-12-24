@@ -11,9 +11,12 @@ import {
 import type { ExtensionId, OperationsBelow, ProblemOf } from "../request.ts";
 import * as Protocol from "../protocol.ts";
 import {
+  type SearchTableArgs,
+  type SearchTableResponseOutput,
   Slider,
   type SliderConfigOutput,
   type SliderState,
+  Table,
 } from "../widgets/index.ts";
 
 const fixtures = new NodeUrl.URL(
@@ -74,6 +77,118 @@ describe("NotebookClient.model", () => {
   const record = Protocol.Model.parse(
     readFixture("../experimental/model/fixtures/model.json"),
   );
+
+  const tableRecord = {
+    id: "fruit",
+    contract: Table.id,
+    state: { value: [] },
+    config: {
+      label: null,
+      data: "[]",
+      "total-rows": 1,
+      "total-columns": 1,
+      "max-columns": 20,
+      "banner-text": "",
+      pagination: true,
+      "page-size": 10,
+      "show-filters": true,
+      "show-download": true,
+      "show-search": true,
+      "show-column-summaries": false,
+      "show-data-types": false,
+      "show-page-size-selector": true,
+      "show-column-explorer": false,
+      "show-chart-builder": false,
+      "row-headers": [],
+      "hidden-columns": [],
+      "has-stable-row-id": true,
+      lazy: false,
+      preload: false,
+    },
+  };
+
+  it("binds declared RPCs to a model ID and preserves omitted arguments", async () => {
+    const page = readFixture(
+      "../experimental/model/fixtures/call-response.json",
+    );
+    const { notebook, sent } = connect(() => json(200, page));
+    expectTypeOf(notebook).not.toHaveProperty("callModel");
+    const table = notebook.model(tableRecord, Table);
+    const slider = notebook.model(record, Slider);
+    expectTypeOf(slider.rpcs).not.toHaveProperty("search");
+    expect(slider.rpcs).not.toHaveProperty("search");
+    expectTypeOf(table.rpcs.search)
+      .parameter(0)
+      .toEqualTypeOf<SearchTableArgs>();
+    const args = Protocol.ModelCallRequest.parse(
+      readFixture("../experimental/model/fixtures/call-request.json"),
+    );
+    const result = await table.rpcs.search(
+      {
+        page_number: 0,
+        page_size: 10,
+        query: "apple",
+        sort: undefined,
+        filters: undefined,
+      },
+      { idempotencyKey: "page" },
+    );
+    expectTypeOf(result).toEqualTypeOf<SearchTableResponseOutput>();
+    expect(result).toEqual(Table.rpcs.search.result.parse(page));
+    await expectModelRequest(sent(), {
+      method: "POST",
+      path: "fruit/calls/search",
+      key: "page",
+      body: args,
+    });
+  });
+
+  it("sends only the validated fields of nested search arguments", async () => {
+    const { notebook, sent } = connect(() =>
+      json(200, { data: "[]", total_rows: 0 }),
+    );
+    const table = notebook.model(tableRecord, Table);
+    const sort = [{ by: "fruit", descending: true, extra: 123 }];
+    await table.rpcs.search({ page_number: 0, page_size: 1, sort });
+    expect(await sent().json()).toEqual({
+      page_number: 0,
+      page_size: 1,
+      sort: [{ by: "fruit", descending: true }],
+    });
+  });
+
+  it("validates search arguments and the private response", async () => {
+    const { notebook, fetch, sent } = connect(() =>
+      json(200, { data: "[]", total_rows: "0" }),
+    );
+    const { search } = notebook.model(tableRecord, Table).rpcs;
+    const args = { page_number: 0, page_size: 1, max_columns: null };
+    // @ts-expect-error The contract requires an integer page size.
+    await expect(search({ ...args, page_size: "1" })).rejects.toThrow(
+      z.ZodError,
+    );
+    const filters = {
+      children: [
+        { children: [{ column_id: "fruit", operator: "invalid" as const }] },
+      ],
+    };
+    // @ts-expect-error Nested conditions require a valid operator.
+    await expect(search({ ...args, filters })).rejects.toThrow(z.ZodError);
+    expect(fetch).not.toHaveBeenCalled();
+    await expect(search(args)).rejects.toThrow(z.ZodError);
+    expect(await sent().json()).toEqual(args);
+  });
+
+  it("rejects RPCs with the host problem as the cause", async () => {
+    const problem = readFixture("problems/not-found.json");
+    const { notebook } = connect(() =>
+      json(404, problem, "application/problem+json"),
+    );
+    const table = notebook.model(tableRecord, Table);
+    await expect(
+      table.rpcs.search({ page_number: 0, page_size: 1 }),
+    ).rejects.toMatchObject({ cause: problem });
+  });
 
   it("binds a typed slider snapshot and returns the confirmed value", async () => {
     const confirmed = { state: { value: 4 }, patched: true };
@@ -202,31 +317,6 @@ describe("NotebookClient", () => {
       path: "my%20slider",
       key: "write-1",
       body: write,
-    });
-  });
-
-  it("sends named arguments and returns the function result directly", async () => {
-    const args = Protocol.ModelCallRequest.parse(
-      readFixture("../experimental/model/fixtures/call-request.json"),
-    );
-    const page = readFixture(
-      "../experimental/model/fixtures/call-response.json",
-    );
-    const { notebook, sent } = connect(() => json(200, page));
-    expect(
-      await notebook.callModel("table", "search", args, {
-        idempotencyKey: "page",
-      }),
-    ).toEqual({
-      ok: true,
-      status: 200,
-      data: page,
-    });
-    await expectModelRequest(sent(), {
-      method: "POST",
-      path: "table/calls/search",
-      key: "page",
-      body: args,
     });
   });
 
@@ -634,7 +724,7 @@ describe("NotebookClient", () => {
       "notebook.edit": "edit",
       "notebook.emit": "emit",
       "model.write": "writeModel",
-      "model.call": "callModel",
+      "model.call": "model",
       "model.send": "sendModelMessage",
       "notebook.save": "save",
       "runtime.start": "start",
@@ -659,11 +749,16 @@ function over(reply: (call: unstable_NotebookCall) => unknown) {
 describe("NotebookClient.unstable_over", () => {
   it("preserves a JSON null result on the call transport", async () => {
     const { notebook } = over(() => ({ status: 200, body: null }));
-    expect(await notebook.callModel("widget", "clear", {})).toEqual({
-      ok: true,
-      status: 200,
-      data: null,
-    });
+    const widget = notebook.model(
+      { id: "widget", contract: "test", config: {}, state: {} },
+      {
+        id: "test",
+        config: z.object({}),
+        state: z.object({}),
+        rpcs: { clear: { args: z.object({}), result: z.null() } },
+      },
+    );
+    expect(await widget.rpcs.clear({})).toBeNull();
   });
 
   it("decodes a bodyless emit reply on the call transport", async () => {

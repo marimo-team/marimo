@@ -181,6 +181,29 @@ if (event.event === "model" && event.data.model.contract === Slider.id) {
 `slider.state` holds the original snapshot. Read the confirmed value from
 the patch result.
 
+## Call a widget function (experimental)
+
+If the notebook supports `model.call`, use the functions that the widget
+contract declares. Only the caller receives the result.
+
+```ts
+import { Table } from "@marimo-team/client/widgets";
+
+if (event.event === "model" && event.data.model.contract === Table.id) {
+  const table = notebook.model(event.data.model, Table);
+  const page = await table.rpcs.search({
+    page_number: 0,
+    page_size: 10,
+    query: "apple",
+  });
+  console.log(page.total_rows);
+}
+```
+
+The client validates the arguments and the result. A validation error
+rejects the promise. If the host rejects a call, the error includes the
+host problem as its `cause`.
+
 ## Follow changes
 
 Keep iterating after `ready` to follow changes. Streams reconnect and resume
@@ -232,12 +255,13 @@ null values where relevant. Use `Annotated` with `Description` from the
 [contract module](../../marimo/_plugins/ui/_contracts/model.py).
 
 ```python
-value: Annotated[int, Description("Zero-based step index.")]
+page_number: Annotated[int, Description("Zero-based page number.")]
 ```
 
 The generator includes the documentation in the JSON contract and TypeScript
 JSDoc. Schema and field descriptions also appear in Zod metadata. After you
-build the client, hover over `slider.config.steps` or `slider.state.value` in your editor.
+build the client, hover over `table.rpcs.search` or `page_number` in your editor
+to check the [table example](../../marimo/_plugins/ui/_contracts/table.py).
 
 ```sh
 uv run python -m scripts.generate_widget_contracts

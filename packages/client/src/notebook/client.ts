@@ -2,7 +2,7 @@
 
 import { z } from "zod";
 import { notebookExtensions } from "../operations.ts";
-import type * as Protocol from "../protocol.ts";
+import * as Protocol from "../protocol.ts";
 import type { NotebookKind } from "../kinds.ts";
 import {
   below,
@@ -45,6 +45,52 @@ export interface WidgetContract<
   readonly rpcs?: Rpcs;
 }
 
+type BoundRpcs<Rpcs extends WidgetRpcs> = {
+  readonly [Name in keyof Rpcs]: (
+    args: z.input<Rpcs[Name]["args"]>,
+    options?: MutationOptions,
+  ) => Promise<z.output<Rpcs[Name]["result"]>>;
+};
+
+/** Bind exactly the names declared by the widget, with validation at both ends. */
+function bindWidgetRpcs<Rpcs extends WidgetRpcs>(
+  rpcs: Rpcs | undefined,
+  call: (
+    name: string,
+    args: Protocol.ModelCallRequest,
+    options?: MutationOptions,
+  ) => Promise<ResultOf<"model.call">>,
+): BoundRpcs<Rpcs> {
+  return Object.fromEntries(
+    Object.entries<WidgetRpcs[string]>(rpcs ?? {}).map(([name, rpc]) => [
+      name,
+      async (args: unknown, options?: MutationOptions) => {
+        // Leave omitted arguments to Python, even when Zod supplies defaults.
+        const parsed = rpc.args.parse(args);
+        const supplied = Object.fromEntries(
+          Object.entries(args ?? {})
+            .filter(
+              ([key, value]) =>
+                value !== undefined && Object.hasOwn(parsed, key),
+            )
+            .map(([key]) => [key, parsed[key]]),
+        );
+        const reply = await call(
+          name,
+          Protocol.ModelCallRequest.parse(supplied),
+          options,
+        );
+        if (!reply.ok) {
+          throw new Error(reply.problem.detail ?? reply.problem.title, {
+            cause: reply.problem,
+          });
+        }
+        return rpc.result.parse(reply.data);
+      },
+    ]),
+  ) as BoundRpcs<Rpcs>;
+}
+
 function patchSchema<State extends z.ZodRawShape>(state: State) {
   return z.strictObject(state).exactPartial();
 }
@@ -53,10 +99,15 @@ type WidgetPatch<State extends z.ZodRawShape> = ReturnType<
   typeof patchSchema<State>
 >;
 
-export interface WidgetModel<Config, State extends z.ZodRawShape> {
+export interface WidgetModel<
+  Config,
+  State extends z.ZodRawShape,
+  Rpcs extends WidgetRpcs = Record<never, never>,
+> {
   readonly id: Protocol.ModelId;
   readonly config: Config;
   readonly state: z.output<z.ZodObject<State>>;
+  readonly rpcs: BoundRpcs<Rpcs>;
   patch(
     changes: Extract<
       z.input<WidgetPatch<State>>,
@@ -150,13 +201,17 @@ class NotebookOperations {
   }
 
   /**
-   * Validate a snapshot and bind writes to its model ID. A write returns
+   * Validate a snapshot and bind writes and calls to its model ID. A write returns
    * the confirmed fields and leaves the snapshot unchanged.
    */
-  public model<Config, State extends z.ZodRawShape>(
+  public model<
+    Config,
+    State extends z.ZodRawShape,
+    Rpcs extends WidgetRpcs = Record<never, never>,
+  >(
     record: Protocol.Model,
-    contract: WidgetContract<Config, State>,
-  ): WidgetModel<Config, State> {
+    contract: WidgetContract<Config, State, Rpcs>,
+  ): WidgetModel<Config, State, Rpcs> {
     if (record.contract !== contract.id) {
       throw new Error(`Expected ${contract.id}, got ${record.contract}`);
     }
@@ -166,6 +221,13 @@ class NotebookOperations {
       id,
       config: contract.config.parse(record.config),
       state: contract.state.parse(record.state),
+      rpcs: bindWidgetRpcs(contract.rpcs, (name, args, options) =>
+        this.#send("model.call", {
+          params: { model_id: id, function: name },
+          body: args,
+          options,
+        }),
+      ),
       patch: async (changes, options) => {
         // Zod can add defaults for omitted fields. Send only the caller's fields.
         patch.parse(changes);
@@ -201,20 +263,6 @@ class NotebookOperations {
     return this.#send("model.write", {
       params: { model_id: modelId },
       body: write,
-      options,
-    });
-  }
-
-  /** Call a registered model function and receive its private JSON result. */
-  public callModel(
-    modelId: Protocol.ModelId,
-    functionName: string,
-    args: Protocol.ModelCallRequest,
-    options?: MutationOptions,
-  ): Promise<ResultOf<"model.call">> {
-    return this.#send("model.call", {
-      params: { model_id: modelId, function: functionName },
-      body: args,
       options,
     });
   }
