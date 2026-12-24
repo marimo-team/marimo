@@ -3,7 +3,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Generic, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, TypeVar
+
+from marimo._runtime.functions import Function
 
 if TYPE_CHECKING:
     from types import UnionType
@@ -59,3 +61,9 @@ class ModelContract(Generic[Config, State]):
     messages: type | UnionType | None = None
     summary: str | None = None
     description: str | None = None
+
+    def bind(self, instance: object) -> tuple[Function[Any, Any], ...]:
+        return tuple(
+            Function(name, rpc.args, getattr(instance, f"_{name}"))
+            for name, rpc in self.rpcs.items()
+        )

@@ -23,7 +23,12 @@ from marimo._ast.app_config import _AppConfig
 from marimo._config.config import PartialMarimoConfig
 from marimo._config.provenance import ConfigPath
 from marimo._core.code import code_fingerprint as source_fingerprint
-from marimo._core.protocol import Attachment, JsonValue, ModelId
+from marimo._core.protocol import (
+    Attachment,
+    JsonValue,
+    ModelCallRequest,
+    ModelId,
+)
 from marimo._data.models import DataTableSource
 from marimo._messaging.notebook.document import NotebookCell
 from marimo._messaging.notebook.outputs import CellOutputs
@@ -509,6 +514,16 @@ class WriteModelCommand(Command):
     write_id: str
     model_id: ModelId
     state: dict[str, JsonValue]
+    request: HTTPRequest | None
+
+
+class CallModelCommand(Command):
+    """Call a declared function on one live widget model."""
+
+    call_id: str
+    model_id: ModelId
+    function: str
+    args: ModelCallRequest
     request: HTTPRequest | None
 
 
@@ -1025,6 +1040,7 @@ NotebookCommand = (
     | StopKernelCommand
     | CancelRunCommand
     | WriteModelCommand
+    | CallModelCommand
 )
 """Commands whose subject is the whole notebook, issued by its owner.
 

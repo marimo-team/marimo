@@ -20,11 +20,13 @@ from marimo._messaging.notebook.outputs import notebook_outputs_context
 from marimo._messaging.notification import (
     CompletedRunNotification,
     FunctionCallResultNotification,
+    ModelCallResultNotification,
     ModelWriteResultNotification,
 )
 from marimo._messaging.notification_utils import broadcast_notification
 from marimo._plugins.ui._impl.anywidget.init import WIDGET_COMM_MANAGER
 from marimo._runtime.commands import (
+    CallModelCommand,
     CancelRunCommand,
     CreateNotebookCommand,
     DebugCellCommand,
@@ -48,7 +50,7 @@ from marimo._runtime.commands import (
 from marimo._runtime.context import get_context, safe_get_context
 from marimo._runtime.context.kernel_context import KernelRuntimeContext
 from marimo._runtime.redirect_streams import stdin_context
-from marimo._types.ids import UIElementId
+from marimo._types.ids import RequestId, UIElementId
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -102,6 +104,7 @@ class KernelRequestHandlers:
             UpdateUIElementCommand, self._handle_set_ui_element_value
         )
         router.register(ModelCommand, self._handle_receive_model_message)
+        router.register(CallModelCommand, self._handle_call_model)
         router.register(WriteModelCommand, self._handle_write_model)
         router.register(UpdateUserConfigCommand, self._handle_set_user_config)
         router.register(
@@ -266,6 +269,37 @@ class KernelRequestHandlers:
         with self._run_context(), http_request_context(request.request):
             await self._kernel.set_ui_element_value(
                 request, notify_frontend=False
+            )
+
+    async def _handle_call_model(self, request: CallModelCommand) -> None:
+        with self._run_context(), http_request_context(request.request):
+            models = get_context().ui_element_registry.models
+            if models is None or not models.declares(
+                request.model_id, request.function
+            ):
+                broadcast_notification(
+                    ModelCallResultNotification(
+                        call_id=request.call_id,
+                        error="Unknown model function",
+                        found=False,
+                    )
+                )
+                return
+            status, result, found = await self._kernel.function_call_request(
+                InvokeFunctionCommand(
+                    function_call_id=RequestId(request.call_id),
+                    namespace=request.model_id,
+                    function_name=request.function,
+                    args=request.args,
+                )
+            )
+            broadcast_notification(
+                ModelCallResultNotification(
+                    call_id=request.call_id,
+                    result=result,
+                    error=status.message,
+                    found=found,
+                )
             )
 
     async def _handle_write_model(self, request: WriteModelCommand) -> None:

@@ -31,6 +31,7 @@ from marimo._output.rich_help import mddoc
 from marimo._plugins.core.web_component import JSONType
 from marimo._plugins.ui._contracts.table import (
     MAX_COLUMNS_NOT_PROVIDED,
+    TABLE_CONTRACT,
     CellStyles,
     MaxColumnsType,
     SearchTableArgs,
@@ -580,6 +581,7 @@ class table(
 
     Display = TableDisplay
 
+    _contract = TABLE_CONTRACT
     _name: Final[str] = "marimo-table"
 
     @staticmethod
@@ -986,11 +988,6 @@ class table(
                     name="get_column_summaries",
                     arg_cls=ColumnSummariesArgs,
                     function=self._get_column_summaries,
-                ),
-                Function(
-                    name="search",
-                    arg_cls=SearchTableArgs,
-                    function=self._search,
                 ),
                 Function(
                     name="get_row_ids",
