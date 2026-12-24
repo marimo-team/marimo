@@ -52,6 +52,7 @@ const appToOptions = {
   "visual_tokens.py": { command: "edit" },
   "sliders.py": { command: "edit" },
   "tables.py": { command: "edit" },
+  "table_clones.py": { command: "edit" },
   // Custom server for shutdown
   "shutdown.py": { command: "edit", port: port() },
   // Run

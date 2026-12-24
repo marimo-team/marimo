@@ -335,6 +335,65 @@ async def test_table_rpc_binds_each_instance_and_clone(
 
 
 @pytest.mark.parametrize(
+    ("container", "key"),
+    [
+        ("t.form()", None),
+        ("mo.ui.array([t])", 0),
+        ("mo.ui.dictionary({'fruit': t})", "fruit"),
+        ("mo.md('{fruit}').batch(fruit=t)", "fruit"),
+    ],
+)
+async def test_parent_selects_source_row_after_clone_search(
+    editor: TestKernel, container: str, key: str | int | None
+) -> None:
+    await editor.kernel.handle_message(
+        command(
+            "import marimo as mo\n"
+            "t = mo.ui.table(['apple', 'pear'])\n"
+            f"parent = {container}\n"
+            "parent"
+        )
+    )
+    parent = editor.kernel.globals["parent"]
+    clone = parent.element if key is None else parent[key]
+    assert clone._random_id != editor.kernel.globals["t"]._random_id
+    await editor.kernel.handle_message(
+        CallModelCommand(
+            call_id="filter",
+            model_id=clone._random_id,
+            function="search",
+            args={"page_number": 0, "page_size": 1, "query": "pear"},
+            request=None,
+        )
+    )
+    [page] = [
+        op
+        for op in editor.stream.operations
+        if isinstance(op, ModelCallResultNotification)
+    ]
+    assert isinstance(page.result, dict)
+    assert page.result["row_ids"] == [1]
+    reply = await write_model(editor, clone._random_id, {"value": ["1"]})
+    assert isinstance(reply.result, str)
+    assert clone.value == []
+
+    await editor.kernel.handle_message(
+        UpdateUIElementCommand(
+            object_ids=[parent._id],
+            values=[["1"] if key is None else {str(key): ["1"]}],
+        )
+    )
+    assert (parent.value if key is None else parent.value[key]) == ["pear"]
+    assert editor.kernel.globals["t"].value == []
+    [patch] = [
+        op.patch
+        for op in editor.stream.operations
+        if isinstance(op, ModelPatchedNotification)
+    ]
+    assert (patch.id, patch.state) == (clone._random_id, {"value": ["1"]})
+
+
+@pytest.mark.parametrize(
     ("selection", "value"),
     [
         (None, ["0"]),

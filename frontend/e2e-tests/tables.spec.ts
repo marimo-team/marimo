@@ -22,6 +22,17 @@ function blockLegacyRequests(pattern: RegExp) {
 }
 
 const test = blockLegacyRequests(/\/api\/kernel\/(function_call|set_ui_element_value)/);
+// The form and batch still send their values through the UI element registry.
+const cloneTest = blockLegacyRequests(/\/api\/kernel\/function_call/);
+
+async function openTables(page: Page, notebook: "tables.py" | "table_clones.py") {
+  await page.goto(getAppUrl(notebook));
+  await waitForMarimoApp(page);
+  await pressShortcut(page, "global.runStale");
+  const tables = page.locator("marimo-table:has(:visible)");
+  await expect(tables).toHaveCount(2);
+  return tables;
+}
 
 async function waitForTableCall(page: Page, name: keyof typeof Table.rpcs) {
   const response = await page.waitForResponse((res) =>
@@ -32,11 +43,7 @@ async function waitForTableCall(page: Page, name: keyof typeof Table.rpcs) {
 }
 
 async function searchBothViews(page: Page) {
-  await page.goto(getAppUrl("tables.py"));
-  await waitForMarimoApp(page);
-  await pressShortcut(page, "global.runStale");
-  const tables = page.locator("marimo-table");
-  await expect(tables).toHaveCount(2);
+  const tables = await openTables(page, "tables.py");
   const left = tables.first();
   const right = tables.last();
   const search = waitForTableCall(page, "search");
@@ -50,6 +57,37 @@ async function searchBothViews(page: Page) {
   await expect(left.getByRole("cell", { name: "pear", exact: true })).toBeVisible();
   return { left, right };
 }
+
+cloneTest("table clones search independently and submit through their parents", async ({ page }) => {
+  const tables = await openTables(page, "table_clones.py");
+  const form = tables.first();
+  const batch = tables.last();
+  const searchPaths = new Set<string>();
+  for (const [index, fruit] of ["pear", "peach"].entries()) {
+    const search = page.waitForResponse((res) =>
+      new URL(res.url()).pathname.endsWith("/calls/search"),
+    );
+    const table = tables.nth(index);
+    await table.getByPlaceholder("Search...").fill(fruit);
+    const response = await search;
+    expect(response.status()).toBe(200);
+    await expect(table.getByLabel("Select row")).toHaveCount(1);
+    const id = await table.evaluate((node) => node.parentElement?.dataset.modelId);
+    const path = new URL(response.url()).pathname;
+    expect(path).toContain(`/models/${id}/calls/search`);
+    searchPaths.add(path);
+  }
+  expect(searchPaths.size).toBe(2);
+  await form.getByLabel("Select row").click();
+  await batch.getByLabel("Select row").click();
+  await expect(page.getByText("Batch fruit: peach", { exact: true })).toBeVisible();
+  await expect(page.getByText("Submitted fruit: none", { exact: true })).toBeVisible();
+  await page.getByTestId("marimo-plugin-form-submit-button").click();
+  await expect(page.getByText("Submitted fruit: pear", { exact: true })).toBeVisible();
+  await page.getByTestId("marimo-plugin-form-clear-button").click();
+  await expect(form.getByLabel("Select row")).not.toBeChecked();
+  await expect(batch.getByLabel("Select row")).toBeChecked();
+});
 
 test("export uses the caller's search", async ({ page }) => {
   const { left } = await searchBothViews(page);
