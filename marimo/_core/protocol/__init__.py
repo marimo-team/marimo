@@ -955,6 +955,16 @@ class HostRecord(Struct, frozen=True):
         ),
     ]
 
+    def __rich_repr__(self) -> list[tuple[str, object]]:
+        return [
+            ("name", self.name),
+            ("url", self.url),
+            ("process", self.process),
+        ]
+
+    def __repr__(self) -> str:
+        return f"HostRecord(name={self.name!r}, url={self.url!r}, process={self.process!r})"
+
 
 class Input(Struct, frozen=True):
     execution_id: ExecutionId

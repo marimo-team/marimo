@@ -15,12 +15,14 @@ import msgspec
 import pytest
 import uvicorn
 
+from marimo._client import Err, HostClient, discover_hosts
 from marimo._core import backend as be, protocol
 from marimo._server.host import HOST_API_PATH, record as record_module
 from marimo._server.host.lifespan import host as host_lifespan
 from marimo._server.host.record import host_url
 from marimo._server.main import create_starlette_app
 from marimo._session.model import SessionMode
+from marimo._utils import host_records
 from marimo._utils.lifespans import Lifespans
 from tests._core.conftest import (
     ScriptedBackend,
@@ -29,7 +31,7 @@ from tests._core.conftest import (
     record,
     runtime_id_of,
 )
-from tests._server.host.drive import finished
+from tests._server.host.drive import finished, host_transport
 from tests._server.mocks import (
     get_mock_session_manager,
     get_starlette_server_state_init,
@@ -122,13 +124,14 @@ async def test_the_lifespan_serves_the_host_while_the_server_runs(
     )
 
     async with app.router.lifespan_context(app):
-        [path] = list((tmp_path / "hosts-v1").glob("*.json"))
-        record = msgspec.json.decode(
-            path.read_bytes(), type=protocol.HostRecord
-        )
+        root = tmp_path / "hosts-v1"
+        [record] = discover_hosts(root=root)
+        assert record.token not in repr(record)
+        assert record.token not in repr(list(record.__rich_repr__()))
         assert record.url == f"http://127.0.0.1:1234{HOST_API_PATH}"
         assert record.process.pid == os.getpid()
         if sys.platform != "win32":
+            [path] = root.glob("*.json")
             assert stat.S_IMODE(path.stat().st_mode) == 0o600
             assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
 
@@ -137,18 +140,16 @@ async def test_the_lifespan_serves_the_host_while_the_server_runs(
             app, "DELETE", probe, headers={"Idempotency-Key": "k"}
         )
         assert refused.status == 401
-        admitted = await finished(
-            app,
-            "DELETE",
-            probe,
-            headers={
-                "Authorization": f"Bearer {record.token}",
-                "Idempotency-Key": "k",
-            },
-        )
-        assert admitted.status == 404
+        async with HostClient.connect(
+            record.url,
+            token=record.token,
+            transport=host_transport(app),
+        ) as host:
+            result = await host.notebook("x").stop()
+            assert isinstance(result, Err)
+            assert isinstance(result.error, protocol.NotFoundProblem)
 
-    assert list((tmp_path / "hosts-v1").glob("*.json")) == []
+    assert list(root.glob("*.json")) == []
 
 
 async def test_idle_host_expires_results_and_stops_maintenance(
@@ -213,30 +214,14 @@ async def test_idle_host_expires_results_and_stops_maintenance(
     assert app.state.host_context is None
 
 
-def test_discovery_reads_the_live_record_without_exposing_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(record_module, "marimo_state_dir", lambda: tmp_path)
-    writer = record_module.HostRecordFile(
-        url="http://127.0.0.1:2718/base/api/marimo/v1", token="private-token"
-    )
-    writer.write()
-    try:
-        assert list(record_module.discover_hosts()) == [writer._record]
-        writer.remove()
-        assert list(record_module.discover_hosts()) == []
-    finally:
-        writer.remove()
-
-
 def test_stale_cleanup_does_not_open_the_record_it_just_published(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(record_module, "marimo_state_dir", lambda: tmp_path)
     pending: list[Thread] = []
     monkeypatch.setattr(Thread, "start", lambda worker: pending.append(worker))
-    open_record = Mock(wraps=record_module._open_record)
-    monkeypatch.setattr(record_module, "_open_record", open_record)
+    open_record = Mock(wraps=host_records._open_record)
+    monkeypatch.setattr(host_records, "_open_record", open_record)
     writer = record_module.HostRecordFile(
         url="http://127.0.0.1:2718/api/marimo/v1", token="private-token"
     )
@@ -318,7 +303,7 @@ def test_discovery_and_cleanup_of_untrusted_records(
             data["version"] = 2
         path.write_text(json.dumps(data))
     try:
-        assert list(record_module.discover_hosts()) == []
+        assert list(discover_hosts(root=tmp_path / "hosts-v1")) == []
         assert path.exists()
         [cleanup] = pending
         assert cleanup.daemon
