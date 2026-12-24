@@ -3406,6 +3406,8 @@ components:
             - json
             - parquet
             - tsv
+        native_parquet:
+          type: boolean
       required:
         - format
     marimo-dataframe.download_as.output:
@@ -5048,6 +5050,8 @@ components:
             - json
             - parquet
             - tsv
+        native_parquet:
+          type: boolean
       required:
         - format
     marimo-table.download_as.output:

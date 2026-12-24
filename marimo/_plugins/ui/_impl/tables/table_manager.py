@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import abc
 import math
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import (
     TYPE_CHECKING,
@@ -169,33 +170,43 @@ class TableManager(abc.ABC, Generic[T]):
         self,
         sample_rows: int = SIZE_ESTIMATE_SAMPLE_ROWS,
     ) -> int | None:
-        """Estimate JSON-download byte size by extrapolating from a head sample.
+        """Estimate download size by extrapolating from a head sample.
 
-        Always models a JSON download (raw values, `strict_json=True`,
-        `ensure_ascii=True`) since the frontend gates downloads before the
-        user picks a format; JSON with ASCII escaping is the upper-bound
-        proxy.
+        The frontend checks sizes before the user chooses a format. Use
+        ASCII-escaped JSON and include ordinary Parquet when it is offered
+        as a geometry fallback. Use the larger estimate.
 
         Returns the exact size when the table fits within `sample_rows`,
         otherwise scales the sample size by `total_rows / sample_rows`.
-        Returns `None` if serialization fails.
+        Returns `None` if no available format can be serialized.
         """
         total_rows = self.get_num_rows(force=True) or 0
-        if total_rows == 0:
-            return 0
         n = min(total_rows, sample_rows)
         try:
             from marimo._plugins.ui._impl.tables.geometry_export import (
                 prepare_geometry_text_export,
+                supports_native_parquet,
             )
 
-            sample_manager = prepare_geometry_text_export(self.take(n, 0))
-            sample = sample_manager.to_json_str(
-                strict_json=True, ensure_ascii=True
-            )
+            if total_rows == 0 and not supports_native_parquet(self):
+                return 0
+            sample = self if total_rows == 0 else self.take(n, 0)
         except Exception:
             return None
-        sample_bytes = len(sample.encode("utf-8"))
+
+        # A writer can reject a column type that the other writer supports.
+        sizes: list[int] = []
+        with suppress(Exception):
+            text = prepare_geometry_text_export(sample)
+            sizes.append(
+                len(text.to_json(strict_json=True, ensure_ascii=True))
+            )
+        with suppress(Exception):
+            if supports_native_parquet(sample):
+                sizes.append(len(sample.to_parquet()))
+        if not sizes:
+            return None
+        sample_bytes = max(sizes)
         if n == total_rows:
             return sample_bytes
         return math.ceil(sample_bytes * total_rows / n)

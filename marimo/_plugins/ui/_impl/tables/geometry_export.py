@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from dataclasses import dataclass, field
 from io import BytesIO
 from typing import TYPE_CHECKING, Any, Literal
@@ -14,6 +15,7 @@ from marimo._plugins.ui._impl.tables.geometry import (
     GeometryColumnInfo,
     GeometryEncoding,
     arrow_storage_field,
+    polars_geometry_values,
 )
 from marimo._plugins.ui._impl.tables.narwhals_table import (
     NarwhalsTableManager,
@@ -322,6 +324,15 @@ def _describe_export_source(manager: TableManager[Any]) -> _ExportSource:
             for name in ("parquet", "geojson")
         }
 
+    if (
+        source.implementation.is_polars()
+        and not formats["parquet"].available
+        and manager.supports_download()
+        # Polars can add a GeoParquet footer even for an ordinary write.
+        and not os.getenv("POLARS_GEOPARQUET_WRITE")
+    ):
+        formats["native_parquet"] = ExportFormatEligibility(available=True)
+
     default = (
         primary
         if primary is not None
@@ -480,6 +491,17 @@ def _arrow_geometry_rejection(
             ),
         )
     return None
+
+
+def supports_native_parquet(manager: TableManager[Any]) -> bool:
+    """Check whether the Polars fallback is available for the effective rows."""
+    if (
+        not isinstance(manager, NarwhalsTableManager)
+        or not manager.data.implementation.is_polars()
+    ):
+        return False
+    fallback = get_export_metadata(manager).formats.get("native_parquet")
+    return fallback is not None and fallback.available
 
 
 def has_geometry_columns(manager: TableManager[Any]) -> bool:
@@ -1202,7 +1224,34 @@ def prepare_geometry_text_export(
         return _prepare_pandas_export(manager, geometry_columns)
     if frame.implementation.is_pyarrow():
         return _prepare_arrow_export(manager, geometry_columns)
+    if frame.implementation.is_polars():
+        return _prepare_polars_export(manager, geometry_columns)
     return manager
+
+
+def _prepare_polars_export(
+    manager: NarwhalsTableManager[Any, Any],
+    geometry_columns: dict[str, GeometryColumnInfo],
+) -> TableManager[Any]:
+    import polars as pl
+
+    from marimo._plugins.ui._impl.tables.utils import get_table_manager
+
+    native = manager.as_frame().to_native()
+    columns: list[pl.Series] = []
+    for name, info in geometry_columns.items():
+        try:
+            values = polars_geometry_values(native[name], info)
+        except (ImportError, pl.exceptions.PolarsError) as exc:
+            raise GeometryExportError(
+                "unsupported_representation",
+                f"Cannot export {name!r} ({info.external_type}) as geometry text.",
+                column=name,
+            ) from exc
+        if info.encoding == "wkb":
+            values = values.bin.encode("hex")
+        columns.append(values)
+    return get_table_manager(native.with_columns(columns))
 
 
 def _prepare_pandas_export(

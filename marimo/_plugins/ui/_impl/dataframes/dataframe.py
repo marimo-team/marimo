@@ -34,7 +34,7 @@ from marimo._plugins.ui._impl.table import (
     SearchTableArgs,
     SearchTableResponse,
     SortArgs,
-    TableSearchError,
+    handle_table_search_errors,
 )
 from marimo._plugins.ui._impl.tables.format import FormatMapping
 from marimo._plugins.ui._impl.tables.geometry_export import (
@@ -343,15 +343,10 @@ class dataframe(UIElement[dict[str, Any], DataFrameType]):
         # Apply filters, query, and functools.sort using the cached method
         result = self._apply_filters_query_sort(args.query, args.sort)
 
-        # Save the manager to be used for selection
-        try:
+        with handle_table_search_errors(result):
             data = result.take(args.page_size, offset).to_json_str(
                 self._format_mapping
             )
-        except BaseException as e:
-            # Catch and re-raise the error as a non-BaseException
-            # to avoid crashing the kernel
-            raise TableSearchError(str(e)) from e
 
         return SearchTableResponse(
             data=data,
@@ -388,7 +383,10 @@ class dataframe(UIElement[dict[str, Any], DataFrameType]):
             ValueError: If format is not supported.
         """
         df = self._value
-        if args.format in ("parquet", "geojson"):
+        native_parquet = (
+            isinstance(args, DownloadAsArgs) and args.native_parquet
+        )
+        if args.format in ("parquet", "geojson") and not native_parquet:
             full_manager = get_table_manager(df)
             manager = (
                 full_manager
@@ -418,6 +416,7 @@ class dataframe(UIElement[dict[str, Any], DataFrameType]):
                 options=options,
                 filename=bound_filename,
                 geometry_column=args.geometry_column,
+                native_parquet=native_parquet,
             )
         except GeometryExportError as e:
             return DownloadAsResponse(

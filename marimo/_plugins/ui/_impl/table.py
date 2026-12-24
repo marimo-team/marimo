@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import functools
 from asyncio import CancelledError
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import (
     TYPE_CHECKING,
@@ -14,7 +15,7 @@ from typing import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Iterator, Mapping
 
 from narwhals.stable.v2.typing import IntoDataFrame
 
@@ -102,6 +103,24 @@ class TableSearchError(Exception):
         super().__init__(error)
 
 
+@contextmanager
+def handle_table_search_errors(manager: TableManager[Any]) -> Iterator[None]:
+    errors: tuple[type[BaseException], ...] = (Exception,)
+    if (
+        isinstance(manager, NarwhalsTableManager)
+        and manager.data.implementation.is_polars()
+    ):
+        import polars as pl
+
+        # Polars panics inherit from BaseException, as do kernel interrupts.
+        errors += (pl.exceptions.PanicException,)
+
+    try:
+        yield
+    except errors as e:
+        raise TableSearchError(str(e)) from e
+
+
 @dataclass
 class DownloadAsOptions:
     """Per-request export options chosen in the export dialog.
@@ -150,6 +169,7 @@ class DownloadAsArgs:
     format: Literal["csv", "tsv", "json", "parquet"]
     options: DownloadAsOptions | None = None
     geometry_column: str | None = None
+    native_parquet: bool = False
 
 
 @dataclass
@@ -1209,6 +1229,10 @@ class table(
                     options=options,
                     filename=bound_filename,
                     geometry_column=args.geometry_column,
+                    native_parquet=(
+                        isinstance(args, DownloadAsArgs)
+                        and args.native_parquet
+                    ),
                 )
             except GeometryExportError as e:
                 return DownloadAsResponse(
@@ -1849,9 +1873,6 @@ class table(
         if max_columns == MAX_COLUMNS_NOT_PROVIDED:
             max_columns = self._max_columns
 
-        self._current_filters = args.filters
-        self._current_query = args.query
-
         if not args.query and not args.sort and not args.filters:
             result = self._manager
         else:
@@ -1866,9 +1887,6 @@ class table(
             else:
                 result = self._apply_filters_query_sort(*key)
 
-        # Save the manager to be used for selection
-        self._searched_manager = result
-
         total_rows: int | Literal["too_many"]
         if self._lazy:
             total_rows = "too_many"
@@ -1876,14 +1894,14 @@ class table(
             total_rows = result.get_num_rows(force=True) or 0
 
         count = args.page_size + 1 if self._lazy else args.page_size
-        data = self._clamp_columns(result.take(count, offset), max_columns)
-        try:
+        with handle_table_search_errors(result):
+            data = self._clamp_columns(result.take(count, offset), max_columns)
             page = self._prepare_page(data, args.page_size)
             formatted_data, raw_data = self._serialize_page(page.manager)
-        except BaseException as e:
-            # Translate native panics so they do not crash the kernel.
-            raise TableSearchError(str(e)) from e
 
+        self._current_filters = args.filters
+        self._current_query = args.query
+        self._searched_manager = result
         return SearchTableResponse(
             data=formatted_data,
             total_rows=total_rows,

@@ -866,6 +866,17 @@ def _duckdb_crs_geometry() -> tuple[Any, Any]:
             id="arrow_other_geoarrow",
         ),
         pytest.param(
+            geo.geopolars_frame,
+            {
+                "point": ("geometry", "geoarrow.point"),
+                "polygon": ("geometry", "geoarrow.polygon"),
+                "wkt": ("geometry", "geoarrow.wkt"),
+                "wkb": ("geometry", "geoarrow.wkb"),
+            },
+            marks=pytest.mark.requires("geopolars"),
+            id="geopolars",
+        ),
+        pytest.param(
             _duckdb_geometry,
             {"geom": ("geometry", "GEOMETRY")},
             marks=pytest.mark.requires("duckdb", "pyarrow"),
@@ -910,22 +921,50 @@ class TestHostCorpusSmoke:
                 assert stats.min is None
 
 
-class TestManagerTemplateHook:
-    @pytest.mark.requires("polars")
-    def test_polars_uses_semantic_type(self) -> None:
-        import polars as pl
+@pytest.mark.requires("geopolars")
+def test_polars_geometry_from_schema_only() -> None:
+    import geopolars as geo
+    import polars as pl
 
-        manager = get_table_manager(
-            pl.DataFrame({"geometry": ["POINT (0 0)"]})
-        )
-        manager.__dict__["_geometry_columns"] = {
-            "geometry": GeometryColumnInfo(
-                encoding="wkt", external_type="geometry"
-            )
+    def fail_on_collect(_: pl.DataFrame) -> pl.DataFrame:
+        pytest.fail("Geometry detection must not collect rows")
+
+    frame = pl.DataFrame(
+        schema={
+            "point": geo.PointXY(crs="EPSG:3857"),
+            "boundary": geo.PolygonXYZ(),
+            "text": geo.Wkt(),
+            "bytes": geo.Wkb(),
+            "geometry": pl.Binary,
+            "coordinates": pl.Struct({"x": pl.Float64, "y": pl.Float64}),
+        }
+    )
+    for data in (frame, frame.lazy().map_batches(fail_on_collect)):
+        fields = dict(get_table_manager(data).get_field_types())
+        assert {k: v for k, v in fields.items() if v[0] == "geometry"} == {
+            "point": ("geometry", "geoarrow.point"),
+            "boundary": ("geometry", "geoarrow.polygon"),
+            "text": ("geometry", "geoarrow.wkt"),
+            "bytes": ("geometry", "geoarrow.wkb"),
         }
 
-        assert manager.get_field_type("geometry") == ("geometry", "geometry")
 
+@pytest.mark.requires("geopolars")
+def test_polars_geometry_preview_preserves_selection() -> None:
+    source = geo.geopolars_frame()
+    table = ui.table(source, format_mapping={"point": lambda _: "lost"})
+    first, second = json.loads(table._component_args["data"])
+    assert first["point"] == "POINT(1 2)"
+    assert first["wkb"] == "<geometry, 21 B>"
+    assert first["polygon"] == first["wkt"]
+    assert first["polygon"].endswith("...")
+    assert len(first["polygon"]) == GEOMETRY_CELL_CAP + 3
+    assert all(second[k] is None for k in ("point", "polygon", "wkt", "wkb"))
+    table._update(["0"])
+    assert table.value.equals(source.head(1))
+
+
+class TestManagerTemplateHook:
     @pytest.mark.requires("ibis")
     def test_ibis_uses_semantic_type(self) -> None:
         import ibis

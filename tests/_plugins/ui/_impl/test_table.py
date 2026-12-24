@@ -1836,6 +1836,178 @@ def _assert_complete_geometry_rows(
         assert by_label["null"] == ""
 
 
+@pytest.mark.requires("polars")
+def test_polars_geometry_without_geopolars(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sys
+
+    import polars as pl
+
+    from tests._plugins.ui._impl.tables.geometry_fixtures import WKB_POINT_1_2
+
+    if not hasattr(pl, "Extension"):
+        pytest.skip("Polars extension types are unavailable")
+
+    monkeypatch.setitem(sys.modules, "geopolars", None)
+    storage = pl.DataFrame(
+        {
+            "point": [{"x": 1.0, "y": 2.0}, None],
+            "wkt": ["POINT (1 2)", None],
+            "wkb": [WKB_POINT_1_2, None],
+        }
+    )
+    source = storage.select(
+        pl.col(name).ext.to(pl.Extension(f"geoarrow.{name}", dtype))
+        for name, dtype in storage.schema.items()
+    )
+    first, second = json.loads(ui.table(source)._component_args["data"])
+    assert first["point"] == "<geoarrow.point>"
+    assert first["wkt"] == "POINT (1 2)"
+    assert first["wkb"] == "<geometry, 21 B>"
+    assert all(second[name] is None for name in source.columns)
+    assert _download_text_rows(ui.table(source.drop("point")), "json") == [
+        {"wkt": "POINT (1 2)", "wkb": WKB_POINT_1_2.hex()},
+        {"wkt": None, "wkb": None},
+    ]
+
+
+@pytest.mark.requires("geopolars")
+def test_polars_geometry_size_keeps_json_when_parquet_fails() -> None:
+    import geopolars as geo
+    import polars as pl
+
+    from marimo._plugins.ui._impl.tables.geometry_export import (
+        prepare_geometry_text_export,
+    )
+
+    frame = pl.DataFrame(
+        {"g": ["POINT (1 2)"], "other": ["large payload"]},
+        schema={"g": geo.Wkt(), "other": pl.Object},
+    )
+    manager = get_table_manager(frame)
+    with patch.object(DependencyManager.geopandas, "has", return_value=False):
+        expected = prepare_geometry_text_export(manager).to_json(
+            strict_json=True
+        )
+        assert manager.estimate_size_bytes() == len(expected)
+
+
+@pytest.mark.requires("geopolars")
+@pytest.mark.parametrize("format_type", TEXT_DOWNLOAD_FORMATS)
+def test_download_geopolars_geometry_as_complete_text(
+    format_type: str,
+) -> None:
+    from tests._plugins.ui._impl.tables import geometry_fixtures as fixtures
+
+    source = fixtures.geopolars_frame()
+    first, second = _download_text_rows(ui.table(source), format_type)
+    assert first["point"] == "POINT(1 2)"
+    assert first["polygon"] == first["wkt"] == source["wkt"].ext.storage()[0]
+    assert first["wkb"] == fixtures.WKB_POINT_1_2.hex()
+    expected_null = None if format_type == "json" else ""
+    assert all(
+        second[k] == expected_null for k in ("point", "polygon", "wkt", "wkb")
+    )
+
+
+@pytest.mark.requires("geopolars")
+def test_geopolars_box_has_preview_but_no_lossy_text_download() -> None:
+    import geopolars as geo
+    import polars as pl
+
+    table = ui.table(
+        pl.select(
+            geo.box(pl.lit(0), pl.lit(1), pl.lit(2), pl.lit(3)).alias("bounds")
+        )
+    )
+    assert (
+        json.loads(table._component_args["data"])[0]["bounds"]
+        == "<geoarrow.box>"
+    )
+    response = table._download_as(DownloadAsArgs(format="csv"))
+    assert not response.url
+    assert response.code == "unsupported_representation"
+    assert response.column == "bounds"
+
+
+@pytest.mark.requires("geopolars")
+def test_polars_box_size_uses_bounded_parquet_sample() -> None:
+    import geopolars as geo
+    import polars as pl
+
+    source = pl.DataFrame({"x": range(10)}).with_columns(
+        geo.box("x", pl.lit(1), pl.lit(20), pl.lit(3)).alias("bounds")
+    )
+    manager = get_table_manager(source)
+    sample_size = len(manager.take(2, 0).to_parquet())
+    assert manager.estimate_size_bytes(sample_rows=2) == 5 * sample_size
+
+
+@pytest.mark.requires("geopolars")
+@pytest.mark.parametrize("wrapped", [True, False])
+@pytest.mark.parametrize("formatted", [True, False])
+def test_polars_geometry_page_preview(wrapped: bool, formatted: bool) -> None:
+    import narwhals.stable.v2 as nw
+
+    from tests._plugins.ui._impl.tables import geometry_fixtures as fixtures
+
+    source = fixtures.geopolars_frame()
+    data = nw.from_native(source) if wrapped else source
+    table = ui.table(
+        data,
+        selection=None,
+        format_mapping={"id": lambda x: f"row {x}"} if formatted else None,
+    )
+    page = table._search(SearchTableArgs(page_size=1, page_number=0))
+    (preview,) = json.loads(page.data)
+    assert preview["point"] == "POINT(1 2)"
+    assert (
+        json.loads(get_table_manager(data).to_json_str())[0]["point"]
+        == preview["point"]
+    )
+    assert preview["polygon"].endswith("...")
+    assert preview["wkb"] == "<geometry, 21 B>"
+    if formatted:
+        assert preview["id"] == "row 1"
+        assert page.raw_data is not None
+        (raw,) = json.loads(page.raw_data)
+        assert raw == {**preview, "id": 1}
+    else:
+        assert page.raw_data is None
+
+
+@pytest.mark.requires("geopolars")
+def test_wrapped_polars_geometry_download_uses_strict_json() -> None:
+    import narwhals.stable.v2 as nw
+    import polars as pl
+
+    from tests._plugins.ui._impl.tables import geometry_fixtures as fixtures
+
+    frame = (
+        fixtures.geopolars_frame()
+        .select("point")
+        .with_columns(pl.lit(float("nan")).alias("value"))
+    )
+    table = ui.table(nw.from_native(frame), selection=None)
+    assert _download_text_rows(table, "json")[0] == {
+        "point": "POINT(1 2)",
+        "value": None,
+    }
+
+
+@pytest.mark.requires("geopolars")
+@pytest.mark.parametrize("count", [0, 1])
+def test_polars_geometry_size_includes_parquet_overhead(count: int) -> None:
+    import geopolars as geo
+    import polars as pl
+
+    frame = pl.DataFrame({"g": [None] * count}, schema={"g": geo.Wkt()})
+    manager = get_table_manager(frame)
+    with patch.object(DependencyManager.geopandas, "has", return_value=False):
+        assert manager.estimate_size_bytes() == len(manager.to_parquet())
+
+
 @pytest.mark.requires("geopandas")
 @pytest.mark.parametrize("format_type", TEXT_DOWNLOAD_FORMATS)
 def test_download_geopandas_geometry_as_complete_text(
@@ -3681,30 +3853,28 @@ def test_show_toggles_app_mode():
         assert table_default._component_args["show-chart-builder"] is False
 
 
-def test_base_exception_handling():
-    """Test that BaseException is caught and re-raised as TableSearchError."""
+def test_search_reports_serialization_error() -> None:
     table = ui.table({"col": [1]})
+    error = ValueError("invalid value")
+    with patch.object(type(table._manager), "to_json_str", side_effect=error):
+        with pytest.raises(TableSearchError, match="invalid value") as exc:
+            table._search(SearchTableArgs(page_size=1, page_number=0))
+    assert exc.value.__cause__ is error
 
-    search_args = SearchTableArgs(
-        page_size=10,
-        page_number=0,
-        query="test",
-        sort=None,
-        filters=None,
-    )
 
-    with patch(
-        "marimo._plugins.ui._impl.tables.default_table.DefaultTableManager.to_json_str"
-    ) as mock_to_json_str:
-        mock_to_json_str.side_effect = BaseException("to json panic")
+@pytest.mark.requires("polars")
+def test_lazy_search_preserves_control_flow() -> None:
+    import polars as pl
 
-        # Should catch BaseException and re-raise as TableSearchError
-        with pytest.raises(TableSearchError) as exc_info:
-            table._search(search_args)
+    from marimo._runtime.control_flow import MarimoInterrupt, MarimoStopError
 
-    # Verify the error message is preserved
-    assert "to json panic" in str(exc_info.value)
-    assert exc_info.value.error == str(exc_info.value)
+    table = ui.table.lazy(pl.DataFrame({"col": [1]}).lazy())
+    args = SearchTableArgs(page_size=1, page_number=0)
+    for signal in (MarimoInterrupt(), CancelledError(), MarimoStopError(None)):
+        with patch.object(pl.LazyFrame, "collect", side_effect=signal):
+            with pytest.raises(type(signal)) as exc:
+                table._search(args)
+        assert exc.value is signal
 
 
 def test_table_uses_default_max_columns():
