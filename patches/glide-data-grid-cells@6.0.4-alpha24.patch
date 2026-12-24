@@ -1,0 +1,24 @@
+diff --git a/package.json b/package.json
+--- a/package.json
++++ b/package.json
+@@ -11,15 +11,12 @@
+     "module": "dist/esm/index.js",
+     "types": "dist/dts/index.d.ts",
+     "exports": {
+-        ".": {
+-            "types": "./dist/dts/index.d.ts",
+-            "import": "./dist/esm/index.js",
+-            "require": "./dist/cjs/index.js"
++        "./dropdown-cell": {
++            "types": "./dist/dts/cells/dropdown-cell.d.ts",
++            "import": "./dist/esm/cells/dropdown-cell.js",
++            "require": "./dist/cjs/cells/dropdown-cell.js"
+         },
+-        "./dist/index.css": {
+-            "import": "./dist/index.css",
+-            "require": "./dist/index.css"
+-        }
++        "./dropdown-cell.css": "./dist/esm/cells/dropdown-cell.css"
+     },
+     "files": [
+         "dist"
