@@ -1,0 +1,564 @@
+/* Copyright 2026 Marimo. All rights reserved. */
+// Generated from marimo/_plugins/ui/_contracts. Do not edit.
+// Regenerate with: pnpm --dir packages/client codegen:widgets
+
+import * as zod from "zod";
+
+const CellSelectionShape = {
+  /** Zero-based source row ID as a decimal string without leading zeros. */
+  rowId: zod
+    .string()
+    .describe(
+      "Zero-based source row ID as a decimal string without leading zeros.",
+    ),
+  /** Exact name of the source column. */
+  columnName: zod.string().describe("Exact name of the source column."),
+};
+
+/** A cell in the source table, independent of the current page. */
+export const CellSelection: zod.ZodObject<typeof CellSelectionShape> = zod
+  .object(CellSelectionShape)
+  .describe("A cell in the source table, independent of the current page.");
+
+export type CellSelection = zod.input<typeof CellSelection>;
+/** A cell in the source table, independent of the current page. */
+export type CellSelectionOutput = zod.output<typeof CellSelection>;
+
+export const filterConditionTypeDefault = `condition`;
+export const filterConditionValueDefault = null;
+export const filterConditionNegateDefault = false;
+
+const FilterConditionShape = {
+  /** Name of the column to test. */
+  column_id: zod.string().describe("Name of the column to test."),
+  /** Comparison to apply. Choose an operator supported by the column type. */
+  operator: zod
+    .enum([
+      "==",
+      "!=",
+      "<",
+      ">",
+      "<=",
+      ">=",
+      "is_true",
+      "is_false",
+      "is_null",
+      "is_not_null",
+      "equals",
+      "does_not_equal",
+      "contains",
+      "regex",
+      "starts_with",
+      "ends_with",
+      "in",
+      "not_in",
+      "between",
+      "is_empty",
+    ])
+    .describe(
+      "Comparison to apply. Choose an operator supported by the column type.",
+    ),
+  /** Marks a single comparison. */
+  type: zod
+    .literal("condition")
+    .default(filterConditionTypeDefault)
+    .meta({ title: "Type", description: "Marks a single comparison." }),
+  /** Use a list for 'in' or 'not_in', an object with min and max for 'between', or a scalar for other comparisons. Omit for tests such as 'is_null'. */
+  value: zod
+    .union([zod.unknown(), zod.null()])
+    .default(filterConditionValueDefault)
+    .describe(
+      "Use a list for 'in' or 'not_in', an object with min and max for 'between', or a scalar for other comparisons. Omit for tests such as 'is_null'.",
+    ),
+  /** Invert the comparison. Defaults to false. */
+  negate: zod
+    .boolean()
+    .default(filterConditionNegateDefault)
+    .describe("Invert the comparison. Defaults to false."),
+};
+
+/** A comparison against one column. */
+export const FilterCondition: zod.ZodObject<typeof FilterConditionShape> = zod
+  .object(FilterConditionShape)
+  .describe("A comparison against one column.");
+
+export type FilterCondition = zod.input<typeof FilterCondition>;
+/** A comparison against one column. */
+export type FilterConditionOutput = zod.output<typeof FilterCondition>;
+
+export const filterGroupTypeDefault = `group`;
+export const filterGroupOperatorDefault = `and`;
+export const filterGroupNegateDefault = false;
+
+/**
+ * By default all children must match. Use 'or' to accept any match.
+ */
+export type FilterGroupOperator =
+  (typeof FilterGroupOperator)[keyof typeof FilterGroupOperator];
+
+export const FilterGroupOperator = {
+  and: "and",
+  or: "or",
+} as const;
+
+export type FilterGroup = {
+  /** Conditions or nested groups to combine. An empty group adds no filter. */
+  children: (FilterCondition | FilterGroup)[];
+  /** Marks a group of filters. */
+  type?: "group";
+  /** By default all children must match. Use 'or' to accept any match. */
+  operator?: FilterGroupOperator;
+  /** Invert the combined result. Defaults to false. */
+  negate?: boolean;
+};
+
+const FilterGroupShape = {
+  /** Conditions or nested groups to combine. An empty group adds no filter. */
+  children: zod
+    .array(zod.union([FilterCondition, zod.lazy(() => FilterGroup)]))
+    .describe(
+      "Conditions or nested groups to combine. An empty group adds no filter.",
+    ),
+  /** Marks a group of filters. */
+  type: zod
+    .literal("group")
+    .default(filterGroupTypeDefault)
+    .meta({ title: "Type", description: "Marks a group of filters." }),
+  /** By default all children must match. Use 'or' to accept any match. */
+  operator: zod
+    .enum(["and", "or"])
+    .default(filterGroupOperatorDefault)
+    .describe(
+      "By default all children must match. Use 'or' to accept any match.",
+    ),
+  /** Invert the combined result. Defaults to false. */
+  negate: zod
+    .boolean()
+    .default(filterGroupNegateDefault)
+    .describe("Invert the combined result. Defaults to false."),
+};
+
+/** A logical combination of conditions and nested groups. */
+export const FilterGroup: zod.ZodType<FilterGroup, FilterGroup> = zod
+  .object(FilterGroupShape)
+  .describe("A logical combination of conditions and nested groups.");
+/** A logical combination of conditions and nested groups. */
+export type FilterGroupOutput = zod.output<typeof FilterGroup>;
+
+const SortArgsShape = {
+  /** Column name. The table skips missing and geometry columns. */
+  by: zod
+    .string()
+    .describe("Column name. The table skips missing and geometry columns."),
+  /** Sort from high to low. False selects ascending order. */
+  descending: zod
+    .boolean()
+    .describe("Sort from high to low. False selects ascending order."),
+};
+
+/** One key in a multi-column sort. */
+export const SortArgs: zod.ZodObject<typeof SortArgsShape> = zod
+  .object(SortArgsShape)
+  .describe("One key in a multi-column sort.");
+
+export type SortArgs = zod.input<typeof SortArgs>;
+/** One key in a multi-column sort. */
+export type SortArgsOutput = zod.output<typeof SortArgs>;
+
+export const searchTableArgsQueryDefault = null;
+export const searchTableArgsSortDefault = null;
+export const searchTableArgsFiltersDefault = null;
+export const searchTableArgsLimitDefault = null;
+export const searchTableArgsMaxColumnsDefault = `inherit`;
+
+const SearchTableArgsShape = {
+  /** Maximum number of rows per page. */
+  page_size: zod.int().describe("Maximum number of rows per page."),
+  /** Zero-based page number. */
+  page_number: zod.int().describe("Zero-based page number."),
+  /** Search across columns after applying filters. Omit or use null or empty text to skip. */
+  query: zod
+    .union([zod.string(), zod.null()])
+    .default(searchTableArgsQueryDefault)
+    .describe(
+      "Search across columns after applying filters. Omit or use null or empty text to skip.",
+    ),
+  /** Sort keys in priority order. Omit or use null or an empty list to preserve the result order. */
+  sort: zod
+    .union([zod.array(SortArgs), zod.null()])
+    .default(searchTableArgsSortDefault)
+    .describe(
+      "Sort keys in priority order. Omit or use null or an empty list to preserve the result order.",
+    ),
+  /** Keep rows that match this group. Omit or use null for no filters. The table skips unsupported conditions. */
+  filters: zod
+    .union([FilterGroup, zod.null()])
+    .default(searchTableArgsFiltersDefault)
+    .describe(
+      "Keep rows that match this group. Omit or use null for no filters. The table skips unsupported conditions.",
+    ),
+  /** Reserved. The table ignores this field. Use page_size to bound the result. */
+  limit: zod
+    .union([zod.int(), zod.null()])
+    .default(searchTableArgsLimitDefault)
+    .describe(
+      "Reserved. The table ignores this field. Use page_size to bound the result.",
+    ),
+  /** Maximum number of data columns to return. Omit or use 'inherit' for the configured limit. Use null for all columns. The table preserves the row ID column. */
+  max_columns: zod
+    .union([zod.int(), zod.literal("inherit"), zod.null()])
+    .default(searchTableArgsMaxColumnsDefault)
+    .describe(
+      "Maximum number of data columns to return. Omit or use 'inherit' for the configured limit. Use null for all columns. The table preserves the row ID column.",
+    ),
+};
+
+/** Search parameters for one table view. */
+export const SearchTableArgs: zod.ZodObject<typeof SearchTableArgsShape> = zod
+  .object(SearchTableArgsShape)
+  .describe("Search parameters for one table view.");
+
+export type SearchTableArgs = zod.input<typeof SearchTableArgs>;
+/** Search parameters for one table view. */
+export type SearchTableArgsOutput = zod.output<typeof SearchTableArgs>;
+
+export const searchTableResponseCellStylesDefault = null;
+export const searchTableResponseCellHoverTextsDefault = null;
+export const searchTableResponseRawDataDefault = null;
+export const searchTableResponseHasNextPageDefault = null;
+
+const SearchTableResponseShape = {
+  /** Formatted rows encoded as JSON. */
+  data: zod.string().describe("Formatted rows encoded as JSON."),
+  /** Matches across all pages. 'too_many' means the count is unavailable. */
+  total_rows: zod
+    .union([zod.int(), zod.literal("too_many")])
+    .describe(
+      "Matches across all pages. 'too_many' means the count is unavailable.",
+    ),
+  /** CSS properties by row ID and column name. Null if no style function is set. */
+  cell_styles: zod
+    .union([
+      zod.record(
+        zod.string(),
+        zod.record(zod.string(), zod.record(zod.string(), zod.unknown())),
+      ),
+      zod.null(),
+    ])
+    .default(searchTableResponseCellStylesDefault)
+    .describe(
+      "CSS properties by row ID and column name. Null if no style function is set.",
+    ),
+  /** Plain text by row ID and column name. Null means no hover text for the page or cell. */
+  cell_hover_texts: zod
+    .union([
+      zod.record(
+        zod.string(),
+        zod.record(zod.string(), zod.union([zod.string(), zod.null()])),
+      ),
+      zod.null(),
+    ])
+    .default(searchTableResponseCellHoverTextsDefault)
+    .describe(
+      "Plain text by row ID and column name. Null means no hover text for the page or cell.",
+    ),
+  /** Unformatted JSON for the same rows as data. Null if no column format is set. */
+  raw_data: zod
+    .union([zod.string(), zod.null()])
+    .default(searchTableResponseRawDataDefault)
+    .describe(
+      "Unformatted JSON for the same rows as data. Null if no column format is set.",
+    ),
+  /** Whether a lazy table has another page. If null, use total_rows for pagination. */
+  has_next_page: zod
+    .union([zod.boolean(), zod.null()])
+    .default(searchTableResponseHasNextPageDefault)
+    .describe(
+      "Whether a lazy table has another page. If null, use total_rows for pagination.",
+    ),
+};
+
+/** One page of rows that match the search. */
+export const SearchTableResponse: zod.ZodObject<
+  typeof SearchTableResponseShape
+> = zod
+  .object(SearchTableResponseShape)
+  .describe("One page of rows that match the search.");
+
+export type SearchTableResponse = zod.input<typeof SearchTableResponse>;
+/** One page of rows that match the search. */
+export type SearchTableResponseOutput = zod.output<typeof SearchTableResponse>;
+
+const TableConfigShape = {
+  /** Markdown label. Null hides the label. */
+  label: zod
+    .union([zod.string(), zod.null()])
+    .describe("Markdown label. Null hides the label."),
+  /** First page as JSON text or row objects. Lazy tables start with an empty list. */
+  data: zod
+    .union([zod.string(), zod.array(zod.record(zod.string(), zod.unknown()))])
+    .describe(
+      "First page as JSON text or row objects. Lazy tables start with an empty list.",
+    ),
+  /** Unformatted JSON for the first page. Absent when no column format is set. */
+  "raw-data": zod
+    .string()
+    .optional()
+    .describe(
+      "Unformatted JSON for the first page. Absent when no column format is set.",
+    ),
+  /** Rows before filtering. 'too_many' means the count is unavailable. */
+  "total-rows": zod
+    .union([zod.int(), zod.literal("too_many")])
+    .describe(
+      "Rows before filtering. 'too_many' means the count is unavailable.",
+    ),
+  /** Number of data columns before the column limit. Zero for a lazy table before preview. */
+  "total-columns": zod
+    .int()
+    .describe(
+      "Number of data columns before the column limit. Zero for a lazy table before preview.",
+    ),
+  /** Default column limit for search. 'all' removes the limit. */
+  "max-columns": zod
+    .union([zod.int(), zod.literal("all")])
+    .describe("Default column limit for search. 'all' removes the limit."),
+  /** Notice about the column limit. Empty when there is no notice. */
+  "banner-text": zod
+    .string()
+    .describe("Notice about the column limit. Empty when there is no notice."),
+  /** Show page controls. If false and the row count is known, the first page contains all rows. */
+  pagination: zod
+    .boolean()
+    .describe(
+      "Show page controls. If false and the row count is known, the first page contains all rows.",
+    ),
+  /** Initial number of rows per page. */
+  "page-size": zod.int().describe("Initial number of rows per page."),
+  /** Columns in order as [name, [marimo type, source type]]. Absent when types are unavailable. */
+  "field-types": zod
+    .array(
+      zod.tuple([
+        zod.string(),
+        zod.tuple([
+          zod.enum([
+            "string",
+            "boolean",
+            "integer",
+            "number",
+            "date",
+            "datetime",
+            "time",
+            "geometry",
+            "unknown",
+          ]),
+          zod.string(),
+        ]),
+      ]),
+    )
+    .optional()
+    .describe(
+      "Columns in order as [name, [marimo type, source type]]. Absent when types are unavailable.",
+    ),
+  /** Select rows with 'single' or 'multi', or cells with 'single-cell' or 'multi-cell'. Absence disables selection. */
+  selection: zod
+    .enum(["single", "multi", "single-cell", "multi-cell"])
+    .optional()
+    .describe(
+      "Select rows with 'single' or 'multi', or cells with 'single-cell' or 'multi-cell'. Absence disables selection.",
+    ),
+  /** Offer column filters when the data source supports them. */
+  "show-filters": zod
+    .boolean()
+    .describe("Offer column filters when the data source supports them."),
+  /** Offer the data download menu. */
+  "show-download": zod.boolean().describe("Offer the data download menu."),
+  /** Show the search box for this view. */
+  "show-search": zod.boolean().describe("Show the search box for this view."),
+  /** True requests statistics and charts where available. Use 'stats' or 'chart' for one kind, or false for neither. */
+  "show-column-summaries": zod
+    .union([zod.boolean(), zod.enum(["stats", "chart"])])
+    .describe(
+      "True requests statistics and charts where available. Use 'stats' or 'chart' for one kind, or false for neither.",
+    ),
+  /** Show data types in column headers. */
+  "show-data-types": zod
+    .boolean()
+    .describe("Show data types in column headers."),
+  /** Let the user change the number of rows per page. */
+  "show-page-size-selector": zod
+    .boolean()
+    .describe("Let the user change the number of rows per page."),
+  /** Offer the column explorer for this table. */
+  "show-column-explorer": zod
+    .boolean()
+    .describe("Offer the column explorer for this table."),
+  /** Offer the chart builder for this table. */
+  "show-chart-builder": zod
+    .boolean()
+    .describe("Offer the chart builder for this table."),
+  /** Row index columns as [name, [marimo type, source type]]. Empty for an unindexed table. */
+  "row-headers": zod
+    .array(
+      zod.tuple([
+        zod.string(),
+        zod.tuple([
+          zod.enum([
+            "string",
+            "boolean",
+            "integer",
+            "number",
+            "date",
+            "datetime",
+            "time",
+            "geometry",
+            "unknown",
+          ]),
+          zod.string(),
+        ]),
+      ]),
+    )
+    .describe(
+      "Row index columns as [name, [marimo type, source type]]. Empty for an unindexed table.",
+    ),
+  /** Column names to pin to the left edge. None by default. */
+  "freeze-columns-left": zod
+    .array(zod.string())
+    .optional()
+    .describe("Column names to pin to the left edge. None by default."),
+  /** Column names to pin to the right edge. None by default. */
+  "freeze-columns-right": zod
+    .array(zod.string())
+    .optional()
+    .describe("Column names to pin to the right edge. None by default."),
+  /** Column names to hide initially. An empty list hides none. */
+  "hidden-columns": zod
+    .array(zod.string())
+    .describe("Column names to hide initially. An empty list hides none."),
+  /** Text alignment overrides by column name. Other columns use the default alignment. */
+  "text-justify-columns": zod
+    .record(zod.string(), zod.enum(["left", "center", "right"]))
+    .optional()
+    .describe(
+      "Text alignment overrides by column name. Other columns use the default alignment.",
+    ),
+  /** Names of columns that wrap long text. None by default. */
+  "wrapped-columns": zod
+    .array(zod.string())
+    .optional()
+    .describe("Names of columns that wrap long text. None by default."),
+  /** Fixed widths in pixels by column name. Other columns fit their content. */
+  "column-widths": zod
+    .record(zod.string(), zod.int())
+    .optional()
+    .describe(
+      "Fixed widths in pixels by column name. Other columns fit their content.",
+    ),
+  /** Tooltip text by column name. Unlisted headers have no custom tooltip. */
+  "header-tooltip": zod
+    .record(zod.string(), zod.string())
+    .optional()
+    .describe(
+      "Tooltip text by column name. Unlisted headers have no custom tooltip.",
+    ),
+  /** If true, use the _marimo_row_id column to identify source rows after sorting or filtering. */
+  "has-stable-row-id": zod
+    .boolean()
+    .describe(
+      "If true, use the _marimo_row_id column to identify source rows after sorting or filtering.",
+    ),
+  /** CSS overrides for the first page by row ID and column name. Absent without a style function. */
+  "cell-styles": zod
+    .record(
+      zod.string(),
+      zod.record(zod.string(), zod.record(zod.string(), zod.unknown())),
+    )
+    .optional()
+    .describe(
+      "CSS overrides for the first page by row ID and column name. Absent without a style function.",
+    ),
+  /** Row tooltip template. Replace {{name}} with the visible column value. Cell text takes precedence. */
+  "hover-template": zod
+    .string()
+    .optional()
+    .describe(
+      "Row tooltip template. Replace {{name}} with the visible column value. Cell text takes precedence.",
+    ),
+  /** First-page tooltip text by row ID and column name. Null suppresses the cell text. */
+  "cell-hover-texts": zod
+    .record(
+      zod.string(),
+      zod.record(zod.string(), zod.union([zod.string(), zod.null()])),
+    )
+    .optional()
+    .describe(
+      "First-page tooltip text by row ID and column name. Null suppresses the cell text.",
+    ),
+  /** Fetch the first page with search instead of reading it from data. */
+  lazy: zod
+    .boolean()
+    .describe(
+      "Fetch the first page with search instead of reading it from data.",
+    ),
+  /** For lazy tables, fetch the first page on mount. Otherwise wait for a preview request. */
+  preload: zod
+    .boolean()
+    .describe(
+      "For lazy tables, fetch the first page on mount. Otherwise wait for a preview request.",
+    ),
+  /** Maximum body height in pixels before vertical scrolling. Omit for no height limit. */
+  "max-height": zod
+    .int()
+    .optional()
+    .describe(
+      "Maximum body height in pixels before vertical scrolling. Omit for no height limit.",
+    ),
+};
+
+/** Initial page, column settings and controls available to each view. */
+export const TableConfig: zod.ZodObject<typeof TableConfigShape> = zod
+  .object(TableConfigShape)
+  .describe(
+    "Initial page, column settings and controls available to each view.",
+  );
+
+export type TableConfig = zod.input<typeof TableConfig>;
+/** Initial page, column settings and controls available to each view. */
+export type TableConfigOutput = zod.output<typeof TableConfig>;
+
+const TableStateShape = {
+  /** Send source row IDs as integers or decimal strings for row selection, or coordinates for cell selection. Use an empty list to clear. Single modes accept at most one item. Duplicate or unknown entries are invalid. */
+  value: zod
+    .array(zod.union([zod.string(), zod.int(), CellSelection]))
+    .describe(
+      "Send source row IDs as integers or decimal strings for row selection, or coordinates for cell selection. Use an empty list to clear. Single modes accept at most one item. Duplicate or unknown entries are invalid.",
+    ),
+};
+
+/** The selection shared by all views of this table. */
+export const TableState: zod.ZodObject<typeof TableStateShape> = zod
+  .object(TableStateShape)
+  .describe("The selection shared by all views of this table.");
+
+export type TableState = zod.input<typeof TableState>;
+/** The selection shared by all views of this table. */
+export type TableStateOutput = zod.output<typeof TableState>;
+
+/**
+ * Display tabular data and select rows or cells.
+ *
+ * Views share the selection. Each view keeps its own query, filters, sort order and page. Use zero-based source positions for selection, even after a search. The table rejects writes when selection is disabled.
+ */
+export const Table = {
+  id: "marimo.ui.table.v1",
+  config: TableConfig,
+  state: TableState,
+  rpcs: {
+    /**
+     * Search and paginate table rows.
+     *
+     * The table applies filters, text search and sorting before it selects the page. Send the full search with each request. A search leaves the shared selection unchanged.
+     */
+    search: { args: SearchTableArgs, result: SearchTableResponse },
+  },
+} as const;

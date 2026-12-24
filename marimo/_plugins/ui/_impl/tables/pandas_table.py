@@ -36,7 +36,7 @@ if TYPE_CHECKING:
     import pandas as pd
     from pandas._typing import DtypeObj
 
-    from marimo._plugins.ui._impl.table import SortArgs
+    from marimo._plugins.ui._contracts.table import SortArgs
 
 LOGGER = _loggers.marimo_logger()
 
