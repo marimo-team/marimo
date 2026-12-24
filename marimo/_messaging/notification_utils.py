@@ -27,7 +27,7 @@ from marimo._messaging.notification import (
 )
 from marimo._messaging.serde import serialize_kernel_message
 from marimo._messaging.streams import output_max_bytes
-from marimo._runtime.context import get_context
+from marimo._runtime.context import get_context, safe_get_context
 from marimo._runtime.context.types import ContextNotInitializedError
 from marimo._runtime.context.utils import get_mode
 
@@ -139,6 +139,12 @@ class CellNotificationUtils:
             cell_id if cell_id is not None else get_context().stream.cell_id
         )
         assert cell_id is not None
+        ctx = safe_get_context()
+        if (
+            ctx is not None
+            and (models := ctx.ui_element_registry.models) is not None
+        ):
+            models.display(cell_id, data)
         broadcast_notification(
             CellNotification(
                 cell_id=cell_id,

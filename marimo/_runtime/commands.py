@@ -23,7 +23,7 @@ from marimo._ast.app_config import _AppConfig
 from marimo._config.config import PartialMarimoConfig
 from marimo._config.provenance import ConfigPath
 from marimo._core.code import code_fingerprint as source_fingerprint
-from marimo._core.protocol import Attachment
+from marimo._core.protocol import Attachment, JsonValue, ModelId
 from marimo._data.models import DataTableSource
 from marimo._messaging.notebook.document import NotebookCell
 from marimo._messaging.notebook.outputs import CellOutputs
@@ -503,6 +503,15 @@ class UpdateUIElementCommand(Command):
         return list(zip(self.object_ids, self.values, strict=False))
 
 
+class WriteModelCommand(Command):
+    """Apply a widget update and reply to the host with the same `write_id`."""
+
+    write_id: str
+    model_id: ModelId
+    state: dict[str, JsonValue]
+    request: HTTPRequest | None
+
+
 class InvokeFunctionCommand(Command):
     """Invoke a function from a UI element.
 
@@ -551,6 +560,7 @@ class AppMetadata(msgspec.Struct, rename="camel"):
     docstring: str | None = None
     agent_connection: AgentConnection | None = None
     publish_virtual_files: bool = False
+    publish_widget_models: bool = False
 
 
 # TODO(MO-8007): Replace with graph reconciliation against the revision.
@@ -1014,6 +1024,7 @@ NotebookCommand = (
     | RenameNotebookCommand
     | StopKernelCommand
     | CancelRunCommand
+    | WriteModelCommand
 )
 """Commands whose subject is the whole notebook, issued by its owner.
 
