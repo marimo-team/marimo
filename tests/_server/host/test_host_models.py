@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 import msgspec
 
 from marimo._core import protocol
+from marimo._plugins.ui._contracts.table import TABLE_CONTRACT
 from tests._server.host.drive import finished, wait_for
 from tests._server.host.live import key
 from tests._server.host.staleness import read_events
@@ -217,11 +218,72 @@ async def test_table_search_is_private_and_scoped_to_a_live_model(
         } == {model.id: model for model in models}
 
         first = models[0]
-        for name in ("_search", "download_as", "unknown"):
+        for name in ("_search", "_download", "unknown"):
             assert (await call(c, first, name, name)).status == 404
         assert (await call(c, first, "missing", "search")).status == 400
         await c.run("tables")
         assert (await call(c, first, "removed", "search")).status == 404
+
+
+async def test_table_actions_are_private_and_use_the_callers_view(
+    tmp_path: Path,
+) -> None:
+    async with client(
+        tmp_path,
+        on_cell_change="autorun",
+        table=(
+            "import marimo as mo\n"
+            "t = mo.ui.table([{'fruit': 'apple'}, {'fruit': 'pear'}, "
+            "{'fruit': 'pear'}], show_column_summaries=True)\n"
+            "t"
+        ),
+    ) as c:
+        await c.run("table")
+        model = only_model(c.events.records)
+        before = len(c.events.records)
+        left = {"page_number": 0, "page_size": 1, "query": "pear"}
+        right = {**left, "query": "apple"}
+        await call(c, model, "right", "search", **right)
+
+        async def action(name: str, **args: Any) -> dict[str, Any]:
+            response = await call(c, model, name, name, **args)
+            assert response.status == 200, response.body
+            result = response.json()
+            assert isinstance(result, dict)
+            decoded: object = msgspec.convert(
+                result, type=TABLE_CONTRACT.rpcs[name].result
+            )
+            assert msgspec.json.decode(msgspec.json.encode(decoded)) == result
+            return result
+
+        counts = await action(
+            "calculate_top_k_rows", search=left, column="fruit", k=1
+        )
+        assert counts == {"data": [["pear", 2]]}
+        size = await action("get_size_bytes", search=left)
+        assert size["size_bytes"] > 0
+        summaries = await action("get_column_summaries", search=left)
+        preview = await action("preview_column", search=left, column="fruit")
+        assert preview["stats"] == summaries["stats"]["fruit"]
+        chart = await action("get_data_url", search=left)
+        assert chart["data_url"]
+        assert chart["format"] in ("csv", "arrow", "json")
+        metadata = await action("get_export_metadata")
+        assert metadata["geometry_columns"] == []
+        export = await action(
+            "download_as",
+            search=left,
+            format="csv",
+            options={"separator": ";"},
+        )
+        assert export["url"]
+        assert export["filename"].endswith(".csv")
+        geo = await action("download_geojson", search=left, format="geojson")
+        assert geo["code"] == "geometry_required"
+        assert not any(
+            r.get("event", "").startswith("model")
+            for r in c.events.records[before:]
+        )
 
 
 async def test_two_table_views_share_selection_across_searches(

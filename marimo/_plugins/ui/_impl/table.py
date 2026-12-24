@@ -32,10 +32,19 @@ from marimo._plugins.core.web_component import JSONType
 from marimo._plugins.ui._contracts.table import (
     MAX_COLUMNS_NOT_PROVIDED,
     TABLE_CONTRACT,
+    CalculateTopKRowsArgs,
+    CalculateTopKRowsResponse,
     CellSelection,
     CellStyles,
+    DownloadAsArgs,
+    DownloadAsOptions,
+    DownloadAsResponse,
+    DownloadGeoJSONArgs,
+    GetDataUrlResponse,
     GetRowIdsResponse,
+    GetSizeBytesResponse,
     MaxColumnsType,
+    PreviewColumnArgs,
     SearchTableArgs,
     SearchTableResponse,
     SortArgs,
@@ -57,7 +66,6 @@ from marimo._plugins.ui._impl.tables.default_table import DefaultTableManager
 from marimo._plugins.ui._impl.tables.geometry_export import (
     ExportMetadata,
     GeometryExportError,
-    GeometryExportErrorCode,
     get_export_metadata,
     has_geometry_columns,
 )
@@ -76,9 +84,7 @@ from marimo._plugins.ui._impl.tables.table_manager import (
 )
 from marimo._plugins.ui._impl.tables.utils import get_table_manager
 from marimo._plugins.ui._impl.utils.dataframe import (
-    DelimitedOptions,
     DownloadOptions,
-    JsonOptions,
     ListOrTuple,
     TableData,
     download_as,
@@ -93,7 +99,7 @@ from marimo._runtime.context.types import (
     get_context,
 )
 from marimo._runtime.context.utils import get_mode
-from marimo._runtime.functions import EmptyArgs, Function
+from marimo._runtime.functions import EmptyArgs
 from marimo._utils.hashable import is_hashable
 from marimo._utils.methods import getcallable
 from marimo._utils.narwhals_utils import (
@@ -115,78 +121,7 @@ class TableSearchError(Exception):
         super().__init__(error)
 
 
-@dataclass
-class DownloadAsOptions:
-    """Per-request export options chosen in the export dialog.
-
-    Every field is optional. A `None` field keeps the widget's default for
-    that setting.
-
-    Args:
-        separator (str, optional): Field separator for CSV output.
-        encoding (str, optional): Text encoding for CSV and TSV output.
-        decimal_comma (bool, optional): Use a comma as the decimal separator
-            for floats. Decimal support depends on the dataframe library.
-        ensure_ascii (bool, optional): Whether JSON output escapes
-            non-ASCII characters.
-    """
-
-    separator: str | None = None
-    encoding: str | None = None
-    decimal_comma: bool | None = None
-    ensure_ascii: bool | None = None
-
-    def resolve(self, defaults: DownloadOptions) -> DownloadOptions:
-        """Layer the request options over the widget defaults."""
-        return DownloadOptions(
-            delimited=DelimitedOptions(
-                encoding=self.encoding or defaults.delimited.encoding,
-                separator=self.separator or defaults.delimited.separator,
-                decimal_comma=(
-                    defaults.delimited.decimal_comma
-                    if self.decimal_comma is None
-                    else self.decimal_comma
-                ),
-            ),
-            json=JsonOptions(
-                ensure_ascii=(
-                    defaults.json.ensure_ascii
-                    if self.ensure_ascii is None
-                    else self.ensure_ascii
-                )
-            ),
-        )
-
-
-@dataclass
-class DownloadAsArgs(TableViewArgs):
-    format: Literal["csv", "tsv", "json", "parquet"]
-    options: DownloadAsOptions | None = None
-    geometry_column: str | None = None
-
-
-@dataclass
-class DownloadGeoJSONArgs(TableViewArgs):
-    format: Literal["geojson"]
-    options: DownloadAsOptions | None = None
-    geometry_column: str | None = None
-
-
-@dataclass
-class DownloadAsResponse:
-    url: str = ""
-    filename: str = ""
-    # Populated when the requested format's dependencies are missing (e.g.,
-    # Parquet without pyarrow/pandas/polars). Mirrors the shape used by
-    # ColumnPreview so the frontend can reuse its install-prompt flow.
-    error: str | None = None
-    missing_packages: list[str] | None = None
-    code: GeometryExportErrorCode | None = None
-    column: str | None = None
-
-
-@dataclass
-class ColumnSummariesArgs(TableViewArgs): ...
+ColumnSummariesArgs = TableViewArgs
 
 
 @dataclass
@@ -243,33 +178,6 @@ DEFAULT_MAX_COLUMNS = 50
 class _TablePage:
     manager: TableManager[Any]
     has_next_page: bool | None = None
-
-
-@dataclass(frozen=True)
-class GetSizeBytesResponse:
-    size_bytes: int | None = None
-
-
-@dataclass
-class GetDataUrlResponse:
-    data_url: str | object
-    format: Literal["csv", "json", "arrow"]
-
-
-@dataclass
-class CalculateTopKRowsArgs(TableViewArgs):
-    column: ColumnName
-    k: int
-
-
-@dataclass
-class CalculateTopKRowsResponse:
-    data: list[tuple[str, int]]
-
-
-@dataclass
-class PreviewColumnArgs(TableViewArgs):
-    column: ColumnName
 
 
 def get_default_table_page_size() -> int:
@@ -964,48 +872,6 @@ class table(
                 else None,
             },
             on_change=on_change,
-            functions=(
-                Function(
-                    name="download_as",
-                    arg_cls=DownloadAsArgs,
-                    function=self._download_as,
-                ),
-                Function(
-                    name="download_geojson",
-                    arg_cls=DownloadGeoJSONArgs,
-                    function=self._download_geojson,
-                ),
-                Function(
-                    name="get_export_metadata",
-                    arg_cls=EmptyArgs,
-                    function=self._get_export_metadata,
-                ),
-                Function(
-                    name="get_column_summaries",
-                    arg_cls=ColumnSummariesArgs,
-                    function=self._get_column_summaries,
-                ),
-                Function(
-                    name="get_data_url",
-                    arg_cls=TableViewArgs,
-                    function=self._get_data_url,
-                ),
-                Function(
-                    name="calculate_top_k_rows",
-                    arg_cls=CalculateTopKRowsArgs,
-                    function=self._calculate_top_k_rows,
-                ),
-                Function(
-                    name="preview_column",
-                    arg_cls=PreviewColumnArgs,
-                    function=self._preview_column,
-                ),
-                Function(
-                    name="get_size_bytes",
-                    arg_cls=TableViewArgs,
-                    function=self._get_size_bytes,
-                ),
-            ),
         )
 
     def __getstate__(self) -> dict[str, Any]:
@@ -1793,7 +1659,6 @@ class table(
         return (
             self._ctx is not None
             and self._ctx.ui_element_registry.models is not None
-            and not self._is_clone
         )
 
     def _search_manager(self, args: SearchTableArgs) -> TableManager[Any]:

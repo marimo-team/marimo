@@ -286,7 +286,7 @@ async def test_table_rpc_binds_each_instance_and_clone(
     for name, fruit in (("a", "apple"), ("b", "banana"), ("clone", "cherry")):
         model_id = editor.kernel.globals[name]._random_id
         model_ids.append(model_id)
-        assert registry.get_function(model_id, "download_as") is None
+        assert registry.get_function(model_id, "download_as") is not None
 
         await editor.kernel.handle_message(
             CallModelCommand(
@@ -331,6 +331,7 @@ async def test_table_rpc_binds_each_instance_and_clone(
     await editor.kernel.handle_message(command("42"))
     for model_id in model_ids:
         assert registry.get_function(model_id, "search") is None
+        assert registry.get_function(model_id, "download_as") is None
 
 
 @pytest.mark.parametrize(

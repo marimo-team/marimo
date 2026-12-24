@@ -6,11 +6,21 @@ from typing import Annotated, Any, Literal, NotRequired
 
 from marimo._plugins.ui._contracts.model import RPC, Description, ModelContract
 from marimo._plugins.ui._impl.dataframes.transforms.types import FilterGroup
+from marimo._plugins.ui._impl.tables.geometry_export import (
+    GeometryExportColumn,
+    GeometryExportErrorCode,
+)
 from marimo._plugins.ui._impl.tables.table_manager import (
     ColumnName,
     FieldTypes,
     RowId,
 )
+from marimo._plugins.ui._impl.utils.dataframe import (
+    DelimitedOptions,
+    DownloadOptions,
+    JsonOptions,
+)
+from marimo._runtime.functions import EmptyArgs
 from marimo._utils.typing import TypedDict
 
 MaxColumnsNotProvided = Literal["inherit"]
@@ -154,6 +164,255 @@ class GetRowIdsResponse:
         str | None,
         Description("Reason the row ID lookup failed. Null on success."),
     ] = None
+
+
+# Dates and other non-JSON scalars in the kernel statistics arrive as text.
+Statistic = float | str | None
+
+
+class ColumnSummaryStats(TypedDict):
+    """Column statistics. Unavailable statistics are null."""
+
+    total: int | None
+    nulls: int | None
+    unique: int | None
+    true: int | None
+    false: int | None
+    min: Statistic
+    max: Statistic
+    mean: Statistic
+    median: Statistic
+    std: Statistic
+    p5: Statistic
+    p25: Statistic
+    p75: Statistic
+    p95: Statistic
+
+
+class ColumnBin(TypedDict):
+    bin_start: Statistic
+    bin_end: Statistic
+    count: int
+
+
+class ColumnValueCount(TypedDict):
+    value: str
+    count: int
+
+
+class ColumnSummariesResponse(TypedDict):
+    data: Annotated[
+        str | None, Description("Fallback chart data URL when binning fails.")
+    ]
+    stats: Annotated[
+        dict[ColumnName, ColumnSummaryStats],
+        Description("Statistics by column name."),
+    ]
+    bin_values: Annotated[
+        dict[ColumnName, list[ColumnBin]],
+        Description("Histogram bins by column name."),
+    ]
+    value_counts: Annotated[
+        dict[ColumnName, list[ColumnValueCount]],
+        Description("Frequent strings by column name."),
+    ]
+    show_charts: Annotated[
+        bool, Description("Whether to display summary charts.")
+    ]
+    is_disabled: Annotated[
+        bool, Description("True when the view exceeds the summary row limit.")
+    ]
+
+
+@dataclass
+class DownloadAsOptions:
+    """Per-request export options chosen in the export dialog.
+
+    Every field is optional. A `None` field keeps the widget's default for
+    that setting.
+
+    Args:
+        separator (str, optional): Field separator for CSV output.
+        encoding (str, optional): Text encoding for CSV and TSV output.
+        decimal_comma (bool, optional): Use a comma as the decimal separator
+            for floats. Decimal support depends on the dataframe library.
+        ensure_ascii (bool, optional): Whether JSON output escapes
+            non-ASCII characters.
+    """
+
+    separator: Annotated[str | None, Description("CSV field separator.")] = (
+        None
+    )
+    encoding: Annotated[
+        str | None, Description("CSV or TSV text encoding.")
+    ] = None
+    decimal_comma: Annotated[
+        bool | None, Description("Use a decimal comma when supported.")
+    ] = None
+    ensure_ascii: Annotated[
+        bool | None, Description("Escape non-ASCII characters in JSON.")
+    ] = None
+
+    def resolve(self, defaults: DownloadOptions) -> DownloadOptions:
+        """Layer the request options over the widget defaults."""
+        return DownloadOptions(
+            delimited=DelimitedOptions(
+                encoding=self.encoding or defaults.delimited.encoding,
+                separator=self.separator or defaults.delimited.separator,
+                decimal_comma=(
+                    defaults.delimited.decimal_comma
+                    if self.decimal_comma is None
+                    else self.decimal_comma
+                ),
+            ),
+            json=JsonOptions(
+                ensure_ascii=(
+                    defaults.json.ensure_ascii
+                    if self.ensure_ascii is None
+                    else self.ensure_ascii
+                )
+            ),
+        )
+
+
+@dataclass
+class DownloadAsArgs(TableViewArgs):
+    format: Annotated[
+        Literal["csv", "tsv", "json", "parquet"], Description("File format.")
+    ]
+    options: Annotated[
+        DownloadAsOptions | None,
+        Description("Override export defaults for this file."),
+    ] = None
+    geometry_column: Annotated[
+        str | None,
+        Description("Geometry column to use when the source has several."),
+    ] = None
+
+
+@dataclass
+class DownloadGeoJSONArgs(TableViewArgs):
+    format: Annotated[Literal["geojson"], Description("File format.")]
+    options: Annotated[
+        DownloadAsOptions | None,
+        Description("Override export defaults for this file."),
+    ] = None
+    geometry_column: Annotated[
+        str | None,
+        Description("Geometry column to use when the source has several."),
+    ] = None
+
+
+@dataclass
+class DownloadAsResponse:
+    url: Annotated[str, Description("File URL. Empty on failure.")] = ""
+    filename: Annotated[
+        str, Description("Suggested filename with extension.")
+    ] = ""
+    error: Annotated[
+        str | None, Description("Failure message, or null on success.")
+    ] = None
+    missing_packages: Annotated[
+        list[str] | None, Description("Packages needed to retry the request.")
+    ] = None
+    code: Annotated[
+        GeometryExportErrorCode | None,
+        Description("Geometry export failure category."),
+    ] = None
+    column: Annotated[str | None, Description("Name of the column.")] = None
+
+
+class FormatEligibility(TypedDict):
+    available: Annotated[
+        bool, Description("Whether the source supports this format.")
+    ]
+    reason: Annotated[
+        str | None, Description("Why the format is unavailable.")
+    ]
+    missing_packages: Annotated[
+        list[str], Description("Packages needed to enable this format.")
+    ]
+
+
+class ExportMetadataResponse(TypedDict):
+    geometry_columns: Annotated[
+        list[GeometryExportColumn],
+        Description("Geometry columns in the full source schema."),
+    ]
+    primary_geometry_column: Annotated[
+        str | None,
+        Description("Primary geometry declared by the source, if valid."),
+    ]
+    default_geometry_column: Annotated[
+        str | None,
+        Description(
+            "Primary or sole geometry. Otherwise ask the user to choose."
+        ),
+    ]
+    formats: Annotated[
+        dict[str, FormatEligibility],
+        Description("Availability by geometry-aware export format."),
+    ]
+
+
+@dataclass(frozen=True)
+class GetSizeBytesResponse:
+    size_bytes: Annotated[
+        int | None,
+        Description("Estimated size in bytes, or null when unknown."),
+    ] = None
+
+
+@dataclass
+class GetDataUrlResponse:
+    data_url: Annotated[
+        str, Description("URL of the chart data for this view.")
+    ]
+    format: Annotated[
+        Literal["csv", "json", "arrow"], Description("File format.")
+    ]
+
+
+@dataclass
+class CalculateTopKRowsArgs(TableViewArgs):
+    column: Annotated[ColumnName, Description("Name of the column.")]
+    k: Annotated[
+        int, Description("Maximum number of distinct values to return.")
+    ]
+
+
+@dataclass
+class CalculateTopKRowsResponse:
+    data: Annotated[
+        list[tuple[Any, int]],
+        Description(
+            "Pairs of column values and their counts, most frequent first."
+        ),
+    ]
+
+
+@dataclass
+class PreviewColumnArgs(TableViewArgs):
+    column: Annotated[ColumnName, Description("Name of the column.")]
+
+
+class PreviewColumnResponse(TypedDict):
+    chart_spec: Annotated[
+        str | None, Description("Vega-Lite specification encoded as JSON.")
+    ]
+    chart_code: Annotated[
+        str | None, Description("Python source for the chart.")
+    ]
+    error: Annotated[
+        str | None, Description("Failure message, or null on success.")
+    ]
+    missing_packages: Annotated[
+        list[str] | None, Description("Packages needed to retry the request.")
+    ]
+    stats: Annotated[
+        ColumnSummaryStats | None,
+        Description("Statistics for the requested column, if available."),
+    ]
 
 
 TableConfig = TypedDict(
@@ -427,6 +686,54 @@ TABLE_CONTRACT = ModelContract(
                 "Pass the same search as the view. If all rows match, use all_rows instead of an explicit list. "
                 "Check error when the count is unknown, the filtered subset exceeds one million rows or IDs are unavailable."
             ),
+        ),
+        "download_as": RPC(
+            args=DownloadAsArgs,
+            result=DownloadAsResponse,
+            summary="Export unformatted rows.",
+            description="Selected rows take precedence over the view. With no row selection or in cell mode, export all matching pages.",
+        ),
+        "download_geojson": RPC(
+            args=DownloadGeoJSONArgs,
+            result=DownloadAsResponse,
+            summary="Export the selected rows or the filtered view as GeoJSON.",
+            description="Use get_export_metadata to check availability and choose a geometry column.",
+        ),
+        "get_export_metadata": RPC(
+            args=EmptyArgs,
+            result=ExportMetadataResponse,
+            summary="List geometry columns and available export formats.",
+            description="Uses the entire source schema, including columns outside the preview.",
+        ),
+        "get_column_summaries": RPC(
+            args=TableViewArgs,
+            result=ColumnSummariesResponse,
+            summary="Compute column statistics and charts across all matching rows.",
+            description="Table settings and row limits determine which summaries are available.",
+        ),
+        "get_data_url": RPC(
+            args=TableViewArgs,
+            result=GetDataUrlResponse,
+            summary="Get chart data across all matching rows.",
+            description="The chart data includes nontrivial index columns for use as axes.",
+        ),
+        "calculate_top_k_rows": RPC(
+            args=CalculateTopKRowsArgs,
+            result=CalculateTopKRowsResponse,
+            summary="Count frequent values for a column filter.",
+            description="Ignores filters on this column and keeps the query and other filters.",
+        ),
+        "preview_column": RPC(
+            args=PreviewColumnArgs,
+            result=PreviewColumnResponse,
+            summary="Preview a column across all matching rows.",
+            description="Check error and missing_packages before displaying the chart.",
+        ),
+        "get_size_bytes": RPC(
+            args=TableViewArgs,
+            result=GetSizeBytesResponse,
+            summary="Estimate the size of the current view.",
+            description="Use this estimate to check download limits before exporting.",
         ),
     },
 )
