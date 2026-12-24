@@ -225,7 +225,7 @@ def host_transport(app: Starlette) -> Transport:
 
     @asynccontextmanager
     async def send(req: ClientRequest) -> AsyncIterator[ClientResponse]:
-        response = await finished(
+        response, task, disconnect = request(
             app,
             req.method,
             unquote(req.url.path).removeprefix(HOST_API_PATH),
@@ -236,10 +236,36 @@ def host_transport(app: Starlette) -> Transport:
             host=req.url.netloc,
             query=req.url.query,
         )
-        yield ClientResponse(
-            response.status,
-            response.headers.get("content-type", ""),
-            response.body,
-        )
+        task.add_done_callback(lambda _: response.changed.set())
+
+        async def chunks() -> AsyncIterator[bytes]:
+            offset = 0
+
+            def has_data(reply: Response) -> bool:
+                return len(reply.body) > offset or task.done()
+
+            while True:
+                await wait_for(response, has_data)
+                if len(response.body) == offset:
+                    return
+                chunk = response.body[offset:]
+                offset += len(chunk)
+                yield chunk
+
+        try:
+            await wait_for(response, lambda r: r.status != 0 or task.done())
+            content_type = response.headers.get("content-type", "")
+            if content_type.startswith("text/event-stream"):
+                yield ClientResponse(
+                    response.status, content_type, stream=chunks()
+                )
+            else:
+                await asyncio.wait_for(task, 5)
+                yield ClientResponse(
+                    response.status, content_type, response.body
+                )
+        finally:
+            disconnect()
+            await asyncio.wait_for(task, 5)
 
     return send

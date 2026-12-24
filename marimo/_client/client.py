@@ -8,13 +8,19 @@ from uuid import uuid4
 
 from msgspec import UNSET
 
-from marimo._client.request import HttpSender
+from marimo._client.events import (
+    catalog_event,
+    notebook_event,
+    subscribe,
+)
+from marimo._client.request import HttpSender, path_segment
 from marimo._client.transport import Transport, send
 from marimo._core import protocol
 from marimo._core.protocol.api import Host, Notebook
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import AsyncIterator, Mapping, Sequence
+    from contextlib import AbstractAsyncContextManager
     from types import TracebackType
 
 
@@ -71,6 +77,31 @@ class HostClient:
         notebook_id = notebook if isinstance(notebook, str) else notebook.id
         return NotebookClient(self._sender, protocol.NotebookId(notebook_id))
 
+    def events(
+        self,
+        *,
+        kinds: Sequence[protocol.ObjectKind] | None = None,
+        cursor: str | None = None,
+    ) -> AbstractAsyncContextManager[
+        AsyncIterator[protocol.CatalogStreamEvent]
+    ]:
+        """Read the host's catalog and follow changes.
+
+        To list known notebooks, pass `kinds=["notebook"]` and read until
+        `ReadyEvent`. Keep reading to see changes as projects are indexed.
+
+        The client tries to resume after a disconnect. To resume later,
+        pass the last event ID as `cursor` with the same host and filters.
+        On `ResetEvent`, discard prior records and read the new snapshot.
+        """
+        return subscribe(
+            self._sender,
+            "/events",
+            catalog_event,
+            kinds=kinds,
+            cursor=cursor,
+        )
+
     async def create(
         self,
         project_id: str,
@@ -110,6 +141,53 @@ class NotebookClient:
     ) -> None:
         self._sender = sender
         self.id = notebook_id
+
+    def events(
+        self,
+        *,
+        kinds: Sequence[protocol.ObjectKind] | None = None,
+        cursor: str | None = None,
+        run_id: str | None = None,
+    ) -> AbstractAsyncContextManager[
+        AsyncIterator[protocol.NotebookStreamEvent]
+    ]:
+        """Read the notebook's current state and follow changes.
+
+        Subscribe before submitting work so you can see even a run that
+        finishes before `execute()` returns.
+
+        ```python
+        from marimo._client import protocol
+
+        async with notebook.events(kinds=["run"]) as events:
+            run = (await notebook.execute("1 + 1")).unwrap()
+            async for event in events:
+                if not isinstance(event, protocol.RunEvent):
+                    continue
+                if event.record.id != run.id:
+                    continue
+                state = event.record.state
+                if isinstance(state, protocol.RunCompleted):
+                    print(state.outcome)  # SucceededOutcome()
+                    break
+        ```
+
+        If you already have a run ID, pass `run_id` to select that run,
+        its executions and their items. To retain outputs, include
+        `"execution"` in `kinds` and drop outputs when their execution
+        is removed.
+
+        As with `HostClient.events`, reuse a `cursor` only on the same
+        stream with the same filters. Discard prior state on `ResetEvent`.
+        """
+        return subscribe(
+            self._sender,
+            f"/notebooks/{path_segment(self.id)}/events",
+            notebook_event,
+            kinds=kinds,
+            cursor=cursor,
+            run_id=run_id,
+        )
 
     async def execute(
         self, code: str, *, idempotency_key: str | None = None

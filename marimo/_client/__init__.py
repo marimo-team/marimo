@@ -1,7 +1,8 @@
 # Copyright 2026 Marimo. All rights reserved.
 """An asynchronous client for the marimo host API.
 
-Each command opens and closes its own connection.
+Each command opens and closes its own connection. Only event streams
+need an `async with` block.
 
 ## Execute code
 
@@ -17,8 +18,9 @@ run = (await notebook.execute("1 + 1")).unwrap()
 print(run.id)
 ```
 
-`execute()` returns as soon as the host accepts the run. The code
-may still be queued when you get its ID.
+`execute()` returns as soon as the host accepts the run. To follow it
+to completion, open `notebook.events()` first. See `NotebookClient.events`
+for an example.
 
 ## Handle a problem
 
