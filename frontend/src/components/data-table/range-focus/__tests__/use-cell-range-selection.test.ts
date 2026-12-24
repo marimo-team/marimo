@@ -1,7 +1,96 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { afterEach, describe, expect, it } from "vitest";
-import { isInteractiveTarget } from "../use-cell-range-selection";
+import { renderHook } from "@testing-library/react";
+import { useStore } from "jotai";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as clipboard from "@/utils/copy";
+import { Deferred } from "@/utils/Deferred";
+import { copiedCellsAtom, useCellSelectionReducerActions } from "../atoms";
+import { CellSelectionProvider } from "../provider";
+import {
+  isInteractiveTarget,
+  useCellRangeSelection,
+} from "../use-cell-range-selection";
+import { createMockCell, createMockRow, createMockTable } from "./test-utils";
+
+describe("range copy", () => {
+  function setup() {
+    const table = createMockTable(
+      [
+        createMockRow("0", [
+          createMockCell("0_a", "A"),
+          createMockCell("0_b", "B"),
+        ]),
+      ],
+      [],
+    );
+    const { result } = renderHook(
+      () => ({
+        store: useStore(),
+        actions: useCellSelectionReducerActions(),
+        ...useCellRangeSelection({ table }),
+      }),
+      { wrapper: CellSelectionProvider },
+    );
+    const { store, actions, handleCopy } = result.current;
+    actions.setSelectedCells(new Set(["0_a", "0_b"]));
+    return { handleCopy, actions, copied: () => store.get(copiedCellsAtom) };
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(clipboard, "copyToClipboard").mockResolvedValue(undefined);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  it("highlights the copied range for 500 ms starting at clipboard success", async () => {
+    const { handleCopy, actions, copied } = setup();
+    const write = new Deferred<void>();
+    vi.mocked(clipboard.copyToClipboard).mockReturnValueOnce(write.promise);
+    const pending = handleCopy();
+    expect(clipboard.copyToClipboard).toHaveBeenCalledWith("A\tB", undefined);
+    actions.setSelectedCells(new Set(["0_b"]));
+    expect(copied().size).toBe(0);
+    vi.advanceTimersByTime(1000);
+    write.resolve();
+    await pending;
+    vi.advanceTimersByTime(499);
+    expect(copied()).toEqual(new Set(["0_a", "0_b"]));
+    vi.advanceTimersByTime(1);
+    expect(copied().size).toBe(0);
+  });
+
+  it("does not highlight a failed copy", async () => {
+    const { handleCopy, copied } = setup();
+    vi.mocked(clipboard.copyToClipboard).mockRejectedValueOnce(
+      new Error("Preview expired"),
+    );
+    await handleCopy();
+    expect(copied().size).toBe(0);
+  });
+
+  it("restarts the highlight when copying the same range twice", async () => {
+    const { handleCopy, copied } = setup();
+    await handleCopy();
+    vi.advanceTimersByTime(300);
+    await handleCopy();
+    vi.advanceTimersByTime(200);
+    expect(copied().size).toBe(2);
+    vi.advanceTimersByTime(300);
+    expect(copied().size).toBe(0);
+  });
+
+  it("leaves browser text selections alone", async () => {
+    const { handleCopy, copied } = setup();
+    vi.spyOn(Selection.prototype, "toString").mockReturnValue("selected text");
+    await handleCopy();
+    expect(clipboard.copyToClipboard).not.toHaveBeenCalled();
+    expect(copied().size).toBe(0);
+  });
+});
 
 /**
  * Dispatch a real `mousedown` from `target` (going through real DOM event

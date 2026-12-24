@@ -1,9 +1,18 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import type { Cell, Table } from "@tanstack/react-table";
+import { useStore } from "jotai";
 import useEvent from "react-use-event-hook";
+import { copyToClipboard } from "@/utils/copy";
+import { Logger } from "@/utils/Logger";
 import { Events } from "@/utils/events";
-import { type SelectedCell, useCellSelectionReducerActions } from "./atoms";
+import {
+  copiedCellsAtom,
+  type SelectedCell,
+  selectedCellsAtom,
+  useCellSelectionReducerActions,
+} from "./atoms";
+import { getCellValues } from "./utils";
 
 export interface UseCellRangeSelectionProps<TData> {
   table: Table<TData>;
@@ -18,16 +27,28 @@ export const useCellRangeSelection = <TData>({
 }: UseCellRangeSelectionProps<TData>) => {
   const actions = useCellSelectionReducerActions();
 
-  const handleCopy = useEvent(() => {
-    actions.handleCopy({
-      table,
-      onCopyComplete: () => {
-        // Auto-clear after 500ms
-        setTimeout(() => {
-          actions.setCopiedCells(new Set());
-        }, 500);
-      },
-    });
+  const store = useStore();
+  const handleCopy = useEvent(async () => {
+    if (window.getSelection()?.toString()) {
+      return;
+    }
+
+    const cells = new Set(store.get(selectedCellsAtom));
+    try {
+      const { text, html } = getCellValues(table, cells);
+      await copyToClipboard(text, html);
+    } catch (error) {
+      Logger.error("Failed to copy selected cells", error);
+      return;
+    }
+
+    actions.setCopiedCells(cells);
+    setTimeout(() => {
+      // A later copy may have restarted the highlight for the same range.
+      if (store.get(copiedCellsAtom) === cells) {
+        actions.setCopiedCells(new Set());
+      }
+    }, 500);
   });
 
   const updateSelection = useEvent(
@@ -61,7 +82,7 @@ export const useCellRangeSelection = <TData>({
       switch (e.key) {
         case "c":
           if (Events.isMetaOrCtrl(e)) {
-            handleCopy();
+            void handleCopy();
           }
           break;
         case "ArrowDown":

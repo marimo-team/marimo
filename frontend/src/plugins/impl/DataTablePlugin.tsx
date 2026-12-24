@@ -83,6 +83,7 @@ import { useDeepCompareMemoize } from "@/hooks/useDeepCompareMemoize";
 import { useEffectSkipFirstRender } from "@/hooks/useEffectSkipFirstRender";
 import { Arrays } from "@/utils/arrays";
 import { Functions } from "@/utils/functions";
+import { invariant } from "@/utils/invariant";
 import { Logger } from "@/utils/Logger";
 import { prettyNumber } from "@/utils/numbers";
 import {
@@ -625,9 +626,7 @@ export const LoadingDataTableComponent = memo(
               geometry_copy_token: token,
               copy_cells: cells,
             });
-            if (!result.raw_data) {
-              throw new Error("Missing geometry copy data");
-            }
+            invariant(result.raw_data, "Missing geometry copy data");
             return await loadTableData(result.raw_data, outputCell);
           } catch (error) {
             toast({
