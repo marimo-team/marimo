@@ -151,10 +151,10 @@ def polars_geometry_values(
     return pl.select(geo.to_wkt(column).ext.storage()).to_series()
 
 
-def polars_geometry_cell_values(
-    column: pl.Series, info: GeometryColumnInfo, *, preview: bool
+def polars_geometry_preview(
+    column: pl.Series, info: GeometryColumnInfo
 ) -> pl.Series | pl.Expr:
-    """Keep full text for copying and bound the visible cell values."""
+    """Format a geometry column for display in a table page."""
     import polars as pl
 
     try:
@@ -166,8 +166,6 @@ def polars_geometry_cell_values(
             .then(pl.lit(f"<{info.external_type}>"))
             .alias(column.name)
         )
-    if not preview:
-        return values.bin.encode("hex") if info.encoding == "wkb" else values
     encoding: GeometryEncoding = "wkb" if info.encoding == "wkb" else "wkt"
     return pl.Series(
         column.name,

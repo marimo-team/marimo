@@ -35,7 +35,6 @@ import { useAsyncData } from "@/hooks/useAsyncData";
 import { Banner, ErrorBanner } from "@/plugins/impl/common/error-banner";
 import type { GetRowResult } from "@/plugins/impl/DataTablePlugin";
 import { Objects } from "@/utils/objects";
-import { isRecord } from "@/utils/records";
 import { NAMELESS_COLUMN_PREFIX, renderCellValue } from "../columns";
 import { prettifyRowCount } from "../pagination";
 import { isInteractiveTarget } from "../range-focus/use-cell-range-selection";
@@ -75,11 +74,10 @@ export const RowViewerPanel: React.FC<RowViewerPanelProps> = ({
 
   const tooManyRows = totalRows === TOO_MANY_ROWS;
 
-  const { data, error } = useAsyncData(
-    () => getRow(rowIdx),
-    [getRow, rowIdx, totalRows],
-  );
-  const rows = data?.rows;
+  const { data: rows, error } = useAsyncData(async () => {
+    const data = await getRow(rowIdx);
+    return data.rows;
+  }, [getRow, rowIdx, totalRows]);
 
   const setRow = (rowIdx: number) => {
     if (rowIdx < 0 || (typeof totalRows === "number" && rowIdx >= totalRows)) {
@@ -218,21 +216,10 @@ export const RowViewerPanel: React.FC<RowViewerPanelProps> = ({
               cellStyles: "text-left break-word",
             });
 
-            const raw = data?.rawRows?.[0];
-            const value =
-              (isRecord(raw) ? raw[columnName] : undefined) ?? columnValue;
-            const text =
-              typeof value === "object" ? JSON.stringify(value) : String(value);
-            const loadGeometry = data?.loadGeometry;
             const copyValue =
-              dataType === "geometry" && loadGeometry
-                ? async () => {
-                    const [row] = await loadGeometry({ [columnName]: [0] });
-                    return isRecord(row) && typeof row[columnName] === "string"
-                      ? row[columnName]
-                      : text;
-                  }
-                : text;
+              typeof columnValue === "object"
+                ? JSON.stringify(columnValue)
+                : String(columnValue);
 
             return (
               <TableRow key={columnName} className="group">

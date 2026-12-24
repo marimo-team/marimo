@@ -3534,14 +3534,6 @@ components:
       properties:
         url:
           type: string
-        raw_data:
-          type:
-            - string
-            - "null"
-        geometry_copy_token:
-          type:
-            - string
-            - "null"
         total_rows:
           type: number
         row_headers:
@@ -3741,18 +3733,6 @@ components:
           type: number
         page_size:
           type: number
-        geometry_copy_token:
-          type: string
-        copy_cells:
-          type: object
-          propertyNames:
-            type: string
-          additionalProperties:
-            type: array
-            items:
-              type: integer
-              minimum: 0
-              maximum: 9007199254740991
       required:
         - page_number
         - page_size
@@ -3833,14 +3813,6 @@ components:
                 type: object
                 properties: {}
                 additionalProperties: {}
-        raw_data:
-          type:
-            - string
-            - "null"
-        geometry_copy_token:
-          type:
-            - string
-            - "null"
         total_rows:
           type: number
       required:
@@ -4817,10 +4789,6 @@ components:
                 type: object
                 properties: {}
                 additionalProperties: {}
-        geometryCopyToken:
-          type:
-            - string
-            - "null"
         rawData:
           anyOf:
             - anyOf:
@@ -5605,18 +5573,6 @@ components:
           type: number
         page_size:
           type: number
-        geometry_copy_token:
-          type: string
-        copy_cells:
-          type: object
-          propertyNames:
-            type: string
-          additionalProperties:
-            type: array
-            items:
-              type: integer
-              minimum: 0
-              maximum: 9007199254740991
         max_columns:
           type:
             - number
@@ -5738,10 +5694,6 @@ components:
                     - string
                     - "null"
             - type: "null"
-        geometry_copy_token:
-          type:
-            - string
-            - "null"
         raw_data:
           anyOf:
             - anyOf:

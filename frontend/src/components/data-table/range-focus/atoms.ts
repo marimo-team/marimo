@@ -2,8 +2,9 @@
 
 import type { Cell, Table } from "@tanstack/react-table";
 import { atom } from "jotai";
+import { copyToClipboard } from "@/utils/copy";
 import { createReducerAndAtoms } from "@/utils/createReducer";
-import { getCellsBetween } from "./utils";
+import { getCellsBetween, getCellValues } from "./utils";
 
 export interface SelectedCell {
   rowId: string;
@@ -148,6 +149,31 @@ const {
     return {
       ...state,
       selectedCells: new Set(cellsInRange),
+    };
+  },
+  handleCopy: (
+    state,
+    {
+      table,
+      onCopyComplete,
+    }: {
+      table: AnyTable;
+      onCopyComplete: () => void;
+    },
+  ) => {
+    const selection = window.getSelection();
+    if (selection && selection.toString().length > 0) {
+      // Let browser handle the copy
+      return state;
+    }
+
+    const { text, html } = getCellValues(table, state.selectedCells);
+    copyToClipboard(text, html);
+    onCopyComplete();
+
+    return {
+      ...state,
+      copiedCells: state.selectedCells,
     };
   },
   navigate: (

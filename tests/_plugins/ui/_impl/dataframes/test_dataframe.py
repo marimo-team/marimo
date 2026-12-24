@@ -1223,43 +1223,17 @@ def test_dataframe_types_are_preserved(df: IntoDataFrame):
     assert type(df) is type(ui_df.value)
 
 
-@pytest.mark.skipif(
-    not HAS_IBIS or not HAS_POLARS,
-    reason="optional dependencies not installed",
-)
-def test_base_exception_handling():
-    """Test that BaseException is caught and re-raised as TableSearchError."""
+@pytest.mark.requires("polars")
+def test_search_reports_polars_panic() -> None:
     import polars as pl
 
-    df = pl.DataFrame({"col": [1]})
-    table = ui.dataframe(df)
-
-    search_args = SearchTableArgs(
-        page_size=10,
-        page_number=0,
-        query="test",
-        sort=None,
-        filters=None,
-    )
-
-    table_manager = table._get_cached_table_manager(df, None)
-
-    with patch.object(table_manager, "take") as take:
-        take.side_effect = BaseException("to json panic")
-
-        with patch.object(
-            table, "_apply_filters_query_sort"
-        ) as _apply_filters_query_sort:
-            _apply_filters_query_sort.return_value = table_manager
-
-            # Should catch BaseException and re-raise as TableSearchError
-            with pytest.raises(TableSearchError) as exc_info:
-                table._search(search_args)
-
-    # Verify the error message is preserved
-    assert "to json panic" in str(exc_info.value)
-    assert exc_info.value.error == str(exc_info.value)
-    assert type(table.value) is type(df)
+    table = ui.dataframe(pl.DataFrame({"col": [1]}))
+    manager = table._get_cached_table_manager(table.value, table._limit)
+    panic = pl.exceptions.PanicException("page failed")
+    with patch.object(manager, "take", side_effect=panic):
+        with pytest.raises(TableSearchError, match="page failed") as exc:
+            table._search(SearchTableArgs(page_size=1, page_number=0))
+    assert exc.value.__cause__ is panic
 
 
 @pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")

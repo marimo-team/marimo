@@ -328,11 +328,12 @@ export function getRawValue<TData>(
   rowIndex: number,
   columnId: string,
 ): unknown {
-  const column = table.getColumn(columnId);
-  const key = column?.columnDef.meta?.sourceName ?? columnId;
-  const rawRow = table.options.meta?.rawData?.[rowIndex];
-  if (!isRecord(rawRow)) {
-    return undefined;
+  const rawData = table.options.meta?.rawData;
+  if (rawData) {
+    const rawRow = rawData[rowIndex];
+    if (isRecord(rawRow)) {
+      return rawRow[columnId];
+    }
   }
-  return column?.accessorFn ? column.accessorFn(rawRow, rowIndex) : rawRow[key];
+  return undefined;
 }

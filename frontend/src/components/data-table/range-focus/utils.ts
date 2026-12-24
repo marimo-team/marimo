@@ -1,88 +1,73 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import type { Table } from "@tanstack/react-table";
-import { isRecord } from "@/utils/records";
 import { SELECT_COLUMN_ID } from "../types";
 import { getClipboardContent, getRawValue } from "../utils";
 import type { SelectedCell } from "./atoms";
 
-interface ClipboardCell {
+export interface CellValuesResult {
   text: string;
-  html?: string;
-  geometry?: { name: string; index: number };
+  html: string | undefined;
 }
 
-function cellText(cell: ClipboardCell, values?: unknown[]): string {
-  if (cell.geometry) {
-    const { name, index } = cell.geometry;
-    const row = values?.[index];
-    if (isRecord(row) && typeof row[name] === "string") {
-      return row[name];
-    }
-  }
-  return cell.text;
-}
-
-/** Snapshot the visible cells before a page change can replace the table rows. */
+/**
+ * Get the values of the selected cells, preferring raw (unformatted) values
+ * for plain text. If any cell contains HTML (e.g. a hyperlink), also builds
+ * an HTML table so rich content can be preserved on paste.
+ */
 export function getCellValues<TData>(
   table: Table<TData>,
   selectedCellIds: Set<string>,
-) {
-  const rows = new Map<string, ClipboardCell[]>();
-  const load = table.options.meta?.loadGeometry;
-  const requested = new Map<string, number[]>();
+): CellValuesResult {
+  const rows = new Map<string, { text: string; html?: string }[]>();
   let hasHtml = false;
 
   for (const cellId of selectedCellIds) {
-    const { rowId, columnId } = getRowAndColumnId(cellId);
-    if (columnId === SELECT_COLUMN_ID) {
+    if (cellId.includes(SELECT_COLUMN_ID)) {
+      // Ignore select checkbox in tables
       continue;
     }
+
+    const { rowId, columnId } = getRowAndColumnId(cellId);
     const row = table.getRow(rowId);
     if (!row) {
       continue;
     }
-    const cell: ClipboardCell = getClipboardContent(
-      getRawValue(table, row.index, columnId),
+
+    const rawValue = getRawValue(table, row.index, columnId);
+    const { text, html } = getClipboardContent(
+      rawValue,
       row.getValue(columnId),
     );
-    const meta = table.getColumn(columnId)?.columnDef.meta;
-    if (load && meta?.dataType === "geometry") {
-      const name = meta.sourceName ?? columnId;
-      const indices = requested.get(name) ?? [];
-      indices.push(row.index);
-      requested.set(name, indices);
-      cell.geometry = { name, index: row.index };
+
+    if (html) {
+      hasHtml = true;
     }
-    hasHtml ||= Boolean(cell.html);
     const cells = rows.get(rowId) ?? [];
-    cells.push(cell);
+    cells.push({ text, html });
     rows.set(rowId, cells);
   }
 
   const rowValues = [...rows.values()];
-  const toText = (values?: unknown[]) =>
-    rowValues
-      .map((cells) => cells.map((cell) => cellText(cell, values)).join("\t"))
-      .join("\n");
-  const toHtml = (values?: unknown[]) => {
+  const tabSeparatedText = rowValues
+    .map((cells) => cells.map((c) => c.text).join("\t"))
+    .join("\n");
+
+  let htmlTable: string | undefined;
+  if (hasHtml) {
     const htmlTableRows = rowValues
       .map(
         (cells) =>
-          `<tr>${cells.map((cell) => `<td>${cell.html ?? escapeHtml(cellText(cell, values))}</td>`).join("")}</tr>`,
+          `<tr>${cells.map((c) => `<td>${c.html ?? escapeHtml(c.text)}</td>`).join("")}</tr>`,
       )
       .join("");
-    return `<table>${htmlTableRows}</table>`;
-  };
-
-  if (load && requested.size > 0) {
-    const values = load(Object.fromEntries(requested));
-    return {
-      text: values.then(toText),
-      html: hasHtml ? values.then(toHtml) : undefined,
-    };
+    htmlTable = `<table>${htmlTableRows}</table>`;
   }
-  return { text: toText(), html: hasHtml ? toHtml() : undefined };
+
+  return {
+    text: tabSeparatedText,
+    html: htmlTable,
+  };
 }
 
 function escapeHtml(str: string): string {
@@ -99,7 +84,7 @@ export function countDataCellsInSelection(
 ): number {
   let count = 0;
   for (const cellId of selectedCellIds) {
-    if (getRowAndColumnId(cellId).columnId !== SELECT_COLUMN_ID) {
+    if (!cellId.includes(SELECT_COLUMN_ID)) {
       count += 1;
     }
   }
@@ -117,18 +102,15 @@ export function getNumericValuesFromSelectedCells<TData>(
 ): number[] {
   const numericValues: number[] = [];
   for (const cellId of selectedCellIds) {
-    const { rowId, columnId } = getRowAndColumnId(cellId);
-    if (columnId === SELECT_COLUMN_ID) {
+    if (cellId.includes(SELECT_COLUMN_ID)) {
       continue;
     }
+    const { rowId, columnId } = getRowAndColumnId(cellId);
     const row = table.getRow(rowId);
     if (!row) {
       continue;
     }
 
-    if (table.getColumn(columnId)?.columnDef.meta?.dataType === "geometry") {
-      continue;
-    }
     const value =
       getRawValue(table, row.index, columnId) ?? row.getValue(columnId);
 

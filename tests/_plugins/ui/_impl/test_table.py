@@ -1822,9 +1822,7 @@ def test_polars_box_size_uses_bounded_parquet_sample() -> None:
 @pytest.mark.requires("geopolars")
 @pytest.mark.parametrize("wrapped", [True, False])
 @pytest.mark.parametrize("formatted", [True, False])
-def test_polars_geometry_page_separates_preview_and_copy(
-    wrapped: bool, formatted: bool
-) -> None:
+def test_polars_geometry_page_preview(wrapped: bool, formatted: bool) -> None:
     import narwhals.stable.v2 as nw
 
     from tests._plugins.ui._impl.tables import geometry_fixtures as fixtures
@@ -1837,8 +1835,6 @@ def test_polars_geometry_page_separates_preview_and_copy(
         format_mapping={"id": lambda x: f"row {x}"} if formatted else None,
     )
     page = table._search(SearchTableArgs(page_size=1, page_number=0))
-    assert table._component_args["geometry-copy-token"]
-    assert page.geometry_copy_token
     (preview,) = json.loads(page.data)
     assert preview["point"] == "POINT(1 2)"
     assert (
@@ -1850,197 +1846,10 @@ def test_polars_geometry_page_separates_preview_and_copy(
     if formatted:
         assert preview["id"] == "row 1"
         assert page.raw_data is not None
-        assert json.loads(page.raw_data) == [{"id": 1}]
+        (raw,) = json.loads(page.raw_data)
+        assert raw == {**preview, "id": 1}
     else:
         assert page.raw_data is None
-    full_page = table._search(SearchTableArgs(page_size=2, page_number=0))
-    copy = table._search(
-        SearchTableArgs(
-            geometry_copy_token=full_page.geometry_copy_token,
-            page_size=2,
-            page_number=0,
-            copy_cells={"wkb": [0], "polygon": [0], "wkt": [1]},
-        )
-    )
-    assert copy.raw_data is not None
-    assert json.loads(copy.raw_data) == [
-        {
-            "wkb": fixtures.WKB_POINT_1_2.hex(),
-            "polygon": source["wkt"].ext.storage()[0],
-        },
-        {"wkt": None},
-    ]
-
-
-@pytest.mark.requires("geopolars")
-def test_geometry_copy_preserves_search_and_skips_display_callbacks() -> None:
-    from unittest.mock import Mock
-
-    from tests._plugins.ui._impl.tables import geometry_fixtures as fixtures
-
-    style = Mock(return_value={})
-    hover = Mock(return_value="hover")
-    table = ui.table(
-        fixtures.geopolars_frame(),
-        page_size=1,
-        style_cell=style,
-        hover_template=hover,
-    )
-    table._search(SearchTableArgs(page_size=1, page_number=0, query="2"))
-    active = table._searched_manager
-    style.reset_mock()
-    hover.reset_mock()
-
-    copy = table._search(
-        SearchTableArgs(
-            page_size=1,
-            page_number=0,
-            copy_cells={"wkb": [0]},
-            geometry_copy_token=table._component_args["geometry-copy-token"],
-        )
-    )
-    assert copy.raw_data is not None
-    assert json.loads(copy.raw_data) == [{"wkb": fixtures.WKB_POINT_1_2.hex()}]
-    assert table._searched_manager is active
-    assert table._current_query == "2"
-    style.assert_not_called()
-    hover.assert_not_called()
-
-
-@pytest.mark.requires("geopolars")
-def test_dataframe_copies_geometry_on_initial_and_later_pages() -> None:
-    from tests._plugins.ui._impl.tables import geometry_fixtures as fixtures
-
-    subject = ui.dataframe(
-        fixtures.geopolars_frame().rename({"wkb": ""}), page_size=1
-    )
-    initial = subject._get_dataframe(EmptyArgs())
-    assert initial.raw_data is None
-    second = subject._search(SearchTableArgs(page_size=1, page_number=1))
-    subject._update(
-        {
-            "transforms": [
-                {
-                    "type": "sort_column",
-                    "column_id": "id",
-                    "ascending": False,
-                    "na_position": "last",
-                }
-            ]
-        }
-    )
-    transformed = subject._get_dataframe(EmptyArgs())
-    assert json.loads(transformed.url)[0]["id"] == 2
-    for i, (token, value) in enumerate(
-        [
-            (initial.geometry_copy_token, fixtures.WKB_POINT_1_2.hex()),
-            (second.geometry_copy_token, None),
-        ]
-    ):
-        page = subject._search(
-            SearchTableArgs(
-                page_size=1,
-                page_number=i,
-                copy_cells={"": [0]},
-                geometry_copy_token=token,
-            )
-        )
-        assert page.raw_data is not None
-        assert json.loads(page.raw_data) == [{"": value}]
-
-
-@pytest.mark.requires("geopolars")
-@pytest.mark.parametrize("widget", [ui.table, ui.dataframe])
-def test_geometry_copy_error_handling(
-    widget: type[ui.table | ui.dataframe],
-) -> None:
-    import polars as pl
-
-    from marimo._runtime.control_flow import MarimoInterrupt, MarimoStopError
-    from tests._plugins.ui._impl.tables import geometry_fixtures as fixtures
-
-    subject = widget(fixtures.geopolars_frame())
-    page = subject._search(SearchTableArgs(page_size=1, page_number=0))
-    copy = SearchTableArgs(
-        page_size=1,
-        page_number=0,
-        copy_cells={"wkb": [0]},
-        geometry_copy_token=page.geometry_copy_token,
-    )
-
-    with patch(
-        "marimo._plugins.ui._impl.table.polars_geometry_cell_values"
-    ) as convert:
-        for signal in (
-            MarimoInterrupt(),
-            CancelledError(),
-            MarimoStopError(None),
-        ):
-            convert.side_effect = signal
-            with pytest.raises(type(signal)) as caught:
-                subject._search(copy)
-            assert caught.value is signal
-
-        for error in (
-            ValueError("invalid geometry"),
-            pl.exceptions.PanicException("panic"),
-        ):
-            convert.side_effect = error
-            with pytest.raises(TableSearchError, match=str(error)) as failure:
-                subject._search(copy)
-            assert failure.value.__cause__ is error
-
-
-@pytest.mark.requires("geopolars")
-def test_lazy_geometry_copy_does_not_query_again() -> None:
-    from tests._plugins.ui._impl.tables import geometry_fixtures as fixtures
-
-    table = ui.table.lazy(fixtures.geopolars_frame().lazy())
-    page = table._search(SearchTableArgs(page_size=1, page_number=0))
-    with patch.object(table._manager, "take") as take:
-        copy = table._search(
-            SearchTableArgs(
-                page_size=1,
-                page_number=0,
-                copy_cells={"wkb": [0]},
-                geometry_copy_token=page.geometry_copy_token,
-            )
-        )
-        take.assert_not_called()
-    assert copy.raw_data is not None
-    assert json.loads(copy.raw_data) == [{"wkb": fixtures.WKB_POINT_1_2.hex()}]
-
-
-@pytest.mark.requires("geopolars")
-def test_geometry_copy_expires_old_pages_but_keeps_embedded_page() -> None:
-    from tests._plugins.ui._impl.tables import geometry_fixtures as fixtures
-
-    table = ui.table(fixtures.geopolars_frame(), page_size=1)
-    args = SearchTableArgs(page_size=1, page_number=1)
-    old = table._search(args)
-    for _ in range(table._geometry_pages.MAX_PAGES):
-        table._search(args)
-
-    for token in (None, old.geometry_copy_token):
-        with pytest.raises(TableSearchError, match="expired"):
-            table._search(
-                SearchTableArgs(
-                    page_size=1,
-                    page_number=1,
-                    copy_cells={"wkb": [0]},
-                    geometry_copy_token=token,
-                )
-            )
-    copy = table._search(
-        SearchTableArgs(
-            page_size=1,
-            page_number=0,
-            copy_cells={"wkb": [0]},
-            geometry_copy_token=table._component_args["geometry-copy-token"],
-        )
-    )
-    assert copy.raw_data is not None
-    assert json.loads(copy.raw_data) == [{"wkb": fixtures.WKB_POINT_1_2.hex()}]
 
 
 @pytest.mark.requires("geopolars")
@@ -3900,30 +3709,28 @@ def test_show_toggles_app_mode():
         assert table_default._component_args["show-chart-builder"] is False
 
 
-def test_base_exception_handling():
-    """Test that BaseException is caught and re-raised as TableSearchError."""
+def test_search_reports_serialization_error() -> None:
     table = ui.table({"col": [1]})
+    error = ValueError("invalid value")
+    with patch.object(type(table._manager), "to_json_str", side_effect=error):
+        with pytest.raises(TableSearchError, match="invalid value") as exc:
+            table._search(SearchTableArgs(page_size=1, page_number=0))
+    assert exc.value.__cause__ is error
 
-    search_args = SearchTableArgs(
-        page_size=10,
-        page_number=0,
-        query="test",
-        sort=None,
-        filters=None,
-    )
 
-    with patch(
-        "marimo._plugins.ui._impl.tables.default_table.DefaultTableManager.to_json_str"
-    ) as mock_to_json_str:
-        mock_to_json_str.side_effect = BaseException("to json panic")
+@pytest.mark.requires("polars")
+def test_lazy_search_preserves_control_flow() -> None:
+    import polars as pl
 
-        # Should catch BaseException and re-raise as TableSearchError
-        with pytest.raises(TableSearchError) as exc_info:
-            table._search(search_args)
+    from marimo._runtime.control_flow import MarimoInterrupt, MarimoStopError
 
-    # Verify the error message is preserved
-    assert "to json panic" in str(exc_info.value)
-    assert exc_info.value.error == str(exc_info.value)
+    table = ui.table.lazy(pl.DataFrame({"col": [1]}).lazy())
+    args = SearchTableArgs(page_size=1, page_number=0)
+    for signal in (MarimoInterrupt(), CancelledError(), MarimoStopError(None)):
+        with patch.object(pl.LazyFrame, "collect", side_effect=signal):
+            with pytest.raises(type(signal)) as exc:
+                table._search(args)
+        assert exc.value is signal
 
 
 def test_table_uses_default_max_columns():
@@ -4210,7 +4017,6 @@ def test_initial_args_no_raw_data_without_format_mapping() -> None:
     table = ui.table(data)  # pyright: ignore[reportArgumentType]
 
     assert table._component_args["raw-data"] is None
-    assert table._component_args["geometry-copy-token"] is None
 
 
 def test_search_raw_data_with_query_and_format_mapping() -> None:

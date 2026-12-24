@@ -5,10 +5,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { useRef } from "react";
 import { expect, it, vi } from "vitest";
 import { SetupMocks } from "@/__mocks__/common";
-import { copyToClipboard } from "@/utils/copy";
 import { DataTableContextMenu } from "../context-menu";
-
-vi.mock("@/utils/copy", () => ({ copyToClipboard: vi.fn() }));
 
 SetupMocks.resizeObserver();
 
@@ -111,39 +108,6 @@ it("filters the latest right-clicked cell when the menu is already open", () => 
     },
   ]);
 });
-
-it.each(["", "geom__select__backup"])(
-  "loads the source column for Copy cell on geometry %j",
-  async (name) => {
-    const loadGeometry = vi.fn().mockResolvedValue([{}, { [name]: "0101" }]);
-    const table = createTable({
-      data: rows,
-      columns: [
-        {
-          id: name || "__m_column__0",
-          accessorFn: (row) => row.value,
-          meta: { sourceName: name, dataType: "geometry" },
-        },
-      ],
-      meta: { loadGeometry },
-      locale: "en-US",
-      getCoreRowModel: getCoreRowModel(),
-      state: {},
-      onStateChange: () => undefined,
-      renderFallbackValue: null,
-    });
-    render(
-      <Harness
-        cells={table.getRowModel().rows.map((row) => row.getAllCells()[0])}
-      />,
-    );
-    fireEvent.contextMenu(screen.getByText("second"));
-    expect(loadGeometry).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("menuitem", { name: "Copy cell" }));
-    expect(await vi.mocked(copyToClipboard).mock.lastCall?.[0]).toBe("0101");
-    expect(loadGeometry).toHaveBeenCalledExactlyOnceWith({ [name]: [1] });
-  },
-);
 
 it("does not reuse a previous cell after the menu closes", () => {
   render(<Harness cells={createCells()} />);

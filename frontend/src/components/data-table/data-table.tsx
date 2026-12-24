@@ -64,7 +64,6 @@ import { TableTopBar } from "./TableTopBar";
 import {
   AUTO_WIDTH_MAX_COLUMNS,
   type DataTableSelection,
-  type LoadGeometry,
   MIN_ROWS_TO_VIRTUALIZE,
   type TooManyRows,
 } from "./types";
@@ -80,8 +79,7 @@ interface DataTableProps<TData> extends Partial<ExportActionProps> {
   maxHeight?: number;
   columns: ColumnDef<TData>[];
   data: TData[];
-  rawData?: TData[]; // Unformatted values for filtering and copying.
-  loadGeometry?: LoadGeometry;
+  rawData?: TData[]; // raw data for filtering/copying (present only if format_mapping is provided)
   // Sorting
   manualSorting?: boolean; // server-side sorting
   sorting?: SortingState; // controlled sorting
@@ -143,7 +141,6 @@ const DataTableInternal = <TData,>({
   columns,
   data,
   rawData,
-  loadGeometry,
   selection,
   totalColumns,
   totalRows,
@@ -256,7 +253,7 @@ const DataTableInternal = <TData,>({
     ],
     data,
     columns,
-    meta: { rawData, loadGeometry, highlightPattern },
+    meta: { rawData, highlightPattern },
     getCoreRowModel: getCoreRowModel(),
     // pagination
     rowCount: totalRows === "too_many" ? undefined : totalRows,

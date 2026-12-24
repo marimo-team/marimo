@@ -5,12 +5,11 @@ import { useEffect, useState } from "react";
 import { cn } from "@/utils/cn";
 import { copyToClipboard } from "@/utils/copy";
 import { Events } from "@/utils/events";
-import { Logger } from "@/utils/Logger";
 import { Tooltip } from "../ui/tooltip";
 import { toast } from "../ui/use-toast";
 
 interface Props {
-  value: string | ((event: React.MouseEvent) => string | Promise<string>);
+  value: string | ((event: React.MouseEvent) => string);
   className?: string;
   buttonClassName?: string;
   tooltip?: React.ReactNode | false;
@@ -38,16 +37,12 @@ export const CopyClipboardIcon: React.FC<Props> = ({
 
   const handleCopy = Events.stopPropagation(async (event: React.MouseEvent) => {
     const valueToCopy = typeof value === "function" ? value(event) : value;
-    try {
-      await copyToClipboard(valueToCopy);
-    } catch (error) {
-      Logger.error("Failed to copy to clipboard", error);
-      return;
-    }
-    setIsCopied(true);
-    if (toastTitle) {
-      toast({ title: toastTitle });
-    }
+    await copyToClipboard(valueToCopy).then(() => {
+      setIsCopied(true);
+      if (toastTitle) {
+        toast({ title: toastTitle });
+      }
+    });
   });
 
   const button = (

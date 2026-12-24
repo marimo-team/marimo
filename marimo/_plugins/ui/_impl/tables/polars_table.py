@@ -22,7 +22,7 @@ from marimo._plugins.ui._impl.tables.format import (
     format_value,
 )
 from marimo._plugins.ui._impl.tables.geometry import (
-    polars_geometry_cell_values,
+    polars_geometry_preview,
 )
 from marimo._plugins.ui._impl.tables.narwhals_table import NarwhalsTableManager
 from marimo._plugins.ui._impl.tables.table_manager import (
@@ -300,9 +300,7 @@ class PolarsTableManagerFactory(TableManagerFactory):
                 result = self.apply_formatting(format_mapping).collect()
                 if self._geometry_columns:
                     result = result.with_columns(
-                        polars_geometry_cell_values(
-                            result[name], info, preview=True
-                        )
+                        polars_geometry_preview(result[name], info)
                         for name, info in self._geometry_columns.items()
                     )
                 try:

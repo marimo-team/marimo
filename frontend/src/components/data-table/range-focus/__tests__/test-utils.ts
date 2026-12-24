@@ -21,7 +21,6 @@ export function createMockCell(
 export function createMockColumn(id: string): Column<unknown> {
   return {
     id: id,
-    columnDef: {},
     getIndex: () => Number.parseInt(id, 10),
   } as unknown as Column<unknown>;
 }

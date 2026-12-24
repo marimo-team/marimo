@@ -1,17 +1,12 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { Provider } from "jotai";
 import { describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { GetRowResult } from "@/plugins/impl/DataTablePlugin";
 import type { FieldTypesWithExternalType } from "../../types";
 import { RowViewerPanel } from "../row-viewer";
-import { copyToClipboard } from "@/utils/copy";
-
-vi.mock("@/utils/copy", () => ({
-  copyToClipboard: vi.fn().mockResolvedValue(undefined),
-}));
 
 const renderWithProviders = (component: React.ReactNode) => {
   return render(
@@ -22,37 +17,6 @@ const renderWithProviders = (component: React.ReactNode) => {
 };
 
 describe("RowExpandedPanel", () => {
-  it("copies raw data and only fetches geometry when clicked", async () => {
-    const loadGeometry = vi.fn().mockResolvedValue([{ geom: "0101" }]);
-    renderWithProviders(
-      <RowViewerPanel
-        rowIdx={0}
-        setRowIdx={vi.fn()}
-        totalRows={1}
-        fieldTypes={[
-          ["name", ["string", "str"]],
-          ["geom", ["geometry", "geoarrow.wkb"]],
-        ]}
-        getRow={async () => ({
-          rows: [{ name: "formatted", geom: "<geometry, 2 B>" }],
-          rawRows: [{ name: "raw" }],
-          loadGeometry,
-        })}
-        isSelectable={false}
-        isRowSelected={false}
-      />,
-    );
-    const [name, geom] = await screen.findAllByRole("button", {
-      name: "Copy to clipboard",
-    });
-    fireEvent.click(name);
-    await waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith("raw"));
-    expect(loadGeometry).not.toHaveBeenCalled();
-    fireEvent.click(geom);
-    expect(await vi.mocked(copyToClipboard).mock.lastCall?.[0]).toBe("0101");
-    expect(loadGeometry).toHaveBeenCalledExactlyOnceWith({ geom: [0] });
-  });
-
   it("preserves Space activation on navigation buttons", async () => {
     const select = vi.fn();
     const navigate = vi.fn();

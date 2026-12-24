@@ -50,7 +50,6 @@ import {
   type ColumnName,
   type DataTableSelection,
   type FieldTypesWithExternalType,
-  type LoadGeometry,
   TOO_MANY_ROWS,
   type TooManyRows,
   toFieldTypes,
@@ -65,7 +64,6 @@ import { ErrorBoundary } from "@/components/editor/boundary/ErrorBoundary";
 import { ContextAwarePanelItem } from "@/components/editor/chrome/panels/context-aware-panel/context-aware-panel";
 import { Alert, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { toast } from "@/components/ui/use-toast";
 import { DelayMount } from "@/components/utils/delay-mount";
 import { type CellId, findCellId, UIElementId } from "@/core/cells/ids";
 import {
@@ -83,7 +81,6 @@ import { useDeepCompareMemoize } from "@/hooks/useDeepCompareMemoize";
 import { useEffectSkipFirstRender } from "@/hooks/useEffectSkipFirstRender";
 import { Arrays } from "@/utils/arrays";
 import { Functions } from "@/utils/functions";
-import { invariant } from "@/utils/invariant";
 import { Logger } from "@/utils/Logger";
 import { prettyNumber } from "@/utils/numbers";
 import {
@@ -142,8 +139,6 @@ export type PreviewColumn = (opts: { column: string }) => Promise<{
 
 export interface GetRowResult {
   rows: unknown[];
-  rawRows?: unknown[];
-  loadGeometry?: LoadGeometry;
 }
 
 const maybeNumber = z.union([z.number(), z.nan(), z.string()]).nullable();
@@ -189,7 +184,6 @@ interface Data<T> {
   label: string | null;
   data: TableData<T>;
   rawData?: TableData<T> | null;
-  geometryCopyToken?: string | null;
   totalRows: number | TooManyRows;
   pagination: boolean;
   pageSize: number;
@@ -235,8 +229,6 @@ type DataTableFunctions = {
     filters?: FilterGroupType;
     page_number: number;
     page_size: number;
-    geometry_copy_token?: string;
-    copy_cells?: Record<string, number[]>;
     max_columns?: number | null;
   }) => Promise<{
     data: TableData<T>;
@@ -245,7 +237,6 @@ type DataTableFunctions = {
     cell_styles?: CellStyleState | null;
     cell_hover_texts?: Record<string, Record<string, string | null>> | null;
     raw_data?: TableData<T> | null;
-    geometry_copy_token?: string | null;
   }>;
   get_data_url?: GetDataUrl;
   get_row_ids?: GetRowIds;
@@ -271,7 +262,6 @@ export const DataTablePlugin = createPlugin<S>("marimo-table")
       ]),
       label: z.string().nullable(),
       data: z.union([z.string(), z.array(z.looseObject({}))]),
-      geometryCopyToken: z.string().nullish(),
       rawData: z.union([z.string(), z.array(z.looseObject({}))]).nullish(),
       totalRows: z.union([z.number(), z.literal(TOO_MANY_ROWS)]),
       pagination: z.boolean().default(false),
@@ -349,10 +339,6 @@ export const DataTablePlugin = createPlugin<S>("marimo-table")
           filters: FilterGroupSchema.optional(),
           page_number: z.number(),
           page_size: z.number(),
-          geometry_copy_token: z.string().optional(),
-          copy_cells: z
-            .record(z.string(), z.array(z.number().int().nonnegative()))
-            .optional(),
           max_columns: z.number().nullable().optional(),
         }),
       )
@@ -365,7 +351,6 @@ export const DataTablePlugin = createPlugin<S>("marimo-table")
             .record(z.string(), z.record(z.string(), z.looseObject({})))
             .nullable(),
           cell_hover_texts: cellHoverTextSchema.nullable(),
-          geometry_copy_token: z.string().nullish(),
           raw_data: z.union([z.string(), z.array(z.looseObject({}))]).nullish(),
         }),
       ),
@@ -594,59 +579,11 @@ export const LoadingDataTableComponent = memo(
       resetLazyPage();
     });
 
-    const searchPage = useCallback(
-      (page: PaginationState, options?: { max_columns: null }) =>
-        search<T>({
-          page_number: page.pageIndex,
-          page_size: page.pageSize,
-          sort:
-            sorting.length > 0
-              ? sorting.map((s) => ({ by: s.id, descending: s.desc }))
-              : undefined,
-          query: searchQuery,
-          filters: filtersToFilterGroup(filters),
-          ...options,
-        }),
-      [search, sorting, filters, searchQuery],
-    );
-
-    const geometryLoader = useCallback(
-      (
-        page: PaginationState,
-        token?: string | null,
-      ): LoadGeometry | undefined => {
-        if (!token || isStaticNotebook()) {
-          return undefined;
-        }
-        return async (cells) => {
-          try {
-            const result = await search<T>({
-              page_number: page.pageIndex,
-              page_size: page.pageSize,
-              geometry_copy_token: token,
-              copy_cells: cells,
-            });
-            invariant(result.raw_data, "Missing geometry copy data");
-            return await loadTableData(result.raw_data, outputCell);
-          } catch (error) {
-            toast({
-              title: "Could not copy geometry",
-              description: "Refresh the table and try again.",
-              variant: "danger",
-            });
-            throw error;
-          }
-        };
-      },
-      [search, outputCell],
-    );
-
     // Data loading
     const { data, error, isPending, isFetching } = useAsyncData<{
       rows: T[];
       alwaysSanitizeHtml: boolean;
       rawRows?: T[];
-      loadGeometry?: LoadGeometry;
       totalRows: number | TooManyRows;
       hasNextPage?: boolean;
       cellStyles: CellStyleState | undefined | null;
@@ -666,7 +603,6 @@ export const LoadingDataTableComponent = memo(
       // Table data is a url string or an array of objects
       let tableData = props.data;
       let rawTableData: TableData<T> | undefined | null = props.rawData;
-      let geometryCopyToken = props.geometryCopyToken;
       let totalRows = props.totalRows;
       let hasNextPage: boolean | undefined;
       let cellStyles = props.cellStyles;
@@ -684,7 +620,20 @@ export const LoadingDataTableComponent = memo(
         !props.lazy &&
         !pageSizeChanged;
 
-      const searchResultsPromise = searchPage(paginationState);
+      // Convert sorting state to API format
+      const sortArgs =
+        sorting.length > 0
+          ? sorting.map((s) => ({ by: s.id, descending: s.desc }))
+          : undefined;
+
+      // If we have sort/search/filter, use the search function
+      const searchResultsPromise = search<T>({
+        sort: sortArgs,
+        query: searchQuery,
+        page_number: paginationState.pageIndex,
+        page_size: paginationState.pageSize,
+        filters: filtersToFilterGroup(filters),
+      });
 
       if (canShowInitialPage) {
         // We still want to run the search,
@@ -698,7 +647,6 @@ export const LoadingDataTableComponent = memo(
         const searchResults = await searchResultsPromise;
         tableData = searchResults.data;
         rawTableData = searchResults.raw_data;
-        geometryCopyToken = searchResults.geometry_copy_token;
         totalRows = searchResults.total_rows;
         hasNextPage = searchResults.has_next_page ?? undefined;
         cellStyles = searchResults.cell_styles || {};
@@ -714,19 +662,18 @@ export const LoadingDataTableComponent = memo(
         rows: tableData,
         alwaysSanitizeHtml,
         rawRows: rawData,
-        loadGeometry: geometryLoader(paginationState, geometryCopyToken),
         totalRows: totalRows,
         hasNextPage,
         cellStyles,
         cellHoverTexts,
       };
     }, [
-      searchPage,
-      geometryLoader,
-      props.geometryCopyToken,
+      sorting,
+      search,
+      filters,
+      searchQuery,
       useDeepCompareMemoize(props.fieldTypes),
       props.data,
-      props.rawData,
       props.totalRows,
       props.lazy,
       props.cellHoverTexts,
@@ -766,20 +713,26 @@ export const LoadingDataTableComponent = memo(
 
     const getRow = useCallback(
       async (rowId: number) => {
-        const page = { pageIndex: rowId, pageSize: 1 };
-        const result = await searchPage(page, { max_columns: null });
-        const [rows, rawRows] = await loadTableAndRawData(
-          result.data,
-          result.raw_data,
-          outputCell,
-        );
+        const sortArgs =
+          sorting.length > 0
+            ? sorting.map((s) => ({ by: s.id, descending: s.desc }))
+            : undefined;
+
+        const result = await search<T>({
+          page_number: rowId,
+          page_size: 1,
+          sort: sortArgs,
+          query: searchQuery,
+          filters: filtersToFilterGroup(filters),
+          // Do not clamp number of columns since we are viewing a single row
+          max_columns: null,
+        });
+        const loadedData = await loadTableData(result.data, outputCell);
         return {
-          rows,
-          rawRows,
-          loadGeometry: geometryLoader(page, result.geometry_copy_token),
+          rows: loadedData,
         };
       },
-      [searchPage, geometryLoader, outputCell],
+      [search, sorting, filters, searchQuery, outputCell],
     );
 
     const [previousTotalRows, setPreviousTotalRows] = useState(data?.totalRows);
@@ -860,7 +813,6 @@ export const LoadingDataTableComponent = memo(
         data={data?.rows ?? Arrays.EMPTY}
         alwaysSanitizeHtml={data?.alwaysSanitizeHtml ?? true}
         rawData={data?.rawRows}
-        loadGeometry={data?.loadGeometry}
         columnSummaries={columnSummaries}
         sorting={sorting}
         setSorting={handleSortingChange}
@@ -922,7 +874,6 @@ const DataTableComponent = ({
   data,
   alwaysSanitizeHtml,
   rawData,
-  loadGeometry,
   totalRows,
   hasNextPage,
   sizeBytes,
@@ -980,7 +931,6 @@ const DataTableComponent = ({
     data: unknown[];
     alwaysSanitizeHtml: boolean;
     rawData?: unknown[];
-    loadGeometry?: LoadGeometry;
     columnSummaries?: ColumnSummaries;
     getRow: (rowIdx: number) => Promise<GetRowResult>;
     sizeBytes?: number | null;
@@ -1262,7 +1212,6 @@ const DataTableComponent = ({
           <DataTable
             data={data}
             rawData={rawData}
-            loadGeometry={loadGeometry}
             columns={columns}
             className={className}
             maxHeight={maxHeight}

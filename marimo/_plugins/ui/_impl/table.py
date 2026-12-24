@@ -2,9 +2,8 @@
 from __future__ import annotations
 
 import functools
-import json
-import uuid
 from asyncio import CancelledError
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import (
     TYPE_CHECKING,
@@ -16,7 +15,7 @@ from typing import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Iterator, Mapping
 
 from narwhals.stable.v2.typing import IntoDataFrame
 
@@ -42,11 +41,6 @@ from marimo._plugins.ui._impl.dataframes.transforms.types import (
     FilterRowsTransform,
     TransformType,
     validate_operator_for_dtype,
-)
-from marimo._plugins.ui._impl.tables.format import FormatMapping
-from marimo._plugins.ui._impl.tables.geometry import (
-    GeometryColumnInfo,
-    polars_geometry_cell_values,
 )
 from marimo._plugins.ui._impl.tables.geometry_export import (
     ExportMetadata,
@@ -98,7 +92,6 @@ from marimo._utils.narwhals_utils import (
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    import polars as pl
     from narwhals.stable.v2.typing import IntoLazyFrame
 
 LOGGER = _loggers.marimo_logger()
@@ -108,6 +101,24 @@ class TableSearchError(Exception):
     def __init__(self, error: str):
         self.error = error
         super().__init__(error)
+
+
+@contextmanager
+def handle_table_search_errors(manager: TableManager[Any]) -> Iterator[None]:
+    errors: tuple[type[BaseException], ...] = (Exception,)
+    if (
+        isinstance(manager, NarwhalsTableManager)
+        and manager.data.implementation.is_polars()
+    ):
+        import polars as pl
+
+        # Polars panics inherit from BaseException, as do kernel interrupts.
+        errors += (pl.exceptions.PanicException,)
+
+    try:
+        yield
+    except errors as e:
+        raise TableSearchError(str(e)) from e
 
 
 @dataclass
@@ -255,9 +266,6 @@ class SearchTableArgs:
     filters: FilterGroup | None = None
     limit: int | None = None
     max_columns: int | MaxColumnsNotProvided | None = MAX_COLUMNS_NOT_PROVIDED
-    # Page-relative row indices by source column, only sent on copy.
-    copy_cells: dict[str, list[int]] | None = None
-    geometry_copy_token: str | None = None
 
 
 CellStyles = dict[RowId, dict[ColumnName, dict[str, Any]]]
@@ -270,9 +278,9 @@ class SearchTableResponse:
     cell_styles: CellStyles | None = None
     # Mapping of rowId -> columnName -> hover text (plain string or None to suppress)
     cell_hover_texts: dict[RowId, dict[ColumnName, str | None]] | None = None
-    # Unformatted values for cells whose display differs from their value.
+    # Unformatted data mirroring the same shape/page as `data`,
+    # provided when format_mapping is applied.
     raw_data: str | None = None
-    geometry_copy_token: str | None = None
     has_next_page: bool | None = None
 
 
@@ -280,100 +288,6 @@ class SearchTableResponse:
 class _TablePage:
     manager: TableManager[Any]
     has_next_page: bool | None = None
-
-
-class GeometryPageCache:
-    """Keep the exact Polars geometry shown in each recent preview."""
-
-    MAX_PAGES = 4
-
-    def __init__(self) -> None:
-        self._pages: dict[
-            str, tuple[pl.DataFrame, dict[str, GeometryColumnInfo]]
-        ] = {}
-        # The grid reuses its embedded first page when navigating back.
-        self.initial_token: str | None = None
-
-    def store(
-        self, frame: pl.DataFrame, columns: dict[str, GeometryColumnInfo]
-    ) -> str:
-        token = uuid.uuid4().hex
-        self._pages[token] = (frame[list(columns)], columns)
-        if len(self._pages) > self.MAX_PAGES:
-            oldest = next(
-                key for key in self._pages if key != self.initial_token
-            )
-            del self._pages[oldest]
-        return token
-
-    def copy(
-        self, token: str | None, copy_cells: dict[str, list[int]]
-    ) -> SearchTableResponse:
-        if not token or token not in self._pages:
-            raise TableSearchError(
-                "Geometry preview expired. Refresh the table and try again."
-            )
-
-        import polars as pl
-
-        frame, columns = self._pages[token]
-        try:
-            rows: list[dict[str, str | None]] = [
-                {} for _ in range(frame.height)
-            ]
-            for name, indices in copy_cells.items():
-                info = columns.get(name)
-                if info is None:
-                    raise ValueError("Unknown geometry column.")
-                if not indices:
-                    continue
-                if any(i < 0 or i >= frame.height for i in indices):
-                    raise ValueError("Invalid row index for geometry copy.")
-                values = polars_geometry_cell_values(
-                    frame[name].gather(indices), info, preview=False
-                )
-                for i, value in zip(
-                    indices, pl.select(values).to_series(), strict=True
-                ):
-                    rows[i][name] = value
-            return SearchTableResponse(
-                data="[]", total_rows=frame.height, raw_data=json.dumps(rows)
-            )
-        except (Exception, pl.exceptions.PanicException) as e:
-            raise TableSearchError(str(e)) from e
-
-
-def serialize_table_page(
-    manager: TableManager[Any],
-    format_mapping: FormatMapping | None,
-    geometry_pages: GeometryPageCache,
-) -> tuple[str, str | None, str | None]:
-    if (
-        isinstance(manager, NarwhalsTableManager)
-        and manager.data.implementation.is_polars()
-        and manager._geometry_columns
-    ):
-        frame = manager.as_frame().to_native()
-        formatted = get_table_manager(frame).to_json_str(format_mapping)
-        # Omitted cells fall back to their displayed values on the client.
-        ordinary = [
-            name
-            for name in format_mapping or ()
-            if name in frame.columns and name not in manager._geometry_columns
-        ]
-        raw = (
-            get_table_manager(frame[ordinary]).to_json_str()
-            if ordinary
-            else None
-        )
-        return (
-            formatted,
-            raw,
-            geometry_pages.store(frame, manager._geometry_columns),
-        )
-    formatted = manager.to_json_str(format_mapping)
-    raw_data = manager.to_json_str() if format_mapping else None
-    return formatted, raw_data, None
 
 
 @dataclass(frozen=True)
@@ -997,7 +911,6 @@ class table(
         ) = None
         search_result_data: JSONType = []
         search_result_raw_data: str | None = None
-        self._geometry_pages = GeometryPageCache()
         field_types: FieldTypes | None = None
         num_columns = 0
         row_headers = self._manager.get_row_headers()
@@ -1016,9 +929,6 @@ class table(
             search_result_styles = search_result.cell_styles
             search_result_data = search_result.data
             search_result_raw_data = search_result.raw_data
-            self._geometry_pages.initial_token = (
-                search_result.geometry_copy_token
-            )
             search_result_hover_texts = search_result.cell_hover_texts
 
             # Validate column configurations
@@ -1065,7 +975,6 @@ class table(
             args={
                 "data": search_result_data,
                 "raw-data": search_result_raw_data,
-                "geometry-copy-token": self._geometry_pages.initial_token,
                 "total-rows": total_rows,
                 "total-columns": num_columns,
                 "max-columns": max_columns_arg,
@@ -1935,6 +1844,13 @@ class table(
             has_next_page=frame.shape[0] > page_size,
         )
 
+    def _serialize_page(
+        self, manager: TableManager[Any]
+    ) -> tuple[str, str | None]:
+        formatted = manager.to_json_str(self._format_mapping)
+        raw = manager.to_json_str() if self._format_mapping else None
+        return formatted, raw
+
     def _search(self, args: SearchTableArgs) -> SearchTableResponse:
         """Search and filter the table data.
 
@@ -1959,11 +1875,6 @@ class table(
                 - cell_styles: User defined styling information for each cell in the page
                 - cell_hover_texts: User defined hover text for each cell in the page
         """
-        if args.copy_cells is not None:
-            return self._geometry_pages.copy(
-                args.geometry_copy_token, args.copy_cells
-            )
-
         offset = args.page_number * args.page_size
         max_columns = args.max_columns
         if max_columns == MAX_COLUMNS_NOT_PROVIDED:
@@ -1983,29 +1894,23 @@ class table(
                 tuple(args.sort) if args.sort else None,  # type: ignore
             )
 
-        try:
-            count = args.page_size + 1 if self._lazy else args.page_size
-            data = self._clamp_columns(result.take(count, offset), max_columns)
-            page = self._prepare_page(data, args.page_size)
-            formatted_data, raw_data, token = serialize_table_page(
-                page.manager, self._format_mapping, self._geometry_pages
-            )
-        except BaseException as e:
-            # Translate native panics so they do not crash the kernel.
-            raise TableSearchError(str(e)) from e
-
         total_rows: int | Literal["too_many"]
         if self._lazy:
             total_rows = "too_many"
         else:
             total_rows = result.get_num_rows(force=True) or 0
 
+        count = args.page_size + 1 if self._lazy else args.page_size
+        with handle_table_search_errors(result):
+            data = self._clamp_columns(result.take(count, offset), max_columns)
+            page = self._prepare_page(data, args.page_size)
+            formatted_data, raw_data = self._serialize_page(page.manager)
+
         self._current_filters = args.filters
         self._current_query = args.query
         self._searched_manager = result
         return SearchTableResponse(
             data=formatted_data,
-            geometry_copy_token=token,
             total_rows=total_rows,
             cell_styles=self._style_cells(offset, args.page_size, total_rows),
             cell_hover_texts=self._hover_cells(

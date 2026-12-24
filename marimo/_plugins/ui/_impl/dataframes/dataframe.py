@@ -29,13 +29,11 @@ from marimo._plugins.ui._impl.table import (
     DownloadAsOptions,
     DownloadAsResponse,
     DownloadGeoJSONArgs,
-    GeometryPageCache,
     GetSizeBytesResponse,
     SearchTableArgs,
     SearchTableResponse,
     SortArgs,
-    TableSearchError,
-    serialize_table_page,
+    handle_table_search_errors,
 )
 from marimo._plugins.ui._impl.tables.format import FormatMapping
 from marimo._plugins.ui._impl.tables.geometry_export import (
@@ -85,8 +83,6 @@ class GetDataFrameResponse:
     field_types: FieldTypes
     # Column types at each transform step (index 0 = original, index N = after N transforms)
     column_types_per_step: list[FieldTypes]
-    raw_data: str | None = None
-    geometry_copy_token: str | None = None
     python_code: str | None = None
     sql_code: str | None = None
 
@@ -186,7 +182,6 @@ class dataframe(UIElement[dict[str, Any], DataFrameType]):
         self._handler = handler
         self._manager = self._get_cached_table_manager(df, self._limit)
         self._format_mapping = format_mapping
-        self._geometry_pages = GeometryPageCache()
         self._transform_container = TransformsContainer(nw_df, handler)
         self._error: str | None = None
         self._page_size = page_size or 5  # Default to 5 rows (.head())
@@ -281,12 +276,9 @@ class dataframe(UIElement[dict[str, Any], DataFrameType]):
         response = self._search(
             SearchTableArgs(page_size=self._page_size, page_number=0)
         )
-        self._geometry_pages.initial_token = response.geometry_copy_token
         container = self._transform_container
         return GetDataFrameResponse(
             url=str(response.data),
-            raw_data=response.raw_data,
-            geometry_copy_token=response.geometry_copy_token,
             total_rows=response.total_rows,
             row_headers=manager.get_row_headers(),
             field_types=manager.get_field_types(),
@@ -342,30 +334,18 @@ class dataframe(UIElement[dict[str, Any], DataFrameType]):
         return self._undo(self._transform_container.original_df)
 
     def _search(self, args: SearchTableArgs) -> SearchTableResponse:
-        if args.copy_cells is not None:
-            return self._geometry_pages.copy(
-                args.geometry_copy_token, args.copy_cells
-            )
-
         offset = args.page_number * args.page_size
 
         # Apply filters, query, and functools.sort using the cached method
         result = self._apply_filters_query_sort(args.query, args.sort)
 
-        try:
-            page = result.take(args.page_size, offset)
-            data, raw_data, token = serialize_table_page(
-                page, self._format_mapping, self._geometry_pages
+        with handle_table_search_errors(result):
+            data = result.take(args.page_size, offset).to_json_str(
+                self._format_mapping
             )
-        except BaseException as e:
-            # Catch and re-raise the error as a non-BaseException
-            # to avoid crashing the kernel
-            raise TableSearchError(str(e)) from e
 
         return SearchTableResponse(
             data=data,
-            raw_data=raw_data,
-            geometry_copy_token=token,
             total_rows=result.get_num_rows(force=True) or 0,
         )
 

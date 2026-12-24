@@ -1,6 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { copyImageToClipboard, copyToClipboard, isSafari } from "../copy";
+import { copyImageToClipboard, isSafari } from "../copy";
 
 describe("isSafari", () => {
   afterEach(() => {
@@ -57,7 +57,7 @@ describe("isSafari", () => {
   });
 });
 
-describe("clipboard writes", () => {
+describe("copyImageToClipboard", () => {
   let writeMock: ReturnType<typeof vi.fn>;
   let clipboardItemSpy: ReturnType<typeof vi.fn>;
 
@@ -77,21 +77,6 @@ describe("clipboard writes", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
-  });
-
-  it("starts the Safari write before deferred text and HTML resolve", async () => {
-    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Safari/605.1.15");
-    const copying = copyToClipboard(
-      Promise.resolve("0101"),
-      Promise.resolve("<b>0101</b>"),
-    );
-    expect(writeMock).toHaveBeenCalledOnce();
-    const item = clipboardItemSpy.mock.calls[0][0];
-    expect(item["text/plain"]).toBeInstanceOf(Promise);
-    expect(item["text/html"]).toBeInstanceOf(Promise);
-    expect((await item["text/plain"]).type).toBe("text/plain");
-    expect((await item["text/html"]).type).toBe("text/html");
-    await copying;
   });
 
   it("uses blob type from response on non-Safari browsers", async () => {

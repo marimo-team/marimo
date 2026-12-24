@@ -25,7 +25,6 @@ import {
 import { DATA_CELL_ID } from "./cell-utils";
 import { type FilterType, Filter } from "./filters";
 import { selectedCellsAtom } from "./range-focus/atoms";
-import { getCellValues } from "./range-focus/utils";
 import { getClipboardContent, getRawValue, isNullishSentinel } from "./utils";
 
 type Comparison = "eq" | "neq";
@@ -196,13 +195,10 @@ export const CellContextMenu = <TData,>({
   const rawValue =
     getRawValue(table, cell.row.index, cell.column.id) ?? displayedValue;
 
-  const handleCopyCell = async () => {
+  const handleCopyCell = () => {
     try {
-      const { text, html } =
-        dataType === "geometry" && table.options.meta?.loadGeometry
-          ? getCellValues(table, new Set([cell.id]))
-          : getClipboardContent(rawValue, displayedValue);
-      await copyToClipboard(text, html);
+      const { text, html } = getClipboardContent(rawValue, displayedValue);
+      copyToClipboard(text, html);
     } catch (error) {
       Logger.error("Failed to copy context menu cell", error);
     }

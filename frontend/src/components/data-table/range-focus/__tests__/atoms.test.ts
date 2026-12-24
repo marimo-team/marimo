@@ -1,8 +1,13 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import type { Cell, Row, Table } from "@tanstack/react-table";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { visibleForTesting } from "../atoms";
+
+// Mock dependencies
+vi.mock("@/utils/copy", () => ({
+  copyToClipboard: vi.fn(),
+}));
 
 vi.mock("../utils", async (importOriginal) => {
   // oxlint-disable-next-line typescript/no-explicit-any
@@ -10,16 +15,18 @@ vi.mock("../utils", async (importOriginal) => {
   return {
     ...original,
     getCellsBetween: vi.fn().mockReturnValue(["row1_col1", "row1_col2"]),
+    getCellValues: vi.fn().mockReturnValue("mocked cell values"),
   };
 });
 
+import { copyToClipboard } from "@/utils/copy";
 import type { CellSelectionState, SelectedCell } from "../atoms";
 import {
   createCellCopiedAtom,
   createCellSelectedAtom,
   createCellStateAtom,
 } from "../atoms";
-import { getCellsBetween } from "../utils";
+import { getCellsBetween, getCellValues } from "../utils";
 
 // oxlint-disable-next-line typescript/no-explicit-any
 type T = any;
@@ -102,7 +109,6 @@ function createMockTable(): Table<T> {
   ];
 
   const table = {
-    options: {},
     getRowModel: () => ({ rows }),
     getRow: (rowId: string) => rows.find((row) => row.id === rowId),
   } as unknown as Table<T>;
@@ -390,6 +396,66 @@ describe("cell selection atoms", () => {
       expect(getCellsBetween).not.toHaveBeenCalled();
       // Selection should remain empty
       expect(state.selectedCells).toEqual(new Set());
+    });
+  });
+
+  describe("handleCopy", () => {
+    beforeEach(() => {
+      // Reset mocks before each test
+      vi.mocked(getCellValues).mockClear();
+      vi.mocked(getCellValues).mockReturnValue({
+        text: "mocked cell values",
+        html: undefined,
+      });
+    });
+
+    afterEach(() => {
+      // Clear text selection
+      window.getSelection = vi.fn().mockReturnValue(null);
+    });
+
+    it("should copy selected cells and call onCopyComplete", () => {
+      const selectedCells = new Set(["row1_col1", "row1_col2"]);
+      const onCopyComplete = vi.fn();
+
+      // Set some selected cells first
+      actions.setSelectedCells(selectedCells);
+
+      actions.handleCopy({
+        table: mockTable,
+        onCopyComplete,
+      });
+
+      expect(getCellValues).toHaveBeenCalledWith(mockTable, selectedCells);
+      expect(copyToClipboard).toHaveBeenCalledWith(
+        "mocked cell values",
+        undefined,
+      );
+      expect(onCopyComplete).toHaveBeenCalledWith();
+      expect(state.copiedCells).toEqual(selectedCells);
+    });
+
+    it("should not copy if there is text selection", () => {
+      const selectedCells = new Set(["row1_col1", "row1_col2"]);
+      const onCopyComplete = vi.fn();
+
+      // Set some selected cells first
+      actions.setSelectedCells(selectedCells);
+
+      // Set text selection
+      window.getSelection = vi.fn().mockReturnValue({
+        toString: vi.fn().mockReturnValue("some text"),
+      });
+
+      actions.handleCopy({
+        table: mockTable,
+        onCopyComplete,
+      });
+
+      expect(getCellValues).not.toHaveBeenCalled();
+      expect(copyToClipboard).not.toHaveBeenCalled();
+      expect(onCopyComplete).not.toHaveBeenCalled();
+      expect(state.copiedCells).toEqual(new Set());
     });
   });
 
@@ -768,6 +834,22 @@ describe("cell selection atoms", () => {
   });
 
   describe("complex interactions", () => {
+    it("should handle multiple selections and copies", () => {
+      const cells = ["row1_col1", "row1_col2", "row2_col1"];
+      const selectedCells = new Set(cells);
+      const onCopyComplete = vi.fn();
+
+      actions.setSelectedCells(selectedCells);
+      actions.handleCopy({
+        table: mockTable,
+        onCopyComplete,
+      });
+
+      expect(copyToClipboard).toHaveBeenCalled();
+      expect(onCopyComplete).toHaveBeenCalledWith();
+      expect(state.copiedCells).toEqual(selectedCells);
+    });
+
     it("should clear selection and then create new selection", () => {
       // Start with some selection
       actions.setSelectedCells(new Set(["row1_col1"]));

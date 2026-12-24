@@ -351,7 +351,6 @@ describe("detectSentinel", () => {
 
 function createMockTableWithMeta<TData>(rawData?: TData[]): Table<TData> {
   return {
-    getColumn: () => undefined,
     options: {
       meta: { rawData },
     },
