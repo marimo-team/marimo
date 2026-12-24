@@ -25,6 +25,9 @@ MCP_PRESETS: dict[str, MCPServerConfig] = {
     "context7": MCPServerStreamableHttpConfig(
         url="https://mcp.context7.com/mcp"
     ),
+    "battle_training": MCPServerStreamableHttpConfig(
+        url="https://api.battle.training/mcp"
+    ),
 }
 
 

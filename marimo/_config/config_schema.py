@@ -1057,7 +1057,7 @@ class MCPConfig(Config, kw_only=True):
         Meta(description="Named MCP server configurations."),
     ] = field(default_factory=dict)
     presets: Annotated[
-        list[Literal["marimo", "context7"]],
+        list[Literal["marimo", "context7", "battle_training"]],
         Meta(description="Built-in MCP server presets to enable."),
     ] = field(default_factory=list)
     _mcp_path = ()

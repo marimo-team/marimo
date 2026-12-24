@@ -423,10 +423,12 @@ class TestMCPPresets:
         """Test that expected presets are defined."""
         assert "marimo" in MCP_PRESETS
         assert "context7" in MCP_PRESETS
+        assert "battle_training" in MCP_PRESETS
 
         # Verify preset structure
         assert "url" in MCP_PRESETS["marimo"].to_dict()
         assert "url" in MCP_PRESETS["context7"].to_dict()
+        assert MCP_PRESETS["battle_training"].to_dict()["url"] == "https://api.battle.training/mcp"
 
     def test_append_presets_no_presets_list(self):
         """Test append_presets with config that has no presets list."""
@@ -463,6 +465,30 @@ class TestMCPPresets:
             result.mcpServers["marimo"].to_dict()["url"]
             == MCP_PRESETS["marimo"].to_dict()["url"]
         )
+
+    def test_append_presets_adds_battle_training_preset(self):
+        """Test that battle_training preset is added when specified."""
+        config = MCPConfig.from_dict(
+            {"mcpServers": {}, "presets": ["battle_training"]}
+        )
+        result = append_presets(config)
+        assert "battle_training" in result.mcpServers
+        assert (
+            result.mcpServers["battle_training"].to_dict()["url"]
+            == "https://api.battle.training/mcp"
+        )
+
+    def test_append_presets_does_not_overwrite_existing_battle_training(self):
+        """Test that user-defined battle_training server is preserved."""
+        custom_url = "https://custom.battle.training.example/mcp"
+        config = MCPConfig.from_dict(
+            {
+                "mcpServers": {"battle_training": {"url": custom_url}},
+                "presets": ["battle_training"],
+            }
+        )
+        result = append_presets(config)
+        assert result.mcpServers["battle_training"].to_dict()["url"] == custom_url
 
     def test_append_presets_adds_context7_preset(self):
         """Test that context7 preset is added when specified."""
