@@ -31,7 +31,7 @@ class LspServerHealth(msgspec.Struct, rename="camel"):
 
     server_id: LspServerId
     status: LspServerStatus
-    port: int
+    port: int | None
     last_ping_ms: float | None = None
     error: str | None = None
     started_at: float | None = None  # Unix timestamp
