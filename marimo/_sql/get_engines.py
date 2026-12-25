@@ -17,6 +17,7 @@ from marimo._sql.engines.clickhouse import (
     ClickhouseEmbedded,
     ClickhouseServer,
 )
+from marimo._sql.engines.connectorx import ConnectorXEngine
 from marimo._sql.engines.dbapi import DBAPIEngine
 from marimo._sql.engines.duckdb import INTERNAL_DUCKDB_ENGINE, DuckDBEngine
 from marimo._sql.engines.ibis import IbisEngine
@@ -41,6 +42,7 @@ SUPPORTED_ENGINES: list[type[BaseEngine[Any]]] = [
     ClickhouseServer,
     PyIcebergEngine,
     RedshiftEngine,
+    ConnectorXEngine,
     AdbcDBAPIEngine,
     DBAPIEngine,
 ]
