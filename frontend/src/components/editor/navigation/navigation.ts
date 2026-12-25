@@ -714,6 +714,9 @@ export function useCellEditorNavigationProps(
   }, [hotkeys]);
 
   const exitToCommandMode = () => {
+    if (!enterCommandModeOnEscape) {
+  return;
+}
     hideShownCode({ cellId });
     focusCell(cellId);
     // Scroll to cell in case it is not in view because of layout shifts.
