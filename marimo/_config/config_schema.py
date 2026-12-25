@@ -111,7 +111,12 @@ class KeymapConfig(Config, kw_only=True):
         bool | UnsetType,
         Meta(description="if `True`, allows deleting cells with content."),
     ] = UNSET
-
+    enter_command_mode_on_escape: Annotated[
+        bool | UnsetType,
+        Meta(
+            description="if `False`, disables entering command mode with Escape."
+        ),
+    ] = UNSET
 
 class VenvConfig(Config, kw_only=True):
     """Configuration for an external Python environment in edit mode.

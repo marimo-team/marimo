@@ -216,6 +216,7 @@ export function useCellNavigationProps(
   const pendingDeleteService = usePendingDeleteService();
   const deleteCells = useDeleteManyCellsCallback();
   const userConfig = useAtomValue(resolvedMarimoConfigAtom);
+  const enterCommandModeOnEscape = userConfig.keymap.enter_command_mode_on_escape ?? true;
   const aiFeaturesEnabled = isAiFeatureEnabled(userConfig);
 
   // Wrap selection actions to clear pending cells on any selection change
@@ -713,6 +714,9 @@ export function useCellEditorNavigationProps(
   }, [hotkeys]);
 
   const exitToCommandMode = () => {
+    if (!enterCommandModeOnEscape) {
+  return;
+}
     hideShownCode({ cellId });
     focusCell(cellId);
     // Scroll to cell in case it is not in view because of layout shifts.
