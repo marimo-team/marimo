@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -60,7 +61,21 @@ class CycleTracker:
 
         This should be called when an edge is removed from the graph.
         """
+        if not self.cycles:
+            return
         broken_cycles = [c for c in self.cycles if edge in c]
+        for c in broken_cycles:
+            self.cycles.remove(c)
+
+    def remove_cycles_with_node(self, cell_id: CellId_t) -> None:
+        """Remove all cycles that contain any edge incident to `cell_id`."""
+        if not self.cycles:
+            return
+        broken_cycles = [
+            c
+            for c in self.cycles
+            if any(u == cell_id or v == cell_id for u, v in c)
+        ]
         for c in broken_cycles:
             self.cycles.remove(c)
 
@@ -79,13 +94,22 @@ class CycleTracker:
             List of cycles, where each cycle is a tuple of edges.
             Only returns cycles where all edges are between cells in cell_ids.
         """
-        # Build induced subgraph edges
-        induced_edges = set()
-        for u in cell_ids:
-            if u in topology.children:
-                for v in topology.children[u]:
-                    if v in cell_ids:
-                        induced_edges.add((u, v))
-
-        # Filter cycles to those in the induced subgraph
-        return [c for c in self.cycles if all(e in induced_edges for e in c)]
+        if not self.cycles:
+            return []
+        members = (
+            cell_ids
+            if isinstance(cell_ids, AbstractSet)
+            else frozenset(cell_ids)
+        )
+        topo_children = topology.children
+        return [
+            c
+            for c in self.cycles
+            if all(
+                u in members
+                and v in members
+                and (children_u := topo_children.get(u)) is not None
+                and v in children_u
+                for u, v in c
+            )
+        ]

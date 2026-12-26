@@ -6,6 +6,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Literal
 
 from marimo import _loggers
+from marimo._runtime.dataflow.topology import (
+    MutableGraphTopology,
+    binding_definitions as _binding_definitions,
+    target_schemas as _target_schemas,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -14,10 +19,7 @@ if TYPE_CHECKING:
     from marimo._ast.visitor import Name, VariableData
     from marimo._runtime.dataflow.cycles import CycleTracker
     from marimo._runtime.dataflow.definitions import DefinitionRegistry
-    from marimo._runtime.dataflow.topology import (
-        GraphTopology,
-        MutableGraphTopology,
-    )
+    from marimo._runtime.dataflow.topology import GraphTopology
     from marimo._types.ids import CellId_t
 
 
@@ -58,18 +60,16 @@ def refresh_catalog_dependencies(
     }
     if not changed:
         return
-    for cid, other in topology.cells.items():
-        if other is cell or other.language != "sql":
+    affected: set[CellId_t] = set()
+    catalog_aliases = topology._sql_catalog_aliases
+    for catalog_name in changed:
+        if cells_for_alias := catalog_aliases.get(catalog_name):
+            affected.update(cells_for_alias)
+    cells_map = topology.cells
+    for cid in affected:
+        if cells_map[cid] is cell:
             continue
-        refs = list(other.sql_refs.values())
-        refs.extend(
-            var.sql_ref
-            for data in other.variable_data.values()
-            for var in data
-            if var.sql_ref is not None
-        )
-        if any(ref.catalog_alias in changed for ref in refs):
-            _update_edges(cid, topology, definitions, cycles)
+        _update_edges(cid, topology, definitions, cycles)
 
 
 def _update_edges(
@@ -97,17 +97,6 @@ def _update_edges(
             cycles.detect_cycle_for_edge(edge, topology)
 
 
-def _target_schemas(cell: CellImpl) -> set[Name]:
-    """Schemas required before the cell can create its tables and views."""
-    return {
-        schema
-        for data in cell.variable_data.values()
-        for variable in _binding_definitions(data)
-        if variable.sql_ref is not None
-        and (schema := variable.sql_ref.qualified_schema) is not None
-    }
-
-
 def get_referring_cells(
     name: Name,
     language: Literal["python", "sql"],
@@ -125,19 +114,35 @@ def get_referring_cells(
     distinguish SQL objects that share a name.
     """
     if language == "sql":
-        # For SQL, only return SQL cells that reference the name
-        cells = set()
-        for cid, cell in topology.cells.items():
-            if cell.language != "sql":
-                continue
+        raw_topology = getattr(topology, "topology", topology)
+        if isinstance(raw_topology, MutableGraphTopology):
+            if variable is not None and variable.kind == "schema":
+                return set(raw_topology._sql_target_schemas.get(name, ()))
+            candidate_ids = raw_topology._sql_referring.get(name.lower())
+            if not candidate_ids:
+                return set()
+            cells_map = raw_topology.cells
+            candidate_cells: Iterable[tuple[CellId_t, CellImpl]] = (
+                (cid, cells_map[cid]) for cid in candidate_ids
+            )
+        else:
+            candidate_cells = (
+                (cid, cell)
+                for cid, cell in topology.cells.items()
+                if cell.language == "sql"
+            )
 
+        # For SQL, only return SQL cells that reference the name
+        cells: set[CellId_t] = set()
+        for cid, cell in candidate_cells:
             if variable is not None and variable.kind == "schema":
                 if name in _target_schemas(cell):
                     cells.add(cid)
                 continue
 
+            sql_refs = cell.sql_refs
             for ref in cell.refs:
-                sql_ref = cell.sql_refs.get(ref)
+                sql_ref = sql_refs.get(ref)
                 if sql_ref is None:
                     matches = ref == name
                 elif variable is None:
@@ -158,13 +163,6 @@ def get_referring_cells(
     else:
         # For Python, return all cells that reference the name
         return set(topology.referring_cells(name))
-
-
-def _binding_definitions(data: list[VariableData]) -> Iterable[VariableData]:
-    """Keep the last definition of each binding sharing this leaf name."""
-    if len(data) == 1 or data[-1].sql_ref is None:
-        return (data[-1],)
-    return {v.sql_ref: v for v in data if v.sql_ref is not None}.values()
 
 
 def _is_valid_cell_reference(
@@ -202,28 +200,42 @@ def resolve_cell_references(
             if other_parents := parents - {cell_id}:
                 resolved[schema] = other_parents
 
+    defs_map = definitions.definitions
+    cells_map = topology.cells
+    sql_refs = cell.sql_refs
+    is_python_cell = cell.language == "python"
     for name in cell.refs:
-        # A single cell may define several components of one reference.
-        candidates = {
-            (other_id, name)
-            for other_id in definitions.definitions.get(name, ())
-        }
-        sql_ref = cell.sql_refs.get(name)
-        if sql_ref:
+        direct_definers = defs_map.get(name)
+        sql_ref = sql_refs.get(name) if sql_refs else None
+        if sql_ref is None:
+            if not direct_definers:
+                continue
+            candidates_iter: Iterable[tuple[CellId_t, Name]] = (
+                (other_id, name) for other_id in direct_definers
+            )
+        else:
+            # A single cell may define several components of one reference.
+            candidates: set[tuple[CellId_t, Name]] = (
+                {(other_id, name) for other_id in direct_definers}
+                if direct_definers
+                else set()
+            )
             for ids, candidate in definitions.find_sql_hierarchical_matches(
                 sql_ref
             ):
                 candidates.update((other_id, candidate) for other_id in ids)
+            candidates_iter = candidates
 
-        for other_id, variable_name in candidates:
+        for other_id, variable_name in candidates_iter:
             if other_id == cell_id or not _is_valid_cell_reference(
                 other_id, variable_name, topology
             ):
                 continue
-            other_cell = topology.cells[other_id]
+            other_cell = cells_map[other_id]
 
             # If we don't have a matching variable name, skip
-            if variable_name not in other_cell.variable_data:
+            var_data = other_cell.variable_data.get(variable_name)
+            if var_data is None:
                 LOGGER.error(
                     "Variable %s is not defined in cell %s",
                     variable_name,
@@ -231,11 +243,9 @@ def resolve_cell_references(
                 )
                 continue
 
-            for variable in _binding_definitions(
-                other_cell.variable_data[variable_name]
-            ):
+            for variable in _binding_definitions(var_data):
                 if variable.language == "sql":
-                    if cell.language == "python":
+                    if is_python_cell:
                         continue
                     if sql_ref and not sql_ref.matches_definition(
                         variable_name,
@@ -279,16 +289,20 @@ def compute_edges_for_cell(
     # that refers to a defined variable becomes a child of this cell.
     for name, variable_data in cell.variable_data.items():
         for variable in _binding_definitions(variable_data):
-            children.update(
-                get_referring_cells(
-                    name,
-                    language=variable.language,
-                    variable=variable,
-                    catalogs=catalogs,
-                    topology=topology,
+            if variable.language == "python":
+                referring = topology.referring_cells(name)
+                if referring:
+                    children.update(referring)
+            else:
+                children.update(
+                    get_referring_cells(
+                        name,
+                        language=variable.language,
+                        variable=variable,
+                        catalogs=catalogs,
+                        topology=topology,
+                    )
                 )
-                - {cell_id}
-            )
 
     for defining_cells in resolve_cell_references(
         cell_id, cell, topology, definitions
@@ -320,17 +334,21 @@ def compute_edges_for_cell(
         #   cell v: del x
         #
         # u and v form a cycle.
-        other_ids_deleting_name = (
-            topology.deleting_cells(name) & topology.referring_cells(name)
-        ) - {cell_id}
-        children.update(other_ids_deleting_name)
+        deleting = topology.deleting_cells(name)
+        if deleting:
+            referring = topology.referring_cells(name)
+            if referring:
+                children.update(deleting & referring)
+
+    children.discard(cell_id)
 
     # Finally, if this cell deletes a variable, we make it a child of
     # all other cells that reference this variable.
-    for name in cell.deleted_refs:
-        referring_cells = get_referring_cells(
-            name, language="python", topology=topology
-        ) - {cell_id}
-        parents.update(referring_cells)
+    if cell.deleted_refs:
+        for name in cell.deleted_refs:
+            referring = topology.referring_cells(name)
+            if referring:
+                parents.update(referring)
+        parents.discard(cell_id)
 
     return parents, children

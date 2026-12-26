@@ -44,6 +44,12 @@ class DefinitionRegistry:
         default_factory=InvertedIndex
     )
     conflict_names: dict[tuple[str, str], Name] = field(default_factory=dict)
+    _sql_catalogs: set[str] = field(
+        default_factory=set, init=False, repr=False, compare=False
+    )
+    _sql_catalogs_frozen: frozenset[str] | None = field(
+        default=frozenset(), init=False, repr=False, compare=False
+    )
 
     def _conflict_key(
         self, name: Name, variable: VariableData
@@ -84,6 +90,9 @@ class DefinitionRegistry:
 
         self.definitions.add(name, cell_id)
         self.typed_definitions.add(typed_def, cell_id)
+        if variable.kind == "catalog" and name not in self._sql_catalogs:
+            self._sql_catalogs.add(name)
+            self._sql_catalogs_frozen = None
         self.definition_conflicts.add(conflict_key, cell_id)
         self.conflict_names.setdefault(conflict_key, name)
 
@@ -112,6 +121,12 @@ class DefinitionRegistry:
 
             self.definitions.discard(name, cell_id)
             self.typed_definitions.discard(typed_def, cell_id)
+            if (
+                variable.kind == "catalog"
+                and typed_def not in self.typed_definitions
+            ):
+                self._sql_catalogs.discard(name)
+                self._sql_catalogs_frozen = None
             self.definition_conflicts.discard(conflict_key, cell_id)
             if conflict_key not in self.definition_conflicts:
                 self.conflict_names.pop(conflict_key, None)
@@ -131,18 +146,18 @@ class DefinitionRegistry:
 
     @property
     def sql_catalogs(self) -> frozenset[str]:
-        return frozenset(
-            name for name, kind in self.typed_definitions if kind == "catalog"
-        )
+        if self._sql_catalogs_frozen is None:
+            self._sql_catalogs_frozen = frozenset(self._sql_catalogs)
+        return self._sql_catalogs_frozen
 
     def find_sql_hierarchical_matches(
         self, sql_ref: SQLRef
     ) -> list[tuple[set[CellId_t], Name]]:
         """Find cells that define components of a hierarchical SQL reference.
 
-        This method searches through all definitions in the graph to find cells
-        that define the individual components (table, schema, or catalog) of the
-        hierarchical reference.
+        This method looks up definitions in the graph that define the
+        individual components (table, view, or catalog) of the hierarchical
+        reference.
 
         For example, given a reference "my_schema.my_table", this method will:
         - Look for cells that define a table/view named "my_table"
@@ -158,12 +173,25 @@ class DefinitionRegistry:
             - A set of cell IDs that define components of the hierarchical reference
             - The definition of the name that was found (e.g., "schema.table" -> "table")
         """
-        matching_cell_ids_list = []
+        matching_cell_ids_list: list[tuple[set[CellId_t], Name]] = []
+        typed_defs = self.typed_definitions
+        table = sql_ref.table
+        for kind in ("table", "view"):
+            cell_ids = typed_defs.get((table, kind))
+            if cell_ids is not None:
+                matching_cell_ids_list.append((cell_ids, table))
 
-        for (def_name, kind), cell_ids in self.typed_definitions.items():
-            # Match table/view definitions
-            if sql_ref.contains_hierarchical_ref(def_name, kind):
-                matching_cell_ids_list.append((cell_ids, def_name))
+        catalog_keys = sql_ref.catalog_keys
+        if catalog_keys:
+            seen_catalogs = (
+                catalog_keys
+                if len(catalog_keys) == 1
+                else tuple(dict.fromkeys(catalog_keys))
+            )
+            for catalog_key in seen_catalogs:
+                cell_ids = typed_defs.get((catalog_key, "catalog"))
+                if cell_ids is not None:
+                    matching_cell_ids_list.append((cell_ids, catalog_key))
 
         return matching_cell_ids_list
 

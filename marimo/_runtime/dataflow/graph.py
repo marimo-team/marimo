@@ -97,20 +97,32 @@ class DirectedGraph(GraphTopology):
                 cell_id, cell, self.topology, self.definition_registry
             )
 
-            # Add edges to topology
+            # Add edges to topology. `cell_id` has no outgoing edges yet, so
+            # incoming parent edges cannot close a cycle.
             for parent_id in parents:
                 self.topology.add_edge(parent_id, cell_id)
-                # Detect cycle for this edge
-                self.cycle_tracker.detect_cycle_for_edge(
-                    (parent_id, cell_id), self.topology
-                )
 
-            for child_id in children:
-                self.topology.add_edge(cell_id, child_id)
-                # Detect cycle for this edge
-                self.cycle_tracker.detect_cycle_for_edge(
-                    (cell_id, child_id), self.topology
-                )
+            if children:
+                for child_id in children:
+                    self.topology.add_edge(cell_id, child_id)
+                if self.topology.parents[cell_id]:
+                    topo_children = self.topology.children
+                    active_children = [
+                        child_id
+                        for child_id in children
+                        if topo_children[child_id]
+                    ]
+                    if len(active_children) == 1:
+                        self.cycle_tracker.detect_cycle_for_edge(
+                            (cell_id, active_children[0]), self.topology
+                        )
+                    elif active_children:
+                        ancestors = self.topology.ancestors(cell_id)
+                        for child_id in active_children:
+                            if child_id in ancestors:
+                                self.cycle_tracker.detect_cycle_for_edge(
+                                    (cell_id, child_id), self.topology
+                                )
 
             edges.refresh_catalog_dependencies(
                 cell,
@@ -120,28 +132,65 @@ class DirectedGraph(GraphTopology):
             )
 
         LOGGER.debug("Registered cell %s and released graph lock", cell_id)
-        if self.is_any_ancestor_stale(cell_id):
+        stale_ancestor, disabled_ancestor = self._ancestor_stale_and_disabled(
+            cell_id
+        )
+        if stale_ancestor:
             self.set_stale({cell_id})
 
-        if self.is_any_ancestor_disabled(cell_id):
+        if disabled_ancestor:
             cell.set_runtime_state(status="disabled-transitively")
+
+    def _ancestor_stale_and_disabled(
+        self, cell_id: CellId_t
+    ) -> tuple[bool, bool]:
+        """Check whether any ancestor is stale or disabled in one traversal."""
+        cells, parents = self.topology.cells, self.topology.parents
+        cur_parents = parents[cell_id]
+        if not cur_parents:
+            return False, False
+        seen = {cell_id}
+        stack: list[CellId_t] = []
+        any_stale = False
+        any_disabled = False
+        while True:
+            for parent in cur_parents:
+                if parent in seen:
+                    continue
+                seen.add(parent)
+                parent_cell = cells[parent]
+                if not any_stale and parent_cell.stale:
+                    any_stale = True
+                if not any_disabled and parent_cell.config.disabled:
+                    any_disabled = True
+                if any_stale and any_disabled:
+                    return True, True
+                stack.append(parent)
+            if not stack:
+                return any_stale, any_disabled
+            cur_parents = parents[stack.pop()]
 
     def _is_any_ancestor(
         self, cell_id: CellId_t, predicate: Callable[[CellImpl], bool]
     ) -> bool:
         """Check if any ancestor satisfies `predicate`, stopping at the first."""
         cells, parents = self.topology.cells, self.topology.parents
+        cur_parents = parents[cell_id]
+        if not cur_parents:
+            return False
         seen = {cell_id}
-        stack = [cell_id]
-        while stack:
-            for parent in parents[stack.pop()]:
+        stack: list[CellId_t] = []
+        while True:
+            for parent in cur_parents:
                 if parent in seen:
                     continue
                 if predicate(cells[parent]):
                     return True
                 seen.add(parent)
                 stack.append(parent)
-        return False
+            if not stack:
+                return False
+            cur_parents = parents[stack.pop()]
 
     def is_any_ancestor_stale(self, cell_id: CellId_t) -> bool:
         """Check if any ancestor of a cell is stale."""
@@ -191,10 +240,40 @@ class DirectedGraph(GraphTopology):
 
         from marimo._runtime.dataflow import transitive_closure
 
+        descendants = transitive_closure(self, {cell_id})
+        cells = self.topology.cells
+        parents = self.topology.parents
+
+        # Collect disabled roots across `descendants` and their ancestors in
+        # one reverse traversal, touching each node at most once.
+        relevant: set[CellId_t] = set(descendants)
+        stack: list[CellId_t] = list(descendants)
+        disabled_roots: list[CellId_t] = [
+            cid for cid in descendants if cells[cid].config.disabled
+        ]
+        while stack:
+            for parent in parents[stack.pop()]:
+                if parent not in relevant:
+                    relevant.add(parent)
+                    if cells[parent].config.disabled:
+                        disabled_roots.append(parent)
+                    stack.append(parent)
+
+        still_disabled: set[CellId_t] = set()
+        if disabled_roots:
+            children = self.topology.children
+            still_disabled = set(disabled_roots)
+            fwd_stack = list(disabled_roots)
+            while fwd_stack:
+                for child_id in children[fwd_stack.pop()]:
+                    if child_id in relevant and child_id not in still_disabled:
+                        still_disabled.add(child_id)
+                        fwd_stack.append(child_id)
+
         cells_to_run: set[CellId_t] = set()
-        for cid in transitive_closure(self, {cell_id}):
-            if not self.is_disabled(cid):
-                child = self.topology.cells[cid]
+        for cid in descendants:
+            if cid not in still_disabled:
+                child = cells[cid]
                 if child.stale:
                     # cell was previously disabled, is no longer
                     # disabled, and is stale: needs to run.
@@ -227,13 +306,7 @@ class DirectedGraph(GraphTopology):
             )
 
             # Remove cycles that are broken from removing this cell
-            removed_edges = [
-                (cell_id, child) for child in self.topology.children[cell_id]
-            ] + [
-                (parent, cell_id) for parent in self.topology.parents[cell_id]
-            ]
-            for e in removed_edges:
-                self.cycle_tracker.remove_cycles_with_edge(e)
+            self.cycle_tracker.remove_cycles_with_node(cell_id)
 
             # Purge this cell from the graph topology
             self.topology.remove_node(cell_id)
@@ -333,46 +406,40 @@ class DirectedGraph(GraphTopology):
         """
         # TODO: Consider caching on the graph level and updating on register /
         # delete
+        definitions = self.definition_registry.definitions
+        def_keys = definitions.keys()
+        cells_map = self.topology.cells
         processed: set[Name] = set()
-        queue: set[Name] = refs & self.definition_registry.definitions.keys()
-        predicate = predicate or (lambda *_: True)
+        queue: set[Name] = refs & def_keys
 
         while queue:
             # Should ideally be one cell per ref, but for completion, stay
-            # agnostic to potenital cycles.
+            # agnostic to potential cycles.
             cells = {
                 cell_id
                 for ref in queue
-                for cell_id in self.definition_registry.definitions.get(
-                    ref, set()
-                )
+                for cell_id in definitions.get(ref, ())
             }
 
             for cell_id in cells:
-                data = self.topology.cells[cell_id].variable_data
-                newly_processed = set(data.keys()) & queue
+                data = cells_map[cell_id].variable_data
+                newly_processed = data.keys() & queue
                 processed.update(newly_processed)
                 queue.difference_update(newly_processed)
                 for variable in newly_processed:
                     # variables can be defined multiple times in a single
                     # cell ...
                     for datum in data[variable]:
-                        if predicate(variable, datum):
-                            to_process = datum.required_refs - processed
-                            queue.update(
-                                to_process
-                                & self.definition_registry.definitions.keys()
-                            )
-                            # Private variables referenced by public functions
-                            # have to be included.
-                            processed.update(
-                                maybe_private
-                                for maybe_private in (
-                                    to_process
-                                    - self.definition_registry.definitions.keys()
-                                )
-                                if is_mangled_local(maybe_private, cell_id)
-                            )
+                        if predicate is None or predicate(variable, datum):
+                            for req in datum.required_refs:
+                                if req in processed:
+                                    continue
+                                if req in def_keys:
+                                    queue.add(req)
+                                elif is_mangled_local(req, cell_id):
+                                    # Private variables referenced by public
+                                    # functions have to be included.
+                                    processed.add(req)
 
         if inclusive:
             return processed | refs

@@ -46,30 +46,61 @@ def transitive_closure(
         after the relatives are computed
     """
 
-    result: set[CellId_t] = cell_ids.copy() if inclusive else set()
+    if not cell_ids:
+        return set()
+
     seen: set[CellId_t] = cell_ids.copy()
-    queue: deque[CellId_t] = deque(cell_ids)
-    predicate = predicate or (lambda _: True)
-
-    def _relatives(cid: CellId_t) -> set[CellId_t]:
-        if relatives is None:
-            return graph.children[cid] if children else graph.parents[cid]
-        return relatives(cid, children)
-
-    while queue:
-        cid = queue.popleft()  # O(1) operation
-
-        relatives_set = _relatives(cid)
-        new_relatives = relatives_set - seen
-
-        if new_relatives:
-            # Add new relatives to queue and result if they pass predicate
-            for relative in new_relatives:
-                if predicate(graph.cells[relative]):
+    if relatives is None and predicate is None:
+        adj = graph.children if children else graph.parents
+        stack: list[CellId_t] = list(cell_ids)
+        if inclusive:
+            while stack:
+                for relative in adj[stack.pop()]:
+                    if relative not in seen:
+                        seen.add(relative)
+                        stack.append(relative)
+            return seen
+        result: set[CellId_t] = set()
+        while stack:
+            for relative in adj[stack.pop()]:
+                if relative not in seen:
+                    seen.add(relative)
                     result.add(relative)
-                seen.add(relative)
-                queue.append(relative)
+                    stack.append(relative)
+        return result
 
+    result = cell_ids.copy() if inclusive else set()
+    queue: deque[CellId_t] = deque(cell_ids)
+    if relatives is None:
+        assert predicate is not None
+        adj = graph.children if children else graph.parents
+        cells = graph.cells
+        while queue:
+            for relative in adj[queue.popleft()]:
+                if relative not in seen:
+                    seen.add(relative)
+                    if predicate(cells[relative]):
+                        result.add(relative)
+                    queue.append(relative)
+        return result
+
+    if predicate is None:
+        while queue:
+            for relative in relatives(queue.popleft(), children):
+                if relative not in seen:
+                    seen.add(relative)
+                    result.add(relative)
+                    queue.append(relative)
+        return result
+
+    cells = graph.cells
+    while queue:
+        for relative in relatives(queue.popleft(), children):
+            if relative not in seen:
+                seen.add(relative)
+                if predicate(cells[relative]):
+                    result.add(relative)
+                queue.append(relative)
     return result
 
 
@@ -127,11 +158,9 @@ def get_cycles(
     graph: DirectedGraph, cell_ids: Collection[CellId_t]
 ) -> list[tuple[Edge, ...]]:
     """Get all cycles among `cell_ids`."""
-    _, induced_children = induced_subgraph(graph, cell_ids)
-    induced_edges = {
-        (u, v) for u in induced_children for v in induced_children[u]
-    }
-    return [c for c in graph.cycles if all(e in induced_edges for e in c)]
+    if not graph.cycles:
+        return []
+    return graph.cycle_tracker.get_cycles(cell_ids, graph.topology)
 
 
 def topological_sort(
@@ -142,15 +171,40 @@ def topological_sort(
     When multiple cells have the same parents (including no parents), the tie is broken by
     registration order - cells registered earlier are processed first.
     """
+    if not cell_ids:
+        return []
+
+    members = (
+        cell_ids if isinstance(cell_ids, AbstractSet) else frozenset(cell_ids)
+    )
+    graph_parents = graph.parents
+    if len(members) == 1:
+        (only,) = members
+        if only in graph_parents[only]:
+            return []
+        if len(cell_ids) == 1:
+            return [only]
+
     from heapq import heapify, heappop, heappush
 
-    # Use a list for O(1) lookup of registration order
-    registration_order = list(graph.cells.keys())
-    top_down_keys = {key: idx for idx, key in enumerate(registration_order)}
-
-    # Build adjacency lists and in-degree counts
-    parents, children = induced_subgraph(graph, cell_ids)
-    in_degree = {cid: len(parents[cid]) for cid in cell_ids}
+    graph_cells = graph.cells
+    all_cells = (
+        len(members) == len(graph_cells) and members == graph_cells.keys()
+    )
+    if all_cells:
+        top_down_keys = {key: idx for idx, key in enumerate(graph_cells)}
+        in_degree = {cid: len(graph_parents[cid]) for cid in members}
+    else:
+        top_down_keys = {
+            key: idx for idx, key in enumerate(graph_cells) if key in members
+        }
+        in_degree = {}
+        for cid in members:
+            count = 0
+            for parent in graph_parents[cid]:
+                if parent in members:
+                    count += 1
+            in_degree[cid] = count
 
     # Initialize heap with roots
     heap = [
@@ -158,16 +212,30 @@ def topological_sort(
     ]
     heapify(heap)
 
+    graph_children = graph.children
     sorted_cell_ids: list[CellId_t] = []
-    while heap:
-        _, cid = heappop(heap)
-        sorted_cell_ids.append(cid)
+    if all_cells:
+        while heap:
+            _, cid = heappop(heap)
+            sorted_cell_ids.append(cid)
 
-        # Process children
-        for child in children[cid]:
-            in_degree[child] -= 1
-            if in_degree[child] == 0:
-                heappush(heap, (top_down_keys[child], child))
+            for child in graph_children[cid]:
+                deg = in_degree[child] - 1
+                in_degree[child] = deg
+                if deg == 0:
+                    heappush(heap, (top_down_keys[child], child))
+    else:
+        while heap:
+            _, cid = heappop(heap)
+            sorted_cell_ids.append(cid)
+
+            for child in graph_children[cid]:
+                deg_opt = in_degree.get(child)
+                if deg_opt is not None:
+                    deg = deg_opt - 1
+                    in_degree[child] = deg
+                    if deg == 0:
+                        heappush(heap, (top_down_keys[child], child))
 
     return sorted_cell_ids
 
