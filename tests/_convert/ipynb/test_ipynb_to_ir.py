@@ -915,6 +915,20 @@ def test_transform_magic_commands_nested_modulo_does_not_crash() -> None:
     ]
 
 
+def test_transform_magic_commands_tokenizer_abort_preserves_nested_modulo() -> (
+    None
+):
+    source = '%matplotlib inline\ns = "hello\nresult = (10\n%name\n)'
+    result = transform_magic_commands([source])
+    assert result == [
+        (
+            "# '%matplotlib inline' command supported automatically in marimo\n"
+            's = "hello\nresult = (10\n%name\n)'
+        )
+    ]
+    assert transform_magic_commands(result) == result
+
+
 def test_transform_magic_commands_mixed_cell_still_converts_line_magics() -> (
     None
 ):

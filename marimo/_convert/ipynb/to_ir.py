@@ -271,17 +271,44 @@ def _column_inside_string(
 
 def _tokenize_source(
     source: str,
-) -> tuple[list[tokenize.TokenInfo], tokenize.TokenError | None]:
+) -> tuple[
+    list[tokenize.TokenInfo],
+    tokenize.TokenError | None,
+    int | None,
+]:
     tokens: list[tokenize.TokenInfo] = []
     try:
         tokens.extend(
             tokenize.tokenize(io.BytesIO(source.encode("utf-8")).readline)
         )
     except tokenize.TokenError as err:
-        return tokens, err
-    except IndentationError:
-        return tokens, None
-    return tokens, None
+        return tokens, err, _tokenize_abort_line(err, tokens)
+    except IndentationError as err:
+        return tokens, None, _tokenize_abort_line(err, tokens)
+    return tokens, None, None
+
+
+def _tokenize_abort_line(
+    err: tokenize.TokenError | IndentationError,
+    tokens: list[tokenize.TokenInfo],
+) -> int:
+    """Return the 1-based line where tokenization stopped."""
+    if isinstance(err, IndentationError) and isinstance(err.lineno, int):
+        return err.lineno
+    if isinstance(err, tokenize.TokenError):
+        args = err.args
+        if len(args) == 2:
+            pos = args[1]
+            if (
+                isinstance(pos, tuple)
+                and len(pos) == 2
+                and isinstance(pos[0], int)
+            ):
+                return pos[0]
+    for tok in reversed(tokens):
+        if tok.start[0] > 0:
+            return tok.start[0]
+    return 1
 
 
 def _unterminated_multiline_string_line(
@@ -365,7 +392,7 @@ def _backslash_continuation_lines(
 
 def _lines_ineligible_for_line_magic(source: str) -> set[int]:
     """Return lines where a leading `%` is not a top-level IPython magic."""
-    tokens, err = _tokenize_source(source)
+    tokens, err, abort_line = _tokenize_source(source)
     line_count = source.count("\n") + 1
     ineligible = _lines_starting_inside_string(source, tokens, err)
     depths, final_depth = _bracket_depth_at_line_starts(tokens)
@@ -376,6 +403,9 @@ def _lines_ineligible_for_line_magic(source: str) -> set[int]:
     if final_depth > 0 and depths:
         last_token_line = max(depths)
         ineligible.update(range(last_token_line + 1, line_count + 1))
+    if abort_line is not None:
+        # Tokenization stopped, so later nesting cannot be trusted.
+        ineligible.update(range(abort_line, line_count + 1))
     return ineligible
 
 
