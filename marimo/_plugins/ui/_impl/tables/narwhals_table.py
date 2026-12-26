@@ -60,6 +60,19 @@ NAN_VALUE = "NaN"
 POSITIVE_INF = str(float("inf"))
 NEGATIVE_INF = str(float("-inf"))
 
+# Nested cell values stay unsearchable, matching typed List/Struct columns.
+_NESTED_OBJECT_TYPES = (list, tuple, dict, set, frozenset)
+
+
+def _is_nested_object_value(value: object) -> bool:
+    if isinstance(value, _NESTED_OBJECT_TYPES):
+        return True
+    value_type = type(value)
+    return (
+        value_type.__name__ == "ndarray"
+        and value_type.__module__.startswith("numpy")
+    )
+
 
 def _duckdb_snapshot_needs_text(dtype: Any) -> bool:
     if dtype.id in {"time with time zone", "bit", "uhugeint"}:
@@ -578,14 +591,38 @@ class NarwhalsTableManager(
                 expressions.append(
                     nw.col(column).cast(nw.String).str.contains(pattern)
                 )
+            elif (
+                dtype == nw.Object
+                and self.data.implementation.is_pandas()
+                and self._is_searchable_pandas_object_column(column)
+            ):
+                # pandas stores dates, Decimals, UUIDs, and mixed Python
+                # scalars as Object; cast so search matches their string form.
+                expressions.append(
+                    nw.col(column).cast(nw.String).str.contains(pattern)
+                )
 
         if not expressions:
-            return NarwhalsTableManager(self.data.filter(nw.lit(False)))
+            # lit(False) is not length-preserving on pandas, so head(0) is
+            # the portable empty result when no column can be searched.
+            return NarwhalsTableManager(self.data.head(0))
 
         filtered = self.data.filter(
             nw.any_horizontal(expressions, ignore_nulls=False)
         )
         return NarwhalsTableManager(filtered)
+
+    def _is_searchable_pandas_object_column(self, column: str) -> bool:
+        sample = (
+            self.as_lazy_frame()
+            .select(nw.col(column))
+            .drop_nulls()
+            .head(1)
+            .collect()
+        )
+        if len(sample) == 0:
+            return False
+        return not _is_nested_object_value(sample.item(row=0, column=column))
 
     def get_stats(self, column: str) -> ColumnStats:
         stats = self._get_stats_internal(column)
