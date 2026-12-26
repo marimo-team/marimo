@@ -5,6 +5,7 @@ import decimal
 import json
 import re
 import unittest
+import uuid
 import warnings
 from math import isnan, nan
 from types import SimpleNamespace
@@ -1326,6 +1327,124 @@ class TestPandasTableManager(unittest.TestCase):
         # which stays null after cast and doesn't match "nan".
         nan_count = manager.search("nan").get_num_rows()
         assert nan_count in (0, 4)
+
+    def test_search_object_date_column(self) -> None:
+        df = pd.DataFrame(
+            {
+                "id": [1, 2, 3],
+                "order_date": [
+                    datetime.date(2024, 1, 5),
+                    datetime.date(2023, 7, 1),
+                    datetime.date(2024, 3, 9),
+                ],
+            }
+        )
+        manager = self.factory.create()(df)
+
+        result = manager.search("2024")
+        assert result.get_num_rows() == 2
+        assert nw.from_native(result.data)["id"].to_list() == [1, 3]
+        assert manager.search("2023-07").get_num_rows() == 1
+        assert manager.search("1999").get_num_rows() == 0
+
+    def test_search_object_decimal_column(self) -> None:
+        df = pd.DataFrame(
+            {
+                "id": [1, 2, 3],
+                "amount": [
+                    decimal.Decimal("19.99"),
+                    decimal.Decimal("5.00"),
+                    decimal.Decimal("42.50"),
+                ],
+            }
+        )
+        manager = self.factory.create()(df)
+
+        result = manager.search("19.99")
+        assert result.get_num_rows() == 1
+        assert nw.from_native(result.data)["id"].to_list() == [1]
+        assert manager.search("5.00").get_num_rows() == 1
+        assert manager.search("99.00").get_num_rows() == 0
+
+    def test_search_object_uuid_column(self) -> None:
+        target = uuid.UUID("abcdef12-1234-5678-1234-567812345678")
+        df = pd.DataFrame(
+            {
+                "id": [1, 2],
+                "token": [
+                    target,
+                    uuid.UUID("00000000-0000-0000-0000-000000000000"),
+                ],
+            }
+        )
+        manager = self.factory.create()(df)
+
+        result = manager.search("abcdef12")
+        assert result.get_num_rows() == 1
+        assert nw.from_native(result.data)["id"].to_list() == [1]
+        assert manager.search("ABCDEF12").get_num_rows() == 1
+        assert manager.search("ffffffff").get_num_rows() == 0
+
+    def test_search_object_column_with_mixed_nulls(self) -> None:
+        df = pd.DataFrame(
+            {
+                "id": [1, 2, 3, 4],
+                "order_date": [
+                    datetime.date(2024, 1, 5),
+                    None,
+                    float("nan"),
+                    pd.NA,
+                ],
+            }
+        )
+        manager = self.factory.create()(df)
+
+        result = manager.search("2024")
+        assert result.get_num_rows() == 1
+        assert nw.from_native(result.data)["id"].to_list() == [1]
+        # Null object values must not stringify into searchable "none"/"nan".
+        assert manager.search("none").get_num_rows() == 0
+        assert manager.search("nan").get_num_rows() == 0
+        assert manager.search("null").get_num_rows() == 0
+
+    def test_search_object_custom_objects(self) -> None:
+        class ProductCode:
+            def __init__(self, code: str) -> None:
+                self.code = code
+
+            def __str__(self) -> str:
+                return self.code
+
+        df = pd.DataFrame(
+            {
+                "id": [1, 2, 3],
+                "code": [
+                    ProductCode("Alpha-1"),
+                    ProductCode("Beta-2"),
+                    None,
+                ],
+            }
+        )
+        manager = self.factory.create()(df)
+
+        result = manager.search("alpha")
+        assert result.get_num_rows() == 1
+        assert nw.from_native(result.data)["id"].to_list() == [1]
+        assert manager.search("BETA").get_num_rows() == 1
+        assert manager.search("gamma").get_num_rows() == 0
+        assert manager.search("none").get_num_rows() == 0
+
+    def test_search_object_column_is_case_insensitive(self) -> None:
+        class Label:
+            def __str__(self) -> str:
+                return "MiXeD-Label"
+
+        df = pd.DataFrame({"label": [Label(), None]})
+        manager = self.factory.create()(df)
+
+        assert manager.search("mixed-label").get_num_rows() == 1
+        assert manager.search("MIXED-LABEL").get_num_rows() == 1
+        assert manager.search("other").get_num_rows() == 0
 
     def test_search_with_index_columns(self) -> None:
         """
