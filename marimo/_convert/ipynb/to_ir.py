@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import ast
+import io
 import json
 import logging
 import re
 import sys
+import tokenize
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -231,6 +233,87 @@ def transform_add_subprocess_import(
     return [CodeCell("import subprocess")] + sources
 
 
+def _is_line_magic(line: str) -> bool:
+    """Return True if `line` looks like an IPython line magic.
+
+    Line magics are `%` followed by a name, as in `%matplotlib`. A `%` that
+    starts a modulo expression (`% 3`, `%3`) is not a magic. Cell magics
+    (`%%sql`) are handled separately.
+    """
+    if not line.startswith("%") or line.startswith("%%") or len(line) < 2:
+        return False
+    name_start = line[1]
+    return name_start.isalpha() or name_start == "_"
+
+
+def _string_token_types() -> set[int]:
+    types = {tokenize.STRING}
+    for name in ("FSTRING_START", "FSTRING_MIDDLE", "FSTRING_END"):
+        token_type = getattr(tokenize, name, None)
+        if isinstance(token_type, int):
+            types.add(token_type)
+    return types
+
+
+def _column_inside_string(
+    tokens: list[tokenize.TokenInfo],
+    string_types: set[int],
+    line: int,
+    col: int,
+) -> bool:
+    for tok in tokens:
+        if tok.type not in string_types:
+            continue
+        if tok.start <= (line, col) < tok.end:
+            return True
+    return False
+
+
+def _tokenize_source(
+    source: str,
+) -> tuple[list[tokenize.TokenInfo], tokenize.TokenError | None]:
+    tokens: list[tokenize.TokenInfo] = []
+    try:
+        tokens.extend(
+            tokenize.tokenize(io.BytesIO(source.encode("utf-8")).readline)
+        )
+    except tokenize.TokenError as err:
+        return tokens, err
+    except IndentationError:
+        return tokens, None
+    return tokens, None
+
+
+def _unterminated_multiline_string_line(
+    err: tokenize.TokenError,
+) -> int | None:
+    """Return the 1-based start line of an unterminated triple-quoted string."""
+    msg, pos = err.args
+    if not isinstance(msg, str) or not isinstance(pos, tuple) or len(pos) != 2:
+        return None
+    if "multi-line string" not in msg and "triple-quoted" not in msg:
+        return None
+    line, _col = pos
+    return line if isinstance(line, int) else None
+
+
+def _lines_starting_inside_string(source: str) -> set[int]:
+    """Return 1-based line numbers whose first column is inside a string."""
+    tokens, err = _tokenize_source(source)
+    string_types = _string_token_types()
+    line_count = source.count("\n") + 1
+    inside = {
+        line_no
+        for line_no in range(1, line_count + 1)
+        if _column_inside_string(tokens, string_types, line_no, 0)
+    }
+    if err is not None:
+        start_line = _unterminated_multiline_string_line(err)
+        if start_line is not None:
+            inside.update(range(start_line + 1, line_count + 1))
+    return inside
+
+
 def transform_magic_commands(sources: list[str]) -> list[str]:
     """
     Transform Jupyter magic commands to their marimo equivalents
@@ -447,18 +530,31 @@ def transform_magic_commands(sources: list[str]) -> list[str]:
                 return magics[magic_cmd](rest, magic)
             return magic_remove(comment_out_code(rest), magic)
 
-        # Single-line magic
-        lines = stripped.split("\n")
-        result = []
-        if not any(line.startswith("%") for line in lines):
+        # Valid Python cannot contain IPython magics as statements, so `%`
+        # is either modulo or part of a string/comment.
+        try:
+            ast.parse(stripped)
+        except SyntaxError:
+            pass
+        else:
             return cell
 
-        for line in lines:
-            result.append(
-                transform_single_line_magic(line)
-                if line.startswith("%")
-                else line
-            )
+        # Single-line magic
+        lines = stripped.split("\n")
+        if not any(_is_line_magic(line) for line in lines):
+            return cell
+
+        string_lines = _lines_starting_inside_string(stripped)
+        result = []
+        changed = False
+        for line_no, line in enumerate(lines, start=1):
+            if line_no not in string_lines and _is_line_magic(line):
+                result.append(transform_single_line_magic(line))
+                changed = True
+            else:
+                result.append(line)
+        if not changed:
+            return cell
         return "\n".join(result)
 
     return [transform(cell) for cell in sources]
