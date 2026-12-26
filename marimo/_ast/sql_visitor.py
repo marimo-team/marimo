@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import os
 import re
 from dataclasses import dataclass, field
 from textwrap import dedent
@@ -24,6 +25,45 @@ COMMON_FILE_EXTENSIONS = (
 )
 
 SQLKind = Literal["table", "view", "schema", "catalog"]
+
+# DuckDB refuses these inferred ATTACH names and appends "_db".
+_RESERVED_ATTACH_CATALOGS = frozenset({"main", "temp", "system"})
+
+
+def _strip_attach_scheme(path: str) -> str:
+    """Remove a DuckDB extension prefix such as `md:` or `sqlite:`."""
+    colon = path.find(":")
+    if colon < 2 or path[colon : colon + 3] == "://":
+        return path
+    prefix = path[:colon]
+    if not all(ch.isalnum() or ch == "_" for ch in prefix):
+        return path
+    return path[colon + 1 :]
+
+
+def _catalog_name_from_attach_path(path: str) -> str:
+    """Derive the catalog name DuckDB assigns to an ATTACH path.
+
+    DuckDB uses the file basename up to the first non-empty dotted part, so
+    `data/my.v2.db` becomes `my`. Directory prefixes are not part of the name.
+    """
+    if path in ("", ":memory:"):
+        return "memory"
+
+    path = _strip_attach_scheme(path).split("?", 1)[0]
+    # Unix DuckDB accepts only `/`; Windows also treats `/` as a separator.
+    if os.name == "nt":
+        path = path.replace("/", "\\")
+        separator = "\\"
+    else:
+        separator = "/"
+    filename = path.rstrip(separator).rsplit(separator, 1)[-1]
+    # String split on "." skips empty parts, matching `.hidden.db` -> `hidden`.
+    parts = [part for part in filename.split(".") if part]
+    catalog = parts[0] if parts else filename
+    if catalog in _RESERVED_ATTACH_CATALOGS:
+        return f"{catalog}_db"
+    return catalog
 
 
 class SQLVisitor(ast.NodeVisitor):
@@ -363,17 +403,9 @@ def find_sql_defs(
             if i < len(tokens) and token_extractor.is_keyword(i, "if"):
                 i += 3  # Skip "IF NOT EXISTS"
             if i < len(tokens):
-                catalog_name = token_extractor.strip_quotes(
-                    token_extractor.token_str(i)
+                catalog_name = _catalog_name_from_attach_path(
+                    token_extractor.strip_quotes(token_extractor.token_str(i))
                 )
-                if "." in catalog_name:
-                    # e.g. "db.sqlite"
-                    # strip the extension from the name
-                    catalog_name = catalog_name.split(".")[0]
-                if ":" in catalog_name:
-                    # e.g. "md:my_db"
-                    # split on ":" and take the second part
-                    catalog_name = catalog_name.split(":")[1]
             if i + 1 < len(tokens) and token_extractor.is_keyword(i + 1, "as"):
                 # Skip over database-path 'AS'
                 i += 2
