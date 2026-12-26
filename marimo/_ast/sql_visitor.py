@@ -61,7 +61,7 @@ def _catalog_name_from_attach_path(path: str) -> str:
     # String split on "." skips empty parts, matching `.hidden.db` -> `hidden`.
     parts = [part for part in filename.split(".") if part]
     catalog = parts[0] if parts else filename
-    if catalog in _RESERVED_ATTACH_CATALOGS:
+    if catalog.lower() in _RESERVED_ATTACH_CATALOGS:
         return f"{catalog}_db"
     return catalog
 

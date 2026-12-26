@@ -570,6 +570,14 @@ class TestFindSQLDefs:
             ("ATTACH 'dir/sub/my.db' AS warehouse", "warehouse"),
             ("ATTACH './sales.db' AS sales", "sales"),
             ("ATTACH 'sales.db' AS my_db", "my_db"),
+            ("ATTACH 'main.db'", "main_db"),
+            ("ATTACH 'MAIN.db'", "MAIN_db"),
+            ("ATTACH 'temp.db'", "temp_db"),
+            ("ATTACH 'TEMP.db'", "TEMP_db"),
+            ("ATTACH 'system.db'", "system_db"),
+            ("ATTACH 'SYSTEM.db'", "SYSTEM_db"),
+            ("ATTACH '.hidden.db'", "hidden"),
+            ("ATTACH 'data/sales.db/'", "sales"),
         ],
     )
     def test_find_sql_defs_attach_catalog_from_path(
