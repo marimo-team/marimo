@@ -749,6 +749,202 @@ def test_transform_magic_commands_unsupported():
     ]
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        "result = (10\n% 3\n)",
+        "result = (10\n%3\n)",
+        "result = 10 \\\n% 3",
+        "result = (\n    10\n    % 3\n)",
+    ],
+)
+def test_transform_magic_commands_preserves_modulo(source: str) -> None:
+    assert transform_magic_commands([source]) == [source]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        's = """\n%matplotlib inline\n%foo\n"""',
+        "s = '''\n% 3\n%%sql\n'''",
+        's = f"""\n%value\n"""',
+        's = r"""\n%matplotlib inline\n"""',
+        's = """\n%%sql\nSELECT 1\n"""',
+        '"""\n%%sql\nSELECT 1\n"""',
+    ],
+)
+def test_transform_magic_commands_preserves_multiline_strings(
+    source: str,
+) -> None:
+    assert transform_magic_commands([source]) == [source]
+
+
+def test_transform_magic_commands_preserves_percent_comments() -> None:
+    sources = [
+        "# %matplotlib inline\nx = 1",
+        "# %%sql\n# SELECT 1",
+        "x = 1  # uses %time later",
+    ]
+    assert transform_magic_commands(sources) == sources
+
+
+def test_transform_magic_commands_mixed_magic_and_modulo() -> None:
+    source = "%matplotlib inline\nresult = (10\n% 3\n)"
+    result = transform_magic_commands([source])
+    assert result == [
+        (
+            "# '%matplotlib inline' command supported automatically in marimo\n"
+            "result = (10\n% 3\n)"
+        )
+    ]
+
+
+def test_transform_magic_commands_mixed_magic_and_multiline_string() -> None:
+    source = '%matplotlib inline\ns = """\n%foo\n%%sql\n"""'
+    result = transform_magic_commands([source])
+    assert result == [
+        (
+            "# '%matplotlib inline' command supported automatically in marimo\n"
+            's = """\n%foo\n%%sql\n"""'
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    ("source", "preserved"),
+    [
+        (
+            '%matplotlib inline\ns = """\n%foo',
+            's = """\n%foo',
+        ),
+        (
+            '%matplotlib inline\ns = f"""\n%value',
+            's = f"""\n%value',
+        ),
+    ],
+)
+def test_transform_magic_commands_unterminated_multiline_string(
+    source: str, preserved: str
+) -> None:
+    result = transform_magic_commands([source])
+    assert result == [
+        (
+            "# '%matplotlib inline' command supported automatically in marimo\n"
+            f"{preserved}"
+        )
+    ]
+
+
+def test_transform_magic_commands_still_converts_real_magics() -> None:
+    sources = [
+        "%matplotlib inline",
+        "%cd /path/to/dir",
+        "%%sql\nSELECT * FROM table",
+        "%%time\nfor i in range(10):\n    pass",
+        "%load_ext autoreload\n%autoreload 2",
+    ]
+    result = transform_magic_commands(sources)
+    assert result == [
+        "# '%matplotlib inline' command supported automatically in marimo",
+        "import os\nos.chdir('/path/to/dir')",
+        '_df = mo.sql("""\nSELECT * FROM table\n""")',
+        (
+            "# magic command not supported in marimo; please file an issue to add support\n"
+            "# %%time\nfor i in range(10):\n"
+            "    pass"
+        ),
+        (
+            "# magic command not supported in marimo; please file an issue to add support\n"
+            "# %load_ext autoreload\n"
+            "# '%autoreload 2' command supported automatically in marimo"
+        ),
+    ]
+
+
+def test_convert_ipynb_preserves_modulo_expression() -> None:
+    notebook = {
+        "cells": [
+            {
+                "cell_type": "code",
+                "source": "result = (10\n% 3\n)",
+                "metadata": {},
+            }
+        ],
+        "metadata": {},
+        "nbformat": 4,
+        "nbformat_minor": 2,
+    }
+    result = convert_from_ipynb_to_notebook_ir(json.dumps(notebook))
+    assert result.cells[0].code == "result = (10\n% 3\n)"
+
+
+@pytest.mark.parametrize(
+    "preserved",
+    [
+        "name = 3\nresult = (10\n%name\n)",
+        "foo = 3\nresult = [10\n%foo]",
+        "foo = 3\nresult = {10\n%foo}",
+        'foo = 3\ns = f"""{10\n%foo}"""',
+        'x = 3\ns = f"""{x\n%foo}"""',
+        "name = 3\nresult = 10 \\\n%name",
+        "result = ([10\n%foo])",
+    ],
+)
+def test_transform_magic_commands_preserves_nested_identifier_modulo(
+    preserved: str,
+) -> None:
+    source = f"%matplotlib inline\n{preserved}"
+    result = transform_magic_commands([source])
+    assert result == [
+        (
+            "# '%matplotlib inline' command supported automatically in marimo\n"
+            f"{preserved}"
+        )
+    ]
+    assert transform_magic_commands(result) == result
+
+
+def test_transform_magic_commands_nested_modulo_does_not_crash() -> None:
+    source = "%matplotlib inline\nresult = (10\n%name"
+    result = transform_magic_commands([source])
+    assert result == [
+        (
+            "# '%matplotlib inline' command supported automatically in marimo\n"
+            "result = (10\n%name"
+        )
+    ]
+
+
+def test_transform_magic_commands_tokenizer_abort_preserves_nested_modulo() -> (
+    None
+):
+    source = '%matplotlib inline\ns = "hello\nresult = (10\n%name\n)'
+    result = transform_magic_commands([source])
+    assert result == [
+        (
+            "# '%matplotlib inline' command supported automatically in marimo\n"
+            's = "hello\nresult = (10\n%name\n)'
+        )
+    ]
+    assert transform_magic_commands(result) == result
+
+
+def test_transform_magic_commands_mixed_cell_still_converts_line_magics() -> (
+    None
+):
+    source = "%matplotlib inline\n%timeit x = 1\nresult = (10\n%name\n)"
+    result = transform_magic_commands([source])
+    assert result == [
+        (
+            "# '%matplotlib inline' command supported automatically in marimo\n"
+            "# magic command not supported in marimo; please file an issue to add support\n"
+            "# %timeit x = 1\n"
+            "result = (10\n%name\n)"
+        )
+    ]
+    assert transform_magic_commands(result) == result
+
+
 def test_transform_exclamation_mark_with_variables():
     # Note: Jupyter's {variable} interpolation in ! commands doesn't work in Python
     # We transform them anyway since they're ! commands
