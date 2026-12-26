@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import os
 from textwrap import dedent
 
 import pytest
@@ -546,6 +547,49 @@ class TestFindSQLDefs:
         assert find_sql_defs(sql) == SQLDefs(
             catalogs=["my_db"],
         )
+
+    @staticmethod
+    @pytest.mark.parametrize(
+        ("sql", "catalog"),
+        [
+            ("ATTACH 'sales.db'", "sales"),
+            ("ATTACH 'sales'", "sales"),
+            ("ATTACH 'Chinook.sqlite'", "Chinook"),
+            ("ATTACH 'data/sales.db'", "sales"),
+            ("ATTACH 'data/sales'", "sales"),
+            ("ATTACH 'dir/sub/my.db'", "my"),
+            ("ATTACH './sales.db'", "sales"),
+            ("ATTACH '../sales.db'", "sales"),
+            ("ATTACH '/var/data/sales.db'", "sales"),
+            ("ATTACH 'C:/data/sales.db'", "sales"),
+            ("ATTACH 'data/my.v2.db'", "my"),
+            ("ATTACH 'sales.duckdb'", "sales"),
+            ("ATTACH DATABASE 'data/sales.db'", "sales"),
+            ("ATTACH IF NOT EXISTS 'dir/sub/my.db'", "my"),
+            ("ATTACH 'data/sales.db' AS sales", "sales"),
+            ("ATTACH 'dir/sub/my.db' AS warehouse", "warehouse"),
+            ("ATTACH './sales.db' AS sales", "sales"),
+            ("ATTACH 'sales.db' AS my_db", "my_db"),
+            ("ATTACH 'main.db'", "main_db"),
+            ("ATTACH 'MAIN.db'", "MAIN_db"),
+            ("ATTACH 'temp.db'", "temp_db"),
+            ("ATTACH 'TEMP.db'", "TEMP_db"),
+            ("ATTACH 'system.db'", "system_db"),
+            ("ATTACH 'SYSTEM.db'", "SYSTEM_db"),
+            ("ATTACH '.hidden.db'", "hidden"),
+            ("ATTACH 'data/sales.db/'", "sales"),
+        ],
+    )
+    def test_find_sql_defs_attach_catalog_from_path(
+        sql: str, catalog: str
+    ) -> None:
+        assert find_sql_defs(sql) == SQLDefs(catalogs=[catalog])
+
+    @staticmethod
+    def test_find_sql_defs_attach_windows_separators() -> None:
+        sql = r"ATTACH 'dir\sub\my.db'"
+        catalog = "my" if os.name == "nt" else r"dir\sub\my"
+        assert find_sql_defs(sql) == SQLDefs(catalogs=[catalog])
 
     @staticmethod
     def test_find_sql_defs_with_catalog() -> None:
