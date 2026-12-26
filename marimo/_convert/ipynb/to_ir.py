@@ -297,9 +297,12 @@ def _unterminated_multiline_string_line(
     return line if isinstance(line, int) else None
 
 
-def _lines_starting_inside_string(source: str) -> set[int]:
+def _lines_starting_inside_string(
+    source: str,
+    tokens: list[tokenize.TokenInfo],
+    err: tokenize.TokenError | None,
+) -> set[int]:
     """Return 1-based line numbers whose first column is inside a string."""
-    tokens, err = _tokenize_source(source)
     string_types = _string_token_types()
     line_count = source.count("\n") + 1
     inside = {
@@ -312,6 +315,68 @@ def _lines_starting_inside_string(source: str) -> set[int]:
         if start_line is not None:
             inside.update(range(start_line + 1, line_count + 1))
     return inside
+
+
+def _bracket_depth_at_line_starts(
+    tokens: list[tokenize.TokenInfo],
+) -> tuple[dict[int, int], int]:
+    """Return nesting depth at the start of each tokenized line.
+
+    Depth counts `(`, `[`, and `{`, including f-string expression braces.
+    The second value is the depth after the last token, used when brackets
+    are left unclosed.
+    """
+    depth = 0
+    starts: dict[int, int] = {}
+    for tok in tokens:
+        if tok.type in {tokenize.ENCODING, tokenize.ENDMARKER}:
+            continue
+        line_no = tok.start[0]
+        if line_no not in starts:
+            starts[line_no] = depth
+        if tok.type != tokenize.OP:
+            continue
+        if tok.string in "([{":
+            depth += 1
+        elif tok.string in ")]}":
+            depth = max(depth - 1, 0)
+    return starts, depth
+
+
+def _backslash_continuation_lines(
+    tokens: list[tokenize.TokenInfo], line_count: int
+) -> set[int]:
+    """Return lines that continue a previous line via trailing backslash."""
+    ended: set[int] = set()
+    seen: set[int] = set()
+    for tok in tokens:
+        line_no = tok.start[0]
+        if line_no <= 0:
+            continue
+        seen.add(line_no)
+        if tok.type in {tokenize.NEWLINE, tokenize.NL}:
+            ended.add(line_no)
+    return {
+        line_no
+        for line_no in range(2, line_count + 1)
+        if (line_no - 1) in seen and (line_no - 1) not in ended
+    }
+
+
+def _lines_ineligible_for_line_magic(source: str) -> set[int]:
+    """Return lines where a leading `%` is not a top-level IPython magic."""
+    tokens, err = _tokenize_source(source)
+    line_count = source.count("\n") + 1
+    ineligible = _lines_starting_inside_string(source, tokens, err)
+    depths, final_depth = _bracket_depth_at_line_starts(tokens)
+    ineligible.update(
+        line_no for line_no, depth in depths.items() if depth > 0
+    )
+    ineligible.update(_backslash_continuation_lines(tokens, line_count))
+    if final_depth > 0 and depths:
+        last_token_line = max(depths)
+        ineligible.update(range(last_token_line + 1, line_count + 1))
+    return ineligible
 
 
 def transform_magic_commands(sources: list[str]) -> list[str]:
@@ -544,11 +609,11 @@ def transform_magic_commands(sources: list[str]) -> list[str]:
         if not any(_is_line_magic(line) for line in lines):
             return cell
 
-        string_lines = _lines_starting_inside_string(stripped)
+        ineligible_lines = _lines_ineligible_for_line_magic(stripped)
         result = []
         changed = False
         for line_no, line in enumerate(lines, start=1):
-            if line_no not in string_lines and _is_line_magic(line):
+            if line_no not in ineligible_lines and _is_line_magic(line):
                 result.append(transform_single_line_magic(line))
                 changed = True
             else:
