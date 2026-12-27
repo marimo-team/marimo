@@ -31,6 +31,7 @@ class Capability(Enum):
 # follow-up; until then a pure spectator's table is frozen on page 1.
 _INTERACT_COMMANDS: frozenset[type] = frozenset(
     {
+        commands.UpdateQueryParamsCommand,
         commands.UpdateUIElementCommand,
         commands.ModelCommand,
         commands.InvokeFunctionCommand,

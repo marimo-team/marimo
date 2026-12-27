@@ -398,6 +398,9 @@ export class IslandsPyodideBridge implements RunRequests, EditRequests {
   // RunRequests Implementation
   // ============================================================================
 
+  public sendUpdateQueryParams: RunRequests["sendUpdateQueryParams"] = () =>
+    Promise.resolve(null);
+
   public sendComponentValues: RunRequests["sendComponentValues"] = async (
     request,
   ): Promise<null> => {

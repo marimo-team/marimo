@@ -10,6 +10,7 @@ export function createErrorToastingRequests(
   delegate: EditRequests & RunRequests,
 ): EditRequests & RunRequests {
   const MESSAGES: Record<RequestKey, string> = {
+    sendUpdateQueryParams: "",
     sendComponentValues: "Failed update value",
     sendModelValue: "Failed to update model value",
     sendFunctionRequest: "Failed to send function request",

@@ -9,6 +9,7 @@ from marimo._runtime._wasm import ensure_wasm_runtime_bootstrapped
 ensure_wasm_runtime_bootstrapped()
 
 from marimo._runtime.commands import AppMetadata, SerializedQueryParams
+from marimo._runtime.params import QueryParams
 from marimo._runtime.patches import extract_docstring_from_header
 from marimo._server.app_defaults import AppDefaults
 from marimo._session.model import SessionMode
@@ -82,7 +83,11 @@ def create_session(
         app_file_manager,
         SessionMode.EDIT,
         AppMetadata(
-            query_params=query_params,
+            query_params={
+                key: value
+                for key, value in query_params.items()
+                if key not in QueryParams.IGNORED_KEYS
+            },
             filename=filename,
             cli_args={},
             argv=[],

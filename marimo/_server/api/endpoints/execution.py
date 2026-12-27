@@ -16,6 +16,7 @@ from marimo._runtime.commands import (
     DebugCellCommand,
     HTTPRequest,
     SetBreakpointsCommand,
+    UpdateQueryParamsCommand,
     UpdateUIElementCommand,
 )
 from marimo._server.api.deps import AppState
@@ -47,6 +48,7 @@ from marimo._session.consumer_policy import (
 )
 from marimo._session.requests import (
     InstantiateNotebookRequest,
+    UpdateQueryParamsRequest,
     UpdateUIElementValuesRequest,
 )
 from marimo._session.types import KernelState
@@ -92,6 +94,47 @@ If you're unsure which command applies, ask the user to open
 https://marimo.io/pair, pick their agent, and follow "Update".
 ================================================================
 """
+
+
+@router.post("/update_query_params")
+@requires("read")
+async def update_query_params(
+    *,
+    request: Request,
+) -> BaseResponse:
+    """
+    parameters:
+        - in: header
+          name: Marimo-Session-Id
+          schema:
+            type: string
+          required: true
+    requestBody:
+        content:
+            application/json:
+                schema:
+                    $ref: "#/components/schemas/UpdateQueryParamsRequest"
+    responses:
+        200:
+            description: Update query parameters
+            content:
+                application/json:
+                    schema:
+                        $ref: "#/components/schemas/SuccessResponse"
+    """
+    app_state = AppState(request)
+    body = await parse_request(request, cls=UpdateQueryParamsRequest)
+    command = UpdateQueryParamsCommand(
+        query_params=body.query_params,
+        request=HTTPRequest.from_request(request),
+    )
+    enforce_consumer_capability(app_state, command)
+    app_state.require_current_session().put_control_request(
+        command,
+        from_consumer_id=ConsumerId(app_state.require_current_session_id()),
+    )
+
+    return SuccessResponse()
 
 
 @router.post("/set_ui_element_value")

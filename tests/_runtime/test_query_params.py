@@ -16,6 +16,30 @@ class TestQueryParams(unittest.TestCase):
             stream=self.mock_stream,
         )
 
+    def test_replace_all(self) -> None:
+        original = self.params.to_dict()
+        repeated = ["one", "two"]
+        assert self.params._replace_all(
+            {
+                "single": ["value"],
+                "many": repeated,
+                "empty": "",
+                "missing": [],
+                "access_token": "secret",
+                "refresh_token": "secret",
+                "session_id": "session",
+            }
+        )
+        assert self.params.to_dict() is original
+        assert original == {"single": "value", "many": repeated, "empty": ""}
+        stored = original["many"]
+        assert stored is not repeated
+        assert not self.params._replace_all(
+            {"single": "value", "many": repeated, "empty": ""}
+        )
+        assert original["many"] is stored
+        assert self.mock_stream.messages == []
+
     def test_get(self) -> None:
         assert self.params.get("key1") == "value1"
         assert self.params.get("key2") == ["value2", "value3"]

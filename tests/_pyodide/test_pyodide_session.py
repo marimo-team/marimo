@@ -52,6 +52,7 @@ from marimo._runtime.commands import (
     StopKernelCommand,
     SyncGraphCommand,
     UpdateCellConfigCommand,
+    UpdateQueryParamsCommand,
     UpdateUIElementCommand,
     UpdateUserConfigCommand,
     ValidateSQLCommand,
@@ -624,6 +625,10 @@ async def test_pyodide_session_reply_input(
         (
             '{"type": "install-packages", "manager": "pip", "versions": {"numpy": "1.24.0"}}',
             InstallPackagesCommand,
+        ),
+        (
+            '{"type": "update-query-params", "queryParams": {"tag": ["a", "b"], "page": "1"}}',
+            UpdateQueryParamsCommand,
         ),
         # UI element and widget model operations
         (

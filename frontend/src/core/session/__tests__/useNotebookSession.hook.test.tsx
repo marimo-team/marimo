@@ -35,6 +35,9 @@ vi.mock("@/core/runtime/config", async () => {
   };
 });
 
+import { MockRequestClient } from "@/__mocks__/requests";
+import { Logger } from "@/utils/Logger";
+import { requestClientAtom } from "@/core/network/requests";
 import { MockNotebook } from "@/__mocks__/notebook";
 import { Deferred } from "@/utils/Deferred";
 import { cellId, variableName } from "@/__tests__/branded";
@@ -205,6 +208,150 @@ function renderConnectionHook(
     { wrapper, reactStrictMode },
   );
 }
+
+describe("browser history", () => {
+  const initialURL = window.location.href;
+
+  afterEach(() => {
+    window.history.replaceState({}, "", initialURL);
+    delete window.__MARIMO_STATIC__;
+  });
+
+  function navigate(url: string) {
+    window.history.replaceState({}, "", url);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  }
+
+  async function setup(url = window.location.origin) {
+    const store = createStore();
+    const client = MockRequestClient.create();
+    store.set(requestClientAtom, client);
+    const fake = withTransport();
+    vi.mocked(useRuntimeManager).mockReturnValue(new RuntimeManager({ url }));
+    const { unmount } = renderConnectionHook(store);
+    await started();
+    const conn = connection(fake);
+    const open = () =>
+      act(() => {
+        conn.open();
+        conn.ready();
+      });
+    return { store, open, conn, unmount, send: client.sendUpdateQueryParams };
+  }
+
+  it("syncs changed searches only while connected, merging runtime parameters", async () => {
+    const { open, conn, send } = await setup(
+      `${window.location.origin}/?base=1&tag=default&access_token=secret`,
+    );
+    navigate("/?tag=initial");
+    open();
+    navigate("/?tag=initial#section");
+    expect(send).not.toHaveBeenCalled();
+    navigate("/?tag=a&tag=b&empty=&session_id=x");
+    navigate("/?tag=a&tag=b&empty=&session_id=y#other");
+    expect(send.mock.calls).toEqual([
+      [{ queryParams: { base: "1", tag: ["a", "b"], empty: "" } }],
+    ]);
+    act(() => conn.receive({ event: "reset", data: {} }));
+    navigate("/?tag=disconnected");
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it("skips static notebooks even with an open connection", async () => {
+    window.__MARIMO_STATIC__ = { files: {} };
+    const { store, send } = await setup();
+    act(() => store.set(connectionAtom, { state: ConnectionState.OPEN }));
+    navigate("/?tab=next");
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("sends Back to the initial URL after a kernel history write", async () => {
+    window.history.replaceState({}, "", "/");
+    const { open, conn, send } = await setup();
+    open();
+    act(() => conn.send({ op: "query-params-set", key: "tab", value: "next" }));
+    navigate("/?tab=next#section");
+    expect(send).not.toHaveBeenCalled();
+    navigate("/");
+    expect(send.mock.calls).toEqual([[{ queryParams: {} }]]);
+  });
+
+  it("sends only the latest pending search after the in-flight request", async () => {
+    const { open, send } = await setup();
+    open();
+    const first = new Deferred<null>();
+    send.mockReturnValueOnce(first.promise);
+    navigate("/?tab=one");
+    navigate("/?tab=two");
+    navigate("/?tab=three");
+    expect(send).toHaveBeenCalledOnce();
+    first.resolve(null);
+    await first.promise;
+    expect(send.mock.calls).toEqual([
+      [{ queryParams: { tab: "one" } }],
+      [{ queryParams: { tab: "three" } }],
+    ]);
+  });
+
+  it("does not drop a queued navigation when a kernel write arrives in flight", async () => {
+    const { open, conn, send } = await setup();
+    open();
+    const first = new Deferred<null>();
+    send.mockReturnValueOnce(first.promise);
+    navigate("/?tab=one");
+    navigate("/?tab=two");
+    act(() => conn.send({ op: "query-params-set", key: "k", value: "v" }));
+    first.resolve(null);
+    await first.promise;
+    expect(send.mock.calls).toEqual([
+      [{ queryParams: { tab: "one" } }],
+      [{ queryParams: { tab: "two", k: "v" } }],
+    ]);
+  });
+
+  it("syncs navigation that happened while disconnected once reopened", async () => {
+    const { open, conn, send } = await setup();
+    open();
+    act(() => conn.receive({ event: "reset", data: {} }));
+    navigate("/?tab=while-offline");
+    expect(send).not.toHaveBeenCalled();
+    open();
+    expect(send.mock.calls).toEqual([
+      [{ queryParams: { tab: "while-offline" } }],
+    ]);
+  });
+
+  it("allows the same search to be retried after a failed request", async () => {
+    const { open, send } = await setup();
+    open();
+    const error = new Error("offline");
+    const log = vi.spyOn(Logger, "error").mockImplementation(() => undefined);
+    try {
+      send.mockRejectedValueOnce(error);
+      navigate("/?tab=one");
+      await started();
+      expect(log).toHaveBeenCalledWith(expect.any(String), error);
+      navigate("/?tab=one");
+      expect(send).toHaveBeenCalledTimes(2);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("discards queued navigation and removes the listener on unmount", async () => {
+    const { open, send, unmount } = await setup();
+    open();
+    const first = new Deferred<null>();
+    send.mockReturnValueOnce(first.promise);
+    navigate("/?tab=one");
+    navigate("/?tab=two");
+    unmount();
+    first.resolve(null);
+    await first.promise;
+    navigate("/?tab=three");
+    expect(send).toHaveBeenCalledOnce();
+  });
+});
 
 describe("useNotebookSession.reconnect()", () => {
   let fake: FakeTransport;

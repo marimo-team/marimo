@@ -40,6 +40,7 @@ from marimo._runtime.commands import (
     SyncGraphCommand,
     UpdateAgentAttachmentsCommand,
     UpdateCellConfigCommand,
+    UpdateQueryParamsCommand,
     UpdateUIElementCommand,
     UpdateUserConfigCommand,
 )
@@ -96,6 +97,9 @@ class KernelRequestHandlers:
         router.register(DebugCellCommand, self._handle_pdb_request)
         router.register(RenameNotebookCommand, self._handle_rename)
         router.register(UpdateCellConfigCommand, self._handle_cell_config)
+        router.register(
+            UpdateQueryParamsCommand, self._handle_update_query_params
+        )
         router.register(
             UpdateUIElementCommand, self._handle_set_ui_element_value
         )
@@ -249,6 +253,12 @@ class KernelRequestHandlers:
             await self._kernel.packages_callbacks.install_missing_packages(
                 request
             )
+
+    async def _handle_update_query_params(
+        self, request: UpdateQueryParamsCommand
+    ) -> None:
+        with self._run_context(), http_request_context(request.request):
+            await self._kernel.update_query_params(request)
 
     async def _handle_set_ui_element_value(
         self, request: UpdateUIElementCommand

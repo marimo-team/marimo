@@ -754,6 +754,7 @@ components:
       - $ref: '#/components/schemas/ExecuteScratchpadCommand'
       - $ref: '#/components/schemas/DeleteCellCommand'
       - $ref: '#/components/schemas/UpdateCellConfigCommand'
+      - $ref: '#/components/schemas/UpdateQueryParamsCommand'
       - $ref: '#/components/schemas/UpdateUIElementCommand'
       - $ref: '#/components/schemas/ModelCommand'
       - $ref: '#/components/schemas/InvokeFunctionCommand'
@@ -782,6 +783,7 @@ components:
           preview-dataset-column: '#/components/schemas/PreviewDatasetColumnCommand'
           preview-sql-table: '#/components/schemas/PreviewSQLTableCommand'
           update-cell-config: '#/components/schemas/UpdateCellConfigCommand'
+          update-query-params: '#/components/schemas/UpdateQueryParamsCommand'
           update-ui-element: '#/components/schemas/UpdateUIElementCommand'
           validate-sql: '#/components/schemas/ValidateSQLCommand'
         propertyName: type
@@ -4481,7 +4483,8 @@ components:
       title: PackageOperationResponse
       type: object
     PdbInputNotification:
-      description: 'Identify the debugger prompt waiting for a command in a failed cell.
+      description: 'Identify the debugger prompt waiting for a command in a failed
+        cell.
 
 
         A null input ID closes the prompt.'
@@ -6217,6 +6220,44 @@ components:
       - previous
       title: UpdateManifestRequest
       type: object
+    UpdateQueryParamsCommand:
+      description: Replace the notebook query parameters after browser navigation.
+      properties:
+        queryParams:
+          additionalProperties:
+            anyOf:
+            - type: string
+            - items:
+                type: string
+              type: array
+          type: object
+        request:
+          anyOf:
+          - $ref: '#/components/schemas/HTTPRequest'
+          - type: 'null'
+          default: null
+        type:
+          enum:
+          - update-query-params
+      required:
+      - type
+      - queryParams
+      title: UpdateQueryParamsCommand
+      type: object
+    UpdateQueryParamsRequest:
+      properties:
+        queryParams:
+          additionalProperties:
+            anyOf:
+            - type: string
+            - items:
+                type: string
+              type: array
+          type: object
+      required:
+      - queryParams
+      title: UpdateQueryParamsRequest
+      type: object
     UpdateUIElementCommand:
       description: "Update UI element values.\n\nTriggered when users interact with\
         \ UI elements (sliders, inputs, dropdowns, etc.).\nUpdates element values\
@@ -7731,6 +7772,26 @@ paths:
                     type: string
                 type: object
           description: Successfully closed existing sessions
+  /api/kernel/update_query_params:
+    post:
+      parameters:
+      - in: header
+        name: Marimo-Session-Id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateQueryParamsRequest'
+      responses:
+        200:
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+          description: Update query parameters
   /api/lsp/health:
     get:
       responses:

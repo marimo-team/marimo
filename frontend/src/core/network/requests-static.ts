@@ -21,6 +21,7 @@ export function createStaticRequests(): EditRequests & RunRequests {
   };
 
   return {
+    sendUpdateQueryParams: () => Promise.resolve(null),
     sendComponentValues: async () => {
       showStaticNotebookToast();
       Logger.log("Updating UI elements is not supported in static mode");
