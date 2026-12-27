@@ -27,6 +27,11 @@ if TYPE_CHECKING:
 
 _TIMEOUT = 5.0
 
+# Resolve message types before discovery threads decode their first events.
+_project_decoder = msgspec.json.Decoder(protocol.ProjectMessage)
+_notebook_decoder = msgspec.json.Decoder(protocol.NotebookMessage)
+_runtime_decoder = msgspec.json.Decoder(protocol.RuntimeMessage)
+
 
 class RunningNotebook(msgspec.Struct, frozen=True):
     id: str
@@ -101,19 +106,13 @@ def _snapshot(host: HostEndpoint) -> Listing:
     try:
         for event in iter_sse(_bounded_lines(response)):
             if event.name == "project":
-                project = msgspec.json.decode(
-                    event.data, type=protocol.ProjectMessage
-                ).project
+                project = _project_decoder.decode(event.data).project
                 projects[project.id] = project
             elif event.name == "notebook":
-                notebook = msgspec.json.decode(
-                    event.data, type=protocol.NotebookMessage
-                ).notebook
+                notebook = _notebook_decoder.decode(event.data).notebook
                 notebooks[notebook.id] = notebook
             elif event.name == "runtime":
-                runtime = msgspec.json.decode(
-                    event.data, type=protocol.RuntimeMessage
-                ).runtime
+                runtime = _runtime_decoder.decode(event.data).runtime
                 runtimes[runtime.notebook_id] = runtime
             elif event.name == "reset":
                 projects.clear()

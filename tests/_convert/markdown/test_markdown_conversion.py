@@ -504,6 +504,29 @@ def test_markdown_code_cell_attributes_are_unescaped() -> None:
     assert 'name="a&quot;b &amp; &lt;c&gt;"' in markdown
 
 
+@pytest.mark.parametrize(
+    ("name", "function_name"),
+    [
+        ("my cell", "my_cell"),
+        ("a-b.c", "a_b_c"),
+        ("1st", "_1st"),
+        ("class", "_class"),
+        (" app ", "_app"),
+        (" __name__ ", "___name__"),
+        ("a²", "a_"),
+        ("①x", "_x"),
+        ("café", "café"),
+    ],
+)
+def test_md_to_py_coerces_invalid_cell_names(
+    name: str, function_name: str
+) -> None:
+    py = md_to_py(f'```python {{.marimo name="{name}"}}\nx = 1\n```')
+
+    assert "_unparsable_cell" not in py
+    assert f"def {function_name}():" in py
+
+
 def test_markdown_cell_config_round_trips() -> None:
     script_lines = (
         '```python {.marimo expand_output="true" disabled="true"}',

@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Literal
 from marimo import _loggers
 from marimo._runtime import dataflow
 from marimo._runtime.reload.autoreload import (
+    ModuleDependency,
     ModuleReloader,
     modules_imported_by_cell,
     safe_getattr,
@@ -54,22 +55,29 @@ def _depends_on(
     module_dependencies = reloader.get_module_dependencies(
         src_module, excludes=excludes
     )
-    for found_module in itertools.chain(
-        [src_module], module_dependencies.values()
+    source = ModuleDependency(
+        filename=safe_getattr(src_module, "__file__", None), explicit=True
+    )
+    source_name = safe_getattr(src_module, "__name__", "")
+    for name, dependency in itertools.chain(
+        [(source_name, source)], module_dependencies.items()
     ):
-        file = safe_getattr(found_module, "__file__", None)
+        file = dependency.filename
         if file is None:
             continue
-
-        # easy case: a discovered module was directly modified
         if file in target_filenames:
             return True
 
-        # if a discovered module is a package, check if any of the modified
-        # modules are contained in that package
-        if file.endswith("__init__.py") and any(
-            is_submodule(src_module.__name__, target_module.__name__)
-            for target_module in target_modules
+        # Only explicit package imports should match arbitrary descendants.
+        if (
+            dependency.explicit
+            and file.endswith("__init__.py")
+            and name
+            and any(
+                is_submodule(name, target_name)
+                for target in target_modules
+                if (target_name := safe_getattr(target, "__name__", ""))
+            )
         ):
             return True
 
@@ -143,6 +151,9 @@ def _check_modules(
             {target.__file__} if hasattr(target, "__file__") else set()
         )
         for modname, module in modules.items():
+            # A None entry in sys.modules blocks imports of that name.
+            if module is None:
+                continue
             if _depends_on(
                 src_module=module,
                 target_modules={target},

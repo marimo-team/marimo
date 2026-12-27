@@ -550,6 +550,7 @@ class AppMetadata(msgspec.Struct, rename="camel"):
     filename: str | None = None
     docstring: str | None = None
     agent_connection: AgentConnection | None = None
+    publish_virtual_files: bool = False
 
 
 # TODO(MO-8007): Replace with graph reconciliation against the revision.

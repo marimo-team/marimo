@@ -2,16 +2,16 @@
 from __future__ import annotations
 
 import functools
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from marimo._messaging.mimetypes import KnownMimeType
 from marimo._output.builder import h
-from marimo._output.formatters.formatter_factory import FormatterFactory
+from marimo._output.formatters.formatter_factory import (
+    FormatterFactory,
+    Unregister,
+)
 from marimo._output.formatters.utils import src_or_src_doc
 from marimo._output.utils import flatten_string
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
 
 
 class BokehFormatter(FormatterFactory):
@@ -19,7 +19,14 @@ class BokehFormatter(FormatterFactory):
     def package_name() -> str:
         return "bokeh"
 
-    def register(self) -> Callable[[], None]:
+    def register(self) -> Unregister | None:
+        import bokeh  # type: ignore[import-not-found,import-untyped,unused-ignore]
+        from packaging.version import Version
+
+        # TODO: Remove this formatter when marimo drops support for Bokeh < 4.
+        if Version(bokeh.__version__).major >= 4:
+            return None
+
         import bokeh.io  # type: ignore[import-not-found,import-untyped,unused-ignore]
         import bokeh.models  # type: ignore[import-not-found,import-untyped,unused-ignore]
         import bokeh.plotting  # type: ignore[import-not-found,import-untyped,unused-ignore]

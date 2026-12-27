@@ -320,8 +320,8 @@ export class NotebookLanguageServerClient implements ILanguageServerClient {
 
     // Get the current document state
     const { lens, version } = this.snapshotter.snapshot();
+    // Only the server restarts its counter. Editors retain the forwarded version.
     this.latestDiagnosticsVersion = null;
-    this.forwardedDiagnosticsVersion = 0;
 
     // The upstream client preserves its didOpen reference counts across a
     // transport reconnect. Send the re-open notification directly so the new

@@ -1,12 +1,13 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import type { components } from "@marimo-team/marimo-api";
+import { Deferred } from "@/utils/Deferred";
 import { createStore } from "jotai";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MockExecutions } from "@/__mocks__/executions";
 import { requestId, uiElementId, widgetModelId } from "@/__tests__/branded";
 import { notebookAtom } from "@/core/cells/cells";
-import { islandsPendingInitialRunsAtom } from "@/core/islands/state";
+import { islandsPendingSessionsAtom } from "@/core/islands/state";
 
 type Base64String = components["schemas"]["Base64String"];
 interface TestIslandApp {
@@ -47,6 +48,7 @@ vi.stubGlobal("URL", MockURL);
 const {
   mockBridge,
   mockLoadPackages,
+  mockWhenInitialized,
   mockNotebookCall,
   mockReplaceSessionRequest,
   mockStopSessionRequest,
@@ -59,6 +61,7 @@ const {
 } = vi.hoisted(() => ({
   mockBridge: vi.fn(),
   mockLoadPackages: vi.fn(),
+  mockWhenInitialized: vi.fn<() => Promise<void>>(() => Promise.resolve()),
   mockNotebookCall: vi.fn(),
   mockReplaceSessionRequest: vi.fn(),
   mockStopSessionRequest: vi.fn(),
@@ -83,6 +86,7 @@ vi.mock("@/core/wasm/rpc", () => ({
       request: {
         bridge: mockBridge,
         loadPackages: mockLoadPackages,
+        whenInitialized: mockWhenInitialized,
         notebookCall: mockNotebookCall,
         replaceSession: mockReplaceSessionRequest,
         startSession: mockStartSessionRequest,
@@ -188,7 +192,7 @@ describe("IslandsPyodideBridge", () => {
       event: "marimo",
       data: { marimo: notification },
     });
-    return [notification, sessionGeneration];
+    return [notification];
   }
 
   async function initializeSingleApp() {
@@ -261,7 +265,7 @@ describe("IslandsPyodideBridge", () => {
         sessionGeneration: 2,
       });
       expect(mockStoreSet).toHaveBeenCalledWith(
-        islandsPendingInitialRunsAtom,
+        islandsPendingSessionsAtom,
         new Set([1, 2]),
       );
 
@@ -299,6 +303,26 @@ describe("IslandsPyodideBridge", () => {
   });
 
   describe("app lifecycle", () => {
+    it("waits for every island session to finish initializing", async () => {
+      const store = createStore();
+      bridge = new IslandsPyodideBridge({ store });
+      mockParseMarimoIslandApps.mockReturnValue([app(), app("app-2")]);
+      signalWorkerReady();
+      const first = new Deferred<void>();
+      const second = new Deferred<void>();
+      mockWhenInitialized
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise);
+      await bridge.initializeApps();
+      expect(store.get(islandsPendingSessionsAtom)).toEqual(new Set([1, 2]));
+      second.resolve();
+      await second.promise;
+      expect(store.get(islandsPendingSessionsAtom)).toEqual(new Set([1]));
+      first.resolve();
+      await first.promise;
+      expect(store.get(islandsPendingSessionsAtom)).toEqual(new Set());
+    });
+
     it("ignores messages after a session yields ownership", async () => {
       const consumeMessage = vi.fn();
       bridge.consumeNotifications(consumeMessage);
@@ -536,8 +560,8 @@ describe("IslandsPyodideBridge", () => {
         events.push(options?.materialize === false ? "inspect" : "materialize");
         return [app()];
       });
-      mockStoreSet.mockImplementation((target) => {
-        if (target === islandsPendingInitialRunsAtom) {
+      mockStoreSet.mockImplementation((target, value) => {
+        if (target === islandsPendingSessionsAtom && value instanceof Set) {
           events.push("reset");
         }
       });
@@ -550,7 +574,7 @@ describe("IslandsPyodideBridge", () => {
         sessionGeneration: 2,
       });
       expect(mockStoreSet).toHaveBeenCalledWith(
-        islandsPendingInitialRunsAtom,
+        islandsPendingSessionsAtom,
         new Set([2]),
       );
       expect(events).toEqual(["inspect", "reset", "materialize"]);
@@ -570,7 +594,7 @@ describe("IslandsPyodideBridge", () => {
         sessionGeneration: 1,
       });
       expect(mockStoreSet.mock.calls[0]).toEqual([
-        islandsPendingInitialRunsAtom,
+        islandsPendingSessionsAtom,
         null,
       ]);
       expect(mockStoreSet.mock.calls[1]?.[0]).toBe(notebookAtom);

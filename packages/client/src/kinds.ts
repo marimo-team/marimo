@@ -2,9 +2,32 @@
 
 import {
   CatalogStreamEvent,
+  Event,
+  type EventOutput,
   NotebookStreamEvent,
   ObjectKind,
 } from "./protocol.ts";
+
+// A kind can contain dots. An event suffix is always one segment.
+type RelatedEvent<K extends ObjectKind> = Exclude<
+  Extract<EventOutput["event"], `${K}.${string}`>,
+  ObjectKind | `${K}.${string}.${string}`
+>;
+export type EventName<K extends string> = K extends ObjectKind
+  ? K | RelatedEvent<K>
+  : K;
+
+export const eventKinds: ReadonlyMap<string, string> = new Map(
+  Event.options.map((schema) => {
+    const name = schema.shape.event.options[0];
+    const dot = name.lastIndexOf(".");
+    const kind =
+      dot < 0 || Object.hasOwn(ObjectKind.enum, name)
+        ? name
+        : name.slice(0, dot);
+    return [name, kind];
+  }),
+);
 
 function objectKinds<Tag extends string>(tags: readonly Tag[]) {
   const names = new Set<string>(tags);

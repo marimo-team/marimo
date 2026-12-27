@@ -666,30 +666,34 @@ describe("SendErrorReportButton", () => {
     );
   });
 
-  it("sends an interruption with its attempted code", async () => {
-    renderButton({
-      content: (
-        <MarimoErrorOutput
-          cellId={CELL_ID}
-          code="slow()"
-          errors={[{ type: "interruption" }]}
-        />
-      ),
-    });
-    send();
-    expect(await sentEvent()).toEqual(
-      errorEvent({
-        type: "cell-output",
-        cell_id: CELL_ID,
-        code: "slow()",
-        output: {
-          type: "error",
-          instructions: ERROR_MESSAGE_INSTRUCTIONS,
-          message: "This cell was interrupted and needs to be re-run",
-        },
-      }),
-    );
-  });
+  it.each(["Interrupted", "Cancelled before execution", "Cancelled"] as const)(
+    "shows and reports the cancellation as %s",
+    async (label) => {
+      renderButton({
+        content: (
+          <MarimoErrorOutput
+            cellId={CELL_ID}
+            code="slow()"
+            errors={[{ type: "interruption", label }]}
+          />
+        ),
+      });
+      expect(screen.getByText(label)).toBeTruthy();
+      send();
+      expect(await sentEvent()).toEqual(
+        errorEvent({
+          type: "cell-output",
+          cell_id: CELL_ID,
+          code: "slow()",
+          output: {
+            type: "error",
+            instructions: ERROR_MESSAGE_INSTRUCTIONS,
+            message: label,
+          },
+        }),
+      );
+    },
+  );
 
   it("hides error actions without a cell identity or message", () => {
     renderButton({

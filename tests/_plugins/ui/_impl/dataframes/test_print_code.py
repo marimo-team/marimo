@@ -3,13 +3,16 @@ from __future__ import annotations
 import ast
 import datetime
 import string
-from typing import TYPE_CHECKING, Literal, cast
+from decimal import Decimal
+from typing import TYPE_CHECKING, Any, Literal, cast
+from unittest.mock import patch
 
 import narwhals.stable.v2 as nw
 import pytest
 from hypothesis import assume, example, given, settings, strategies as st
 
 from marimo._dependencies.dependencies import DependencyManager
+from marimo._plugins import ui
 from marimo._plugins.ui._impl.dataframes.transforms.apply import (
     _apply_transforms,
 )
@@ -25,6 +28,7 @@ from marimo._plugins.ui._impl.dataframes.transforms.print_code import (
 from marimo._plugins.ui._impl.dataframes.transforms.types import (
     AggregateTransform,
     ColumnConversionTransform,
+    DataFrameType,
     ExpandDictTransform,
     ExplodeColumnsTransform,
     FilterCondition,
@@ -41,7 +45,12 @@ from marimo._plugins.ui._impl.dataframes.transforms.types import (
     Transform,
     Transformations,
     TransformType,
+    UniqueKeep,
+    UniqueTransform,
 )
+from marimo._runtime.functions import EmptyArgs
+from marimo._utils.narwhals_utils import make_lazy
+from tests._data.mocks import create_dataframes
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -272,11 +281,268 @@ transformations_strategy = st.builds(
 )
 
 
+@pytest.mark.parametrize("backend", ["pyarrow", "duckdb"])
+@pytest.mark.parametrize("operator", [">=", "=="])
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [
+        ("string", "b"),
+        ("date", "2026-01-02"),
+        ("date", datetime.date(2026, 1, 2)),
+        ("timestamp", "2026-01-02T12:00:00"),
+        ("timestamp", datetime.datetime(2026, 1, 2, 12)),
+        ("time", "12:00:00"),
+        ("time", datetime.time(12)),
+        ("decimal", "1.99"),
+    ],
+)
+def test_copy_code_filter_comparisons(
+    backend: str,
+    operator: Operator,
+    column: str,
+    value: str | datetime.date | datetime.time,
+) -> None:
+    pa = pytest.importorskip("pyarrow")
+    table = pa.table(
+        {
+            "string": ["a", "b", "c"],
+            "date": [datetime.date(2026, 1, i) for i in (1, 2, 3)],
+            "timestamp": [
+                datetime.datetime(2026, 1, i, 12) for i in (1, 2, 3)
+            ],
+            "time": [datetime.time(i) for i in (11, 12, 13)],
+            "decimal": [Decimal(v) for v in ("1.10", "1.99", "2.50")],
+        }
+    )
+    df = (
+        pytest.importorskip("duckdb").from_arrow(table)
+        if backend == "duckdb"
+        else table
+    )
+    _assert_filter_matches_runtime(
+        {"df": df}, FilterCondition(column, operator, value=value)
+    )
+
+
+@pytest.mark.parametrize("df_name", ["_dt", "_nw"])
+def test_copy_code_preserves_input_name(df_name: str) -> None:
+    pa = pytest.importorskip("pyarrow")
+    table = pa.table({"day": [datetime.date(2026, 1, i) for i in (1, 2)]})
+    _assert_filter_matches_runtime(
+        {df_name: table},
+        FilterCondition("day", "==", value="2026-01-02"),
+        df_name=df_name,
+    )
+
+
+def test_copy_code_negated_comparison_with_nan() -> None:
+    pa = pytest.importorskip("pyarrow")
+    table = pa.table({"x": [float("nan"), 0.0, 2.0]})
+    _assert_filter_matches_runtime(
+        {"df": table}, FilterCondition("x", ">", value=1, negate=True)
+    )
+
+
+@pytest.mark.parametrize("backend", ["pandas", "polars", "ibis"])
+@pytest.mark.parametrize("drop_na", [True, False])
+def test_group_by_drop_na(backend: str, drop_na: bool) -> None:
+    module = pytest.importorskip(backend)
+    data = {"a": ["x", None, "y"], "b": ["a", "b", None], "c": [None, 2, 3]}
+    df = module.memtable(data) if backend == "ibis" else module.DataFrame(data)
+    transform = GroupByTransform(
+        type=TransformType.GROUP_BY,
+        column_ids=["a", "b"],
+        drop_na=drop_na,
+        aggregation="count",
+        aggregation_column_ids=["c"],
+    )
+    code = NarwhalsTransformHandler.as_python_code(
+        nw.from_native(df).lazy(), "df", list(data), [transform]
+    )
+    assert code is not None
+    namespace = {"df": df, "pl": module}
+    exec(code, namespace)
+    result = nw.from_native(namespace["df_next"]).lazy().collect()
+    assert sorted(result["c_count"].to_list()) == (
+        [0] if drop_na else [0, 1, 1]
+    )
+
+
+def test_pandas_group_by_only_keys_drop_na() -> None:
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame({"a": ["x", None, "y", "x"], "b": ["a", "b", None, "a"]})
+    transform = GroupByTransform(
+        type=TransformType.GROUP_BY,
+        column_ids=["a", "b"],
+        drop_na=True,
+        aggregation="sum",
+        aggregation_column_ids=[],
+    )
+    result = NarwhalsTransformHandler.handle_group_by(
+        nw.from_native(df).lazy(), transform
+    ).collect()
+    code = python_print_pandas("df", list(df.columns), transform)
+    copied = eval(code, {"df": df})
+    assert result.rows() == nw.from_native(copied).rows() == [("x", "a")]
+
+
+@pytest.mark.parametrize(
+    ("keep", "expected"), [("first", [1, 2, 3]), ("last", [3, 4, 5])]
+)
+def test_polars_unique_order(keep: UniqueKeep, expected: list[int]) -> None:
+    pl = pytest.importorskip("polars")
+    df = pl.DataFrame({"a": ["b", "a", "c", "a", "b"], "b": [1, 2, 3, 4, 5]})
+    transform = UniqueTransform(
+        type=TransformType.UNIQUE, column_ids=["a"], keep=keep
+    )
+    code = python_print_polars("df", df.columns, transform)
+    assert "maintain_order=True" in code
+    assert eval(code, {"df": df})["b"].to_list() == expected
+
+
+def _assert_filter_matches_runtime(
+    namespace: dict[str, Any],
+    condition: FilterCondition,
+    operation: Literal["keep_rows", "remove_rows"] = "keep_rows",
+    *,
+    df_name: str = "df",
+) -> None:
+    df = namespace[df_name]
+    transform = FilterRowsTransform(
+        type=TransformType.FILTER_ROWS,
+        operation=operation,
+        where=FilterGroup(children=(condition,)),
+    )
+    handler = NarwhalsTransformHandler()
+    frame = nw.from_native(df).lazy()
+    expected, _ = handler.handle_filter_rows(frame, transform)
+    code = handler.as_python_code(
+        frame, df_name, frame.collect_schema().names(), [transform]
+    )
+    assert code is not None
+    exec(code, namespace)
+    assert namespace[df_name] is df
+    result = namespace[f"{df_name}_next"]
+    assert isinstance(result, type(df))
+    actual = nw.from_native(result).lazy().collect()
+    assert actual.to_dict(as_series=False) == expected.collect().to_dict(
+        as_series=False
+    )
+
+
+def _filter_step(
+    column: str, operator: Operator, value: str | dict[str, str]
+) -> dict[str, object]:
+    condition = {
+        "type": "condition",
+        "column_id": column,
+        "operator": operator,
+        "value": value,
+    }
+    return {
+        "type": "filter_rows",
+        "operation": "keep_rows",
+        "where": {"type": "group", "children": [condition]},
+    }
+
+
+@pytest.mark.parametrize("backend", ["pandas", "polars", "polars-lazy"])
+@pytest.mark.parametrize(
+    "values",
+    [
+        [datetime.date(2024, 1, i) for i in (1, 2, 3)],
+        [datetime.datetime(2024, 1, i, 12, 30, 0, 123456) for i in (1, 2, 3)],
+        [
+            datetime.datetime(2024, 1, i, tzinfo=datetime.UTC)
+            for i in (1, 2, 3)
+        ],
+        [datetime.time(i, 30, 0, 123456) for i in (1, 2, 3)],
+    ],
+    ids=["date", "datetime", "utc", "time"],
+)
+@pytest.mark.parametrize("column", ["temporal", "strings"])
+@pytest.mark.parametrize("operator", [">=", "==", "between"])
+def test_temporal_filter_matches_runtime(
+    backend: str,
+    values: list[datetime.date | datetime.time],
+    column: str,
+    operator: Operator,
+) -> None:
+    strings = [v.isoformat() for v in values]
+    value = (
+        {"min": strings[0], "max": strings[1]}
+        if operator == "between"
+        else strings[1]
+    )
+    data = {
+        "temporal": [None, *values],
+        "strings": [None, *strings],
+    }
+    if backend == "pandas":
+        pd = pytest.importorskip("pandas")
+        df = pd.DataFrame(data, dtype=object)
+        namespace = {"pd": pd, "df": df}
+    else:
+        pl = pytest.importorskip("polars")
+        df = pl.DataFrame(data)
+        if backend == "polars-lazy":
+            df = df.lazy()
+        namespace = {"pl": pl, "df": df}
+    widget = ui.dataframe(df)
+    widget._update({"transforms": [_filter_step(column, operator, value)]})
+    code = widget._get_dataframe(EmptyArgs()).python_code
+    assert code is not None
+    assert "infer_dtype" not in code
+    assert "collect_schema" not in code
+    exec(code, namespace)
+    expected = nw.from_native(widget.value).lazy().collect()
+    actual = nw.from_native(namespace["df_next"]).lazy().collect()
+    assert actual.to_dict(as_series=False) == expected.to_dict(as_series=False)
+
+
+def test_temporal_filter_history_matches_runtime() -> None:
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame({"d": [datetime.date(2024, 1, 1)], "s": ["2024-01-02"]})
+    widget = ui.dataframe(df)
+    step = _filter_step("d", ">=", "2024-01-02")
+    rename = {
+        "type": "rename_column",
+        "column_id": "d",
+        "new_column_id": "day",
+    }
+
+    widget._update({"transforms": [step]})
+    assert widget._get_dataframe(EmptyArgs()).total_rows == 0
+    with patch.object(
+        NarwhalsTransformHandler,
+        "handle_filter_rows",
+        wraps=NarwhalsTransformHandler.handle_filter_rows,
+    ) as apply_filter:
+        widget._update({"transforms": [step, rename]})
+        apply_filter.assert_not_called()
+
+    code = widget._get_dataframe(EmptyArgs()).python_code
+    assert code is not None
+    namespace = {"df": df, "pd": pd}
+    exec(code, namespace)
+    pd.testing.assert_frame_equal(namespace["df_next"], widget.value)
+
+    text_step = _filter_step("s", ">=", "2024-01-02")
+    widget._update({"transforms": [text_step]})
+    code = widget._get_dataframe(EmptyArgs()).python_code
+    assert code is not None
+    exec(code, namespace)
+    pd.testing.assert_frame_equal(namespace["df_next"], df)
+
+
+_STRING_FILTER_BACKENDS = ["pandas-object", "pandas-string", "polars", "ibis"]
+
+
 def _assert_string_filter_matches_runtime(
     backend: str,
     strings: list[str | None],
     operator: Operator,
-    value: str,
+    value: str | tuple[str | None, ...] | None,
     negate: bool,
     operation: Literal["keep_rows", "remove_rows"],
 ) -> None:
@@ -286,12 +552,10 @@ def _assert_string_filter_matches_runtime(
         df = pd.DataFrame(data).astype(
             {"strings": "object" if backend == "pandas-object" else "string"}
         )
-        printer = python_print_pandas
         namespace = {"pd": pd, "df": df}
     elif backend == "polars":
         pl = pytest.importorskip("polars")
         df = pl.DataFrame(data, schema_overrides={"strings": pl.String})
-        printer = python_print_polars
         namespace = {"pl": pl, "df": df}
     else:
         ibis = pytest.importorskip("ibis")
@@ -299,38 +563,63 @@ def _assert_string_filter_matches_runtime(
         df = ibis.memtable(
             data, schema={"strings": "string", "row_id": "int64"}
         )
-        printer = python_print_ibis
         namespace = {"ibis": ibis, "df": df}
 
-    transform = FilterRowsTransform(
-        type=TransformType.FILTER_ROWS,
-        operation=operation,
-        where=FilterGroup(
-            operator="and",
-            children=[
-                FilterCondition(
-                    column_id="strings",
-                    operator=operator,
-                    value=value,
-                    negate=negate,
-                )
-            ],
-        ),
+    _assert_filter_matches_runtime(
+        namespace,
+        FilterCondition("strings", operator, value=value, negate=negate),
+        operation,
     )
-    expected = _apply_transforms(
-        nw.from_native(df).lazy(),
-        NarwhalsTransformHandler(),
-        Transformations([transform]),
-    ).collect()
-    code = python_print_transforms("df", list(data), [transform], printer)
-    exec(code, namespace)
-    actual = nw.from_native(namespace["df_next"]).lazy().collect()
-    assert actual.to_dict(as_series=False) == expected.to_dict(as_series=False)
 
 
+@pytest.mark.parametrize("backend", _STRING_FILTER_BACKENDS)
+@pytest.mark.parametrize("operator", ["in", "not_in"])
 @pytest.mark.parametrize(
-    "backend", ["pandas-object", "pandas-string", "polars", "ibis"]
+    "value",
+    [(), (None,), ("apple",), ("apple", None)],
+    ids=["empty", "null-only", "non-null", "mixed"],
 )
+@pytest.mark.parametrize("negate", [False, True])
+@pytest.mark.parametrize("operation", ["keep_rows", "remove_rows"])
+def test_print_code_membership_with_nulls(
+    backend: str,
+    operator: Operator,
+    value: tuple[str | None, ...],
+    negate: bool,
+    operation: Literal["keep_rows", "remove_rows"],
+) -> None:
+    _assert_string_filter_matches_runtime(
+        backend,
+        ["apple", None, "", "pear"],
+        operator,
+        value,
+        negate,
+        operation,
+    )
+
+
+def test_print_code_pandas_membership_with_missing_values() -> None:
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame({"x": [1, None, 2]})
+    _assert_filter_matches_runtime(
+        {"pd": pd, "df": df}, FilterCondition("x", "not_in", value=(1, None))
+    )
+
+
+@pytest.mark.parametrize("backend", _STRING_FILTER_BACKENDS)
+@pytest.mark.parametrize("negate", [False, True])
+@pytest.mark.parametrize("operation", ["keep_rows", "remove_rows"])
+def test_print_code_is_empty_with_nulls(
+    backend: str,
+    negate: bool,
+    operation: Literal["keep_rows", "remove_rows"],
+) -> None:
+    _assert_string_filter_matches_runtime(
+        backend, [None, "", "apple"], "is_empty", None, negate, operation
+    )
+
+
+@pytest.mark.parametrize("backend", _STRING_FILTER_BACKENDS)
 @pytest.mark.parametrize(
     "operator", ["contains", "regex", "starts_with", "ends_with"]
 )
@@ -354,9 +643,7 @@ def test_print_code_string_filters_with_nulls(
     )
 
 
-@pytest.mark.parametrize(
-    "backend", ["pandas-object", "pandas-string", "polars", "ibis"]
-)
+@pytest.mark.parametrize("backend", _STRING_FILTER_BACKENDS)
 @given(
     strings=st.lists(
         st.one_of(st.none(), st.text(alphabet="abc .", max_size=10)),
@@ -425,6 +712,26 @@ def test_python_print_ibis(transformations: Transformations):
 
 
 QUOTED_COLUMN = "a'b\"{c}"
+
+
+@pytest.mark.parametrize("index_columns", [["k"], ["k", QUOTED_COLUMN]])
+def test_ibis_pivot_index_membership_uses_list(
+    index_columns: list[str],
+) -> None:
+    transform = PivotTransform(
+        type=TransformType.PIVOT,
+        column_ids=["g"],
+        index_column_ids=index_columns,
+        value_column_ids=["v"],
+        aggregation="sum",
+    )
+    code = python_print_ibis("df", [*index_columns, "g", "v"], transform)
+    (index_list,) = [
+        node.comparators[0]
+        for node in ast.walk(ast.parse(code))
+        if isinstance(node, ast.Compare) and isinstance(node.ops[0], ast.NotIn)
+    ]
+    assert ast.literal_eval(index_list) == index_columns, code
 
 
 @pytest.mark.parametrize(
@@ -615,14 +922,13 @@ def test_print_code_result_matches_actual_transform_pandas(
         real_result, Exception
     ):
         # Allow different error types between pandas and narwhals
-        import narwhals.exceptions as nw_exc
 
-        if isinstance(real_result, nw_exc.DuplicateError):
+        if isinstance(real_result, nw.exceptions.DuplicateError):
             # Pandas doesn't raise DuplicateError, it just creates duplicate columns
             # So if narwhals raised DuplicateError, it's expected that pandas succeeded
             assert not isinstance(code_result, Exception)
             return
-        if isinstance(real_result, nw_exc.InvalidOperationError):
+        if isinstance(real_result, nw.exceptions.InvalidOperationError):
             # Pandas may allow some operations that narwhals doesn't
             # If narwhals raised InvalidOperationError, pandas might have succeeded
             # or raised a different error - just skip comparison
@@ -738,9 +1044,11 @@ def test_print_code_expand_dict_nan_pandas() -> None:
     transformations = Transformations([transform])
     my_df = pd.DataFrame(
         {
-            "dicts": [{"a": 1}, float("nan"), {"a": 3}],
-            "other": [10, 20, 30],
-        }
+            "id": [1, 2, 3, 4, 5],
+            "dicts": [{"dicts": 1}, float("nan"), {"dicts": 3}, pd.NA, pd.NaT],
+            "other": [10, 20, 30, 40, 50],
+        },
+        index=[7, 7, 8, 9, 9],
     )
 
     pandas_code = python_print_transforms(
@@ -751,22 +1059,90 @@ def test_print_code_expand_dict_nan_pandas() -> None:
     )
     assert pandas_code
 
-    loc = {"pd": pd, "my_df": my_df.copy()}
+    source = my_df.copy()
+    loc = {"pd": pd, "my_df": source}
     exec(pandas_code, {}, loc)
-    code_result = loc["my_df_next"]
-
-    nw_df = nw.from_native(my_df.copy(), eager_only=True).lazy()
-    result_nw = _apply_transforms(
-        nw_df,
+    pd.testing.assert_frame_equal(source, my_df)
+    result = loc["my_df_next"]
+    assert isinstance(result, pd.DataFrame)
+    actual = _apply_transforms(
+        nw.from_native(my_df, eager_only=True).lazy(),
         NarwhalsTransformHandler(),
         transformations,
     )
-    real_result = result_nw.collect().to_native().reset_index(drop=True)
-
-    pd.testing.assert_frame_equal(
-        code_result.reset_index(drop=True),
-        real_result,
+    expected = pd.DataFrame(
+        {
+            "id": [1, 2, 3, 4, 5],
+            "dicts": [1, None, 3, None, None],
+            "other": [10, 20, 30, 40, 50],
+        },
+        index=[7, 7, 8, 9, 9],
     )
+    pd.testing.assert_frame_equal(result, expected)
+    pd.testing.assert_frame_equal(actual.collect().to_native(), expected)
+
+
+@pytest.mark.parametrize(
+    "df",
+    create_dataframes(
+        {"d\nx": [{"value": 1}], "d x": [{"other": 2}]},
+        include=["pandas", "polars", "ibis"],
+    ),
+)
+def test_print_code_expand_dict_exact_column_name(df: DataFrameType) -> None:
+    frame, _ = make_lazy(df)
+    transform = ExpandDictTransform(
+        type=TransformType.EXPAND_DICT, column_id="d\nx"
+    )
+    code = NarwhalsTransformHandler.as_python_code(
+        frame, "df", frame.collect_schema().names(), [transform]
+    )
+    assert code
+    loc: dict[str, Any] = {"df": df}
+    if nw.dependencies.is_pandas_dataframe(df):
+        import pandas as pd
+
+        loc["pd"] = pd
+    exec(code, {}, loc)
+    expanded, _ = make_lazy(loc["df_next"])
+    result = expanded.collect()
+    assert result.columns == ["value", "d x"]
+    assert result.rows() == [(1, {"other": 2})]
+
+
+def test_print_code_expand_dict_invalid_pandas_column() -> None:
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame({"details": [{"x": 1}, 2]})
+    transform = ExpandDictTransform(
+        type=TransformType.EXPAND_DICT, column_id="details"
+    )
+    code = python_print_transforms(
+        "df", list(df.columns), [transform], python_print_pandas
+    )
+    with pytest.raises(ValueError, match="details"):
+        exec(code, {}, {"pd": pd, "df": df})
+
+
+@pytest.mark.parametrize("backend", ["pandas", "ibis"])
+def test_print_code_expand_dict_collision(backend: str) -> None:
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame({"id": [1], "d": [{"id": 2}]})
+    if backend == "ibis":
+        ibis = pytest.importorskip("ibis")
+        df = ibis.memtable(
+            df, schema={"id": "int64", "d": "struct<id: int64>"}
+        )
+    transform = ExpandDictTransform(
+        type=TransformType.EXPAND_DICT, column_id="d"
+    )
+    code = python_print_transforms(
+        "df",
+        list(df.columns),
+        [transform],
+        python_print_pandas if backend == "pandas" else python_print_ibis,
+    )
+    with pytest.raises(ValueError, match="duplicate existing columns"):
+        exec(code, {}, {"pd": pd, "df": df})
 
 
 # The values here are valid strings that are also regexes: "a.c" matches
@@ -861,6 +1237,16 @@ def test_print_code_contains_is_literal_pandas(value: str) -> None:
         aggregation="median",
     )
 )
+@example(
+    transform=SampleRowsTransform(
+        type=TransformType.SAMPLE_ROWS, n=2, seed=42, replace=False
+    )
+)
+@example(
+    transform=SampleRowsTransform(
+        type=TransformType.SAMPLE_ROWS, n=5, seed=42, replace=True
+    )
+)
 @settings(deadline=None)
 @pytest.mark.skipif(
     not DependencyManager.polars.has(), reason="polars not installed"
@@ -888,11 +1274,9 @@ def test_print_code_result_matches_actual_transform_polars(
         },
     )
 
-    # Exclude shuffle and sample rows
-    assume(
-        transform.type
-        not in {TransformType.SHUFFLE_ROWS, TransformType.SAMPLE_ROWS}
-    )
+    assume(transform.type != TransformType.SHUFFLE_ROWS)
+    if transform.type == TransformType.SAMPLE_ROWS:
+        assume(0 <= transform.seed < 2**64)
 
     # Ignore date, time, datetime columns in filter rows
     if transform.type == TransformType.FILTER_ROWS:
@@ -1034,25 +1418,24 @@ def test_print_code_result_matches_actual_transform_polars(
         real_result, Exception
     ):
         # Allow different error types between polars and narwhals
-        import narwhals.exceptions as nw_exc
         import polars.exceptions as pl_exc
 
-        if isinstance(real_result, nw_exc.DuplicateError) and isinstance(
-            code_result, pl_exc.DuplicateError
-        ):
+        if isinstance(
+            real_result, nw.exceptions.DuplicateError
+        ) and isinstance(code_result, pl_exc.DuplicateError):
             # Both raised duplicate errors, just different types - this is OK
             return
-        if isinstance(real_result, nw_exc.DuplicateError):
+        if isinstance(real_result, nw.exceptions.DuplicateError):
             # Polars raised DuplicateError from the generated code
             # but narwhals also raised DuplicateError - this is OK
             assert isinstance(code_result, pl_exc.DuplicateError)
             return
         if isinstance(
-            real_result, nw_exc.InvalidOperationError
+            real_result, nw.exceptions.InvalidOperationError
         ) and isinstance(code_result, pl_exc.InvalidOperationError):
             # Both raised invalid operation errors, just different types - this is OK
             return
-        if isinstance(real_result, nw_exc.InvalidOperationError):
+        if isinstance(real_result, nw.exceptions.InvalidOperationError):
             # Polars may allow some operations that narwhals doesn't
             # If narwhals raised InvalidOperationError, just skip comparison
             return
@@ -1116,6 +1499,7 @@ def test_print_code_result_matches_actual_transform_polars(
 @pytest.mark.parametrize(
     ("data_type", "values", "expected_values"),
     [
+        ("bool", [0, 1, None], [False, True, None]),
         (
             "date",
             ["2026-10-07", None, "2026-10-08"],
@@ -1150,12 +1534,12 @@ def test_print_code_result_matches_actual_transform_polars(
         ),
     ],
 )
-def test_polars_temporal_conversion_code_matches_runtime(
+def test_polars_column_conversion_code_matches_runtime(
     lazy: bool,
     errors: Literal["raise", "ignore"],
     data_type: str,
     values: list[str | datetime.date | int | None],
-    expected_values: list[datetime.date | None],
+    expected_values: list[datetime.date | bool | None],
 ) -> None:
     import polars as pl
     import polars.testing as pl_testing
@@ -1298,6 +1682,40 @@ def test_polars_temporal_conversion_without_non_null_values(
     pl_testing.assert_frame_equal(namespace["df_next"].collect(), expected)
 
 
+@pytest.mark.parametrize("generated", [False, True])
+@pytest.mark.parametrize("errors", ["raise", "ignore"])
+@pytest.mark.parametrize("data_type", ["int64", "bool"])
+@pytest.mark.parametrize("column", ["qty", "^count$", "*"])
+def test_polars_column_conversion_after_changed_rename(
+    generated: bool,
+    errors: Literal["raise", "ignore"],
+    data_type: str,
+    column: str,
+) -> None:
+    pl = pytest.importorskip("polars")
+    source = pl.LazyFrame({"units": ["3"]})
+    transforms: list[Transform] = [
+        RenameColumnTransform(TransformType.RENAME_COLUMN, "units", "count"),
+        ColumnConversionTransform(
+            TransformType.COLUMN_CONVERSION, column, data_type, errors
+        ),
+    ]
+
+    if generated:
+        code = python_print_transforms(
+            "df", ["units"], transforms, python_print_polars
+        )
+        with pytest.raises(pl.exceptions.ColumnNotFoundError):
+            exec(f"{code}\ndf_next.collect()", {"pl": pl, "df": source})
+    else:
+        with pytest.raises(nw.exceptions.ColumnNotFoundError):
+            _apply_transforms(
+                nw.from_native(source),
+                NarwhalsTransformHandler(),
+                Transformations(transforms),
+            ).collect()
+
+
 @pytest.mark.skipif(
     not DependencyManager.polars.has(), reason="polars not installed"
 )
@@ -1317,6 +1735,10 @@ def test_polars_temporal_conversion_without_non_null_values(
 @pytest.mark.parametrize(
     ("data_type", "valid", "expected_value"),
     [
+        ("int64", "3", 3),
+        ("float64", "3.5", 3.5),
+        ("bool", "1", None),
+        ("bool", datetime.date(2026, 10, 7), None),
         ("date", "2026-10-07", datetime.date(2026, 10, 7)),
         (
             "datetime64",
@@ -1325,24 +1747,23 @@ def test_polars_temporal_conversion_without_non_null_values(
         ),
     ],
 )
-def test_polars_temporal_conversion_invalid_strings(
+def test_polars_column_conversion_invalid_values(
     lazy: bool,
     errors: Literal["raise", "ignore"],
     column: str,
     other_column: str,
     data_type: str,
-    valid: str,
-    expected_value: datetime.date,
+    valid: str | datetime.date,
+    expected_value: datetime.date | float | None,
 ) -> None:
     import polars as pl
-    import polars.testing as pl_testing
 
-    original = pl.DataFrame(
-        {
-            column: ["invalid", valid, None, ""],
-            other_column: [valid, "untouched", None, ""],
-        }
+    values = (
+        [valid, None, valid, None]
+        if isinstance(valid, datetime.date)
+        else ["invalid", valid, None, ""]
     )
+    original = pl.DataFrame({column: values, other_column: [1, 2, 3, 4]})
     source = original.lazy() if lazy else original
     transform = ColumnConversionTransform(
         type=TransformType.COLUMN_CONVERSION,
@@ -1351,14 +1772,13 @@ def test_polars_temporal_conversion_invalid_strings(
         errors=errors,
     )
 
+    transformed = NarwhalsTransformHandler.handle_column_conversion(
+        nw.from_native(source).lazy(), transform
+    )
+    assert isinstance(transformed, nw.LazyFrame)
+
     def runtime() -> pl.DataFrame:
-        return (
-            NarwhalsTransformHandler.handle_column_conversion(
-                nw.from_native(source).lazy(), transform
-            )
-            .collect()
-            .to_native()
-        )
+        return transformed.collect().to_native()
 
     def generated() -> pl.DataFrame:
         namespace = {"pl": pl, "df": source}
@@ -1384,15 +1804,19 @@ def test_polars_temporal_conversion_invalid_strings(
         if errors == "raise":
             with pytest.raises(error_types):
                 convert()
-        else:
-            pl_testing.assert_frame_equal(
-                convert(),
-                original.with_columns(
-                    pl.Series(
-                        "parsed", [None, expected_value, None, None]
-                    ).alias(column)
-                ),
+            continue
+
+        expected = original
+        if data_type != "bool":
+            expected = original.with_columns(
+                pl.Series("parsed", [None, expected_value, None, None]).alias(
+                    column
+                )
             )
+        # Older assert_frame_equal treats regex-like column names as patterns.
+        actual = convert()
+        assert actual.schema == expected.schema
+        assert actual.equals(expected)
 
 
 @pytest.mark.skipif(
@@ -1801,6 +2225,200 @@ class TestCombinedTransforms:
 
         self._test_transforms(pl_dataframe, transforms)
         self._test_transforms(pd_dataframe, transforms)
+
+    @pytest.mark.parametrize("backend", ["pandas", "polars"])
+    def test_pivot_null_keys(self, backend: str):
+        import pandas as pd
+        import polars as pl
+
+        data = {
+            "store": [None, 1.0, 1.0],
+            "region": ["west", "east", "east"],
+            "quarter": ["q1", "q1", "q2"],
+            "channel": [None, None, "web"],
+            "amount": [7.0, 4.0, 6.0],
+        }
+        df = pd.DataFrame(data) if backend == "pandas" else pl.DataFrame(data)
+        transform = PivotTransform(
+            type=TransformType.PIVOT,
+            column_ids=["quarter", "channel"],
+            index_column_ids=["store", "region"],
+            value_column_ids=["amount"],
+            aggregation="sum",
+        )
+        self._test_transforms(df, Transformations([transform]))
+
+    @pytest.mark.parametrize("backend", ["pandas", "polars"])
+    def test_pivot_null_label_collision(self, backend: str):
+        import pandas as pd
+        import polars as pl
+
+        data = {"i": [1, 1], "k": [None, "None"], "v": [7, 10]}
+        df = pd.DataFrame(data) if backend == "pandas" else pl.DataFrame(data)
+        transform = PivotTransform(
+            TransformType.PIVOT, ["k"], ["i"], ["v"], "sum"
+        )
+        select = SelectColumnsTransform(
+            TransformType.SELECT_COLUMNS, ["v_None_sum", "v_None__sum"]
+        )
+        self._test_transforms(df, Transformations([transform, select]))
+
+    @pytest.mark.parametrize("backend", ["pandas", "polars"])
+    def test_pivot_composite_null_label_collision(self, backend: str):
+        import pandas as pd
+        import polars as pl
+
+        data = {
+            "i": [1, 1],
+            "k": [None, "None_a"],
+            "l": ["a_b", "b"],
+            "v": [10, 7],
+        }
+        df = pd.DataFrame(data) if backend == "pandas" else pl.DataFrame(data)
+        pivot = PivotTransform(
+            TransformType.PIVOT, ["k", "l"], ["i"], ["v"], "sum"
+        )
+        select = SelectColumnsTransform(
+            TransformType.SELECT_COLUMNS, ["v_None_a_b_sum", "v_None_a_b__sum"]
+        )
+        self._test_transforms(df, Transformations([pivot, select]))
+
+    @pytest.mark.parametrize("backend", ["pandas", "polars"])
+    def test_pivot_value_column_collision(self, backend: str):
+        import pandas as pd
+        import polars as pl
+
+        data = {
+            "i": [1, 1],
+            "k": ["net_None", None],
+            "sales": [10, 7],
+            "sales_net": [30, 40],
+        }
+        df = pd.DataFrame(data) if backend == "pandas" else pl.DataFrame(data)
+        pivot = PivotTransform(
+            TransformType.PIVOT, ["k"], ["i"], ["sales", "sales_net"], "sum"
+        )
+        select = SelectColumnsTransform(
+            TransformType.SELECT_COLUMNS,
+            ["sales_net_None_sum", "sales_net_None__sum"],
+        )
+        transforms = Transformations([pivot, select])
+        result = _apply_transforms(
+            nw.from_native(df).lazy(), NarwhalsTransformHandler(), transforms
+        )
+        assert result.collect().rows() == [(10, 40)]
+        self._test_transforms(df, transforms)
+
+    def test_pandas_pivot_object_integer_index(self):
+        import pandas as pd
+
+        df = pd.DataFrame(
+            {
+                "i": pd.Series([2**53, None, 2**53 + 1], dtype=object),
+                "k": ["x"] * 3,
+                "v": [3, 4, 5],
+            }
+        )
+        pivot = PivotTransform(TransformType.PIVOT, ["k"], ["i"], ["v"], "sum")
+        code = python_print_transforms(
+            "df", list(df.columns), [pivot], python_print_pandas
+        )
+        loc = {"df": df, "pd": pd}
+        exec(code, {}, loc)
+        result = loc["df_next"]
+        assert pd.isna(result["i"].iloc[0])
+        assert result["i"].tolist()[1:] == [2**53, 2**53 + 1]
+        assert result["v_x_sum"].tolist() == [4, 3, 5]
+
+    def test_pandas_pivot_object_integer_labels(self):
+        import pandas as pd
+
+        df = pd.DataFrame(
+            {
+                "i": [1, 1, 1],
+                "k": pd.Series([1, None, 2], dtype=object),
+                "v": [3, 4, 5],
+            }
+        )
+        pivot = PivotTransform(TransformType.PIVOT, ["k"], ["i"], ["v"], "sum")
+        select = SelectColumnsTransform(
+            TransformType.SELECT_COLUMNS, ["v_1_sum", "v_None_sum", "v_2_sum"]
+        )
+        self._test_transforms(df, Transformations([pivot, select]))
+
+    @pytest.mark.parametrize("backend", ["pandas", "polars"])
+    def test_pivot_reserves_all_index_names(self, backend: str):
+        import pandas as pd
+        import polars as pl
+
+        index = ["v_None__sum", "v_None___sum"]
+        data = {
+            index[0]: [1, 1],
+            index[1]: [2, 2],
+            "k": ["None", None],
+            "v": [10, 7],
+        }
+        df = pd.DataFrame(data) if backend == "pandas" else pl.DataFrame(data)
+        pivot = PivotTransform(TransformType.PIVOT, ["k"], index, ["v"], "sum")
+        select = SelectColumnsTransform(
+            TransformType.SELECT_COLUMNS,
+            [*index, "v_None_sum", "v_None____sum"],
+        )
+        transforms = Transformations([pivot, select])
+        result = _apply_transforms(
+            nw.from_native(df).lazy(), NarwhalsTransformHandler(), transforms
+        )
+        assert result.collect().rows() == [(1, 2, 10, 7)]
+        self._test_transforms(df, transforms)
+
+    def test_polars_pivot_nanosecond_keys(self):
+        import polars as pl
+
+        df = pl.DataFrame(
+            {
+                "i": [1, 1, 1],
+                "k": pl.Series([1, 2, None], dtype=pl.Datetime("ns")),
+                "v": [10, 7, 4],
+            }
+        )
+        pivot = PivotTransform(TransformType.PIVOT, ["k"], ["i"], ["v"], "sum")
+        result = NarwhalsTransformHandler.handle_pivot(
+            nw.from_native(df.lazy()), pivot
+        )
+        assert result.collect().rows() == [(1, 4, 10, 7)]
+        self._test_transforms(df, Transformations([pivot]))
+
+    def test_polars_pivot_index_named_none(self):
+        import polars as pl
+
+        df = pl.DataFrame({"None": [1, 1], "k": [None, "x"], "v": [7, 10]})
+        pivot = PivotTransform(
+            TransformType.PIVOT, ["k"], ["None"], ["v"], "sum"
+        )
+        self._test_transforms(df, Transformations([pivot]))
+
+    def test_pivot_datetime_then_select(self):
+        import pandas as pd
+
+        df = pd.DataFrame(
+            {
+                "i": [1, 1],
+                "k": pd.date_range("2020-01-01", periods=2),
+                "v": [1, 2],
+            }
+        )
+        transforms = Transformations(
+            [
+                PivotTransform(
+                    TransformType.PIVOT, ["k"], ["i"], ["v"], "sum"
+                ),
+                SelectColumnsTransform(
+                    TransformType.SELECT_COLUMNS,
+                    ["i", "v_2020-01-01 00:00:00_sum"],
+                ),
+            ]
+        )
+        self._test_transforms(df, transforms)
 
     def test_pivot_count_fills_null_with_zero(self):
         """Test that pivot with count aggregation fills null values with 0.

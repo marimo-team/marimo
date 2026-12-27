@@ -567,7 +567,7 @@ def test_get_column_preview_for_duckdb_stats_total_none() -> None:
     reason="narwhals and polars not installed",
 )
 def test_sanitize_dtypes() -> None:
-    import narwhals as nw
+    import narwhals.stable.v2 as nw
     import polars as pl
 
     df = pl.DataFrame(
@@ -588,7 +588,7 @@ def test_sanitize_dtypes() -> None:
     reason="narwhals and polars not installed",
 )
 def test_sanitize_dtypes_enum() -> None:
-    import narwhals as nw
+    import narwhals.stable.v2 as nw
     import polars as pl
 
     df = pl.DataFrame(

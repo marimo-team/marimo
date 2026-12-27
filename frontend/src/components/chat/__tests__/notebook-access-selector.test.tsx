@@ -55,7 +55,7 @@ describe("NotebookAccessSelector", () => {
     );
     fireEvent.keyDown(screen.getByRole("combobox"), { key: "ArrowDown" });
     const option = await screen.findByRole("option", {
-      name: new RegExp(`^${label} `),
+      name: new RegExp(`^${label}`),
     });
     fireEvent.keyDown(option, { key: "Enter" });
 

@@ -3,6 +3,11 @@
 import type { FieldTypesWithExternalType } from "@/components/data-table/types";
 import type { ColumnDataTypes, ColumnId } from "../types";
 
+export function filterDtype(dataType: string, externalType: string): string {
+  // A number input rounds Decimal operands before Python receives them.
+  return /^decimal/i.test(externalType) ? "decimal" : dataType;
+}
+
 /**
  * Get the effective columns at a given transform step.
  *
@@ -34,8 +39,8 @@ export function getEffectiveColumns(
   }
 
   const newColumns = new Map<ColumnId, string>();
-  for (const [name, [dataType]] of fieldTypes) {
-    newColumns.set(name as ColumnId, dataType);
+  for (const [name, [dataType, externalType]] of fieldTypes) {
+    newColumns.set(name as ColumnId, filterDtype(dataType, externalType));
   }
   return newColumns;
 }

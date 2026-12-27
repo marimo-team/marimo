@@ -1,6 +1,7 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import { atom, useAtomValue } from "jotai";
+import { isWaitingForInput } from "@/core/executions";
 import { activeNotebookReplicaAtom } from "@/core/session/active-notebook";
 import { Banner } from "@/plugins/impl/common/error-banner";
 import { pendingPdbInputAtom } from "@/core/codemirror/cells/debugger-state";
@@ -10,6 +11,10 @@ import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { DelayMount } from "../utils/delay-mount";
 
+/**
+ * Whether to show the stdin banner. Pending execution prompts apply in all
+ * modes. A debugger prompt also shows the banner outside kiosk mode.
+ */
 export const hasBlockingStdinAtom = atom((get) => {
   if (!get(kioskModeAtom) && get(pendingPdbInputAtom) !== null) {
     return true;
@@ -18,15 +23,9 @@ export const hasBlockingStdinAtom = atom((get) => {
   if (replica === null) {
     return false;
   }
-  for (const { record, items } of get(
-    replica.executionsAtom,
-  ).executions.values()) {
-    if (record.state.status === "running") {
-      for (const item of items.values()) {
-        if (item.kind === "input" && item.status === "pending") {
-          return true;
-        }
-      }
+  for (const execution of get(replica.executionsAtom).executions.values()) {
+    if (isWaitingForInput(execution)) {
+      return true;
     }
   }
   return false;

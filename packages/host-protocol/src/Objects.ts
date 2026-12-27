@@ -12,41 +12,53 @@ import { Attachment, Runtime } from "./model/Runtime.ts";
 /** The catalog stream is `/events`. A notebook stream is `/notebooks/{notebook_id}/events`. */
 export type StreamName = "catalog" | "notebook";
 
-interface Published {
-  /** Names the object's event and its field in that event's data. */
+// Removals reuse `fields.id`. Checking `Type.id` rules out optional IDs.
+type Identified = Schema.Constraint & {
+  readonly fields: { readonly id: Schema.Constraint };
+  readonly Type: { readonly id: unknown };
+};
+
+export type ObjectDefinition = {
+  /** The full record uses this name for both the event and the field in `data`. */
   readonly kind: string;
-  readonly schema: Schema.Constraint;
   readonly streams: ReadonlyArray<StreamName>;
-}
+  // A leftover `removable: true` would silently disable removals.
+  readonly removable?: never;
+} & (
+  | {
+      readonly put: Schema.Constraint;
+      readonly patch?: never;
+      readonly post?: never;
+      readonly delete?: false;
+    }
+  | {
+      readonly put: Identified;
+      readonly patch?: Identified;
+      readonly post?: Identified;
+      readonly delete?: boolean;
+    }
+);
 
-/** An object with a `<kind>.removed` event, which names the object by its `id`. */
-export interface RemovableObjectDefinition extends Published {
-  readonly schema: Schema.Constraint & {
-    readonly fields: { readonly id: Schema.Constraint };
-  };
-  readonly removable: true;
-}
-
-export type ObjectDefinition =
-  | RemovableObjectDefinition
-  | (Published & { readonly removable: false });
+export type RemovableObjectDefinition = ObjectDefinition & {
+  readonly delete: true;
+};
 
 const catalog = ["catalog"] as const;
 const notebook = ["notebook"] as const;
 const both = ["catalog", "notebook"] as const;
 
 export const objects = [
-  { kind: "host", schema: Host, streams: catalog, removable: false },
-  { kind: "project", schema: Project, streams: catalog, removable: true },
-  { kind: "notebook", schema: Notebook, streams: both, removable: true },
-  { kind: "document", schema: Document, streams: notebook, removable: false },
-  { kind: "cell", schema: Cell, streams: notebook, removable: true },
-  { kind: "runtime", schema: Runtime, streams: both, removable: true },
-  { kind: "attachment", schema: Attachment, streams: both, removable: true },
-  { kind: "run", schema: Run, streams: notebook, removable: true },
-  { kind: "execution", schema: Execution, streams: notebook, removable: true },
-  { kind: "output", schema: Output, streams: notebook, removable: false },
-  { kind: "console", schema: Console, streams: notebook, removable: true },
-  { kind: "input", schema: Input, streams: notebook, removable: false },
-  { kind: "variable", schema: Variable, streams: notebook, removable: true },
+  { kind: "host", put: Host, streams: catalog },
+  { kind: "project", put: Project, streams: catalog, delete: true },
+  { kind: "notebook", put: Notebook, streams: both, delete: true },
+  { kind: "document", put: Document, streams: notebook },
+  { kind: "cell", put: Cell, streams: notebook, delete: true },
+  { kind: "runtime", put: Runtime, streams: both, delete: true },
+  { kind: "attachment", put: Attachment, streams: both, delete: true },
+  { kind: "run", put: Run, streams: notebook, delete: true },
+  { kind: "execution", put: Execution, streams: notebook, delete: true },
+  { kind: "output", put: Output, streams: notebook },
+  { kind: "console", put: Console, streams: notebook, delete: true },
+  { kind: "input", put: Input, streams: notebook },
+  { kind: "variable", put: Variable, streams: notebook, delete: true },
 ] as const satisfies ReadonlyArray<ObjectDefinition>;

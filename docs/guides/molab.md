@@ -1,63 +1,46 @@
 # Run in the cloud with molab
 
-[molab](https://molab.marimo.io/notebooks) is a free cloud-hosted marimo notebook
-environment. Notebooks run on powerful compute, with generous CPU,
-RAM, and GPUs. molab is designed for sharing and is integrated with
-GitHub; notebooks are public but undiscoverable by default.
+[molab](https://molab.marimo.io/notebooks) is a cloud workspace for marimo
+notebooks, free for our community. You can create notebooks in molab or mirror
+them from GitHub. Notebooks are public but undiscoverable by default.
 
 !!! tip "Contribute to our community gallery!"
     We welcome submissions to our curated [community gallery](https://marimo.io/gallery?tag=community).
     To propose an example, share your notebook on socials and [tag us](publishing/public_gallery.md).
 
-
 **Highlights**.
 
-- ☁️ [Run on powerful compute](#compute), including NVIDIA GPUs
-- 🤖 [Pair with coding agents](#work-with-ai) like Claude Code, or use built-in AI assistance
 - 🪞 [Mirror notebooks from GitHub](#mirror-notebooks-from-github), with GitHub as the source of truth
+- 🤖 [Pair with coding agents](#work-with-ai) like Claude Code, or use built-in AI assistance
 - 🔗 Share [open-in-molab badges](#share-open-in-molab-badges)
 - 🎞️ [Share as interactive slides or data apps](#share-as-slides-or-apps)
 - 🌐 [Embed interactive notebooks](#embed-in-other-webpages) in your own webpages
 - 📦 [Install packages](#package-management) with a built-in package manager
-- 🛢️ Use a limited amount of [persistent storage](#storage) per notebook
 - 📄 Export to PDF
 - 📥 Run notebooks [on your machine](#run-notebooks-locally)
 
 ## Compute
 
-molab notebooks run on cloud compute, giving you the full power of Python on a
-traditional server. By default, each notebook runs with **4 CPUs and 32 GB of
-RAM**.
+molab runs marimo notebooks on cloud servers, giving you the full power of Python.
 
-**GPUs.** You can attach an NVIDIA RTX Pro 6000 Blackwell GPU — with 96 GB of
-VRAM and 125 TFLOPS — to any notebook. Toggle the GPU by clicking the notebook
-specs button in the app header. GPUs make it possible to finetune open-source
-models, train and run modern ML workloads, and tackle compute-intensive
-problems in the physical sciences, all from your browser.
+**Long-running sessions.** molab sessions can run for up to 12 hours.
+molab automatically shuts down sessions that are idle for more than 90 minutes.
 
-<div align="center">
-  <video autoplay muted loop playsinline width="700px" align="center">
-    <source src="/_static/molab-attach-gpu.mp4" type="video/mp4">
-  </video>
-</div>
+**Fast startups.** Each molab session runs a marimo notebook in a container
+optimized for fast installation of popular packages for AI, ML, and
+computational science. Sessions start in just a few seconds.
 
-<p align="center"><em>Toggle GPUs by clicking the notebook specs button in the app header.</em></p>
-
-**Long-running sessions.** Notebooks can run for as long as 12 hours before
-molab shuts them down. Notebooks that are idle for more than 90 minutes are
-automatically shut down.
-
-**Fast startups.** molab notebooks are containers running marimo, preloaded
-with popular packages for AI, ML, and computational science. They start up in
-just a few seconds, so you can start coding right away.
+**GPUs.** Select users can attach a GPU to their notebooks. Toggle the GPU by
+clicking the notebook specs button in the app header. We grant GPUs to verified
+academic users, and to others on a case-by-case basis.
 
 ## Work with AI
 
-You can bring AI coding tools to bear on molab notebooks in two ways: control
-notebooks with your favorite agent, or use built-in AI assistance (or both).
+In molab, you can work with your favorite coding agent, use built-in AI
+assistance, or do both.
 
 **Pair with coding agents.** Connect your favorite coding agent — such as Claude
-Code, Codex, or OpenCode — to a running molab notebook using
+Code, Codex, or OpenCode — to a running marimo notebook using
 [marimo pair](https://links.marimo.app/marimo-pair). Install the skill locally,
 then copy the prompt that appears when you select "Pair with an agent" from the
 notebook menu. marimo pair turns your notebook into a collaborative canvas you
@@ -98,7 +81,7 @@ notebook on molab, run it on an ephemeral server, or fork it into their own
 workspace.
 
 <div align="center">
-  <img src="/_static/docs-create-a-synced-notebook.png" width="500px" alt="Screenshot of a synced molab notebook showing sharing links and an open-in-molab badge snippet"/>
+  <img src="/_static/docs-create-a-synced-notebook.png" width="500px" alt="molab shows sharing links and an open-in-molab badge snippet for a synced notebook."/>
 </div>
 
 <p align="center"><em>Add mirrored notebooks to your workspace or share them as links or badges.</em></p>
@@ -134,7 +117,7 @@ They can also be embedded in iframes.
 
 ### Share open-in-molab badges
 
-Share links to molab notebooks using our open in molab badge:
+Use the **Open in molab** badge to link to your notebook.
 
 [![Open in molab](https://marimo.io/molab-shield.svg)](https://molab.marimo.io/github/marimo-team/gallery-examples/blob/main/notebooks/math/cellular-automaton-art.py)
 
@@ -161,9 +144,9 @@ for a chance to be featured.
 
 ## Embed in other webpages
 
-You can embed interactive molab notebooks in your own webpages using iframes.
-Obtain iframe snippets by clicking the share button on WebAssembly [molab previews
-of GitHub notebooks](#webassembly-previews):
+You can embed interactive marimo notebooks in your own webpages using iframes.
+To get the iframe snippet, open a GitHub notebook's [WebAssembly
+preview](#webassembly-previews) in molab and click the share button.
 
 <div align="center">
   <img src="/_static/molab-copy-embed-iframe.png" width="618px" alt="Screenshot of the molab share dropdown on a WebAssembly preview, with a Copy Embed Iframe option"/>
@@ -337,10 +320,8 @@ Use this recipe to embed an empty editable notebook:
 
 ### Package management
 
-Each notebook runs in an environment with several popular packages
-pre-installed, including torch, numpy, polars, and more. marimo’s built-in
-package manager will install additional packages as you import them (use the
-package manager sidebar panel to install specific package versions).
+marimo’s built-in package manager installs missing packages as you import them.
+Use the package manager in the sidebar to install specific versions.
 
 ### Storage
 
@@ -351,7 +332,7 @@ files. Only files uploaded through the sidebar, or cached with
 subject to limitations on file size and persistence duration, which may change
 at molab's discretion.
 
-molab notebooks also support remote storage, making it easy to save and load
+molab also supports remote storage, making it easy to save and load
 files from Google Drive, Hugging Face, and S3-compatible buckets. Read
 our [remote storage guide](working_with_data/remote_storage.md) to learn more.
 
@@ -365,27 +346,18 @@ example:
 marimo edit https://molab.marimo.io/notebooks/nb_TWVGCgZZK4L8zj5ziUBNVL
 ```
 
-Currently, this brings just the notebook file down, and does not include your attached storage.
+Running a notebook locally can execute arbitrary Python code on your machine.
+Only run notebooks you trust.
 
 ## FAQ
 
-**What’s the difference between molab and Google Colab?** Google Colab is a
-hosted Jupyter notebook service provider. molab is a hosted [marimo
-notebook](https://github.com/marimo-team/marimo) service with more compute
-and sharing capabilities, and powered by marimo notebooks instead of Jupyter.
-Unlike Colab, molab also supports embedding interactive notebooks in your own
-webpages and sharing notebooks as apps and slides, no login required for readers.
-
 **Is molab free?** Yes.
 
-**What compute do I get?** By default, each notebook runs with 4 CPUs and 32 GB
-of RAM. You can attach an NVIDIA RTX Pro 6000 Blackwell GPU (96 GB VRAM) to any
-notebook using the notebook specs button in the app header. See
-[Compute](#compute) for details.
-
-**Can I use GPUs?** Yes. Attach a GPU to any notebook from the notebook specs
-button in the app header. If you need additional compute beyond what's offered,
-[reach out to us](https://marimo.io/discord).
+**Are there any limitations on how I can use molab?** Yes.
+molab is designed for users of marimo to create and share *marimo notebooks*.
+Using molab as a generic computational sandbox is not allowed, and may result
+in the termination of your account. Learn more at the [restrictions on use
+page](https://molab.marimo.io/pages/molab/restrictions).
 
 **Does molab have built-in AI?** Yes. The marimo editor's AI features are
 available in molab with free access to fast open-source models, and you can

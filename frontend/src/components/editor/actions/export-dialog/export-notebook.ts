@@ -5,6 +5,7 @@ import type {
   ExportAsHTMLRequest,
   ExportedFile,
 } from "@/core/network/types";
+import { withNotebookSourceDownload } from "@/core/wasm/export-state";
 import { assertNever } from "@/utils/assertNever";
 import { runServerSidePDFDownload } from "../pdf-export";
 import type { ExportFormat, ExportOptions } from "./state";
@@ -84,11 +85,13 @@ export async function exportNotebook({
 
     case "script": {
       if (options.script.type === "source") {
-        const source = await requests.readCode();
-        downloadFile({
-          contents: source.contents,
-          filename: sourceFilename,
-          mediaType: "text/plain",
+        await withNotebookSourceDownload(async () => {
+          const source = await requests.readCode();
+          downloadFile({
+            contents: source.contents,
+            filename: sourceFilename,
+            mediaType: "text/plain",
+          });
         });
         return;
       }

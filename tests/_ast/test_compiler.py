@@ -1,6 +1,7 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import linecache
 import os
 import sys
 from functools import partial
@@ -25,6 +26,20 @@ HAS_DUCKDB = DependencyManager.duckdb.has()
 
 
 class TestParseCell:
+    @staticmethod
+    @pytest.mark.parametrize("ending", ["", "\r\n", "\r\n\r\n"])
+    def test_source_line_numbers(ending: str) -> None:
+        first = 's = "a\u2028b\fc"'
+        cell = compile_cell(f"{first}\r\nx = 1 / 0{ending}")
+        assert cell.last_expr is not None
+        lines = [first + "\n", "x = 1 / 0\n"]
+        if ending == "\r\n\r\n":
+            lines.append("\n")
+        assert linecache.getlines(cell.last_expr.co_filename) == lines
+        assert len(lines) + 1 in {
+            line for _, _, line in cell.last_expr.co_lines()
+        }
+
     @staticmethod
     def test_parse_simple() -> None:
         code = "x = 0\nz = y"

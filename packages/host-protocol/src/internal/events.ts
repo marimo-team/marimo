@@ -9,16 +9,30 @@ export const Cursor = Schema.String.check(
   description: "The resume cursor. Omitted on snapshot and reset events.",
 });
 
+const RequestId = Schema.optionalKey(
+  Schema.String.annotateKey({
+    description:
+      "The `Idempotency-Key` of the request that caused this event. Omitted when no request did, and on snapshots unless that request's work is still in progress.",
+  }),
+);
+
+export function timedMessage<const Fields extends Schema.Struct.Fields>(
+  fields: Fields,
+) {
+  return Schema.Struct({
+    ...fields,
+    request_id: RequestId,
+    time: Timestamp.annotateKey({
+      description: "When the host published this event. Preserved on replay.",
+    }),
+  });
+}
+
 export function message<const Fields extends Schema.Struct.Fields>(
   fields: Fields,
 ) {
   return Schema.Struct({
-    request_id: Schema.optionalKey(
-      Schema.String.annotateKey({
-        description:
-          "The `Idempotency-Key` of the request that caused this event. Omitted when no request did, and on snapshots unless that request's work is still in progress.",
-      }),
-    ),
+    request_id: RequestId,
     time: Schema.optionalKey(
       Timestamp.annotateKey({
         description:

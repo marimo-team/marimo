@@ -33,7 +33,6 @@ import { getRequestClient } from "@/core/network/requests";
 import { isStaticNotebook } from "@/core/static/static-state";
 import { isWasm } from "@/core/wasm/utils";
 import { renderHTML } from "@/plugins/core/RenderHTML";
-import { sanitizeHtml } from "@/plugins/core/sanitize-html";
 import { copyToClipboard } from "@/utils/copy";
 import { parseHtmlContent } from "@/utils/dom";
 import {
@@ -83,9 +82,7 @@ export const MarimoTracebackOutput = ({
     );
 
   const textTraceback =
-    tracebackFormat === "html"
-      ? parseHtmlContent(sanitizeHtml(traceback))
-      : traceback;
+    tracebackFormat === "html" ? parseHtmlContent(traceback) : traceback;
   const lastTracebackLine = lastLine(textTraceback);
   const aiFeaturesEnabled = useAtomValue(aiFeaturesEnabledAtom);
   const openAiAssistant = useOpenAiAssistant();

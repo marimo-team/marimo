@@ -563,6 +563,51 @@ if __name__ == "__main__":
     assert changed_cell_ids == {"Hbol"}
 
 
+def test_reload_edits_setup_and_inserts_cell(tmp_path: Path) -> None:
+    def notebook(comment: str, greeting: str, extra_cell: str = "") -> str:
+        return f"""import marimo
+app = marimo.App()
+
+with app.setup:
+    # {comment}
+    import marimo as mo
+    GREETING = "{greeting}"
+
+@app.cell
+def _():
+    first = 1
+    return (first,)
+
+{extra_cell}
+@app.cell
+def _(first):
+    mo.md(f"last cell sees {{first}}")
+    return
+"""
+
+    path = tmp_path / "app.py"
+    path.write_text(notebook("Shared names.", "hello"))
+    manager = AppFileManager(path)
+    cells = manager.app.cell_manager
+    setup, first_id, last_id = cells.cell_ids()
+    assert setup == "setup"
+
+    extra_cell = """@app.cell
+def _(first):
+    mo.md(f"new cell sees {first}")
+    return
+"""
+    path.write_text(notebook("Names every cell reads.", "hi", extra_cell))
+    _, changed = manager.reload()
+
+    codes = cells.code_lookup()
+    assert 'GREETING = "hi"' in codes[setup]
+    (inserted,) = changed - {setup}
+    assert list(cells.cell_ids()) == [setup, first_id, inserted, last_id]
+    assert "new cell sees" in codes[inserted]
+    assert changed == {setup, inserted}
+
+
 def test_reload_updates_new_cell(tmp_path: Path) -> None:
     """Test that reload() updates the file contents correctly."""
 

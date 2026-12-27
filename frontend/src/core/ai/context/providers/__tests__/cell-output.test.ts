@@ -1,6 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Mocks } from "@/__mocks__/common";
 import { cellId } from "@/__tests__/branded";
 
@@ -140,6 +140,18 @@ describe("CellOutputContextProvider", () => {
       const textItem = items.find((item) => item.data.cellId === "cell1");
 
       expect(textItem?.data.cellOutput.processedContent).toBe("hello world");
+    });
+
+    it("extracts text content from HTML", () => {
+      MockExecutions.seed(mockStore, [
+        MockExecutions.shown("cell1", {
+          mimetype: "text/html",
+          data: "<p>Hello <strong>world</strong>!</p>",
+        }),
+      ]);
+
+      const [item] = provider.getItems();
+      expect(item?.data.cellOutput.processedContent).toBe("Hello world!");
     });
 
     it("should mark media items for download when no direct URL available", () => {
@@ -341,79 +353,6 @@ describe("Cell output utility functions", () => {
 
         expect(items[0]?.data.cellOutput.outputType).toBe(testCase.expected);
       }
-    });
-  });
-
-  describe("HTML content parsing", () => {
-    let provider: CellOutputContextProvider;
-    let mockStore: JotaiStore;
-    let originalCreateElement: typeof document.createElement;
-
-    beforeEach(() => {
-      // Save original createElement
-      originalCreateElement = document.createElement;
-
-      // Mock DOM methods for HTML parsing
-      const mockDiv = {
-        innerHTML: "",
-        textContent: "",
-        innerText: "",
-      };
-
-      global.document = {
-        createElement: vi.fn().mockReturnValue(mockDiv),
-      } as unknown as Document;
-
-      const mockNotebook = {
-        cellIds: [],
-        cellData: {},
-        cellRuntime: {},
-      } as unknown as NotebookFixture;
-
-      mockStore = createMockStore(mockNotebook);
-      provider = new CellOutputContextProvider(mockStore);
-    });
-
-    afterEach(() => {
-      // Restore original createElement to prevent mock pollution
-      if (originalCreateElement) {
-        document.createElement = originalCreateElement;
-      }
-    });
-
-    it("should extract text content from HTML", () => {
-      const htmlContent = "<p>Hello <strong>world</strong>!</p>";
-
-      // Mock the DOM parsing result
-      const mockDiv = {
-        innerHTML: "",
-        textContent: "Hello world!",
-        innerText: "Hello world!",
-      };
-
-      (
-        global.document.createElement as ReturnType<typeof vi.fn>
-      ).mockReturnValue(mockDiv);
-
-      mockStore = createMockStore({
-        cellIds: ["test"],
-        cellData: {
-          test: { id: "test", name: "", code: "" },
-        },
-        cellRuntime: {
-          test: {
-            output: {
-              mimetype: "text/html",
-              data: htmlContent,
-            } as OutputMessage,
-          },
-        },
-      } as unknown as NotebookState);
-
-      provider = new CellOutputContextProvider(mockStore);
-      const items = provider.getItems();
-
-      expect(items[0]?.data.cellOutput.processedContent).toBe("Hello world!");
     });
   });
 

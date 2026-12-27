@@ -8,6 +8,7 @@ from typing import Final
 from urllib.parse import urlparse
 
 _CUSTOM_MIME_TYPES: Final[dict[str, str]] = {
+    ".parquet": "application/vnd.apache.parquet",
     ".toml": "application/toml",
 }
 

@@ -18,16 +18,15 @@ def _needs_trailing_blank_line(mod: ast.Module, code: str) -> bool:
     if not mod.body:
         return False
     last_stmt = mod.body[-1]
-    code_lines = code.rstrip().count("\n") + 1
     if isinstance(last_stmt, (ast.Import, ast.ImportFrom)):
-        return last_stmt.end_lineno == code_lines
+        return last_stmt.end_lineno == len(split_source_lines(code.rstrip()))
     return any(
         isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
         and node.end_lineno == last_stmt.end_lineno
         and all(
             not line.strip()
             or len(line) - len(line.lstrip()) > node.col_offset
-            for line in code.splitlines()[node.end_lineno :]
+            for line in split_source_lines(code)[node.end_lineno :]
         )
         for node in ast.walk(last_stmt)
     )

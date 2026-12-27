@@ -62,6 +62,7 @@ import {
 } from "./schema";
 import type { ColumnDataTypes } from "./types";
 import { getEffectiveColumns } from "./utils/getEffectiveColumns";
+import { getSchemaForOperator, isConditionValueValid } from "./utils/operators";
 
 export interface TransformPanelHandle {
   submit: () => void;
@@ -92,28 +93,55 @@ export const TransformPanel: React.FC<Props> = ({
   lazy,
   ref,
 }) => {
+  const schema = useMemo(
+    () =>
+      TransformationsSchema.transform((values, ctx) => {
+        values.transforms.forEach((transform, index) => {
+          if (transform.type !== "filter_rows") {
+            return;
+          }
+          const types = getEffectiveColumns(columns, columnTypesPerStep, index);
+          transform.where = transform.where.filter((condition, row) => {
+            const dtype = types.get(condition.column_id);
+            if (dtype !== "decimal") {
+              return isConditionValueValid(condition.operator, condition.value);
+            }
+            // Validate decimal text before any numeric coercion can discard it.
+            const [operand] = getSchemaForOperator(dtype, condition.operator);
+            const result = operand?.safeParse(condition.value);
+            if (result && !result.success) {
+              // Range bounds have separate inputs. Membership uses one selector.
+              const paths =
+                condition.operator === "between"
+                  ? result.error.issues.map((issue) => issue.path)
+                  : [[]];
+              for (const path of paths) {
+                ctx.addIssue({
+                  code: "custom",
+                  path: ["transforms", index, "where", row, "value", ...path],
+                  message: "Enter a decimal number.",
+                });
+              }
+            }
+            return true;
+          });
+        });
+        return values;
+      }),
+    [columns, columnTypesPerStep],
+  );
   const form = useForm<z.infer<typeof TransformationsSchema>>({
-    resolver: zodResolver(TransformationsSchema),
+    resolver: zodResolver(schema),
     defaultValues: initialValue,
     mode: "onChange",
     reValidateMode: "onChange",
   });
   const { handleSubmit, watch, control, formState } = form;
 
-  const onSubmit = useEvent((values: z.infer<typeof TransformationsSchema>) => {
-    onChange(values);
-  });
-
-  const onInvalidSubmit = useEvent(
-    (values: z.infer<typeof TransformationsSchema>) => {
-      onInvalidChange(values);
-    },
-  );
-
   const handleApply = useEvent(() => {
     handleSubmit(
       (values) => {
-        onSubmit(values);
+        onChange(values);
         // Reset dirty state by setting current values as new default
         // Use keepValues to avoid re-initializing field arrays
         if (lazy) {
@@ -121,7 +149,7 @@ export const TransformPanel: React.FC<Props> = ({
         }
       },
       () => {
-        onInvalidSubmit(form.getValues());
+        onInvalidChange(form.getValues());
       },
     )();
   });
@@ -130,7 +158,7 @@ export const TransformPanel: React.FC<Props> = ({
     return {
       submit: handleApply,
     };
-  }, []);
+  }, [handleApply]);
 
   useEffect(() => {
     // If lazy, do not auto-submit on input changes
@@ -164,7 +192,15 @@ export const TransformPanel: React.FC<Props> = ({
 
   const effectiveColumns = useMemo(() => {
     return getEffectiveColumns(columns, columnTypesPerStep, selectedTransform);
-  }, [columns, transforms, selectedTransform]);
+  }, [columns, columnTypesPerStep, selectedTransform]);
+
+  const fetchColumnValues = useEvent((req: { column: string }) => {
+    // Suggestions come from the original dataframe and can trigger a query.
+    if (lazy || selectedTransform !== 0) {
+      return Promise.resolve({ values: [], too_many_values: false });
+    }
+    return getColumnValues(req);
+  });
 
   const handleAddTransform = (transform: z.ZodType) => {
     const next: TransformType = getDefaults(
@@ -177,7 +213,7 @@ export const TransformPanel: React.FC<Props> = ({
 
   return (
     <ColumnInfoContext value={effectiveColumns}>
-      <ColumnFetchValuesContext value={getColumnValues}>
+      <ColumnFetchValuesContext value={fetchColumnValues}>
         {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Prevent Enter from submitting while using controls in the lazy form. */}
         <form
           onSubmit={(e) => e.preventDefault()}

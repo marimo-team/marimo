@@ -7,6 +7,7 @@ import {
   type GridSelection,
   type Rectangle,
 } from "@glideapps/glide-data-grid";
+import DropdownCellRenderer from "@glideapps/glide-data-grid-cells/dropdown-cell";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -78,14 +79,6 @@ vi.mock("@glideapps/glide-data-grid", async () => {
     },
   };
 });
-
-vi.mock("@glideapps/glide-data-grid-cells", () => ({
-  DropdownCell: {
-    kind: "dropdown-renderer",
-    isMatch: (cell: { data: { kind: string } }) =>
-      cell.data.kind === "dropdown-cell",
-  },
-}));
 
 vi.mock("@/theme/useTheme", () => ({
   useTheme: () => ({ theme: "light" }),
@@ -271,9 +264,7 @@ describe("GlideDataEditor portal", () => {
         allowedValues: ["alice", "bob"],
       },
     });
-    expect(capturedDataEditor.customRenderers).toEqual([
-      { kind: "dropdown-renderer", isMatch: expect.any(Function) },
-    ]);
+    expect(capturedDataEditor.customRenderers).toEqual([DropdownCellRenderer]);
   });
 
   it("emits the selected dropdown value and rejects an invalid empty edit", () => {

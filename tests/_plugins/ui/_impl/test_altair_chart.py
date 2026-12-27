@@ -35,7 +35,7 @@ from tests.conftest import ExecReqProvider
 from tests.mocks import snapshotter
 
 if TYPE_CHECKING:
-    from narwhals.typing import IntoDataFrame, IntoLazyFrame
+    from narwhals.stable.v2.typing import IntoDataFrame, IntoLazyFrame
 
 snapshot = snapshotter(__file__)
 

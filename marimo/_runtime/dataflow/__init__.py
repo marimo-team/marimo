@@ -95,6 +95,7 @@ def get_ancestors_from_cells(
             topology.add_edge(parent, cid)
         for child in children:
             topology.add_edge(cid, child)
+        edges.refresh_catalog_dependencies(cell, topology, definitions)
 
     return transitive_closure(
         topology,

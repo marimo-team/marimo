@@ -12,12 +12,12 @@ import { atom } from "jotai";
 export const islandsInitializedAtom = atom<boolean | string>(false);
 
 /** Pending initial session generations. Null waits for a session to start. */
-export const islandsPendingInitialRunsAtom = atom<ReadonlySet<number> | null>(
+export const islandsPendingSessionsAtom = atom<ReadonlySet<number> | null>(
   new Set<number>(),
 );
 
 export const islandsHydratedAtom = atom(
-  (get) => get(islandsPendingInitialRunsAtom)?.size === 0,
+  (get) => get(islandsPendingSessionsAtom)?.size === 0,
 );
 
 /**

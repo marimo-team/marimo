@@ -56,6 +56,7 @@ export {
   type CellOutcome,
   type CellRunStatus,
   cellExecutionView,
+  isWaitingForInput,
   onlyScratchRunning,
   runningCellIds,
   scratchStatus,

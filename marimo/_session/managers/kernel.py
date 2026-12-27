@@ -17,7 +17,6 @@ from marimo import _loggers
 from marimo._config.config import parse_config
 from marimo._config.settings import GLOBAL_SETTINGS
 from marimo._messaging.types import KernelMessage
-from marimo._output.formatters.formatters import register_formatters
 from marimo._runtime import commands, runtime
 from marimo._session.model import SessionMode
 from marimo._session.queue import ProcessLike
@@ -169,6 +168,10 @@ class KernelManagerImpl(KernelManager):
                 daemon=False,
             )
         else:
+            from marimo._output.formatters.formatters import (
+                register_formatters,
+            )
+
             # We use threads in run mode to minimize memory consumption;
             # launching a process would copy the entire program state,
             # which (as of writing) is around 150MB

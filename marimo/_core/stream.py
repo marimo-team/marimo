@@ -15,6 +15,8 @@ from collections.abc import Callable, Collection, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from itertools import islice
+from typing import get_args
 
 import msgspec
 from msgspec import UNSET
@@ -22,6 +24,11 @@ from msgspec import UNSET
 from marimo._core import protocol
 
 LOGGER = logging.getLogger(__name__)
+
+# Unwrap the generated Annotated types once, before routing any events.
+_CATALOG_EVENTS = get_args(protocol.CatalogStreamEvent)[0]
+_NOTEBOOK_EVENTS = get_args(protocol.NotebookStreamEvent)[0]
+PROTOCOL_KINDS = frozenset(get_args(get_args(protocol.ObjectKind)[0]))
 
 
 def snapshot_event(
@@ -106,27 +113,9 @@ class RoutedEvent:
         if isinstance(self.event, (protocol.ReadyEvent, protocol.ResetEvent)):
             return False
         if notebook_id is None:
-            return isinstance(
-                self.event,
-                (
-                    protocol.HostEvent,
-                    protocol.ProjectEvent,
-                    protocol.ProjectRemovedEvent,
-                    protocol.NotebookEvent,
-                    protocol.NotebookRemovedEvent,
-                    protocol.RuntimeEvent,
-                    protocol.RuntimeRemovedEvent,
-                    protocol.AttachmentEvent,
-                    protocol.AttachmentRemovedEvent,
-                ),
-            )
-        return self.notebook_id == notebook_id and not isinstance(
-            self.event,
-            (
-                protocol.HostEvent,
-                protocol.ProjectEvent,
-                protocol.ProjectRemovedEvent,
-            ),
+            return isinstance(self.event, _CATALOG_EVENTS)
+        return self.notebook_id == notebook_id and isinstance(
+            self.event, (_NOTEBOOK_EVENTS, ExtensionEvent)
         )
 
     def wanted(
@@ -137,8 +126,10 @@ class RoutedEvent:
             return True
         if kinds is not None:
             kind = event_name(self.event)
-            if isinstance(self.event, protocol.events.RemovalEvent):
-                kind = kind.removesuffix(".removed")
+            if kind not in PROTOCOL_KINDS and not isinstance(
+                self.event, ExtensionEvent
+            ):
+                kind = kind.rsplit(".", 1)[0]
             if kind not in kinds:
                 return False
         return run_id is None or self.run_id == run_id
@@ -257,19 +248,10 @@ class Stream(Sink):
         """Return events after `position`, or `None` for a stale or future one."""
         if position == self._last_id:
             return []
-        if position > self._last_id:
+        oldest_cursor = self._last_id - len(self._history)
+        if not oldest_cursor <= position <= self._last_id:
             return None
-        oldest = (
-            self._history[0].position if self._history else self._last_id + 1
-        )
-        assert oldest is not None
-        if position < oldest - 1:
-            return None
-        return [
-            e
-            for e in self._history
-            if e.position is not None and e.position > position
-        ]
+        return list(islice(self._history, position - oldest_cursor, None))
 
     def subscribe(self, listener: Listener) -> Callable[[], None]:
         """Subscribe to future events and return an unsubscribe function.

@@ -21,15 +21,20 @@ def test_guess_custom_mime_type() -> None:
     assert guess_mime_type(Path("pyproject.toml")) == "application/toml"
 
 
+@pytest.mark.parametrize(
+    "system_mime_type", [None, "application/octet-stream"]
+)
 def test_custom_mime_type_does_not_depend_on_system(
     monkeypatch: pytest.MonkeyPatch,
+    system_mime_type: str | None,
 ) -> None:
     monkeypatch.setattr(
         "marimo._utils.mime.mimetypes.guess_type",
-        lambda _path: (None, None),
+        lambda _path: (system_mime_type, None),
     )
 
     assert guess_mime_type("pyproject.toml") == "application/toml"
+    assert guess_mime_type("data.parquet") == "application/vnd.apache.parquet"
 
 
 def test_guess_mime_type_from_url_path() -> None:

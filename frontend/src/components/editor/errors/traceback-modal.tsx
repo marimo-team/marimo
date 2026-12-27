@@ -13,7 +13,7 @@ import {
 import { CopyIcon } from "lucide-react";
 import { toast } from "@/components/ui/use-toast";
 import { renderHTML } from "@/plugins/core/RenderHTML";
-import { sanitizeHtml } from "@/plugins/core/sanitize-html";
+import { sanitizeHtmlToDom } from "@/plugins/core/sanitize-html";
 
 interface TracebackModalProps {
   isOpen: boolean;
@@ -29,12 +29,8 @@ export const TracebackModal: React.FC<TracebackModalProps> = ({
   errorMessage,
 }) => {
   const handleCopy = async () => {
-    // Strip HTML tags for clipboard
-    const tempDiv = document.createElement("div");
-    tempDiv.innerHTML = sanitizeHtml(traceback);
-    const textContent = tempDiv.textContent || tempDiv.innerText || "";
-
     try {
+      const textContent = sanitizeHtmlToDom(traceback).textContent;
       await navigator.clipboard.writeText(textContent);
       toast({
         title: "Copied to clipboard",

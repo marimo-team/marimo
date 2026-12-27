@@ -74,64 +74,16 @@ def get_or_create_user_config_path() -> str:
     return str(config_path)
 
 
-# This operation may be expensive due to searching for a config file up to
-# the home directory.
-# We cache the result to avoid re-searching. It is ok to expect new
-# config files to only be picked up after a restart.
 @lru_cache(maxsize=1)
 def get_user_config_path() -> str | None:
-    """Find path of config file (.marimo.toml).
-
-    Searches from current directory up through all parent directories,
-    then checks home directory, then XDG paths.
-
-    Returns the first config file found, if any.
-
-    May raise an OSError.
-    """
-
-    # we use os.path.realpath to canonicalize paths, just in case
-    # some these functions don't eliminate symlinks on some platforms
-    current_directory = os.path.realpath(os.getcwd())
-    home_expansion = os.path.expanduser("~")
-    home_directory = None
-    if home_expansion != "~":
-        home_directory = os.path.realpath(home_expansion)
-
-    # Track whether we've already checked home during parent traversal
-    checked_home = False
-
-    # Traverse parent directories, stopping at home if under home
-    previous_directory = None
-    search_directory = current_directory
-    while search_directory != previous_directory:
-        previous_directory = search_directory
-        config_path = _check_directory_for_file(
-            search_directory, CONFIG_FILENAME
-        )
-        if config_path is not None:
-            return config_path
-
-        # Stop at home directory if we're under it
-        if search_directory == home_directory:
-            checked_home = True
-            break
-
-        search_directory = os.path.realpath(os.path.dirname(search_directory))
-
-    # Check home directory if not already checked during traversal
-    # (happens when cwd is not under home)
-    if home_directory and not checked_home:
-        config_path = _check_directory_for_file(
-            home_directory, CONFIG_FILENAME
-        )
-        if config_path is not None:
-            return config_path
-
+    """Find the XDG user config, falling back to `~/.marimo.toml`."""
     xdg_config_path = marimo_config_path()
     if xdg_config_path.is_file():
         return str(xdg_config_path)
 
+    home = os.path.expanduser("~")
+    if home != "~":
+        return _check_directory_for_file(home, CONFIG_FILENAME)
     return None
 
 
@@ -139,9 +91,7 @@ def is_trusted_user_config_path(path: str) -> bool:
     """Whether `path` is a genuinely user-owned config location.
 
     Only the XDG config file and `~/.marimo.toml` in the home directory itself
-    are user-owned. `get_user_config_path` also returns the first `.marimo.toml`
-    found walking up from the cwd; such a file lives inside a project/repo and
-    is untrusted origin — an attacker can commit it to a cloned repo.
+    are user-owned. Files inside a project cannot establish trust.
     """
     try:
         real = os.path.realpath(path)

@@ -14,7 +14,7 @@ class FlexibleIndentPreprocessor(preprocessors.Preprocessor):  # type: ignore[mi
 
     # Pattern to match lines that start list items (ordered or unordered)
     # Captures: (indentation, list_marker, trailing_space, content)
-    LIST_PATTERN = re.compile(r"^(\s*)([*+-]|\d+\.)(\s+)(.*)$", re.MULTILINE)
+    LIST_PATTERN = re.compile(r"^(\s*)([*+-]|\d+\.)(\s+)(.*)$", re.DOTALL)
     INDENT_LEVELS = [2, 4]
     BASE_INDENT_SIZE = 4
     FOUR_SPACES = "    "
@@ -131,6 +131,6 @@ class FlexibleIndentExtension(Extension):  # type: ignore[misc]
         md.preprocessors.register(
             FlexibleIndentPreprocessor(md),
             "flexible_indent",
-            # Run early, before breakless_lists and other list processing
-            35,
+            # After fenced code (25) and display math (24), before lists (22).
+            23,
         )

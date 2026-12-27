@@ -1430,6 +1430,7 @@ async def test_sandbox_ignores_configured_venv(
     from marimo._environments.environment import Environment, ProcessPlan
     from marimo._environments.sandbox import BackendAdapter, NotebookSandbox
 
+    monkeypatch.chdir(tmp_path)
     venv_path = Path(sys.prefix) if existing_venv else tmp_path / "missing"
     config = (
         f"[tool.marimo.venv]\npath = {venv_path.as_posix()!r}\n"

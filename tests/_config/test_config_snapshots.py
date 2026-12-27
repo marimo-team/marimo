@@ -18,7 +18,7 @@ from marimo._config import manager as config_module
 from marimo._config.config import DEFAULT_CONFIG
 from marimo._config.manager import (
     EnvVarReader,
-    PyprojectConfigReader,
+    ProjectConfigReader,
     ScriptConfigReader,
     get_default_config_manager,
 )
@@ -769,9 +769,9 @@ def test_discovery_snapshot(config_tree: Path) -> None:
     assert normalized(cases, config_tree) == snapshot(
         {
             "xdg": "<root>/xdg/marimo/marimo.toml",
-            "home": "<root>/home/.marimo.toml",
-            "parent": "<root>/home/project/.marimo.toml",
-            "cwd": "<root>/home/project/nested/.marimo.toml",
+            "home": "<root>/xdg/marimo/marimo.toml",
+            "parent": "<root>/xdg/marimo/marimo.toml",
+            "cwd": "<root>/xdg/marimo/marimo.toml",
         }
     )
 
@@ -950,7 +950,7 @@ def test_invalid_and_missing_inputs_snapshot(config_tree: Path) -> None:
         pyproject = project / "pyproject.toml"
         if contents is not None:
             pyproject.write_text(contents, encoding="utf-8")
-        cases[name] = PyprojectConfigReader(str(project)).read()
+        cases[name] = ProjectConfigReader(str(project)).read()
     for name, contents in [
         ("missing_script", None),
         ("no_metadata", "import marimo\n"),
@@ -1013,7 +1013,7 @@ def test_trust_origins_snapshot(config_tree: Path) -> None:
     cases: dict[str, Any] = {}
     for name, path in [
         ("home", home_config),
-        ("workspace", project / ".marimo.toml"),
+        ("workspace", project / "marimo.toml"),
     ]:
         path.write_text(settings, encoding="utf-8")
         get_user_config_path.cache_clear()
@@ -1026,11 +1026,12 @@ def test_trust_origins_snapshot(config_tree: Path) -> None:
             "signing": config.get("signing"),
             "cache": config.get("cache"),
         }
+    (project / "marimo.toml").unlink()
     project_file = project / "pyproject.toml"
     project_file.write_text(
         settings.replace("[", "[tool.marimo."), encoding="utf-8"
     )
-    cases["pyproject"] = PyprojectConfigReader(str(project_file)).read()
+    cases["pyproject"] = ProjectConfigReader(str(project_file)).read()
     assert cases == snapshot(
         {
             "home": {
@@ -1045,11 +1046,14 @@ def test_trust_origins_snapshot(config_tree: Path) -> None:
                 },
             },
             "workspace": {
-                "signing": {"trusted_signers": {}, "private_key_path": None},
+                "signing": {
+                    "trusted_signers": {"example": "owner"},
+                    "private_key_path": "identity.key",
+                },
                 "cache": {
                     "loader": "lazy",
-                    "store": None,
-                    "verification": "off",
+                    "store": "disk",
+                    "verification": "strict",
                 },
             },
             "pyproject": {
@@ -1839,9 +1843,9 @@ def test_trust_boundary_matrix_snapshot(
 
     capture("xdg", xdg, TRUST_PROBE)
     capture("home", home / ".marimo.toml", TRUST_PROBE)
-    capture("workspace_cwd", project / ".marimo.toml", TRUST_PROBE)
+    capture("workspace_cwd", project / "marimo.toml", TRUST_PROBE)
     monkeypatch.chdir(nested)
-    capture("workspace_parent", project / ".marimo.toml", TRUST_PROBE)
+    capture("workspace_parent", project / "marimo.toml", TRUST_PROBE)
     monkeypatch.chdir(project)
     capture("pyproject", project / "pyproject.toml", tool_probe, project)
     write_script(notebook, "")
@@ -1861,7 +1865,6 @@ def test_trust_boundary_matrix_snapshot(
                 "signing.private_key_path",
                 "signing.trusted_signers",
                 "cache.verification",
-                "cache.store",
             ],
             "workspace_parent": [
                 "server.token_password",
@@ -1869,7 +1872,6 @@ def test_trust_boundary_matrix_snapshot(
                 "signing.private_key_path",
                 "signing.trusted_signers",
                 "cache.verification",
-                "cache.store",
             ],
             "pyproject": [
                 "server.token_password",

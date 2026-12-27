@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import csv
+import datetime
 import io
 import json
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 from unittest.mock import Mock, patch
 
@@ -15,6 +17,8 @@ from marimo._plugins.ui._impl.dataframes.dataframe import (
     ColumnNotFound,
     GetColumnValuesArgs,
     GetColumnValuesResponse,
+    GetDataFrameError,
+    GetDataFrameResponse,
 )
 from marimo._plugins.ui._impl.table import (
     DownloadAsArgs,
@@ -49,6 +53,204 @@ if HAS_DEPS:
 else:
     pd = Mock()
     pl = Mock()
+
+
+def test_decimal_filter_inputs() -> None:
+    pandas = pytest.importorskip("pandas")
+    texts = ["1.12345678901234567", "1.12345678901234568"]
+    df = pandas.DataFrame({"amount": [Decimal(s) for s in texts]})
+    widget = ui.dataframe(df)
+    response = widget._get_dataframe(EmptyArgs())
+    assert response.column_types_per_step == [
+        [("amount", ("number", "Decimal"))]
+    ]
+    choices = widget._get_column_values(GetColumnValuesArgs(column="amount"))
+    assert choices.values == texts
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [([], [0]), ([0], []), ([0.5], []), ([0] * 101, []), ([None] * 101, [0])],
+    ids=[
+        "decimal-first",
+        "integer-first",
+        "float-first",
+        "late-decimal",
+        "leading-nulls",
+    ],
+)
+def test_pandas_object_decimal_filter(
+    before: list[float | None], after: list[float]
+) -> None:
+    pandas = pytest.importorskip("pandas")
+    value = "1.12345678901234567"
+    df = pandas.DataFrame({"amount": [*before, Decimal(value), *after]})
+    widget = ui.dataframe(df)
+    widget._update(
+        {
+            "transforms": [
+                {
+                    "type": "filter_rows",
+                    "operation": "keep_rows",
+                    "where": [
+                        {
+                            "column_id": "amount",
+                            "operator": "==",
+                            "value": value,
+                        }
+                    ],
+                }
+            ]
+        }
+    )
+    assert isinstance(widget.value, pandas.DataFrame)
+    expected = df.iloc[[len(before)]]
+    pandas.testing.assert_frame_equal(widget.value, expected)
+    response = widget._get_dataframe(EmptyArgs())
+    assert response.column_types_per_step[0] == [
+        ("amount", ("number", "Decimal"))
+    ]
+    assert response.python_code is not None
+    namespace = {"df": df}
+    exec(response.python_code, namespace)
+    pandas.testing.assert_frame_equal(namespace["df_next"], expected)
+
+
+def test_pandas_decimal_filter_requires_numeric_values() -> None:
+    pandas = pytest.importorskip("pandas")
+    df = pandas.DataFrame(
+        {
+            "mixed": [Decimal("1.99"), "1.99"],
+            "numbers": pandas.Series([0, 1.99], dtype=object),
+        }
+    )
+    fields = (
+        ui.dataframe(df)._get_dataframe(EmptyArgs()).column_types_per_step[0]
+    )
+    assert all(external_type != "Decimal" for _, (_, external_type) in fields)
+
+
+@pytest.mark.parametrize("backend", ["pyarrow", "duckdb"])
+def test_copy_code_filter_before_select(backend: str) -> None:
+    pa = pytest.importorskip("pyarrow")
+    df = pa.table(
+        {"id": [1, 2], "day": [datetime.date(2026, 1, i) for i in (1, 2)]}
+    )
+    if backend == "duckdb":
+        df = pytest.importorskip("duckdb").from_arrow(df)
+    subject = ui.dataframe(df)
+    date_filter = {
+        "type": "filter_rows",
+        "operation": "keep_rows",
+        "where": [
+            {
+                "type": "condition",
+                "column_id": "day",
+                "operator": "==",
+                "value": "2026-01-02",
+            }
+        ],
+    }
+    subject._update({"transforms": [date_filter]})
+    select = {"type": "select_columns", "column_ids": ["id"]}
+    id_filter = {
+        "type": "filter_rows",
+        "operation": "keep_rows",
+        "where": [
+            {
+                "type": "condition",
+                "column_id": "id",
+                "operator": ">",
+                "value": 0,
+            }
+        ],
+    }
+    subject._update({"transforms": [date_filter, select, id_filter]})
+    code = subject._get_dataframe(EmptyArgs()).python_code
+    assert code is not None
+    namespace = {"df": df}
+    exec(code, namespace)
+    actual = nw.from_native(namespace["df_next"]).lazy().collect()
+    expected = nw.from_native(subject.value).lazy().collect()
+    assert (
+        actual.to_dict(as_series=False)
+        == expected.to_dict(as_series=False)
+        == {"id": [2]}
+    )
+
+
+@pytest.mark.parametrize("keep", ["first", "last"])
+def test_ibis_preview_after_filter_and_unique(keep: str) -> None:
+    ibis = pytest.importorskip("ibis")
+    pytest.importorskip("duckdb")
+    df = ibis.memtable({"x": [1, 2, 2, 3]})
+    subject = ui.dataframe(df)
+    subject._update(
+        {
+            "transforms": [
+                {
+                    "type": "filter_rows",
+                    "operation": "keep_rows",
+                    "where": [
+                        {
+                            "type": "condition",
+                            "column_id": "x",
+                            "operator": ">",
+                            "value": 1,
+                        }
+                    ],
+                },
+                {"type": "unique", "column_ids": ["x"], "keep": keep},
+            ]
+        }
+    )
+    response = subject._get_dataframe(EmptyArgs())
+    assert sorted(row["x"] for row in json.loads(response.url)) == [2, 3]
+    assert response.python_code is not None
+    namespace = {"df": df}
+    exec(response.python_code, namespace)
+    assert sorted(namespace["df_next"].execute()["x"]) == [2, 3]
+
+
+@pytest.mark.parametrize("backend", ["pyarrow", "duckdb"])
+@pytest.mark.parametrize("unsupported", ["predicate", "sort"])
+def test_unsupported_pipeline_hides_copy_code(
+    backend: str, unsupported: str
+) -> None:
+    pa = pytest.importorskip("pyarrow")
+    df = pa.table({"x": [0, 1, 2], "name": ["a", None, "c"]})
+    if backend == "duckdb":
+        df = pytest.importorskip("duckdb").from_arrow(df)
+    subject = ui.dataframe(df)
+    conditions = [
+        {"type": "condition", "column_id": "x", "operator": ">", "value": 0}
+    ]
+    transforms = [
+        {"type": "filter_rows", "operation": "keep_rows", "where": conditions}
+    ]
+    if unsupported == "predicate":
+        conditions.append(
+            {
+                "type": "condition",
+                "column_id": "name",
+                "operator": "is_not_null",
+            }
+        )
+    else:
+        transforms.append(
+            {
+                "type": "sort_column",
+                "column_id": "x",
+                "ascending": True,
+                "na_position": "last",
+            }
+        )
+    subject._update({"transforms": transforms})
+    response = subject._get_dataframe(EmptyArgs())
+    assert [row["x"] for row in json.loads(response.url)] == (
+        [2] if unsupported == "predicate" else [1, 2]
+    )
+    assert response.python_code is None
 
 
 def df_length(df: IntoDataFrame | IntoLazyFrame) -> int:
@@ -133,6 +335,57 @@ def test_dataframe_downloads_transformed_geometry_as_complete_text(
         assert type(source) is pd.DataFrame
         assert not hasattr(source["geometry"], "to_wkt")
     pd.testing.assert_frame_equal(source, original)
+
+
+@pytest.mark.parametrize("backend", ["polars", "duckdb", "ibis"])
+def test_lazy_filter_choices(
+    backend: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = {
+        "few values": ["b", None, "a", None] * 250,
+        "at_limit": [i // 2 for i in range(1000)],
+        "over_limit": [str(i // 2) for i in range(999)] + [None],
+        "many": range(1000),
+    }
+    if backend == "polars":
+        df = pytest.importorskip("polars").LazyFrame(data)
+    elif backend == "duckdb":
+        duckdb = pytest.importorskip("duckdb")
+        df = duckdb.from_arrow(pytest.importorskip("pyarrow").table(data))
+    else:
+        pytest.importorskip("duckdb")
+        df = pytest.importorskip("ibis").memtable(data)
+
+    subject = ui.dataframe(df)
+    collected: list[tuple[int, int]] = []
+    collect = nw.LazyFrame.collect
+
+    def track_collect(
+        frame: nw.LazyFrame[Any], *args: Any, **kwargs: Any
+    ) -> nw.DataFrame[Any]:
+        result = collect(frame, *args, **kwargs)
+        collected.append(result.shape)
+        return result
+
+    monkeypatch.setattr(nw.LazyFrame, "collect", track_collect)
+    assert subject._get_column_values(
+        GetColumnValuesArgs(column="few values")
+    ) == GetColumnValuesResponse(
+        values=[None, "a", "b"], too_many_values=False
+    )
+    assert subject._get_column_values(
+        GetColumnValuesArgs(column="at_limit")
+    ) == GetColumnValuesResponse(
+        values=sorted(range(500), key=str), too_many_values=False
+    )
+    for column in ("over_limit", "many"):
+        assert subject._get_column_values(
+            GetColumnValuesArgs(column=column)
+        ) == GetColumnValuesResponse(values=[], too_many_values=True)
+    assert collected == [(3, 1), (500, 1), (501, 1), (501, 1)]
+
+    all_values = subject._manager.get_unique_column_values("many")
+    assert sorted(all_values) == list(range(1000))
 
 
 @pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")
@@ -718,6 +971,46 @@ class TestDataframes:
         assert type(subject.value) is type(df)
 
     @staticmethod
+    def test_dataframe_history_after_failed_append() -> None:
+        df = pd.DataFrame({"a": [2, 1]})
+        subject = ui.dataframe(df)
+
+        def update(*steps: dict[str, Any]) -> GetDataFrameResponse:
+            subject._update({"transforms": list(steps)})
+            return subject._get_dataframe(EmptyArgs())
+
+        initial = subject._get_dataframe(EmptyArgs())
+        rename = {
+            "type": "rename_column",
+            "column_id": "a",
+            "new_column_id": "b",
+        }
+        renamed = update(rename)
+        assert renamed.python_code != initial.python_code
+
+        with pytest.raises(GetDataFrameError):
+            update(
+                rename,
+                {**rename, "column_id": "b", "new_column_id": "c"},
+                {"type": "select_columns", "column_ids": ["b"]},
+            )
+
+        recovered = update(rename)
+        pd.testing.assert_frame_equal(
+            subject.value, df.rename(columns={"a": "b"})
+        )
+        assert [step[0][0] for step in recovered.column_types_per_step] == [
+            "a",
+            "b",
+        ]
+        assert recovered.python_code == renamed.python_code
+
+        reset = update()
+        pd.testing.assert_frame_equal(subject.value, df)
+        assert reset.column_types_per_step == initial.column_types_per_step
+        assert reset.python_code == initial.python_code
+
+    @staticmethod
     @pytest.mark.skipif(not HAS_POLARS, reason="Polars not installed")
     def test_polars_groupby_alias() -> None:
         """Test that group by operations use original column names correctly."""
@@ -754,10 +1047,8 @@ class TestDataframes:
             aggregation_column_ids=["age"],
         )
         transformations = Transformations([transform])
-        transformed_df, field_types_at_steps = transform_container.apply(
-            transformations
-        )
-        assert len(field_types_at_steps) == 2  # original + 1 transform
+        transformed_df = transform_container.apply(transformations)
+        assert len(transform_container.column_types_per_step) == 2
 
         # Verify the transformed DataFrame
         df = transformed_df.collect().to_native()
@@ -844,10 +1135,8 @@ class TestDataframes:
         )
 
         transformations = Transformations([transform_grp, transform_sort])
-        transformed_df, field_types_at_steps = transform_container.apply(
-            transformations
-        )
-        assert len(field_types_at_steps) == 3  # original + 2 transforms
+        transformed_df = transform_container.apply(transformations)
+        assert len(transform_container.column_types_per_step) == 3
 
         # from Ibis to Polars
         transformed_df = transformed_df.collect().to_polars()
@@ -884,8 +1173,8 @@ class TestDataframes:
             transform_grp,
         )
         assert (
-            'df.group_by(["group"]).aggregate(**{"age_max" : df["age"].max()})'
-            in code
+            'df.drop_null(["group"]).group_by(["group"])'
+            '.aggregate(**{"age_max" : df["age"].max()})' in code
         )
 
 

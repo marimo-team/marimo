@@ -8,11 +8,7 @@ import {
   type ColumnId,
   NUMPY_DTYPES,
 } from "@/plugins/impl/data-frames/types";
-import {
-  ALL_OPERATORS,
-  isConditionValueValid,
-  type OperatorType,
-} from "./utils/operators";
+import { ALL_OPERATORS, type OperatorType } from "./utils/operators";
 
 export const columnToFieldTypesSchema = z.array(
   z.tuple([
@@ -128,12 +124,7 @@ const FilterRowsTransformSchema = z.object({
         type: "condition" as const,
         negate: false,
       },
-    ])
-    .transform((value) =>
-      value.filter((condition) =>
-        isConditionValueValid(condition.operator, condition.value),
-      ),
-    ),
+    ]),
 });
 
 const GroupByTransformSchema = z

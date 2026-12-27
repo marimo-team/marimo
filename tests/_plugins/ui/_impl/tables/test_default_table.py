@@ -1200,6 +1200,18 @@ class TestHeterogeneousRowData(unittest.TestCase):
     def test_get_column_names_empty_dict_rows(self) -> None:
         assert DefaultTableManager([{}, {}]).get_column_names() == []
 
+    def test_csv_includes_keys_past_preview(self) -> None:
+        mgr = DefaultTableManager([{"a": 1}] * 1000 + [{"b": 2}])
+        assert mgr.get_column_names() == ["a"]
+        lines = mgr.to_csv_str().splitlines()
+        assert lines[0] == "a,b"
+        assert lines[-1] == ",2"
+
+    def test_drop_columns_preserves_keys_past_preview(self) -> None:
+        mgr = DefaultTableManager([{"a": 1}] * 1000 + [{"a": 2, "b": 3}])
+        assert mgr.drop_columns(["a"]).data[-1] == {"b": 3}
+        assert mgr.select_columns(["a"]).data[-1] == {"a": 2}
+
     def test_to_csv_str_includes_all_columns(self) -> None:
         mgr = DefaultTableManager([{"a": 1}, {"a": 2, "b": 3}])
         assert mgr.to_csv_str() == "a,b\n1,\n2,3\n"

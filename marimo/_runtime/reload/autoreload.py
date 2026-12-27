@@ -145,15 +145,50 @@ def modules_imported_by_cell(
     return modules
 
 
+class _ImportFinder(modulefinder.ModuleFinder):
+    def __init__(self, excludes: set[str]) -> None:
+        super().__init__(excludes=excludes)
+        self.explicit_imports: set[str] = set()
+
+    def _safe_import_hook(
+        self,
+        name: str,
+        caller: modulefinder.Module | None,
+        fromlist: list[str] | None,
+        level: int = -1,
+    ) -> None:
+        # ModuleFinder.modules also includes parents loaded implicitly for
+        # dotted imports. Record the requested names before that distinction
+        # is lost, including "from pkg import child".
+        super()._safe_import_hook(name, caller, fromlist, level)  # type: ignore[misc]
+        if level > 0:
+            try:
+                parent = self.determine_parent(caller, level)
+            except ImportError:
+                return
+            if parent is not None:
+                name = f"{parent.__name__}.{name}"  # type: ignore[attr-defined]
+        if fromlist:
+            self.explicit_imports.update(f"{name}.{item}" for item in fromlist)
+        else:
+            self.explicit_imports.add(name)
+
+
+@dataclass(frozen=True)
+class ModuleDependency:
+    filename: str | None
+    explicit: bool
+
+
 class ModuleDependencyFinder:
     def __init__(self) -> None:
         # __file__ ->
-        self._module_dependencies: dict[str, dict[str, types.ModuleType]] = {}
+        self._module_dependencies: dict[str, dict[str, ModuleDependency]] = {}
         self._failed_module_filenames: set[str] = set()
 
     def find_dependencies(
         self, module: types.ModuleType, excludes: set[str]
-    ) -> dict[str, types.ModuleType]:
+    ) -> dict[str, ModuleDependency]:
         if not hasattr(module, "__file__") or module.__file__ is None:
             return {}
 
@@ -164,7 +199,7 @@ class ModuleDependencyFinder:
         if file in self._module_dependencies:
             return self._module_dependencies[file]
 
-        finder = modulefinder.ModuleFinder(excludes=excludes)
+        finder = _ImportFinder(excludes=excludes)
         try:
             with warnings.catch_warnings():
                 # We temporarily ignore warnings to avoid spamming the console,
@@ -182,9 +217,15 @@ class ModuleDependencyFinder:
             self._failed_module_filenames.add(file)
             return {}
         else:
-            # False positives
-            self._module_dependencies[file] = finder.modules  # type: ignore[assignment]
-            return finder.modules  # type: ignore[return-value]
+            dependencies = {
+                name: ModuleDependency(
+                    filename=getattr(found, "__file__", None),
+                    explicit=name in finder.explicit_imports,
+                )
+                for name, found in finder.modules.items()
+            }
+            self._module_dependencies[file] = dependencies
+            return dependencies
 
     def cached(self, module: types.ModuleType) -> bool:
         if not hasattr(module, "__file__") or module.__file__ is None:
@@ -194,8 +235,15 @@ class ModuleDependencyFinder:
 
     def evict_from_cache(self, module: types.ModuleType) -> None:
         file = module.__file__
-        if file in self._module_dependencies:
-            del self._module_dependencies[file]
+        if file is None:
+            return
+        # Each scan includes transitive imports. Editing a dependency can
+        # change which packages the importer depends on.
+        for root, dependencies in list(self._module_dependencies.items()):
+            if root == file or any(
+                dep.filename == file for dep in dependencies.values()
+            ):
+                del self._module_dependencies[root]
 
 
 class ModuleReloader:
@@ -467,7 +515,7 @@ class ModuleReloader:
 
     def get_module_dependencies(
         self, module: types.ModuleType, excludes: set[str]
-    ) -> dict[str, types.ModuleType]:
+    ) -> dict[str, ModuleDependency]:
         return self._module_dependency_finder.find_dependencies(
             module, excludes
         )

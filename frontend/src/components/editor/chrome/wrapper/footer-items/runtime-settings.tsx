@@ -28,48 +28,28 @@ import { FooterItem } from "../footer-item";
 
 export const RuntimeSettings: React.FC = () => {
   const { saveUserConfig } = useRequestClient();
-  const [config, setUserConfig] = useResolvedMarimoConfig();
+  const [config] = useResolvedMarimoConfig();
 
   const handleStartupToggle = async (checked: boolean) => {
     // Send only the changed portion to avoid overwriting other config values
-    await saveUserConfig({
-      config: { runtime: { auto_instantiate: checked } },
-    }).then(() => {
-      // Update local state with merged config
-      setUserConfig((prev) => ({
-        ...prev,
-        runtime: { ...prev.runtime, auto_instantiate: checked },
-      }));
-    });
+    await saveUserConfig([
+      { path: ["runtime", "auto_instantiate"], value: checked },
+    ]);
   };
 
   const handleCellChangeToggle = async (checked: boolean) => {
     const onCellChange = checked ? "autorun" : "lazy";
     // Send only the changed portion to avoid overwriting other config values
-    await saveUserConfig({
-      config: { runtime: { on_cell_change: onCellChange } },
-    }).then(() => {
-      // Update local state with merged config
-      setUserConfig((prev) => ({
-        ...prev,
-        runtime: { ...prev.runtime, on_cell_change: onCellChange },
-      }));
-    });
+    await saveUserConfig([
+      { path: ["runtime", "on_cell_change"], value: onCellChange },
+    ]);
   };
 
   const handleModuleReloadChange = async (
     option: "off" | "lazy" | "autorun",
   ) => {
     // Send only the changed portion to avoid overwriting other config values
-    await saveUserConfig({
-      config: { runtime: { auto_reload: option } },
-    }).then(() => {
-      // Update local state with merged config
-      setUserConfig((prev) => ({
-        ...prev,
-        runtime: { ...prev.runtime, auto_reload: option },
-      }));
-    });
+    await saveUserConfig([{ path: ["runtime", "auto_reload"], value: option }]);
   };
 
   // Check if all reactivity is disabled

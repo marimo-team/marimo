@@ -21,14 +21,32 @@ export interface DuplicateShortcutsResult {
   getDuplicatesFor: (action: HotkeyAction) => HotkeyAction[];
 }
 
-/**
- * Normalizes a keyboard shortcut key for comparison.
- * - Converts to lowercase
- * - Replaces + with - for consistent comparison
- * - Trims whitespace
- */
+// Match the recorder's modifier order without changing the actual binding.
+const MODIFIER_ORDER = [
+  "cmd",
+  "command",
+  "meta",
+  "mod",
+  "ctrl",
+  "control",
+  "alt",
+  "option",
+  "shift",
+];
+
 export function normalizeShortcutKey(key: string): string {
-  return key.toLowerCase().replaceAll("+", "-").trim();
+  // A trailing + or - is the key itself.
+  const modifiers = key
+    .trim()
+    .toLowerCase()
+    .split(/[-+](?!$)/);
+  const baseKey = modifiers.pop();
+  if (modifiers.every((part) => MODIFIER_ORDER.includes(part))) {
+    modifiers.sort(
+      (a, b) => MODIFIER_ORDER.indexOf(a) - MODIFIER_ORDER.indexOf(b),
+    );
+  }
+  return [...modifiers, baseKey].join("-");
 }
 
 /**

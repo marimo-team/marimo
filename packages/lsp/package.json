@@ -17,7 +17,6 @@
     "@types/minimist": "^1.2.5",
     "@types/node": "^24.19.2",
     "@types/ws": "^8.18.2",
-    "jsonrpc-ws-proxy": "^0.0.5",
     "minimist": "^1.2.8",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",

@@ -75,6 +75,17 @@ class _CatalogSchema:
     path: tuple[str, ...]
 
 
+def _unique_columns(
+    relation: duckdb.DuckDBPyRelation,
+) -> duckdb.DuckDBPyRelation:
+    columns = relation.columns
+    if len(columns) == len(set(columns)):
+        return relation
+    # Polars rejects duplicate column names, which can arise from SELECT * joins.
+    # Projecting the relation lets DuckDB disambiguate them (id, id_1, ...).
+    return relation.project("*")
+
+
 class DuckDBEngine(SQLConnection[Optional["duckdb.DuckDBPyConnection"]]):
     """DuckDB SQL engine."""
 
@@ -136,7 +147,7 @@ class DuckDBEngine(SQLConnection[Optional["duckdb.DuckDBPyConnection"]]):
 
             # Use the Arrow PyCapsule interface (pl.DataFrame(relation))
             # instead of relation.pl() so that pyarrow is not required.
-            return pl.DataFrame(relation)
+            return pl.DataFrame(_unique_columns(relation))
 
         def to_lazy_polars() -> pl.LazyFrame:
             # `lazy=True` requires DuckDB >= 1.4 and pyarrow. Fall back to the
@@ -146,7 +157,9 @@ class DuckDBEngine(SQLConnection[Optional["duckdb.DuckDBPyConnection"]]):
             import polars as pl
 
             try:
-                result: object = relation.pl(batch_size=100_000, lazy=True)
+                result: object = _unique_columns(relation).pl(
+                    batch_size=100_000, lazy=True
+                )
             except (TypeError, ImportError, ModuleNotFoundError):
                 return to_polars().lazy()
             if isinstance(result, pl.LazyFrame):

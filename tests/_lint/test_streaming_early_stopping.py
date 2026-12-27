@@ -3,8 +3,10 @@
 
 import asyncio
 
+import pytest
+
 from marimo._ast.parse import parse_notebook
-from marimo._lint.context import LintContext
+from marimo._lint.context import LintContext, RuleContext
 from marimo._lint.diagnostic import Diagnostic, Severity
 from marimo._lint.rule_engine import EarlyStoppingConfig, RuleEngine
 from marimo._lint.rules.base import LintRule
@@ -242,6 +244,35 @@ class TestStreamingRuleEngine:
 
     def setup_method(self):
         self.notebook = parse_notebook("import marimo\napp = marimo.App()")
+
+    async def test_rule_failure_propagates(self) -> None:
+        class FailingRule(LintRule):
+            async def check(self, _ctx: RuleContext) -> None:
+                raise RuntimeError("rule failed")
+
+        checker = RuleEngine([FailingRule()])
+        with pytest.raises(RuntimeError, match="rule failed"):
+            await checker.check_notebook(self.notebook)
+
+    async def test_cancelling_check_drains_rules(self) -> None:
+        started = asyncio.Event()
+        finished = asyncio.Event()
+
+        class WaitingRule(LintRule):
+            async def check(self, _ctx: RuleContext) -> None:
+                started.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    finished.set()
+
+        checker = RuleEngine([WaitingRule()])
+        task = asyncio.create_task(checker.check_notebook(self.notebook))
+        await started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert finished.is_set()
 
     async def test_streaming_basic(self):
         """Test basic streaming functionality."""

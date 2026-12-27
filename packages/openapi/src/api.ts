@@ -4156,23 +4156,6 @@ export interface components {
       unique?: number | null;
     };
     /**
-     * CompletedRunNotification
-     * @description The command's reactive cycle ended, after its console was flushed.
-     */
-    CompletedRunNotification: {
-      /** @default null */
-      error?: string | null;
-      /** @enum {unknown} */
-      op: "completed-run";
-      /**
-       * @default succeeded
-       * @enum {unknown}
-       */
-      outcome?: "failed" | "interrupted" | "succeeded";
-      /** @default null */
-      run_id?: string | null;
-    };
-    /**
      * CompletionConfig
      * @description Configuration for code completion.
      *
@@ -6173,7 +6156,6 @@ export interface components {
       | components["schemas"]["ModelLifecycleNotification"]
       | components["schemas"]["RemoveUIElementsNotification"]
       | components["schemas"]["ReloadNotification"]
-      | components["schemas"]["CompletedRunNotification"]
       | components["schemas"]["KernelReadyNotification"]
       | components["schemas"]["CompletionResultNotification"]
       | components["schemas"]["AlertNotification"]

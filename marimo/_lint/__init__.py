@@ -1,9 +1,11 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from marimo._lint.diagnostic import Diagnostic, Severity
+from marimo._lint.formatters import IssueJSON
 from marimo._lint.linter import FileStatus, Linter
 from marimo._lint.rule_engine import EarlyStoppingConfig, RuleEngine
 from marimo._lint.rules.base import LintRule
@@ -26,10 +28,10 @@ SEVERITY_ORDER = {
 
 
 def resolve_lint_config(
-    select_rules: str | None,
+    select_rules: str | tuple[str, ...] | None,
     ignore_rules: str | None,
 ) -> LintConfig | None:
-    """Resolve lint config from config files and CLI overrides."""
+    """Resolve lint config from config files and rule overrides."""
     import os
 
     from marimo._config.manager import get_default_config_manager
@@ -38,11 +40,10 @@ def resolve_lint_config(
     full_config = config_mgr.get_config(hide_secrets=False)
     lint_config = full_config.lint
 
-    # CLI --select replaces config select entirely
+    if isinstance(select_rules, str):
+        select_rules = tuple(select_rules.split(","))
     if select_rules is not None:
-        lint_config.select = [
-            s.strip() for s in select_rules.split(",") if s.strip()
-        ]
+        lint_config.select = [s.strip() for s in select_rules if s.strip()]
 
     # CLI --ignore appends to config ignore
     if ignore_rules is not None:
@@ -51,6 +52,29 @@ def resolve_lint_config(
         lint_config.ignore = existing + parsed
 
     return lint_config if lint_config.to_dict() else None
+
+
+async def check_file(
+    path: str | Path,
+    *,
+    select_rules: tuple[str, ...] | None = None,
+) -> list[IssueJSON]:
+    """Check one notebook path without applying fixes.
+
+    Pass rule codes or prefixes to override the configured selection.
+    For example, `select_rules=("MB",)` selects the breaking rules.
+    Configured ignores and inline notebook settings apply just as they
+    do for `marimo check`.
+
+    Returns the `issues` from `marimo check --format json`, including file
+    errors. Clean and skipped files both return an empty list.
+    """
+    linter = Linter(
+        formatter="json",
+        lint_config=resolve_lint_config(select_rules, ignore_rules=None),
+    )
+    await linter._run_streaming_async(iter([Path(path)]))
+    return linter.get_json_result()["issues"]
 
 
 def run_check(
@@ -158,6 +182,7 @@ __all__ = [
     "Linter",
     "RuleEngine",
     "Severity",
+    "check_file",
     "collect_messages",
     "resolve_lint_config",
     "run_check",

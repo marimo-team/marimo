@@ -36,9 +36,9 @@ export function getFeatureFlag<T extends keyof ExperimentalFeatures>(
 
 function setFeatureFlag(feature: keyof ExperimentalFeatures, value: boolean) {
   // Send only the changed portion to avoid overwriting other config values
-  void getRequestClient().saveUserConfig({
-    config: { experimental: { [feature]: value } },
-  });
+  void getRequestClient().saveUserConfig([
+    { path: ["experimental", feature], value },
+  ]);
 }
 
 export const FeatureFlagged: React.FC<{

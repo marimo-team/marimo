@@ -63,6 +63,11 @@ class CancelledCells:
             else set()
         )
 
+    def is_cancelled_by(
+        self, cell_id: CellId_t, raising_cell: CellId_t
+    ) -> bool:
+        return cell_id in self._by_raising_cell.get(raising_cell, ())
+
     def __contains__(self, cell_id: object) -> bool:
         """O(1) check if a cell has been cancelled."""
         return cell_id in self._all

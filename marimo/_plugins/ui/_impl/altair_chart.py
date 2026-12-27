@@ -10,12 +10,11 @@ from typing import (
     Final,
     Literal,
     TypeAlias,
-    Union,
     cast,
 )
 
 import narwhals.stable.v2 as nw
-from narwhals.typing import IntoDataFrame, IntoLazyFrame
+from narwhals.stable.v2.typing import IntoDataFrame, IntoLazyFrame
 
 from marimo import _loggers
 from marimo._dependencies.dependencies import DependencyManager
@@ -43,7 +42,8 @@ if TYPE_CHECKING:
 
     import altair
     import altair.vegalite
-    from narwhals import Schema
+
+    from marimo._utils.narwhals_utils import FrameSchema
 
 # Selection is a dictionary of the form:
 # {
@@ -57,10 +57,9 @@ VegaSpec = dict[str, Any]
 RowOrientedData = list[dict[str, Any]]
 ColumnOrientedData = dict[str, list[Any]]
 
-# Use Union[] instead of X | Y — see altair_transformer.py for rationale.
-ChartDataType = Union[
-    IntoDataFrame, IntoLazyFrame, RowOrientedData, ColumnOrientedData
-]
+ChartDataType = (
+    IntoDataFrame | IntoLazyFrame | RowOrientedData | ColumnOrientedData
+)
 
 # Union of all possible chart types
 AltairChartType: TypeAlias = "altair.vegalite.v6.api.ChartType"
@@ -156,14 +155,13 @@ def _combine_conditions_with_or(
 
 
 def _build_point_filter(
-    point: dict[str, Any], schema: Schema
+    point: dict[str, Any], schema: FrameSchema
 ) -> nw.Expr | None:
     """Build a filter expression for a single point selection."""
     field_conditions: list[nw.Expr] = []
-    names = schema.names()
 
     for field, value in point.items():
-        if field not in names:
+        if field not in schema:
             continue
 
         dtype = schema[field]
@@ -175,7 +173,7 @@ def _build_point_filter(
 def _try_apply_multipoint_filter(
     df: nw.LazyFrame[Any],
     fields: ChartSelectionField,
-    schema: Schema,
+    schema: FrameSchema,
 ) -> nw.LazyFrame[Any] | None:
     """Try to apply multi-point selection filter using vlPoint.or structure.
 
@@ -288,7 +286,7 @@ def _filter_dataframe(
             is_binned = field in binned_fields
 
             # Need to collect schema to check columns and dtypes
-            if field not in schema.names():
+            if field not in schema:
                 raise ValueError(f"Field '{field}' not found in DataFrame")
 
             dtype = schema[field]

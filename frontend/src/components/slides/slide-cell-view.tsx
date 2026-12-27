@@ -63,7 +63,6 @@ export const SlideCellView = ({ cell }: { cell: RuntimeCell }) => {
   const hasOutput = cell.output != null;
   const { execution, freshness } = useCellPresentation(cell.id);
   const errored = execution.outcome === "failed";
-  const interrupted = execution.outcome === "cancelled";
   const stopped = execution.outcome === "skipped";
 
   const uninstantiated = isUninstantiated(execution);
@@ -99,7 +98,7 @@ export const SlideCellView = ({ cell }: { cell: RuntimeCell }) => {
         status={execution.status}
         disabled={cell.config.disabled ?? false}
         freshness={freshness}
-        interrupted={interrupted}
+        cancellationLabel={execution.cancellationLabel}
         elapsedTime={execution.duration}
         startedAt={execution.startedAt}
         blocked={execution.shownBlock}

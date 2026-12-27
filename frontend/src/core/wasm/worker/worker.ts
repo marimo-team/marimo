@@ -71,6 +71,7 @@ async function loadPyodideAndPackages() {
 }
 
 const sessionReady = new Deferred<WasmSession>();
+const firstSubscription = new Deferred<void>();
 let started = false;
 
 // Handle RPC requests
@@ -125,9 +126,7 @@ const requestHandler = createRPCRequestHandler({
           EDITOR_EVENT_KINDS.join(","),
         );
         if (!canceled) {
-          void session.start().catch((error: unknown) => {
-            rpc.send.initializedError({ error: prettyError(error) });
-          });
+          firstSubscription.resolve();
         }
       } finally {
         notebook.destroy();
@@ -216,12 +215,15 @@ const requestHandler = createRPCRequestHandler({
         message: "Initializing notebook...",
       });
       rpc.send.initialized({});
+      await firstSubscription.promise;
+      await session.start();
       workerInitSpan.end("ok");
     } catch (error) {
       rpc.send.initializedError({
         error: prettyError(error),
       });
       workerInitSpan.end("error");
+      throw error;
     }
     return;
   },

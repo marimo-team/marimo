@@ -641,10 +641,11 @@ class PandasTableManagerFactory(TableManagerFactory):
 
             # We override the default since narwhals returns a Series
             def get_unique_column_values(
-                self, column: str
+                self, column: str, *, limit: int | None = None
             ) -> list[str | int | float]:
                 if column in self._geometry_columns:
                     return []
-                return self._original_data[column].unique().tolist()  # type: ignore[return-value,no-any-return]
+                values = self._original_data[column].unique()
+                return values[:limit].tolist()  # type: ignore[return-value,no-any-return]
 
         return PandasTableManager

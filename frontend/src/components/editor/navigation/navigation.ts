@@ -42,7 +42,7 @@ import {
   hotkeysAtom,
   isAiFeatureEnabled,
   keymapPresetAtom,
-  userConfigAtom,
+  resolvedMarimoConfigAtom,
 } from "@/core/config/config";
 import type { HotkeyAction } from "@/core/hotkeys/hotkeys";
 import { parseShortcut } from "@/core/hotkeys/shortcuts";
@@ -215,7 +215,7 @@ export function useCellNavigationProps(
   const isSelected = useIsCellSelected(cellId);
   const pendingDeleteService = usePendingDeleteService();
   const deleteCells = useDeleteManyCellsCallback();
-  const userConfig = useAtomValue(userConfigAtom);
+  const userConfig = useAtomValue(resolvedMarimoConfigAtom);
   const aiFeaturesEnabled = isAiFeatureEnabled(userConfig);
 
   // Wrap selection actions to clear pending cells on any selection change

@@ -297,7 +297,7 @@ export const columnValuesRenderer = <T extends FieldValues>(): FormRenderer<
 export const multiColumnValuesRenderer = <
   T extends FieldValues,
 >(): FormRenderer<T> => ({
-  isMatch: (schema: z.ZodType): schema is z.ZodArray<z.ZodString> => {
+  isMatch: (schema: z.ZodType): schema is z.ZodArray => {
     const { special } = FieldOptions.parse(schema.description || "");
     return special === "column_values" && schema instanceof z.ZodArray;
   },
@@ -309,42 +309,35 @@ export const multiColumnValuesRenderer = <
       [column],
     );
 
-    const options = data?.values || [];
-
-    if (options.length === 0 && !isPending) {
-      return (
-        <FormField
-          control={form.control}
-          name={path}
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>{schema.description}</FormLabel>
-              <FormControl>
-                <TextAreaMultiSelect {...field} />
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-      );
-    }
-
-    const optionsAsStrings = options.map(String);
+    const options = data?.values.map(String) ?? [];
+    const { label } = FieldOptions.parse(schema.description);
+    const nullable =
+      schema instanceof z.ZodArray && schema.element instanceof z.ZodNullable;
     return (
       <FormField
         control={form.control}
         name={path}
         render={({ field }) => {
-          const valueAsArray = ensureStringArray(field.value);
+          const value = ensureStringArray(field.value).map(String);
+          const onChange = (values: string[] | null) =>
+            field.onChange(
+              (values ?? []).map((item) =>
+                nullable && item === "null" ? null : item,
+              ),
+            );
           return (
             <FormItem>
-              <FormLabel>{schema.description}</FormLabel>
+              <FormLabel>{label}</FormLabel>
               <FormControl>
-                <SwitchableMultiSelect
-                  {...field}
-                  value={valueAsArray}
-                  options={optionsAsStrings}
-                />
+                {options.length === 0 && !isPending ? (
+                  <TextAreaMultiSelect value={value} onChange={onChange} />
+                ) : (
+                  <SwitchableMultiSelect
+                    value={value}
+                    onChange={onChange}
+                    options={options}
+                  />
+                )}
               </FormControl>
               <FormMessage />
             </FormItem>
@@ -354,6 +347,21 @@ export const multiColumnValuesRenderer = <
     );
   },
 });
+
+const DECIMAL_RENDERERS = [multiColumnValuesRenderer()];
+
+function emptyDecimalValue(input: z.ZodType["type"] | undefined) {
+  switch (input) {
+    case "string":
+      return "";
+    case "array":
+      return [];
+    case "object":
+      return { min: "", max: "" };
+    default:
+      return undefined;
+  }
+}
 
 const StyledFormMessage = ({ className }: { className?: string }) => {
   return (
@@ -411,28 +419,36 @@ const ColumnFilterForm = <T extends FieldValues>({
 
   const columnRenderer = columnIdRenderer<T>();
   const children = [
-    renderZodSchema({
-      schema: columnIdSchema,
-      form,
-      path: `${path}.column_id` as Path<T>,
-      renderers: [columnRenderer],
-    }),
+    <React.Fragment key="column">
+      {renderZodSchema({
+        schema: columnIdSchema,
+        form,
+        path: `${path}.column_id` as Path<T>,
+        renderers: [columnRenderer],
+      })}
+    </React.Fragment>,
   ];
 
-  // When column ID changes, get the new dtype and reset the operator
+  const dtype = columns.get(columnId);
+  const [operand] = getSchemaForOperator(dtype, operator);
+  const decimalInput = dtype === "decimal" ? operand?.type : undefined;
+  const previousDecimalInput = React.useRef(decimalInput);
   useEffect(() => {
-    const dtype = columns.get(columnId);
+    const previous = previousDecimalInput.current;
+    previousDecimalInput.current = decimalInput;
     const operators = getOperatorForDtype(dtype);
 
     const currentOperator = form.getValues(`${path}.operator`);
     if (!operators.includes(currentOperator)) {
       form.setValue(`${path}.operator`, operators[0]);
       form.setValue(`${path}.value`, undefined);
+    } else if (previous !== decimalInput) {
+      // Keep text across comparisons, but clear it when the input type changes.
+      form.setValue(`${path}.value`, emptyDecimalValue(decimalInput));
     }
-  }, [columnId, columns, form, path]);
+  }, [dtype, decimalInput, form, path]);
 
   if (columnId != null) {
-    const dtype = columns.get(columnId);
     const operators = getOperatorForDtype(dtype);
 
     if (operators.length === 0) {
@@ -483,21 +499,17 @@ const ColumnFilterForm = <T extends FieldValues>({
     }
   }
 
-  if (operator != null) {
-    const dtype = columns.get(columnId);
-    const operandSchemas = getSchemaForOperator(dtype, operator);
-    if (operandSchemas.length === 1) {
-      children.push(
-        <React.Fragment key="value">
-          {renderZodSchema({
-            schema: operandSchemas[0],
-            form,
-            path: `${path}.value` as Path<T>,
-            renderers: [],
-          })}
-        </React.Fragment>,
-      );
-    }
+  if (operand) {
+    children.push(
+      <ColumnNameContext key="value" value={String(columnId)}>
+        {renderZodSchema({
+          schema: operand,
+          form,
+          path: `${path}.value` as Path<T>,
+          renderers: dtype === "decimal" ? DECIMAL_RENDERERS : [],
+        })}
+      </ColumnNameContext>,
+    );
   }
 
   return (

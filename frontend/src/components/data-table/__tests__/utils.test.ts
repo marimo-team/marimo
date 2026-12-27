@@ -123,12 +123,14 @@ describe("getClipboardContent", () => {
     const displayed = {
       _serialized_mime_bundle: {
         mimetype: "text/html",
-        data: '<a href="https://example.com">42</a>',
+        data: '<a href="https://example.com" onclick="ignored()">Answer</a>',
       },
     };
     const result = getClipboardContent(42, displayed);
     expect(result.text).toBe("42");
-    expect(result.html).toBe('<a href="https://example.com">42</a>');
+    expect(result.html).toBe(
+      '<a href="https://example.com" target="_self">Answer</a>',
+    );
   });
 
   it("should strip html for text when rawValue equals displayedValue", () => {
@@ -186,6 +188,41 @@ describe("getClipboardContent", () => {
     expect(result.text).toBe("just text");
     expect(result.html).toBeUndefined();
   });
+
+  it("sanitizes each rich part and preserves plain text and internal whitespace", () => {
+    const result = getClipboardContent(undefined, [
+      {
+        mimetype: "text/markdown",
+        data: '<strong onclick="ignored()"> A &amp; B  \n  C </strong>',
+      },
+      { mimetype: "text/plain", data: "<literal>" },
+      { mimetype: "text/html", data: "<script>removed</script><em>D</em>" },
+    ]);
+    expect(result).toEqual({
+      text: "A & B  \n  C, <literal>, D",
+      html: "<strong> A &amp; B  \n  C </strong><em>D</em>",
+    });
+  });
+
+  it("uses only sanitized markup as the fallback for a cell without text", () => {
+    const image = {
+      mimetype: "text/markdown",
+      data: '<img alt="Chart" onload="ignored()">',
+    };
+    expect(getClipboardContent(image, image)).toEqual({
+      text: '<img alt="Chart">',
+      html: '<img alt="Chart">',
+    });
+  });
+
+  it.each(["<iframe></iframe>", "<frameset></frameset>"])(
+    "copies empty text when sanitizing %s leaves no content",
+    (data) => {
+      expect(
+        getClipboardContent(undefined, { mimetype: "text/html", data }),
+      ).toEqual({ text: "", html: undefined });
+    },
+  );
 
   it("should handle null rawValue as a real value", () => {
     const displayed = {

@@ -17,7 +17,6 @@ import {
   type NotebookReplica,
   type Results,
   type Result,
-  type RunHistory,
 } from "@/core/notebook/replica";
 import { shown } from "@/core/notebook/replica";
 import {
@@ -317,6 +316,7 @@ export const MockExecutions = {
       notebookAtom: atom<Protocol.Notebook | null>(MockExecutions.notebook()),
       analysisAtom: atom(null),
       breakpointsAtom: atom<Protocol.BreakpointsOutput | null>(null),
+      configurationAtom: atom<Protocol.ConfigurationOutput | null>(null),
       documentAtom,
       shownDocumentAtom: documentAtom,
       runtimeAtom: atom(runtime),
@@ -328,7 +328,6 @@ export const MockExecutions = {
     const frame = {
       ...replica,
       flush: () => undefined,
-      runHistoryAtom: atom<RunHistory>(new Map()),
     };
     store.set(activeNotebookFrameAtom, frame);
     return frame;

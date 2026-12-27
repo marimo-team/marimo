@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, Literal, assert_never, cast
 import narwhals.stable.v2 as nw
 
 from marimo._data.models import DataType
-from marimo._utils.narwhals_utils import can_narwhalify
+from marimo._utils.narwhals_utils import try_from_native
 from marimo._utils.theme import get_current_theme
 
 if TYPE_CHECKING:
@@ -349,12 +349,9 @@ class DateChartBuilder(ChartBuilder):
         Guess the appropriate date format based on the range of dates in the column.
         Returns date_format, time_unit
         """
-        if not can_narwhalify(data, eager_only=True):
+        df = try_from_native(data, eager_only=True)
+        if not isinstance(df, nw.DataFrame):
             return self.DEFAULT_DATE_FORMAT, self.DEFAULT_TIME_UNIT
-
-        df: nw.DataFrame[Any] = nw.from_native(
-            data, pass_through=True, eager_only=True
-        )
 
         # Get min and max dates using narwhals
         min_date = df[column].min()

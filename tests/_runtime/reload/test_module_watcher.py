@@ -984,6 +984,34 @@ class TestDependsOn:
         )
         assert result is True
 
+    @pytest.mark.parametrize(
+        ("target_package", "expected"),
+        [("mypkg", True), ("mypkg_extra", False)],
+    )
+    def test_depends_on_imported_package_submodule(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        target_package: str,
+        expected: bool,
+    ):
+        monkeypatch.syspath_prepend(tmp_path)
+        package = tmp_path / "mypkg"
+        package.mkdir()
+        (package / "__init__.py").touch()
+        app = tmp_path / "app.py"
+        app.write_text("import mypkg\n")
+
+        src = types.ModuleType("app")
+        src.__file__ = str(app)
+        target = types.ModuleType(f"{target_package}.utils")
+        target.__file__ = str(tmp_path / target_package / "utils.py")
+
+        result = _depends_on(
+            src, {target}, {target.__file__}, set(), ModuleReloader()
+        )
+        assert result is expected
+
     def test_depends_on_no_dependency(self):
         """Test _depends_on returns False when no dependency"""
         src_module = types.ModuleType("src")
@@ -1124,6 +1152,108 @@ class TestGetExcludedModules:
 class TestCheckModules:
     """Unit tests for the _check_modules function"""
 
+    def test_nameless_import_does_not_hide_changes(
+        self, tmp_path: pathlib.Path
+    ):
+        from unittest.mock import MagicMock
+
+        path = tmp_path / "edited.py"
+        path.write_text("x = 1")
+        edited = types.ModuleType("edited")
+        edited.__file__ = str(path)
+        modules = {"optional": MagicMock(), "edited": edited}
+        reloader = ModuleReloader()
+        reloader.check_for_watcher(modules)
+
+        update_file(path, "x = 2")
+        assert set(_check_modules(modules, reloader, modules)) == {"edited"}
+
+    def test_changed_transitive_package_import(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.syspath_prepend(tmp_path)
+        package = tmp_path / "pkg"
+        package.mkdir()
+        (package / "__init__.py").touch()
+        (package / "alpha.py").touch()
+        beta = package / "beta.py"
+        beta.touch()
+        wrapper = tmp_path / "wrapper.py"
+        wrapper.write_text("import pkg")
+        app = tmp_path / "app.py"
+        app.write_text("import wrapper")
+
+        modules = {}
+        for name, path in (
+            ("app", app),
+            ("wrapper", wrapper),
+            ("pkg.beta", beta),
+        ):
+            module = types.ModuleType(name)
+            module.__file__ = str(path)
+            modules[name] = module
+        watched = {"app": modules["app"]}
+        reloader = ModuleReloader()
+        reloader.check_for_watcher(modules)
+
+        update_file(beta, "x = 1")
+        assert "app" in _check_modules(watched, reloader, modules)
+
+        update_file(wrapper, "import pkg.alpha")
+        assert "app" in _check_modules(watched, reloader, modules)
+        update_file(beta, "x = 2")
+        assert "app" not in _check_modules(watched, reloader, modules)
+
+        update_file(wrapper, "import pkg")
+        assert "app" in _check_modules(watched, reloader, modules)
+        update_file(beta, "x = 3")
+        assert "app" in _check_modules(watched, reloader, modules)
+
+    def test_changes_to_sibling_modules(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.syspath_prepend(tmp_path)
+        package = tmp_path / "pkg"
+        package.mkdir()
+        init = package / "__init__.py"
+        init.touch()
+
+        def write_module(name: str, code: str) -> types.ModuleType:
+            path = tmp_path.joinpath(*name.split(".")).with_suffix(".py")
+            path.write_text(code)
+            module = types.ModuleType(name)
+            module.__file__ = str(path)
+            return module
+
+        modules = {
+            "pkg": types.ModuleType("pkg"),
+            "pkg.alpha": write_module("pkg.alpha", "x = 1"),
+            "pkg.beta": write_module("pkg.beta", "y = 1"),
+        }
+        modules["pkg"].__file__ = str(init)
+        wrappers = {
+            name: write_module(name, code)
+            for name, code in {
+                "alphauser": "from pkg.alpha import x",
+                "betauser": "from pkg.beta import y",
+                "childuser": "from pkg import alpha",
+                "both": "import pkg\nimport pkg.alpha",
+            }.items()
+        }
+        reloader = ModuleReloader()
+        reloader.check_for_watcher(modules)
+
+        update_file(package / "beta.py", "y = 2")
+        assert set(_check_modules(wrappers, reloader, modules)) == {
+            "betauser",
+            "both",
+        }
+
+        update_file(init, "z = 3")
+        assert set(_check_modules(wrappers, reloader, modules)) == set(
+            wrappers
+        )
+
     def test_check_modules_detects_stale(self, tmp_path: pathlib.Path):
         """Test _check_modules detects stale modules"""
         import importlib
@@ -1144,6 +1274,20 @@ class TestCheckModules:
         stale = _check_modules(modules, reloader, sys.modules)
 
         assert "test_check_mod" in stale
+
+    def test_blocked_import_does_not_hide_changes(
+        self, tmp_path: pathlib.Path
+    ):
+        path = tmp_path / "edited.py"
+        path.write_text("x = 1")
+        edited = types.ModuleType("edited")
+        edited.__file__ = str(path)
+        modules = {"blocked_optional": None, "edited": edited}
+        reloader = ModuleReloader()
+        reloader.check_for_watcher(modules)
+
+        update_file(path, "x = 2")
+        assert set(_check_modules(modules, reloader, modules)) == {"edited"}
 
     def test_check_modules_no_stale(self):
         """Test _check_modules with no stale modules"""

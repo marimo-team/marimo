@@ -5991,3 +5991,54 @@ async def test_cached_widget_cleanup_before_replacement(
         and message.output is not None
     )
     assert cleanup < output
+
+
+@pytest.mark.parametrize("installed", [True, False])
+def test_startup_imports(tmp_path: pathlib.Path, installed: bool) -> None:
+    import importlib
+
+    from marimo._runtime.runtime import _startup_imports
+
+    notebook = tmp_path / "project"
+    notebook.mkdir()
+    package = notebook / "comm"
+    package.mkdir()
+    (package / "__init__.py").write_text("local = True")
+    (notebook / "getpass.py").write_text("local = True")
+    (tmp_path / "getpass.py").write_text("local = False")
+    if installed:
+        (tmp_path / "comm.py").write_text("local = False")
+
+    with (
+        patch.dict(sys.modules),
+        patch.object(sys, "path", [str(notebook), str(tmp_path)]),
+    ):
+        sys.modules.pop("comm", None)
+        sys.modules.pop("getpass", None)
+        with _startup_imports(str(notebook / "app.py")):
+            assert not importlib.import_module("getpass").local
+            if installed:
+                assert not importlib.import_module("comm").local
+            else:
+                with pytest.raises(ModuleNotFoundError):
+                    importlib.import_module("comm")
+
+        sys.modules.pop("comm", None)
+        assert importlib.import_module("comm").local
+
+
+def test_kernel_startup_imports(tmp_path: pathlib.Path) -> None:
+    for name in ("getpass", "webbrowser"):
+        (tmp_path / f"{name}.py").write_text("local = True")
+    (tmp_path / "local_helper.py").write_text("value = 42")
+    with patch.dict(sys.modules), patch.object(sys, "path", sys.path.copy()):
+        sys.modules.pop("getpass", None)
+        sys.modules.pop("webbrowser", None)
+        with mocked_kernel_session(
+            app_metadata=default_app_metadata(
+                filename=str(tmp_path / "app.py")
+            ),
+        ):
+            for name in ("getpass", "webbrowser"):
+                assert not hasattr(sys.modules[name], "local")
+            assert __import__("local_helper").value == 42

@@ -875,32 +875,6 @@ components:
       required: []
       title: ColumnStats
       type: object
-    CompletedRunNotification:
-      description: The command's reactive cycle ended, after its console was flushed.
-      properties:
-        error:
-          anyOf:
-          - type: string
-          - type: 'null'
-          default: null
-        op:
-          enum:
-          - completed-run
-        outcome:
-          default: succeeded
-          enum:
-          - failed
-          - interrupted
-          - succeeded
-        run_id:
-          anyOf:
-          - type: string
-          - type: 'null'
-          default: null
-      required:
-      - op
-      title: CompletedRunNotification
-      type: object
     CompletionConfig:
       description: 'Configuration for code completion.
 
@@ -4237,7 +4211,6 @@ components:
       - $ref: '#/components/schemas/ModelLifecycleNotification'
       - $ref: '#/components/schemas/RemoveUIElementsNotification'
       - $ref: '#/components/schemas/ReloadNotification'
-      - $ref: '#/components/schemas/CompletedRunNotification'
       - $ref: '#/components/schemas/KernelReadyNotification'
       - $ref: '#/components/schemas/CompletionResultNotification'
       - $ref: '#/components/schemas/AlertNotification'
@@ -4279,7 +4252,6 @@ components:
           banner: '#/components/schemas/BannerNotification'
           cache-info: '#/components/schemas/CacheInfoNotification'
           callback-output: '#/components/schemas/CallbackOutputNotification'
-          completed-run: '#/components/schemas/CompletedRunNotification'
           completion-result: '#/components/schemas/CompletionResultNotification'
           console-inputs-cleared: '#/components/schemas/ConsoleInputsClearedNotification'
           consumer-capabilities: '#/components/schemas/ConsumerCapabilitiesNotification'

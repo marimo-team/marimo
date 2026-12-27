@@ -1,0 +1,6 @@
+# PR-Agent reads this file from the default branch, so a PR can't change it.
+
+[pr_reviewer]
+extra_instructions = """\
+Flag changes that touch the AST, the server, or the API for a human to review.
+"""

@@ -1,4 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import type { ConfigurationChange } from "@marimo-team/client/protocol";
 import type { components, paths } from "@marimo-team/marimo-api";
 
 export type schemas = components["schemas"];
@@ -162,7 +163,7 @@ export interface EditRequests {
   sendShutdown: () => Promise<null>;
   sendFormat: (request: FormatCellsRequest) => Promise<FormatResponse>;
   sendCodeCompletionRequest: (request: CodeCompletionRequest) => Promise<null>;
-  saveUserConfig: (request: SaveUserConfigurationRequest) => Promise<null>;
+  saveUserConfig: (changes: ConfigurationChange[]) => Promise<null>;
   saveAppConfig: (request: SaveAppConfigurationRequest) => Promise<null>;
   sendRestart: () => Promise<null>;
   sendInstallMissingPackages: (

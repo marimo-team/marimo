@@ -73,3 +73,22 @@ export function formatElapsedTime(elapsedTime: number | null): string {
   }
   return `${milliseconds.toFixed(0).toString()}ms`;
 }
+
+/**
+ * Format milliseconds as a compact duration such as `8s`, `1m 5s`, or `1h 3m`.
+ * Round to the nearest second, with a minimum of one second. At an hour or
+ * more, show hours and whole minutes.
+ */
+export function formatDuration(ms: number): string {
+  const totalSeconds = Math.max(1, Math.round(ms / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) {
+    return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+  }
+  if (minutes > 0) {
+    return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
+  }
+  return `${seconds}s`;
+}

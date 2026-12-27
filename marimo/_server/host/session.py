@@ -90,7 +90,6 @@ class SessionEventStream(SessionHandler):
         self.cursor = cursor
         self._attachment: protocol.Attachment | None = None
         self._unsubscribe: Callable[[], None] | None = None
-        self._ready_id = 0
         self._ready_sent = asyncio.Event()
         self._events: asyncio.Queue[RoutedEvent | _Close | None] = (
             asyncio.Queue()
@@ -128,12 +127,10 @@ class SessionEventStream(SessionHandler):
             if event.wanted(self.kinds):
                 self._events.put_nowait(event)
 
-    def _on_host_event(self, event: RoutedEvent) -> None:
+    def _queue_host_event(self, event: RoutedEvent) -> None:
         # The session delivers marimo notifications with recipient filtering,
         # including edits that must not echo to the client that sent them.
-        if not isinstance(event.event, MarimoEvent) and (
-            event.position is None or event.position > self._ready_id
-        ):
+        if not isinstance(event.event, MarimoEvent):
             self._events.put_nowait(event)
 
     async def _before_session(self) -> None:
@@ -175,16 +172,13 @@ class SessionEventStream(SessionHandler):
         self.notebook = notebook
         self._attachment = notebook.attach(identity=self.params.session_id)
         self._unsubscribe = self.bridge.host.subscribe(
-            self._on_host_event, notebook_id=notebook.id, kinds=self.kinds
+            self._queue_host_event, notebook_id=notebook.id, kinds=self.kinds
         )
         initial = self.bridge.initial_events(
             self.cursor, notebook_id=notebook.id, kinds=self.kinds
         )
-        self._ready_id = initial[-1].position or 0
         for event in initial:
-            # Native replay must retain the session's recipient filtering.
-            if not isinstance(event.event, MarimoEvent):
-                self._events.put_nowait(event)
+            self._queue_host_event(event)
 
     async def _listen(self, startup: asyncio.Task[None]) -> None:
         try:

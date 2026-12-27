@@ -4,6 +4,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import pytest
 from inline_snapshot import snapshot
 
 from marimo._ast.parse import (
@@ -383,22 +384,85 @@ if __name__ == "__main__":
         assert notebook.cells[0].code == "x = 1\nx  # the comment"
 
     @staticmethod
-    def test_one_line_cell_keeps_inline_comment() -> None:
-        code = """import marimo
-
-__generated_with = "0.0.0"
+    @pytest.mark.parametrize(
+        "body",
+        [
+            "x  # the comment",
+            'print("hello")  # body-note',
+            "result = 1",
+            "résultat = 42  # café",
+            "...",
+            "print(\n    'hello'\n)  # body-note",
+        ],
+    )
+    def test_inline_cell_body(body: str) -> None:
+        code = f"""import marimo
 app = marimo.App()
 
+@app.cell
+def _(): {body}
+"""
+        assert parse_notebook(code).cells[0].code == body
+
+    @staticmethod
+    def test_inline_body_after_multiline_signature() -> None:
+        code = """import marimo
+app = marimo.App()
 
 @app.cell
-def _(): x  # the comment
+def _(
+    café,
+): print(café)  # body-note
 
-
-if __name__ == "__main__":
-    app.run()
+@app.cell
+def _():
+    pass
 """
         notebook = parse_notebook(code)
-        assert notebook.cells[0].code == "x  # the comment"
+        assert notebook.cells[0].code == "print(café)  # body-note"
+
+    @staticmethod
+    @pytest.mark.parametrize("separator", ["\n", ""])
+    def test_continued_body_keeps_trailing_comment(separator: str) -> None:
+        code = rf"""import marimo
+app = marimo.App()
+
+@app.cell
+def _(): \
+    print(42)
+    # important note
+{separator}@app.cell
+def _():
+    pass
+"""
+        notebook = parse_notebook(code)
+        assert notebook.cells[0].code == "print(42)\n# important note"
+
+    @staticmethod
+    def test_unindented_continuation_stops_before_next_cell() -> None:
+        code = r"""import marimo
+app = marimo.App()
+
+@app.cell
+def _(): \
+print(42)
+
+@app.cell
+def _():
+    pass
+"""
+        notebook = parse_notebook(code)
+        assert notebook.cells[0].code == "print(42)"
+
+    @staticmethod
+    def test_inline_return_after_unicode() -> None:
+        code = """import marimo
+app = marimo.App()
+
+@app.cell
+def café(): x = "é"; return x
+"""
+        assert parse_notebook(code).cells[0].code.rstrip() == 'x = "é";'
 
     @staticmethod
     def test_class_definition_with_trailing_comment() -> None:
@@ -689,3 +753,19 @@ class MyClass:
 
     # Two-space indentation
     assert fixed_dedent("  x = 1\n  y = 2") == snapshot("x = 1\ny = 2")
+
+
+def test_recovery_survives_line_separator_in_earlier_cell() -> None:
+    notebook = parse_notebook(
+        "import marimo\n\napp = marimo.App()\n\n"
+        "@app.cell\ndef _():\n    # a\u2028b\n    return\n\n\n"
+        "@app.function\ndef f():\n    pass\n    # 🔥\n\n\n"
+        "@app.cell\ndef _():\n    x = (\n    return\n\n\n"
+        'if __name__ == "__main__":\n    app.run()\n'
+    )
+    assert notebook is not None
+    assert [cell.code for cell in notebook.cells] == [
+        "# a\u2028b",
+        "def f():\n    pass\n    # 🔥",
+        "x = (",
+    ]

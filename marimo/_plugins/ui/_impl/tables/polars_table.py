@@ -31,6 +31,8 @@ from marimo._plugins.ui._impl.tables.table_manager import (
 
 LOGGER = _loggers.marimo_logger()
 
+_DURATION_FORMAT = "polars"
+
 
 def _sanitize_map_json(value: object) -> object:
     if isinstance(value, float) and not math.isfinite(value):
@@ -362,7 +364,7 @@ class PolarsTableManagerFactory(TableManagerFactory):
             ) -> pl.DataFrame:
                 # Converts to human readable format
                 return result.with_columns(
-                    column.dt.to_string(format="polars")
+                    column.dt.to_string(format=_DURATION_FORMAT)
                 )
 
             def _cast_object_to_string(
@@ -417,24 +419,23 @@ class PolarsTableManagerFactory(TableManagerFactory):
 
                 expressions: list[pl.Expr] = []
                 for column, dtype in self.schema.items():
-                    if dtype == pl.String:
-                        expressions.append(
-                            pl.col(column).str.contains(pattern)
-                        )
-                    elif dtype == pl.List(pl.Utf8):
-                        expressions.append(
-                            pl.col(column).list.contains(query.lower())
-                        )
+                    expr = pl.col(column)
+                    if dtype == pl.List(pl.Utf8):
+                        expressions.append(expr.list.contains(query.lower()))
+                        continue
+
+                    if isinstance(dtype, pl.Duration):
+                        expr = expr.dt.to_string(format=_DURATION_FORMAT)
                     elif (
                         dtype.is_numeric()
                         or dtype.is_temporal()
                         or dtype == pl.Boolean
                     ):
-                        expressions.append(
-                            pl.col(column)
-                            .cast(pl.String)
-                            .str.contains(pattern)
-                        )
+                        expr = expr.cast(pl.String)
+                    elif dtype != pl.String:
+                        continue
+
+                    expressions.append(expr.str.contains(pattern))
 
                 if not expressions:
                     return self

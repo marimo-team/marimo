@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+from functools import lru_cache
 from typing import Any
 from urllib.request import urlopen
 
@@ -163,15 +164,15 @@ def _apply_embed_options(chart: AltairChartType) -> AltairChartType:
     embed_options = alt.renderers.options.get("embed_options", {})
     prev_usermeta = {} if alt.Undefined is chart.usermeta else chart.usermeta
 
-    embed_options = _apply_format_locales(embed_options)
+    chart_options = prev_usermeta.get("embedOptions", {})
+    resolved = _apply_format_locales(embed_options.copy())
+    # Shared options already have their locales resolved in the copy.
+    if chart_options is not embed_options:
+        resolved.update(chart_options)
 
-    chart["usermeta"] = {
-        **prev_usermeta,
-        "embedOptions": {
-            **embed_options,
-            **prev_usermeta.get("embedOptions", {}),
-        },
-    }
+    # Adding top-level usermeta to the original would break composition.
+    chart = chart.copy(deep=False)
+    chart["usermeta"] = {**prev_usermeta, "embedOptions": resolved}
     return chart
 
 
@@ -180,6 +181,12 @@ TIME_FORMAT_LOCALE_URL = (
     "https://unpkg.com/d3-time-format@latest/locale/{locale}.json"
 )
 FORMAT_LOCALE_URL = "https://unpkg.com/d3-format@latest/locale/{locale}.json"
+
+
+@lru_cache(maxsize=32)
+def _fetch_locale(url: str) -> dict[str, Any]:
+    with urlopen(url, timeout=FETCH_TIMEOUT) as response:
+        return dict(json.loads(response.read()))
 
 
 def _apply_format_locales(embed_options: dict[str, Any]) -> dict[str, Any]:
@@ -191,12 +198,7 @@ def _apply_format_locales(embed_options: dict[str, Any]) -> dict[str, Any]:
                 import vl_convert as vlc  # type: ignore
 
                 return dict(vlc.get_time_format_locale(locale))  # type: ignore[arg-type]
-            else:
-                with urlopen(
-                    TIME_FORMAT_LOCALE_URL.format(locale=locale),
-                    timeout=FETCH_TIMEOUT,
-                ) as response:
-                    return dict(json.loads(response.read()))
+            return _fetch_locale(TIME_FORMAT_LOCALE_URL.format(locale=locale))
         except Exception as e:
             LOGGER.warning(f"Error getting time format locale: {e}")
             return {}
@@ -207,12 +209,7 @@ def _apply_format_locales(embed_options: dict[str, Any]) -> dict[str, Any]:
                 import vl_convert as vlc  # type: ignore
 
                 return dict(vlc.get_format_locale(locale))  # type: ignore[arg-type]
-            else:
-                with urlopen(
-                    FORMAT_LOCALE_URL.format(locale=locale),
-                    timeout=FETCH_TIMEOUT,
-                ) as response:
-                    return dict(json.loads(response.read()))
+            return _fetch_locale(FORMAT_LOCALE_URL.format(locale=locale))
         except Exception as e:
             LOGGER.warning(f"Error getting format locale: {e}")
             return {}

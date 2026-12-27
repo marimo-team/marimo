@@ -85,6 +85,44 @@ def records(events):
     ]
 
 
+@pytest.mark.parametrize("destructive_delete", [None, True, False])
+async def test_editor_compatibility_in_resolved_view(
+    configured, destructive_delete
+):
+    bridge, path = configured
+    contents = "[completion]\ncopilot = true\n"
+    if destructive_delete is not None:
+        contents += (
+            "[keymap]\ndestructive_delete = "
+            f"{str(destructive_delete).lower()}\n"
+        )
+    path.write_text(contents)
+    notebook_id = next(iter(bridge.host.notebooks))
+    extension = await bridge.extensions(notebook_id)
+    assert extension._configuration is not None
+    record = extension._configuration.snapshot()
+    assert record.effective_config["completion"]["copilot"] == "github"
+    assert record.effective_config["keymap"]["destructive_delete"] is (
+        True if destructive_delete is None else destructive_delete
+    )
+    assert record.source_values["user"] == {
+        "completion": {"copilot": True},
+        **(
+            {"keymap": {"destructive_delete": destructive_delete}}
+            if destructive_delete is not None
+            else {}
+        ),
+    }
+    origins = {
+        tuple(origin.path): origin.source_id for origin in record.provenance
+    }
+    assert origins[("completion", "copilot")] == "user"
+    assert origins[("keymap", "destructive_delete")] == (
+        "default" if destructive_delete is None else "user"
+    )
+    assert path.read_text() == contents
+
+
 async def test_configuration_snapshots_propagation_replay_and_runtime_lifetime(
     configured,
 ):
@@ -585,3 +623,44 @@ async def test_unset_false_is_rejected_without_changing_configuration(
     assert status == 400
     assert "unset must be true" in error.detail
     assert path.read_text() == previous
+
+
+@pytest.mark.parametrize("tiered", [False, True])
+async def test_cache_store_arguments_survive_configuration_round_trip(
+    configured, tiered, monkeypatch
+):
+    import tomlkit
+
+    bridge, path = configured
+    monkeypatch.setattr(
+        "marimo._config.manager.is_trusted_user_config_path", lambda _: True
+    )
+    stores = [
+        {"type": "rest", "args": {"api_key": "rest-secret"}},
+        {"type": "redis", "args": {"password": "redis-secret"}},
+    ]
+    original = {"cache": {"store": stores if tiered else stores[0]}}
+    path.write_text(tomlkit.dumps(original))
+    view = (
+        await bridge.extensions(next(iter(bridge.host.notebooks)))
+    )._configuration
+    snapshot = view.snapshot()
+    masked = [dict(store, args="********") for store in stores]
+    expected = {"store": masked if tiered else masked[0]}
+    assert snapshot.source_values["user"]["cache"] == expected
+    assert snapshot.effective_config["cache"]["store"] == expected["store"]
+    assert "rest-secret" not in msgspec.json.encode(snapshot).decode()
+    assert "redis-secret" not in msgspec.json.encode(snapshot).decode()
+
+    status, _ = await update(
+        bridge,
+        [
+            {"path": ["cache", "store"], "value": expected["store"]},
+            {"path": ["display", "theme"], "value": "dark"},
+        ],
+    )
+    assert status == 200
+    assert bridge._configuration_manager.user_config_mgr.read() == {
+        **original,
+        "display": {"theme": "dark"},
+    }

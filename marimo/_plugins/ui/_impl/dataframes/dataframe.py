@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import sys
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -94,7 +95,7 @@ class GetColumnValuesArgs:
 
 @dataclass
 class GetColumnValuesResponse:
-    values: list[str | int | float]
+    values: list[str | int | float | None]
     too_many_values: bool
 
 
@@ -184,10 +185,6 @@ class dataframe(UIElement[dict[str, Any], DataFrameType]):
         self._format_mapping = format_mapping
         self._transform_container = TransformsContainer(nw_df, handler)
         self._error: str | None = None
-        self._last_transforms = Transformations([])
-        self._column_types_per_step: list[FieldTypes] = [
-            self._manager.get_field_types()
-        ]
         self._page_size = page_size or 5  # Default to 5 rows (.head())
         self._show_download = show_download
         rows = self._manager.get_num_rows(force=False)
@@ -280,39 +277,43 @@ class dataframe(UIElement[dict[str, Any], DataFrameType]):
         response = self._search(
             SearchTableArgs(page_size=self._page_size, page_number=0)
         )
+        container = self._transform_container
         return GetDataFrameResponse(
             url=str(response.data),
             total_rows=response.total_rows,
             row_headers=manager.get_row_headers(),
             field_types=manager.get_field_types(),
-            column_types_per_step=self._column_types_per_step,
+            column_types_per_step=container.column_types_per_step,
             python_code=self._handler.as_python_code(
-                self._transform_container._snapshot_df,
+                container.original_df,
                 self._dataframe_name,
                 self._manager.get_column_names(),
-                self._last_transforms.transforms,
+                container.transforms_for_code,
+                filter_schemas=container.filter_schemas,
             ),
-            sql_code=self._handler.as_sql_code(
-                self._transform_container._snapshot_df
-            ),
+            sql_code=self._handler.as_sql_code(container.snapshot_df),
         )
 
     def _get_column_values(
         self, args: GetColumnValuesArgs
     ) -> GetColumnValuesResponse:
-        """Get all the unique values in a column."""
+        """Get filter choices for a column."""
         LIMIT = 500
 
         columns = self._manager.get_column_names()
         if args.column not in columns:
             raise ColumnNotFound(args.column)
 
-        # We get the unique values from the original dataframe, not the
-        # transformed one
-        unique_values = self._manager.get_unique_column_values(args.column)
+        # One extra value tells us whether the list is complete.
+        unique_values = self._manager.get_unique_column_values(
+            args.column, limit=LIMIT + 1
+        )
         if len(unique_values) <= LIMIT:
             return GetColumnValuesResponse(
-                values=sorted(unique_values, key=str),
+                values=[
+                    str(v) if isinstance(v, Decimal) else v
+                    for v in sorted(unique_values, key=str)
+                ],
                 too_many_values=False,
             )
         else:
@@ -321,28 +322,20 @@ class dataframe(UIElement[dict[str, Any], DataFrameType]):
                 too_many_values=True,
             )
 
-    def _convert_value(self, value: dict[str, Any]) -> DataFrameType:
-        if value is None:
-            self._error = None
-            # Return the original data using the undo callback
-            return self._undo(self._transform_container._original_df)
-
-        try:
-            transformations = parse_raw(
-                normalize_transforms_payload(value), Transformations
-            )
-            result, self._column_types_per_step = (
-                self._transform_container.apply(transformations)
-            )
-
-            self._error = None
-            self._last_transforms = transformations
-            return self._undo(result)
-        except Exception as e:
-            error = f"Error applying dataframe transform: {e!s}\n\n"
-            sys.stderr.write(error)
-            self._error = error
-            return self._undo(self._transform_container._original_df)
+    def _convert_value(self, value: dict[str, Any] | None) -> DataFrameType:
+        self._error = None
+        if value is not None:
+            try:
+                transformations = parse_raw(
+                    normalize_transforms_payload(value), Transformations
+                )
+                return self._undo(
+                    self._transform_container.apply(transformations)
+                )
+            except Exception as e:
+                self._error = f"Error applying dataframe transform: {e!s}\n\n"
+                sys.stderr.write(self._error)
+        return self._undo(self._transform_container.original_df)
 
     def _search(self, args: SearchTableArgs) -> SearchTableResponse:
         offset = args.page_number * args.page_size

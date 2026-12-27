@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -888,6 +889,166 @@ def test_md_display_math_without_blank_lines() -> None:
     assert "$$ not math" in result_code
 
 
+@pytest.mark.parametrize(
+    "equation",
+    [
+        "$$\ny = a\n+ b\n- c\n$$",
+        "\\[\ny = a\n+ b\n- c\n\\]",
+        ".. math::\n\n    y = a\n    + b\n    - c",
+    ],
+)
+def test_md_display_math_before_list(equation: str) -> None:
+    text = f"{equation}\n- First\n- Second"
+    assert _md(text, apply_markdown_class=False).text == snapshot(
+        '<marimo-tex class="arithmatex">||[\ny = a\n+ b\n- c\n||]</marimo-tex>'
+        "<ul>\n<li>First</li>\n<li>Second</li>\n</ul>"
+    )
+
+
+def test_md_list_markers_in_latex_environment() -> None:
+    text = "\\begin{align*}\ny &= a\n+ b\n\\end{align*}"
+    assert _md(text, apply_markdown_class=False).text == snapshot(
+        '<marimo-tex class="arithmatex">||[\\begin{align*}\ny &amp;= a\n+ b\n\\end{align*}||]</marimo-tex>'
+    )
+
+
+def test_md_display_math_as_list_item() -> None:
+    text = "- $$a\n  + b$$\n  - Nested\n- Next"
+    assert _md(text, apply_markdown_class=False).text == snapshot(
+        "<ul>\n"
+        '<li><marimo-tex class="arithmatex">||[a\n  + b||]</marimo-tex><ul>\n'
+        "<li>Nested</li>\n</ul>\n</li>\n<li>Next</li>\n</ul>"
+    )
+
+
+def test_md_display_math_as_nested_list_item() -> None:
+    text = "- Parent\n  - $$a\n    + b$$\n  - Sibling\n- Next"
+    assert _md(text, apply_markdown_class=False).text == snapshot(
+        "<ul>\n<li>Parent<ul>\n"
+        '<li><marimo-tex class="arithmatex">||[a\n+ b||]</marimo-tex></li>\n'
+        "<li>Sibling</li>\n</ul>\n</li>\n<li>Next</li>\n</ul>"
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "- $$x$$\n  Tail",
+        "1. \\[x\\]\n   Tail",
+        "- Item\n  More\n  $$x$$\n  Tail",
+    ],
+)
+def test_md_display_math_list_item_with_continuation(text: str) -> None:
+    root = ET.fromstring(_md(text).text)
+    (item,) = root.findall("*/li")
+    assert [(node.tag, node.text) for node in item[-2:]] == [
+        ("marimo-tex", "||[x||]"),
+        ("span", "Tail"),
+    ]
+
+
+def test_md_display_math_list_item_before_prose() -> None:
+    text = "- $$a\n  + b$$\nEnd"
+    assert _md(text, apply_markdown_class=False).text == snapshot(
+        '<ul>\n<li><marimo-tex class="arithmatex">||[a\n  + b||]</marimo-tex></li>\n</ul>\n'
+        '<span class="paragraph">End</span>'
+    )
+
+
+@pytest.mark.parametrize("indent", [1, 2, 3])
+def test_md_indented_top_level_math_list(indent: int) -> None:
+    pad = " " * indent
+    text = f"Intro\n{pad}- $$a\n{pad}  + b$$\n{pad}- Next\n\nEnd"
+    assert _md(text, apply_markdown_class=False).text == snapshot(
+        '<span class="paragraph">Intro</span>\n<ul>\n'
+        '<li><marimo-tex class="arithmatex">||[a\n  + b||]</marimo-tex></li>\n'
+        '<li>Next</li>\n</ul>\n<span class="paragraph">End</span>'
+    )
+
+
+def test_md_unclosed_display_math_preserves_list() -> None:
+    text = "$$unfinished\n+ First\n+ Second\n$$x$$"
+    assert _md(text, apply_markdown_class=False).text == snapshot(
+        '<span class="paragraph">$$unfinished</span>\n'
+        "<ul>\n<li>First</li>\n<li>Second</li>\n</ul>\n"
+        '<marimo-tex class="arithmatex">||[x||]</marimo-tex>'
+    )
+
+
+def test_md_math_delimiter_inside_multiline_code_span() -> None:
+    text = "`example\n$$ literal\nend`\n- First\n- Second\n$$\nx\n+ b\n$$"
+    assert _md(text, apply_markdown_class=False).text == snapshot(
+        '<span class="paragraph"><code>example\n$$ literal\nend</code></span>\n'
+        "<ul>\n<li>First</li>\n<li>Second</li>\n</ul>\n"
+        '<marimo-tex class="arithmatex">||[\nx\n+ b\n||]</marimo-tex>'
+    )
+
+
+def test_md_unmatched_backticks_before_code_span() -> None:
+    # Python-Markdown can pair a longer opener with a shorter closer.
+    assert "marimo-tex" not in _md(r"Text ``unfinished `\[x\]`").text
+    assert r"<code>\[x\]</code>" in _md(r"Text `unfinished ``\[x\]``").text
+    assert r"<code>\[x\]</code>" in _md("Text ``unfinished\n\n`\\[x\\]`").text
+
+
+def test_md_display_math_in_footnote() -> None:
+    text = (
+        "Reference[^1]\n\n[^1]: Note\n    $$x$$\n    Tail\n\n        $$code$$"
+    )
+    result = _md(text, apply_markdown_class=False).text
+    assert (
+        '<span class="paragraph">Note</span>\n'
+        '<marimo-tex class="arithmatex">||[x||]</marimo-tex>'
+        '<span class="paragraph">Tail</span>'
+    ) in result
+    assert "<code>$$code$$\n</code>" in re.sub(r"</?span[^>]*>", "", result)
+
+
+def test_md_list_markers_in_fenced_code() -> None:
+    text = "~~~text\n$$a\n+ b$$\n~~~"
+    assert "<code>$$a\n+ b$$\n</code>" in _md(text).text
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "$$\na\n+ b\n$$",
+        "- $$a\n  b$$",
+        "before\n$$\na\n+ b\n$$\nafter",
+        "\\[a\n+ b\\]",
+    ],
+)
+def test_md_display_math_in_indented_code(code: str) -> None:
+    text = "Example\n\n    " + code.replace("\n", "\n    ") + "\n\nEnd"
+    result = _md(text, apply_markdown_class=False).text
+    assert f"<code>{code}\n</code>" in re.sub(r"</?span[^>]*>", "", result)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Example\n  \\[x\\]\nEnd",
+        "Example\n\\[\n\nx\n\\]\nEnd",
+        "Use `code` \\[x\\]",
+        "Use `code` - \\[x\\]",
+        "\\[x\\] `code`",
+    ],
+)
+def test_md_bracket_math_in_prose(text: str) -> None:
+    result = _md(text, apply_markdown_class=False).text
+    assert re.search(
+        r'<marimo-tex class="arithmatex">\|\|\[\s*x\s*\|\|\]</marimo-tex>',
+        result,
+    )
+    assert "$" not in result
+
+
+def test_md_standalone_bracket_math_preserves_display_newlines() -> None:
+    assert _md(r"\[x\]", apply_markdown_class=False).text == snapshot(
+        '<marimo-tex class="arithmatex">||[\nx\n||]</marimo-tex>'
+    )
+
+
 def test_md_normalizes_rst_math_directives() -> None:
     result = _md(
         "For t > 0:\n\n.. math::\n\n    m_t = \\beta_1 \\cdot g_t",
@@ -928,30 +1089,81 @@ def test_md_math_normalization_skips_fenced_and_inline_code() -> None:
     assert "||(y||)" in result
 
 
-def test_md_display_math_inside_list_item() -> None:
+@pytest.mark.parametrize(
+    ("equation", "body"),
+    [
+        ("$$\n   y = a\n   - b\n   $$", "\ny = a\n- b\n"),
+        ("$$y = a\n   - b$$", "y = a\n- b"),
+        ("\\[\n   y = a\n   - b\n   \\]", "\ny = a\n- b\n"),
+        ("\\[y = a\n   - b\\]", "y = a\n- b"),
+    ],
+)
+def test_md_display_math_inside_list_item(equation: str, body: str) -> None:
     text = (
         "1. Item one.\n"
         "2. Item two with inline $a^2$ math, then a display block:\n"
-        "   $$\n"
-        "   E = mc^2\n"
-        "   $$\n"
+        f"   {equation}\n"
         "   and continuing text.\n"
         "3. Item three.\n"
     )
     result = _md(text, apply_markdown_class=False).text
 
-    assert result == snapshot(
+    assert result == (
         "<ol>\n"
         "<li>Item one.</li>\n"
         "<li>\n"
         '<span class="paragraph">Item two with inline <marimo-tex class="arithmatex">||(a^2||)</marimo-tex> math, then a display block:</span>\n'
-        '<marimo-tex class="arithmatex">||[\n'
-        "E = mc^2\n"
-        '||]</marimo-tex><span class="paragraph">and continuing text.</span>\n'
+        f'<marimo-tex class="arithmatex">||[{body}||]</marimo-tex>'
+        '<span class="paragraph">and continuing text.</span>\n'
         "</li>\n"
         "<li>Item three.</li>\n"
         "</ol>"
     )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "- Item\n  $$\n  a\n  + b\n  $$",
+        "\n    - Item\n      $$\n      a\n      + b\n      $$\n    ",
+    ],
+)
+def test_md_display_math_at_end_of_single_item_list(text: str) -> None:
+    assert _md(text, apply_markdown_class=False).text == snapshot(
+        '<ul>\n<li>\n<span class="paragraph">Item</span>\n'
+        '<marimo-tex class="arithmatex">||[\na\n+ b\n||]</marimo-tex></li>\n</ul>'
+    )
+
+
+@pytest.mark.parametrize("indent", [2, 4])
+@pytest.mark.parametrize(
+    ("opening", "closing"),
+    [("$$", "$$"), ("\\[", "\\]"), ("\\begin{align}", "\\end{align}")],
+)
+@pytest.mark.parametrize("operator", ["+b", "+ b"])
+def test_md_math_stays_in_nested_item(
+    indent: int, opening: str, closing: str, operator: str
+) -> None:
+    pad = " " * indent
+    text = (
+        f"- Parent\n{pad}- Child\n\n"
+        f"{pad * 2}{opening}\n{pad * 2}a\n{pad * 2}{operator}\n{pad * 2}{closing}\n"
+        f"{pad * 2}Tail\n{pad}- Sibling\n- Next"
+    )
+    body = f"\na\n{operator}\n"
+    if opening.startswith("\\begin"):
+        body = opening + body + closing
+    root = ET.fromstring(_md(text, apply_markdown_class=False).text)
+    parent, next_item = root.findall("li")
+    assert parent.text == "Parent"
+    assert next_item.text == "Next"
+    child, sibling = parent.findall("ul/li")
+    assert sibling.text == "Sibling"
+    assert [(node.tag, node.text) for node in child] == [
+        ("span", "Child"),
+        ("marimo-tex", f"||[{body}||]"),
+        ("span", "Tail"),
+    ]
 
 
 def test_md_display_math_paren_marker_not_treated_as_list() -> None:
@@ -1065,7 +1277,7 @@ def test_md_display_math_after_horizontal_rule(rule: str) -> None:
     assert _md(text, apply_markdown_class=False).text == snapshot(
         '<span class="paragraph">Intro</span>\n'
         "<hr />\n"
-        '<span class="paragraph">$<marimo-tex class="arithmatex">||(x||)</marimo-tex>$</span>\n'
+        '<marimo-tex class="arithmatex">||[x||]</marimo-tex>'
         '<span class="paragraph">This should remain prose.</span>\n'
         '<span class="paragraph">End</span>'
     )

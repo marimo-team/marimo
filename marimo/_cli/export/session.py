@@ -20,7 +20,6 @@ from marimo._export._session_cache import (
     serialize_session_snapshot,
     write_session_snapshot,
 )
-from marimo._export.file import run_notebook
 from marimo._export.requests import (
     NotebookExecutionOptions,
     RunNotebookRequest,
@@ -48,6 +47,8 @@ async def _export_session_snapshot(
     sandbox: Backend | None = None,
 ) -> tuple[NotebookSessionV1, bool]:
     if not sandbox:
+        from marimo._export.file import run_notebook
+
         cli_args = parse_args(notebook_args) if notebook_args else {}
 
         file_manager = load_notebook(marimo_path.absolute_name)

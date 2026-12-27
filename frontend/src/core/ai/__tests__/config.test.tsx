@@ -12,7 +12,7 @@ import { AiModelId } from "../ids/ids";
 import { useAIConfigActions } from "../config";
 
 describe("useAIConfigActions", () => {
-  it("persists a model change without overwriting newer AI config", async () => {
+  it("sends a model change without updating confirmed configuration", async () => {
     const store = createStore();
     const saveUserConfig = vi.fn().mockResolvedValue(null);
     store.set(userConfigAtom, defaultUserConfig());
@@ -40,16 +40,16 @@ describe("useAIConfigActions", () => {
       );
     });
 
-    expect(saveUserConfig).toHaveBeenCalledWith({
-      config: { ai: { models: { chat_model: "openai/gpt-4o" } } },
-    });
+    expect(saveUserConfig).toHaveBeenCalledWith([
+      { path: ["ai", "models", "chat_model"], value: "openai/gpt-4o" },
+    ]);
     expect(store.get(userConfigAtom).ai).toMatchObject({
       mode: "agent",
-      models: { chat_model: "openai/gpt-4o" },
+      models: { chat_model: null },
     });
   });
 
-  it("preserves concurrent AI changes when saves resolve out of order", async () => {
+  it("leaves confirmed configuration unchanged when saves resolve out of order", async () => {
     const store = createStore();
     const resolvers: Array<() => void> = [];
     const saveUserConfig = vi.fn(
@@ -74,12 +74,12 @@ describe("useAIConfigActions", () => {
     );
     const modeChange = result.current.saveModeChange("agent");
 
-    expect(saveUserConfig).toHaveBeenNthCalledWith(1, {
-      config: { ai: { models: { chat_model: "openai/gpt-4o" } } },
-    });
-    expect(saveUserConfig).toHaveBeenNthCalledWith(2, {
-      config: { ai: { mode: "agent" } },
-    });
+    expect(saveUserConfig).toHaveBeenNthCalledWith(1, [
+      { path: ["ai", "models", "chat_model"], value: "openai/gpt-4o" },
+    ]);
+    expect(saveUserConfig).toHaveBeenNthCalledWith(2, [
+      { path: ["ai", "mode"], value: "agent" },
+    ]);
 
     await act(async () => {
       resolvers[1]();
@@ -89,8 +89,8 @@ describe("useAIConfigActions", () => {
     });
 
     expect(store.get(userConfigAtom).ai).toMatchObject({
-      mode: "agent",
-      models: { chat_model: "openai/gpt-4o" },
+      mode: "ask",
+      models: { chat_model: null },
     });
   });
 });

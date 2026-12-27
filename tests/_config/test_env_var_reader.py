@@ -211,7 +211,7 @@ def test_server_credentials_from_project_are_ignored(
 ) -> None:
     from marimo._config.manager import (
         MarimoConfigManager,
-        PyprojectConfigReader,
+        ProjectConfigReader,
         UserConfigStore,
     )
 
@@ -225,7 +225,7 @@ def test_server_credentials_from_project_are_ignored(
     (tmp_path / "pyproject.toml").write_text(
         f'[tool.marimo.server]\n{key} = "project-secret"\n'
     )
-    manager = MarimoConfigManager(user, PyprojectConfigReader(str(tmp_path)))
+    manager = MarimoConfigManager(user, ProjectConfigReader(str(tmp_path)))
     assert (
         manager.get_config(hide_secrets=False).to_dict()["server"][key]
         == "user-secret"

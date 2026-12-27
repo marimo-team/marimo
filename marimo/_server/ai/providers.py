@@ -21,6 +21,7 @@ from starlette.exceptions import HTTPException
 
 from marimo import _loggers
 from marimo._ai._pydantic_ai_utils import (
+    AI_SDK_VERSION,
     convert_to_pydantic_messages,
     form_toolsets,
     generate_id,
@@ -28,9 +29,6 @@ from marimo._ai._pydantic_ai_utils import (
 )
 from marimo._dependencies.dependencies import Dependency, DependencyManager
 from marimo._dependencies.errors import ManyModulesNotFoundError
-from marimo._plugins.ui._impl.chat.chat import (
-    AI_SDK_VERSION,
-)
 from marimo._server.ai.config import AnyProviderConfig
 from marimo._server.ai.constants import ANTHROPIC_DEFAULT_MAX_TOKENS
 from marimo._server.ai.ids import AiModelId, AiProviderId

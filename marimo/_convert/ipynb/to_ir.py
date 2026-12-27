@@ -131,12 +131,21 @@ def _strip_paragraph_tags(source: str) -> str:
         removals.append((m.start(), m.end(), "\n"))
     removals.sort(key=lambda t: t[0], reverse=True)
 
-    for start, end, replacement in removals:
-        source = source[:start] + replacement + source[end:]
-
-    # Clean up excessive blank lines introduced by replacements
-    source = re.sub(r"\n{3,}", "\n\n", source)
-    return source.strip()
+    # Use original offsets for both tag replacements and fenced blocks.
+    parts: list[str] = []
+    cursor = 0
+    for start, end in [*protected, (len(source), len(source))]:
+        prose: list[str] = []
+        while removals and removals[-1][0] < start:
+            tag_start, tag_end, replacement = removals.pop()
+            prose.append(source[cursor:tag_start])
+            prose.append(replacement)
+            cursor = tag_end
+        prose.append(source[cursor:start])
+        parts.append(re.sub(r"\n{3,}", "\n\n", "".join(prose)))
+        parts.append(source[start:end])
+        cursor = end
+    return "".join(parts).strip()
 
 
 CellsTransform = Callable[[list[CodeCell]], list[CodeCell]]
@@ -479,6 +488,30 @@ def _pass_if_indented(indent_level: int) -> str:
     return ""
 
 
+def _is_git_url(package: str) -> bool:
+    return package.startswith("git+") or (
+        "://" in package
+        and package.rstrip("/").endswith(".git")
+        and " @ " not in package
+    )
+
+
+def _editable_requirement(value: str) -> str | None:
+    """Keep direct references and bare Git URLs, skipping local paths."""
+    from packaging.requirements import InvalidRequirement, Requirement
+
+    try:
+        requirement = Requirement(value)
+    except InvalidRequirement:
+        return value if _is_git_url(value) else None
+    if not requirement.url:
+        return None
+
+    # The spacing around @ in str(requirement) varies by packaging version.
+    name, _, reference = value.partition("@")
+    return f"{name.rstrip()} @ {reference.lstrip()}"
+
+
 def _normalize_git_url_package(package: str) -> str:
     """
     Normalize git URL packages to PEP 508 format.
@@ -490,15 +523,7 @@ def _normalize_git_url_package(package: str) -> str:
 
     Returns the package as-is if it's not a git URL.
     """
-    # Check if this looks like a git URL or VCS URL
-    # Common patterns: git+https://, git+ssh://, git+git://, or any URL ending in .git
-    is_git_url = package.startswith("git+") or (
-        "://" in package
-        and package.rstrip("/").endswith(".git")
-        and " @ " not in package
-    )
-
-    if is_git_url:
+    if _is_git_url(package):
         import urllib.parse
 
         # Extract the repo name from the URL
@@ -530,10 +555,72 @@ def _normalize_git_url_package(package: str) -> str:
     return package
 
 
+_PIP_INSTALL_OPTIONS_WITH_VALUE = {
+    "-C",
+    "-P",
+    "-b",
+    "-c",
+    "-f",
+    "-i",
+    "-p",
+    "-r",
+    "-t",
+    "--abi",
+    "--allow-insecure-host",
+    "--build-constraint",
+    "--build-constraints",
+    "--cache-dir",
+    "--cert",
+    "--client-cert",
+    "--config-setting",
+    "--config-settings",
+    "--constraint",
+    "--constraints",
+    "--default-index",
+    "--exclude-newer",
+    "--extra",
+    "--extra-index-url",
+    "--find-links",
+    "--group",
+    "--implementation",
+    "--index",
+    "--index-strategy",
+    "--index-url",
+    "--keyring-provider",
+    "--link-mode",
+    "--log",
+    "--no-binary",
+    "--only-binary",
+    "--overrides",
+    "--platform",
+    "--prefix",
+    "--prerelease",
+    "--progress-bar",
+    "--proxy",
+    "--python",
+    "--python-platform",
+    "--python-version",
+    "--reinstall-package",
+    "--report",
+    "--requirement",
+    "--requirements",
+    "--resolution",
+    "--retries",
+    "--root",
+    "--root-user-action",
+    "--src",
+    "--target",
+    "--timeout",
+    "--torch-backend",
+    "--trusted-host",
+    "--upgrade-package",
+    "--upgrade-strategy",
+}
+
+
 def _extract_pip_install(
     command_line: str, command_tokens: list[str], indent_level: int = 0
 ) -> ExclamationCommandResult:
-    pip_packages: list[str] = []
     if "install" not in command_tokens:
         return _shlex_to_subprocess_call(
             command_line, command_tokens, indent_level
@@ -544,9 +631,17 @@ def _extract_pip_install(
     # Collect packages and items for display, skipping flags
     packages = []  # Actual packages (no templates)
     templates = []  # Template placeholders
-    for token in command_tokens[install_idx + 1 :]:
-        # Skip flags (starting with -)
+    tokens = iter(command_tokens[install_idx + 1 :])
+    for token in tokens:
         if token.startswith("-"):
+            option, sep, value = token.partition("=")
+            if option in ("-e", "--editable"):
+                if not sep:
+                    value = next(tokens, "")
+                if requirement := _editable_requirement(value):
+                    packages.append(requirement)
+            elif token in _PIP_INSTALL_OPTIONS_WITH_VALUE:
+                next(tokens, None)
             continue
         # Template placeholders stop package collection
         if token.startswith("{") and token.endswith("}"):
@@ -1399,7 +1494,10 @@ def build_metadata(
 
 
 def _transform_sources(
-    sources: list[str], metadata: list[dict[str, Any]], hide_flags: list[bool]
+    sources: list[str],
+    metadata: list[dict[str, Any]],
+    hide_flags: list[bool],
+    raw_sources: dict[int, str],
 ) -> tuple[list[CodeCell], ExclamationMarkResult | None]:
     """
     Process raw sources and metadata into finalized cells.
@@ -1491,6 +1589,9 @@ def _transform_sources(
         transform = comment_preserver(base_transform)
         sources = _run_transform(base_transform.__name__, transform, sources)
 
+    for index, raw in raw_sources.items():
+        sources[index] = "\n".join(f"# {line}" for line in raw.splitlines())
+
     cells = bind_cell_metadata(sources, metadata, hide_flags)
 
     # may change cell count
@@ -1516,6 +1617,7 @@ def convert_from_ipynb_to_notebook_ir(
     stored_header = marimo_nb_meta.get("header")
 
     sources: list[str] = []
+    raw_sources: dict[int, str] = {}
     metadata: list[dict[str, Any]] = []
     hide_flags: list[bool] = []
     inline_meta: str | None = None
@@ -1534,17 +1636,21 @@ def convert_from_ipynb_to_notebook_ir(
                 "md_prefix", DEFAULT_MARKDOWN_PREFIX
             )
             source = markdown_to_marimo(source, prefix=md_prefix)
-        elif inline_meta is None:
+        elif cell["cell_type"] == "code" and inline_meta is None:
             # Eagerly find PEP 723 metadata, first match wins
             inline_meta, source = extract_inline_meta(source)
 
         if source:
+            if cell["cell_type"] == "raw":
+                # Keep the cell's position without tokenizing raw text as Python.
+                raw_sources[len(sources)] = source
+                source = ""
             sources.append(source)
             metadata.append(cell.get("metadata", {}))
             hide_flags.append(is_markdown)
 
     transformed_cells, extra_metadata = _transform_sources(
-        sources, metadata, hide_flags
+        sources, metadata, hide_flags, raw_sources
     )
 
     # Use stored header if available, otherwise build from inline_meta

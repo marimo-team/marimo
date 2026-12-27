@@ -58,7 +58,7 @@ def test_load_resolved_dotenv_paths(
     (tmp_path / "shared.env").write_text(
         "DOTENV_READER_VALUE=second\nDOTENV_READER_SECONDARY=second\n"
     )
-    user = tmp_path / "marimo.toml"
+    user = tmp_path / "user.toml"
     user.write_text(
         f'[runtime]\ndotenv = ["{custom.as_posix()}"]\n'
         if source == "user"
@@ -86,6 +86,7 @@ def test_load_resolved_dotenv_paths(
         if source == "empty_script"
         else ""
     )
+    monkeypatch.chdir(notebooks)
     manager = get_default_config_manager(current_path=str(notebook))
     mocked_kernel.k.user_config = manager.get_config(hide_secrets=False)
     mocked_kernel.k.load_dotenv()
@@ -278,7 +279,7 @@ def test_missing_dotenv_warns_only_when_explicitly_configured(
     explicit: bool,
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    user = tmp_path / "marimo.toml"
+    user = tmp_path / "user.toml"
     user.write_text('[runtime]\ndotenv=[".env"]\n' if explicit else "")
     monkeypatch.setattr(
         UserConfigStore, "get_config_path", lambda _self: str(user)

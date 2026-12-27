@@ -6,11 +6,13 @@ from types import SimpleNamespace
 
 import pytest
 
+from marimo._ast.app_config import _AppConfig
 from marimo._config.config_schema import (
     CacheConfig,
     MarimoConfig,
     SigningConfig,
 )
+from marimo._runtime.commands import AppMetadata
 from marimo._save.cache import CacheState
 from marimo._save.signing import (
     fingerprint,
@@ -363,7 +365,9 @@ class TestChildContextInheritsPolicy:
             "marimo._save.stores.get_store", lambda _path: DEFAULT_STORE()
         )
         kernel = SimpleNamespace(
-            app_metadata=SimpleNamespace(filename=None, app_config=None),
+            app_metadata=AppMetadata(
+                query_params={}, cli_args={}, app_config=_AppConfig()
+            ),
             user_config=MarimoConfig(),
         )
         ctx = kernel_context.create_kernel_context(

@@ -1,9 +1,28 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { describe, expect, test } from "vitest";
+import { describe, expect, onTestFinished, test, vi } from "vitest";
+import * as sanitizer from "@/plugins/core/sanitize-html";
 import { ansiToPlainText, parseHtmlContent } from "../dom";
 
 describe("parseHtmlContent", () => {
+  test("extracts sanitized text without instantiating page components", () => {
+    let constructions = 0;
+    customElements.define(
+      "marimo-test-text-extraction",
+      class extends HTMLElement {
+        public constructor() {
+          super();
+          constructions++;
+        }
+      },
+    );
+
+    const html =
+      "<marimo-test-text-extraction>A &amp; B</marimo-test-text-extraction><script>removed</script>";
+    expect(parseHtmlContent(html)).toBe("A & B");
+    expect(constructions).toBe(0);
+  });
+
   test("strips HTML tags and returns plain text", () => {
     const htmlString =
       '<span style="color: red;">Error: Something went wrong</span>';
@@ -34,10 +53,20 @@ describe("parseHtmlContent", () => {
     expect(result).toMatchInlineSnapshot(`""`);
   });
 
-  test("handles plain text without HTML", () => {
-    const htmlString = "Simple error message";
-    const result = parseHtmlContent(htmlString);
-    expect(result).toMatchInlineSnapshot(`"Simple error message"`);
+  test("preserves indentation and trims line endings without parsing plain text", () => {
+    const sanitize = vi.spyOn(sanitizer, "sanitizeHtmlToDom");
+    onTestFinished(() => sanitize.mockRestore());
+
+    expect(parseHtmlContent("Error  \n  details\t")).toBe("Error\n  details");
+    expect(sanitize).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["&lt;module&gt; &amp; &#65;", "<module> & A"],
+    ["one\rtwo\r\nthree", "one\ntwo\nthree"],
+    ["one\0two", "onetwo"],
+  ])("preserves HTML parser behavior for %j", (input, expected) => {
+    expect(parseHtmlContent(input)).toBe(expected);
   });
 
   test("handles nested HTML elements", () => {

@@ -128,6 +128,14 @@
     --cm-search-match-selected-background-dark: #6199ff88;
   }
 
+  :root,
+  .marimo,
+  .light,
+  .dark {
+    --error-highlight: color-mix(in srgb, var(--red-4) 40%, transparent);
+    --error-highlight-active: color-mix(in srgb, var(--red-5) 40%, transparent);
+  }
+
   .marimo.light {
     color-scheme: light;
   }

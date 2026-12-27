@@ -1679,12 +1679,14 @@ def test_format_tuple_elements() -> None:
         # Imports - need blank line
         ("import os", True),
         ("from os import path", True),
+        ("x = 1\rimport os\r", True),
         ("from module import (\n    a,\n    b,\n)", True),
         ("from module import (\n    a,\n    b,\n)  # inline comment", True),
         # Multiline import with trailing comment on new line - NO blank line
         ("from module import (\n    a,\n    b,\n)\n# trailing comment", False),
         # Function/class defs - need blank line
         ("def foo():\n    pass", True),
+        ('def foo():\n    return "a\u2028b"', True),
         ("async def foo():\n    pass", True),
         ("class Foo:\n    pass", True),
         # Trailing whitespace still needs blank line
@@ -1703,10 +1705,12 @@ def test_format_tuple_elements() -> None:
     ids=[
         "import",
         "from_import",
+        "import_after_cr",
         "multiline_import",
         "multiline_import_inline_comment",
         "multiline_import_trailing_comment",
         "function_def",
+        "function_with_line_separator",
         "async_function_def",
         "class_def",
         "trailing_whitespace",
@@ -2539,3 +2543,85 @@ def test_trailing_comment_on_final_expression_round_trips() -> None:
     )
     assert "    x  # Uses the default renderer\n" in source
     assert MarimoConvert.from_py(source).to_py() == source
+
+
+@pytest.mark.parametrize(
+    ("code", "name"),
+    [
+        ("def f():\n    return 1  # c", "f"),
+        ("def f(): return 1  # c", "f"),
+        ('def f():\n    return "🔥"  # fire', "f"),
+        ("class A:\n    x = 1  # c", "A"),
+        ("import os  # c", SETUP_CELL_NAME),
+        ("  # comment\nx = 1", "_"),
+        ("# if ready:\n    submit()", "_"),
+        ("  # first\n# second", "_"),
+    ],
+)
+def test_comments_survive_save_and_reload(
+    tmp_path: Path, code: str, name: str
+) -> None:
+    path = tmp_path / "notebook.py"
+    path.write_text(
+        wrap_generate_filecontents([code], [name]), encoding="utf-8"
+    )
+    app = load.load_app(path)
+    assert app is not None
+    assert list(app._cell_manager.codes()) == [code]
+
+
+@pytest.mark.parametrize(
+    ("cell", "code"),
+    [
+        ("with app.setup:\n    import os \\\n\n", "import os"),
+        (
+            "@app.cell\ndef _():\n# note\n    x = 1\n    return (x,)\n",
+            "# note\nx = 1",
+        ),
+        ("@app.cell\ndef _():\n# note\n    x = 1\n", "# note\nx = 1"),
+        (
+            (
+                "@app.cell\ndef _():\n# if ready:\n  # submit()\n    x = 1\n"
+                "    return (x,)\n"
+            ),
+            "# if ready:\n  # submit()\nx = 1",
+        ),
+        (
+            (
+                '@app.cell\ndef _(deco):\n    @deco("""\nline\n      six\n""")\n'
+                "    def g():\n        pass\n    return\n"
+            ),
+            '@deco("""\nline\n      six\n""")\ndef g():\n    pass',
+        ),
+    ],
+)
+def test_hand_edited_cell_reloads_as_code(
+    tmp_path: Path, cell: str, code: str
+) -> None:
+    path = tmp_path / "notebook.py"
+    path.write_text(
+        f"import marimo\n\napp = marimo.App()\n\n{cell}\n\n"
+        'if __name__ == "__main__":\n    app.run()\n'
+    )
+    app = load.load_app(path)
+    assert app is not None
+    assert list(app._cell_manager.codes()) == [code]
+
+
+@pytest.mark.parametrize(
+    "separator",
+    ["\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"],
+)
+def test_save_preserves_separators_in_cell_source(separator: str) -> None:
+    from marimo._ast.parse import parse_notebook
+
+    code = f'if True:\n    s = "a{separator}b"  # before{separator}after'
+    notebook = parse_notebook(wrap_generate_filecontents([code]))
+    assert notebook is not None
+    assert notebook.cells[0].code == code
+
+
+def test_comment_only_setup_with_line_separator() -> None:
+    comment = "# before\u2028after"
+    source = wrap_generate_filecontents([comment], [SETUP_CELL_NAME])
+    assert f"with app.setup:\n    {comment}\n    pass\n" in source

@@ -22,7 +22,10 @@ const DocumentationPanel: React.FC = () => {
   }
 
   return (
-    <div className="p-3 overflow-y-auto overflow-x-hidden h-full docs-documentation flex flex-col gap-4">
+    <div
+      key={documentation}
+      className="p-3 overflow-y-auto overflow-x-hidden h-full docs-documentation flex flex-col gap-4"
+    >
       {renderHTML({ html: documentation })}
     </div>
   );

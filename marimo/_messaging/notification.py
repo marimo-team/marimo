@@ -1145,7 +1145,6 @@ EditorNotification = (
     | RemoveUIElementsNotification
     # Notebook lifecycle
     | ReloadNotification
-    | CompletedRunNotification
     | KernelReadyNotification
     # Editor
     | CompletionResultNotification
@@ -1194,6 +1193,7 @@ EditorNotification = (
 
 NotificationMessage = (
     EditorNotification
+    | CompletedRunNotification
     | CellNotification
     | ExecutionNotification
     | InterruptedNotification

@@ -8,7 +8,7 @@ from marimo._dependencies.dependencies import DependencyManager
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from narwhals.typing import IntoDataFrame
+    from narwhals.stable.v2.typing import IntoDataFrame
 
 DFType = Literal[
     "pandas", "polars", "ibis", "pyarrow", "duckdb", "lazy-polars"

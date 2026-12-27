@@ -4,6 +4,11 @@ import type { DataType } from "@/core/kernel/messages";
 import { FieldOptions } from "../../../../components/forms/options";
 
 const Schema = {
+  decimal: z
+    .string()
+    .trim()
+    .regex(/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/)
+    .describe(FieldOptions.of({ label: "Value" })),
   number: z.coerce.number().describe(FieldOptions.of({ label: "Value" })),
   string: z
     .string()
@@ -47,6 +52,15 @@ const createComparisonOperators = (schema: z.ZodType) => ({
 });
 
 export const NUMERIC_OPERATORS = createComparisonOperators(Schema.number);
+const decimalValues = z
+  .array(Schema.decimal.nullable())
+  .min(1)
+  .describe(FieldOptions.of({ label: "Value", special: "column_values" }));
+const DECIMAL_OPERATORS = {
+  ...createComparisonOperators(Schema.decimal),
+  in: [decimalValues],
+  not_in: [decimalValues],
+};
 export const DATE_OPERATORS = createComparisonOperators(Schema.date);
 export const TIME_OPERATORS = createComparisonOperators(Schema.time);
 export const DATETIME_OPERATORS = createComparisonOperators(Schema.datetime);
@@ -76,13 +90,19 @@ export const ALL_OPERATORS = {
 
 export type OperatorType = keyof typeof ALL_OPERATORS;
 
-function numpyTypeToDataType(type: string): Exclude<DataType, "geometry"> {
+function numpyTypeToDataType(
+  type: string,
+): Exclude<DataType, "geometry"> | "decimal" {
   if (!type) {
     return "unknown";
   }
 
   if (type.startsWith("int")) {
     return "integer";
+  }
+
+  if (type === "decimal") {
+    return "decimal";
   }
 
   if (
@@ -121,33 +141,22 @@ function numpyTypeToDataType(type: string): Exclude<DataType, "geometry"> {
   return "unknown";
 }
 
+const operatorsByDtype = {
+  decimal: DECIMAL_OPERATORS,
+  integer: NUMERIC_OPERATORS,
+  number: NUMERIC_OPERATORS,
+  string: STRING_OPERATORS,
+  date: DATE_OPERATORS,
+  datetime: DATETIME_OPERATORS,
+  time: TIME_OPERATORS,
+  boolean: BOOLEAN_OPERATORS,
+  unknown: {},
+};
+
 export function getOperatorForDtype(
   dtype: string | undefined,
 ): readonly string[] {
-  if (!dtype) {
-    return [];
-  }
-
-  const dataType = numpyTypeToDataType(dtype);
-
-  switch (dataType) {
-    case "integer":
-      return Object.keys(NUMERIC_OPERATORS);
-    case "number":
-      return Object.keys(NUMERIC_OPERATORS);
-    case "string":
-      return Object.keys(STRING_OPERATORS);
-    case "date":
-      return Object.keys(DATE_OPERATORS);
-    case "datetime":
-      return Object.keys(DATETIME_OPERATORS);
-    case "time":
-      return Object.keys(TIME_OPERATORS);
-    case "boolean":
-      return Object.keys(BOOLEAN_OPERATORS);
-    case "unknown":
-      return [];
-  }
+  return dtype ? Object.keys(operatorsByDtype[numpyTypeToDataType(dtype)]) : [];
 }
 
 export function getSchemaForOperator(
@@ -158,26 +167,7 @@ export function getSchemaForOperator(
     return [];
   }
 
-  const dataType = numpyTypeToDataType(dtype);
-
-  switch (dataType) {
-    case "integer":
-      return safeGet(NUMERIC_OPERATORS, operator);
-    case "number":
-      return safeGet(NUMERIC_OPERATORS, operator);
-    case "string":
-      return safeGet(STRING_OPERATORS, operator);
-    case "date":
-      return safeGet(DATE_OPERATORS, operator);
-    case "datetime":
-      return safeGet(DATETIME_OPERATORS, operator);
-    case "time":
-      return safeGet(TIME_OPERATORS, operator);
-    case "boolean":
-      return safeGet(BOOLEAN_OPERATORS, operator);
-    case "unknown":
-      return [];
-  }
+  return safeGet(operatorsByDtype[numpyTypeToDataType(dtype)], operator);
 }
 
 export function isConditionValueValid(operator: string, value: unknown) {
@@ -196,10 +186,10 @@ export function isConditionValueValid(operator: string, value: unknown) {
   return possibleSchemas.some((schema) => schema.safeParse(value).success);
 }
 
-// oxlint-disable-next-line typescript/no-explicit-any
-const safeGet = (obj: any, key: string): [z.ZodType] | [] => {
-  if (obj[key]) {
-    return obj[key];
-  }
-  return [];
+const safeGet = (
+  obj: Record<string, z.ZodType[]>,
+  key: string,
+): [z.ZodType] | [] => {
+  const schema = obj[key]?.[0];
+  return schema ? [schema] : [];
 };

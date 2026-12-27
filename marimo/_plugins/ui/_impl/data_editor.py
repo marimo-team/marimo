@@ -15,11 +15,10 @@ from typing import (
     Literal,
     Protocol,
     TypedDict,
-    Union,
 )
 
 import narwhals.stable.v2 as nw
-from narwhals.typing import IntoDataFrame
+from narwhals.stable.v2.typing import IntoDataFrame
 
 import marimo._output.data.data as mo_data
 from marimo import _loggers
@@ -39,7 +38,7 @@ LOGGER = _loggers.marimo_logger()
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
 
-    from narwhals.dtypes import DType
+    from narwhals.stable.v2.dtypes import DType
     from typing_extensions import TypeIs
 
     from marimo._plugins.ui._impl.tables.table_manager import (
@@ -549,18 +548,11 @@ def experimental_data_editor(
     return data_editor(*args, **kwargs)
 
 
-# Use Union[] instead of X | Y in class base — see altair_transformer.py
-# for rationale.
 @mddoc
 class data_editor(
     UIElement[
         DataEdits,
-        Union[
-            ScalarData,
-            RowOrientedData,
-            ColumnOrientedData,
-            IntoDataFrame,
-        ],
+        ScalarData | RowOrientedData | ColumnOrientedData | IntoDataFrame,
     ]
 ):
     """A data editor component for editing tabular data.

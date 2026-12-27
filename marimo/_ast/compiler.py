@@ -21,7 +21,7 @@ from marimo._ast.cell import (
     ImportWorkspace,
     SourcePosition,
 )
-from marimo._ast.dedent import smart_dedent
+from marimo._ast.dedent import smart_dedent, split_physical_lines
 from marimo._ast.names import SETUP_CELL_NAME, TOPLEVEL_CELL_PREFIX
 from marimo._ast.pytest import has_fixture_decorator
 from marimo._ast.transformers import ContainedExtractWithBlock
@@ -35,6 +35,7 @@ from marimo._ast.visitor import (
 from marimo._core.code import ends_with_semicolon
 from marimo._schemas.serialization import CellDef, ClassCell, FunctionCell
 from marimo._types.ids import CellId_t
+from marimo._utils.code import code_key
 from marimo._utils.tmpdir import get_tmpdir
 
 if TYPE_CHECKING:
@@ -64,10 +65,6 @@ def module_compile(code: str) -> ast.Module:
             flags=ast.PyCF_ONLY_AST | ast.PyCF_ALLOW_TOP_LEVEL_AWAIT,
         ),
     )
-
-
-def code_key(code: str) -> int:
-    return hash(code)
 
 
 def cell_id_from_filename(filename: str) -> CellId_t | None:
@@ -106,7 +103,7 @@ def cache(filename: str, code: str) -> None:
     linecache.cache[filename] = (
         len(code),
         None,
-        [line + "\n" for line in code.splitlines()],
+        [line + "\n" for line in split_physical_lines(code)],
         filename,
     )
 
@@ -302,7 +299,7 @@ def compile_cell(
         const.end_col_offset = final_expr.end_col_offset
         expr = ast.Expression(const)
         # use code over body since lineno corresponds to source
-        const.lineno = len(code.splitlines()) + 1
+        const.lineno = len(split_physical_lines(code)) + 1
         expr.lineno = const.lineno  # type: ignore[attr-defined]
     # Creating an expression clears source info, so it needs to be set back
     expr.col_offset = final_expr.end_col_offset  # type: ignore[attr-defined]

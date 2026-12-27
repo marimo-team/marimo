@@ -20,6 +20,7 @@ from marimo._ast.sql_visitor import (
     find_sql_defs,
     find_sql_refs,
     normalize_sql_f_string,
+    sql_identifier_key,
 )
 from marimo._ast.variables import is_local
 from marimo._dependencies.dependencies import DependencyManager
@@ -112,6 +113,8 @@ class VariableData:
 
     # Only applicable for SQL kinds (table, view, schema, catalog)
     sql_ref: SQLRef | None = None
+    # DETACH needs the original identifier, not its quoted binding key.
+    catalog_name: str | None = None
 
     def binding_name(self, name: Name) -> Name:
         return self.sql_ref.qualified_name if self.sql_ref else name
@@ -245,8 +248,14 @@ NamedNode = Union[
 # Cache SQL refs to avoid parsing the same SQL statement multiple times
 # since this can be called for each SQL cell on save.
 @lru_cache(maxsize=200)
-def find_sql_refs_cached(sql_statement: str) -> set[SQLRef]:
-    return find_sql_refs(sql_statement)
+def find_sql_refs_cached(
+    sql_statement: str, default_catalog: str
+) -> set[SQLRef]:
+    # Match the normalization of CREATE targets while preserving quoted parts.
+    return {
+        SQLRef.from_parts(ref.parts, default_catalog=default_catalog)
+        for ref in find_sql_refs(sql_statement)
+    }
 
 
 class ScopedVisitor(ast.NodeVisitor):
@@ -430,6 +439,11 @@ class ScopedVisitor(ast.NodeVisitor):
             # The ref may have already existed, but perhaps it
             # wasn't deleted
             found_ref.deleted = True
+        elif found_ref is not None and sql_ref is not None:
+            # For the same resolved name, the shorthand also retains the
+            # possible catalog alias (USE db; FROM db.s.t; FROM s.t).
+            if sql_ref.catalog is None and found_ref.sql_ref is not None:
+                found_ref.sql_ref = sql_ref
         elif found_ref is None:
             # The reference does not yet exist in the current block, so
             # we add it.
@@ -880,9 +894,9 @@ class ScopedVisitor(ast.NodeVisitor):
                 if use_full_sql or not statement_queries:
                     statement_queries = [sql]
 
-                # Accumulate defined names across all statements in this SQL block
-                # so that later statements don't create refs to tables defined in earlier statements
-                defined_names: set[str] = set()
+                # Only relations can satisfy a later FROM in the same SQL block.
+                defined_relations: set[str] = set()
+                default_catalog = "memory"
 
                 has_sqlglot = DependencyManager.sqlglot.has()
 
@@ -890,7 +904,9 @@ class ScopedVisitor(ast.NodeVisitor):
                     # Parse the refs and defs of each statement
                     # Add all tables/dbs created in the query to the defs
                     try:
-                        sql_defs = find_sql_defs(statement_sql)
+                        sql_defs = find_sql_defs(
+                            statement_sql, default_catalog=default_catalog
+                        )
                     except duckdb.ProgrammingError:
                         sql_defs = SQLDefs()
                     except BaseException as e:
@@ -905,34 +921,41 @@ class ScopedVisitor(ast.NodeVisitor):
                         )
                         sql_defs = SQLDefs()
 
+                    if sql_defs.use_catalog is not None:
+                        default_catalog = sql_defs.use_catalog
+
                     for _table in sql_defs.tables:
                         self._define(
                             None,
                             _table.table,
                             VariableData("table", sql_ref=_table),
                         )
-                        defined_names.add(_table.qualified_name)
+                        defined_relations.add(_table.qualified_name)
                     for _view in sql_defs.views:
                         self._define(
                             None,
                             _view.table,
                             VariableData("view", sql_ref=_view),
                         )
-                        defined_names.add(_view.qualified_name)
+                        defined_relations.add(_view.qualified_name)
                     for _schema in sql_defs.schemas:
                         self._define(None, _schema, VariableData("schema"))
-                        defined_names.add(_schema)
                     for _catalog in sql_defs.catalogs:
-                        self._define(None, _catalog, VariableData("catalog"))
-                        defined_names.add(_catalog)
+                        key = sql_identifier_key(_catalog)
+                        self._define(
+                            None,
+                            key,
+                            VariableData("catalog", catalog_name=_catalog),
+                        )
 
                     if has_sqlglot:
-                        sql_refs = find_sql_refs_cached(statement_sql)
+                        sql_refs = find_sql_refs_cached(
+                            statement_sql, default_catalog
+                        )
 
                         for ref in sql_refs:
                             name = ref.qualified_name
-                            # Cells that define the same name aren't cycles, so we skip them
-                            if name in defined_names:
+                            if name in defined_relations:
                                 continue
                             self._add_ref(
                                 None, name, deleted=False, sql_ref=ref
@@ -1335,6 +1358,8 @@ class ScopedVisitor(ast.NodeVisitor):
                     self.visit(name)
             elif node.bound is not None:
                 self.visit(node.bound)
+            if sys.version_info >= (3, 13) and node.default_value is not None:
+                self.visit(node.default_value)
             return node
 
         def visit_ParamSpec(self, node: ast.ParamSpec) -> ast.ParamSpec:
@@ -1346,6 +1371,8 @@ class ScopedVisitor(ast.NodeVisitor):
                     kind="variable", required_refs=self.ref_stack[-1]
                 ),
             )
+            if sys.version_info >= (3, 13) and node.default_value is not None:
+                self.visit(node.default_value)
             return node
 
         def visit_TypeVarTuple(
@@ -1359,4 +1386,6 @@ class ScopedVisitor(ast.NodeVisitor):
                     kind="variable", required_refs=self.ref_stack[-1]
                 ),
             )
+            if sys.version_info >= (3, 13) and node.default_value is not None:
+                self.visit(node.default_value)
             return node

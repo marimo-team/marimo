@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import sys
 from datetime import datetime
+from io import BytesIO
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, call, patch
 
@@ -15,6 +16,7 @@ from marimo._output.formatters.altair_formatters import (
     TIME_FORMAT_LOCALE_URL,
     AltairFormatter,
     _apply_format_locales,
+    _fetch_locale,
     _maybe_warn_external_resources,
 )
 from marimo._output.formatters.formatters import register_formatters
@@ -24,7 +26,9 @@ from tests._data.mocks import create_dataframes
 HAS_DEPS = DependencyManager.altair.has() and DependencyManager.polars.has()
 
 if TYPE_CHECKING:
-    from narwhals.typing import IntoDataFrame
+    from collections.abc import Iterator
+
+    from narwhals.stable.v2.typing import IntoDataFrame
 
 
 def assert_vegalite_mimetype(mime: str) -> None:
@@ -252,6 +256,85 @@ def test_altair_formatter_sanitize_nan_infs(df: IntoDataFrame):
 
 
 @pytest.mark.skipif(not HAS_DEPS, reason="altair not installed")
+def test_altair_formatter_allows_concat_after_display() -> None:
+    AltairFormatter().register()
+    import altair as alt
+
+    chart = alt.Chart(get_data()).mark_point()
+    formatter = get_formatter(chart)
+    assert formatter is not None
+    formatter(chart)
+
+    assert len((chart | chart).to_dict()["hconcat"]) == 2
+    assert chart.usermeta is alt.Undefined
+
+
+@pytest.fixture
+def locale_http() -> Iterator[MagicMock]:
+    _fetch_locale.cache_clear()
+    with (
+        patch.object(
+            DependencyManager.vl_convert_python, "has", return_value=False
+        ),
+        patch("marimo._output.formatters.altair_formatters.urlopen") as fetch,
+    ):
+        yield fetch
+    _fetch_locale.cache_clear()
+
+
+@pytest.mark.skipif(not HAS_DEPS, reason="altair not installed")
+def test_altair_formatter_preserves_usermeta(locale_http: MagicMock) -> None:
+    AltairFormatter().register()
+    import altair as alt
+
+    options = {"actions": False, "formatLocale": "de-DE"}
+    chart = alt.Chart(
+        get_data(), usermeta={"id": 1, "embedOptions": options}
+    ).mark_point()
+    formatter = get_formatter(chart)
+    assert formatter is not None
+    with alt.renderers.enable(
+        "default", embed_options={"actions": True, "renderer": "svg"}
+    ):
+        _, content = formatter(chart)
+
+    locale_http.assert_not_called()
+    assert chart.usermeta == {"id": 1, "embedOptions": options}
+    assert json.loads(content)["usermeta"] == {
+        "id": 1,
+        "embedOptions": {**options, "renderer": "svg"},
+    }
+
+
+@pytest.mark.skipif(not HAS_DEPS, reason="altair not installed")
+def test_altair_formatter_shared_locale_options(
+    locale_http: MagicMock,
+) -> None:
+    AltairFormatter().register()
+    import altair as alt
+
+    options = {"formatLocale": "de-DE"}
+    chart = (
+        alt.Chart(get_data())
+        .mark_point()
+        .properties(usermeta={"embedOptions": options})
+    )
+    formatter = get_formatter(chart)
+    assert formatter is not None
+    locale_http.return_value = BytesIO(b'{"decimal": ","}')
+    with alt.renderers.enable("default", embed_options=options):
+        for item in (chart, alt.Chart(get_data()).mark_bar()):
+            _, content = formatter(item)
+            assert json.loads(content)["usermeta"]["embedOptions"] == {
+                "formatLocale": {"decimal": ","}
+            }
+
+    assert options == {"formatLocale": "de-DE"}
+    assert chart.usermeta == {"embedOptions": options}
+    locale_http.assert_called_once()
+
+
+@pytest.mark.skipif(not HAS_DEPS, reason="altair not installed")
 def test_altair_formatter_embed_options():
     AltairFormatter().register()
     import altair as alt
@@ -317,36 +400,24 @@ def test_apply_format_locales_with_vl_convert() -> None:
     vl_convert.get_time_format_locale.assert_called_once_with("en-US")
 
 
-def test_apply_format_locales_with_http_fallback() -> None:
+def test_apply_format_locales_with_http_fallback(
+    locale_http: MagicMock,
+) -> None:
     format_locale = {"decimal": "."}
     time_format_locale = {"date": "%m/%d/%Y"}
-    time_response = MagicMock()
-    time_response.__enter__.return_value.read.return_value = json.dumps(
-        time_format_locale
-    ).encode()
-    format_response = MagicMock()
-    format_response.__enter__.return_value.read.return_value = json.dumps(
-        format_locale
-    ).encode()
-
-    with (
-        patch.object(
-            DependencyManager.vl_convert_python, "has", return_value=False
-        ),
-        patch(
-            "marimo._output.formatters.altair_formatters.urlopen",
-            side_effect=[time_response, format_response],
-        ) as mock_urlopen,
-    ):
-        result = _apply_format_locales(
-            {"formatLocale": "en-US", "timeFormatLocale": "en-US"}
-        )
+    locale_http.side_effect = [
+        BytesIO(json.dumps(locale).encode())
+        for locale in (time_format_locale, format_locale)
+    ]
+    options = {"formatLocale": "en-US", "timeFormatLocale": "en-US"}
+    result = _apply_format_locales(options.copy())
+    assert _apply_format_locales(options.copy()) == result
 
     assert result == {
         "formatLocale": format_locale,
         "timeFormatLocale": time_format_locale,
     }
-    assert mock_urlopen.call_args_list == [
+    assert locale_http.call_args_list == [
         call(
             TIME_FORMAT_LOCALE_URL.format(locale="en-US"),
             timeout=FETCH_TIMEOUT,
@@ -358,20 +429,20 @@ def test_apply_format_locales_with_http_fallback() -> None:
     ]
 
 
-def test_apply_format_locales_handles_http_timeout() -> None:
-    with (
-        patch.object(
-            DependencyManager.vl_convert_python, "has", return_value=False
-        ),
-        patch(
-            "marimo._output.formatters.altair_formatters.urlopen",
-            side_effect=TimeoutError("read timed out"),
-        ),
-        patch(
-            "marimo._output.formatters.altair_formatters.LOGGER.warning"
-        ) as mock_warning,
-    ):
+def test_apply_format_locales_handles_http_timeout(
+    locale_http: MagicMock,
+) -> None:
+    locale_http.side_effect = [
+        TimeoutError("read timed out"),
+        BytesIO(b'{"decimal": "."}'),
+    ]
+    with patch(
+        "marimo._output.formatters.altair_formatters.LOGGER.warning"
+    ) as mock_warning:
         result = _apply_format_locales({"formatLocale": "en-US"})
+        assert _apply_format_locales({"formatLocale": "en-US"}) == {
+            "formatLocale": {"decimal": "."}
+        }
 
     assert result == {"formatLocale": {}}
     mock_warning.assert_called_once_with(

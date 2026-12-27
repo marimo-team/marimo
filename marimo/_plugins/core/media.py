@@ -12,7 +12,7 @@ import narwhals.stable.v2 as nw
 
 from marimo._dependencies.dependencies import DependencyManager
 from marimo._utils.mime import guess_mime_type as guess_mime_type_from_path
-from marimo._utils.narwhals_utils import can_narwhalify
+from marimo._utils.narwhals_utils import try_from_native
 
 if TYPE_CHECKING:
     import numpy.typing as npt
@@ -126,11 +126,8 @@ def io_to_data_url(
         except (OSError, FileNotFoundError):
             return src
 
-    # Handle Pandas DataFrames (convert to CSV)
-    if can_narwhalify(src, eager_only=True):
-        df: nw.DataFrame[Any] = nw.from_native(
-            src, pass_through=True, eager_only=True
-        )
+    df = try_from_native(src, eager_only=True)
+    if isinstance(df, nw.DataFrame):
         file = io.BytesIO()
         df.write_csv(file)
         file.seek(0)

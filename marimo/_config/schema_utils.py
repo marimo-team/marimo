@@ -20,7 +20,7 @@ from typing import (
 
 import msgspec
 from msgspec import UNSET, Meta, UnsetType
-from msgspec.structs import fields
+from msgspec.structs import FieldInfo, fields
 
 T = TypeVar("T")
 D = TypeVar("D")
@@ -54,14 +54,20 @@ def _prepare_mcp_config(
     return prepared
 
 
+@cache
+def _config_fields(cls: type[Config]) -> tuple[FieldInfo, ...]:
+    """Resolve msgspec field annotations only once per schema class."""
+    return fields(cls)
+
+
 def _retain_unknown_fields(value: object, source: object) -> None:
     """Keep unknown settings at every level for lossless load/save cycles."""
     if isinstance(value, Config) and isinstance(source, dict):
-        names = {item.encode_name for item in fields(value)}
+        names = {item.encode_name for item in _config_fields(type(value))}
         value._extra_fields = copy.deepcopy(
             {key: item for key, item in source.items() if key not in names}
         )
-        for item in fields(value):
+        for item in _config_fields(type(value)):
             if item.encode_name in source:
                 _retain_unknown_fields(
                     getattr(value, item.name), source[item.encode_name]
@@ -81,7 +87,7 @@ def _restore_unknown_fields(value: object, serialized: Any) -> Any:
         tag_field = value.__struct_config__.tag_field
         if value.__struct_config__.tag is not None:
             serialized.pop(tag_field, None)
-        for item in fields(value):
+        for item in _config_fields(type(value)):
             if item.encode_name in serialized:
                 serialized[item.encode_name] = _restore_unknown_fields(
                     getattr(value, item.name), serialized[item.encode_name]
@@ -115,7 +121,7 @@ class Config(msgspec.Struct, dict=True, kw_only=True):
     def __deepcopy__(self, memo: dict[int, Any]) -> Self:
         copied = msgspec.structs.replace(self)
         memo[id(self)] = copied
-        for item in fields(self):
+        for item in _config_fields(type(self)):
             setattr(
                 copied,
                 item.name,
@@ -136,7 +142,7 @@ class Config(msgspec.Struct, dict=True, kw_only=True):
         }
         return [
             (item.name, getattr(self, item.name))
-            for item in fields(self)
+            for item in _config_fields(type(self))
             if not (metadata.get(item.name, Meta()).extra or {}).get(
                 "sensitive"
             )
@@ -169,7 +175,7 @@ class Config(msgspec.Struct, dict=True, kw_only=True):
 def config_leaf_types(cls: type[Config]) -> dict[tuple[str, ...], Any]:
     """Discover declared settings, treating collections as whole values."""
     leaves: dict[tuple[str, ...], Any] = {}
-    for item in fields(cls):
+    for item in _config_fields(cls):
         annotation = item.type
         if get_origin(annotation) is Annotated:
             annotation = get_args(annotation)[0]
@@ -198,7 +204,7 @@ def config_cli_flags(
 ) -> dict[tuple[str, ...], tuple[str, ...]]:
     """Map declared configuration paths to their CLI shortcuts."""
     flags: dict[tuple[str, ...], tuple[str, ...]] = {}
-    for item in fields(cls):
+    for item in _config_fields(cls):
         annotation = item.type
         if get_origin(annotation) is Annotated:
             annotation, *extras = get_args(annotation)

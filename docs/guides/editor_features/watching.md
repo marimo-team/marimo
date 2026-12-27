@@ -131,6 +131,8 @@ if __name__ == "__main__":
     app.run()
 ```
 
+For guidance on how to work with Python linters and type checkers when editing the Python file, see the [associated guide](../linting_and_type_checking.md).
+
 ### As markdown
 
 !!! tip "Markdown File format tutorial"

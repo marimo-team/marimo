@@ -1,0 +1,20 @@
+name: "🤖 PR Agent"
+
+# Someone with write access comments `/review`, `/describe` or `/ask <question>` on a PR.
+on:
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  pr-agent:
+    # Skips the run for comments that aren't commands.
+    if: github.event.issue.pull_request && startsWith(github.event.comment.body, '/')
+    uses: marimo-team/.github/.github/workflows/pr-agent.yml@main
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    secrets:
+      AGENT_REVIEW_DOPPLER_TOKEN: ${{ secrets.AGENT_REVIEW_DOPPLER_TOKEN }}

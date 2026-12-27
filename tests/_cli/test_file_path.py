@@ -227,6 +227,66 @@ def test_find_python_code_in_github_issue_multiple_codes() -> None:
     assert actual == expected
 
 
+@pytest.mark.parametrize("code", ['\r\nprint("```")\r\n', '\r\nx = """\r\n'])
+def test_github_issue_ignores_following_log(code: str) -> None:
+    body = f"```python{code}```  \r\nError:\r\n```text\r\nTraceback\r\n```"
+
+    assert GitHubIssueReader._find_python_code_in_github_issue(body) == code
+
+
+@pytest.mark.parametrize("fence", ["```", "````"])
+def test_github_issue_preserves_fences_in_markdown_cell(fence: str) -> None:
+    code = '\nmo.md("""\n```python\nx = 1\n```\n""")\n'
+    body = f"{fence}python{code}{fence}\n\n```sh\nmarimo edit\n```"
+
+    assert GitHubIssueReader._find_python_code_in_github_issue(body) == code
+
+
+@pytest.mark.parametrize(
+    "statement", ['print("```")', 'mo.md("""\n```python\nx = 1\n```\n""")']
+)
+def test_github_issue_indented_fence_after_python_suite(
+    statement: str,
+) -> None:
+    code = f"\nif True:\n    {statement}\n  "
+    body = f"```python{code}```"
+
+    assert GitHubIssueReader._find_python_code_in_github_issue(body) == code
+
+
+@pytest.mark.parametrize(
+    ("body_prefix", "code"),
+    [
+        ("", '\nmo.md("""\n```sh\nls\n```\n""")\nx =\n'),
+        ("", '\nmo.md("""\n```sh\nls\n```\n""")\nx = """\n'),
+        ("", '\nmo.md(f"""\n```sh\nls\n```\n""")\nx = """\n'),
+        ("- Example:\n  ", '\n  mo.md("""\n  ```sh\n  ls\n  ```\n  """)\n  '),
+    ],
+)
+def test_github_issue_preserves_markdown_without_parsing_python(
+    body_prefix: str, code: str
+) -> None:
+    body = f"{body_prefix}```python{code}```"
+
+    assert GitHubIssueReader._find_python_code_in_github_issue(body) == code
+
+
+@pytest.mark.parametrize("line", ['x = """', 'x = f"""'])
+def test_github_issue_ignores_traceback_repeating_unclosed_string(
+    line: str,
+) -> None:
+    code = f"\n{line}\n"
+    body = f"""```python{code}```
+```python
+  File "example.py", line 2
+    {line}
+        ^
+SyntaxError: unterminated triple-quoted string literal (detected at line 2)
+```"""
+
+    assert GitHubIssueReader._find_python_code_in_github_issue(body) == code
+
+
 def test_validate_name_with_invalid_extension():
     with pytest.raises(click.ClickException):
         validate_name(
@@ -483,6 +543,21 @@ def test_get_gist_src_url_success():
             "https://gist.githubusercontent.com/user/id/raw/rev/notebook.py"
         )
         assert get_gist_src_url(url) == expected_raw_url
+
+
+def test_get_gist_src_url_without_user():
+    raw_url = "https://gist.githubusercontent.com/user/id/raw/rev/notebook.py"
+    mock_response = Mock()
+    mock_response.json.return_value = {
+        "files": {"notebook.py": {"raw_url": raw_url}}
+    }
+    mock_response.raise_for_status = Mock()
+
+    with patch(
+        "marimo._utils.requests.get", return_value=mock_response
+    ) as mock_get:
+        assert get_gist_src_url("https://gist.github.com/12345") == raw_url
+    assert mock_get.call_args.args[0] == "https://api.github.com/gists/12345"
 
 
 def test_get_gist_src_url_no_files_found():

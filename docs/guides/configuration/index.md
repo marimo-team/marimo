@@ -22,7 +22,7 @@ To view the configuration values being used:
 marimo config show
 ```
 
-Pass a notebook path to include its project settings and script metadata:
+Pass a notebook path to include its script metadata:
 
 ```bash
 marimo config show notebook.py
@@ -35,32 +35,53 @@ marimo applies each configuration value individually from the configuration sour
 
 The configuration sources are listed below **in order, from lowest to highest priority**.
 
-1. <a id="user-configuration-file"></a><a id="user-settings"></a>**User configuration file `.marimo.toml`**
+1. <a id="user-configuration-file"></a><a id="user-settings"></a>**User configuration**
 
     The **User settings** UI edits the **first existing file** in this search order:
 
-    1. `.marimo.toml` in the current working directory
-    2. `.marimo.toml` in parent directories, stopping at your home directory if it
-       is an ancestor, or at the filesystem root otherwise
-    3. `~/.marimo.toml`
-    4. `$XDG_CONFIG_HOME/marimo/marimo.toml`, defaulting to
+    1. `$XDG_CONFIG_HOME/marimo/marimo.toml`, defaulting to
        `~/.config/marimo/marimo.toml`
+    2. `~/.marimo.toml` (legacy support)
 
-    If none exists, marimo creates its user configuration file at the XDG location.
+    If neither exists, marimo creates its user configuration file at the XDG location.
+    You can also edit the TOML file directly:
 
-    You can also edit the TOML file
-    directly:
-
-    ```toml title=".marimo.toml"
+    ```toml title="marimo.toml"
     [display]
     theme = "dark"
     ```
 
-2. <a id="overriding-settings-with-pyprojecttoml"></a>**Per-project configuration in `pyproject.toml`**
+2. <a id="overriding-settings-with-pyprojecttoml"></a>**Project configuration**
 
-    Use `[tool.marimo]` sections in the nearest `pyproject.toml` to share settings
-    across a project. marimo searches upward from the notebook, or from the working
-    directory when no notebook is specified.
+    Starting at the current working directory, marimo searches upward to the
+    filesystem root for `marimo.toml` or a `pyproject.toml` containing a
+    `[tool.marimo]` table. It uses the first matching directory, preferring
+    `marimo.toml` if both files are present. Only one project file is loaded;
+    settings from ancestor project files are not merged.
+
+    Pyprojects without marimo configuration are skipped. An empty `[tool.marimo]`
+    table counts as a match. The search starts at the working directory even when
+    the notebook is elsewhere.
+
+    Use plain sections in `marimo.toml`:
+
+    ```toml title="marimo.toml"
+    [display]
+    theme = "dark"
+    ```
+
+    Or use `[tool.marimo]` sections in `pyproject.toml`:
+
+    ```toml title="pyproject.toml"
+    [tool.marimo.display]
+    theme = "dark"
+    ```
+
+    Paths in `runtime.pythonpath`, `runtime.dotenv`, `display.custom_css`, and
+    `keymap.vimrc` are resolved relative to the selected configuration file.
+    Workspace `.marimo.toml` files are no longer discovered;
+    rename them to `marimo.toml` to use them as project configuration.
+    `~/.marimo.toml` remains supported as legacy user configuration.
 
     For a file-browser configuration example, see [additional file browser roots](../editor_features/panels.md#additional-file-browser-roots).
 
@@ -124,7 +145,7 @@ CLI flags such as `--skip-update-check` take precedence over the corresponding
 environment variable. Administrator restrictions such as `MARIMO_RESTRICT_SHARING` are always
 enforced, regardless of other sources.
 
-Settings supplied by `pyproject.toml`, script metadata, environment variables, or CLI overrides
+Settings supplied by project files, script metadata, environment variables, or CLI overrides
 cannot be overridden through the editor's User settings menu.
 
 !!! note "Trusted configuration"
@@ -132,8 +153,7 @@ cannot be overridden through the editor's User settings menu.
     `server.token_password`, and `server.token_password_file`
     are read only from trusted user configuration (`~/.marimo.toml` or the XDG
     file), environment variables, or explicit CLI overrides. They are ignored in project files, script
-    metadata, and workspace `.marimo.toml` files. Workspace `.marimo.toml` files
-    also cannot set `cache.store`. See [project file security](../../security.md#project-files)
+    metadata. See [project file security](../../security.md#project-files)
     and [cache signing and trust](../../api/caching.md#cache-signing-and-trust).
 
 For authenticated cross-site embeds, see [cross-site session cookies](../deploying/authentication.md#cross-site-session-cookies).

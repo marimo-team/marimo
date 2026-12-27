@@ -12,7 +12,7 @@ from marimo._plugins.ui._impl.tables.utils import get_table_manager
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from narwhals.typing import IntoDataFrame
+    from narwhals.stable.v2.typing import IntoDataFrame
 
 
 @mddoc

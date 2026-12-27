@@ -129,18 +129,6 @@ export function getTestPorts(): number[] {
   return [...ports].toSorted((a, b) => a - b);
 }
 
-// Start marimo server for the given app
-export function startServer(app: ApplicationNames): void {
-  const options: ServerOptions = appToOptions[app];
-  if (!options) {
-    throw new Error(`No server options for app: ${app}`);
-  }
-  const port = options.port ?? EDIT_PORT;
-  const pathToApp = path.join(pydir, app);
-  const marimoCmd = `uv run marimo -q ${options.command} ${pathToApp} -p ${port} --headless`;
-  exec(marimoCmd);
-}
-
 // const WASM_SERVER = {
 //   command: "PYODIDE=true vite --port 3000",
 //   url: "http://localhost:3000",

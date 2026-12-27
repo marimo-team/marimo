@@ -57,7 +57,7 @@ import { SlideNotesEditor } from "./slide-notes-editor";
 import { buildSubslideNotes, NOTES_DIVIDER } from "./slide-notes";
 import { cn } from "@/utils/cn";
 import { isIslands } from "@/core/islands/utils";
-import { initialRunCompletedAtom } from "@/core/kernel/state";
+import { wasmNotebookInitializedAtom } from "@/core/wasm/state";
 import { useNotebookCodeAvailable } from "@/core/meta/code-visibility";
 import { type AppMode, kioskModeAtom } from "@/core/mode";
 import { runtimeAdapterAtom } from "@/core/runtime/adapter";
@@ -511,8 +511,8 @@ const RevealSlidesComponent = ({
   // also omit the plugin because each receiver would start another runtime.
   const kioskMode = useAtomValue(kioskModeAtom);
   const runtimeKind = useAtomValue(runtimeAdapterAtom).kind;
-  const initialRunCompleted = useAtomValue(initialRunCompletedAtom);
-  const canResolveInitialHash = runtimeKind !== "wasm" || initialRunCompleted;
+  const notebookInitialized = useAtomValue(wasmNotebookInitializedAtom);
+  const canResolveInitialHash = runtimeKind !== "wasm" || notebookInitialized;
   const deckPlugins = useMemo(
     () => (kioskMode || !supportsSpeakerView(runtimeKind) ? [] : [RevealNotes]),
     [kioskMode, runtimeKind],

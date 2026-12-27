@@ -3,7 +3,8 @@ from __future__ import annotations
 
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Any, cast
+from typing import Any, Literal, cast
+from unittest.mock import Mock, patch
 
 import narwhals.stable.v2 as nw
 import pytest
@@ -17,6 +18,7 @@ from marimo._plugins.ui._impl.dataframes.transforms.handlers import (
 )
 from marimo._plugins.ui._impl.dataframes.transforms.types import (
     AggregateTransform,
+    Aggregation,
     ColumnConversionTransform,
     DataFrameType,
     ExpandDictTransform,
@@ -25,6 +27,7 @@ from marimo._plugins.ui._impl.dataframes.transforms.types import (
     FilterGroup,
     FilterRowsTransform,
     GroupByTransform,
+    Operator,
     PivotTransform,
     RangeValue,
     RenameColumnTransform,
@@ -35,6 +38,7 @@ from marimo._plugins.ui._impl.dataframes.transforms.types import (
     Transform,
     Transformations,
     TransformType,
+    UniqueKeep,
     UniqueTransform,
 )
 from marimo._plugins.ui._impl.tables.narwhals_table import (
@@ -702,43 +706,126 @@ class TestTransformHandler:
         result = apply(df, transform)
         assert_frame_equal(result, expected)
 
-    @pytest.mark.xfail(
-        reason="Casting both sides to Float64 causes precision loss at ~15 decimal places."
-    )
     @staticmethod
     @pytest.mark.parametrize(
-        "df",
-        create_test_dataframes(
-            {
-                "A": [
-                    Decimal("1.12345678901234567"),
-                    Decimal("1.12345678901234568"),
-                ]
-            },
-            exclude=["pandas"],
-        ),
+        "backend",
+        [
+            "pandas",
+            "pandas-arrow",
+            "polars",
+            "lazy-polars",
+            "pyarrow",
+            "ibis",
+            "duckdb",
+        ],
     )
-    def test_filter_rows_in_decimal_precision_loss(
-        df: DataFrameType,
+    @pytest.mark.parametrize(
+        ("operator", "value", "expected"),
+        [
+            ("==", "1.12345678901234567", [1]),
+            ("==", "1.123456789012345675", []),
+            (">", "1.12345678901234567", [2]),
+            ("in", ["1.1", "1.12345678901234567", None], [0, 1]),
+            ("in", ["1.123456789012345670", "1.123456789012345675"], [1]),
+            ("in", ["1.123456789012345675"], []),
+            ("in", [None], [0]),
+            ("not_in", [], [0, 1, 2]),
+            ("not_in", ["1.12345678901234567"], [0, 2]),
+            ("between", {"min": "1.1", "max": "1.12345678901234567"}, [1]),
+        ],
+    )
+    def test_decimal_filter_precision(
+        backend: str, operator: Operator, value: object, expected: list[int]
     ) -> None:
+        import polars as pl
+        import pyarrow as pa
+
+        data = {
+            "A": [
+                None,
+                Decimal("1.12345678901234567"),
+                Decimal("1.12345678901234568"),
+            ],
+            "id": [0, 1, 2],
+        }
+        if backend == "duckdb":
+            df = pytest.importorskip("duckdb").from_arrow(pa.table(data))
+        elif backend == "ibis":
+            df = pytest.importorskip("ibis").memtable(pa.table(data))
+        elif backend == "pandas-arrow":
+            df = pa.table(data).to_pandas(types_mapper=pd.ArrowDtype)
+        else:
+            (df,) = create_test_dataframes(data, include=[backend])
+
         transform = FilterRowsTransform(
             type=TransformType.FILTER_ROWS,
             operation="keep_rows",
             where=FilterGroup(
-                type="group",
-                operator="and",
-                children=[
-                    FilterCondition(
-                        type="condition",
-                        column_id="A",
-                        operator="in",
-                        value=["1.12345678901234567"],
-                    ),
-                ],
+                children=(FilterCondition("A", operator, value=value),),
             ),
         )
-        result = apply(df, transform)
-        assert df_size(result) == 1
+        handler = NarwhalsTransformHandler()
+        frame, _ = make_lazy(df)
+        container = TransformsContainer(frame, handler)
+        result = container.apply(Transformations(transforms=[transform]))
+        assert sorted(result.collect()["id"].to_list()) == expected
+
+        name = "_ibis" if backend == "ibis" else "_decimal"
+        code = handler.as_python_code(
+            frame,
+            name,
+            ["A", "id"],
+            container.transforms_for_code,
+            filter_schemas=container.filter_schemas,
+        )
+        assert code is not None
+        namespace: dict[str, Any] = {name: df, "pl": pl}
+        exec(code, namespace)
+        assert namespace[name] is df
+        actual = collect_df(namespace[f"{name}_next"])
+        assert sorted(actual["id"].to_list()) == expected
+
+    @staticmethod
+    @pytest.mark.parametrize(
+        "backend", ["ibis", "polars", "pandas", "pyarrow"]
+    )
+    def test_decimal_filter_group(backend: str) -> None:
+        import polars as pl
+
+        low = "0.000000012345678901234567"
+        high = "0.000000012345678901234568"
+        data = {
+            "x": [Decimal(low), Decimal(high), Decimal(0)],
+            "__decimal_0": [1, 2, 3],
+        }
+        (df,) = create_test_dataframes(data, include=[backend])
+        group = FilterGroup(
+            children=(
+                FilterGroup(
+                    operator="or",
+                    children=(
+                        FilterCondition("x", "==", value=low),
+                        FilterCondition("x", "in", value=["0"]),
+                    ),
+                ),
+                FilterCondition("x", ">", value=high, negate=True),
+            ),
+        )
+        transform = FilterRowsTransform(
+            type=TransformType.FILTER_ROWS,
+            operation="remove_rows",
+            where=group,
+        )
+        frame, _ = make_lazy(df)
+        handler = NarwhalsTransformHandler()
+        result, resolved = handler.handle_filter_rows(frame, transform)
+        assert result.collect()["__decimal_0"].to_list() == [2]
+        assert result.collect_schema().names() == list(data)
+        code = handler.as_python_code(frame, "df", list(data), [resolved])
+        assert code is not None
+        namespace: dict[str, Any] = {"df": df, "pl": pl}
+        exec(code, namespace)
+        assert collect_df(namespace["df_next"])["__decimal_0"].to_list() == [2]
 
     @staticmethod
     @pytest.mark.parametrize(
@@ -1189,82 +1276,40 @@ class TestTransformHandler:
 
     @staticmethod
     @pytest.mark.parametrize(
-        ("df", "expected"),
-        [
-            *zip(
-                create_test_dataframes(
-                    {"A": [1, 2, 3, None], "B": [4, 5, 6, 7]},
-                    exclude=["ibis"],
-                ),
-                create_test_dataframes({"A": [3], "B": [6]}, exclude=["ibis"]),
-                strict=False,
-            ),
-        ],
+        "df",
+        create_dataframes({"A": [1, 2, 3, None], "row_id": [0, 1, 2, 3]}),
     )
-    def test_filter_rows_not_in_operator_with_nulls(
-        df: DataFrameType, expected: DataFrameType
-    ) -> None:
-        # not_in with None in value should exclude rows where A is 1, 2, or null
-        transform = FilterRowsTransform(
-            type=TransformType.FILTER_ROWS,
-            operation="keep_rows",
-            where=FilterGroup(
-                type="group",
-                operator="and",
-                children=[
-                    FilterCondition(
-                        type="condition",
-                        column_id="A",
-                        operator="not_in",
-                        value=[1, 2, None],
-                    )
-                ],
-            ),
-        )
-        result = apply(df, transform)
-        assert_frame_equal(result, expected)
-
-    @staticmethod
     @pytest.mark.parametrize(
-        ("df", "expected"),
+        ("values", "matching", "remaining"),
         [
-            *zip(
-                create_test_dataframes(
-                    {"A": [1, 2, 3, None], "B": [4, 5, 6, 7]},
-                    exclude=["ibis"],
-                ),
-                create_test_dataframes(
-                    {"A": [3, None], "B": [6, 7]}, exclude=["ibis"]
-                ),
-                strict=False,
-            ),
+            ([], [], [0, 1, 2, 3]),
+            ([None], [3], [0, 1, 2]),
+            ([1, 2], [0, 1], [2, 3]),
+            ([1, 2, None], [0, 1, 3], [2]),
         ],
+        ids=["empty", "null-only", "non-null", "mixed"],
     )
-    def test_filter_rows_not_in_operator_keep_nulls(
-        df: DataFrameType, expected: DataFrameType
+    @pytest.mark.parametrize("operator", ["in", "not_in"])
+    @pytest.mark.parametrize("operation", ["keep_rows", "remove_rows"])
+    def test_filter_rows_membership_with_nulls(
+        df: DataFrameType,
+        values: list[int | None],
+        matching: list[int],
+        remaining: list[int],
+        operator: Literal["in", "not_in"],
+        operation: Literal["keep_rows", "remove_rows"],
     ) -> None:
-        # not_in WITHOUT None in value should keep null rows (only exclude 1 and 2)
+        condition = FilterCondition("A", operator, value=values)
         transform = FilterRowsTransform(
             type=TransformType.FILTER_ROWS,
-            operation="keep_rows",
-            where=FilterGroup(
-                type="group",
-                operator="and",
-                children=[
-                    FilterCondition(
-                        type="condition",
-                        column_id="A",
-                        operator="not_in",
-                        value=[1, 2],
-                    )
-                ],
-            ),
+            operation=operation,
+            where=FilterGroup(children=(condition,)),
         )
-        result = apply(df, transform)
-        if nw.dependencies.is_pandas_dataframe(result):
-            assert_frame_equal_with_nans(result, expected)
-        else:
-            assert_frame_equal(result, expected)
+        result = collect_df(apply(df, transform))
+        if operator == "not_in":
+            matching, remaining = remaining, matching
+        expected = matching if operation == "keep_rows" else remaining
+        assert result.get_column("row_id").to_list() == expected
 
     @staticmethod
     @pytest.mark.parametrize(
@@ -1608,6 +1653,35 @@ class TestTransformHandler:
         assert_frame_equal(result, expected)
 
     @staticmethod
+    @pytest.mark.parametrize("drop_na", [True, False])
+    @pytest.mark.parametrize(
+        "backend", ["pandas", "polars", "pyarrow", "ibis", "duckdb"]
+    )
+    def test_group_by_drop_na(backend: str, drop_na: bool) -> None:
+        data = {
+            "A": ["x", None, "y"],
+            "B": ["a", "b", None],
+            "C": [None, 2, 3],
+        }
+        if backend == "duckdb":
+            # Older DuckDB relations need the connection to stay alive.
+            connection = pytest.importorskip("duckdb").connect()
+            df = connection.from_df(pd.DataFrame(data))
+        else:
+            (df,) = create_test_dataframes(data, include=[backend])
+        transform = GroupByTransform(
+            type=TransformType.GROUP_BY,
+            column_ids=["A", "B"],
+            drop_na=drop_na,
+            aggregation="count",
+            aggregation_column_ids=["C"],
+        )
+        result = collect_df(apply(df, transform))
+        assert sorted(result["C_count"].to_list()) == (
+            [0] if drop_na else [0, 1, 1]
+        )
+
+    @staticmethod
     @pytest.mark.parametrize(
         ("df", "expected"),
         [
@@ -1898,6 +1972,52 @@ class TestTransformHandler:
         assert result.columns == ["id", "x", "y", "name"]
 
     @staticmethod
+    @pytest.mark.parametrize(
+        "df",
+        create_test_dataframes(
+            {"id": [1], "d": [{"d": "x"}], "end": [2]},
+        ),
+    )
+    def test_expand_dict_field_named_like_parent(df: DataFrameType) -> None:
+        transform = ExpandDictTransform(
+            type=TransformType.EXPAND_DICT, column_id="d"
+        )
+        result = collect_df(apply(df, transform))
+        assert result.columns == ["id", "d", "end"]
+        assert result.rows() == [(1, "x", 2)]
+
+    @staticmethod
+    def test_expand_dict_projects_before_collect() -> None:
+        import polars as pl
+
+        df, _ = make_lazy(
+            pl.LazyFrame({"id": [1], "d": [{"z": 2, "d": "x", "a": 3}]})
+        )
+        transform = ExpandDictTransform(
+            type=TransformType.EXPAND_DICT, column_id="d"
+        )
+        with patch.object(nw.LazyFrame, "collect") as collect:
+            result = NarwhalsTransformHandler.handle_expand_dict(df, transform)
+            collect.assert_not_called()
+
+        assert result.collect_schema().names() == ["id", "z", "d", "a"]
+        assert result.collect().rows() == [(1, 2, "x", 3)]
+
+    @staticmethod
+    def test_expand_dict_pandas_duplicate_index() -> None:
+        df = pd.DataFrame(
+            {"id": [1, 2], "d": [{"x": 10}, {"x": 20}]}, index=[7, 7]
+        )
+        original = df.copy()
+        transform = ExpandDictTransform(
+            type=TransformType.EXPAND_DICT, column_id="d"
+        )
+        result = apply(df, transform)
+        expected = pd.DataFrame({"id": [1, 2], "x": [10, 20]}, index=[7, 7])
+        pd.testing.assert_frame_equal(result, expected)
+        pd.testing.assert_frame_equal(df, original)
+
+    @staticmethod
     def test_expand_dict_pandas_na_like_values_treated_as_empty() -> None:
         pd = pytest.importorskip("pandas")
         df = pd.DataFrame(
@@ -1918,73 +2038,59 @@ class TestTransformHandler:
 
     @staticmethod
     @pytest.mark.parametrize(
-        (
-            "df",
-            "expected_first",
-            "expected_last",
-            "expected_none",
-            "expected_any",
+        "df",
+        create_test_dataframes(
+            {"A": ["b", "a", "c", "a", "b"], "B": [1, 2, 3, 4, 5]},
         ),
+    )
+    @pytest.mark.parametrize(
+        ("keep", "expected"),
         [
-            *[
-                (df, exp_first, exp_last, exp_none, exp_any)
-                for df, exp_first, exp_last, exp_none, exp_any in zip(
-                    create_test_dataframes(
-                        {"A": ["a", "a", "b", "b", "c"], "B": [1, 2, 3, 4, 5]},
-                    ),
-                    create_test_dataframes(
-                        {"A": ["a", "b", "c"], "B": [1, 3, 5]},
-                    ),
-                    create_test_dataframes(
-                        {"A": ["a", "b", "c"], "B": [2, 4, 5]},
-                    ),
-                    create_test_dataframes(
-                        {"A": ["c"], "B": [5]},
-                    ),
-                    create_test_dataframes(
-                        {"A": ["a", "b", "c"], "B": [1, 3, 5]},
-                    ),
-                    strict=False,
-                )
-            ],
+            ("first", [("b", 1), ("a", 2), ("c", 3)]),
+            ("last", [("c", 3), ("a", 4), ("b", 5)]),
+            ("none", [("c", 3)]),
         ],
     )
     def test_unique(
-        df: DataFrameType,
-        expected_first: DataFrameType,
-        expected_last: DataFrameType,
-        expected_none: DataFrameType,
-        expected_any: DataFrameType,
+        df: DataFrameType, keep: UniqueKeep, expected: list[tuple[str, int]]
     ) -> None:
-        for keep, expected in [
-            ("first", expected_first),
-            ("last", expected_last),
-            ("none", expected_none),
-        ]:
-            transform = UniqueTransform(
-                type=TransformType.UNIQUE, column_ids=["A"], keep=keep
-            )
-            result = apply(df, transform)
-            # Order may not be preserved across backends, sort before comparing
-            nw_result = collect_df(result)
-            nw_expected = collect_df(expected)
-            assert_frame_equal(
-                nw_expected.sort("A"),
-                nw_result.sort("A"),
-            )
+        transform = UniqueTransform(
+            type=TransformType.UNIQUE, column_ids=["A"], keep=keep
+        )
+        rows = collect_df(apply(df, transform)).rows()
+        if nw.dependencies.is_ibis_table(df):
+            # SQL relations have no intrinsic row order.
+            assert sorted(rows) == sorted(expected)
+        else:
+            assert rows == expected
 
+    @staticmethod
+    @pytest.mark.parametrize("keep", ["first", "last"])
+    def test_unique_requests_stable_order(keep: UniqueKeep) -> None:
+        # Unordered Polars results can match input order by chance.
+        df = Mock(spec=nw.LazyFrame)
+        transform = UniqueTransform(
+            type=TransformType.UNIQUE, column_ids=["A"], keep=keep
+        )
+        NarwhalsTransformHandler.handle_unique(df, transform)
+        df.collect.return_value.unique.assert_called_once_with(
+            subset=["A"], keep=keep, maintain_order=True
+        )
+
+    @staticmethod
+    @pytest.mark.parametrize(
+        "df",
+        create_test_dataframes(
+            {"A": ["a", "a", "b", "b", "c"], "B": [1, 2, 3, 4, 5]},
+        ),
+    )
+    def test_unique_any(df: DataFrameType) -> None:
         transform = UniqueTransform(
             type=TransformType.UNIQUE, column_ids=["A"], keep="any"
         )
         result = apply(df, transform)
-        # For "any" mode, order is not guaranteed, so sort both before comparing
-        nw_result = collect_df(result)
-        nw_expected = collect_df(expected_any)
-        assert_frame_equal(
-            nw_expected.sort("A"),
-            nw_result.sort("A"),
-        )
         assert type(result) is type(df)
+        assert sorted(collect_df(result)["A"].to_list()) == ["a", "b", "c"]
 
     @staticmethod
     @pytest.mark.parametrize(
@@ -2197,6 +2303,149 @@ class TestTransformHandler:
         )
 
     @staticmethod
+    @pytest.mark.parametrize(
+        "df",
+        create_test_dataframes(
+            {
+                "store": [None, None, None, None, "north"],
+                "year": [2025, 2025, 2025, 2026, 2025],
+                "quarter": ["q1", "q1", "q1", "q1", "q2"],
+                "channel": [None, None, None, "web", None],
+                "amount": [7.0, 3.0, None, 8.0, 9.0],
+            },
+            include=["pandas", "polars"],
+        ),
+    )
+    @pytest.mark.parametrize(
+        ("aggregation", "expected"),
+        [
+            ("sum", 10),
+            ("count", 3),
+            ("mean", 5),
+            ("median", 5),
+            ("min", 3),
+            ("max", 7),
+        ],
+    )
+    def test_pivot_null_keys(
+        df: DataFrameType, aggregation: Aggregation, expected: float
+    ) -> None:
+        transform = PivotTransform(
+            type=TransformType.PIVOT,
+            column_ids=["quarter", "channel"],
+            index_column_ids=["store", "year"],
+            value_column_ids=["amount"],
+            aggregation=aggregation,
+        )
+        result = collect_df(apply(df, transform))
+        assert len(result) == 3
+        missing_store = result.filter(nw.col("store").is_null())
+        assert missing_store[f"amount_q1_web_{aggregation}"][1] == (
+            1 if aggregation == "count" else 8
+        )
+        assert missing_store[f"amount_q1_None_{aggregation}"][0] == expected
+        north = result.filter(nw.col("store") == "north")
+        assert north[f"amount_q2_None_{aggregation}"][0] == (
+            1 if aggregation == "count" else 9
+        )
+
+    @staticmethod
+    @pytest.mark.parametrize(
+        "df",
+        create_test_dataframes(
+            {"i": [1, 1], "k": ["None", None], "v": [10, 7]},
+            include=["pandas", "polars"],
+        ),
+    )
+    def test_pivot_distinguishes_null_from_literal(df: DataFrameType) -> None:
+        transform = PivotTransform(
+            TransformType.PIVOT, ["k"], ["i"], ["v"], "sum"
+        )
+        result = collect_df(apply(df, transform))
+        assert result["v_None_sum"][0] == 10
+        assert result["v_None__sum"][0] == 7
+
+    @staticmethod
+    def test_pivot_nullable_boolean_index() -> None:
+        df = pd.DataFrame(
+            {
+                "i": pd.Series([False, None, True], dtype="boolean"),
+                "k": ["x"] * 3,
+                "v": [10, 7, 30],
+            }
+        )
+        transform = PivotTransform(
+            TransformType.PIVOT, ["k"], ["i"], ["v"], "sum"
+        )
+        result = collect_df(apply(df, transform))
+        assert result["v_x_sum"].to_list() == [7, 10, 30]
+        assert result["i"].is_null().to_list() == [True, False, False]
+
+    @staticmethod
+    @pytest.mark.parametrize("keys", [[["x"], ["y"]], [{"a": 1}, {"a": 2}]])
+    def test_pivot_nested_labels(keys: list[Any]) -> None:
+        import polars as pl
+
+        df = pl.DataFrame({"i": [1, 1], "k": keys, "v": [10, 7]})
+        transform = PivotTransform(
+            TransformType.PIVOT, ["k"], ["i"], ["v"], "sum"
+        )
+        result = collect_df(apply(df, transform))
+        assert result[f"v_{keys[0]}_sum"][0] == 10
+        assert result[f"v_{keys[1]}_sum"][0] == 7
+
+    @staticmethod
+    def test_pivot_mixed_missing_labels() -> None:
+        df = pd.DataFrame(
+            {
+                "i": [1, 1, 1],
+                "k": pd.Series([None, float("nan"), pd.NA], dtype=object),
+                "v": [1, 2, 3],
+            }
+        )
+        transform = PivotTransform(
+            TransformType.PIVOT, ["k"], ["i"], ["v"], "sum"
+        )
+        result = collect_df(apply(df, transform))
+        assert result.rows() == [(1, 6)]
+
+    @staticmethod
+    @pytest.mark.parametrize("aggregation", ["min", "max"])
+    def test_pivot_preserves_extrema(aggregation: Aggregation) -> None:
+        df = pd.DataFrame(
+            {
+                "i": [1, 1],
+                "k": ["a", "b"],
+                "n": [2**53 + 1, 2**53 + 3],
+                "s": pd.Series(["x", "y"], dtype=object),
+            }
+        )
+        transform = PivotTransform(
+            TransformType.PIVOT, ["k"], ["i"], ["n", "s"], aggregation
+        )
+        result = collect_df(apply(df, transform))
+        for label, number, string in zip(df.k, df.n, df.s, strict=True):
+            assert int(result[f"n_{label}_{aggregation}"][0]) == number
+            assert result[f"s_{label}_{aggregation}"][0] == string
+
+    @staticmethod
+    def test_pivot_boolean_sums_are_integers() -> None:
+        df = pd.DataFrame(
+            {
+                "i": [1, 1, 1, 2, 2],
+                "k": ["a", "b", "a", "b", "a"],
+                "v": [True, True, True, False, True],
+            }
+        )
+        transform = PivotTransform(
+            TransformType.PIVOT, ["k"], ["i"], ["v"], "sum"
+        )
+        result = collect_df(apply(df, transform))
+        assert result.rows() == [(1, 2, 1), (2, 1, 0)]
+        assert result["v_a_sum"].dtype.is_integer()
+        assert result["v_b_sum"].dtype.is_integer()
+
+    @staticmethod
     def test_pivot_count_preserves_boolean_index_dtype() -> None:
         """fill_null(0) on value columns must not alter boolean index dtypes."""
         import polars as pl
@@ -2238,98 +2487,56 @@ class TestTransformHandler:
         df: DataFrameType, expected: DataFrameType, expected2: DataFrameType
     ) -> None:
         nw_df, undo = make_lazy(df)
-        container = TransformsContainer(nw_df, NarwhalsTransformHandler())
+        handler = Mock(wraps=NarwhalsTransformHandler())
+        container = TransformsContainer(nw_df, handler)
 
-        # Define some transformations
-        sort_transform = SortColumnTransform(
+        sort = SortColumnTransform(
             type=TransformType.SORT_COLUMN,
             column_id="B",
             ascending=True,
             na_position="last",
         )
-        filter_transform = FilterRowsTransform(
+        keep = FilterRowsTransform(
             type=TransformType.FILTER_ROWS,
             operation="keep_rows",
             where=FilterGroup(
-                type="group",
-                operator="and",
-                children=[
-                    FilterCondition(
-                        type="condition", column_id="A", operator=">=", value=2
-                    )
-                ],
+                children=(
+                    FilterCondition(column_id="A", operator=">=", value=2),
+                )
             ),
         )
-        transformations = Transformations([sort_transform, filter_transform])
-        # Verify the next transformation
-        assert container._is_superset(transformations) is False
-        assert (
-            container._get_next_transformations(transformations)
-            == transformations
-        )
-
-        # Apply the transformations
-        result, field_types = container.apply(transformations)
-
-        # Verify field_types: original + 2 transforms = 3 entries
-        assert len(field_types) == 3
-        # All steps should have columns A and B
-        for ft in field_types:
-            col_names = [name for name, _ in ft]
-            assert "A" in col_names
-            assert "B" in col_names
-
-        # Get the transformed dataframe
-        # Check that the transformations were applied correctly
-        assert_frame_equal(undo(result), expected)
-
-        # Reapply transforms by adding a new one
-        filter_again_transform = FilterRowsTransform(
+        remove = FilterRowsTransform(
             type=TransformType.FILTER_ROWS,
             operation="remove_rows",
             where=FilterGroup(
-                type="group",
-                operator="and",
-                children=[
-                    FilterCondition(
-                        type="condition", column_id="B", operator="==", value=5
-                    )
-                ],
+                children=(
+                    FilterCondition(column_id="B", operator="==", value=5),
+                )
             ),
         )
-        transformations = Transformations(
-            [sort_transform, filter_transform, filter_again_transform]
-        )
-        # Verify the next transformation
-        assert container._is_superset(transformations) is True
-        assert container._get_next_transformations(
-            transformations
-        ) == Transformations([filter_again_transform])
-        result, field_types = container.apply(
-            transformations,
-        )
-        # Verify field_types: original + 3 transforms = 4 entries
-        assert len(field_types) == 4
+        prefix = Transformations([sort, keep])
+        extended = Transformations([*prefix.transforms, remove])
 
-        # Check that the transformations were applied correctly
-        assert_frame_equal(undo(result), expected2)
+        def check(steps: Transformations, frame: DataFrameType) -> None:
+            handler.reset_mock()
+            result = container.apply(steps)
+            assert_frame_equal(undo(result), frame)
+            schemas = container.column_types_per_step
+            assert len(schemas) == len(steps.transforms) + 1
+            for schema in schemas:
+                assert [name for name, _ in schema] == ["A", "B"]
 
-        transformations = Transformations([sort_transform, filter_transform])
-        # Verify the next transformation
-        assert container._is_superset(transformations) is False
-        assert (
-            container._get_next_transformations(transformations)
-            == transformations
-        )
-        # Reapply by removing the last transform
-        result, field_types = container.apply(
-            transformations,
-        )
-        # Verify field_types: original + 2 transforms = 3 entries
-        assert len(field_types) == 3
+        check(prefix, expected)
+        check(extended, expected2)
+        handler.handle_sort_column.assert_not_called()
+        handler.handle_filter_rows.assert_called_once()
 
-        # Check that the transformations were applied correctly
-        assert_frame_equal(undo(result), expected)
+        check(extended, expected2)
+        assert not handler.method_calls
+
+        check(prefix, expected)
+        handler.handle_sort_column.assert_called_once()
+        handler.handle_filter_rows.assert_called_once()
 
     @staticmethod
     @pytest.mark.parametrize(
@@ -2347,7 +2554,8 @@ class TestTransformHandler:
             new_column_id="C",
         )
         transformations = Transformations([rename_transform])
-        _, field_types = container.apply(transformations)
+        container.apply(transformations)
+        field_types = container.column_types_per_step
 
         # Should have 2 entries: original and after rename
         assert len(field_types) == 2
@@ -2384,7 +2592,8 @@ class TestTransformHandler:
             aggregation_column_ids=[],
         )
         transformations = Transformations([groupby_transform])
-        _, field_types_at_steps = container.apply(transformations)
+        container.apply(transformations)
+        field_types_at_steps = container.column_types_per_step
 
         # Should have 2 entries: original and after group by
         assert len(field_types_at_steps) == 2

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import io
 import logging
 import os
+import time
 from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -133,6 +135,116 @@ def test_marimo_logger(logger: logging.Logger):
         h for h in logger.handlers if isinstance(h, logging.FileHandler)
     )
     assert isinstance(file_handler, TimedRotatingFileHandler)
+
+
+@pytest.mark.parametrize("operation", ["write", "flush"])
+def test_broken_windows_stderr(
+    logger: logging.Logger, capsys: pytest.CaptureFixture[str], operation: str
+):
+    console, file_handler = logger.handlers[:2]
+    assert isinstance(file_handler, logging.FileHandler)
+    error = OSError(1, "Incorrect function")
+    error.winerror = 1
+    stream = io.StringIO()
+    with patch.object(console, "stream", stream):
+        with patch.object(stream, operation, side_effect=error):
+            logger.warning("broken stderr")
+        logger.warning("working stderr")
+
+    assert not capsys.readouterr().err
+    assert stream.getvalue().count("working stderr") == 1
+    log_file = Path(file_handler.baseFilename)
+    assert "broken stderr" in log_file.read_text(encoding="utf-8")
+
+
+def test_unexpected_stream_error(
+    logger: logging.Logger, capsys: pytest.CaptureFixture[str]
+):
+    with patch.object(logger.handlers[0], "stream") as stream:
+        stream.write.side_effect = PermissionError(1, "not permitted")
+        logger.warning("test")
+
+    assert "PermissionError" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("rollover", [False, True])
+def test_recreate_deleted_log_directory(
+    logger: logging.Logger, capsys: pytest.CaptureFixture[str], rollover: bool
+):
+    handler = logger.handlers[1]
+    assert isinstance(handler, TimedRotatingFileHandler)
+    # uvicorn's logging configuration closes the still-attached handler.
+    handler.close()
+    log_file = Path(handler.baseFilename)
+    log_file.unlink()
+    log_file.parent.rmdir()
+    if rollover:
+        handler.rolloverAt = int(time.time()) - 1
+
+    handler.handle(logging.makeLogRecord({"msg": "after deletion"}))
+
+    assert not capsys.readouterr().err
+    assert "after deletion" in log_file.read_text(encoding="utf-8")
+
+
+def test_retry_rollover_after_permission_error(
+    logger: logging.Logger, capsys: pytest.CaptureFixture[str]
+):
+    handler = logger.handlers[1]
+    assert isinstance(handler, TimedRotatingFileHandler)
+    # A stale log belongs to an earlier interval than the retry.
+    handler.rolloverAt = int(time.time()) - 2 * handler.interval
+    with patch.object(
+        handler, "rotate", side_effect=PermissionError
+    ) as rotate:
+        handler.handle(logging.makeLogRecord({"msg": "rotation denied"}))
+        handler.handle(logging.makeLogRecord({"msg": "still appending"}))
+
+    rotate.assert_called_once()
+    original_backup = Path(rotate.call_args.args[1])
+    log_file = Path(handler.baseFilename)
+    contents = log_file.read_text(encoding="utf-8")
+    assert "rotation denied" in contents
+    assert "still appending" in contents
+
+    with (
+        patch("logging.handlers.time", wraps=time) as clock,
+        patch("marimo._loggers.time", clock),
+    ):
+        clock.time.return_value = int(time.time()) + 60
+        handler.handle(logging.makeLogRecord({"msg": "rotation recovered"}))
+
+    assert not capsys.readouterr().err
+    (backup,) = log_file.parent.glob("marimo.log.*")
+    assert backup == original_backup
+    assert backup.read_text(encoding="utf-8") == contents
+    assert "rotation recovered" in log_file.read_text(encoding="utf-8")
+
+
+def test_retry_after_reopen_denied(
+    logger: logging.Logger, capsys: pytest.CaptureFixture[str]
+):
+    handler = logger.handlers[1]
+    assert isinstance(handler, logging.FileHandler)
+    handler.close()
+    with patch.object(handler, "_open", side_effect=PermissionError):
+        handler.handle(logging.makeLogRecord({"msg": "unwritable"}))
+
+    assert not capsys.readouterr().err
+    handler.handle(logging.makeLogRecord({"msg": "writable again"}))
+    assert "writable again" in Path(handler.baseFilename).read_text(
+        encoding="utf-8"
+    )
+
+
+def test_unexpected_file_handler_error(
+    logger: logging.Logger, capsys: pytest.CaptureFixture[str]
+):
+    handler = logger.handlers[1]
+    with patch.object(handler, "format", side_effect=ValueError("bad format")):
+        handler.handle(logging.makeLogRecord({"msg": "test"}))
+
+    assert "ValueError: bad format" in capsys.readouterr().err
 
 
 def test_log_directory():

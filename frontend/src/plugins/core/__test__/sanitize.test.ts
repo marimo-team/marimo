@@ -176,7 +176,7 @@ describe("sanitizeHtml", () => {
     const html =
       "<marimo-mermaid data-diagram='&quot;sequenceDiagram&#92;n    Alice-&gt;&gt;John&#92;n    John--&gt;&gt;Alice&#92;n    &quot;'></marimo-mermaid>";
     expect(sanitizeHtml(html)).toMatchInlineSnapshot(
-      `"<marimo-mermaid data-diagram="&quot;sequenceDiagram\\n    Alice->>John\\n    John-->>Alice\\n    &quot;"></marimo-mermaid>"`,
+      `"<marimo-mermaid data-diagram="&quot;sequenceDiagram\\n    Alice-&gt;&gt;John\\n    John--&gt;&gt;Alice\\n    &quot;"></marimo-mermaid>"`,
     );
   });
 
@@ -184,7 +184,7 @@ describe("sanitizeHtml", () => {
     const html =
       "<marimo-mermaid data-diagram='&quot;graph TD\\nA --&gt; B&quot;' data-theme='&quot;base&quot;' data-theme_variables='{&quot;primaryColor&quot;: &quot;#E8EEF5&quot;, &quot;lineColor&quot;: &quot;#475569&quot;}'></marimo-mermaid>";
     expect(sanitizeHtml(html)).toMatchInlineSnapshot(
-      `"<marimo-mermaid data-diagram="&quot;graph TD\\nA --> B&quot;" data-theme="&quot;base&quot;" data-theme_variables="{&quot;primaryColor&quot;: &quot;#E8EEF5&quot;, &quot;lineColor&quot;: &quot;#475569&quot;}"></marimo-mermaid>"`,
+      `"<marimo-mermaid data-diagram="&quot;graph TD\\nA --&gt; B&quot;" data-theme="&quot;base&quot;" data-theme_variables="{&quot;primaryColor&quot;: &quot;#E8EEF5&quot;, &quot;lineColor&quot;: &quot;#475569&quot;}"></marimo-mermaid>"`,
     );
   });
 

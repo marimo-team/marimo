@@ -105,17 +105,12 @@ def _set_run_result_status(
     elif cell.cell_id in ctx.cancelled_cells:
         cell.set_run_result_status("cancelled")
     elif run_result.exception is not None:
-        cell.set_run_result_status(
-            "exception",
-            (
-                # TODO(akshayka): "run_result.exception" can unfortunately
-                # hold things that are not exceptions; remove this check
-                # if/when that is ever cleaned up.
-                run_result.exception
-                if isinstance(run_result.exception, Exception)
-                else None
-            ),
-        )
+        # A stop may hold a large output and traceback. Only its kind matters
+        # when cancelling cells in a later request.
+        failure = run_result.exception
+        if isinstance(failure, MarimoStopError):
+            failure = MarimoStopError(None)
+        cell.set_run_result_status("exception", failure)
     else:
         cell.set_run_result_status("success")
 

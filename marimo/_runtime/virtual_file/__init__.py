@@ -10,6 +10,7 @@ from __future__ import annotations
 from marimo._runtime.virtual_file.storage import (
     InMemoryStorage,
     SharedMemoryStorage,
+    VirtualFileReader,
     VirtualFileStorage,
     VirtualFileStorageManager,
     VirtualFileStorageType,
@@ -27,6 +28,7 @@ from marimo._runtime.virtual_file.virtual_file import (
 
 __all__ = [  # noqa: RUF022
     # Storage
+    "VirtualFileReader",
     "VirtualFileStorage",
     "VirtualFileStorageType",
     "SharedMemoryStorage",

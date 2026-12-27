@@ -17,7 +17,7 @@ import { Events } from "@/utils/events";
 
 interface Props extends Omit<
   React.InputHTMLAttributes<HTMLInputElement>,
-  "onChange"
+  "onChange" | "onKeyDown"
 > {
   value: string;
   onChange: (newName: string) => void;
@@ -59,7 +59,10 @@ export const NameCellInput: React.FC<Props> = ({
       placeholder={placeholder}
       className="shadow-none! hover:shadow-none focus:shadow-none focus-visible:shadow-none"
       onKeyDown={Events.onEnter((e) => {
-        Events.stopPropagation()(e);
+        e.preventDefault();
+        e.stopPropagation();
+        // WebKit skips blur when the focused input is removed.
+        e.currentTarget.blur();
         onEnterKey?.();
       })}
       {...props}

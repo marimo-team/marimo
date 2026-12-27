@@ -14,7 +14,7 @@ from starlette.datastructures import State
 
 from marimo._config.manager import (
     MarimoConfigManager,
-    PyprojectConfigReader,
+    ProjectConfigReader,
     ScriptConfigReader,
     UserConfigStore,
 )
@@ -923,7 +923,7 @@ async def test_an_app_starts_from_stored_results_only_when_configured(
     )
     manager.mode = SessionMode.RUN
     config = MarimoConfigManager(
-        UserConfigStore(), PyprojectConfigReader(str(tmp_path))
+        UserConfigStore(), ProjectConfigReader(str(tmp_path))
     )
     bridge = SessionBridge(manager, config)  # type: ignore[arg-type]
     await bridge.open()

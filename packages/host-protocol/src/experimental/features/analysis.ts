@@ -66,9 +66,8 @@ export default defineFeature({
   objects: [
     {
       kind: "analysis",
-      schema: Analysis,
+      put: Analysis,
       streams: ["notebook"],
-      removable: false,
     },
   ],
 });

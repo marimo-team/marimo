@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, TypeVar, Union
+from typing import TYPE_CHECKING, Any, TypeVar
 
-from narwhals.typing import IntoDataFrame, IntoLazyFrame
+from narwhals.stable.v2.typing import IntoDataFrame, IntoLazyFrame
 
 from marimo import _loggers
 from marimo._output.data import data as mo_data
@@ -70,17 +70,16 @@ Numeric = int | float
 ListOrTuple = list[T] | tuple[T, ...]
 
 
-# Use Union[] instead of X | Y — see altair_transformer.py for rationale.
-TableData = Union[
-    list[JSONType],
-    ListOrTuple[Union[str, int, float, bool, MIME, None]],
-    ListOrTuple[dict[str, JSONType]],
-    list[dict[str, Any]],
-    dict[str, list[Any]],
-    dict[str, ListOrTuple[JSONType]],
-    IntoDataFrame,
-    IntoLazyFrame,
-]
+TableData = (
+    list[JSONType]
+    | ListOrTuple[str | int | float | bool | MIME | None]
+    | ListOrTuple[dict[str, JSONType]]
+    | list[dict[str, Any]]
+    | dict[str, list[Any]]
+    | dict[str, ListOrTuple[JSONType]]
+    | IntoDataFrame
+    | IntoLazyFrame
+)
 
 
 @dataclass(frozen=True)

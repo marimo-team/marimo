@@ -1,7 +1,7 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import glideCss from "@glideapps/glide-data-grid/dist/index.css?inline";
-import glideCellsCss from "@glideapps/glide-data-grid-cells/dist/index.css?inline";
+import dropdownCellCss from "@glideapps/glide-data-grid-cells/dropdown-cell.css?inline";
 import React, { useMemo } from "react";
 import { z } from "zod";
 import { inferFieldTypes } from "@/components/data-table/columns";
@@ -38,7 +38,7 @@ const LazyDataEditor = React.lazy(
 );
 
 export const DataEditorPlugin = createPlugin<Edits>("marimo-data-editor", {
-  cssStyles: [glideCss, glideCellsCss],
+  cssStyles: [glideCss, dropdownCellCss],
 })
   .withData(
     z.object({

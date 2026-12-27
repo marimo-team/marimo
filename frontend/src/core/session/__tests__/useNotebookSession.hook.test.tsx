@@ -63,7 +63,6 @@ import {
 } from "@/core/notebook/document/__tests__/fixtures";
 import { variablesAtom } from "@/core/variables/state";
 import { storageNamespacesAtom } from "@/core/storage/state";
-import { initialRunCompletedAtom } from "../../kernel/state";
 import { connectionAtom, startupProgressAtom } from "../../network/connection";
 import { generateSessionId } from "../../kernel/session";
 import { RuntimeManager } from "../../runtime/runtime";
@@ -645,18 +644,6 @@ describe("useNotebookSession messages", () => {
     expect(store.get(variablesAtom)).toEqual({
       x: { name: "x", declaredBy: ["c1"], usedBy: [] },
     });
-  });
-
-  it("records completion of the initial run", () => {
-    const notification = {
-      op: "completed-run",
-      run_id: null,
-      outcome: "succeeded",
-      error: null,
-    } satisfies NotificationPayload["data"];
-    expect(store.get(initialRunCompletedAtom)).toBe(false);
-    receive({ id: "42", event: "marimo", data: { marimo: notification } });
-    expect(store.get(initialRunCompletedAtom)).toBe(true);
   });
 });
 

@@ -58,6 +58,9 @@ ipc
   ConnectionInfo
   KernelArgs
   QueueManager
+lint
+  IssueJSON
+  check_file
 notifications
   AlertNotification
   BannerNotification

@@ -1,6 +1,7 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
 import { z } from "zod";
+import { eventKinds, type EventName } from "../kinds.ts";
 import * as Protocol from "../protocol.ts";
 import { type Frame, StreamStopped } from "./frame.ts";
 
@@ -12,15 +13,12 @@ type ExtensionEvent<Name extends string> = Name extends unknown
 /**
  * An event a host stream delivers for the requested kinds.
  *
- * Selecting a kind includes its record and any removal event defined for it.
- * `ready` and `reset` arrive for every stream. A kind the protocol does not
- * define arrives with its data unvalidated.
+ * Each kind includes its record and any patches, messages, and removals.
+ * Every stream delivers `ready` and `reset`. The client passes through data
+ * for unknown kinds without validation.
  */
 export type StreamEvent<K extends string = Protocol.ObjectKindOutput> =
-  | Extract<
-      Protocol.EventOutput,
-      { event: K | `${K}.removed` | "ready" | "reset" }
-    >
+  | Extract<Protocol.EventOutput, { event: EventName<K> | "ready" | "reset" }>
   | ExtensionEvent<Exclude<K, Protocol.ObjectKindOutput>>;
 
 /** What an `EventStream` delivers and where it starts. */
@@ -46,11 +44,6 @@ export interface EventStreamOptions<
    */
   readonly cursor?: string;
 }
-
-/** The events the protocol defines, by name. */
-const PROTOCOL_EVENTS = new Set<string>(
-  Protocol.Event.options.flatMap((schema) => schema.shape.event.options),
-);
 
 /** The envelope every stream event has, before its data is validated. */
 const Envelope = z.object({
@@ -90,14 +83,7 @@ export class EventStream<const K extends string = Protocol.ObjectKindOutput> {
 
   public constructor(init: EventStreamOptions<K>, kinds: readonly string[]) {
     this.#cursor = init.cursor ?? null;
-    this.#wanted = new Set([
-      "ready",
-      "reset",
-      ...(init.kinds ?? kinds).flatMap((kind) => {
-        const removed = `${kind}.removed`;
-        return PROTOCOL_EVENTS.has(removed) ? [kind, removed] : [kind];
-      }),
-    ]);
+    this.#wanted = new Set(["ready", "reset", ...(init.kinds ?? kinds)]);
   }
 
   /**
@@ -151,7 +137,8 @@ export class EventStream<const K extends string = Protocol.ObjectKindOutput> {
 
   #accept(frame: Frame) {
     let event: StreamEvent<string>;
-    if (PROTOCOL_EVENTS.has(frame.event)) {
+    const kind = eventKinds.get(frame.event);
+    if (kind !== undefined) {
       const parsed = Protocol.Event.safeParse(frame);
       if (!parsed.success) {
         throw new StreamStopped(
@@ -172,7 +159,7 @@ export class EventStream<const K extends string = Protocol.ObjectKindOutput> {
     } else if (this.#cursor === null) {
       this.#rebuilding = true;
     }
-    if (!this.#wanted.has(event.event)) {
+    if (!this.#wanted.has(kind ?? event.event)) {
       return;
     }
     for (const listener of this.#listeners) {

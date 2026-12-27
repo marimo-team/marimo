@@ -113,17 +113,19 @@ async function startWorker(subscribing = Promise.resolve()) {
   vi.mocked(getController).mockResolvedValue(controller);
   await import("../worker/worker");
   handlers.bootstrap({ version: "0.25.1" });
-  await handlers.requests.startSession({
+  const startup = handlers.requests.startSession({
     code: "",
     filename: "notebook.py",
     queryParameters: {},
     userConfig: defaultUserConfig(),
   });
-  return { controller, init, notebook, event, pyodide };
+  await vi.waitFor(() => expect(rpc.send.initialized).toHaveBeenCalled());
+  return { controller, init, notebook, event, pyodide, startup };
 }
 
 it("delivers startup notifications after a delayed first subscription, without rerunning on resubscribe", async () => {
-  const { controller, init, notebook, event, pyodide } = await startWorker();
+  const { controller, init, notebook, event, pyodide, startup } =
+    await startWorker();
   try {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(rpc.send.initialized).toHaveBeenCalledOnce();
@@ -136,7 +138,8 @@ it("delivers startup notifications after a delayed first subscription, without r
     expect(init).not.toHaveBeenCalled();
 
     await handlers.requests.notebookSubscribe({ id: "first", cursor: null });
-    await vi.waitFor(() => expect(init).toHaveBeenCalledOnce());
+    await startup;
+    expect(init).toHaveBeenCalledOnce();
     expect(rpc.send.notebookEvent.mock.calls).toEqual([
       [{ id: "first", event }],
     ]);

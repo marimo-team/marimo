@@ -54,6 +54,7 @@ from marimo._session.session import Session, SessionImpl
 from marimo._session.session_repository import SessionRepository
 from marimo._session.startup import SessionStartup
 from marimo._session.types import KernelState
+from marimo._session.virtual_files import SessionVirtualFiles, VirtualFileIndex
 from marimo._types.ids import ConsumerId, SessionId, StableSessionId
 from marimo._utils.asyncio_utils import fire_and_forget
 from marimo._utils.file_watcher import FileWatcherManager
@@ -62,6 +63,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from marimo._ast.app_config import _AppConfig
+    from marimo._runtime.virtual_file.storage import FileRegistration
     from marimo._session.notebook import AppFileManager
 
 LOGGER = _loggers.marimo_logger()
@@ -132,6 +134,7 @@ class SessionManager:
                 sandbox=sandbox,
             )
 
+        self._virtual_files: VirtualFileIndex = {}
         self._repository = SessionRepository()
         self._pending: dict[str, _PendingSession] = {}
         self._connection_locks: WeakValueDictionary[str, asyncio.Lock] = (
@@ -197,6 +200,10 @@ class SessionManager:
     def sessions(self) -> Mapping[SessionId, Session]:
         """Get all sessions as a dict."""
         return self._repository.sessions
+
+    def get_virtual_file(self, filename: str) -> FileRegistration | None:
+        entry = self._virtual_files.get(filename)
+        return entry[1] if entry is not None else None
 
     def notebook_path(self, key: MarimoFileKey) -> str | None:
         """The file that `key` names, or `None` for a notebook without one.
@@ -338,6 +345,8 @@ class SessionManager:
                     self._pending.pop(key)
                 raise RuntimeError("Session already has a main consumer")
             if previous_id != session_id:
+                if self._repository.get_sync(session_id) is not None:
+                    raise KernelStartupError("Session ID already in use")
                 self._repository.update_session_id_sync(
                     previous_id, session_id
                 )
@@ -404,7 +413,9 @@ class SessionManager:
         from marimo._runtime.commands import AppMetadata
         from marimo._runtime.patches import extract_docstring_from_header
 
-        extensions: list[SessionExtension] = []
+        extensions: list[SessionExtension] = [
+            SessionVirtualFiles(self._virtual_files)
+        ]
         if self.watch:
             extensions.append(
                 SessionFileWatcherExtension(
@@ -441,6 +452,7 @@ class SessionManager:
                     app_file_manager.app._app._header
                 ),
                 agent_connection=agent_connection,
+                publish_virtual_files=True,
             ),
             app_file_manager=app_file_manager,
             config_manager=self._config_manager,
@@ -464,7 +476,10 @@ class SessionManager:
             else None,
         )
 
-        # Add to repository
+        # Edit-mode launches for different notebooks can overlap.
+        if self._repository.get_sync(session_id) is not None:
+            session.close()
+            raise KernelStartupError("Session ID already in use")
         self._repository.add_sync(session_id, session)
 
         # Emit session created event (triggers file watcher attachment, recents, etc.)

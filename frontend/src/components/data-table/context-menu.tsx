@@ -192,8 +192,7 @@ export const CellContextMenu = <TData,>({
 
   const table = cell.getContext().table;
   const displayedValue = cell.getValue();
-  const rawValue =
-    getRawValue(table, cell.row.index, cell.column.id) ?? displayedValue;
+  const rawValue = getRawValue(table, cell.row.index, cell.column.id);
 
   const handleCopyCell = () => {
     try {
@@ -214,7 +213,7 @@ export const CellContextMenu = <TData,>({
     canFilter
       ? buildCellFilter({
           type: filterType as FilterType,
-          value: rawValue,
+          value: rawValue ?? displayedValue,
           comparison,
           dataType,
           dtype,

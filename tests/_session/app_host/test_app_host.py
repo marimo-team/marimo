@@ -1,11 +1,19 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import msgspec
 import pytest
 from hypothesis import given, settings, strategies as st
 
 from marimo._session.startup import SessionStartup
+
+if TYPE_CHECKING:
+    import zmq
+
+    from marimo._session.app_host.commands import AppHostArgs
+    from marimo._session.app_host.host import AppHost
 
 _MSGPACK_VALUES = st.recursive(
     st.one_of(
@@ -322,6 +330,32 @@ class TestAppHostPool:
         assert len(pool._workers) == 0
 
 
+def _host_without_peer() -> tuple[AppHost, AppHostArgs]:
+    """An `AppHost` with bound sockets and a live process that never connects."""
+    import subprocess
+    import sys
+
+    from marimo._session.app_host.connection import AppHostConnection
+    from marimo._session.app_host.host import AppHost
+
+    host = AppHost("/tmp/test_app.py")
+    host._conn, args = AppHostConnection.create(host._file_path)
+    host._process = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)"]
+    )
+    return host, args
+
+
+def _connect_peer(
+    socket: zmq.Socket[bytes], address: str, args: AppHostArgs
+) -> None:
+    if args.curve_keys is not None:
+        socket.curve_serverkey = args.curve_keys.server_public
+        socket.curve_publickey = args.curve_keys.client_public
+        socket.curve_secretkey = args.curve_keys.client_secret
+    socket.connect(address)
+
+
 @pytest.mark.requires("zmq")
 class TestAppHost:
     def test_start_and_shutdown(self) -> None:
@@ -437,8 +471,6 @@ class TestAppHost:
     ) -> None:
         import queue
 
-        import zmq
-
         from marimo._ast.app_config import _AppConfig
         from marimo._messaging.notification import CompletedRunNotification
         from marimo._messaging.serde import deserialize_kernel_message
@@ -468,8 +500,6 @@ class TestAppHost:
                 log_level=30,
             ).success
             assert host._conn is not None
-            # Bound the shutdown send if the malformed command kills the host.
-            host._conn.mgmt.setsockopt(zmq.SNDTIMEO, 1000)
             host._conn.cmd.send_multipart(
                 [b"s1", channel, msgspec.msgpack.encode(malformed)]
             )
@@ -492,6 +522,152 @@ class TestAppHost:
                     assert notification.outcome == "succeeded"
                     break
         finally:
+            host.shutdown()
+
+    def test_stop_kernel_and_shutdown_return_after_host_dies(self) -> None:
+        import threading
+        import time
+
+        import zmq
+
+        from marimo._ast.app_config import _AppConfig
+        from marimo._runtime.commands import AppMetadata
+        from marimo._session.app_host.host import AppHost
+
+        host = AppHost("/tmp/test_app.py")
+        host.start()
+        assert host.create_kernel(
+            session_id="s1",
+            configs={},
+            app_metadata=AppMetadata(
+                query_params={}, cli_args={}, app_config=_AppConfig()
+            ),
+            user_config={},
+            virtual_file_storage=None,
+            redirect_console_to_browser=False,
+            log_level=30,
+        ).success
+        assert host._conn is not None
+        assert host._process is not None
+
+        host._process.kill()
+        # Wait until ZMQ drops the dead peer: a blocking send now hangs.
+        deadline = time.monotonic() + 5
+        while host._conn.mgmt.poll(0, zmq.POLLOUT):
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+
+        closed = threading.Event()
+
+        def close() -> None:
+            host.stop_kernel("s1")
+            host.shutdown()
+            closed.set()
+
+        threading.Thread(target=close, daemon=True).start()
+        assert closed.wait(timeout=5)
+
+    def test_create_kernel_waits_for_mgmt_peer(self) -> None:
+        import threading
+
+        import zmq
+
+        from marimo._ast.app_config import _AppConfig
+        from marimo._runtime.commands import AppMetadata
+        from marimo._session.app_host.commands import (
+            CreateKernelCmd,
+            KernelCreatedResponse,
+            decode_mgmt_command,
+            encode_mgmt_response,
+        )
+
+        host, args = _host_without_peer()
+        peer: zmq.Context[zmq.Socket[bytes]] = zmq.Context()
+        try:
+            response = peer.socket(zmq.PUSH)
+            _connect_peer(response, args.response_addr, args)
+            response.send(
+                encode_mgmt_response(
+                    KernelCreatedResponse(session_id="s1", success=True)
+                )
+            )
+            # The host connects mgmt independently of response, so the
+            # mgmt peer can arrive after the kernel is requested.
+            mgmt = peer.socket(zmq.PULL)
+            connect_mgmt = threading.Timer(
+                0.2,
+                lambda: _connect_peer(mgmt, args.mgmt_addr, args),
+            )
+            connect_mgmt.start()
+            assert host.create_kernel(
+                session_id="s1",
+                configs={},
+                app_metadata=AppMetadata(
+                    query_params={}, cli_args={}, app_config=_AppConfig()
+                ),
+                user_config={},
+                virtual_file_storage=None,
+                redirect_console_to_browser=False,
+                log_level=30,
+            ).success
+            connect_mgmt.join()
+            assert mgmt.poll(timeout=5000)
+            cmd = decode_mgmt_command(mgmt.recv())
+            assert isinstance(cmd, CreateKernelCmd)
+            assert cmd.session_id == "s1"
+        finally:
+            peer.destroy(linger=0)
+            host.shutdown()
+
+    def test_stop_kernel_waits_for_backpressure_on_live_host(self) -> None:
+        import threading
+
+        import zmq
+
+        from marimo._session.app_host.commands import (
+            StopKernelCmd,
+            decode_mgmt_command,
+        )
+
+        host, args = _host_without_peer()
+        assert host._conn is not None
+        peer: zmq.Context[zmq.Socket[bytes]] = zmq.Context()
+        try:
+            host._conn.mgmt.sndhwm = 1
+            mgmt = peer.socket(zmq.PULL)
+            mgmt.rcvhwm = 1
+            _connect_peer(mgmt, args.mgmt_addr, args)
+            assert host._conn.mgmt.poll(timeout=5000, flags=zmq.POLLOUT)
+            # Fill until the queue stays full, so a non-blocking send would
+            # drop the stop request.
+            while host._conn.mgmt.poll(timeout=200, flags=zmq.POLLOUT):
+                try:
+                    while True:
+                        host._conn.mgmt.send(b"filler", zmq.NOBLOCK)
+                except zmq.Again:
+                    pass
+
+            started = threading.Event()
+            stopped = threading.Event()
+
+            def stop() -> None:
+                started.set()
+                host.stop_kernel("s1")
+                stopped.set()
+
+            threading.Thread(target=stop, daemon=True).start()
+            assert started.wait(timeout=5)
+            # Nothing drains the queue yet, so the stop must still be pending.
+            assert not stopped.wait(timeout=0.2)
+            while True:
+                assert mgmt.poll(timeout=5000)
+                data = mgmt.recv()
+                if data != b"filler":
+                    break
+            assert decode_mgmt_command(data) == StopKernelCmd(session_id="s1")
+            assert stopped.wait(timeout=5)
+        finally:
+            peer.destroy(linger=0)
             host.shutdown()
 
     def test_management_channel_survives_malformed_messages(self) -> None:

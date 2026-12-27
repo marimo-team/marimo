@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from marimo._ai._pydantic_ai_utils import AI_SDK_VERSION
 from marimo._ai._types import ChatMessage, ChatModelConfig, TextPart
 from marimo._ai.llm._impl import (
     DEFAULT_SYSTEM_MESSAGE,
@@ -21,7 +22,6 @@ from marimo._ai.llm._impl import (
 )
 from marimo._config.config_schema import MarimoConfig
 from marimo._dependencies.dependencies import DependencyManager
-from marimo._plugins.ui._impl.chat.chat import AI_SDK_VERSION
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator

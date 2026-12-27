@@ -32,6 +32,7 @@ def test_formatting_overrides(
     line_length: int | None,
     expected: str,
 ) -> None:
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(UserConfigStore, "read", lambda _self: {})
     (tmp_path / "pyproject.toml").write_text(
         "[tool.marimo.formatting]\n"

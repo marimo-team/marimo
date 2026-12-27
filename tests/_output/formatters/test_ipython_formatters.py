@@ -15,6 +15,47 @@ HAS_DEPS = DependencyManager.ipython.has()
 
 
 @pytest.mark.skipif(not HAS_DEPS, reason="IPython not installed")
+def test_register_after_interrupted_import(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import IPython
+    from IPython import display
+    from IPython.core import display_functions
+
+    from marimo._output import formatting
+
+    # A retried import leaves cached submodules off the new package.
+    monkeypatch.delattr(IPython, "display")
+    monkeypatch.delattr(IPython, "core")
+    registry = formatting.FormatterRegistry()
+    monkeypatch.setattr(formatting, "FORMATTERS", registry)
+    old_display = display.display
+    old_update = display.update_display
+    monkeypatch.delattr(display_functions, "update_display")
+
+    unpatch = IPythonFormatter().register()
+    try:
+        assert display.display is not old_display
+        assert display.update_display is not old_update
+        assert display_functions.display is display.display
+        assert display_functions.update_display is display.update_display
+
+        html = display.HTML("<b>hello</b>")
+        image = display.Image(url="https://example.com/image.png")
+        assert registry.formatters[display.HTML](html) == (
+            "text/html",
+            "<b>hello</b>",
+        )
+        assert image.url in registry.formatters[display.Image](image)[1]
+    finally:
+        unpatch()
+
+    assert display.display is display_functions.display is old_display
+    assert display.update_display is old_update
+    assert not hasattr(display_functions, "update_display")
+
+
+@pytest.mark.skipif(not HAS_DEPS, reason="IPython not installed")
 def test_register_html_display():
     from IPython.display import HTML
 

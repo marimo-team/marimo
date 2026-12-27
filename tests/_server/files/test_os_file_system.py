@@ -294,6 +294,17 @@ def test_list_files(test_dir: Path, fs: OSFileSystem) -> None:
     assert len(files) == 2  # Expecting 1 file and 1 directory
 
 
+@pytest.mark.parametrize("name", ["²1.csv", "２1.csv"])
+def test_list_files_with_unicode_digits(
+    test_dir: Path, fs: OSFileSystem, name: str
+) -> None:
+    for filename in [name, "10.csv", "2.csv"]:
+        (test_dir / filename).touch()
+
+    files = fs.list_files(str(test_dir))
+    assert [file.name for file in files] == ["2.csv", "10.csv", name]
+
+
 def test_get_info_reports_file_size(test_dir: Path, fs: OSFileSystem) -> None:
     file_path = test_dir / "sized.txt"
     file_path.write_bytes(b"12345")

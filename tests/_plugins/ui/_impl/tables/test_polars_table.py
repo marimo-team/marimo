@@ -962,6 +962,11 @@ class TestPolarsTableManagerFactory(unittest.TestCase):
                 "C": [True, False, True],
                 "D": [["zz", "yyy"], [], []],
                 "E": [1.1, 2.2, 3.3],
+                "F": [
+                    datetime.timedelta(days=1),
+                    datetime.timedelta(hours=2, minutes=30),
+                    None,
+                ],
                 "G": ["U", "T", "V"],
             }
         )
@@ -984,6 +989,9 @@ class TestPolarsTableManagerFactory(unittest.TestCase):
         # List (exact match)
         assert manager.search("yyy").get_num_rows() == 1
         assert manager.search("y").get_num_rows() == 0
+        # Match durations as displayed in the table
+        assert manager.search("1d").get_num_rows() == 1
+        assert manager.search("2H 30m").get_num_rows() == 1
 
     def test_apply_formatting_does_not_modify_original_data(self) -> None:
         original_data = self.data.clone()

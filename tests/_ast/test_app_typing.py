@@ -99,6 +99,45 @@ class TestAppFunctionTyping:
             assert_type(add(1, 2), int)
         """)
 
+    @pytest.mark.parametrize("options", ["", "()", "(hide_code=True)"])
+    def test_preserves_generic_and_narrowing_signatures(
+        self, options: str
+    ) -> None:
+        _check_pyright(f"""
+            from typing import TypeVar
+            from typing_extensions import TypeGuard, TypeIs, assert_type
+            import marimo
+
+            app = marimo.App()
+            T = TypeVar("T")
+
+            @app.function{options}
+            def identity(value: T) -> T:
+                return value
+
+            @app.function{options}
+            def is_int(value: object) -> TypeIs[int]:
+                return isinstance(value, int)
+
+            @app.function{options}
+            def guard_int(value: object) -> TypeGuard[int]:
+                return isinstance(value, int)
+
+            def verify(value: int | str, number: int, text: str) -> None:
+                inferred_int = identity(number)
+                inferred_str = identity(text)
+                assert_type(inferred_int, int)
+                assert_type(inferred_str, str)
+                if is_int(value):
+                    assert_type(value, int)
+                else:
+                    assert_type(value, str)
+                if guard_int(value):
+                    assert_type(value, int)
+                else:
+                    assert_type(value, int | str)
+        """)
+
 
 @pytest.fixture(params=["cache", "lru_cache", "persistent_cache"])
 def cache_func(request: pytest.FixtureRequest) -> str:

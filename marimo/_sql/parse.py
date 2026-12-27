@@ -88,10 +88,12 @@ class DuckDBParseError(msgspec.Struct):
     position: int | str | None = None
 
 
-# skip to reduce the response size
-# the response doesn't matter too much, we are interested in the errors
-JSON_SERIALIZE_LEGACY_QUERY = "SELECT JSON_SERIALIZE_SQL(CAST(? AS VARCHAR), skip_null := true, skip_empty := true, skip_default := true)"
-JSON_SERIALIZE_QUERY = "SELECT JSON_SERIALIZE_SQL(?, skip_null := true, skip_empty := true, skip_default := true)"
+# DuckDB 1.1 and earlier require an explicit type for the bound parameter.
+# Omit unused fields because we only need the errors.
+JSON_SERIALIZE_QUERY = (
+    "SELECT JSON_SERIALIZE_SQL(CAST(? AS VARCHAR), "
+    "skip_null := true, skip_empty := true, skip_default := true)"
+)
 
 
 def _parse_sql_duckdb(
@@ -109,19 +111,13 @@ def _parse_sql_duckdb(
 
     import duckdb
 
-    json_serialize_query = (
-        JSON_SERIALIZE_QUERY
-        if duckdb.__version__ >= "1.1.0"
-        else JSON_SERIALIZE_LEGACY_QUERY
-    )
-
     idx_to_offset_dict: dict[int, int] = {}
     try:
         query, idx_to_offset_dict = replace_brackets_with_quotes(query)
     except Exception as e:
         LOGGER.debug(f"Error sanitizing SQL query: {e}")
 
-    rows = duckdb.execute(json_serialize_query, [query]).fetchall()
+    rows = duckdb.execute(JSON_SERIALIZE_QUERY, [query]).fetchall()
     fetch_result = rows[0] if rows else None
     if fetch_result is None:
         return None, "No result from DuckDB parse query"

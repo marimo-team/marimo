@@ -5,8 +5,9 @@ import json
 import time
 import unittest
 from decimal import Decimal
-from math import isnan
+from math import isnan, nextafter
 from typing import TYPE_CHECKING, Any
+from unittest.mock import Mock
 
 import narwhals.stable.v2 as nw
 import pytest
@@ -39,7 +40,7 @@ from tests._data.mocks import (
 from tests.mocks import snapshotter
 
 if TYPE_CHECKING:
-    from narwhals.stable.v1.typing import DataFrameT
+    from narwhals.stable.v2.typing import DataFrameT
 
 HAS_DEPS = DependencyManager.polars.has()
 
@@ -1045,6 +1046,44 @@ def test_filtered_row_count(df: Any, threshold: int, expected: int) -> None:
 
 
 @pytest.mark.requires("polars")
+def test_lazy_unique_values_string_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import polars as pl
+
+    manager = NarwhalsTableManager.from_dataframe(
+        pl.LazyFrame({"A": [1, 1, 2, 3]})
+    )
+    collect = nw.LazyFrame.collect
+
+    def collect_strings(frame: nw.LazyFrame[Any]) -> nw.DataFrame[Any]:
+        if frame.collect_schema().dtypes() != [nw.String]:
+            raise pl.exceptions.PanicException("unsupported type")
+        result = collect(frame)
+        assert result.shape == (2, 1)
+        return result
+
+    monkeypatch.setattr(nw.LazyFrame, "collect", collect_strings)
+    values = set(manager.get_unique_column_values("A", limit=2))
+    assert len(values) == 2
+    assert values <= {"1", "2", "3"}
+
+
+@pytest.mark.requires("polars")
+def test_lazy_unique_values_propagate_read_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import polars as pl
+
+    manager = NarwhalsTableManager.from_dataframe(pl.LazyFrame({"A": [1]}))
+    collect = Mock(side_effect=OSError("read failed"))
+    monkeypatch.setattr(nw.LazyFrame, "collect", collect)
+    with pytest.raises(OSError, match="read failed"):
+        manager.get_unique_column_values("A")
+    collect.assert_called_once()
+
+
+@pytest.mark.requires("polars")
 def test_lazy_row_count_collects_only_scalar(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1186,6 +1225,133 @@ def test_get_bin_values(df: Any) -> None:
     assert bin_values == []
 
 
+@pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")
+@pytest.mark.parametrize(
+    "df",
+    create_dataframes(
+        {
+            "x": [
+                0.0,
+                1.0,
+                1.0,
+                2.0,
+                None,
+                float("nan"),
+                float("inf"),
+                -float("inf"),
+            ]
+        },
+        exclude=["ibis"],
+    ),
+)
+def test_histogram_counts_finite_values_once(df: Any) -> None:
+    manager = NarwhalsTableManager.from_dataframe(df)
+    assert manager.get_bin_values("x", 2) == [
+        BinValue(0.0, 1.0, 3),
+        BinValue(1.0, 2.0, 1),
+    ]
+
+
+@pytest.mark.requires("polars")
+def test_polars_histogram_ignores_nan() -> None:
+    import polars as pl
+
+    frame = pl.DataFrame({"x": [0.0, 1.0, 2.0, float("nan")]})
+    manager = NarwhalsTableManager.from_dataframe(frame)
+    assert manager.get_bin_values("x", 2) == [
+        BinValue(0.0, 1.0, 2),
+        BinValue(1.0, 2.0, 1),
+    ]
+
+
+@pytest.mark.requires("polars", "pyarrow", "pandas")
+def test_histogram_float_boundaries() -> None:
+    import pandas as pd
+    import polars as pl
+    import pyarrow as pa
+
+    # Multiplying the bin width by seven rounds differently from 7 / 9.
+    edge = (1 / 9) * 7
+    data = {"x": [0.0, edge, nextafter(edge, 1.0), 1.0, None]}
+    for frame in (pl.DataFrame(data), pa.table(data), pd.DataFrame(data)):
+        manager = NarwhalsTableManager.from_dataframe(frame)
+        bins = manager.get_bin_values("x", 9)
+        assert bins[6].bin_end == edge
+        assert [b.count for b in bins] == [1, 0, 0, 0, 0, 0, 1, 1, 1]
+
+
+@pytest.mark.parametrize(
+    "df",
+    create_dataframes({"x": [0.0, 5e-324, 1e-323]}, include=EAGER_LIBS),
+)
+def test_histogram_subnormal_width(df: Any) -> None:
+    bins = NarwhalsTableManager.from_dataframe(df).get_bin_values("x", 9)
+    assert [b for b in bins if b.count] == [
+        BinValue(0.0, 0.0, 1),
+        BinValue(0.0, 5e-324, 1),
+        BinValue(5e-324, 1e-323, 1),
+    ]
+
+
+@pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")
+@pytest.mark.parametrize(
+    "values",
+    [
+        [2**53, 2**53 + 1, 2**53 + 2],
+        [-1e308, 0.0, 1e308],
+    ],
+)
+def test_histogram_extreme_bounds(values: list[int] | list[float]) -> None:
+    import polars as pl
+
+    manager = NarwhalsTableManager.from_dataframe(pl.DataFrame({"x": values}))
+    low, middle, high = values
+    assert manager.get_bin_values("x", 2) == [
+        BinValue(low, middle, 2),
+        BinValue(middle, high, 1),
+    ]
+
+
+@pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")
+@pytest.mark.parametrize(
+    ("low", "high"),
+    [
+        (5e-324, 1e-323),
+        (nextafter(1.1, 0), 1.1),
+        (2**51, 2**51 + 1),
+        (-(2**53) - 1, -(2**53)),
+        (2**63 - 3, 2**63 - 1),
+    ],
+)
+def test_histogram_narrow_range(low: float, high: float) -> None:
+    import polars as pl
+
+    manager = NarwhalsTableManager.from_dataframe(
+        pl.DataFrame({"x": [low, high]})
+    )
+    bins = manager.get_bin_values("x", 9)
+    assert len(bins) == 9
+    for i, b in enumerate(bins):
+        assert low <= b.bin_start <= b.bin_end <= high
+        assert b.count == sum(
+            (i == 0 or b.bin_start < value) and value <= b.bin_end
+            for value in (low, high)
+        )
+
+
+@pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")
+def test_histogram_constant_and_missing() -> None:
+    import polars as pl
+
+    df = pl.DataFrame(
+        {"constant": [2, None, 2], "missing": [None] * 3},
+        schema_overrides={"missing": pl.Float64},
+    )
+    manager = NarwhalsTableManager.from_dataframe(df)
+    assert manager.get_bin_values("constant", 9) == [BinValue(2, 2, 2)]
+    assert manager.get_bin_values("missing", 9) == []
+
+
 def _round_bin_values(bin_values: list[BinValue]) -> list[BinValue]:
     return [
         BinValue(
@@ -1234,6 +1400,22 @@ def test_get_bin_values_decimal(df: Any) -> None:
     # Verify all rows are counted
     total_count = sum(bv.count for bv in bin_values)
     assert total_count == 201
+
+
+@pytest.mark.requires("polars", "pyarrow", "pandas")
+@pytest.mark.parametrize("year", [1960, 2021])
+def test_histogram_fractional_microsecond_edges(year: int) -> None:
+    values = [datetime.datetime(year, 1, 1, microsecond=i) for i in range(3)]
+    low, middle, high = values
+    for frame in create_dataframes({"x": values}, include=EAGER_LIBS):
+        bins = NarwhalsTableManager.from_dataframe(frame).get_bin_values(
+            "x", 3
+        )
+        assert bins == [
+            BinValue(low, low, 1),
+            BinValue(low, middle, 1),
+            BinValue(middle, high, 1),
+        ]
 
 
 @pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")
@@ -1361,40 +1543,16 @@ class TestGetBinValuesTemporal:
             )
         ]
 
-    @pytest.mark.xfail(
-        reason="Datetime with timezone not fully supported, loses timezone info"
-    )
     def test_datetime_with_tz(self, df: Any) -> None:
         manager = NarwhalsTableManager.from_dataframe(df)
-        bin_values = manager.get_bin_values("datetime_with_tz", 3)
-        assert bin_values == [
-            BinValue(
-                bin_start=datetime.datetime(
-                    2021, 1, 1, 0, 0, tzinfo=datetime.UTC
-                ),
-                bin_end=datetime.datetime(
-                    2021, 2, 10, 8, 0, tzinfo=datetime.UTC
-                ),
-                count=2,
-            ),
-            BinValue(
-                bin_start=datetime.datetime(
-                    2021, 2, 10, 8, 0, tzinfo=datetime.UTC
-                ),
-                bin_end=datetime.datetime(
-                    2021, 3, 22, 8, 0, tzinfo=datetime.UTC
-                ),
-                count=1,
-            ),
-            BinValue(
-                bin_start=datetime.datetime(
-                    2021, 3, 22, 8, 0, tzinfo=datetime.UTC
-                ),
-                bin_end=datetime.datetime(
-                    2021, 5, 1, 8, 0, tzinfo=datetime.UTC
-                ),
-                count=2,
-            ),
+        bins = manager.get_bin_values("datetime_with_tz", 3)
+        start = datetime.datetime(2021, 1, 1, tzinfo=datetime.UTC)
+        # January 1 to May 1 spans exactly 120 days.
+        edges = [start + datetime.timedelta(days=40 * i) for i in range(4)]
+        assert bins == [
+            BinValue(edges[0], edges[1], 2),
+            BinValue(edges[1], edges[2], 1),
+            BinValue(edges[2], edges[3], 2),
         ]
 
     def test_dates_multiple(self, df: Any) -> None:
@@ -1724,6 +1882,21 @@ def test_calculate_top_k_rows(df: Any) -> None:
     result = manager.calculate_top_k_rows("A", 2)
     normalized_result = _normalize_result(result)
     assert normalized_result == [(3, 3), (none_value, 2)]
+
+
+@pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")
+@pytest.mark.parametrize(
+    "df",
+    create_dataframes(
+        {"__len_count__": ["b", "a", "c", "c"]}, include=SUPPORTED_LIBS
+    ),
+)
+def test_top_k_count_name_collision(df: Any) -> None:
+    manager = NarwhalsTableManager.from_dataframe(df)
+    assert manager.calculate_top_k_rows("__len_count__", 2) == [
+        ("c", 2),
+        ("a", 1),
+    ]
 
 
 @pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")

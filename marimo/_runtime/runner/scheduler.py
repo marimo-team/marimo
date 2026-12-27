@@ -199,7 +199,9 @@ class SequentialScheduler:
         }
         self._cancelled.add(cell_id, descendants)
         for cid in descendants:
-            self._graph.cells[cid].set_run_result_status("cancelled")
+            self._graph.cells[cid].set_run_result_status(
+                "cancelled", cancelled_by=cell_id
+            )
 
     def cancelled(self, cell_id: CellId_t) -> bool:
         return cell_id in self._cancelled

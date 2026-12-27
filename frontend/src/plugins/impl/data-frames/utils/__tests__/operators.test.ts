@@ -67,6 +67,21 @@ describe("getOperatorForDtype", () => {
 });
 
 describe("getSchemaForOperator", () => {
+  it("keeps decimal filter operands as text", () => {
+    const text = "1.12345678901234567";
+    for (const [operator, value] of [
+      ["==", text],
+      ["between", { min: "1", max: text }],
+      ["in", [text]],
+    ] as const) {
+      expect(getOperatorForDtype("decimal")).toContain(operator);
+      const [schema] = getSchemaForOperator("decimal", operator);
+      expect(schema?.parse(value)).toEqual(value);
+    }
+    const [numeric] = getSchemaForOperator("number", "==");
+    expect(numeric?.parse("1.25")).toBe(1.25);
+  });
+
   it("should return the correct schema for the given dtype and operator", () => {
     expect(getSchemaForOperator("bool", "is true")).toEqual(
       BOOLEAN_OPERATORS.is_true,

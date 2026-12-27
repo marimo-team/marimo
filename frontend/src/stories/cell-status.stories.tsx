@@ -28,7 +28,7 @@ Idle.args = {
   editing: true,
   status: "idle",
   freshness: { sourceChanged: false, inputsChanged: false },
-  interrupted: false,
+  cancellationLabel: null,
   disabled: false,
   elapsedTime: null,
 };
@@ -38,7 +38,7 @@ Edited.args = {
   editing: true,
   status: "idle",
   freshness: { sourceChanged: true, inputsChanged: false },
-  interrupted: false,
+  cancellationLabel: null,
   disabled: false,
   elapsedTime: 100 as Milliseconds,
 };
@@ -48,7 +48,7 @@ Interrupted.args = {
   editing: true,
   status: "idle",
   freshness: { sourceChanged: false, inputsChanged: false },
-  interrupted: true,
+  cancellationLabel: "Interrupted",
   disabled: false,
   elapsedTime: 50 as Milliseconds,
 };
@@ -58,7 +58,7 @@ Running.args = {
   editing: true,
   status: "running",
   freshness: { sourceChanged: false, inputsChanged: false },
-  interrupted: true,
+  cancellationLabel: "Interrupted",
   disabled: false,
   elapsedTime: 50 as Milliseconds,
 };
@@ -68,7 +68,7 @@ Queued.args = {
   editing: true,
   status: "queued",
   freshness: { sourceChanged: false, inputsChanged: false },
-  interrupted: true,
+  cancellationLabel: "Interrupted",
   disabled: false,
   elapsedTime: 50 as Milliseconds,
 };
@@ -78,7 +78,7 @@ Disabled.args = {
   editing: true,
   status: "idle",
   freshness: { sourceChanged: false, inputsChanged: false },
-  interrupted: false,
+  cancellationLabel: null,
   disabled: true,
   elapsedTime: null,
 };
@@ -89,7 +89,7 @@ DisabledTransitively.args = {
   status: "idle",
   blocked: "current",
   freshness: { sourceChanged: false, inputsChanged: false },
-  interrupted: false,
+  cancellationLabel: null,
   disabled: false,
   elapsedTime: null,
 };
@@ -100,7 +100,7 @@ DisabledTransitivelyAndEdited.args = {
   status: "idle",
   blocked: "current",
   freshness: { sourceChanged: true, inputsChanged: false },
-  interrupted: false,
+  cancellationLabel: null,
   disabled: false,
   elapsedTime: null,
 };
@@ -111,7 +111,7 @@ Stale.args = {
   status: "idle",
   blocked: "current",
   freshness: { sourceChanged: false, inputsChanged: true },
-  interrupted: false,
+  cancellationLabel: null,
   disabled: false,
   elapsedTime: null,
 };
@@ -122,7 +122,7 @@ StaleAndDisabled.args = {
   status: "idle",
   blocked: "current",
   freshness: { sourceChanged: false, inputsChanged: true },
-  interrupted: false,
+  cancellationLabel: null,
   disabled: true,
   elapsedTime: null,
 };
@@ -133,7 +133,7 @@ EditedStaleAndDisabled.args = {
   status: "idle",
   blocked: "current",
   freshness: { sourceChanged: false, inputsChanged: true },
-  interrupted: false,
+  cancellationLabel: null,
   disabled: true,
   elapsedTime: null,
 };
@@ -144,7 +144,7 @@ EditedAndStale.args = {
   status: "idle",
   blocked: "current",
   freshness: { sourceChanged: true, inputsChanged: false },
-  interrupted: false,
+  cancellationLabel: null,
   disabled: false,
   elapsedTime: null,
 };

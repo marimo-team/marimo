@@ -129,6 +129,12 @@ class DefinitionRegistry:
         """
         return self.definitions.get(name, set())
 
+    @property
+    def sql_catalogs(self) -> frozenset[str]:
+        return frozenset(
+            name for name, kind in self.typed_definitions if kind == "catalog"
+        )
+
     def find_sql_hierarchical_matches(
         self, sql_ref: SQLRef
     ) -> list[tuple[set[CellId_t], Name]]:

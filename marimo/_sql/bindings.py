@@ -4,7 +4,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
-from marimo._ast.sql_visitor import SQLKind, SQLRef
+from marimo._ast.sql_visitor import (
+    SQLKind,
+    SQLRef,
+    qualified_schema_name,
+    sql_identifier_key,
+)
 from marimo._dependencies.dependencies import DependencyManager
 
 if TYPE_CHECKING:
@@ -21,11 +26,16 @@ class SQLBinding:
     kind: SQLKind
     ref: SQLRef | None = None
 
-    def matches(self, ref: SQLRef) -> bool:
-        return ref.matches_hierarchical_ref(
+    def matches(
+        self, ref: SQLRef, catalogs: frozenset[str] = frozenset()
+    ) -> bool:
+        if self.kind == "schema":
+            return self.name == ref.qualified_schema
+        return ref.matches_definition(
             self.ref.table if self.ref is not None else self.name,
-            self.name,
             self.kind,
+            self.ref,
+            catalogs,
         )
 
 
@@ -72,15 +82,17 @@ def existing_sql_bindings(
         if catalog_result is None:
             return []
         catalogs = {row[0].lower() for row in catalog_result.fetchall()}
+        catalog_keys = {sql_identifier_key(name) for name in catalogs}
         schema_result = duckdb.sql(
             "SELECT database_name, schema_name FROM duckdb_schemas()"
         )
         if schema_result is None:
             return []
-        schemas = {
-            tuple(part.lower() for part in row)
-            for row in schema_result.fetchall()
-        }
+        schemas = set()
+        for db, namespace in schema_result.fetchall():
+            schemas.add(qualified_schema_name(namespace, db))
+            if db.lower() == database:
+                schemas.add(qualified_schema_name(namespace, None))
         relation_result = duckdb.sql(
             "SELECT database_name, schema_name, table_name, 'table' "
             "FROM duckdb_tables() UNION ALL "
@@ -100,13 +112,9 @@ def existing_sql_bindings(
     bound = []
     for candidate in candidates:
         if candidate.kind == "catalog":
-            exists = candidate.name.lower() in catalogs
+            exists = candidate.name in catalog_keys
         elif candidate.kind == "schema":
-            parts = candidate.name.lower().split(".")
-            qualified = (
-                tuple(parts) if len(parts) == 2 else (database, parts[0])
-            )
-            exists = qualified in schemas
+            exists = candidate.name in schemas
         else:
             ref = candidate.ref
             assert ref is not None

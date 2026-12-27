@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import csv
+import gc
 import io
 import json
+import pickle
+import weakref
 from asyncio import CancelledError
 from datetime import date, timedelta
 from enum import Enum
@@ -38,9 +41,11 @@ from marimo._plugins.ui._impl.table import (
 from marimo._plugins.ui._impl.tables.default_table import DefaultTableManager
 from marimo._plugins.ui._impl.tables.selection import INDEX_COLUMN_NAME
 from marimo._plugins.ui._impl.tables.table_manager import TableCell
+from marimo._plugins.ui._impl.tables.utils import get_table_manager
 from marimo._plugins.ui._impl.utils.dataframe import TableData
 from marimo._runtime.functions import EmptyArgs
 from marimo._runtime.runtime import Kernel
+from marimo._save.stubs.ui_element_stub import UIElementStub
 from marimo._utils.data_uri import from_data_uri
 from marimo._utils.platform import is_windows
 from tests._data.mocks import NON_EAGER_LIBS, create_dataframes
@@ -349,7 +354,7 @@ def test_value_with_sorting_then_selection() -> None:
     ),
 )
 def test_value_with_sorting_then_selection_dfs(df: Any) -> None:
-    import narwhals as nw
+    import narwhals.stable.v2 as nw
 
     table = ui.table(df)
     table._search(
@@ -426,7 +431,7 @@ def test_value_with_search_then_selection() -> None:
     ),
 )
 def test_value_with_search_then_selection_dfs(df: Any) -> None:
-    import narwhals as nw
+    import narwhals.stable.v2 as nw
 
     table = ui.table(df)
     table._search(
@@ -475,7 +480,7 @@ def test_value_with_search_then_selection_dfs(df: Any) -> None:
     ),
 )
 def test_value_with_search_then_cell_selection_dfs(df: Any) -> None:
-    import narwhals as nw
+    import narwhals.stable.v2 as nw
 
     table = ui.table(df, selection="multi-cell")
     table._search(
@@ -843,6 +848,127 @@ def test_can_get_second_page_with_search() -> None:
     assert len(result_data) == 5
     assert result_data[0]["a"] == 23
     assert result_data[-1]["a"] == 27
+
+
+def test_sorted_search_reuses_manager_across_pages() -> None:
+    table = ui.table({"a": [21, 12, 22, 30]})
+    sort = [SortArgs(by="a", descending=True)]
+    first = table._search(
+        SearchTableArgs(page_size=1, page_number=0, query="2", sort=sort)
+    )
+    assert json.loads(first.data)[0]["a"] == 22
+    manager = table._searched_manager
+
+    page = table._search(
+        SearchTableArgs(page_size=1, page_number=1, query="2", sort=sort)
+    )
+    assert table._searched_manager is manager
+    assert json.loads(page.data)[0]["a"] == 21
+
+    ascending = table._search(
+        SearchTableArgs(
+            page_size=1,
+            page_number=0,
+            query="2",
+            sort=[SortArgs(by="a", descending=False)],
+        )
+    )
+    assert json.loads(ascending.data)[0]["a"] == 12
+    assert table._searched_manager is not manager
+
+
+def test_search_evicts_least_recently_used_query() -> None:
+    table = ui.table(["apple", "banana", "cherry"])
+    apple = SearchTableArgs(1, 0, query="apple")
+    banana = SearchTableArgs(1, 0, query="banana")
+    table._search(apple)
+    first = table._searched_manager
+    table._search(banana)
+    second = table._searched_manager
+
+    table._search(apple)
+    assert table._searched_manager is first
+    assert table._convert_value([0]) == [{"value": "apple"}]
+
+    table._search(SearchTableArgs(1, 0, query="cherry"))
+    table._search(apple)
+    assert table._searched_manager is first
+    table._search(banana)
+    assert table._searched_manager is not second
+
+
+def test_search_cache_is_per_table() -> None:
+    table = ui.table(["apple"])
+    other = ui.table(["pear", "banana"])
+    args = SearchTableArgs(1, 0, query="a")
+    table._search(args)
+    manager = table._searched_manager
+    other._search(args)
+    other._search(SearchTableArgs(1, 0, query="pear"))
+    table._search(args)
+    assert table._searched_manager is manager
+
+
+def test_clone_starts_with_an_empty_search_cache() -> None:
+    table = ui.table(["apple"])
+    args = SearchTableArgs(1, 0, query="apple")
+    table._search(args)
+    clone = table._clone()
+    assert isinstance(clone, ui.table)
+    with patch.object(
+        clone._manager, "search", wraps=clone._manager.search
+    ) as search:
+        clone._search(args)
+        clone._search(args)
+        search.assert_called_once_with("apple")
+
+
+@pytest.mark.parametrize("searched", [False, True])
+def test_table_stub_is_pickleable(searched: bool) -> None:
+    table = ui.table(["apple", "banana"])
+    if searched:
+        table._search(
+            SearchTableArgs(page_size=1, page_number=0, query="apple")
+        )
+
+    pickle.dumps(UIElementStub(table))
+
+
+def test_unpickled_table_starts_with_an_empty_search_cache() -> None:
+    table = ui.table(["apple", "banana"])
+    args = SearchTableArgs(page_size=1, page_number=0, query="apple")
+    table._search(args)
+
+    restored = pickle.loads(pickle.dumps(table))
+    previous = restored._searched_manager
+    assert restored._search(args).total_rows == 1
+    manager = restored._searched_manager
+    assert manager is not previous
+    restored._search(args)
+    assert restored._searched_manager is manager
+
+
+def test_search_cache_releases_table() -> None:
+    table = ui.table(["apple"])
+    table._search(SearchTableArgs(1, 0, query="apple"))
+    ref = weakref.ref(table)
+    del table
+    gc.collect()
+    assert ref() is None
+
+
+@pytest.mark.parametrize(
+    "df", create_dataframes({"a": [1, None, 2]}, exclude=NON_EAGER_LIBS)
+)
+def test_search_with_unhashable_filter(df: Any) -> None:
+    table = ui.table(df)
+    filters = FilterGroup(
+        children=(
+            FilterCondition(column_id="a", operator="is_null", value=[]),
+        )
+    )
+    args = SearchTableArgs(page_size=1, page_number=0, filters=filters)
+    assert table._search(args).total_rows == 1
 
 
 @pytest.mark.parametrize(
@@ -1578,7 +1704,7 @@ def test_download_as(df: Any) -> None:
     """Test downloading table data as different formats with DataFrames."""
     import io
 
-    import narwhals as nw
+    import narwhals.stable.v2 as nw
 
     nw_df = nw.from_native(df)
     table = ui.table(df)
@@ -2073,6 +2199,46 @@ def test_get_size_bytes_rpc_returns_none_on_serialization_failure() -> None:
     assert resp.size_bytes is None
 
 
+@pytest.mark.parametrize("fmt", ["csv", "json"])
+def test_download_as_past_preview(fmt: Literal["csv", "json"]) -> None:
+    rows: list[dict[str, Any]] = [{"id": i} for i in range(1000)]
+    rows.append({"id": 1000, "note": "دبي Dubai", INDEX_COLUMN_NAME: 42})
+    table = ui.table(rows)
+
+    url = table._download_as(DownloadAsArgs(format=fmt)).url
+    data = from_data_uri(url)[1]
+    if fmt == "csv":
+        records = list(csv.DictReader(io.StringIO(data.decode())))
+        assert records[0] == {"id": "0", "note": ""}
+        assert records[-1] == {"id": "1000", "note": "دبي Dubai"}
+    else:
+        records = json.loads(data)
+        assert records[-1] == {"id": 1000, "note": "دبي Dubai"}
+    assert len(records) == len(rows)
+
+
+def test_download_as_json_pads_missing_preview_fields() -> None:
+    rows = [{"id": 0}, {"id": 1, "note": None}, {"id": 2, "note": "ok"}]
+    table = ui.table(rows)
+    url = table._download_as(DownloadAsArgs(format="json")).url
+    assert json.loads(from_data_uri(url)[1]) == [
+        {"id": 0, "note": None},
+        {"id": 1, "note": None},
+        {"id": 2, "note": "ok"},
+    ]
+
+
+def test_download_as_sparse_rows_after_search_and_selection() -> None:
+    rows: list[dict[str, Any]] = [{"id": i} for i in range(1000)]
+    rows.extend([{"note": "match one"}, {"note": "match two", "other": 1}])
+    table = ui.table(rows)
+    table._search(SearchTableArgs(query="match", page_size=10, page_number=0))
+    table._convert_value(["0"])
+
+    url = table._download_as(DownloadAsArgs(format="csv")).url
+    assert from_data_uri(url)[1].decode() == "note\nmatch one\n"
+
+
 def test_download_as_ignores_cell_selection() -> None:
     # Download should ignore selection when in cell selection modes
     data = {"a": [1, 2, 3]}
@@ -2137,6 +2303,22 @@ def test_download_as_json_request_options() -> None:
         ).url
     )[1].decode("utf-8")
     assert "こんにちは" in text
+
+
+@pytest.mark.requires("polars")
+@pytest.mark.parametrize(("index", "note"), [(100, None), (1000, "دبي Dubai")])
+def test_download_as_polars_parquet_sparse_rows(
+    monkeypatch: pytest.MonkeyPatch, index: int, note: str | None
+) -> None:
+    import polars as pl
+
+    monkeypatch.setattr(DependencyManager.pandas, "has", lambda: False)
+    rows: list[dict[str, Any]] = [{"id": i} for i in range(index)]
+    rows.append({"id": index, "note": note})
+    response = ui.table(rows)._download_as(DownloadAsArgs(format="parquet"))
+    assert response.error is None
+    result = pl.read_parquet(io.BytesIO(from_data_uri(response.url)[1]))
+    assert result["note"].to_list() == [None] * index + [note]
 
 
 def test_download_as_parquet_without_libs_reports_missing_packages(
@@ -2438,7 +2620,7 @@ def test_column_clamping_with_dataframes(df: Any):
 def test_selection_with_clamped_columns_and_filter(df: Any):
     """Regression test for #8029: selection returns wrong row when table
     has more columns than max_columns and is filtered."""
-    import narwhals as nw
+    import narwhals.stable.v2 as nw
 
     table = ui.table(df, max_columns=50)
 
@@ -3035,6 +3217,27 @@ def test_get_data_url_values() -> None:
     assert_frame_equal(df, expected_df)
 
 
+@pytest.mark.requires("pyarrow")
+def test_pyarrow_chart_data_roundtrip() -> None:
+    import pyarrow as pa
+
+    data = pa.table(
+        {
+            "when": pa.array(
+                [0, None], type=pa.timestamp("us", tz="America/New_York")
+            ),
+            "count": pa.array([7, None], type=pa.int16()),
+        }
+    )
+    url, data_format = ui.table._to_chart_data_url(get_table_manager(data))
+
+    assert data_format == "arrow"
+    _, payload = from_data_uri(url)
+    assert payload.startswith(b"ARROW1")
+    restored = pa.ipc.open_file(payload).read_all()
+    assert restored.equals(data, check_metadata=True)
+
+
 def test_default_table_page_size():
     assert get_default_table_page_size() == 10
 
@@ -3099,6 +3302,25 @@ def _filter_country_eq(value: str) -> FilterGroup:
             )
         ],
     )
+
+
+@pytest.mark.parametrize(
+    "df", create_dataframes(_TOP_K_DATA, exclude=NON_EAGER_LIBS)
+)
+def test_search_cache_distinguishes_filters(df: Any) -> None:
+    table = ui.table(df)
+    us = SearchTableArgs(
+        page_size=1, page_number=0, filters=_filter_country_eq("US")
+    )
+    uk = SearchTableArgs(
+        page_size=1, page_number=0, filters=_filter_country_eq("UK")
+    )
+
+    assert table._search(us).total_rows == 3
+    manager = table._searched_manager
+    assert table._search(uk).total_rows == 2
+    table._search(us)
+    assert table._searched_manager is manager
 
 
 @pytest.mark.parametrize("df", create_dataframes(_TOP_K_DATA))
