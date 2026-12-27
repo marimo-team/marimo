@@ -33,25 +33,38 @@ _SCHEME_TO_DIALECT: dict[str, str] = {
 }
 
 
+_CREDENTIAL_PARAM = re.compile(
+    r"password|passwd|pwd|token|secret|credential|api[_-]?key|access[_-]?key",
+    re.IGNORECASE,
+)
+
+
 def mask_uri(uri: str) -> str:
-    """Return *uri* with the password replaced by ``'***'``."""
+    """Hide credentials in the authority and query of a connection URI."""
     try:
         parts = urllib.parse.urlsplit(uri)
-        if not parts.password:
-            return uri
-        userinfo = parts.username or ""
-        if userinfo:
-            userinfo = f"{userinfo}:***"
-        host_part = parts.hostname or ""
-        if parts.port:
-            host_part = f"{host_part}:{parts.port}"
-        netloc = f"{userinfo}@{host_part}" if userinfo else host_part
-        return urllib.parse.urlunsplit(
-            (parts.scheme, netloc, parts.path, parts.query, parts.fragment)
-        )
-    except Exception:
-        # Regex fallback for URIs that urlsplit cannot parse
-        return re.sub(r"(://[^:@/]*:)[^@]*(@)", r"\1***\2", uri)
+    except ValueError:
+        return "***"
+
+    netloc = parts.netloc
+    if parts.password is not None:
+        host = netloc.rsplit("@", 1)[1]
+        netloc = f"{parts.username or ''}:***@{host}"
+
+    fields = parts.query.split("&")
+    for index, field in enumerate(fields):
+        key, separator, _ = field.partition("=")
+        if separator and _CREDENTIAL_PARAM.search(
+            urllib.parse.unquote_plus(key)
+        ):
+            fields[index] = f"{key}=***"
+
+    query = "&".join(fields)
+    if not netloc:
+        # urlunsplit would turn sqlite:///path into sqlite:/path.
+        base = uri.partition("#")[0].partition("?")[0]
+        return f"{base}?{query}" if query else base
+    return parts._replace(netloc=netloc, query=query, fragment="").geturl()
 
 
 def _detect_dialect(uri: str) -> str:
@@ -147,26 +160,19 @@ class ConnectorXEngine(QueryEngine["ConnectorXConnection"]):
 
         sql_output_format = self.sql_output_format()
 
-        raw_password: str | None = None
-        try:
-            raw_password = urllib.parse.urlsplit(self._connection.uri).password
-        except Exception:
-            pass
-
         try:
             table: pa.Table = cx.read_sql(
                 self._connection.uri,
                 query,
                 return_type="arrow",
             )
-        except Exception as exc:
-            msg = str(exc)
-            if raw_password:
-                msg = msg.replace(raw_password, "***")
-                msg = msg.replace(urllib.parse.unquote(raw_password), "***")
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception]
+            # Drivers may echo decoded or reformatted credentials.
+            uri = self._connection.uri
+            safe_uri = mask_uri(uri)
+            detail = type(exc).__name__ if safe_uri != uri else str(exc)
             raise RuntimeError(
-                f"ConnectorX query failed"
-                f" ({mask_uri(self._connection.uri)}): {msg}"
+                f"ConnectorX query failed ({safe_uri}): {detail}"
             ) from None
 
         def to_polars() -> pl.DataFrame | pl.Series:
