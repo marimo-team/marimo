@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import sys
+
+import pytest
+
 from marimo._ast.dedent import (
     fixed_dedent,
     smart_dedent,
@@ -57,6 +61,29 @@ class TestSmartDedent:
         assert "  indented line" in result
         assert "    more indented" in result
         assert result.startswith('name = "world"')
+
+    def test_nested_fstring_interior_preserved(self):
+        code = "    s = f'''line1 {f\"{1}\"}\nflush_left\n    '''\n"
+        result = smart_dedent(code)
+        assert result == "s = f'''line1 {f\"{1}\"}\nflush_left\n    '''\n"
+
+    @pytest.mark.skipif(
+        sys.version_info < (3, 12),
+        reason="Same-quote nested f-strings require Python 3.12+ (PEP 701)",
+    )
+    def test_same_quote_nested_fstring_interior_preserved(self):
+        code = '    s = f"""line1 {f"{f"{1}"}"}\nflush_left\n    """\n'
+        result = smart_dedent(code)
+        assert result == 's = f"""line1 {f"{f"{1}"}"}\nflush_left\n    """\n'
+
+    def test_sequential_fstrings_dedent_code_between_them(self):
+        code = '    a = f"""x {f\'{1}\'}\n  keep\n"""\n    b = 1\n    c = f"""y\n  also_keep\n"""\n'
+        result = smart_dedent(code)
+        assert result == (
+            'a = f"""x {f\'{1}\'}\n  keep\n"""\n'
+            "b = 1\n"
+            'c = f"""y\n  also_keep\n"""\n'
+        )
 
     def test_raw_string_interior_preserved(self):
         code = '    x = r"""line0\n  raw content\n    more raw"""\n'
@@ -156,6 +183,12 @@ class TestFixedDedent:
         result = fixed_dedent(code)
         assert "  indented" in result
         assert "    more" in result
+
+    def test_nested_fstring_preserved(self):
+        code = "    s = f'''\n    {f\"{1}\"}\nflush\n'''\n    x = 1"
+        assert (
+            fixed_dedent(code) == "s = f'''\n    {f\"{1}\"}\nflush\n'''\nx = 1"
+        )
 
     def test_no_spurious_trailing_newline(self):
         # A trailing newline must not survive into the result (it would add a
