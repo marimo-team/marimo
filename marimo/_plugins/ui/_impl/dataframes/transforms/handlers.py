@@ -45,7 +45,10 @@ from marimo._plugins.ui._impl.tables.narwhals_table import (
     NEGATIVE_INF,
     POSITIVE_INF,
 )
-from marimo._utils.narwhals_utils import collect_and_preserve_type
+from marimo._utils.narwhals_utils import (
+    as_eager_frame,
+    collect_and_preserve_type,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -214,10 +217,11 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
             # (e.g., pandas stores these as Python objects)
             try:
                 sample = (
-                    df.select(column_name)
-                    .filter(~col(column_name).is_null())
-                    .head(1)
-                    .collect()
+                    as_eager_frame(
+                        df.select(column_name)
+                        .filter(~col(column_name).is_null())
+                        .head(1)
+                    )
                     .get_column(column_name)
                     .first()
                 )
@@ -637,7 +641,7 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
         if keep == "first" or keep == "last":
             # Narwhals needs an eager frame to preserve input order.
             return (
-                df.collect()
+                as_eager_frame(df)
                 .unique(
                     subset=transform.column_ids, keep=keep, maintain_order=True
                 )
@@ -683,11 +687,10 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
         else:
             value_columns = transform.value_column_ids
 
-        raw_pivot_columns = (
+        raw_pivot_columns = as_eager_frame(
             df.select(*transform.column_ids)
             .unique()
             .sort(by=transform.column_ids)
-            .collect()
         )
 
         rows = raw_pivot_columns.rows()
@@ -708,9 +711,9 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
         # can represent missing keys without changing the original index.
         join_keys = list(index_columns)
         temporary = []
-        counts = (
-            df.select(nw.col(*index_columns).null_count()).collect().row(0)
-        )
+        counts = as_eager_frame(
+            df.select(nw.col(*index_columns).null_count())
+        ).row(0)
         for i, count in enumerate(counts):
             if count:
                 key = f"__marimo_pivot_{i}"

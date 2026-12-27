@@ -422,7 +422,7 @@ class NarwhalsTableManager(
                 .head(k)
             )
             if is_narwhals_lazyframe(result):
-                return result.collect()
+                return as_eager_frame(result)
             return result
 
         # For pandas, dicts and lists are unhashable, and thus cannot be grouped_by
@@ -731,7 +731,7 @@ class NarwhalsTableManager(
                 message="Mean of empty slice|Degrees of freedom",
                 category=RuntimeWarning,
             )
-            stats_dict = stats.collect().rows(named=True)[0]
+            stats_dict = as_eager_frame(stats).rows(named=True)[0]
 
         # Maybe add units to the stats
         for key, value in stats_dict.items():
@@ -813,7 +813,9 @@ class NarwhalsTableManager(
 
     @cached_property
     def _lazy_num_rows(self) -> int:
-        return int(self.as_lazy_frame().select(nw.len()).collect().item())
+        return int(
+            as_eager_frame(self.as_lazy_frame().select(nw.len())).item()
+        )
 
     def get_num_rows(self, force: bool = True) -> int | None:
         if is_narwhals_lazyframe(self.data):
@@ -850,7 +852,7 @@ class NarwhalsTableManager(
                 distinct = self.data.select(expr.alias("value")).unique()
                 if limit is not None:
                     distinct = distinct.head(limit)
-                return distinct.collect()["value"].to_list()
+                return as_eager_frame(distinct)["value"].to_list()
 
             values = self.data.select(expr)[column].unique()
             if limit is not None:

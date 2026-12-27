@@ -2255,3 +2255,30 @@ class TestRichElements:
         assert serialized_mime_bundle["mimetype"] == "text/html"
         assert serialized_mime_bundle["data"].startswith("<marimo-ui-element")
         assert serialized_mime_bundle["data"].endswith("</marimo-ui-element>")
+
+
+@pytest.mark.requires("duckdb", "polars")
+def test_duckdb_relation_without_pyarrow() -> None:
+    from unittest.mock import patch
+
+    import duckdb
+
+    con = duckdb.connect(":memory:")
+    con.execute("CREATE TABLE t (A INTEGER, B VARCHAR)")
+    con.execute("INSERT INTO t VALUES (1, 'x'), (2, 'y'), (3, 'x')")
+    relation = con.sql("SELECT * FROM t")
+
+    with patch.object(DependencyManager.pyarrow, "has", return_value=False):
+        manager = get_table_manager(relation)
+        assert manager.get_num_rows() == 3
+        assert manager.get_column_names() == ["A", "B"]
+        assert manager.get_field_types() == [
+            ("A", ("integer", "Int32")),
+            ("B", ("string", "String")),
+        ]
+        assert manager.get_stats("A").max == 3
+        assert sorted(manager.get_unique_column_values("B")) == ["x", "y"]
+        assert manager.calculate_top_k_rows("B", 2) == [("x", 2), ("y", 1)]
+        page = manager.take(2, 0).as_frame()
+        assert page.shape == (2, 2)
+        assert page.get_column("A").to_list() == [1, 2]

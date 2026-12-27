@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, TypeGuard, overload
 import narwhals.stable.v2 as nw
 
 from marimo import _loggers
+from marimo._dependencies.dependencies import DependencyManager
 
 LOGGER = _loggers.marimo_logger()
 
@@ -186,10 +187,41 @@ def _to_lazyframe(
         return df.lazy()
 
 
+class NoDataFrameLibraryAvailable(Exception):
+    """Raised when a DuckDB relation has no eager library to collect into."""
+
+
+_DUCKDB_EAGER_BACKENDS = ("pyarrow", "polars", "pandas")
+
+
+def collect_duckdb(relation: Any) -> nw.DataFrame[Any]:
+    """Materialize a DuckDB relation with an installed eager dataframe library.
+
+    Narwhals collects DuckDB relations to PyArrow by default. Try PyArrow
+    first so `to_native()` keeps returning a PyArrow table when it is
+    installed, then fall back to Polars and pandas.
+    """
+    frame = (
+        relation
+        if is_narwhals_lazyframe(relation)
+        else nw.from_native(relation, pass_through=False)
+    )
+    for backend in _DUCKDB_EAGER_BACKENDS:
+        if getattr(DependencyManager, backend).has():
+            return frame.collect(backend=backend)
+    raise NoDataFrameLibraryAvailable(
+        "Collecting a DuckDB relation requires pyarrow, polars, or pandas."
+    )
+
+
 def as_eager_frame(
     df: nw.DataFrame[Any] | nw.LazyFrame[Any],
 ) -> nw.DataFrame[Any]:
-    return df.collect() if isinstance(df, nw.LazyFrame) else df
+    if isinstance(df, nw.LazyFrame):
+        if df.implementation.is_duckdb():
+            return collect_duckdb(df)
+        return df.collect()
+    return df
 
 
 def make_lazy(
@@ -262,4 +294,4 @@ def collect_and_preserve_type(
 
         return _to_lazyframe(result, original_backend)
 
-    return df.collect(), undo
+    return as_eager_frame(df), undo
