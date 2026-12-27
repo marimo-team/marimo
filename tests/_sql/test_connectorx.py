@@ -45,7 +45,39 @@ class TestMaskUri:
         assert "verify=false" in masked
         assert "alice" in masked
 
-    def test_malformed_uri_regex_fallback(self) -> None:
+    @pytest.mark.parametrize(
+        ("uri", "expected"),
+        [
+            (
+                "postgresql://db/app?password=p%40ss&sslmode=require",
+                "postgresql://db/app?password=***&sslmode=require",
+            ),
+            (
+                (
+                    "trino+https://user:pw@[::1]:8443/db?extra_credential.token=a"
+                    "&extra_credential.token=b&verify=true"
+                ),
+                (
+                    "trino+https://user:***@[::1]:8443/db?extra_credential.token=***"
+                    "&extra_credential.token=***&verify=true"
+                ),
+            ),
+            (
+                "postgresql://db/app?Pass%77ord=one&access_token=two",
+                "postgresql://db/app?Pass%77ord=***&access_token=***",
+            ),
+            ("postgresql://user:pw@[invalid/db?password=secret", "***"),
+        ],
+    )
+    def test_mask_connection_credentials(
+        self, uri: str, expected: str
+    ) -> None:
+        connection = ConnectorXConnection(uri)
+        assert mask_uri(uri) == expected
+        assert repr(connection) == f"ConnectorXConnection({expected!r})"
+        assert connection.uri == uri
+
+    def test_unknown_scheme_masks_password(self) -> None:
         uri = "badscheme://user:PASS@host/db"
         masked = mask_uri(uri)
         assert "PASS" not in masked
@@ -216,6 +248,31 @@ def test_credential_masking_url_encoded() -> None:
 
     assert "p@ss" not in str(exc_info.value)
     assert "***" in str(exc_info.value)
+
+
+@pytest.mark.requires("connectorx", "pyarrow")
+def test_query_credentials_redacted_on_error() -> None:
+    uri = (
+        "trino+https://user:secret@host/db?extra_credential.token=a%2Bb"
+        "&password=secret+phrase&verify=true"
+    )
+    engine = ConnectorXEngine(ConnectorXConnection(uri))
+    with (
+        patch(
+            "connectorx.read_sql",
+            side_effect=RuntimeError(
+                f"authentication failed for {uri}: a+b secret phrase"
+            ),
+        ) as read_sql,
+        pytest.raises(RuntimeError) as exc_info,
+    ):
+        engine.execute("SELECT 1")
+
+    read_sql.assert_called_once_with(uri, "SELECT 1", return_type="arrow")
+    message = str(exc_info.value)
+    assert "verify=true" in message
+    for value in ("secret", "phrase", "a%2Bb", "a+b"):
+        assert value not in message
 
 
 # ── Trino URI pass-through ────────────────────────────────────────────────────
