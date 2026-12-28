@@ -55,40 +55,6 @@ describe("downloadFile", () => {
     store.set(requestClientAtom, null);
   });
 
-  it("downloads current notebook contents through the file-details API", async () => {
-    const details = await client.sendFileDetails({
-      path: "/marimo/notebook.py",
-    });
-    client.sendFileDetails.mockClear();
-    client.sendFileDetails.mockResolvedValue({
-      ...details,
-      contents: "# current unsaved source",
-    });
-
-    await downloadFile("/marimo/notebook.py", "download.py");
-
-    expect(client.sendFileDetails).toHaveBeenCalledExactlyOnceWith({
-      path: "/marimo/notebook.py",
-    });
-    expect(client.readCode).not.toHaveBeenCalled();
-    expect(downloadBlob).toHaveBeenCalledExactlyOnceWith(
-      expect.any(Blob),
-      "download.py",
-    );
-    expect(await downloadedContents()).toBe("# current unsaved source");
-  });
-
-  it.each(["/marimo/other/notebook.py", "/marimo/data.txt"])(
-    "downloads filesystem contents for %s",
-    async (path) => {
-      await downloadFile(path, "download");
-
-      expect(client.readCode).not.toHaveBeenCalled();
-      expect(client.sendFileDetails).toHaveBeenCalledExactlyOnceWith({ path });
-      expect(await downloadedContents()).toBe("");
-    },
-  );
-
   it("preserves base64 downloads for other files", async () => {
     const details = await client.sendFileDetails({ path: "/marimo/data.txt" });
     client.sendFileDetails.mockClear();

@@ -17,6 +17,7 @@ import type {
   FileCreateResponse,
   FileDeleteRequest,
   FileDeleteResponse,
+  FileDetailsRequest,
   FileDetailsResponse,
   FileListRequest,
   FileListResponse,
@@ -29,6 +30,7 @@ import type {
   FileUpdateResponse,
   FormatCellsRequest,
   FormatResponse,
+  ReadCodeResponse,
   SaveAppConfigurationRequest,
   SaveUserConfigurationRequest,
   Snippets,
@@ -73,7 +75,7 @@ export interface WasmSession {
 export interface RawBridge {
   put_control_request(operation: ClientCommand): Promise<string>;
   code_complete(request: CodeCompletionRequest): Promise<string>;
-  read_code(): Promise<{ contents: string }>;
+  read_code(): Promise<ReadCodeResponse>;
   read_snippets(): Promise<Snippets>;
   get_environment_info(): Promise<EnvironmentInfo>;
   format(request: FormatCellsRequest): Promise<FormatResponse>;
@@ -84,7 +86,9 @@ export interface RawBridge {
   list_files(request: FileListRequest): Promise<FileListResponse>;
   file_roots(): Promise<FileRootsResponse>;
   search_files(request: FileSearchRequest): Promise<FileSearchResponse>;
-  file_details(request: { path: string }): Promise<FileDetailsResponse>;
+  file_details(
+    request: FileDetailsRequest & { syncFailed?: boolean },
+  ): Promise<FileDetailsResponse | "needs_sync">;
   create_file_or_directory(
     request: FileCreateRequest,
   ): Promise<FileCreateResponse>;

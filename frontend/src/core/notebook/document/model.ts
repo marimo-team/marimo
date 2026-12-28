@@ -27,6 +27,8 @@ export interface DocumentModel {
   /** Ignored while stopped. */
   readonly editAtom: WritableAtom<null, [edit: DocumentEdit], void>;
   readonly syncStatusAtom: Atom<DocumentSyncStatus>;
+  /** Local changes not yet confirmed by the host, including disconnected edits. */
+  readonly hasPendingEditsAtom: Atom<boolean>;
   /** Drain local edits and return the confirmed revision. */
   flush(): Promise<Protocol.Document>;
   /** Retry a rejection against fresh state, or repeat an uncertain request exactly. */
@@ -74,6 +76,10 @@ export function createDocumentModel({
       if (running) {
         set(running.state.editAtom, edit);
       }
+    }),
+    hasPendingEditsAtom: atom((get) => {
+      const running = get(runningAtom);
+      return running !== null && get(running.state.hasPendingEditsAtom);
     }),
     syncStatusAtom: atom((get) => {
       const running = get(runningAtom);

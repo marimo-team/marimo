@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 import msgspec
 
 from marimo._metadata.opengraph import OpenGraphMetadata
-from marimo._server.models.models import BaseResponse
+from marimo._server.models.models import BaseResponse, NotebookSource
 
 FileCreateType = Literal["file", "directory", "notebook"]
 
@@ -146,6 +146,7 @@ class FileDetailsResponse(msgspec.Struct, rename="camel"):
     mime_type: str | None = None
     is_base64: bool = False
     is_too_large: bool = False
+    source: NotebookSource | None = None
 
 
 class FileCreateResponse(BaseResponse):

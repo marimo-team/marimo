@@ -383,6 +383,29 @@ def test_get_details(test_dir: Path, fs: OSFileSystem) -> None:
     assert file_info2.contents == "direct content"
 
 
+@pytest.mark.parametrize("contents", ["", "🐍"])
+@pytest.mark.parametrize("saved_size", [0, 100])
+@pytest.mark.parametrize("max_bytes", [0, 3, 4, 5, None])
+def test_get_details_supplied_contents_size_and_limit(
+    test_dir: Path,
+    fs: OSFileSystem,
+    contents: str,
+    saved_size: int,
+    max_bytes: int | None,
+) -> None:
+    path = test_dir / "source.txt"
+    path.write_text("x" * saved_size)
+    size = len(contents.encode("utf-8"))
+    too_large = max_bytes is not None and size > max_bytes
+    result = fs.get_details(str(path), contents=contents, max_bytes=max_bytes)
+    assert (
+        result.contents,
+        result.file.size,
+        result.is_too_large,
+        result.is_base64,
+    ) == (None if too_large else contents, size, too_large, False)
+
+
 def test_get_toml_details(test_dir: Path, fs: OSFileSystem) -> None:
     file_path = test_dir / "pyproject.toml"
     file_path.write_text('[project]\nname = "demo"')

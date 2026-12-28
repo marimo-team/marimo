@@ -120,9 +120,16 @@ import { MockExecutions } from "@/__mocks__/executions";
 import { mockAnimationFrames } from "@/__mocks__/animation-frames";
 import { fixtureMessages } from "@/core/notebook/replica/__tests__/fixtures";
 import { notebookIsRunningAtom } from "@/core/executions";
-import { activeNotebookReplicaAtom } from "@/core/session/active-notebook";
+import { partial } from "@/__mocks__/partial";
+import type { DocumentModel } from "@/core/notebook/document";
+import {
+  activeDocumentModelAtom,
+  activeNotebookReplicaAtom,
+} from "@/core/session/active-notebook";
 import * as document from "@/core/cells/document";
 import { fallbackFileStore, notebookFileStore } from "../store";
+import { reloadSafe } from "@/utils/reload-safe";
+vi.mock("@/utils/reload-safe", () => ({ reloadSafe: vi.fn() }));
 import { getWasmWorkerName, PyodideBridge } from "../bridge";
 
 beforeEach(() => {
@@ -171,7 +178,10 @@ describe("PyodideBridge.readCode", () => {
     store.set(initialModeAtom, "edit");
     const flushed = new Deferred<void>();
     vi.spyOn(document, "flushDocument").mockReturnValue(flushed.promise);
-    const source = { contents: "# current unsaved notebook" };
+    const source = {
+      contents: "# current unsaved notebook",
+      source: { notebookId: "n1", etag: "v2" },
+    };
     mockBridge.mockResolvedValue(source);
     mockReadNotebook.mockResolvedValue("");
 
@@ -193,27 +203,51 @@ describe("PyodideBridge.readCode", () => {
 });
 
 describe("PyodideBridge.sendFileDetails", () => {
+  const pending = atom(false);
+  const flush = vi.fn<DocumentModel["flush"]>();
+  const request = { path: "/marimo/./notebook.py", maxBytes: 1024 };
+  const details = {
+    contents: "# current unsaved notebook",
+    source: { notebookId: "n1", etag: "v2" },
+  };
+
   beforeEach(() => {
     vi.clearAllMocks();
+    store.set(pending, true);
+    store.set(
+      activeDocumentModelAtom,
+      partial<DocumentModel>({ hasPendingEditsAtom: pending, flush }),
+    );
   });
 
   afterEach(() => {
-    vi.restoreAllMocks();
+    store.set(activeDocumentModelAtom, null);
+    flush.mockReset();
   });
 
-  it("flushes pending edits before requesting file contents", async () => {
-    const flushed = new Deferred<void>();
-    vi.spyOn(document, "flushDocument").mockReturnValue(flushed.promise);
-    const request = { path: "/marimo/notebook.py", maxBytes: 1024 };
-    const details = { contents: "# current unsaved notebook" };
+  it("reads a synchronized notebook once without flushing", async () => {
+    store.set(pending, false);
+    mockBridge.mockResolvedValue(details);
+    expect(await PyodideBridge.INSTANCE.sendFileDetails(request)).toEqual(
+      details,
+    );
+    expect(mockBridge).toHaveBeenCalledExactlyOnceWith({
+      functionName: "file_details",
+      payload: request,
+    });
+    expect(flush).not.toHaveBeenCalled();
+  });
+
+  it("waits for pending edits before making a single file-details request", async () => {
+    type Revision = Awaited<ReturnType<DocumentModel["flush"]>>;
+    const flushed = new Deferred<Revision>();
+    flush.mockReturnValue(flushed.promise);
     mockBridge.mockResolvedValue(details);
 
     const reading = PyodideBridge.INSTANCE.sendFileDetails(request);
-
-    expect(document.flushDocument).toHaveBeenCalledOnce();
+    expect(flush).toHaveBeenCalledOnce();
     expect(mockBridge).not.toHaveBeenCalled();
-    flushed.resolve();
-
+    flushed.resolve(partial<Revision>({ notebook_id: "n1", etag: "v2" }));
     expect(await reading).toEqual(details);
     expect(mockBridge).toHaveBeenCalledExactlyOnceWith({
       functionName: "file_details",
@@ -224,17 +258,61 @@ describe("PyodideBridge.sendFileDetails", () => {
     expect(fallbackFileStore.saveFile).not.toHaveBeenCalled();
   });
 
-  it("does not read stale contents if flushing edits fails", async () => {
-    vi.spyOn(document, "flushDocument").mockRejectedValue(
-      new Error("Document sync failed"),
+  it("propagates the original sync error for the active notebook", async () => {
+    const error = new Error("Edit rejected");
+    flush.mockRejectedValue(error);
+    mockBridge.mockResolvedValue("needs_sync");
+    await expect(PyodideBridge.INSTANCE.sendFileDetails(request)).rejects.toBe(
+      error,
     );
-
-    await expect(
-      PyodideBridge.INSTANCE.sendFileDetails({ path: "/marimo/notebook.py" }),
-    ).rejects.toThrow("Document sync failed");
-
-    expect(mockBridge).not.toHaveBeenCalled();
+    expect(mockBridge).toHaveBeenCalledExactlyOnceWith({
+      functionName: "file_details",
+      payload: { ...request, syncFailed: true },
+    });
   });
+
+  it("downloads an unrelated file after a failed sync", async () => {
+    flush.mockRejectedValue(new Error("Document sync failed"));
+    const response = { contents: "a,b", source: null };
+    mockBridge.mockResolvedValue(response);
+    const path = "/marimo/data.csv";
+    expect(await PyodideBridge.INSTANCE.sendFileDetails({ path })).toEqual(
+      response,
+    );
+    expect(flush).toHaveBeenCalledOnce();
+    expect(mockBridge).toHaveBeenCalledExactlyOnceWith({
+      functionName: "file_details",
+      payload: { path, syncFailed: true },
+    });
+  });
+});
+
+it("restarts using the save worker even if the execution worker is unresponsive", async () => {
+  vi.clearAllMocks();
+  store.set(initialModeAtom, "edit");
+  rpcListeners.initialized();
+  const blocked = new Deferred<never>();
+  mockBridge.mockReturnValue(blocked.promise);
+  const flush = vi
+    .spyOn(document, "flushDocument")
+    .mockReturnValue(blocked.promise);
+  mockReadNotebook.mockResolvedValue("# recovered source");
+  try {
+    await PyodideBridge.INSTANCE.sendRestart();
+    expect(mockReadNotebook).toHaveBeenCalledOnce();
+    expect(notebookFileStore.saveFile).toHaveBeenCalledWith(
+      "# recovered source",
+    );
+    expect(fallbackFileStore.saveFile).toHaveBeenCalledWith(
+      "# recovered source",
+    );
+    expect(reloadSafe).toHaveBeenCalledOnce();
+    expect(mockBridge).not.toHaveBeenCalled();
+    expect(flush).not.toHaveBeenCalled();
+  } finally {
+    flush.mockRestore();
+    store.set(initialModeAtom, undefined);
+  }
 });
 
 describe("PyodideBridge.exportAsScript", () => {

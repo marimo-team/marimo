@@ -81,6 +81,7 @@ from marimo._server.models.files import (
 from marimo._server.models.models import (
     FormatCellsRequest,
     FormatResponse,
+    NotebookSource,
     ReadCodeResponse,
     SaveAppConfigurationRequest,
     SaveUserConfigurationRequest,
@@ -303,6 +304,10 @@ def parse_command(request: str) -> commands.CommandMessage:
     return cast(commands.CommandMessage, parsed)
 
 
+class _FileDetailsRequest(FileDetailsRequest, rename="camel"):
+    sync_failed: bool = False
+
+
 class PyodideBridge:
     def __init__(
         self,
@@ -356,10 +361,19 @@ class PyodideBridge:
         parsed = self._parse(request, commands.CodeCompletionCommand)
         self.session.put_completion_request(parsed)
 
+    def _read_code(self) -> ReadCodeResponse:
+        notebook = self.notebook.host.peek_notebook(self.notebook.id)
+        return ReadCodeResponse(
+            contents=self.session.app_manager.to_code(),
+            source=NotebookSource(
+                notebook_id=notebook.id, etag=notebook.document.etag
+            )
+            if notebook is not None
+            else None,
+        )
+
     def read_code(self) -> str:
-        contents = self.session.app_manager.app.to_py()
-        response = ReadCodeResponse(contents=contents)
-        return self._dump(response)
+        return self._dump(self._read_code())
 
     async def read_snippets(self) -> str:
         snippets = await read_snippets(self.session._initial_user_config)
@@ -443,29 +457,25 @@ class PyodideBridge:
         self,
         request: str,
     ) -> str:
-        body = self._parse(request, FileDetailsRequest)
+        body = self._parse(request, _FileDetailsRequest)
         manager = self.session.app_manager
-        contents = None
+        source = None
         if (
             self.session.mode is SessionMode.EDIT
             and manager.filename is not None
             and Path(body.path).resolve() == Path(manager.filename).resolve()
         ):
-            contents = manager.app.to_py()
+            if body.sync_failed:
+                return self._dump("needs_sync")
+            source = self._read_code()
         response = self.file_system.get_details(
             body.path,
-            contents=contents,
+            contents=source.contents if source else None,
             max_bytes=body.max_bytes,
         )
-        if contents is not None:
-            response.file.size = len(contents.encode("utf-8"))
+        if source is not None:
+            response.source = source.source
             response.file.is_marimo_file = True
-            if (
-                body.max_bytes is not None
-                and response.file.size > body.max_bytes
-            ):
-                response.contents = None
-                response.is_too_large = True
         return self._dump(response)
 
     def create_file_or_directory(

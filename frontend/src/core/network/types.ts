@@ -169,7 +169,7 @@ export interface EditRequests {
   sendInstallMissingPackages: (
     request: InstallPackagesRequest,
   ) => Promise<null>;
-  readCode: () => Promise<{ contents: string }>;
+  readCode: () => Promise<ReadCodeResponse>;
   readSnippets: () => Promise<Snippets>;
   previewDatasetColumn: (request: PreviewDatasetColumnRequest) => Promise<null>;
   previewSQLTable: (request: PreviewSQLTableRequest) => Promise<null>;

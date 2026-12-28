@@ -4,8 +4,8 @@ import { useAtomValue, useStore } from "jotai";
 import { useEffect } from "react";
 import { initialModeAtom } from "@/core/mode";
 import {
-  initializeNotebookExportAtom,
-  notebookExportSnapshotAtom,
+  observeNotebookExportAtom,
+  notebookExportStateAtom,
   notebookNeedsExportAtom,
 } from "@/core/wasm/export-state";
 import { isWasm } from "@/core/wasm/utils";
@@ -20,8 +20,8 @@ export function useNotebookBeforeUnload(needsSave: boolean): void {
     if (!wasm || mode !== "edit") {
       return;
     }
-    const observe = () => store.set(initializeNotebookExportAtom);
-    const unsubscribe = store.sub(notebookExportSnapshotAtom, observe);
+    const observe = () => store.set(observeNotebookExportAtom);
+    const unsubscribe = store.sub(notebookExportStateAtom, observe);
     observe();
     return unsubscribe;
   }, [store, mode, wasm]);

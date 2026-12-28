@@ -820,6 +820,7 @@ def test_pyodide_bridge_read_code(
 
     assert "contents" in response
     assert "marimo.App()" in response["contents"]
+    assert response["source"] is None  # No host revision before subscription.
 
 
 @pytest.mark.skipif(
@@ -868,7 +869,7 @@ async def unsaved_pyodide_source(pyodide_bridge: PyodideBridge) -> str:
     )
     assert result["status"] == 200, result
 
-    return pyodide_bridge.session.app_manager.app.to_py()
+    return pyodide_bridge.session.app_manager.to_code()
 
 
 @pytest.mark.parametrize("empty_saved_file", [False, True])
@@ -894,6 +895,17 @@ async def test_pyodide_bridge_document_export(
         pyodide_bridge.file_details(
             json.dumps({"path": str(pyodide_app_file)})
         )
+    )
+    notebook = await pyodide_bridge.notebook.host.notebook(
+        pyodide_bridge.notebook.id
+    )
+    assert (
+        details["source"]
+        == source["source"]
+        == {
+            "notebookId": pyodide_bridge.notebook.id,
+            "etag": notebook.document.etag,
+        }
     )
     assert details["contents"] == source["contents"] == unsaved_pyodide_source
     assert details["file"]["size"] == len(
@@ -1115,6 +1127,18 @@ def test_pyodide_bridge_file_details_resolves_notebook_path(
 
     assert response["contents"] == unsaved_pyodide_source
     assert response["file"]["path"] == path
+    assert (
+        response["source"] == json.loads(pyodide_bridge.read_code())["source"]
+    )
+
+    with patch.object(
+        pyodide_bridge.session.app_manager, "to_code"
+    ) as serialize:
+        failed = pyodide_bridge.file_details(
+            json.dumps({"path": path, "syncFailed": True})
+        )
+        assert json.loads(failed) == "needs_sync"
+        serialize.assert_not_called()
 
 
 def test_pyodide_bridge_file_details_keeps_other_notebook_contents(
@@ -1127,9 +1151,12 @@ def test_pyodide_bridge_file_details_keeps_other_notebook_contents(
     other.write_text("# another notebook")
 
     response = json.loads(
-        pyodide_bridge.file_details(json.dumps({"path": str(other)}))
+        pyodide_bridge.file_details(
+            json.dumps({"path": str(other), "syncFailed": True})
+        )
     )
 
+    assert response["source"] is None
     assert response["contents"] == "# another notebook"
     assert response["contents"] != unsaved_pyodide_source
 
@@ -1148,6 +1175,7 @@ def test_pyodide_bridge_file_details_preserves_read_mode(
     )
 
     assert response["contents"] == saved_source
+    assert response["source"] is None
 
 
 def test_pyodide_bridge_file_details_rejects_negative_notebook_limit(

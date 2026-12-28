@@ -2391,6 +2391,11 @@ components:
           - type: string
           - type: 'null'
           default: null
+        source:
+          anyOf:
+          - $ref: '#/components/schemas/NotebookSource'
+          - type: 'null'
+          default: null
       required:
       - file
       title: FileDetailsResponse
@@ -4204,6 +4209,17 @@ components:
       - config
       title: NotebookCell
       type: object
+    NotebookSource:
+      properties:
+        etag:
+          type: string
+        notebookId:
+          type: string
+      required:
+      - notebookId
+      - etag
+      title: NotebookSource
+      type: object
     NotificationMessage:
       anyOf:
       - $ref: '#/components/schemas/FunctionCallResultNotification'
@@ -4822,6 +4838,11 @@ components:
       properties:
         contents:
           type: string
+        source:
+          anyOf:
+          - $ref: '#/components/schemas/NotebookSource'
+          - type: 'null'
+          default: null
       required:
       - contents
       title: ReadCodeResponse

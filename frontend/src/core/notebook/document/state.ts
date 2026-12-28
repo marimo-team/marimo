@@ -78,6 +78,7 @@ export interface DocumentState {
   readonly documentAtom: Atom<EditableDocument | null>;
   /** Null when the document or source needed by an edit is unavailable. */
   readonly changesAtom: Atom<readonly Protocol.Change[] | null>;
+  readonly hasPendingEditsAtom: Atom<boolean>;
   /** Remains pending until both the response and its streamed revision arrive. */
   readonly pendingAtom: Atom<DocumentSubmission | null>;
   readonly editAtom: WritableAtom<null, [edit: DocumentEdit], void>;
@@ -172,13 +173,19 @@ export function createDocumentState({
     const base = baseOf(state);
     return base === null ? null : viewDocument(base, draftOf(state));
   });
-  const changesAtom = atom((get): readonly Protocol.Change[] | null => {
+  // During a reset, edits still apply to the shown document but cannot be sent.
+  const draftChangesAtom = atom((get) => {
     const state = get(stateAtom);
-    return state.confirmed === null
-      ? null
-      : toChanges(state.confirmed, draftOf(state));
+    const base = baseOf(state);
+    return base === null ? [] : toChanges(base, draftOf(state));
   });
+  const changesAtom = atom((get) =>
+    get(stateAtom).confirmed === null ? null : get(draftChangesAtom),
+  );
   const pendingAtom = atom((get) => get(stateAtom).pending?.submission ?? null);
+  const hasPendingEditsAtom = atom(
+    (get) => get(pendingAtom) !== null || get(draftChangesAtom)?.length !== 0,
+  );
 
   const unsubscribe = store.sub(sourcesAtom, () => {
     const { confirmed, shown } = store.get(sourcesAtom);
@@ -307,6 +314,7 @@ export function createDocumentState({
   return {
     documentAtom,
     changesAtom,
+    hasPendingEditsAtom,
     pendingAtom,
     editAtom,
     submitAtom,

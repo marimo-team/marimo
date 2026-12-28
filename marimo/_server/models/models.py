@@ -237,8 +237,14 @@ class FormatResponse(msgspec.Struct, rename="camel"):
     codes: dict[CellId_t, str]
 
 
+class NotebookSource(msgspec.Struct, rename="camel"):
+    notebook_id: str
+    etag: str
+
+
 class ReadCodeResponse(msgspec.Struct, rename="camel"):
     contents: str
+    source: NotebookSource | None = None
 
 
 class RenameNotebookRequest(msgspec.Struct, rename="camel"):

@@ -1,264 +1,343 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import * as Protocol from "@marimo-team/client/protocol";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { atom, Provider } from "jotai";
 import type { PropsWithChildren } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cellId } from "@/__tests__/branded";
 import { partial } from "@/__mocks__/partial";
 import { MockRequestClient } from "@/__mocks__/requests";
 import { downloadFile } from "@/components/editor/file-tree/download";
-import { requestClientAtom } from "@/core/network/requests";
-import { filenameAtom } from "@/core/saving/file-state";
 import { exportNotebook } from "@/components/editor/actions/export-dialog/export-notebook";
 import { DEFAULT_EXPORT_OPTIONS } from "@/components/editor/actions/export-dialog/state";
 import { initialModeAtom } from "@/core/mode";
-import type {
-  DocumentModel,
-  EditableCell,
-  EditableDocument,
-} from "@/core/notebook/document";
+import { requestClientAtom } from "@/core/network/requests";
+import type { ReadCodeResponse } from "@/core/network/types";
+import { createDocumentModel } from "@/core/notebook/document";
+import { document } from "@/core/notebook/document/__tests__/fixtures";
+import { createTestHost } from "@/core/notebook/document/__tests__/test-host";
+import { fakeBackend } from "@/core/notebook/replica/__tests__/fixtures";
 import type { Document, NotebookReplica } from "@/core/notebook/replica";
 import {
   activeDocumentModelAtom,
   activeNotebookReplicaAtom,
 } from "@/core/session/active-notebook";
 import { store } from "@/core/state/jotai";
-import { withNotebookSourceDownload } from "@/core/wasm/export-state";
 import { isWasm } from "@/core/wasm/utils";
 import { Deferred } from "@/utils/Deferred";
+import { downloadBlob } from "@/utils/download";
+import { needsSaveAtom } from "../state";
 import { useNotebookBeforeUnload } from "../useNotebookBeforeUnload";
 
 vi.mock("@/utils/download", () => ({
   downloadBlob: vi.fn(),
   downloadByURL: vi.fn(),
 }));
-
 vi.mock("@/core/wasm/utils", () => ({ isWasm: vi.fn(() => true) }));
-
 const wrapper = ({ children }: PropsWithChildren) => (
   <Provider store={store}>{children}</Provider>
 );
+const lifetimes: AbortController[] = [];
+const C1 = cellId("c1");
 
-function editableCell(id: string, code = "x = 1"): EditableCell {
-  return {
-    id: Protocol.CellInput.parse({ id, code }).id,
-    code,
-    name: "_",
-    config: Protocol.CellConfigInput.parse({}),
-  };
-}
-
-function setup(needsSave = false) {
-  const cell = editableCell("a");
-  const document = atom<EditableDocument | null>({
-    order: [cell.id],
-    cells: new Map([[cell.id, cell]]),
-  });
-  const confirmed = atom<Document | null>({
-    revision: {
-      notebook_id: "nb",
-      order: [cell.id],
-      app_config: {},
-      etag: "v1",
-      saved_etag: null,
-      order_etag: "o1",
-      app_config_etag: "a1",
-      version: 1,
+function setup(needsSave = false, notebookId = "n1") {
+  const host = createTestHost(document(notebookId));
+  host.apply([
+    { kind: "replace_cell", base_etag: "*", cell: { id: C1, code: "x = 1" } },
+  ]);
+  const confirmed = atom<Document | null>(host.document());
+  const shown = atom<Document | null>(host.document());
+  const backend = fakeBackend({
+    edit: async (_id, changes) => {
+      const { result, update } = host.apply(changes);
+      if (update) {
+        store.set(confirmed, update);
+        store.set(shown, update);
+      }
+      return result;
     },
-    cells: new Map(),
   });
-  store.set(
-    activeDocumentModelAtom,
-    partial<DocumentModel>({ documentAtom: document }, "model"),
-  );
+  const backendAtom = atom<typeof backend | null>(backend);
+  const model = createDocumentModel({
+    store,
+    documentAtom: confirmed,
+    shownDocumentAtom: shown,
+    backendAtom,
+  });
+  const lifetime = new AbortController();
+  lifetimes.push(lifetime);
+  model.start({ signal: lifetime.signal });
+  store.set(activeDocumentModelAtom, model);
   store.set(
     activeNotebookReplicaAtom,
-    partial<NotebookReplica>({ shownDocumentAtom: confirmed }, "replica"),
+    partial<NotebookReplica>({ shownDocumentAtom: shown }, "replica"),
   );
   const hook = renderHook(
     ({ needsSave }) => useNotebookBeforeUnload(needsSave),
     { wrapper, initialProps: { needsSave } },
   );
-  const edit = (code = "x = 2") => {
-    const cell = editableCell("a", code);
-    act(() =>
-      store.set(document, {
-        order: [cell.id],
-        cells: new Map([[cell.id, cell]]),
-      }),
-    );
-  };
-  return { ...hook, document, confirmed, edit };
+  const edit = (code = "x = 2") =>
+    act(() => store.set(model.editAtom, (tx) => tx.setCode(C1, code)));
+  const flush = () =>
+    act(async () => {
+      await model.flush();
+    });
+  const source = (): ReadCodeResponse => ({
+    contents: store.get(shown)!.cells.get(C1)!.code!,
+    source: { notebookId, etag: store.get(shown)!.revision.etag },
+  });
+  return { ...hook, model, confirmed, shown, backendAtom, edit, flush, source };
 }
 
-function warnsBeforeUnload(): boolean {
+async function exportSource(
+  readCode: () => Promise<ReadCodeResponse>,
+  download = vi.fn(),
+  type: "source" | "flat" = "source",
+) {
+  await exportNotebook({
+    format: "script",
+    options: { ...DEFAULT_EXPORT_OPTIONS, script: { type } },
+    requests: MockRequestClient.create({
+      readCode: vi.fn(readCode),
+      exportAsScript: vi.fn().mockResolvedValue({
+        contents: "flat",
+        filename: "flat.py",
+        mediaType: "text/plain",
+      }),
+    }),
+    sourceFilename: "notebook.py",
+    htmlFiles: [],
+    getLayout: vi.fn(),
+    captureOutputs: vi.fn(),
+    capturePNG: vi.fn(),
+    downloadFile: download,
+  });
+}
+
+function warnsBeforeUnload() {
   const event = new Event("beforeunload", { cancelable: true });
   window.dispatchEvent(event);
   return event.defaultPrevented;
 }
 
 beforeEach(() => {
+  vi.clearAllMocks();
   vi.mocked(isWasm).mockReturnValue(true);
   store.set(initialModeAtom, "edit");
-  store.set(filenameAtom, "notebook.py");
 });
-
 afterEach(() => {
   cleanup();
+  lifetimes.splice(0).forEach((lifetime) => lifetime.abort());
   store.set(activeDocumentModelAtom, null);
   store.set(activeNotebookReplicaAtom, null);
   store.set(initialModeAtom, undefined);
-  store.set(filenameAtom, null);
   store.set(requestClientAtom, null);
 });
 
 describe("WASM export warning", () => {
-  it("does not warn for the initially loaded notebook, even when never saved", () => {
-    setup(true);
+  it("starts clean and warns for drafts and confirmed edits regardless of autosaving", async () => {
+    const { edit, flush, rerender } = setup(true);
     expect(warnsBeforeUnload()).toBe(false);
-  });
-
-  it("warns for local edits independently of browser saving", () => {
-    const { edit, rerender } = setup(true);
     edit();
     expect(warnsBeforeUnload()).toBe(true);
+    await flush();
     rerender({ needsSave: false });
     expect(warnsBeforeUnload()).toBe(true);
   });
 
-  it("stops warning when edits are undone", () => {
-    const { edit } = setup();
+  it("recognizes undo before submission and after synchronization", async () => {
+    const { edit, flush } = setup();
     edit();
-    expect(warnsBeforeUnload()).toBe(true);
     edit("x = 1");
     expect(warnsBeforeUnload()).toBe(false);
-  });
-
-  it("clears the warning after a successful source download and warns for subsequent edits", async () => {
-    const { edit } = setup();
     edit();
-    await withNotebookSourceDownload(async () => undefined);
+    await flush();
+    edit("x = 1");
+    await flush();
     expect(warnsBeforeUnload()).toBe(false);
-    edit("x = 3");
-    expect(warnsBeforeUnload()).toBe(true);
   });
 
-  it("keeps the warning when a download fails", async () => {
-    const { edit } = setup();
+  it("checkpoints the serialized revision when edits race with export and undo", async () => {
+    const { edit, flush, source } = setup();
     edit();
-    await expect(
-      withNotebookSourceDownload(async () => {
-        throw new Error("download failed");
-      }),
-    ).rejects.toThrow("download failed");
+    const response = new Deferred<ReadCodeResponse>();
+    const downloaded = vi.fn();
+    const exporting = exportSource(() => response.promise, downloaded);
+    edit("x = 3");
+    await flush();
+    response.resolve(source());
+    await exporting;
+    expect(downloaded).toHaveBeenCalledWith(
+      expect.objectContaining({ contents: "x = 3" }),
+    );
+    expect(warnsBeforeUnload()).toBe(false);
+    edit("x = 2");
+    await flush();
     expect(warnsBeforeUnload()).toBe(true);
+    edit("x = 3");
+    await flush();
+    expect(warnsBeforeUnload()).toBe(false);
   });
 
-  it("does not clear newer edits made while an export is in flight", async () => {
-    const { edit } = setup();
+  it("keeps newer drafts dirty when a source response arrives", async () => {
+    const { edit, flush, source } = setup();
     edit();
-    const downloaded = new Deferred<void>();
-    const exporting = withNotebookSourceDownload(() => downloaded.promise);
+    await flush();
+    const serialized = source();
+    const response = new Deferred<ReadCodeResponse>();
+    const exporting = exportSource(() => response.promise);
     edit("x = 3");
-    downloaded.resolve();
+    response.resolve(serialized);
     await exporting;
     expect(warnsBeforeUnload()).toBe(true);
-    edit("x = 2");
-    expect(warnsBeforeUnload()).toBe(false);
   });
 
-  it("ignores changes to confirmation metadata", () => {
-    const { document, confirmed } = setup();
-    const cell = { ...editableCell("a"), etag: "new-etag", version: 2 };
-    act(() => {
-      store.set(document, {
-        order: [cell.id],
-        cells: new Map([[cell.id, cell]]),
-      });
-      store.set(
-        confirmed,
-        (value) =>
-          value && {
-            ...value,
-            revision: {
-              ...value.revision,
-              etag: "v2",
-              saved_etag: "v2",
-              version: 2,
-            },
+  it.each(["fetch", "download"])(
+    "keeps the checkpoint if %s fails",
+    async (failure) => {
+      const { edit, flush, source } = setup();
+      edit();
+      await flush();
+      await expect(
+        exportSource(
+          async () => {
+            if (failure === "fetch") {
+              throw new Error("failed");
+            }
+            return source();
           },
-      );
-    });
-    expect(warnsBeforeUnload()).toBe(false);
-  });
-
-  it("warns about cell settings, names, and structural edits", () => {
-    const { document } = setup();
-    const cell = editableCell("a");
-    for (const changed of [
-      { ...cell, name: "renamed" },
-      { ...cell, config: { ...cell.config, disabled: true } },
-      editableCell("b"),
-    ]) {
-      act(() =>
-        store.set(document, {
-          order: [changed.id],
-          cells: new Map([[changed.id, changed]]),
-        }),
-      );
+          vi.fn(() => {
+            throw new Error("failed");
+          }),
+        ),
+      ).rejects.toThrow("failed");
       expect(warnsBeforeUnload()).toBe(true);
-    }
-  });
+    },
+  );
 
-  it("warns about app settings changes", () => {
-    const { confirmed } = setup();
+  it("ignores saving and confirmation metadata but warns for app configuration", () => {
+    const { shown } = setup();
+    const before = store.get(shown)!;
     act(() =>
-      store.set(
-        confirmed,
-        (value) =>
-          value && {
-            ...value,
-            revision: {
-              ...value.revision,
-              app_config: { app_title: "Edited title" },
-            },
-          },
-      ),
+      store.set(shown, {
+        ...before,
+        revision: {
+          ...before.revision,
+          saved_etag: before.revision.etag,
+          version: 2,
+        },
+      }),
+    );
+    expect(warnsBeforeUnload()).toBe(false);
+    act(() =>
+      store.set(shown, {
+        ...before,
+        revision: {
+          ...before.revision,
+          app_config: { app_title: "Edited" },
+          etag: "new-config",
+        },
+      }),
     );
     expect(warnsBeforeUnload()).toBe(true);
   });
 
-  it("keeps the last known unsaved state if the document becomes unavailable", () => {
-    const { edit, document } = setup();
-    edit();
-    act(() => store.set(document, null));
-    expect(warnsBeforeUnload()).toBe(true);
+  it("warns for cell settings, names, and order edits", () => {
+    const { model } = setup();
+    for (const change of [
+      () => store.set(model.editAtom, (tx) => tx.setName(C1, "renamed")),
+      () =>
+        store.set(model.editAtom, (tx) =>
+          tx.updateConfig(C1, { disabled: true }),
+        ),
+      () => store.set(model.editAtom, (tx) => tx.setOrder([cellId("c2"), C1])),
+    ]) {
+      act(change);
+      expect(warnsBeforeUnload()).toBe(true);
+    }
   });
 
-  it("initializes a fresh checkpoint for a different notebook", () => {
+  it.each([false, true])(
+    "preserves dirty=%s through a temporary disconnection",
+    (dirty) => {
+      const { edit, confirmed, shown, backendAtom } = setup();
+      if (dirty) {
+        edit();
+      }
+      act(() => {
+        store.set(confirmed, null);
+        store.set(shown, null);
+        store.set(backendAtom, null);
+      });
+      expect(warnsBeforeUnload()).toBe(dirty);
+    },
+  );
+
+  it("counts disconnected drafts and undo for both saving and exporting", () => {
+    const { edit, confirmed, shown, backendAtom } = setup();
+    const before = store.get(shown)!;
+    act(() => {
+      store.set(shown, {
+        ...before,
+        revision: { ...before.revision, saved_etag: before.revision.etag },
+      });
+      store.set(confirmed, null);
+      store.set(backendAtom, null);
+    });
+    edit();
+    expect(store.get(needsSaveAtom)).toBe(true);
+    expect(warnsBeforeUnload()).toBe(true);
+    edit("x = 1");
+    expect(store.get(needsSaveAtom)).toBe(false);
+    expect(warnsBeforeUnload()).toBe(false);
+  });
+
+  it("starts a new checkpoint for a new session and ignores an old response", async () => {
     const first = setup();
     first.edit();
-    expect(warnsBeforeUnload()).toBe(true);
+    await first.flush();
+    const response = new Deferred<ReadCodeResponse>();
+    const exporting = exportSource(() => response.promise);
     first.unmount();
-    const second = setup();
+    const second = setup(false, "n2");
     expect(warnsBeforeUnload()).toBe(false);
     second.edit();
-    expect(warnsBeforeUnload()).toBe(true);
-  });
-
-  it("does not let a delayed export mark a different notebook as exported", async () => {
-    const first = setup();
-    first.edit();
-    const downloaded = new Deferred<void>();
-    const exporting = withNotebookSourceDownload(() => downloaded.promise);
-    first.unmount();
-    const second = setup();
-    second.edit();
-    downloaded.resolve();
+    response.resolve(first.source());
     await exporting;
     expect(warnsBeforeUnload()).toBe(true);
   });
+
+  it.each(["source", "flat"] as const)(
+    "only checkpoints source exports (%s)",
+    async (type) => {
+      const { edit, flush, source } = setup();
+      edit();
+      await flush();
+      await exportSource(async () => source(), vi.fn(), type);
+      expect(warnsBeforeUnload()).toBe(type !== "source");
+    },
+  );
+
+  it.each([true, false])(
+    "uses Python's file identity for workspace downloads (source=%s)",
+    async (active) => {
+      const { edit, flush, source } = setup();
+      edit();
+      await flush();
+      store.set(
+        requestClientAtom,
+        MockRequestClient.create({
+          sendFileDetails: vi.fn().mockResolvedValue({
+            ...source(),
+            source: active ? source().source : null,
+          }),
+        }),
+      );
+      await downloadFile("/marimo/./notebook.py", "download.py");
+      expect(downloadBlob).toHaveBeenCalledOnce();
+      expect(warnsBeforeUnload()).toBe(!active);
+    },
+  );
 
   it("does not warn in read-only WASM mode", () => {
     store.set(initialModeAtom, "read");
@@ -267,72 +346,18 @@ describe("WASM export warning", () => {
     expect(warnsBeforeUnload()).toBe(false);
   });
 
-  it("preserves server save-based warnings", async () => {
+  it("preserves server save-based warnings", () => {
     vi.mocked(isWasm).mockReturnValue(false);
-    const { edit, rerender } = setup(false);
+    const { edit, rerender } = setup();
     edit();
     expect(warnsBeforeUnload()).toBe(false);
     rerender({ needsSave: true });
     expect(warnsBeforeUnload()).toBe(true);
-    await withNotebookSourceDownload(async () => undefined);
-    expect(warnsBeforeUnload()).toBe(true);
-    rerender({ needsSave: false });
-    expect(warnsBeforeUnload()).toBe(false);
   });
 
-  it.each(["source", "flat"] as const)(
-    "tracks the %s Python export action",
-    async (type) => {
-      const { edit } = setup();
-      edit();
-      const requests = MockRequestClient.create({
-        readCode: vi.fn().mockResolvedValue({ contents: "x = 2" }),
-        exportAsScript: vi.fn().mockResolvedValue({
-          contents: "x = 2",
-          filename: "notebook.script.py",
-          mediaType: "text/plain",
-        }),
-      });
-      await exportNotebook({
-        format: "script",
-        options: { ...DEFAULT_EXPORT_OPTIONS, script: { type } },
-        requests,
-        sourceFilename: "notebook.py",
-        htmlFiles: [],
-        getLayout: vi.fn(),
-        captureOutputs: vi.fn(),
-        capturePNG: vi.fn(),
-        downloadFile: vi.fn(),
-      });
-      expect(warnsBeforeUnload()).toBe(type !== "source");
-    },
-  );
-
-  it.each([
-    ["/marimo/notebook.py", false],
-    ["/marimo/other.py", true],
-    ["/marimo/other/notebook.py", true],
-  ] as const)("tracks workspace download %s", async (path, shouldWarn) => {
-    const { edit } = setup();
-    edit();
-    store.set(
-      requestClientAtom,
-      MockRequestClient.create({
-        sendFileDetails: vi.fn().mockResolvedValue({
-          contents: "x = 2",
-          mimeType: "text/plain",
-          isBase64: false,
-        }),
-      }),
-    );
-    await downloadFile(path, "download.py");
-    expect(warnsBeforeUnload()).toBe(shouldWarn);
-  });
-
-  it("removes its warning listener when unmounted", () => {
+  it("removes the listener when unmounted", () => {
     const { edit, unmount } = setup();
     edit();
-    expect(warnsBeforeUnload()).toBe(true);
     unmount();
     expect(warnsBeforeUnload()).toBe(false);
   });

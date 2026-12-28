@@ -15,7 +15,10 @@ import { once } from "@/utils/once";
 import { generateUUID } from "@/utils/uuid";
 import { createModuleWorker } from "@/utils/worker";
 import { notebookIsRunningAtom } from "../executions";
-import { activeNotebookReplicaAtom } from "../session/active-notebook";
+import {
+  activeDocumentModelAtom,
+  activeNotebookReplicaAtom,
+} from "../session/active-notebook";
 import { flushDocument } from "../cells/document";
 import { createWasmNotebookBackend } from "../transports/wasm";
 import type { ClientCommand } from "../kernel/messages";
@@ -450,11 +453,11 @@ export class PyodideBridge implements RunRequests, EditRequests {
   };
 
   public sendRestart = async (): Promise<null> => {
-    // Save first
-    const code = await this.readCode();
-    if (code.contents) {
-      notebookFileStore.saveFile(code.contents);
-      fallbackFileStore.saveFile(code.contents);
+    // Recovery must work even when the execution worker cannot respond.
+    const contents = await this.saveRpc?.readNotebook();
+    if (contents) {
+      notebookFileStore.saveFile(contents);
+      fallbackFileStore.saveFile(contents);
     }
     reloadSafe();
     return null;
@@ -597,11 +600,26 @@ export class PyodideBridge implements RunRequests, EditRequests {
   };
 
   public sendFileDetails: EditRequests["sendFileDetails"] = async (request) => {
-    await flushDocument();
+    const model = store.get(activeDocumentModelAtom);
+    let syncError: Error | undefined;
+    if (model && store.get(model.hasPendingEditsAtom)) {
+      try {
+        await model.flush();
+      } catch (error) {
+        // Only Python knows whether this path needs the live notebook.
+        syncError =
+          error instanceof Error
+            ? error
+            : new Error("Document sync failed", { cause: error });
+      }
+    }
     const response = await this.rpc.proxy.request.bridge({
       functionName: "file_details",
-      payload: request,
+      payload: syncError ? { ...request, syncFailed: true } : request,
     });
+    if (response === "needs_sync") {
+      throw syncError ?? new Error("Document sync failed");
+    }
     return response as FileDetailsResponse;
   };
 

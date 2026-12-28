@@ -4,10 +4,7 @@ import type * as Protocol from "@marimo-team/client/protocol";
 import { atom, createStore } from "jotai";
 import { describe, expect, it } from "vitest";
 import { partial } from "@/__mocks__/partial";
-import type {
-  DocumentModel,
-  DocumentSyncStatus,
-} from "@/core/notebook/document";
+import type { DocumentModel } from "@/core/notebook/document";
 import type { Document, NotebookReplica } from "@/core/notebook/replica";
 import {
   activeDocumentModelAtom,
@@ -35,7 +32,7 @@ function revision(
 function connect(
   store: ReturnType<typeof createStore>,
   document: Document | null,
-  status: DocumentSyncStatus["status"] = "idle",
+  hasPendingEdits = false,
 ) {
   store.set(
     activeNotebookReplicaAtom,
@@ -44,7 +41,7 @@ function connect(
   store.set(
     activeDocumentModelAtom,
     partial<DocumentModel>(
-      { syncStatusAtom: atom({ status } as DocumentSyncStatus) },
+      { hasPendingEditsAtom: atom(hasPendingEdits) },
       "model",
     ),
   );
@@ -77,19 +74,10 @@ describe("needsSaveAtom", () => {
     expect(store.get(needsSaveAtom)).toBe(true);
   });
 
-  it.each(["pending", "sending", "confirming", "error"] as const)(
-    "counts edits the host has not confirmed (%s)",
-    (status) => {
-      const store = createStore();
-      connect(store, { revision: revision(), cells: new Map() }, status);
-      expect(store.get(needsSaveAtom)).toBe(true);
-    },
-  );
-
-  it("ignores a model that is not running", () => {
+  it("counts local edits even when the confirmed revision is saved", () => {
     const store = createStore();
-    connect(store, { revision: revision(), cells: new Map() }, "unavailable");
-    expect(store.get(needsSaveAtom)).toBe(false);
+    connect(store, { revision: revision(), cells: new Map() }, true);
+    expect(store.get(needsSaveAtom)).toBe(true);
   });
 
   it("compares the layout with the one last saved", () => {

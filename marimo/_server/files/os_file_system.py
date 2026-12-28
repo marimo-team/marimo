@@ -143,7 +143,9 @@ class OSFileSystem(FileSystem):
         if file_info.is_directory:
             actual_contents = None
         elif contents is not None:
-            actual_contents = contents
+            file_info.size = len(contents.encode("utf-8"))
+            is_too_large = max_bytes is not None and file_info.size > max_bytes
+            actual_contents = None if is_too_large else contents
         elif (
             max_bytes is not None
             and file_info.size is not None

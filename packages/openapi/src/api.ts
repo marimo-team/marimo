@@ -5069,6 +5069,8 @@ export interface components {
       isTooLarge?: boolean;
       /** @default null */
       mimeType?: string | null;
+      /** @default null */
+      source?: components["schemas"]["NotebookSource"] | null;
     };
     /** FileInfo */
     FileInfo: {
@@ -6150,6 +6152,11 @@ export interface components {
       /** @default 0 */
       version?: number;
     };
+    /** NotebookSource */
+    NotebookSource: {
+      etag: string;
+      notebookId: string;
+    };
     NotificationMessage:
       | components["schemas"]["FunctionCallResultNotification"]
       | components["schemas"]["UIElementMessageNotification"]
@@ -6530,6 +6537,8 @@ export interface components {
     /** ReadCodeResponse */
     ReadCodeResponse: {
       contents: string;
+      /** @default null */
+      source?: components["schemas"]["NotebookSource"] | null;
     };
     /** RecentFilesResponse */
     RecentFilesResponse: {

@@ -38,11 +38,8 @@ export const needsSaveAtom = atom((get) => {
     return true;
   }
   const model = get(activeDocumentModelAtom);
-  if (model !== null) {
-    const { status } = get(model.syncStatusAtom);
-    if (status !== "idle" && status !== "unavailable") {
-      return true;
-    }
+  if (model && get(model.hasPendingEditsAtom)) {
+    return true;
   }
   const saved = get(savedLayoutAtom);
   if (saved === "write-failed") {
