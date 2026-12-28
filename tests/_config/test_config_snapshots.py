@@ -1895,6 +1895,7 @@ def test_trust_boundary_matrix_snapshot(
                 "runtime.auto_instantiate",
                 "experimental.isolate_apps",
                 "display.custom_css",
+                "keymap.preset",
             ],
         }
     )

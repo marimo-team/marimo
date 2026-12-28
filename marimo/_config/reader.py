@@ -102,7 +102,6 @@ ALLOWED_SCRIPT_CONFIG_TOP_KEYS: frozenset[str] = frozenset(
         "formatting",
         "save",
         "display",
-        "keymap",
         "diagnostics",
         "lint",
         "snippets",
