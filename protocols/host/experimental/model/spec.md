@@ -29,7 +29,7 @@ Subscribe to the [notebook stream](fixtures/notebook-events.sse) with
 | Event | What the client does |
 | --- | --- |
 | `model` | Store `data.model`, replacing any record with the same ID. |
-| `model.patched` | Update the model at `data.patch.id` with `data.patch.state`. |
+| `model.patched` | Replace the fields at `data.patch.id` named by `data.patch.state` and `data.patch.buffer_paths`. |
 | `model.posted` | Deliver `data.message.content` and any `data.message.buffers` to views of `data.message.id`. |
 | `model.removed` | Discard the model at `data.id`. |
 
@@ -42,6 +42,34 @@ A resumed stream replays retained events in order. A fresh snapshot,
 including one after a reset, MUST include each live model once, before
 its outputs. Snapshot records omit the cursor and timestamp. Snapshots
 MUST omit patches and messages.
+
+## Binary fields
+
+Records, patches, write requests and write replies can carry `buffers`
+and `buffer_paths` alongside `state`. Each path identifies where to insert
+the Base64-decoded bytes at the same index in `buffers`.
+
+```json
+{
+  "state": {"buffers": "preview", "layers": [null]},
+  "buffers": ["AQID", "BAUG"],
+  "buffer_paths": [["pixels"], ["layers", 0]]
+}
+```
+
+Here `pixels` and the first entry of `layers` are binary. The field
+`state.buffers` is an ordinary string.
+
+The two arrays MUST have the same length. Omitted arrays count as empty.
+Each path MUST be unique and start with a string field name. Strings
+select object keys and nonnegative integers select existing array entries.
+The parent MUST exist in the supplied state. Omit a binary key from its
+object and use a `null` placeholder in an array.
+
+The first component of each path also names a field to replace, even
+when `state` is empty. Discard all previous buffers for every replaced
+field. Preserve buffers for other fields. A change to bytes alone counts
+as a field change.
 
 ## Operations
 
@@ -59,7 +87,7 @@ response. Errors do not reserve the key.
 ### Write state
 
 `model.write` uses `PATCH` on the model itself. The runtime accepts or
-rejects all [requested fields](fixtures/write-request.json) in `state` together.
+rejects all [requested fields](fixtures/write-request.json) together.
 An invalid value returns `400`. On success, the host returns `200` with
 the [confirmed values](fixtures/write-response.json) of all requested fields.
 
