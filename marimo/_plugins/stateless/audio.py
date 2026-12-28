@@ -43,7 +43,8 @@ def convert_numpy_to_wav(
     else:
         raise ValueError("Array audio input must be a 1D or 2D array")
 
-    max_abs_value = np.max(np.abs(data))
+    # initial=0: an empty clip has no maximum and is written as an empty file
+    max_abs_value = np.max(np.abs(data), initial=0)
     normalization_factor = get_normalization_factor(max_abs_value, normalize)
     scaled = data / normalization_factor * 32767
     scaled_bytes = scaled.astype("<h").tobytes()

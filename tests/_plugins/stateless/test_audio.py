@@ -340,3 +340,16 @@ async def test_audio_style() -> None:
         result.text
         == "<audio src='https://example.com/test.wav' controls style='width: 100%;margin-top: 10px'></audio>"
     )
+
+
+@pytest.mark.skipif(not HAS_NUMPY, reason="numpy not installed")
+@pytest.mark.parametrize("shape", [(0,), (2, 0)])
+def test_audio_empty_array(shape: tuple[int, ...]):
+    import numpy as np
+
+    result = audio(np.zeros(shape), rate=8000)
+
+    data = result.text.split("base64,")[1].split("&#x27;")[0].split("'")[0]
+    with wave.open(io.BytesIO(base64.b64decode(data))) as clip:
+        assert clip.getnframes() == 0
+        assert clip.getnchannels() == len(shape)
