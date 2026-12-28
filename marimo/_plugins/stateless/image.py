@@ -109,7 +109,7 @@ def _normalize_image(
                 src = src.clip(lo, hi)
             denom = hi - lo
             if denom == 0:
-                src = src - src  # zeros, preserving shape
+                src = src * 0  # zeros; bool arrays reject `-`
             else:
                 src = (src - lo) / denom * 255.0
 

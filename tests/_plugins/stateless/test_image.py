@@ -342,3 +342,22 @@ def test_image_vmin_vmax_clamps():
     # 0 clipped to 100 → 0; 128 → (128-100)/100*255 ≈ 71; 255 clipped to 200 → 255
     assert pixels[0] == 0
     assert pixels[2] == 255
+
+
+@pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")
+@pytest.mark.parametrize("value", [True, False])
+def test_image_uniform_bool_mask(value: bool):
+    import base64
+    import io as _io
+
+    import numpy as np
+    from PIL import Image as PILImage
+
+    result = image(np.full((4, 4), value))
+    data_url = result.text.split("src='")[1].split("'")[0]
+    b64 = data_url.split(",")[1]
+    img = PILImage.open(_io.BytesIO(base64.b64decode(b64)))
+    pixels = np.array(img)
+    assert pixels.shape == (4, 4)
+    # Matches other constant arrays, which render black
+    assert not pixels.any()
