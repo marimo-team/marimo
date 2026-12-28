@@ -23,7 +23,7 @@ import warnings
 import weakref
 from dataclasses import dataclass
 from importlib import reload
-from importlib.util import source_from_cache
+from importlib.util import resolve_name, source_from_cache
 from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
 from marimo import _loggers
@@ -146,9 +146,26 @@ def modules_imported_by_cell(
 
 
 class _ImportFinder(modulefinder.ModuleFinder):
-    def __init__(self, excludes: set[str]) -> None:
+    def __init__(self, excludes: set[str], package: str | None) -> None:
         super().__init__(excludes=excludes)
         self.explicit_imports: set[str] = set()
+        self._package = package
+
+    def determine_parent(
+        self, caller: modulefinder.Module | None, level: int = -1
+    ) -> modulefinder.Module | None:
+        # run_script() names the scanned module "__main__", so its relative
+        # imports have to be resolved against its real package.
+        if (
+            level > 0
+            and self._package
+            and caller is not None
+            and caller.__name__ == "__main__"  # type: ignore[attr-defined]
+        ):
+            parent = resolve_name("." * level, self._package)
+            self.import_hook(parent)
+            return self.modules[parent]
+        return super().determine_parent(caller, level)
 
     def _safe_import_hook(
         self,
@@ -160,14 +177,17 @@ class _ImportFinder(modulefinder.ModuleFinder):
         # ModuleFinder.modules also includes parents loaded implicitly for
         # dotted imports. Record the requested names before that distinction
         # is lost, including "from pkg import child".
-        super()._safe_import_hook(name, caller, fromlist, level)  # type: ignore[misc]
-        if level > 0:
-            try:
-                parent = self.determine_parent(caller, level)
-            except ImportError:
-                return
-            if parent is not None:
-                name = f"{parent.__name__}.{name}"  # type: ignore[attr-defined]
+        try:
+            super()._safe_import_hook(name, caller, fromlist, level)  # type: ignore[misc]
+            parent = (
+                self.determine_parent(caller, level) if level > 0 else None
+            )
+        except (ImportError, AttributeError):
+            # ModuleFinder raises AttributeError on namespace packages. Skip
+            # the import so the rest of the module is still scanned.
+            return
+        if parent is not None:
+            name = f"{parent.__name__}.{name}"  # type: ignore[attr-defined]
         if fromlist:
             self.explicit_imports.update(f"{name}.{item}" for item in fromlist)
         else:
@@ -199,7 +219,10 @@ class ModuleDependencyFinder:
         if file in self._module_dependencies:
             return self._module_dependencies[file]
 
-        finder = _ImportFinder(excludes=excludes)
+        spec = safe_getattr(module, "__spec__")
+        finder = _ImportFinder(
+            excludes=excludes, package=getattr(spec, "parent", None)
+        )
         try:
             with warnings.catch_warnings():
                 # We temporarily ignore warnings to avoid spamming the console,
