@@ -1,5 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import { Provider as SlotzProvider, Slot } from "@marimo-team/react-slotz";
 import { Tooltip } from "radix-ui";
 
 const TooltipProvider = Tooltip.Provider;
@@ -29,6 +30,7 @@ import { OutputCellContext } from "@/plugins/core/output-cell";
 import type { DownloadAsFunction } from "@/components/data-table/schemas";
 import type { FieldTypesWithExternalType } from "@/components/data-table/types";
 import { store } from "@/core/state/jotai";
+import { SlotNames } from "@/core/slots/slots";
 import { Deferred } from "@/utils/Deferred";
 import {
   type GetDataUrl,
@@ -550,6 +552,122 @@ describe("table pagination and static notebook control suppression", () => {
 
   beforeEach(() => {
     mockIsStatic.mockReturnValue(false);
+  });
+
+  async function renderExplorer(stable: boolean, pageSize = PAGE_SIZE) {
+    const props = makeProps();
+    const makeRows = (names: string[]) =>
+      names.map((name, index) => ({
+        name,
+        ...(stable && { _marimo_row_id: index }),
+      }));
+    let rows = makeRows(["oak", "elm"]);
+    props.search.mockImplementation(
+      ({ query, sort, page_size, page_number }) => {
+        const matches = rows.filter((row) => !query || row.name === query);
+        if (sort?.[0]?.by === "name") {
+          matches.sort((a, b) => a.name.localeCompare(b.name));
+          if (sort[0].descending) {
+            matches.reverse();
+          }
+        }
+        const start = page_number * page_size;
+        return Promise.resolve({
+          data: JSON.stringify(matches.slice(start, start + page_size)),
+          total_rows: matches.length,
+        });
+      },
+    );
+    const view = (value: string[]) => (
+      <Provider>
+        <TooltipProvider>
+          <SlotzProvider>
+            <LoadingDataTableComponent
+              {...props}
+              fieldTypes={[["name", ["string", "string"]]]}
+              totalColumns={1}
+              pageSize={pageSize}
+              data={JSON.stringify(rows.slice(0, pageSize))}
+              totalRows={rows.length}
+              hasStableRowId={stable}
+              showRowExplorer={true}
+              showColumnSummaries={false}
+              value={value}
+            />
+            <Slot name={SlotNames.CONTEXT_AWARE_PANEL} />
+          </SlotzProvider>
+        </TooltipProvider>
+      </Provider>
+    );
+    const { rerender } = render(view([]));
+    await screen.findByText("oak");
+    fireEvent.click(screen.getByText("Explore"));
+    await waitFor(() => expect(screen.getAllByText("oak")).toHaveLength(2));
+    return {
+      ...props,
+      updateSelection: (value: string[]) => rerender(view(value)),
+      replaceRows: (names: string[]) => {
+        rows = makeRows(names);
+        rerender(view([]));
+      },
+    };
+  }
+
+  it.each([true, false])(
+    "keeps Explore and grid selection in sync after search (stable IDs: %s)",
+    async (stable) => {
+      const { search, setValue, updateSelection } =
+        await renderExplorer(stable);
+      fireEvent.change(screen.getByLabelText("Search table"), {
+        target: { value: "elm" },
+      });
+      await screen.findByText("Row 1 of 1 row");
+      await waitFor(() => expect(screen.getAllByText("elm")).toHaveLength(2));
+      expect(
+        search.mock.calls.filter(
+          ([args]) => args.page_size === 1 && args.query === "elm",
+        ),
+      ).toHaveLength(1);
+
+      const id = stable ? "1" : "0";
+      fireEvent.click(screen.getByLabelText("Select"));
+      expect(setValue).toHaveBeenLastCalledWith([id]);
+      updateSelection([id]);
+      expect(screen.getByLabelText("Select row")).toBeChecked();
+      expect(screen.getByLabelText("Select")).toBeChecked();
+      fireEvent.click(screen.getByLabelText("Select"));
+      expect(setValue).toHaveBeenLastCalledWith([]);
+    },
+  );
+
+  it.each([true, false])(
+    "selects oak on the second sorted page (stable IDs: %s)",
+    async (stable) => {
+      const { setValue, updateSelection } = await renderExplorer(stable, 1);
+      fireEvent.click(screen.getByTestId("data-table-sort-button"));
+      await waitFor(() => expect(screen.getAllByText("elm")).toHaveLength(2));
+      fireEvent.click(screen.getByLabelText("Next row"));
+      await waitFor(() => expect(screen.getAllByText("oak")).toHaveLength(2));
+
+      const id = stable ? "0" : "1";
+      fireEvent.click(screen.getByLabelText("Select row"));
+      expect(setValue).toHaveBeenLastCalledWith([id]);
+      updateSelection([id]);
+      expect(screen.getByLabelText("Select")).toBeChecked();
+      fireEvent.click(screen.getByLabelText("Select"));
+      expect(setValue).toHaveBeenLastCalledWith([]);
+    },
+  );
+
+  it("refreshes the viewed row on data replacement and resets an out-of-range position", async () => {
+    const { replaceRows } = await renderExplorer(true);
+    fireEvent.click(screen.getByLabelText("Next row"));
+    await waitFor(() => expect(screen.getAllByText("elm")).toHaveLength(2));
+    replaceRows(["oak", "pine"]);
+    await waitFor(() => expect(screen.getAllByText("pine")).toHaveLength(2));
+    replaceRows(["oak"]);
+    await screen.findByText("Row 1 of 1 row");
+    await waitFor(() => expect(screen.getAllByText("oak")).toHaveLength(2));
   });
 
   it("keeps restored rows sanitized while live rows are loading", async () => {
