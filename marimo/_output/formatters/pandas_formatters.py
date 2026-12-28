@@ -33,7 +33,12 @@ class PandasFormatter(FormatterFactory):
             def _show_marimo_dataframe(
                 df: pd.DataFrame,
             ) -> tuple[KnownMimeType, str]:
-                return table(df, selection=None, pagination=None)._mime_()
+                try:
+                    return table(df, selection=None, pagination=None)._mime_()
+                except Exception as e:
+                    # e.g. duplicate column names, which the table rejects
+                    LOGGER.warning("Failed to format DataFrame: %s", e)
+                    return ("text/html", df._repr_html_())
 
             @formatting.opinionated_formatter(pd.Series)
             def _show_marimo_series(

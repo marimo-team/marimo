@@ -112,3 +112,21 @@ def test_pandas_series_name_conflict_opinionated() -> None:
     # Should successfully format without errors
     assert content is not None
     assert len(content) > 0
+
+
+@pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")
+def test_duplicate_column_names_fall_back_to_html() -> None:
+    import pandas as pd
+
+    from marimo._output.formatters.formatters import register_formatters
+    from marimo._output.formatting import try_format
+
+    register_formatters()
+    formatted = try_format(
+        pd.DataFrame([[1, 2]], columns=["dup", "dup"]),
+        include_opinionated=True,
+    )
+
+    assert formatted.traceback is None
+    assert formatted.mimetype == "text/html"
+    assert formatted.data.count("<th>dup</th>") == 2
