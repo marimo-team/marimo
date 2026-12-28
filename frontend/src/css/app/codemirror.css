@@ -83,6 +83,11 @@
   &.cm-panels-bottom {
     border-top: 1px solid var(--border);
   }
+
+  .cm-vim-panel span {
+    /* The Vim prompt sets its font family inline. */
+    font-family: var(--monospace-font) !important;
+  }
 }
 
 /* -- Linting -- */
