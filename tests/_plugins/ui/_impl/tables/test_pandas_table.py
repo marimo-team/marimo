@@ -1446,6 +1446,115 @@ class TestPandasTableManager(unittest.TestCase):
         assert manager.search("MIXED-LABEL").get_num_rows() == 1
         assert manager.search("other").get_num_rows() == 0
 
+    def _search_object_column(
+        self, values: list[Any], query: str
+    ) -> list[Any]:
+        df = pd.DataFrame({"value": values})
+        result = self.factory.create()(df).search(query)
+        return nw.from_native(result.data)["value"].to_list()
+
+    def test_search_mixed_object_column_skips_nested_values(self) -> None:
+        nested_first = [["apple", "pear"], "apple", "kiwi"]
+        nested_last = ["apple", "kiwi", ["apple", "pear"]]
+
+        first = self._search_object_column(nested_first, "apple")
+        last = self._search_object_column(nested_last, "apple")
+
+        assert first == ["apple"]
+        assert last == ["apple"]
+        assert first == last
+        # Nested cells must not match through their string repr.
+        assert self._search_object_column(nested_first, "pear") == []
+        assert self._search_object_column(nested_last, "pear") == []
+
+        # Narwhals may infer String from leading scalars; nested cells later
+        # in the column must still be skipped, independent of row order.
+        nested_after_strings = ["kiwi"] * 150 + ["apple", ["apple", "pear"]]
+        nested_before_strings = [["apple", "pear"], "apple"] + ["kiwi"] * 150
+        assert self._search_object_column(nested_after_strings, "apple") == [
+            "apple"
+        ]
+        assert self._search_object_column(nested_before_strings, "apple") == [
+            "apple"
+        ]
+        assert self._search_object_column(nested_after_strings, "pear") == []
+        assert self._search_object_column(nested_before_strings, "pear") == []
+
+    def test_search_object_column_with_only_nested_values(self) -> None:
+        df = pd.DataFrame(
+            {
+                "items": [["apple"], ["pear"]],
+                "meta": [{"fruit": "apple"}, {"fruit": "kiwi"}],
+            }
+        )
+        manager = self.factory.create()(df)
+
+        result = manager.search("apple")
+        assert result.get_num_rows() == 0
+        assert manager.search("pear").get_num_rows() == 0
+
+    def test_search_mixed_object_column_with_nulls(self) -> None:
+        values = [
+            ["apple", "pear"],
+            None,
+            float("nan"),
+            pd.NA,
+            "apple",
+            "kiwi",
+        ]
+        matched = self._search_object_column(values, "apple")
+        assert matched == ["apple"]
+        assert self._search_object_column(values, "none") == []
+        assert self._search_object_column(values, "nan") == []
+        assert self._search_object_column(values, "null") == []
+
+    def test_search_mixed_object_column_scalars_and_nested(self) -> None:
+        import numpy as np
+
+        values: list[Any] = [
+            12,
+            "Apple",
+            {"label": "apple"},
+            np.array(["apple"]),
+            {"apple"},
+            ("apple", "pear"),
+            "kiwi",
+        ]
+        assert self._search_object_column(values, "apple") == ["Apple"]
+        assert self._search_object_column(values, "12") == [12]
+        assert self._search_object_column(values, "kiwi") == ["kiwi"]
+        assert self._search_object_column(values, "label") == []
+
+    def test_search_empty_object_dataframe(self) -> None:
+        df = pd.DataFrame(
+            {
+                "id": pd.Series(dtype="int64"),
+                "value": pd.Series(dtype=object),
+            }
+        )
+        manager = self.factory.create()(df)
+
+        result = manager.search("apple")
+        assert result.get_num_rows() == 0
+        assert list(nw.from_native(result.data).columns) == ["id", "value"]
+
+    def test_search_mixed_object_column_is_case_insensitive(self) -> None:
+        values = [["apple", "pear"], "Apple", "kiwi"]
+        assert self._search_object_column(values, "APPLE") == ["Apple"]
+        assert self._search_object_column(values, "apple") == ["Apple"]
+
+    def test_search_mixed_object_column_is_idempotent(self) -> None:
+        df = pd.DataFrame({"value": [["apple", "pear"], "apple", "kiwi"]})
+        manager = self.factory.create()(df)
+
+        first = manager.search("apple")
+        second = manager.search("apple")
+        again = first.search("apple")
+
+        assert nw.from_native(first.data)["value"].to_list() == ["apple"]
+        assert nw.from_native(second.data)["value"].to_list() == ["apple"]
+        assert nw.from_native(again.data)["value"].to_list() == ["apple"]
+
     def test_search_with_index_columns(self) -> None:
         """
         Test that search works on index columns (e.g., from value_counts()).

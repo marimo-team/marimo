@@ -49,6 +49,8 @@ from marimo._utils.narwhals_utils import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from marimo._plugins.ui._impl.table import SortArgs
     from marimo._utils.narwhals_utils import FrameSchema
 
@@ -72,6 +74,34 @@ def _is_nested_object_value(value: object) -> bool:
         value_type.__name__ == "ndarray"
         and value_type.__module__.startswith("numpy")
     )
+
+
+def _is_missing_pandas_object_value(value: object) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, float) and math.isnan(value):
+        return True
+    value_type = type(value)
+    return value_type.__module__.startswith("pandas") and (
+        value_type.__name__ in {"NAType", "NaTType"}
+    )
+
+
+def _null_nested_pandas_object_value(value: object) -> object:
+    # Nested cells become null so a later string cast cannot match their repr.
+    if _is_nested_object_value(value):
+        return None
+    return value
+
+
+def _searchable_pandas_object_value(value: object) -> object:
+    # Nested and missing cells become null so a later string cast cannot
+    # match their repr, while scalar values in the same column stay intact.
+    if _is_nested_object_value(value) or _is_missing_pandas_object_value(
+        value
+    ):
+        return None
+    return value
 
 
 def _duckdb_snapshot_needs_text(dtype: Any) -> bool:
@@ -567,12 +597,36 @@ class NarwhalsTableManager(
         pattern = f"(?i){regex_literal(query)}"
 
         expressions: list[Any] = []
+        search_frame: nw.DataFrame[Any] | nw.LazyFrame[Any] = self.data
+        pandas_native: Any = None
+        temp_columns: list[str] = []
         for column, dtype in self.nw_schema.items():
             if column == INDEX_COLUMN_NAME:
                 continue
             if column in self._geometry_columns:
                 continue
             if is_narwhals_string_type(dtype):
+                # Narwhals may report String after sampling leading scalars,
+                # even when later pandas object cells are nested.
+                if self.data.implementation.is_pandas():
+                    if pandas_native is None:
+                        search_frame = self.as_frame()
+                        pandas_native = search_frame.to_native()
+                    if pandas_native[column].dtype == object:
+                        search_frame, temp_column = (
+                            self._with_masked_pandas_search_column(
+                                search_frame,
+                                pandas_native[column],
+                                temp_columns,
+                                _null_nested_pandas_object_value,
+                            )
+                        )
+                        expressions.append(
+                            nw.col(temp_column)
+                            .cast(nw.String)
+                            .str.contains(pattern)
+                        )
+                        continue
                 # Cast to string as pandas may fail for certain values
                 expressions.append(
                     nw.col(column).cast(nw.String).str.contains(pattern)
@@ -591,15 +645,23 @@ class NarwhalsTableManager(
                 expressions.append(
                     nw.col(column).cast(nw.String).str.contains(pattern)
                 )
-            elif (
-                dtype == nw.Object
-                and self.data.implementation.is_pandas()
-                and self._is_searchable_pandas_object_column(column)
-            ):
+            elif dtype == nw.Object and self.data.implementation.is_pandas():
                 # pandas stores dates, Decimals, UUIDs, and mixed Python
-                # scalars as Object; cast so search matches their string form.
+                # scalars as Object. Nested cells are masked per value so
+                # search stays independent of row order.
+                if pandas_native is None:
+                    search_frame = self.as_frame()
+                    pandas_native = search_frame.to_native()
+                search_frame, temp_column = (
+                    self._with_masked_pandas_search_column(
+                        search_frame,
+                        pandas_native[column],
+                        temp_columns,
+                        _searchable_pandas_object_value,
+                    )
+                )
                 expressions.append(
-                    nw.col(column).cast(nw.String).str.contains(pattern)
+                    nw.col(temp_column).cast(nw.String).str.contains(pattern)
                 )
 
         if not expressions:
@@ -607,22 +669,32 @@ class NarwhalsTableManager(
             # the portable empty result when no column can be searched.
             return NarwhalsTableManager(self.data.head(0))
 
-        filtered = self.data.filter(
+        filtered = search_frame.filter(
             nw.any_horizontal(expressions, ignore_nulls=False)
         )
+        if temp_columns:
+            filtered = filtered.drop(temp_columns)
         return NarwhalsTableManager(filtered)
 
-    def _is_searchable_pandas_object_column(self, column: str) -> bool:
-        sample = (
-            self.as_lazy_frame()
-            .select(nw.col(column))
-            .drop_nulls()
-            .head(1)
-            .collect()
+    def _with_masked_pandas_search_column(
+        self,
+        search_frame: nw.DataFrame[Any] | nw.LazyFrame[Any],
+        series: Any,
+        temp_columns: list[str],
+        mapper: Callable[[object], object],
+    ) -> tuple[nw.DataFrame[Any] | nw.LazyFrame[Any], str]:
+        temp_column = nw.generate_temporary_column_name(
+            8, [*self.nw_schema, *temp_columns]
         )
-        if len(sample) == 0:
-            return False
-        return not _is_nested_object_value(sample.item(row=0, column=column))
+        search_frame = search_frame.with_columns(
+            nw.new_series(
+                temp_column,
+                series.map(mapper),
+                backend=search_frame.implementation,
+            )
+        )
+        temp_columns.append(temp_column)
+        return search_frame, temp_column
 
     def get_stats(self, column: str) -> ColumnStats:
         stats = self._get_stats_internal(column)
