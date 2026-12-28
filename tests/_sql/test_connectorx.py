@@ -205,7 +205,7 @@ def test_missing_connectorx_raises() -> None:
 # ── Credential masking on execute error ───────────────────────────────────────
 
 
-@pytest.mark.requires("connectorx")
+@pytest.mark.requires("connectorx", "pyarrow")
 def test_credential_masking_on_error() -> None:
     """Password must not appear in any raised RuntimeError message."""
     engine = ConnectorXEngine(
@@ -230,7 +230,7 @@ def test_credential_masking_on_error() -> None:
     assert "***" in error_text
 
 
-@pytest.mark.requires("connectorx")
+@pytest.mark.requires("connectorx", "pyarrow")
 def test_credential_masking_url_encoded() -> None:
     """URL-decoded password must also be redacted from error messages."""
     engine = ConnectorXEngine(
@@ -251,11 +251,17 @@ def test_credential_masking_url_encoded() -> None:
 
 
 @pytest.mark.requires("connectorx", "pyarrow")
-def test_query_credentials_redacted_on_error() -> None:
-    uri = (
-        "trino+https://user:secret@host/db?extra_credential.token=a%2Bb"
-        "&password=secret+phrase&verify=true"
-    )
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "trino+https://host/db?extra_credential.token=a%2Bb&verify=true",
+        (
+            "trino+https://user:secret@host/db?extra_credential.token=a%2Bb"
+            "&password=secret+phrase&verify=true"
+        ),
+    ],
+)
+def test_query_credentials_redacted_on_error(uri: str) -> None:
     engine = ConnectorXEngine(ConnectorXConnection(uri))
     with (
         patch(
@@ -275,10 +281,25 @@ def test_query_credentials_redacted_on_error() -> None:
         assert value not in message
 
 
+@pytest.mark.requires("connectorx", "pyarrow")
+@pytest.mark.parametrize(
+    "uri", ["POSTGRESQL://host/db", "postgresql://host/db?tokenizer=basic"]
+)
+def test_preserve_driver_detail_without_credentials(uri: str) -> None:
+    engine = ConnectorXEngine(ConnectorXConnection(uri))
+    with (
+        patch(
+            "connectorx.read_sql", side_effect=RuntimeError("missing column")
+        ),
+        pytest.raises(RuntimeError, match="missing column"),
+    ):
+        engine.execute("SELECT 1")
+
+
 # ── Trino URI pass-through ────────────────────────────────────────────────────
 
 
-@pytest.mark.requires("connectorx", "polars")
+@pytest.mark.requires("connectorx", "pyarrow", "polars")
 def test_trino_uri_passthrough() -> None:
     """Trino URI is passed intact to connectorx.read_sql with return_type='arrow'."""
     import polars as pl
@@ -334,7 +355,7 @@ def sqlite_engine(tmp_path: Path) -> ConnectorXEngine:
 # ── End-to-end: polars output ─────────────────────────────────────────────────
 
 
-@pytest.mark.requires("connectorx", "polars")
+@pytest.mark.requires("connectorx", "pyarrow", "polars")
 def test_execute_polars(sqlite_engine: ConnectorXEngine) -> None:
     import polars as pl
 
@@ -353,7 +374,7 @@ def test_execute_polars(sqlite_engine: ConnectorXEngine) -> None:
 # ── End-to-end: lazy-polars output ───────────────────────────────────────────
 
 
-@pytest.mark.requires("connectorx", "polars")
+@pytest.mark.requires("connectorx", "pyarrow", "polars")
 def test_execute_lazy_polars(sqlite_engine: ConnectorXEngine) -> None:
     import polars as pl
 
@@ -370,7 +391,7 @@ def test_execute_lazy_polars(sqlite_engine: ConnectorXEngine) -> None:
 # ── End-to-end: pandas output ────────────────────────────────────────────────
 
 
-@pytest.mark.requires("connectorx", "pandas")
+@pytest.mark.requires("connectorx", "pyarrow", "pandas")
 def test_execute_pandas(sqlite_engine: ConnectorXEngine) -> None:
     import pandas as pd
 
@@ -388,7 +409,7 @@ def test_execute_pandas(sqlite_engine: ConnectorXEngine) -> None:
 # ── End-to-end: native (pyarrow) output ──────────────────────────────────────
 
 
-@pytest.mark.requires("connectorx")
+@pytest.mark.requires("connectorx", "pyarrow")
 def test_execute_native(sqlite_engine: ConnectorXEngine) -> None:
     import pyarrow as pa
 
@@ -405,7 +426,7 @@ def test_execute_native(sqlite_engine: ConnectorXEngine) -> None:
 # ── End-to-end: auto output (prefers polars) ─────────────────────────────────
 
 
-@pytest.mark.requires("connectorx", "polars")
+@pytest.mark.requires("connectorx", "pyarrow", "polars")
 def test_execute_auto_prefers_polars(sqlite_engine: ConnectorXEngine) -> None:
     import polars as pl
 
@@ -422,7 +443,7 @@ def test_execute_auto_prefers_polars(sqlite_engine: ConnectorXEngine) -> None:
 # ── Arrow return_type assertion ───────────────────────────────────────────────
 
 
-@pytest.mark.requires("connectorx", "polars")
+@pytest.mark.requires("connectorx", "pyarrow", "polars")
 def test_execute_always_uses_arrow_return_type(
     sqlite_engine: ConnectorXEngine,
 ) -> None:
