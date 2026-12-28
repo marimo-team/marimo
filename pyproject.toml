@@ -185,6 +185,8 @@ test = [
 
 test-optional = [
     {include-group = "test"},
+    # ConnectorX SQL engine (Linux x86_64 wheels)
+    "connectorx>=0.4.6; platform_system == 'Linux' and platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and python_version < '3.14'",
     # For testing ADBC driver-based SQL connections
     "adbc_driver_manager",
     "adbc_driver_sqlite",
