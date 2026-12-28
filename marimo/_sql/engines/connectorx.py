@@ -35,18 +35,23 @@ _SCHEME_TO_DIALECT: dict[str, str] = {
 
 _CREDENTIAL_PARAM = re.compile(
     r"password|passwd|pwd|token|secret|credential|api[_-]?key|access[_-]?key",
-    re.IGNORECASE,
 )
 
 
 def mask_uri(uri: str) -> str:
     """Hide credentials in the authority and query of a connection URI."""
+    return _redact_uri(uri)[0]
+
+
+def _redact_uri(uri: str) -> tuple[str, bool]:
+    """Return the display URI and whether driver details must be hidden."""
     try:
         parts = urllib.parse.urlsplit(uri)
     except ValueError:
-        return "***"
+        return "***", True
 
     netloc = parts.netloc
+    sensitive = parts.password is not None or bool(parts.fragment)
     if parts.password is not None:
         host = netloc.rsplit("@", 1)[1]
         netloc = f"{parts.username or ''}:***@{host}"
@@ -54,17 +59,25 @@ def mask_uri(uri: str) -> str:
     fields = parts.query.split("&")
     for index, field in enumerate(fields):
         key, separator, _ = field.partition("=")
-        if separator and _CREDENTIAL_PARAM.search(
-            urllib.parse.unquote_plus(key)
+        name = urllib.parse.unquote_plus(key).lower()
+        if (
+            separator
+            and name != "tokenizer"
+            and _CREDENTIAL_PARAM.search(name)
         ):
+            sensitive = True
             fields[index] = f"{key}=***"
+
+    if not sensitive:
+        return uri, False
 
     query = "&".join(fields)
     if not netloc:
         # urlunsplit would turn sqlite:///path into sqlite:/path.
         base = uri.partition("#")[0].partition("?")[0]
-        return f"{base}?{query}" if query else base
-    return parts._replace(netloc=netloc, query=query, fragment="").geturl()
+        return (f"{base}?{query}" if query else base), True
+    masked = parts._replace(netloc=netloc, query=query, fragment="")
+    return masked.geturl(), True
 
 
 def _detect_dialect(uri: str) -> str:
@@ -168,9 +181,8 @@ class ConnectorXEngine(QueryEngine["ConnectorXConnection"]):
             )
         except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception]
             # Drivers may echo decoded or reformatted credentials.
-            uri = self._connection.uri
-            safe_uri = mask_uri(uri)
-            detail = type(exc).__name__ if safe_uri != uri else str(exc)
+            safe_uri, sensitive = _redact_uri(self._connection.uri)
+            detail = type(exc).__name__ if sensitive else str(exc)
             raise RuntimeError(
                 f"ConnectorX query failed ({safe_uri}): {detail}"
             ) from None
