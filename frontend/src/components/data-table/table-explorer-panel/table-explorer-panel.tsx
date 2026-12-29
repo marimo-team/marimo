@@ -34,7 +34,7 @@ export interface TableExplorerPanelProps<TData> {
   fieldTypes: FieldTypesWithExternalType | undefined | null;
   getRow: (rowIdx: number) => Promise<GetRowResult>;
   isSelectable: boolean;
-  isRowSelected: boolean;
+  rowSelection: RowSelectionState;
   handleRowSelectionChange?: OnChangeFn<RowSelectionState>;
   // Column explorer props
   previewColumn?: PreviewColumn;
@@ -62,7 +62,7 @@ export function TableExplorerPanel<TData>({
   fieldTypes,
   getRow,
   isSelectable,
-  isRowSelected,
+  rowSelection,
   handleRowSelectionChange,
   // Column explorer
   previewColumn,
@@ -86,7 +86,7 @@ export function TableExplorerPanel<TData>({
       fieldTypes={fieldTypes}
       getRow={getRow}
       isSelectable={isSelectable}
-      isRowSelected={isRowSelected}
+      rowSelection={rowSelection}
       handleRowSelectionChange={handleRowSelectionChange}
     />
   );

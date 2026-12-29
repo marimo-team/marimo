@@ -11,10 +11,13 @@ import { TableBottomBar } from "../TableBottomBar";
 function renderWithTable(opts: {
   totalColumns: number;
   hiddenColumns?: string[];
+  selected?: Record<string, boolean>;
 }) {
   const Wrapper = () => {
     const table = useReactTable({
-      data: [] as Array<Record<string, unknown>>,
+      data: opts.selected ? [{ col0: "apple" }] : [],
+      rowCount: opts.selected ? 2 : 0,
+      manualPagination: true,
       columns: Array.from({ length: opts.totalColumns }, (_, i) => ({
         id: `col${i}`,
         enableHiding: true,
@@ -22,6 +25,7 @@ function renderWithTable(opts: {
       getCoreRowModel: getCoreRowModel(),
       locale: "en-US",
       state: {
+        rowSelection: opts.selected ?? {},
         columnVisibility: Object.fromEntries(
           (opts.hiddenColumns ?? []).map((c) => [c, false]),
         ),
@@ -31,6 +35,11 @@ function renderWithTable(opts: {
     return (
       <TableBottomBar
         pagination={false}
+        getRowIds={async () => ({
+          row_ids: [0, 2],
+          all_rows: false,
+          error: null,
+        })}
         totalColumns={opts.totalColumns}
         table={table}
       />
@@ -47,6 +56,10 @@ function renderWithTable(opts: {
 }
 
 describe("TableBottomBar — hidden column count", () => {
+  it("offers all matches even if there are as many selected rows outside the filter", async () => {
+    renderWithTable({ totalColumns: 1, selected: { 0: true, 1: true } });
+    expect(await screen.findByText("Select all 2")).toBeInTheDocument();
+  });
   it("does not render '(n hidden)' when no columns are hidden", () => {
     renderWithTable({ totalColumns: 3 });
     expect(screen.queryByText(/hidden/)).toBeNull();

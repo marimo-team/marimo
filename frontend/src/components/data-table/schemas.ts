@@ -69,7 +69,7 @@ export type DownloadAsArgs = (
 
 export type DownloadAsFunction = (
   req: z.infer<typeof DownloadAsSchema.input>,
-) => Promise<z.infer<typeof DownloadAsSchema.output>>;
+) => Promise<DownloadResponse>;
 
 export type DownloadGeoJSON = (
   req: z.infer<typeof DownloadGeoJSONSchema.input>,

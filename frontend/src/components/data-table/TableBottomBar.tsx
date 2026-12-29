@@ -2,6 +2,7 @@
 "use no memo";
 
 import type { RowSelectionState, Table } from "@tanstack/react-table";
+import { useAsyncData } from "@/hooks/useAsyncData";
 import { useLocale } from "react-aria";
 import { isStaticNotebook } from "@/core/static/static-state";
 import type { GetRowIds } from "@/plugins/impl/DataTablePlugin";
@@ -89,12 +90,33 @@ export const TableBottomBar = <TData,>({
     });
   };
 
+  const { rowSelection } = table.getState();
+  const numRows = table.getRowCount();
+  const pageSelected = table.getIsAllPageRowsSelected();
+  const selectedCount = Object.values(rowSelection).filter(Boolean).length;
+  // A shared selection can include rows outside this view's filter.
+  const checkMatches =
+    pageSelected &&
+    selectedCount >= numRows &&
+    numRows > table.getRowModel().rows.length;
+  const matches = useAsyncData(
+    async () => (checkMatches && getRowIds ? getRowIds({}) : undefined),
+    [checkMatches, getRowIds],
+  );
   const renderTotal = () => {
-    const { rowSelection, cellSelection } = table.getState();
-    let selected = Object.keys(rowSelection).length;
-    let isAllPageSelected = table.getIsAllPageRowsSelected();
-    const numRows = table.getRowCount();
-    let isAllSelected = selected === numRows;
+    const { cellSelection } = table.getState();
+    let selected = selectedCount;
+    let isAllPageSelected = pageSelected;
+    const ids = matches.status === "success" ? matches.data : undefined;
+    let isAllSelected =
+      numRows === table.getRowModel().rows.length ||
+      (!getRowIds
+        ? selected === numRows
+        : ids &&
+          !ids.error &&
+          (ids.all_rows
+            ? selected === numRows
+            : ids.row_ids.every((id) => rowSelection[id])));
 
     const isCellSelection =
       selection === "single-cell" || selection === "multi-cell";

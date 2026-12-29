@@ -28,7 +28,7 @@ describe("RowExpandedPanel", () => {
         fieldTypes={[["name", ["string", "string"]]]}
         getRow={async () => ({ rows: [{ name: "Alice" }] })}
         isSelectable={true}
-        isRowSelected={false}
+        rowSelection={{}}
         handleRowSelectionChange={select}
       />,
     );
@@ -67,7 +67,7 @@ describe("RowExpandedPanel", () => {
         fieldTypes={mockFieldTypes}
         getRow={mockGetRow}
         isSelectable={true}
-        isRowSelected={false}
+        rowSelection={{}}
         handleRowSelectionChange={() => {
           // NO-OP
         }}
@@ -88,7 +88,7 @@ describe("RowExpandedPanel", () => {
         fieldTypes={[["duration", ["string", "timedelta64[us]"]]]}
         getRow={async () => ({ rows: [{ duration: "NaT" }] })}
         isSelectable={false}
-        isRowSelected={false}
+        rowSelection={{}}
       />,
     );
 

@@ -1,5 +1,9 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import {
+  Table,
+  type SearchTableResponseOutput,
+} from "@marimo-team/client/widgets";
 import { act, renderHook } from "@testing-library/react";
 import { Provider } from "jotai";
 import { expect, expectTypeOf, it, vi } from "vitest";
@@ -7,11 +11,6 @@ import { z } from "zod";
 import { acceptedWrite, mockModel } from "@/__mocks__/model";
 import type { JotaiStore } from "@/core/state/jotai";
 import { useWidgetModel } from "../model";
-
-const searchRpc = {
-  args: z.object({ page_number: z.number(), page_size: z.number() }),
-  result: z.object({ data: z.string(), total_rows: z.number() }),
-};
 
 const Counter = {
   id: "counter",
@@ -39,7 +38,7 @@ function renderCounter(store: JotaiStore) {
 }
 
 it("binds stable RPCs to the live model independently of writes", async () => {
-  const contract = { ...Counter, rpcs: { search: searchRpc } };
+  const contract = { ...Counter, rpcs: Table.rpcs };
   const { store, send, reply, replica, publish, reset } = mockModel(counter);
   const { result } = renderHook(() => useWidgetModel(contract, counter.id), {
     wrapper: ({ children }) => <Provider store={store}>{children}</Provider>,
@@ -63,7 +62,7 @@ it("binds stable RPCs to the live model independently of writes", async () => {
   expect(result.current.rpcs.search).toBe(search);
   reply.resolve({ status: 200, body: { data: "[]", total_rows: 0 } });
   const page = await search(args);
-  expectTypeOf(page).toEqualTypeOf<z.output<typeof searchRpc.result>>();
+  expectTypeOf(page).toEqualTypeOf<SearchTableResponseOutput>();
   expect(page.total_rows).toBe(0);
   expect(send.mock.calls[0][0]).toMatchObject({
     operation: "model.call",
@@ -80,7 +79,7 @@ it("reuses a widget's RPC binding when another record changes", async () => {
   const contract = {
     ...Counter,
     config: Counter.config.transform(parse),
-    rpcs: { search: searchRpc },
+    rpcs: Table.rpcs,
   };
   const { store, replica, send, reply, session, publish } = mockModel(counter);
   store.set(replica.notebookAtom, {
@@ -104,7 +103,7 @@ it("reuses a widget's RPC binding when another record changes", async () => {
 });
 
 it("cancels typed RPCs when the caller or session stops", async () => {
-  const contract = { ...Counter, rpcs: { search: searchRpc } };
+  const contract = { ...Counter, rpcs: Table.rpcs };
   const { store, replica, send, stop, reply } = mockModel(counter);
   send.mockReturnValue(reply.promise);
   store.set(replica.notebookAtom, {
