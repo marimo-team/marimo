@@ -162,6 +162,25 @@ Both keep the runtime alive. Their successful results contain a `Runtime` and
 `Run`, respectively. These acknowledge the request; follow the notebook stream
 to observe completion.
 
+## Update a widget (experimental)
+
+Use a `model` event from the notebook stream to update a widget. The host
+must support `model.write`. For a slider with `steps=[1, 3, 6]`, send index
+`1` to select `3` in Python.
+
+```ts
+import { Slider } from "@marimo-team/client/widgets";
+
+if (event.event === "model" && event.data.model.contract === Slider.id) {
+  const slider = notebook.model(event.data.model, Slider);
+  const result = await slider.patch({ value: 1 });
+  if (result.ok) console.log(result.data.state.value);
+}
+```
+
+`slider.state` holds the original snapshot. Read the confirmed value from
+the patch result.
+
 ## Follow changes
 
 Keep iterating after `ready` to follow changes. Streams reconnect and resume
@@ -194,7 +213,39 @@ Follow the [contract workflow](../../protocols/host/README.md#change-a-contract)
 to regenerate OpenAPI and both language bindings. This client consumes
 generated TypeScript and Zod schemas without an Effect runtime dependency.
 
-To install this package from a pinned GitHub revision:
+### Generate widget contracts
+
+Define the [contract in Python](../../marimo/_plugins/ui/_contracts) and add it
+to [`CONTRACTS`](../../scripts/generate_widget_contracts.py). Pydantic generates
+JSON Schema for config, state, optional live messages, RPC arguments and results. Orval generates one
+[Zod module](src/widgets) per widget, such as `@marimo-team/client/widgets/slider`.
+The widget runtime does not require Pydantic.
+
+Write the documentation in the Python contract. Use `summary` for a short
+description of a widget or RPC and `description` for details such as which
+views share a change and how a call can fail. Use a class docstring for each
+schema. For a functional `TypedDict` with hyphenated keys, set `__doc__`
+after the declaration.
+
+Document each field. Include units, defaults and the meaning of omitted or
+null values where relevant. Use `Annotated` with `Description` from the
+[contract module](../../marimo/_plugins/ui/_contracts/model.py).
+
+```python
+value: Annotated[int, Description("Zero-based step index.")]
+```
+
+The generator includes the documentation in the JSON contract and TypeScript
+JSDoc. Schema and field descriptions also appear in Zod metadata. After you
+build the client, hover over `slider.config.steps` or `slider.state.value` in your editor.
+
+```sh
+uv run python -m scripts.generate_widget_contracts
+pnpm --dir packages/client codegen:widgets
+pnpm --dir packages/client codegen:widgets:check
+```
+
+### Install from a pinned GitHub revision
 
 ```sh
 pnpm add 'github:marimo-team/marimo#<commit>&path:/packages/client'
