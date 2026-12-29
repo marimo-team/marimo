@@ -28,6 +28,39 @@ snapshot_test = snapshotter(__file__)
 pytest.importorskip("nbformat")
 
 
+def test_markdown_output_preserves_latex_alignment() -> None:
+    math = r"""$$
+\begin{align}
+x^2 + y^2 &= z^2 \\
+3^2 + 4^2 &= 5^2
+\end{align}
+$$"""
+    output = _convert_output_to_ipynb(
+        CellOutput(
+            channel=CellChannel.OUTPUT,
+            mimetype="text/markdown",
+            data=_md(f"Hello!\n\n{math}").text,
+        )
+    )
+    assert output is not None
+    assert math in output["data"]["text/markdown"]
+
+
+def test_html_output_decodes_ampersands_once_only_in_math() -> None:
+    prefix = "<p>&amp; &lt; $a &amp; b$</p>"
+    output = _convert_output_to_ipynb(
+        CellOutput(
+            channel=CellChannel.OUTPUT,
+            mimetype="text/html",
+            data=prefix
+            + r"<marimo-tex>||(a \&amp; b||)</marimo-tex> "
+            + r"<marimo-tex>||(||(x &amp;amp; y||)||)</marimo-tex>",
+        )
+    )
+    assert output is not None
+    assert output["data"] == {"text/html": prefix + r"$a \& b$ $$x &amp; y$$"}
+
+
 @pytest.mark.parametrize("as_list", [False, True])
 @pytest.mark.parametrize("bundle", ["none", "dict", "json"])
 def test_html_math_output_preserves_surrounding_content(
