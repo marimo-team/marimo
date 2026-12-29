@@ -4,25 +4,25 @@
 
 import * as zod from "zod";
 
-const CellSelectionShape = {
-  /** Zero-based source row ID as a decimal string without leading zeros. */
-  rowId: zod
+const SortArgsShape = {
+  /** Column name. The table skips missing and geometry columns. */
+  by: zod
     .string()
-    .describe(
-      "Zero-based source row ID as a decimal string without leading zeros.",
-    ),
-  /** Exact name of the source column. */
-  columnName: zod.string().describe("Exact name of the source column."),
+    .describe("Column name. The table skips missing and geometry columns."),
+  /** Sort from high to low. False selects ascending order. */
+  descending: zod
+    .boolean()
+    .describe("Sort from high to low. False selects ascending order."),
 };
 
-/** A cell in the source table, independent of the current page. */
-export const CellSelection: zod.ZodObject<typeof CellSelectionShape> = zod
-  .object(CellSelectionShape)
-  .describe("A cell in the source table, independent of the current page.");
+/** One key in a multi-column sort. */
+export const SortArgs: zod.ZodObject<typeof SortArgsShape> = zod
+  .object(SortArgsShape)
+  .describe("One key in a multi-column sort.");
 
-export type CellSelection = zod.input<typeof CellSelection>;
-/** A cell in the source table, independent of the current page. */
-export type CellSelectionOutput = zod.output<typeof CellSelection>;
+export type SortArgs = zod.input<typeof SortArgs>;
+/** One key in a multi-column sort. */
+export type SortArgsOutput = zod.output<typeof SortArgs>;
 
 export const filterConditionTypeDefault = `condition`;
 export const filterConditionValueDefault = null;
@@ -145,26 +145,6 @@ export const FilterGroup: zod.ZodType<FilterGroup, FilterGroup> = zod
 /** A logical combination of conditions and nested groups. */
 export type FilterGroupOutput = zod.output<typeof FilterGroup>;
 
-const SortArgsShape = {
-  /** Column name. The table skips missing and geometry columns. */
-  by: zod
-    .string()
-    .describe("Column name. The table skips missing and geometry columns."),
-  /** Sort from high to low. False selects ascending order. */
-  descending: zod
-    .boolean()
-    .describe("Sort from high to low. False selects ascending order."),
-};
-
-/** One key in a multi-column sort. */
-export const SortArgs: zod.ZodObject<typeof SortArgsShape> = zod
-  .object(SortArgsShape)
-  .describe("One key in a multi-column sort.");
-
-export type SortArgs = zod.input<typeof SortArgs>;
-/** One key in a multi-column sort. */
-export type SortArgsOutput = zod.output<typeof SortArgs>;
-
 export const searchTableArgsQueryDefault = null;
 export const searchTableArgsSortDefault = null;
 export const searchTableArgsFiltersDefault = null;
@@ -222,10 +202,547 @@ export type SearchTableArgs = zod.input<typeof SearchTableArgs>;
 /** Search parameters for one table view. */
 export type SearchTableArgsOutput = zod.output<typeof SearchTableArgs>;
 
+export const calculateTopKRowsArgsSearchDefault = null;
+
+const CalculateTopKRowsArgsShape = {
+  /** Name of the column. */
+  column: zod.string().describe("Name of the column."),
+  /** Maximum number of distinct values to return. */
+  k: zod.int().describe("Maximum number of distinct values to return."),
+  /** Use the filters, query and sort across all pages. Omit or use null for the full table. */
+  search: zod
+    .union([SearchTableArgs, zod.null()])
+    .default(calculateTopKRowsArgsSearchDefault)
+    .describe(
+      "Use the filters, query and sort across all pages. Omit or use null for the full table.",
+    ),
+};
+
+export const CalculateTopKRowsArgs: zod.ZodObject<
+  typeof CalculateTopKRowsArgsShape
+> = zod.object(CalculateTopKRowsArgsShape);
+
+export type CalculateTopKRowsArgs = zod.input<typeof CalculateTopKRowsArgs>;
+export type CalculateTopKRowsArgsOutput = zod.output<
+  typeof CalculateTopKRowsArgs
+>;
+
+const CalculateTopKRowsResponseShape = {
+  /** Pairs of column values and their counts, most frequent first. */
+  data: zod
+    .array(zod.tuple([zod.unknown(), zod.int()]))
+    .describe("Pairs of column values and their counts, most frequent first."),
+};
+
+export const CalculateTopKRowsResponse: zod.ZodObject<
+  typeof CalculateTopKRowsResponseShape
+> = zod.object(CalculateTopKRowsResponseShape);
+
+export type CalculateTopKRowsResponse = zod.input<
+  typeof CalculateTopKRowsResponse
+>;
+export type CalculateTopKRowsResponseOutput = zod.output<
+  typeof CalculateTopKRowsResponse
+>;
+
+const CellSelectionShape = {
+  /** Zero-based source row ID as a decimal string without leading zeros. */
+  rowId: zod
+    .string()
+    .describe(
+      "Zero-based source row ID as a decimal string without leading zeros.",
+    ),
+  /** Exact name of the source column. */
+  columnName: zod.string().describe("Exact name of the source column."),
+};
+
+/** A cell in the source table, independent of the current page. */
+export const CellSelection: zod.ZodObject<typeof CellSelectionShape> = zod
+  .object(CellSelectionShape)
+  .describe("A cell in the source table, independent of the current page.");
+
+export type CellSelection = zod.input<typeof CellSelection>;
+/** A cell in the source table, independent of the current page. */
+export type CellSelectionOutput = zod.output<typeof CellSelection>;
+
+export const ColumnBin = zod.object({
+  bin_start: zod.union([zod.number(), zod.string(), zod.null()]),
+  bin_end: zod.union([zod.number(), zod.string(), zod.null()]),
+  count: zod.int(),
+});
+
+export type ColumnBin = zod.input<typeof ColumnBin>;
+export type ColumnBinOutput = zod.output<typeof ColumnBin>;
+
+/** Column statistics. Unavailable statistics are null. */
+export const ColumnSummaryStats = zod
+  .object({
+    total: zod.union([zod.int(), zod.null()]),
+    nulls: zod.union([zod.int(), zod.null()]),
+    unique: zod.union([zod.int(), zod.null()]),
+    true: zod.union([zod.int(), zod.null()]),
+    false: zod.union([zod.int(), zod.null()]),
+    min: zod.union([zod.number(), zod.string(), zod.null()]),
+    max: zod.union([zod.number(), zod.string(), zod.null()]),
+    mean: zod.union([zod.number(), zod.string(), zod.null()]),
+    median: zod.union([zod.number(), zod.string(), zod.null()]),
+    std: zod.union([zod.number(), zod.string(), zod.null()]),
+    p5: zod.union([zod.number(), zod.string(), zod.null()]),
+    p25: zod.union([zod.number(), zod.string(), zod.null()]),
+    p75: zod.union([zod.number(), zod.string(), zod.null()]),
+    p95: zod.union([zod.number(), zod.string(), zod.null()]),
+  })
+  .describe("Column statistics. Unavailable statistics are null.");
+
+export type ColumnSummaryStats = zod.input<typeof ColumnSummaryStats>;
+/** Column statistics. Unavailable statistics are null. */
+export type ColumnSummaryStatsOutput = zod.output<typeof ColumnSummaryStats>;
+
+export const ColumnValueCount = zod.object({
+  value: zod.string(),
+  count: zod.int(),
+});
+
+export type ColumnValueCount = zod.input<typeof ColumnValueCount>;
+export type ColumnValueCountOutput = zod.output<typeof ColumnValueCount>;
+
+const ColumnSummariesResponseShape = {
+  /** Fallback chart data URL when binning fails. */
+  data: zod
+    .union([zod.string(), zod.null()])
+    .describe("Fallback chart data URL when binning fails."),
+  /** Statistics by column name. */
+  stats: zod
+    .record(zod.string(), ColumnSummaryStats)
+    .describe("Statistics by column name."),
+  /** Histogram bins by column name. */
+  bin_values: zod
+    .record(zod.string(), zod.array(ColumnBin))
+    .describe("Histogram bins by column name."),
+  /** Frequent strings by column name. */
+  value_counts: zod
+    .record(zod.string(), zod.array(ColumnValueCount))
+    .describe("Frequent strings by column name."),
+  /** Whether to display summary charts. */
+  show_charts: zod.boolean().describe("Whether to display summary charts."),
+  /** True when the view exceeds the summary row limit. */
+  is_disabled: zod
+    .boolean()
+    .describe("True when the view exceeds the summary row limit."),
+};
+
+export const ColumnSummariesResponse: zod.ZodObject<
+  typeof ColumnSummariesResponseShape
+> = zod.object(ColumnSummariesResponseShape);
+
+export type ColumnSummariesResponse = zod.input<typeof ColumnSummariesResponse>;
+export type ColumnSummariesResponseOutput = zod.output<
+  typeof ColumnSummariesResponse
+>;
+
+export const downloadAsOptionsSeparatorDefault = null;
+export const downloadAsOptionsEncodingDefault = null;
+export const downloadAsOptionsDecimalCommaDefault = null;
+export const downloadAsOptionsEnsureAsciiDefault = null;
+
+const DownloadAsOptionsShape = {
+  /** CSV field separator. */
+  separator: zod
+    .union([zod.string(), zod.null()])
+    .default(downloadAsOptionsSeparatorDefault)
+    .describe("CSV field separator."),
+  /** CSV or TSV text encoding. */
+  encoding: zod
+    .union([zod.string(), zod.null()])
+    .default(downloadAsOptionsEncodingDefault)
+    .describe("CSV or TSV text encoding."),
+  /** Use a decimal comma when supported. */
+  decimal_comma: zod
+    .union([zod.boolean(), zod.null()])
+    .default(downloadAsOptionsDecimalCommaDefault)
+    .describe("Use a decimal comma when supported."),
+  /** Escape non-ASCII characters in JSON. */
+  ensure_ascii: zod
+    .union([zod.boolean(), zod.null()])
+    .default(downloadAsOptionsEnsureAsciiDefault)
+    .describe("Escape non-ASCII characters in JSON."),
+};
+
+/**
+ * Per-request export options chosen in the export dialog.
+ *
+ * Every field is optional. A `None` field keeps the widget's default for
+ * that setting.
+ *
+ * Args:
+ *     separator (str, optional): Field separator for CSV output.
+ *     encoding (str, optional): Text encoding for CSV and TSV output.
+ *     decimal_comma (bool, optional): Use a comma as the decimal separator
+ *         for floats. Decimal support depends on the dataframe library.
+ *     ensure_ascii (bool, optional): Whether JSON output escapes
+ *         non-ASCII characters.
+ */
+export const DownloadAsOptions: zod.ZodObject<typeof DownloadAsOptionsShape> =
+  zod
+    .object(DownloadAsOptionsShape)
+    .describe(
+      "Per-request export options chosen in the export dialog.\n\nEvery field is optional. A `None` field keeps the widget's default for\nthat setting.\n\nArgs:\n    separator (str, optional): Field separator for CSV output.\n    encoding (str, optional): Text encoding for CSV and TSV output.\n    decimal_comma (bool, optional): Use a comma as the decimal separator\n        for floats. Decimal support depends on the dataframe library.\n    ensure_ascii (bool, optional): Whether JSON output escapes\n        non-ASCII characters.",
+    );
+
+export type DownloadAsOptions = zod.input<typeof DownloadAsOptions>;
+/**
+ * Per-request export options chosen in the export dialog.
+ *
+ * Every field is optional. A `None` field keeps the widget's default for
+ * that setting.
+ *
+ * Args:
+ *     separator (str, optional): Field separator for CSV output.
+ *     encoding (str, optional): Text encoding for CSV and TSV output.
+ *     decimal_comma (bool, optional): Use a comma as the decimal separator
+ *         for floats. Decimal support depends on the dataframe library.
+ *     ensure_ascii (bool, optional): Whether JSON output escapes
+ *         non-ASCII characters.
+ */
+export type DownloadAsOptionsOutput = zod.output<typeof DownloadAsOptions>;
+
+export const downloadAsArgsOptionsDefault = null;
+export const downloadAsArgsGeometryColumnDefault = null;
+export const downloadAsArgsSearchDefault = null;
+
+const DownloadAsArgsShape = {
+  /** File format. */
+  format: zod.enum(["csv", "tsv", "json", "parquet"]).describe("File format."),
+  /** Override export defaults for this file. */
+  options: zod
+    .union([DownloadAsOptions, zod.null()])
+    .default(downloadAsArgsOptionsDefault)
+    .describe("Override export defaults for this file."),
+  /** Geometry column to use when the source has several. */
+  geometry_column: zod
+    .union([zod.string(), zod.null()])
+    .default(downloadAsArgsGeometryColumnDefault)
+    .describe("Geometry column to use when the source has several."),
+  /** Use the filters, query and sort across all pages. Omit or use null for the full table. */
+  search: zod
+    .union([SearchTableArgs, zod.null()])
+    .default(downloadAsArgsSearchDefault)
+    .describe(
+      "Use the filters, query and sort across all pages. Omit or use null for the full table.",
+    ),
+};
+
+export const DownloadAsArgs: zod.ZodObject<typeof DownloadAsArgsShape> =
+  zod.object(DownloadAsArgsShape);
+
+export type DownloadAsArgs = zod.input<typeof DownloadAsArgs>;
+export type DownloadAsArgsOutput = zod.output<typeof DownloadAsArgs>;
+
+export const downloadAsResponseUrlDefault = ``;
+export const downloadAsResponseFilenameDefault = ``;
+export const downloadAsResponseErrorDefault = null;
+export const downloadAsResponseMissingPackagesDefault = null;
+export const downloadAsResponseCodeDefault = null;
+export const downloadAsResponseColumnDefault = null;
+
+const DownloadAsResponseShape = {
+  /** File URL. Empty on failure. */
+  url: zod
+    .string()
+    .default(downloadAsResponseUrlDefault)
+    .describe("File URL. Empty on failure."),
+  /** Suggested filename with extension. */
+  filename: zod
+    .string()
+    .default(downloadAsResponseFilenameDefault)
+    .describe("Suggested filename with extension."),
+  /** Failure message, or null on success. */
+  error: zod
+    .union([zod.string(), zod.null()])
+    .default(downloadAsResponseErrorDefault)
+    .describe("Failure message, or null on success."),
+  /** Packages needed to retry the request. */
+  missing_packages: zod
+    .union([zod.array(zod.string()), zod.null()])
+    .default(downloadAsResponseMissingPackagesDefault)
+    .describe("Packages needed to retry the request."),
+  /** Geometry export failure category. */
+  code: zod
+    .union([
+      zod.enum([
+        "geometry_required",
+        "invalid_geometry",
+        "invalid_metadata",
+        "unsupported_representation",
+        "unsupported_version",
+        "missing_packages",
+        "missing_crs",
+        "conversion_failed",
+      ]),
+      zod.null(),
+    ])
+    .default(downloadAsResponseCodeDefault)
+    .describe("Geometry export failure category."),
+  /** Name of the column. */
+  column: zod
+    .union([zod.string(), zod.null()])
+    .default(downloadAsResponseColumnDefault)
+    .describe("Name of the column."),
+};
+
+export const DownloadAsResponse: zod.ZodObject<typeof DownloadAsResponseShape> =
+  zod.object(DownloadAsResponseShape);
+
+export type DownloadAsResponse = zod.input<typeof DownloadAsResponse>;
+export type DownloadAsResponseOutput = zod.output<typeof DownloadAsResponse>;
+
+export const downloadGeoJSONArgsOptionsDefault = null;
+export const downloadGeoJSONArgsGeometryColumnDefault = null;
+export const downloadGeoJSONArgsSearchDefault = null;
+
+const DownloadGeoJSONArgsShape = {
+  /** File format. */
+  format: zod
+    .literal("geojson")
+    .meta({ title: "Format", description: "File format." }),
+  /** Override export defaults for this file. */
+  options: zod
+    .union([DownloadAsOptions, zod.null()])
+    .default(downloadGeoJSONArgsOptionsDefault)
+    .describe("Override export defaults for this file."),
+  /** Geometry column to use when the source has several. */
+  geometry_column: zod
+    .union([zod.string(), zod.null()])
+    .default(downloadGeoJSONArgsGeometryColumnDefault)
+    .describe("Geometry column to use when the source has several."),
+  /** Use the filters, query and sort across all pages. Omit or use null for the full table. */
+  search: zod
+    .union([SearchTableArgs, zod.null()])
+    .default(downloadGeoJSONArgsSearchDefault)
+    .describe(
+      "Use the filters, query and sort across all pages. Omit or use null for the full table.",
+    ),
+};
+
+export const DownloadGeoJSONArgs: zod.ZodObject<
+  typeof DownloadGeoJSONArgsShape
+> = zod.object(DownloadGeoJSONArgsShape);
+
+export type DownloadGeoJSONArgs = zod.input<typeof DownloadGeoJSONArgs>;
+export type DownloadGeoJSONArgsOutput = zod.output<typeof DownloadGeoJSONArgs>;
+
+/** Utility type for functions that take no arguments. */
+export const EmptyArgs = zod
+  .looseObject({})
+  .describe("Utility type for functions that take no arguments.");
+
+export type EmptyArgs = zod.input<typeof EmptyArgs>;
+/** Utility type for functions that take no arguments. */
+export type EmptyArgsOutput = zod.output<typeof EmptyArgs>;
+
+/**
+ * Geometry declared by the export source.
+ *
+ * Args:
+ *     name (str): Name of the geometry column.
+ *     encoding (GeometryEncoding): Declared value encoding.
+ *     crs (str | dict[str, Any] | None): Declared CRS, when available.
+ */
+export const GeometryExportColumn = zod
+  .object({
+    name: zod.string(),
+    encoding: zod.enum(["objects", "wkb", "wkt", "other"]),
+    crs: zod.union([
+      zod.string(),
+      zod.record(zod.string(), zod.unknown()),
+      zod.null(),
+    ]),
+  })
+  .describe(
+    "Geometry declared by the export source.\n\nArgs:\n    name (str): Name of the geometry column.\n    encoding (GeometryEncoding): Declared value encoding.\n    crs (str | dict[str, Any] | None): Declared CRS, when available.",
+  );
+
+export type GeometryExportColumn = zod.input<typeof GeometryExportColumn>;
+/**
+ * Geometry declared by the export source.
+ *
+ * Args:
+ *     name (str): Name of the geometry column.
+ *     encoding (GeometryEncoding): Declared value encoding.
+ *     crs (str | dict[str, Any] | None): Declared CRS, when available.
+ */
+export type GeometryExportColumnOutput = zod.output<
+  typeof GeometryExportColumn
+>;
+
+const FormatEligibilityShape = {
+  /** Whether the source supports this format. */
+  available: zod.boolean().describe("Whether the source supports this format."),
+  /** Why the format is unavailable. */
+  reason: zod
+    .union([zod.string(), zod.null()])
+    .describe("Why the format is unavailable."),
+  /** Packages needed to enable this format. */
+  missing_packages: zod
+    .array(zod.string())
+    .describe("Packages needed to enable this format."),
+};
+
+export const FormatEligibility: zod.ZodObject<typeof FormatEligibilityShape> =
+  zod.object(FormatEligibilityShape);
+
+export type FormatEligibility = zod.input<typeof FormatEligibility>;
+export type FormatEligibilityOutput = zod.output<typeof FormatEligibility>;
+
+const ExportMetadataResponseShape = {
+  /** Geometry columns in the full source schema. */
+  geometry_columns: zod
+    .array(GeometryExportColumn)
+    .describe("Geometry columns in the full source schema."),
+  /** Primary geometry declared by the source, if valid. */
+  primary_geometry_column: zod
+    .union([zod.string(), zod.null()])
+    .describe("Primary geometry declared by the source, if valid."),
+  /** Primary or sole geometry. Otherwise ask the user to choose. */
+  default_geometry_column: zod
+    .union([zod.string(), zod.null()])
+    .describe("Primary or sole geometry. Otherwise ask the user to choose."),
+  /** Availability by geometry-aware export format. */
+  formats: zod
+    .record(zod.string(), FormatEligibility)
+    .describe("Availability by geometry-aware export format."),
+};
+
+export const ExportMetadataResponse: zod.ZodObject<
+  typeof ExportMetadataResponseShape
+> = zod.object(ExportMetadataResponseShape);
+
+export type ExportMetadataResponse = zod.input<typeof ExportMetadataResponse>;
+export type ExportMetadataResponseOutput = zod.output<
+  typeof ExportMetadataResponse
+>;
+
+const GetDataUrlResponseShape = {
+  /** URL of the chart data for this view. */
+  data_url: zod.string().describe("URL of the chart data for this view."),
+  /** File format. */
+  format: zod.enum(["csv", "json", "arrow"]).describe("File format."),
+};
+
+export const GetDataUrlResponse: zod.ZodObject<typeof GetDataUrlResponseShape> =
+  zod.object(GetDataUrlResponseShape);
+
+export type GetDataUrlResponse = zod.input<typeof GetDataUrlResponse>;
+export type GetDataUrlResponseOutput = zod.output<typeof GetDataUrlResponse>;
+
+export const getRowIdsResponseErrorDefault = null;
+
+const GetRowIdsResponseShape = {
+  /** Zero-based source positions. Empty on error or when all_rows is true. */
+  row_ids: zod
+    .array(zod.int())
+    .describe(
+      "Zero-based source positions. Empty on error or when all_rows is true.",
+    ),
+  /** If all rows match, row_ids is empty and this flag is true. */
+  all_rows: zod
+    .boolean()
+    .describe("If all rows match, row_ids is empty and this flag is true."),
+  /** Reason the row ID lookup failed. Null on success. */
+  error: zod
+    .union([zod.string(), zod.null()])
+    .default(getRowIdsResponseErrorDefault)
+    .describe("Reason the row ID lookup failed. Null on success."),
+};
+
+/** Source rows for a select-all action. Check error before using the IDs. */
+export const GetRowIdsResponse: zod.ZodObject<typeof GetRowIdsResponseShape> =
+  zod
+    .object(GetRowIdsResponseShape)
+    .describe(
+      "Source rows for a select-all action. Check error before using the IDs.",
+    );
+
+export type GetRowIdsResponse = zod.input<typeof GetRowIdsResponse>;
+/** Source rows for a select-all action. Check error before using the IDs. */
+export type GetRowIdsResponseOutput = zod.output<typeof GetRowIdsResponse>;
+
+export const getSizeBytesResponseSizeBytesDefault = null;
+
+const GetSizeBytesResponseShape = {
+  /** Estimated size in bytes, or null when unknown. */
+  size_bytes: zod
+    .union([zod.int(), zod.null()])
+    .default(getSizeBytesResponseSizeBytesDefault)
+    .describe("Estimated size in bytes, or null when unknown."),
+};
+
+export const GetSizeBytesResponse: zod.ZodObject<
+  typeof GetSizeBytesResponseShape
+> = zod.object(GetSizeBytesResponseShape);
+
+export type GetSizeBytesResponse = zod.input<typeof GetSizeBytesResponse>;
+export type GetSizeBytesResponseOutput = zod.output<
+  typeof GetSizeBytesResponse
+>;
+
+export const previewColumnArgsSearchDefault = null;
+
+const PreviewColumnArgsShape = {
+  /** Name of the column. */
+  column: zod.string().describe("Name of the column."),
+  /** Use the filters, query and sort across all pages. Omit or use null for the full table. */
+  search: zod
+    .union([SearchTableArgs, zod.null()])
+    .default(previewColumnArgsSearchDefault)
+    .describe(
+      "Use the filters, query and sort across all pages. Omit or use null for the full table.",
+    ),
+};
+
+export const PreviewColumnArgs: zod.ZodObject<typeof PreviewColumnArgsShape> =
+  zod.object(PreviewColumnArgsShape);
+
+export type PreviewColumnArgs = zod.input<typeof PreviewColumnArgs>;
+export type PreviewColumnArgsOutput = zod.output<typeof PreviewColumnArgs>;
+
+const PreviewColumnResponseShape = {
+  /** Vega-Lite specification encoded as JSON. */
+  chart_spec: zod
+    .union([zod.string(), zod.null()])
+    .describe("Vega-Lite specification encoded as JSON."),
+  /** Python source for the chart. */
+  chart_code: zod
+    .union([zod.string(), zod.null()])
+    .describe("Python source for the chart."),
+  /** Failure message, or null on success. */
+  error: zod
+    .union([zod.string(), zod.null()])
+    .describe("Failure message, or null on success."),
+  /** Packages needed to retry the request. */
+  missing_packages: zod
+    .union([zod.array(zod.string()), zod.null()])
+    .describe("Packages needed to retry the request."),
+  /** Statistics for the requested column, if available. */
+  stats: zod
+    .union([ColumnSummaryStats, zod.null()])
+    .describe("Statistics for the requested column, if available."),
+};
+
+export const PreviewColumnResponse: zod.ZodObject<
+  typeof PreviewColumnResponseShape
+> = zod.object(PreviewColumnResponseShape);
+
+export type PreviewColumnResponse = zod.input<typeof PreviewColumnResponse>;
+export type PreviewColumnResponseOutput = zod.output<
+  typeof PreviewColumnResponse
+>;
+
 export const searchTableResponseCellStylesDefault = null;
 export const searchTableResponseCellHoverTextsDefault = null;
 export const searchTableResponseRawDataDefault = null;
 export const searchTableResponseHasNextPageDefault = null;
+export const searchTableResponseRowIdsDefault = null;
 
 const SearchTableResponseShape = {
   /** Formatted rows encoded as JSON. */
@@ -275,6 +792,13 @@ const SearchTableResponseShape = {
     .default(searchTableResponseHasNextPageDefault)
     .describe(
       "Whether a lazy table has another page. If null, use total_rows for pagination.",
+    ),
+  /** Source positions in page order for list or dictionary data. If null, use the stable row ID column when present, or the page offset plus the row index. */
+  row_ids: zod
+    .union([zod.array(zod.int()), zod.null()])
+    .default(searchTableResponseRowIdsDefault)
+    .describe(
+      "Source positions in page order for list or dictionary data. If null, use the stable row ID column when present, or the page offset plus the row index.",
     ),
 };
 
@@ -544,6 +1068,27 @@ export type TableState = zod.input<typeof TableState>;
 /** The selection shared by all views of this table. */
 export type TableStateOutput = zod.output<typeof TableState>;
 
+export const tableViewArgsSearchDefault = null;
+
+const TableViewArgsShape = {
+  /** Use the filters, query and sort across all pages. Omit or use null for the full table. */
+  search: zod
+    .union([SearchTableArgs, zod.null()])
+    .default(tableViewArgsSearchDefault)
+    .describe(
+      "Use the filters, query and sort across all pages. Omit or use null for the full table.",
+    ),
+};
+
+/** The search that defines the rows in one view. */
+export const TableViewArgs: zod.ZodObject<typeof TableViewArgsShape> = zod
+  .object(TableViewArgsShape)
+  .describe("The search that defines the rows in one view.");
+
+export type TableViewArgs = zod.input<typeof TableViewArgs>;
+/** The search that defines the rows in one view. */
+export type TableViewArgsOutput = zod.output<typeof TableViewArgs>;
+
 /**
  * Display tabular data and select rows or cells.
  *
@@ -560,5 +1105,65 @@ export const Table = {
      * The table applies filters, text search and sorting before it selects the page. Send the full search with each request. A search leaves the shared selection unchanged.
      */
     search: { args: SearchTableArgs, result: SearchTableResponse },
+    /**
+     * Get row IDs across all pages of a view.
+     *
+     * Pass the same search as the view. If all rows match, use all_rows instead of an explicit list. Check error when the count is unknown, the filtered subset exceeds one million rows or IDs are unavailable.
+     */
+    get_row_ids: { args: TableViewArgs, result: GetRowIdsResponse },
+    /**
+     * Export unformatted rows.
+     *
+     * Selected rows take precedence over the view. With no row selection or in cell mode, export all matching pages.
+     */
+    download_as: { args: DownloadAsArgs, result: DownloadAsResponse },
+    /**
+     * Export the selected rows or the filtered view as GeoJSON.
+     *
+     * Use get_export_metadata to check availability and choose a geometry column.
+     */
+    download_geojson: { args: DownloadGeoJSONArgs, result: DownloadAsResponse },
+    /**
+     * List geometry columns and available export formats.
+     *
+     * Uses the entire source schema, including columns outside the preview.
+     */
+    get_export_metadata: { args: EmptyArgs, result: ExportMetadataResponse },
+    /**
+     * Compute column statistics and charts across all matching rows.
+     *
+     * Table settings and row limits determine which summaries are available.
+     */
+    get_column_summaries: {
+      args: TableViewArgs,
+      result: ColumnSummariesResponse,
+    },
+    /**
+     * Get chart data across all matching rows.
+     *
+     * The chart data includes nontrivial index columns for use as axes.
+     */
+    get_data_url: { args: TableViewArgs, result: GetDataUrlResponse },
+    /**
+     * Count frequent values for a column filter.
+     *
+     * Ignores filters on this column and keeps the query and other filters.
+     */
+    calculate_top_k_rows: {
+      args: CalculateTopKRowsArgs,
+      result: CalculateTopKRowsResponse,
+    },
+    /**
+     * Preview a column across all matching rows.
+     *
+     * Check error and missing_packages before displaying the chart.
+     */
+    preview_column: { args: PreviewColumnArgs, result: PreviewColumnResponse },
+    /**
+     * Estimate the size of the current view.
+     *
+     * Use this estimate to check download limits before exporting.
+     */
+    get_size_bytes: { args: TableViewArgs, result: GetSizeBytesResponse },
   },
 } as const;

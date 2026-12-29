@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 import msgspec
 
 from marimo._core import protocol
+from marimo._plugins.ui._contracts.table import TABLE_CONTRACT
 from tests._server.host.drive import finished, wait_for
 from tests._server.host.live import key
 from tests._server.host.staleness import read_events
@@ -28,7 +29,7 @@ def only_model(records: list[dict[str, Any]]) -> protocol.Model:
 
 
 async def write(
-    c: Client, model: protocol.Model, token: str, value: float | str
+    c: Client, model: protocol.Model, token: str, value: protocol.JsonValue
 ) -> Response:
     return await finished(
         c.app,
@@ -217,11 +218,143 @@ async def test_table_search_is_private_and_scoped_to_a_live_model(
         } == {model.id: model for model in models}
 
         first = models[0]
-        for name in ("_search", "download_as", "unknown"):
+        for name in ("_search", "_download", "unknown"):
             assert (await call(c, first, name, name)).status == 404
         assert (await call(c, first, "missing", "search")).status == 400
         await c.run("tables")
         assert (await call(c, first, "removed", "search")).status == 404
+
+
+async def test_table_actions_are_private_and_use_the_callers_view(
+    tmp_path: Path,
+) -> None:
+    async with client(
+        tmp_path,
+        on_cell_change="autorun",
+        table=(
+            "import marimo as mo\n"
+            "t = mo.ui.table([{'fruit': 'apple'}, {'fruit': 'pear'}, "
+            "{'fruit': 'pear'}], show_column_summaries=True)\n"
+            "t"
+        ),
+    ) as c:
+        await c.run("table")
+        model = only_model(c.events.records)
+        before = len(c.events.records)
+        left = {"page_number": 0, "page_size": 1, "query": "pear"}
+        right = {**left, "query": "apple"}
+        await call(c, model, "right", "search", **right)
+
+        async def action(name: str, **args: Any) -> dict[str, Any]:
+            response = await call(c, model, name, name, **args)
+            assert response.status == 200, response.body
+            result = response.json()
+            assert isinstance(result, dict)
+            decoded: object = msgspec.convert(
+                result, type=TABLE_CONTRACT.rpcs[name].result
+            )
+            assert msgspec.json.decode(msgspec.json.encode(decoded)) == result
+            return result
+
+        counts = await action(
+            "calculate_top_k_rows", search=left, column="fruit", k=1
+        )
+        assert counts == {"data": [["pear", 2]]}
+        size = await action("get_size_bytes", search=left)
+        assert size["size_bytes"] > 0
+        summaries = await action("get_column_summaries", search=left)
+        preview = await action("preview_column", search=left, column="fruit")
+        assert preview["stats"] == summaries["stats"]["fruit"]
+        chart = await action("get_data_url", search=left)
+        assert chart["data_url"]
+        assert chart["format"] in ("csv", "arrow", "json")
+        metadata = await action("get_export_metadata")
+        assert metadata["geometry_columns"] == []
+        export = await action(
+            "download_as",
+            search=left,
+            format="csv",
+            options={"separator": ";"},
+        )
+        assert export["url"]
+        assert export["filename"].endswith(".csv")
+        geo = await action("download_geojson", search=left, format="geojson")
+        assert geo["code"] == "geometry_required"
+        assert not any(
+            r.get("event", "").startswith("model")
+            for r in c.events.records[before:]
+        )
+
+
+async def test_two_table_views_share_selection_across_searches(
+    tmp_path: Path,
+) -> None:
+    async with client(
+        tmp_path,
+        on_cell_change="autorun",
+        table=(
+            "import marimo as mo\n"
+            "t = mo.ui.table(['apple', 'pear', 'peach'], page_size=1)\n"
+            "t"
+        ),
+        copy="t",
+        reader="mo.Html(f'<b>{t.value}</b>')",
+    ) as c:
+        await c.run("table", "copy", "reader")
+        model = only_model(c.events.records)
+        marker = f"data-model-id='{model.id}'"
+        assert (
+            sum(
+                marker in r["data"]["output"]["media"]["data"]
+                for r in c.events.records
+                if r.get("event") == "output"
+            )
+            == 2
+        )
+        left = {
+            "page_number": 0,
+            "page_size": 1,
+            "query": "pe",
+            "sort": [{"by": "value", "descending": False}],
+        }
+        right = {"page_number": 0, "page_size": 1, "query": "apple"}
+        first = await call(c, model, "left", "search", **left)
+        second = await call(c, model, "right", "search", **right)
+        assert first.json()["row_ids"] == [2]
+        assert second.json()["row_ids"] == [0]
+        rows = await call(c, model, "all-left", "get_row_ids", search=left)
+        assert rows.json()["row_ids"] == [2, 1]
+        unfiltered = await call(c, model, "all", "get_row_ids")
+        assert unfiltered.json() == {
+            "all_rows": True,
+            "row_ids": [],
+            "error": None,
+        }
+        assert not any(
+            r.get("event") == "model.patched" for r in c.events.records
+        )
+
+        selected = await write(c, model, "select", first.json()["row_ids"])
+        assert selected.json() == {"state": {"value": [2]}, "patched": True}
+        await wait_for(
+            c.events,
+            lambda events: any(
+                r.get("event") == "output"
+                and r["data"].get("request_id") == "select"
+                and "peach" in r["data"]["output"]["media"]["data"]
+                for r in events.records
+            ),
+        )
+        page = await call(c, model, "right-again", "search", **right)
+        assert page.json() == second.json()
+        assert only_model(await read_events(c.app, c.notebook_id)).state == {
+            "value": [2]
+        }
+        assert [
+            r["data"]["patch"]
+            for r in c.events.records
+            if r.get("event") == "model.patched"
+        ] == [{"id": model.id, "state": {"value": [2]}}]
 
 
 async def test_search_preserves_numeric_cell_styles(tmp_path: Path) -> None:

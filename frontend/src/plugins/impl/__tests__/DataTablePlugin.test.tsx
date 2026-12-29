@@ -1,5 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import { type TableState, Table } from "@marimo-team/client/widgets/table";
 import { Tooltip } from "radix-ui";
 
 const TooltipProvider = Tooltip.Provider;
@@ -31,6 +32,7 @@ import type { FieldTypesWithExternalType } from "@/components/data-table/types";
 import { store } from "@/core/state/jotai";
 import { Deferred } from "@/utils/Deferred";
 import {
+  DataTablePlugin,
   type GetDataUrl,
   type GetRowIds,
   LoadingDataTableComponent,
@@ -269,7 +271,7 @@ describe("LoadingDataTableComponent", () => {
       lazy: false,
       host,
       showSearch: false,
-      value: [] as (number | string | { rowId: string; columnName?: string })[],
+      value: [] as TableState["value"],
       setValue: vi.fn(),
       download_as: vi.fn() as DownloadAsFunction,
       download_geojson: vi.fn(),
@@ -412,7 +414,7 @@ describe("LoadingDataTableComponent", () => {
       lazy: false,
       host,
       showSearch: true,
-      value: [] as (number | string | { rowId: string; columnName?: string })[],
+      value: [] as TableState["value"],
       setValue,
       download_as: vi.fn() as DownloadAsFunction,
       download_geojson: vi.fn(),
@@ -477,6 +479,37 @@ describe("LoadingDataTableComponent", () => {
   });
 });
 
+describe("table search validators", () => {
+  const legacy = DataTablePlugin.functions!.search.input;
+  const generated = Table.rpcs.search.args;
+  const page = { page_number: 0, page_size: 10 };
+  const nested = (operator: string) => ({
+    children: [{ children: [{ column_id: "fruit", operator, value: "pear" }] }],
+  });
+  it.each([
+    [page, true],
+    [{ ...page, query: "pear", max_columns: null }, true],
+    [{ ...page, filters: nested("contains") }, true],
+    [{ ...page, filters: nested("invalid") }, false],
+    [{ page_number: 0 }, false],
+    [{ page_size: 10 }, false],
+    [{ ...page, page_size: "10" }, false],
+    [{ ...page, query: 1 }, false],
+  ] as const)("checks %j with both validators", (args, valid) => {
+    expect(legacy.safeParse(args).success).toBe(valid);
+    expect(generated.safeParse(args).success).toBe(valid);
+  });
+
+  it("matches Python for nullable queries and integer pagination", () => {
+    const nullable = { ...page, query: null };
+    const fractional = { ...page, page_number: 0.5 };
+    expect(legacy.safeParse(nullable).success).toBe(false);
+    expect(generated.safeParse(nullable).success).toBe(true);
+    expect(legacy.safeParse(fractional).success).toBe(true);
+    expect(generated.safeParse(fractional).success).toBe(false);
+  });
+});
+
 describe("table pagination and static notebook control suppression", () => {
   const fieldTypes: FieldTypesWithExternalType = [
     ["id", ["integer", "integer"]],
@@ -523,7 +556,7 @@ describe("table pagination and static notebook control suppression", () => {
       lazy: false,
       host,
       showSearch: true,
-      value: [] as (number | string | { rowId: string; columnName?: string })[],
+      value: [] as TableState["value"],
       setValue: vi.fn(),
       data: firstPage,
       search: vi.fn().mockResolvedValue({

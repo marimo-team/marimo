@@ -32,11 +32,23 @@ from marimo._plugins.core.web_component import JSONType
 from marimo._plugins.ui._contracts.table import (
     MAX_COLUMNS_NOT_PROVIDED,
     TABLE_CONTRACT,
+    CalculateTopKRowsArgs,
+    CalculateTopKRowsResponse,
+    CellSelection,
     CellStyles,
+    DownloadAsArgs,
+    DownloadAsOptions,
+    DownloadAsResponse,
+    DownloadGeoJSONArgs,
+    GetDataUrlResponse,
+    GetRowIdsResponse,
+    GetSizeBytesResponse,
     MaxColumnsType,
+    PreviewColumnArgs,
     SearchTableArgs,
     SearchTableResponse,
     SortArgs,
+    TableViewArgs,
 )
 from marimo._plugins.ui._core.ui_element import UIElement
 from marimo._plugins.ui._impl.charts.altair_transformer import _to_marimo_arrow
@@ -50,10 +62,10 @@ from marimo._plugins.ui._impl.dataframes.transforms.types import (
     TransformType,
     validate_operator_for_dtype,
 )
+from marimo._plugins.ui._impl.tables.default_table import DefaultTableManager
 from marimo._plugins.ui._impl.tables.geometry_export import (
     ExportMetadata,
     GeometryExportError,
-    GeometryExportErrorCode,
     get_export_metadata,
     has_geometry_columns,
 )
@@ -72,9 +84,7 @@ from marimo._plugins.ui._impl.tables.table_manager import (
 )
 from marimo._plugins.ui._impl.tables.utils import get_table_manager
 from marimo._plugins.ui._impl.utils.dataframe import (
-    DelimitedOptions,
     DownloadOptions,
-    JsonOptions,
     ListOrTuple,
     TableData,
     download_as,
@@ -89,7 +99,7 @@ from marimo._runtime.context.types import (
     get_context,
 )
 from marimo._runtime.context.utils import get_mode
-from marimo._runtime.functions import EmptyArgs, Function
+from marimo._runtime.functions import EmptyArgs
 from marimo._utils.hashable import is_hashable
 from marimo._utils.methods import getcallable
 from marimo._utils.narwhals_utils import (
@@ -111,78 +121,7 @@ class TableSearchError(Exception):
         super().__init__(error)
 
 
-@dataclass
-class DownloadAsOptions:
-    """Per-request export options chosen in the export dialog.
-
-    Every field is optional. A `None` field keeps the widget's default for
-    that setting.
-
-    Args:
-        separator (str, optional): Field separator for CSV output.
-        encoding (str, optional): Text encoding for CSV and TSV output.
-        decimal_comma (bool, optional): Use a comma as the decimal separator
-            for floats. Decimal support depends on the dataframe library.
-        ensure_ascii (bool, optional): Whether JSON output escapes
-            non-ASCII characters.
-    """
-
-    separator: str | None = None
-    encoding: str | None = None
-    decimal_comma: bool | None = None
-    ensure_ascii: bool | None = None
-
-    def resolve(self, defaults: DownloadOptions) -> DownloadOptions:
-        """Layer the request options over the widget defaults."""
-        return DownloadOptions(
-            delimited=DelimitedOptions(
-                encoding=self.encoding or defaults.delimited.encoding,
-                separator=self.separator or defaults.delimited.separator,
-                decimal_comma=(
-                    defaults.delimited.decimal_comma
-                    if self.decimal_comma is None
-                    else self.decimal_comma
-                ),
-            ),
-            json=JsonOptions(
-                ensure_ascii=(
-                    defaults.json.ensure_ascii
-                    if self.ensure_ascii is None
-                    else self.ensure_ascii
-                )
-            ),
-        )
-
-
-@dataclass
-class DownloadAsArgs:
-    format: Literal["csv", "tsv", "json", "parquet"]
-    options: DownloadAsOptions | None = None
-    geometry_column: str | None = None
-
-
-@dataclass
-class DownloadGeoJSONArgs:
-    format: Literal["geojson"]
-    options: DownloadAsOptions | None = None
-    geometry_column: str | None = None
-
-
-@dataclass
-class DownloadAsResponse:
-    url: str = ""
-    filename: str = ""
-    # Populated when the requested format's dependencies are missing (e.g.,
-    # Parquet without pyarrow/pandas/polars). Mirrors the shape used by
-    # ColumnPreview so the frontend can reuse its install-prompt flow.
-    error: str | None = None
-    missing_packages: list[str] | None = None
-    code: GeometryExportErrorCode | None = None
-    column: str | None = None
-
-
-@dataclass
-class ColumnSummariesArgs: ...
+ColumnSummariesArgs = TableViewArgs
 
 
 @dataclass
@@ -239,40 +178,6 @@ DEFAULT_MAX_COLUMNS = 50
 class _TablePage:
     manager: TableManager[Any]
     has_next_page: bool | None = None
-
-
-@dataclass(frozen=True)
-class GetSizeBytesResponse:
-    size_bytes: int | None = None
-
-
-@dataclass
-class GetRowIdsResponse:
-    row_ids: list[int]
-    all_rows: bool
-    error: str | None = None
-
-
-@dataclass
-class GetDataUrlResponse:
-    data_url: str | object
-    format: Literal["csv", "json", "arrow"]
-
-
-@dataclass
-class CalculateTopKRowsArgs:
-    column: ColumnName
-    k: int
-
-
-@dataclass
-class CalculateTopKRowsResponse:
-    data: list[tuple[str, int]]
-
-
-@dataclass
-class PreviewColumnArgs:
-    column: ColumnName
 
 
 def get_default_table_page_size() -> int:
@@ -730,8 +635,7 @@ class table(
             num_rows = self._manager.get_num_rows(force=True)
             total_rows = num_rows if num_rows is not None else "too_many"
 
-        # Most recent filter/query state from the frontend; used to rescope
-        # filter-aware computations like top-K. None until the first _search call.
+        # Legacy calls omit the query on follow-up requests.
         self._current_filters: FilterGroup | None = None
         self._current_query: str | None = None
 
@@ -968,53 +872,6 @@ class table(
                 else None,
             },
             on_change=on_change,
-            functions=(
-                Function(
-                    name="download_as",
-                    arg_cls=DownloadAsArgs,
-                    function=self._download_as,
-                ),
-                Function(
-                    name="download_geojson",
-                    arg_cls=DownloadGeoJSONArgs,
-                    function=self._download_geojson,
-                ),
-                Function(
-                    name="get_export_metadata",
-                    arg_cls=EmptyArgs,
-                    function=self._get_export_metadata,
-                ),
-                Function(
-                    name="get_column_summaries",
-                    arg_cls=ColumnSummariesArgs,
-                    function=self._get_column_summaries,
-                ),
-                Function(
-                    name="get_row_ids",
-                    arg_cls=EmptyArgs,
-                    function=self._get_row_ids,
-                ),
-                Function(
-                    name="get_data_url",
-                    arg_cls=EmptyArgs,
-                    function=self._get_data_url,
-                ),
-                Function(
-                    name="calculate_top_k_rows",
-                    arg_cls=CalculateTopKRowsArgs,
-                    function=self._calculate_top_k_rows,
-                ),
-                Function(
-                    name="preview_column",
-                    arg_cls=PreviewColumnArgs,
-                    function=self._preview_column,
-                ),
-                Function(
-                    name="get_size_bytes",
-                    arg_cls=EmptyArgs,
-                    function=self._get_size_bytes,
-                ),
-            ),
         )
 
     def __getstate__(self) -> dict[str, Any]:
@@ -1041,6 +898,36 @@ class table(
                 f"Only showing {self._max_columns} of {total_columns} columns."
             )
         return ""
+
+    def _validate_model_value(
+        self, value: list[str | int | CellSelection]
+    ) -> None:
+        if self._selection is None or not self._manager.supports_selection():
+            raise ValueError("Table selection is disabled")
+        if self._selection in ("single", "single-cell") and len(value) > 1:
+            raise ValueError("Expected at most one selection")
+        cells = self._selection in ("single-cell", "multi-cell")
+        columns = set(self._manager.get_column_names()) if cells else set()
+        count = self._manager.get_num_rows()
+        seen: set[tuple[int, str | None]] = set()
+        for item in value:
+            if isinstance(item, dict):
+                column = item["columnName"]
+                if not cells or column not in columns:
+                    raise ValueError("Invalid cell selection")
+                row = item["rowId"]
+            elif cells:
+                raise ValueError("Expected a cell selection")
+            else:
+                row = str(item)
+                column = None
+            index = int(row)
+            if str(index) != row or count is None or not 0 <= index < count:
+                raise ValueError("Invalid row ID")
+            key = (index, column)
+            if key in seen:
+                raise ValueError("Duplicate table selection")
+            seen.add(key)
 
     def _convert_value(
         self, value: list[int] | list[str] | list[dict[str, Any]]
@@ -1070,9 +957,17 @@ class table(
                 )
             return unwrap_narwhals_dataframe(self._selected_manager.data)  # type: ignore[no-any-return]
 
-    def _get_size_bytes(self, args: EmptyArgs) -> GetSizeBytesResponse:
-        del args
-        manager = self._searched_manager or self._manager
+    def _view_manager(
+        self, args: TableViewArgs | EmptyArgs
+    ) -> TableManager[Any]:
+        if isinstance(args, TableViewArgs) and args.search is not None:
+            return self._search_manager(args.search)
+        return self._searched_manager
+
+    def _get_size_bytes(
+        self, args: TableViewArgs | EmptyArgs
+    ) -> GetSizeBytesResponse:
+        manager = self._view_manager(args)
         return GetSizeBytesResponse(size_bytes=manager.estimate_size_bytes())
 
     def _get_export_metadata(self, args: EmptyArgs) -> ExportMetadata:
@@ -1154,12 +1049,12 @@ class table(
             LOGGER.info(
                 "Cell selection downloads aren't supported; downloading all data."
             )
-            manager_candidate = self._searched_manager
+            manager_candidate = self._view_manager(args)
         else:
             manager_candidate = (
                 self._selected_manager
                 if self._selected_manager and self._has_any_selection
-                else self._searched_manager
+                else self._view_manager(args)
             )
 
         if isinstance(manager_candidate, TableManager):
@@ -1213,16 +1108,13 @@ class table(
         is below the column summary row limit.
 
         Args:
-            args (ColumnSummariesArgs): Arguments specifying whether to precompute
-                the column summaries and bin values.
+            args (ColumnSummariesArgs): The search for this view.
 
         Returns:
             ColumnSummaries: Object containing column summaries and chart data.
                 If summaries are disabled or row limit is exceeded, returns empty
                 summaries with is_disabled flag set appropriately.
         """
-        del args
-
         show_column_summaries = self._show_column_summaries
 
         if not show_column_summaries:
@@ -1237,7 +1129,8 @@ class table(
                 show_charts=False,
             )
 
-        total_rows = self._searched_manager.get_num_rows(force=True) or 0
+        manager = self._view_manager(args)
+        total_rows = manager.get_num_rows(force=True) or 0
 
         # Avoid expensive column summaries calculation by setting a upper limit
         # if we are above the limit, we hide the column summaries
@@ -1266,7 +1159,7 @@ class table(
         chart_data = None
         bin_values: dict[ColumnName, list[BinValue]] = {}
         value_counts: dict[ColumnName, list[ValueCount]] = {}
-        data = self._searched_manager
+        data = manager
 
         DEFAULT_BIN_SIZE = 9
         DEFAULT_VALUE_COUNTS_SIZE = 15
@@ -1278,7 +1171,7 @@ class table(
             statistic = None
             if should_get_stats:
                 try:
-                    statistic = self._searched_manager.get_stats(column)
+                    statistic = manager.get_stats(column)
                     stats[column] = statistic
                 except BaseException:
                     # Catch-all: some libraries like Polars have bugs and raise
@@ -1320,7 +1213,10 @@ class table(
                 if column_type == "string" and categorical_type:
                     try:
                         val_counts = self._get_value_counts(
-                            column, DEFAULT_VALUE_COUNTS_SIZE, total_rows
+                            column,
+                            DEFAULT_VALUE_COUNTS_SIZE,
+                            total_rows,
+                            manager,
                         )
                         if len(val_counts) > 0:
                             value_counts[column] = val_counts
@@ -1379,7 +1275,11 @@ class table(
         )
 
     def _get_value_counts(
-        self, column: ColumnName, size: int, total_rows: int
+        self,
+        column: ColumnName,
+        size: int,
+        total_rows: int,
+        manager: TableManager[Any] | None = None,
     ) -> list[ValueCount]:
         """Get value counts for a column. The last item will be 'others' with the count of remaining
         unique values. If there are only unique values, we return 'unique values' instead.
@@ -1388,6 +1288,7 @@ class table(
             column (ColumnName): The column to get value counts for.
             size (int): The number of value counts to return.
             total_rows (int): The total number of rows in the table.
+            manager (TableManager, optional): The filtered data for this view.
 
         Returns:
             list[ValueCount]: The value counts.
@@ -1396,7 +1297,9 @@ class table(
             LOGGER.warning("Total rows and size is not valid")
             return []
 
-        top_k_rows = self._searched_manager.calculate_top_k_rows(column, size)
+        top_k_rows = (manager or self._searched_manager).calculate_top_k_rows(
+            column, size
+        )
         if len(top_k_rows) == 0:
             return []
 
@@ -1476,14 +1379,15 @@ class table(
             )
             raise
 
-    def _get_data_url(self, args: EmptyArgs) -> GetDataUrlResponse:
+    def _get_data_url(
+        self, args: TableViewArgs | EmptyArgs
+    ) -> GetDataUrlResponse:
         """Get the data URL for the entire table. Used for charting."""
-        del args
 
         # Expose a non-trivial row index (e.g. a named datetime index) as a
         # column so it can be selected as a chart axis. Scoped to the chart
         # data path; downloads and the displayed table are unaffected.
-        chart_manager = self._searched_manager.with_index_as_columns()
+        chart_manager = self._view_manager(args).with_index_as_columns()
 
         if DependencyManager.altair.has():
             result = _to_marimo_arrow(chart_manager.data)
@@ -1557,8 +1461,10 @@ class table(
         """
         column, k = args.column, args.k
         try:
-            manager = self._searched_manager
-            current_filters = self._current_filters
+            manager = self._view_manager(args)
+            current_filters = (
+                args.search.filters if args.search else self._current_filters
+            )
             if (
                 current_filters is not None
                 and current_filters.children
@@ -1567,7 +1473,7 @@ class table(
                 stripped = _strip_filters_for_column(current_filters, column)
                 manager = self._apply_filters_query_sort(
                     stripped if stripped.children else None,
-                    self._current_query,
+                    args.search.query if args.search else self._current_query,
                     None,
                 )
             data = manager.calculate_top_k_rows(column, k)
@@ -1583,87 +1489,46 @@ class table(
 
         # We use a placeholder for table names
         column_preview = get_column_preview_dataset(
-            self._searched_manager, "_df", column
+            self._view_manager(args), "_df", column
         )
         return column_preview
 
-    def _get_page_row_ids(
-        self,
-        skip: int,
-        take: int,
-        response: GetRowIdsResponse,
-    ) -> list[int] | range:
-        """Get the row IDs for a page of data.
-
-        When all rows are present (no filter applied, e.g. sort-only),
-        this reads actual `_marimo_row_id` values from the searched
-        manager so that style/hover dict keys match what the frontend
-        uses for lookup -- regardless of sort column or direction.
-
-        For tables without stable row IDs (list/dict data), positional
-        indices are returned since both the backend and frontend use
-        positional indexing.
-        """
-        # If there was an error computing row IDs (e.g. lazy/unknown-row-count),
-        # fall back to positional indexing without attempting to read from data.
-        if response.error:
-            return range(skip, skip + take)
-
-        if response.all_rows:
-            if self._has_stable_row_id:
-                try:
-                    # Slice to the requested page via take(), then read
-                    # the index column. This avoids materializing the full
-                    # index column and handles lazy backends (polars
-                    # LazyFrame, duckdb, ibis) that do not support direct
-                    # slice indexing on the data attribute.
-                    page_manager = self._searched_manager.take(take, skip)
-                    page_frame = getattr(page_manager, "as_frame", None)
-                    if page_frame is not None:
-                        page_data = page_frame()
-                    else:
-                        page_data = page_manager.data
-                    return cast(
-                        list[int],
-                        page_data[INDEX_COLUMN_NAME].to_list(),
-                    )
-                except Exception:
-                    LOGGER.warning(
-                        "Failed to read %s from searched manager; "
-                        "falling back to positional indices",
-                        INDEX_COLUMN_NAME,
-                    )
-                    return range(skip, skip + take)
-            return range(skip, skip + take)
-        return response.row_ids[skip : skip + take]
-
     def _get_page_cell_values(
         self,
+        manager: TableManager[Any],
         skip: int,
         take: int,
         total_rows: int | Literal["too_many"],
     ) -> tuple[list[str], list[int] | range, dict[str, dict[str, Any]]]:
-        """Get column names, row IDs, and a {row_id: {col: value}} lookup
-        for the requested page. Takes the page slice once so callers
-        avoid per-cell full-DataFrame scans."""
-        columns = self._searched_manager.get_column_names()
-        response = self._get_row_ids(EmptyArgs())
-
-        if total_rows != "too_many" and skip + take > total_rows:
-            take = total_rows - skip
-
+        """Map page-local cell coordinates to the row IDs used by the view."""
+        columns = manager.get_column_names()
+        if total_rows != "too_many":
+            take = min(take, total_rows - skip)
         if take <= 0:
             return columns, [], {}
 
-        row_ids: list[int] | range = self._get_page_row_ids(
-            skip, take, response
-        )
-
-        page_manager = self._searched_manager.take(take, skip)
-
+        page_manager = manager.take(take, skip)
+        row_ids: list[int] | range = range(skip, skip + take)
         if self._has_stable_row_id:
+            try:
+                page_data = (
+                    page_manager.as_frame()
+                    if isinstance(page_manager, NarwhalsTableManager)
+                    else page_manager.data
+                )
+                row_ids = page_data[INDEX_COLUMN_NAME].to_list()
+            except Exception:
+                LOGGER.warning(
+                    "Failed to read %s from the page", INDEX_COLUMN_NAME
+                )
             cell_row_ids = [str(rid) for rid in row_ids]
         else:
+            if (
+                self._uses_model
+                and isinstance(manager, DefaultTableManager)
+                and manager.row_ids is not None
+            ):
+                row_ids = manager.row_ids[skip : skip + take]
             cell_row_ids = [str(i) for i in range(take)]
 
         all_cells = [
@@ -1688,6 +1553,7 @@ class table(
 
     def _style_cells(
         self,
+        manager: TableManager[Any],
         skip: int,
         take: int,
         total_rows: int | Literal["too_many"],
@@ -1697,7 +1563,7 @@ class table(
             return None
 
         columns, row_ids, lookup = self._get_page_cell_values(
-            skip, take, total_rows
+            manager, skip, take, total_rows
         )
 
         result: CellStyles = {}
@@ -1723,6 +1589,7 @@ class table(
 
     def _hover_cells(
         self,
+        manager: TableManager[Any],
         skip: int,
         take: int,
         total_rows: int | Literal["too_many"],
@@ -1732,7 +1599,7 @@ class table(
             return None
 
         columns, row_ids, lookup = self._get_page_cell_values(
-            skip, take, total_rows
+            manager, skip, take, total_rows
         )
 
         result: dict[RowId, dict[ColumnName, str | None]] = {}
@@ -1787,6 +1654,26 @@ class table(
         raw = manager.to_json_str() if self._format_mapping else None
         return formatted, raw
 
+    @property
+    def _uses_model(self) -> bool:
+        return (
+            self._ctx is not None
+            and self._ctx.ui_element_registry.models is not None
+        )
+
+    def _search_manager(self, args: SearchTableArgs) -> TableManager[Any]:
+        if not args.query and not args.sort and not args.filters:
+            return self._manager
+        sort = tuple(args.sort) if args.sort else None
+        key = (args.filters, args.query, sort)
+        if not is_hashable(*key):
+            return self._apply_filters_query_sort(*key)
+        if not hasattr(self, "_cached_search"):
+            self._cached_search = functools.lru_cache(maxsize=2)(
+                self._apply_filters_query_sort
+            )
+        return self._cached_search(*key)
+
     def _search(self, args: SearchTableArgs) -> SearchTableResponse:
         """Search and filter the table data.
 
@@ -1808,6 +1695,7 @@ class table(
             SearchTableResponse: Response containing:
                 - data: Filtered and formatted table data for the requested page
                 - total_rows: Total number of rows after applying filters
+                - row_ids: Source positions for list and dictionary search results
                 - cell_styles: User defined styling information for each cell in the page
                 - cell_hover_texts: User defined hover text for each cell in the page
         """
@@ -1816,25 +1704,13 @@ class table(
         if max_columns == MAX_COLUMNS_NOT_PROVIDED:
             max_columns = self._max_columns
 
-        self._current_filters = args.filters
-        self._current_query = args.query
-
-        if not args.query and not args.sort and not args.filters:
-            result = self._manager
-        else:
-            sort = tuple(args.sort) if args.sort else None
-            key = (args.filters, args.query, sort)
-            if is_hashable(*key):
-                if not hasattr(self, "_cached_search"):
-                    self._cached_search = functools.lru_cache(maxsize=2)(
-                        self._apply_filters_query_sort
-                    )
-                result = self._cached_search(*key)
-            else:
-                result = self._apply_filters_query_sort(*key)
-
-        # Save the manager to be used for selection
-        self._searched_manager = result
+        result = self._search_manager(args)
+        # Legacy callers send positions relative to the last search. Model
+        # callers send source IDs and include their query on view-specific calls.
+        if not self._uses_model:
+            self._current_filters = args.filters
+            self._current_query = args.query
+            self._searched_manager = result
 
         total_rows: int | Literal["too_many"]
         if self._lazy:
@@ -1854,29 +1730,39 @@ class table(
         return SearchTableResponse(
             data=formatted_data,
             total_rows=total_rows,
-            cell_styles=self._style_cells(offset, args.page_size, total_rows),
+            cell_styles=self._style_cells(
+                result, offset, args.page_size, total_rows
+            ),
             cell_hover_texts=self._hover_cells(
-                offset, args.page_size, total_rows
+                result, offset, args.page_size, total_rows
             ),
             raw_data=raw_data,
             has_next_page=page.has_next_page,
+            row_ids=(
+                result.row_ids[offset : offset + args.page_size]
+                if self._uses_model
+                and isinstance(result, DefaultTableManager)
+                and result.row_ids is not None
+                else None
+            ),
         )
 
-    def _get_row_ids(self, args: EmptyArgs) -> GetRowIdsResponse:
+    def _get_row_ids(
+        self, args: EmptyArgs | TableViewArgs
+    ) -> GetRowIdsResponse:
         """Get row IDs of a table. If searched, return searched rows else all_rows flag is True.
 
         Args:
-            args (EmptyArgs): Empty arguments
+            args (TableViewArgs | EmptyArgs): The view's search or legacy arguments.
 
         Returns:
             GetRowIdsResponse: Response containing:
                 - row_ids: List of row IDs
                 - all_rows: Whether all rows are selected
         """
-        del args
-
+        manager = self._view_manager(args)
         total_rows = self._manager.get_num_rows()
-        num_rows_searched = self._searched_manager.get_num_rows()
+        num_rows_searched = manager.get_num_rows()
 
         if total_rows is None or num_rows_searched is None:
             return GetRowIdsResponse(
@@ -1896,16 +1782,17 @@ class table(
                 error="Select all with search is not supported for large datasets. Please filter to less than 1,000,000 rows",
             )
 
-        # For dictionary or list data, return sequential indices
-        if isinstance(self.data, (dict, list)):
+        if isinstance(manager, DefaultTableManager):
             return GetRowIdsResponse(
-                row_ids=list(range(num_rows_searched)),
+                row_ids=manager.row_ids
+                if self._uses_model and manager.row_ids is not None
+                else list(range(num_rows_searched)),
                 all_rows=False,
             )
 
         # For dataframes
         try:
-            row_ids = self._searched_manager.data[INDEX_COLUMN_NAME].to_list()
+            row_ids = manager.data[INDEX_COLUMN_NAME].to_list()
             return GetRowIdsResponse(row_ids=row_ids, all_rows=False)
         except Exception as e:
             return GetRowIdsResponse(

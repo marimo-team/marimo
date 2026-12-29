@@ -191,18 +191,30 @@ import { Table } from "@marimo-team/client/widgets";
 
 if (event.event === "model" && event.data.model.contract === Table.id) {
   const table = notebook.model(event.data.model, Table);
-  const page = await table.rpcs.search({
-    page_number: 0,
-    page_size: 10,
-    query: "apple",
-  });
+  const args = { page_number: 0, page_size: 10, query: "apple" };
+  const page = await table.rpcs.search(args);
   console.log(page.total_rows);
+
+  const matches = await table.rpcs.get_row_ids({ search: args });
+  if (matches.error) throw new Error(matches.error);
+  console.log(matches.all_rows ? "All rows match" : matches.row_ids);
 }
 ```
 
 The client validates the arguments and the result. A validation error
 rejects the promise. If the host rejects a call, the error includes the
 host problem as its `cause`.
+
+Each table view keeps its own search. To share a row selection, call
+`table.patch({ value: [rowId] })` with the row's ID in the original table.
+For list and dictionary results, use `page.row_ids` when present. Otherwise,
+use the page offset plus the row's position. Selectable dataframes include
+`_marimo_row_id` in each row.
+
+`get_row_ids` covers all pages. When every row matches, it returns
+`all_rows: true` and an empty `row_ids` list to avoid sending every ID.
+Check `all_rows` before using the list. Patching `value` with `[]` clears
+the selection.
 
 ## Follow changes
 

@@ -9,7 +9,12 @@ import pytest
 
 from marimo._dependencies.dependencies import DependencyManager
 from marimo._plugins import ui
-from marimo._plugins.ui._impl.table import DownloadAsArgs, DownloadGeoJSONArgs
+from marimo._plugins.ui._contracts.table import (
+    DownloadAsArgs,
+    DownloadAsResponse,
+    DownloadGeoJSONArgs,
+    SearchTableArgs,
+)
 from marimo._plugins.ui._impl.tables.geometry_export import (
     ExportFormatEligibility,
 )
@@ -18,6 +23,20 @@ from marimo._utils.data_uri import from_data_uri
 from tests._plugins.ui._impl.tables import geometry_fixtures as fixtures
 
 pytestmark = pytest.mark.requires("geopandas")
+
+
+def _export_geojson(
+    subject: ui.table | ui.dataframe, **fields: object
+) -> DownloadAsResponse:
+    functions = (
+        subject._contract.bind(subject)
+        if isinstance(subject, ui.table)
+        else subject._args.functions
+    )
+    [export] = [fn for fn in functions if fn.name == "download_geojson"]
+    response = export({"format": "geojson", **fields})
+    assert isinstance(response, DownloadAsResponse)
+    return response
 
 
 @pytest.mark.parametrize("wrapped", [False, True], ids=["native", "narwhals"])
@@ -59,11 +78,6 @@ def test_old_shapely_rejects_direct_geojson_before_publication(
     import geopandas as gpd
 
     subject = widget(_source())
-    export_function = next(
-        function
-        for function in subject._args.functions
-        if function.name == "download_geojson"
-    )
     with (
         patch.object(
             DependencyManager.shapely, "has_at_version", return_value=False
@@ -73,8 +87,9 @@ def test_old_shapely_rejects_direct_geojson_before_publication(
             "marimo._plugins.ui._impl.utils.dataframe.mo_data.any_data"
         ) as publish,
     ):
-        response = export_function({"format": "geojson"})
+        response = _export_geojson(subject)
     assert response.code == "unsupported_version"
+    assert response.error is not None
     assert "shapely" in response.error
     assert "2.0" in response.error
     assert (response.url, response.filename, response.missing_packages) == (
@@ -94,17 +109,8 @@ def test_registered_geojson_keeps_geometry_and_ascii_options(
     source = _source()
     source["name"] = ["café", "null"]
     subject = widget(source)
-    export_function = next(
-        function
-        for function in subject._args.functions
-        if function.name == "download_geojson"
-    )
-    response = export_function(
-        {
-            "format": "geojson",
-            "geometry_column": choice,
-            "options": {"ensure_ascii": ensure_ascii},
-        }
+    response = _export_geojson(
+        subject, geometry_column=choice, options={"ensure_ascii": ensure_ascii}
     )
     assert response.error is None
     assert response.filename.endswith(".geojson")
@@ -127,14 +133,7 @@ def _reject_constant(value: str) -> Any:
 
 
 def _artifact(subject: Any, choice: str | None = None) -> dict[str, Any]:
-    export_function = next(
-        function
-        for function in subject._args.functions
-        if function.name == "download_geojson"
-    )
-    response = export_function(
-        {"format": "geojson", "geometry_column": choice}
-    )
+    response = _export_geojson(subject, geometry_column=choice)
     assert response.error is None, response.error
     assert response.filename.endswith(".geojson")
     document = json.loads(
@@ -816,15 +815,10 @@ def test_arrow_geojson_nonfinite_properties_publish_no_artifact(
         "value", pa.array([float("nan"), None])
     )
     subject = widget(source)
-    function = next(
-        function
-        for function in subject._args.functions
-        if function.name == "download_geojson"
-    )
     with patch(
         "marimo._plugins.ui._impl.utils.dataframe.mo_data.any_data"
     ) as publish:
-        response = function({"format": "geojson"})
+        response = _export_geojson(subject)
     assert (response.url, response.filename, response.code) == (
         "",
         "",
@@ -877,12 +871,7 @@ def test_arrow_geojson_known_alternate_crs_can_be_chosen(
         }
     )
     subject = widget(source.cast(source.schema.set(1, field)))
-    function = next(
-        function
-        for function in subject._args.functions
-        if function.name == "download_geojson"
-    )
-    response = function({"format": "geojson", "geometry_column": "geom_a"})
+    response = _export_geojson(subject, geometry_column="geom_a")
     assert (response.url, response.code, response.column) == (
         "",
         "missing_crs",
@@ -940,18 +929,13 @@ def test_arrow_geojson_unknown_crs_rejects_before_reprojection(
     if empty:
         source = source.slice(0, 0)
     subject = widget(source)
-    function = next(
-        function
-        for function in subject._args.functions
-        if function.name == "download_geojson"
-    )
     with (
         patch.object(gpd.GeoSeries, "to_crs") as reproject,
         patch(
             "marimo._plugins.ui._impl.utils.dataframe.mo_data.any_data"
         ) as publish,
     ):
-        response = function({"format": "geojson"})
+        response = _export_geojson(subject)
     assert (
         response.url,
         response.filename,
@@ -980,15 +964,10 @@ def test_arrow_geojson_failures_publish_no_artifact(
     widget: Any, factory: Any, code: str
 ) -> None:
     subject = widget(factory())
-    function = next(
-        function
-        for function in subject._args.functions
-        if function.name == "download_geojson"
-    )
     with patch(
         "marimo._plugins.ui._impl.utils.dataframe.mo_data.any_data"
     ) as publish:
-        response = function({"format": "geojson"})
+        response = _export_geojson(subject)
     assert (response.url, response.filename, response.code) == ("", "", code)
     publish.assert_not_called()
 
@@ -999,15 +978,10 @@ def test_arrow_geojson_requires_valid_geometry_choice(
     widget: Any, choice: str | None
 ) -> None:
     subject = widget(fixtures.arrow_multi_geometry())
-    function = next(
-        function
-        for function in subject._args.functions
-        if function.name == "download_geojson"
-    )
     with patch(
         "marimo._plugins.ui._impl.utils.dataframe.mo_data.any_data"
     ) as publish:
-        response = function({"format": "geojson", "geometry_column": choice})
+        response = _export_geojson(subject, geometry_column=choice)
     assert (response.url, response.filename, response.code) == (
         "",
         "",
@@ -1117,11 +1091,6 @@ def test_arrow_geojson_rechecks_dependencies_before_conversion(
     import geopandas as gpd
 
     subject = widget(fixtures.arrow_wkb_projected())
-    function = next(
-        function
-        for function in subject._args.functions
-        if function.name == "download_geojson"
-    )
     dependency = (
         DependencyManager.geopandas
         if missing == "geopandas"
@@ -1135,7 +1104,7 @@ def test_arrow_geojson_rechecks_dependencies_before_conversion(
             "marimo._plugins.ui._impl.utils.dataframe.mo_data.any_data"
         ) as publish,
     ):
-        response = function({"format": "geojson"})
+        response = _export_geojson(subject)
     assert (
         response.url,
         response.filename,
@@ -1154,8 +1123,6 @@ def test_arrow_geojson_rechecks_dependencies_before_conversion(
 
 
 def test_table_selection_search_and_cell_scope() -> None:
-    from marimo._plugins.ui._impl.table import SearchTableArgs
-
     source = _source()
     subject = ui.table(source, selection="multi")
     subject._convert_value(["1"])

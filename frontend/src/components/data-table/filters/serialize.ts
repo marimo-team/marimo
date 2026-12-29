@@ -18,11 +18,11 @@ import { isNullishFilter } from "./guards";
 export function filterToFilterCondition(
   columnIdString: string,
   filter: ColumnFilterValue | undefined,
-): FilterConditionType[] {
+): (FilterConditionType & { column_id: string })[] {
   if (!filter) {
     return [];
   }
-  const columnId = columnIdString as ColumnId;
+  const columnId = columnIdString as ColumnId & string;
 
   if (isNullishFilter(filter)) {
     return [
@@ -170,9 +170,7 @@ export function filterToFilterCondition(
   }
 }
 
-export function filtersToFilterGroup(
-  columnFilters: ColumnFiltersState,
-): FilterGroupType {
+export function filtersToFilterGroup(columnFilters: ColumnFiltersState) {
   const conditions = columnFilters.flatMap((filter) =>
     filterToFilterCondition(filter.id, filter.value as ColumnFilterValue),
   );
@@ -182,5 +180,5 @@ export function filtersToFilterGroup(
     operator: "and",
     children: conditions,
     negate: false,
-  };
+  } satisfies FilterGroupType;
 }
