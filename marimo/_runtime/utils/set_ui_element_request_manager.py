@@ -76,19 +76,29 @@ class _RunAccumulator(Generic[A, B]):
 def _merge_ui_commands(
     cmds: list[UpdateUIElementCommand],
 ) -> list[UpdateUIElementCommand]:
-    """Merge UI element commands: last-write-wins per element ID."""
+    """Keep parent and child edits in order until the kernel resolves lenses."""
     if not cmds:
         return []
 
-    merged: dict[UIElementId, Any] = {}
+    ids: list[UIElementId] = []
+    values: list[Any] = []
     last_cmd = cmds[-1]
+    edits: dict[UIElementId, str] = {}
     for cmd in cmds:
-        merged.update(cmd.ids_and_values)
+        for key, value in cmd.ids_and_values:
+            # Adjacent slider ticks can collapse. A dict can be a partial update.
+            if ids and ids[-1] == key and not isinstance(value, dict):
+                values[-1] = value
+            else:
+                ids.append(key)
+                values.append(value)
+        edits.update(cmd.clone_edits)
 
     return [
         UpdateUIElementCommand(
-            object_ids=list(merged.keys()),
-            values=list(merged.values()),
+            object_ids=ids,
+            values=values,
+            clone_edits=edits,
             token=last_cmd.token,
             request=last_cmd.request,
         )
@@ -199,8 +209,8 @@ class SetUIElementRequestManager:
     ) -> list[BatchableCommand]:
         """Drain the queue and merge pending requests.
 
-        UpdateUIElementCommands are merged by UI element ID
-        (last-write-wins).  ModelCommands with update messages are
+        UpdateUIElementCommands are collected in order for lens
+        resolution. ModelCommands with update messages are
         merged by model ID (last-write-wins on state keys).  Custom
         model messages pass through without merging.
 

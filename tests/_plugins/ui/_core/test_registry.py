@@ -11,9 +11,13 @@ import pytest
 from marimo import ui
 from marimo._plugins.ui._core.registry import UIElementRegistry
 from marimo._plugins.ui._core.ui_element import UIElement
+from marimo._runtime.commands import UpdateUIElementCommand
 from marimo._runtime.context import get_context
 from marimo._runtime.functions import EmptyArgs, Function
 from marimo._runtime.runtime import Kernel
+from marimo._runtime.utils.set_ui_element_request_manager import (
+    merge_batchable_commands,
+)
 from marimo._types.ids import UIElementId
 from tests.conftest import ExecReqProvider
 
@@ -151,6 +155,49 @@ def test_resolve_lens_nested(executing_kernel: Kernel) -> None:
         array._id,
         {"2": {"2": {"1": 5}}},
     )
+
+
+async def test_batch_applies_overlapping_edits_in_order(
+    k: Kernel, exec_req: ExecReqProvider
+) -> None:
+    await k.run(
+        [
+            exec_req.get(
+                """
+                import marimo as mo
+                calls = []
+                group = mo.ui.dictionary({
+                    "pair": mo.ui.array([mo.ui.slider(0, 10), mo.ui.slider(0, 10)]),
+                    "chat": mo.ui.chat(lambda _: "ok"),
+                }, on_change=calls.append)
+                """
+            )
+        ]
+    )
+    group = k.globals["group"]
+    pair = group["pair"]
+    edits = [
+        (pair[0], 1),
+        (group, {"pair": {"1": 4}}),
+        (
+            group,
+            {"pair": {"0": 2}, "chat": {"messages": [], "reply_to": "old"}},
+        ),
+        (pair[0], 3),
+        (group["chat"], {"messages": []}),
+    ]
+    (batch,) = merge_batchable_commands(
+        [
+            UpdateUIElementCommand(object_ids=[child._id], values=[value])
+            for child, value in edits
+        ]
+    )
+    await k.handle_message(batch)
+    assert k.globals["calls"] == [{"pair": [3, 4], "chat": []}]
+    assert group._value_frontend == {
+        "pair": {"0": 3, "1": 4},
+        "chat": {"messages": []},
+    }
 
 
 async def test_lens_not_bound(k: Kernel, exec_req: ExecReqProvider) -> None:

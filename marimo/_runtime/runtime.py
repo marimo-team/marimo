@@ -1319,6 +1319,8 @@ class Kernel:
         self._delete_variables(variables, exclude_defs)
 
         cell.set_output(None)
+        if ctx.ui_element_registry.models is not None:
+            ctx.ui_element_registry.models.invalidate(cell_id)
         ctx.cell_lifecycle_registry.dispose(cell_id, deletion=deletion)
         if deletion:
             # Traverse before the cell and its outgoing edges disappear.
@@ -2463,6 +2465,8 @@ class Kernel:
         self, code: str, execution: ExecutionAttempt
     ) -> None:
         roots = {SCRATCH_CELL_ID}
+        if (models := get_context().ui_element_registry.models) is not None:
+            models.invalidate(SCRATCH_CELL_ID)
 
         # If cannot compile, don't run
         cell, error = self._try_compiling_cell(SCRATCH_CELL_ID, code, [])
@@ -2653,14 +2657,16 @@ class Kernel:
 
         Returns True if any ui elements were set, False otherwise
         """
-        updated_components: list[UIElement[Any, Any]] = []
-
         # Resolve lenses on request, if any: any element that is a view
         # of another parent element is resolved to its parent. In particular,
         # interacting with a view triggers reactive execution through the
         # source (parent).
         ctx = get_context()
         resolved_requests: dict[UIElementId, Any] = {}
+        pending_edits = request.clone_edits.copy()
+        clone_edits: dict[
+            UIElementId, list[tuple[UIElement[Any, Any], str]]
+        ] = {}
         referring_cells: set[CellId_t] = set()
         ui_element_registry = ctx.ui_element_registry
         for object_id, value in request.ids_and_values:
@@ -2701,9 +2707,21 @@ class Kernel:
                     "Could not resolve UIElement with id%s", object_id
                 )
                 continue
+            if resolved_id in resolved_requests:
+                parent = ui_element_registry.get_object(resolved_id)
+                resolved_value = parent._merge_updates(
+                    resolved_requests[resolved_id], resolved_value
+                )
+            if edit := pending_edits.pop(object_id, None):
+                child = ui_element_registry.get_object(object_id)
+                if child._is_clone:
+                    clone_edits.setdefault(resolved_id, []).append(
+                        (child, edit)
+                    )
             resolved_requests[resolved_id] = resolved_value
         del request
 
+        updates = []
         for object_id, value in resolved_requests.items():
             try:
                 component = ui_element_registry.get_object(object_id)
@@ -2719,6 +2737,31 @@ class Kernel:
                 continue
 
             cell_id = ui_element_registry.get_cell(object_id)
+            updates.append((component, cell_id, value))
+
+        return await self.apply_ui_updates(
+            updates,
+            referring_cells,
+            notify_frontend=notify_frontend,
+            clone_edits=clone_edits,
+        )
+
+    async def apply_ui_updates(
+        self,
+        updates: list[tuple[UIElement[Any, Any], CellId_t, Any]],
+        referring_cells: set[CellId_t],
+        *,
+        notify_frontend: bool,
+        write_id: str | None = None,
+        by_instance: bool = False,
+        clone_edits: dict[UIElementId, list[tuple[UIElement[Any, Any], str]]]
+        | None = None,
+    ) -> bool:
+        ctx = get_context()
+        updated_components: list[UIElement[Any, Any]] = []
+        changed_names: set[str] = set()
+        for component, cell_id, value in updates:
+            object_id = component._id
             with (
                 command_console(cell_id, CallbackOutputNotification),
                 self._install_execution_context(
@@ -2726,8 +2769,10 @@ class Kernel:
                 ),
             ):
                 try:
+                    update_error = None
                     component._update(value)
-                except MarimoConvertValueException:
+                except MarimoConvertValueException as exc:
+                    update_error = str(exc) or type(exc).__name__
                     # Internal marimo error
                     sys.stderr.write(
                         "An exception was raised when updating a UIElement's "
@@ -2741,8 +2786,8 @@ class Kernel:
                     write_traceback(tmpio.read())
                     # Don't run referring elements of this UI element
                     continue
-                except Exception:
-                    # User's on_change handler an exception ...
+                except Exception as exc:
+                    update_error = str(exc) or type(exc).__name__
                     sys.stderr.write(
                         "An exception was raised by a "
                         "UIElement's on_change handler:\n"
@@ -2765,12 +2810,64 @@ class Kernel:
                             ),
                             self.stream,
                         )
+                finally:
+                    # The value is already set if on_change fails or is interrupted.
+                    if (models := ctx.ui_element_registry.models) is not None:
+                        models.report_value(
+                            component, write_id, error=update_error
+                        )
+                        # A parent can supersede a draft or raise after assignment.
+                        # Settle each token against the published value either way.
+                        if clone_edits:
+                            for child, edit in clone_edits.get(object_id, ()):
+                                models.post(
+                                    child,
+                                    {
+                                        "type": "marimo.clone.confirmed",
+                                        "objectId": child._id,
+                                        "edit": edit,
+                                    },
+                                )
+            if write_id is not None or by_instance:
+                # A stale binding can still refer to an earlier instance
+                # with the same legacy object ID.
+                bound_names = {
+                    name
+                    for name, element in ctx.ui_element_registry.iter_bindings()
+                    if element is component
+                }
+            else:
+                bound_names = {
+                    name
+                    for name in ctx.ui_element_registry.bound_names(object_id)
+                    if not is_local(name)
+                }
+            changed_names.update(bound_names)
 
-            bound_names = {
-                name
-                for name in ctx.ui_element_registry.bound_names(object_id)
-                if not is_local(name)
-            }
+        await self.propagate_ui_changes(changed_names, referring_cells)
+
+        for component in updated_components:
+            try:
+                component._on_update_completion()
+            except Exception:
+                # Internal marimo error
+                sys.stderr.write(
+                    "An exception was raised when completing a UIElement's"
+                    "update. This is a bug in marimo. "
+                    "Please copy the below traceback and paste it in an "
+                    "issue: https://github.com/marimo-team/marimo/issues\n"
+                )
+                tmpio = io.StringIO()
+                traceback.print_exc(file=tmpio)
+                tmpio.seek(0)
+                write_traceback(tmpio.read())
+
+        return bool(updated_components) or bool(referring_cells)
+
+    async def propagate_ui_changes(
+        self, bound_names: set[str], referring_cells: set[CellId_t]
+    ) -> None:
+        if bound_names:
             self._update_variables(bound_names)
             for name in bound_names:
                 try:
@@ -2806,24 +2903,6 @@ class Kernel:
             # Process any state updates that may have been queued by the
             # on_change handlers.
             await self._run_cells(set())
-
-        for component in updated_components:
-            try:
-                component._on_update_completion()
-            except Exception:
-                # Internal marimo error
-                sys.stderr.write(
-                    "An exception was raised when completing a UIElement's"
-                    "update. This is a bug in marimo. "
-                    "Please copy the below traceback and paste it in an "
-                    "issue: https://github.com/marimo-team/marimo/issues\n"
-                )
-                tmpio = io.StringIO()
-                traceback.print_exc(file=tmpio)
-                tmpio.seek(0)
-                write_traceback(tmpio.read())
-
-        return bool(updated_components) or bool(referring_cells)
 
     def get_ui_initial_value(self, object_id: str) -> Any:
         """Get an initial value for a UIElement, if any.
