@@ -510,7 +510,8 @@ def _convert_marimo_tex_to_latex(html_string: str | list[str]) -> str:
         html_string = "".join(html_string)
 
     def replace_tex(match: re.Match[str]) -> str:
-        content = match.group(1)
+        # Restore alignment markers escaped by the Markdown renderer.
+        content = match.group(1).replace("&amp;", "&")
 
         # Handle nested display math: ||(||(content||)||)
         # Must check this FIRST and be more specific
@@ -526,7 +527,7 @@ def _convert_marimo_tex_to_latex(html_string: str | list[str]) -> str:
             inner = content[3:-3]
             return f"${inner}$"  # Single $ for inline!
         else:
-            return content
+            return match.group(1)
 
     # Match <marimo-tex ...>content</marimo-tex>
     # Use non-greedy matching and handle potential attributes
