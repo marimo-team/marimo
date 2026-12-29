@@ -36,10 +36,19 @@ def to_snake(string: str) -> str:
 
 
 class _DataclassParser:
-    def __init__(self, allow_unknown_keys: bool = False):
+    def __init__(
+        self, allow_unknown_keys: bool = False, *, strict_numbers: bool = False
+    ):
         self.allow_unknown_keys = allow_unknown_keys
+        self.strict_numbers = strict_numbers
 
     def _build_value(self, value: Any, cls: type[T]) -> T:
+        if (
+            self.strict_numbers
+            and isinstance(value, bool)
+            and cls in (int, float)
+        ):
+            raise ValueError("Expected a number, received a boolean")
         # Handle basic types
         if cls is float and isinstance(value, (int, float)):
             return float(value)  # type: ignore[return-value]
@@ -211,12 +220,15 @@ def parse_raw(
     message: bytes | str | dict[Any, Any],
     cls: type[T],
     allow_unknown_keys: bool = False,
+    *,
+    strict_numbers: bool = False,
 ) -> T:
     """Utility to parse a message as JSON, and instantiate into supplied type.
 
     Args:
         message: The message to parse
         cls: The type to instantiate. Must be a dataclass.
+        strict_numbers (bool): Reject booleans in numeric dataclass fields.
         allow_unknown_keys: Whether to allow unknown keys in the message.
 
     Returns:
@@ -238,7 +250,9 @@ def parse_raw(
         as_dict = (
             json.loads(message) if not isinstance(message, dict) else message
         )
-        parser = _DataclassParser(allow_unknown_keys)
+        parser = _DataclassParser(
+            allow_unknown_keys, strict_numbers=strict_numbers
+        )
         return cast(
             "T",
             parser.build_dataclass(as_dict, cls),

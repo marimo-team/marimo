@@ -3,7 +3,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Generic, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, TypeVar
+
+from marimo._runtime.functions import Function
 
 if TYPE_CHECKING:
     from types import UnionType
@@ -11,6 +13,8 @@ if TYPE_CHECKING:
     from pydantic import GetJsonSchemaHandler
     from pydantic.json_schema import JsonSchemaValue
     from pydantic_core import CoreSchema
+
+    from marimo._types.ids import CellId_t
 
 Config = TypeVar("Config", bound=Mapping[str, object])
 State = TypeVar("State", bound=Mapping[str, object])
@@ -59,3 +63,11 @@ class ModelContract(Generic[Config, State]):
     messages: type | UnionType | None = None
     summary: str | None = None
     description: str | None = None
+
+    def bind(
+        self, instance: object, name: str, *, cell_id: CellId_t | None = None
+    ) -> Function[Any, Any]:
+        rpc = self.rpcs[name]
+        return Function(
+            name, rpc.args, getattr(instance, f"_{name}"), cell_id=cell_id
+        )

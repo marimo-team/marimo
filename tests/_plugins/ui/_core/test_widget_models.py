@@ -9,6 +9,7 @@ import pytest
 from marimo._core import protocol
 from marimo._messaging.notification import (
     FunctionCallResultNotification,
+    ModelCallResultNotification,
     ModelPatchedNotification,
     ModelPostedNotification,
     ModelPublishedNotification,
@@ -17,6 +18,7 @@ from marimo._messaging.notification import (
 )
 from marimo._plugins.stateless.lazy import LoadResponse
 from marimo._runtime.commands import (
+    CallModelCommand,
     ExecuteCellCommand,
     ExecuteCellsCommand,
     ExecuteScratchpadCommand,
@@ -198,6 +200,63 @@ async def test_scratch_display_owns_model_until_replaced(
         for op in editor.stream.operations
         if isinstance(op, ModelRemovedNotification)
     ] == [model_id]
+
+
+async def call_model(
+    editor: TestKernel,
+    model_id: protocol.ModelId,
+    name: str,
+    args: protocol.ModelCallRequest,
+) -> ModelCallResultNotification:
+    start = len(editor.stream.operations)
+    await editor.kernel.handle_message(
+        CallModelCommand(
+            call_id="lookup",
+            model_id=model_id,
+            function=name,
+            args=args,
+            request=None,
+        )
+    )
+    [reply] = [
+        op
+        for op in editor.stream.operations[start:]
+        if isinstance(op, ModelCallResultNotification)
+    ]
+    return reply
+
+
+async def test_only_declared_rpcs_run_in_the_owning_cell(
+    editor: TestKernel,
+) -> None:
+    await editor.kernel.handle_message(
+        command("""import marimo as mo
+from dataclasses import replace
+from marimo._plugins.ui._contracts.model import RPC
+from marimo._runtime.context import get_context
+from marimo._runtime.functions import EmptyArgs
+
+class Meter(mo.ui.slider):
+    _contract = replace(mo.ui.slider._contract, rpcs={"read": RPC(EmptyArgs, str)})
+    async def _read(self, args):
+        return get_context().cell_id
+    def _private(self, args):
+        raise AssertionError("must not run")
+
+meter = Meter(0, 10)""")
+    )
+    model_id = editor.kernel.globals["meter"]._random_id
+    assert (await call_model(editor, model_id, "read", {})).result == "widget"
+    invalid = await call_model(editor, model_id, "read", {"unknown": True})
+    assert invalid.found
+    assert invalid.error
+    assert not (await call_model(editor, model_id, "private", {})).found
+    assert not any(
+        isinstance(op, FunctionCallResultNotification)
+        for op in editor.stream.operations
+    )
+    await editor.kernel.handle_message(command("pass"))
+    assert not (await call_model(editor, model_id, "read", {})).found
 
 
 async def test_sibling_edits_apply_before_both_confirmations(

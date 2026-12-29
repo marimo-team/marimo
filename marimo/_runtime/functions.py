@@ -6,15 +6,11 @@ from __future__ import annotations
 import dataclasses
 from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
-from marimo._loggers import marimo_logger
 from marimo._types.ids import CellId_t
 from marimo._utils.parse_dataclass import parse_raw
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Coroutine
-
-LOGGER = marimo_logger()
-
 
 S = TypeVar("S")
 T = TypeVar("T")
@@ -37,6 +33,8 @@ class Function(Generic[S, T]):
         name: str,
         arg_cls: type[S],
         function: Callable[[S], T],
+        *,
+        cell_id: CellId_t | None = None,
     ) -> None:
         from marimo._runtime.context import safe_get_context
 
@@ -44,19 +42,19 @@ class Function(Generic[S, T]):
         self.arg_cls = arg_cls
         self.function = function
 
-        ctx = safe_get_context()
+        self.cell_id = cell_id
+        if cell_id is None:
+            ctx = safe_get_context()
+            if ctx is not None and ctx.execution_context is not None:
+                self.cell_id = ctx.execution_context.cell_id
 
-        if ctx is not None and ctx.execution_context is not None:
-            self.cell_id = ctx.execution_context.cell_id
-        else:
-            self.cell_id = None
-
-    def __call__(self, args: dict[Any, Any]) -> T | Coroutine[Any, Any, T]:
-        try:
-            return self.function(parse_raw(args, self.arg_cls))
-        except Exception as e:
-            LOGGER.error(f"Error calling function {self.name}: {e}")
-            raise
+    def __call__(
+        self, args: dict[Any, Any], *, strict_numbers: bool = False
+    ) -> T | Coroutine[Any, Any, T]:
+        # The caller owns error reporting. Stderr here is shared by all views.
+        return self.function(
+            parse_raw(args, self.arg_cls, strict_numbers=strict_numbers)
+        )
 
 
 @dataclasses.dataclass

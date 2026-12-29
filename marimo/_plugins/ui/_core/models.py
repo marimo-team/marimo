@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from marimo._plugins.ui._contracts.model import ModelContract
     from marimo._plugins.ui._core.ui_element import UIElement
     from marimo._runtime.commands import WriteModelCommand
+    from marimo._runtime.functions import Function
     from marimo._types.ids import CellId_t
 
 _MODEL_ID = re.compile(
@@ -153,6 +154,24 @@ class WidgetModels:
                 broadcast_notification(
                     ModelRemovedNotification(model_id=model_id)
                 )
+
+    def resolve_call(
+        self, model_id: protocol.ModelId, name: str
+    ) -> Function[Any, Any] | None:
+        element = self._live.get(model_id)
+        if element is None:
+            return None
+        registration = self._known[model_id]
+        if name not in registration.contract.rpcs:
+            return None
+        return registration.contract.bind(
+            element, name, cell_id=registration.cell_id
+        )
+
+    def live_element(
+        self, model_id: protocol.ModelId
+    ) -> UIElement[Any, Any] | None:
+        return self._live.get(model_id)
 
     def post(
         self, element: UIElement[Any, Any], content: protocol.JsonValue

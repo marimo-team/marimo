@@ -5,6 +5,7 @@ import weakref
 from typing import TYPE_CHECKING, Any, TypeAlias, TypeVar
 
 from marimo._ast.app import _Namespace
+from marimo._core.protocol import ModelId
 from marimo._plugins.ui._core.ui_element import UIElement
 from marimo._runtime.context import get_context
 from marimo._runtime.context.types import ContextNotInitializedError
@@ -14,6 +15,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Mapping
 
     from marimo._plugins.ui._core.models import WidgetModels
+    from marimo._runtime.functions import Function
 
 T = TypeVar("T")
 
@@ -133,6 +135,20 @@ class UIElementRegistry:
 
     def get_cell(self, object_id: UIElementId) -> CellId_t:
         return self._constructing_cells[object_id]
+
+    def legacy_function(
+        self, object_id: UIElementId, name: str
+    ) -> Function[Any, Any] | None:
+        """Resolve stable IDs only against the current live instance."""
+        ref = self._objects.get(object_id)
+        if self.models is None or ref is None or (element := ref()) is None:
+            return None
+        model_id = ModelId(element._random_id)
+        if self.models.live_element(model_id) is not element:
+            return None
+        return self.models.resolve_call(model_id, name) or next(
+            (fn for fn in element._args.functions if fn.name == name), None
+        )
 
     def resolve_lens(
         self, object_id: UIElementId, value: LensValue[T]
