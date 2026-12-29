@@ -57,6 +57,7 @@ import {
 } from "@/components/data-table/types";
 import {
   getPageIndexForRow,
+  getTableRowId,
   loadTableAndRawData,
   loadTableData,
 } from "@/components/data-table/utils";
@@ -137,9 +138,7 @@ export type PreviewColumn = (opts: { column: string }) => Promise<{
   stats: ColumnHeaderStats | null;
 }>;
 
-export interface GetRowResult {
-  rows: unknown[];
-}
+export type GetRowResult = { row: object; rowId: string } | null;
 
 const maybeNumber = z.union([z.number(), z.nan(), z.string()]).nullable();
 const columnStats = z.object({
@@ -521,7 +520,14 @@ export const LoadingDataTableComponent = memo(
     const cellId = findCellId(props.host);
     const outputCell = useOutputCell();
 
-    const search = props.search;
+    const source = useMemo(
+      () => ({
+        data: props.data,
+        totalRows: props.totalRows,
+        search: props.search,
+      }),
+      [props.data, props.totalRows, props.search],
+    );
     const setValue = props.setValue;
     // Sorting/searching state
     const [sorting, setSorting] = useState<SortingState>([]);
@@ -579,6 +585,18 @@ export const LoadingDataTableComponent = memo(
       resetLazyPage();
     });
 
+    const searchParams = useMemo(
+      () => ({
+        query: searchQuery,
+        filters: filtersToFilterGroup(filters),
+        sort:
+          sorting.length > 0
+            ? sorting.map(({ id, desc }) => ({ by: id, descending: desc }))
+            : undefined,
+      }),
+      [searchQuery, filters, sorting],
+    );
+
     // Data loading
     const { data, error, isPending, isFetching } = useAsyncData<{
       rows: T[];
@@ -591,7 +609,7 @@ export const LoadingDataTableComponent = memo(
     }>(async () => {
       const alwaysSanitizeHtml = !hasTrustedNotebookContext(outputCell);
       // If there is no data, return an empty array
-      if (props.totalRows === 0) {
+      if (source.totalRows === 0) {
         return {
           rows: Arrays.EMPTY,
           alwaysSanitizeHtml,
@@ -601,9 +619,9 @@ export const LoadingDataTableComponent = memo(
       }
 
       // Table data is a url string or an array of objects
-      let tableData = props.data;
+      let tableData = source.data;
       let rawTableData: TableData<T> | undefined | null = props.rawData;
-      let totalRows = props.totalRows;
+      let totalRows = source.totalRows;
       let hasNextPage: boolean | undefined;
       let cellStyles = props.cellStyles;
       let cellHoverTexts = props.cellHoverTexts;
@@ -620,19 +638,10 @@ export const LoadingDataTableComponent = memo(
         !props.lazy &&
         !pageSizeChanged;
 
-      // Convert sorting state to API format
-      const sortArgs =
-        sorting.length > 0
-          ? sorting.map((s) => ({ by: s.id, descending: s.desc }))
-          : undefined;
-
-      // If we have sort/search/filter, use the search function
-      const searchResultsPromise = search<T>({
-        sort: sortArgs,
-        query: searchQuery,
+      const searchResultsPromise = source.search<T>({
+        ...searchParams,
         page_number: paginationState.pageIndex,
         page_size: paginationState.pageSize,
-        filters: filtersToFilterGroup(filters),
       });
 
       if (canShowInitialPage) {
@@ -668,13 +677,9 @@ export const LoadingDataTableComponent = memo(
         cellHoverTexts,
       };
     }, [
-      sorting,
-      search,
-      filters,
-      searchQuery,
+      source,
+      searchParams,
       useDeepCompareMemoize(props.fieldTypes),
-      props.data,
-      props.totalRows,
       props.lazy,
       props.cellHoverTexts,
       props.cellStyles,
@@ -712,27 +717,33 @@ export const LoadingDataTableComponent = memo(
       !!policy && props.showDownload && sizeBytesPending;
 
     const getRow = useCallback(
-      async (rowId: number) => {
-        const sortArgs =
-          sorting.length > 0
-            ? sorting.map((s) => ({ by: s.id, descending: s.desc }))
-            : undefined;
-
-        const result = await search<T>({
-          page_number: rowId,
+      async (rowIdx: number): Promise<GetRowResult> => {
+        if (source.totalRows === 0) {
+          return null;
+        }
+        const result = await source.search<T>({
+          ...searchParams,
+          page_number: rowIdx,
           page_size: 1,
-          sort: sortArgs,
-          query: searchQuery,
-          filters: filtersToFilterGroup(filters),
           // Do not clamp number of columns since we are viewing a single row
           max_columns: null,
         });
-        const loadedData = await loadTableData(result.data, outputCell);
-        return {
-          rows: loadedData,
-        };
+        const rows = await loadTableData(result.data, outputCell);
+        if (rows.length === 0) {
+          return null;
+        }
+        if (rows.length !== 1) {
+          throw new Error(
+            `Expected 1 row, got ${rows.length} rows. Please report the issue.`,
+          );
+        }
+        const row = rows[0];
+        if (typeof row !== "object" || row === null) {
+          throw new Error("Row is not an object. Please report the issue.");
+        }
+        return { row, rowId: getTableRowId(row, rowIdx) };
       },
-      [search, sorting, filters, searchQuery, outputCell],
+      [source, searchParams, outputCell],
     );
 
     const [previousTotalRows, setPreviousTotalRows] = useState(data?.totalRows);
@@ -948,6 +959,13 @@ const DataTableComponent = ({
   );
   const { locale } = useLocale();
   const [viewedRowIdx, setViewedRowIdx] = useState(0);
+  if (
+    typeof totalRows === "number" &&
+    viewedRowIdx > 0 &&
+    viewedRowIdx >= totalRows
+  ) {
+    setViewedRowIdx(0);
+  }
   const { isPanelOpen, isAnyPanelOpen, togglePanel, panelType, setPanelType } =
     usePanelOwnership(id, cellId);
 
@@ -1141,7 +1159,7 @@ const DataTableComponent = ({
           fieldTypes={memoizedUnclampedFieldTypes}
           getRow={getRow}
           isSelectable={isSelectable}
-          isRowSelected={Boolean(rowSelection[viewedRowIdx])}
+          rowSelection={rowSelection}
           handleRowSelectionChange={handleRowSelectionChange}
           previewColumn={preview_column}
           totalColumns={totalColumns}

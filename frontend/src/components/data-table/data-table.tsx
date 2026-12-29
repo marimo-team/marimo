@@ -67,7 +67,7 @@ import {
   MIN_ROWS_TO_VIRTUALIZE,
   type TooManyRows,
 } from "./types";
-import { getStableRowId } from "./utils";
+import { getTableRowId } from "./utils";
 import {
   getUserColumnVisibilityCounts,
   useColumnVisibility,
@@ -261,16 +261,8 @@ const DataTableInternal = <TData,>({
     ...(setPaginationState
       ? {
           onPaginationChange: setPaginationState,
-          getRowId: (row, idx) => {
-            // Prefer stable row ID if it exists
-            const stableRowId = getStableRowId(row);
-            if (stableRowId) {
-              return stableRowId;
-            }
-
-            const paginatedRowIndex = getPaginatedRowIndex(row, idx);
-            return String(paginatedRowIndex);
-          },
+          getRowId: (row, idx) =>
+            getTableRowId(row, getPaginatedRowIndex(row, idx)),
         }
       : {}),
     locale: locale,

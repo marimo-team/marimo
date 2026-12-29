@@ -53,7 +53,7 @@ export interface RowViewerPanelProps {
   fieldTypes: FieldTypesWithExternalType | undefined | null;
   getRow: (rowIdx: number) => Promise<GetRowResult>;
   isSelectable: boolean;
-  isRowSelected: boolean;
+  rowSelection: RowSelectionState;
   handleRowSelectionChange?: OnChangeFn<RowSelectionState>;
 }
 
@@ -64,7 +64,7 @@ export const RowViewerPanel: React.FC<RowViewerPanelProps> = ({
   fieldTypes,
   getRow,
   isSelectable,
-  isRowSelected,
+  rowSelection,
   handleRowSelectionChange,
 }: RowViewerPanelProps) => {
   const [searchQuery, setSearchQuery] = useState("");
@@ -74,10 +74,17 @@ export const RowViewerPanel: React.FC<RowViewerPanelProps> = ({
 
   const tooManyRows = totalRows === TOO_MANY_ROWS;
 
-  const { data: rows, error } = useAsyncData(async () => {
-    const data = await getRow(rowIdx);
-    return data.rows;
-  }, [getRow, rowIdx, totalRows]);
+  const { data, error, status } = useAsyncData(
+    async () => ({ getRow, rowIdx, result: await getRow(rowIdx) }),
+    [getRow, rowIdx],
+  );
+  // useAsyncData retains the previous response while a new request loads.
+  const current =
+    status === "success" && data.getRow === getRow && data.rowIdx === rowIdx
+      ? data.result
+      : undefined;
+  const rowId = totalRows === 0 ? undefined : current?.rowId;
+  const isRowSelected = rowId !== undefined && Boolean(rowSelection[rowId]);
 
   const setRow = (rowIdx: number) => {
     if (rowIdx < 0 || (typeof totalRows === "number" && rowIdx >= totalRows)) {
@@ -87,20 +94,16 @@ export const RowViewerPanel: React.FC<RowViewerPanelProps> = ({
   };
 
   const toggleRowSelection = () => {
+    if (!isSelectable || rowId === undefined) {
+      return;
+    }
     handleRowSelectionChange?.((prev) => {
       if (isRowSelected) {
-        // Remove this row from selection
-        return Objects.filter(prev, (_, key) => key !== String(rowIdx));
+        return Objects.filter(prev, (_, key) => key !== rowId);
       }
-      // Add this row to selection
-      return { ...prev, [rowIdx]: true };
+      return { ...prev, [rowId]: true };
     });
   };
-
-  // Total rows may change after the row viewer panel is opened
-  if (!tooManyRows && rowIdx > totalRows) {
-    setRow(totalRows - 1);
-  }
 
   const handleKeyDown = (e: KeyboardEvent) => {
     if (e.defaultPrevented || isInteractiveTarget(e)) {
@@ -133,12 +136,10 @@ export const RowViewerPanel: React.FC<RowViewerPanelProps> = ({
     }
 
     if (totalRows === 0) {
-      return (
-        <SimpleBanner kind="info" Icon={Info} message="No rows selected" />
-      );
+      return <SimpleBanner kind="info" Icon={Info} message="No results." />;
     }
 
-    if (!rows) {
+    if (current === undefined) {
       return (
         <DelayMount milliseconds={200}>
           <Spinner size="medium" centered={true} />
@@ -146,28 +147,17 @@ export const RowViewerPanel: React.FC<RowViewerPanelProps> = ({
       );
     }
 
-    if (rows.length !== 1) {
+    if (current === null) {
       const message = tooManyRows
         ? "LazyFrame, no data available."
-        : `Expected 1 row, got ${rows.length} rows. Please report the issue.`;
+        : "No row available.";
       return (
         <SimpleBanner kind="warn" Icon={AlertTriangle} message={message} />
       );
     }
 
-    const currentRow = rows[0];
-    if (typeof currentRow !== "object" || currentRow === null) {
-      return (
-        <SimpleBanner
-          kind="warn"
-          Icon={AlertTriangle}
-          message="Row is not an object. Please report the issue."
-        />
-      );
-    }
-
     const rowValues: Record<string, unknown> = {};
-    for (const [columnName, columnValue] of Object.entries(currentRow)) {
+    for (const [columnName, columnValue] of Object.entries(current.row)) {
       if (columnName === SELECT_COLUMN_ID || columnName === INDEX_COLUMN_NAME) {
         continue;
       }
@@ -263,6 +253,7 @@ export const RowViewerPanel: React.FC<RowViewerPanelProps> = ({
               <Checkbox
                 id={checkboxId}
                 checked={isRowSelected}
+                disabled={rowId === undefined}
                 onCheckedChange={toggleRowSelection}
                 className="h-3.5 w-3.5"
               />
@@ -300,14 +291,14 @@ export const RowViewerPanel: React.FC<RowViewerPanelProps> = ({
         <span className="text-xs">
           {tooManyRows
             ? `Row ${rowIdx + 1}`
-            : `Row ${rowIdx + 1} of ${prettifyRowCount(totalRows, locale)}`}
+            : `Row ${Math.min(rowIdx + 1, totalRows)} of ${prettifyRowCount(totalRows, locale)}`}
         </span>
         <Button
           variant="outline"
           size="xs"
           className={buttonStyles}
           onClick={() => setRow(rowIdx + 1)}
-          disabled={!tooManyRows && rowIdx === totalRows - 1}
+          disabled={!tooManyRows && rowIdx >= totalRows - 1}
           aria-label="Next row"
         >
           <ChevronRight />
@@ -321,7 +312,7 @@ export const RowViewerPanel: React.FC<RowViewerPanelProps> = ({
               setRow(totalRows - 1);
             }
           }}
-          disabled={tooManyRows || rowIdx === totalRows - 1}
+          disabled={tooManyRows || rowIdx >= totalRows - 1}
           aria-label="Go to last row"
         >
           <ChevronsRight />

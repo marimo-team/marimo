@@ -1,19 +1,22 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { Provider } from "jotai";
 import { describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { GetRowResult } from "@/plugins/impl/DataTablePlugin";
+import { Deferred } from "@/utils/Deferred";
 import type { FieldTypesWithExternalType } from "../../types";
 import { RowViewerPanel } from "../row-viewer";
 
 const renderWithProviders = (component: React.ReactNode) => {
-  return render(
-    <TooltipProvider>
-      <Provider>{component}</Provider>
-    </TooltipProvider>,
-  );
+  return render(component, {
+    wrapper: ({ children }) => (
+      <TooltipProvider>
+        <Provider>{children}</Provider>
+      </TooltipProvider>
+    ),
+  });
 };
 
 describe("RowExpandedPanel", () => {
@@ -26,9 +29,9 @@ describe("RowExpandedPanel", () => {
         setRowIdx={navigate}
         totalRows={2}
         fieldTypes={[["name", ["string", "string"]]]}
-        getRow={async () => ({ rows: [{ name: "Alice" }] })}
+        getRow={async () => ({ row: { name: "Alice" }, rowId: "0" })}
         isSelectable={true}
-        isRowSelected={false}
+        rowSelection={{}}
         handleRowSelectionChange={select}
       />,
     );
@@ -53,7 +56,7 @@ describe("RowExpandedPanel", () => {
         { name: "Jane", age: 25 },
         { name: "Alice", age: 35 },
       ];
-      return Promise.resolve({ rows: [mockData[rowIdx]] });
+      return Promise.resolve({ row: mockData[rowIdx], rowId: String(rowIdx) });
     });
 
   const mockSetRowIdx = vi.fn();
@@ -67,7 +70,7 @@ describe("RowExpandedPanel", () => {
         fieldTypes={mockFieldTypes}
         getRow={mockGetRow}
         isSelectable={true}
-        isRowSelected={false}
+        rowSelection={{}}
         handleRowSelectionChange={() => {
           // NO-OP
         }}
@@ -86,12 +89,48 @@ describe("RowExpandedPanel", () => {
         setRowIdx={mockSetRowIdx}
         totalRows={1}
         fieldTypes={[["duration", ["string", "timedelta64[us]"]]]}
-        getRow={async () => ({ rows: [{ duration: "NaT" }] })}
+        getRow={async () => ({ row: { duration: "NaT" }, rowId: "0" })}
         isSelectable={false}
-        isRowSelected={false}
+        rowSelection={{}}
       />,
     );
 
     expect(await screen.findByLabelText("Not a Time")).toBeInTheDocument();
+  });
+
+  it("blocks selection while the same position loads a new result or has no row", async () => {
+    const select = vi.fn();
+    const pending = new Deferred<GetRowResult>();
+    const view = (getRow: () => Promise<GetRowResult>) => (
+      <RowViewerPanel
+        rowIdx={0}
+        setRowIdx={mockSetRowIdx}
+        totalRows={1}
+        fieldTypes={mockFieldTypes}
+        getRow={getRow}
+        isSelectable={true}
+        rowSelection={{ "1": true }}
+        handleRowSelectionChange={select}
+      />
+    );
+    const { rerender } = renderWithProviders(
+      view(async () => ({ row: { name: "elm" }, rowId: "1" })),
+    );
+    await screen.findByText("elm");
+    const checkbox = screen.getByLabelText("Select");
+    const position = screen.getByText("Row 1 of 1 row");
+    expect(checkbox).toBeChecked();
+    fireEvent.keyDown(position, { key: " " });
+    expect(select).toHaveBeenCalledOnce();
+    select.mockClear();
+
+    rerender(view(() => pending.promise));
+    expect(checkbox).toBeDisabled();
+    fireEvent.keyDown(position, { key: " " });
+    await act(async () => pending.resolve(null));
+    expect(screen.getByText("No row available.")).toBeInTheDocument();
+    expect(checkbox).toBeDisabled();
+    fireEvent.keyDown(position, { key: " " });
+    expect(select).not.toHaveBeenCalled();
   });
 });

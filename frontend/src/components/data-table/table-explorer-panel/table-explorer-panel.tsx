@@ -5,37 +5,23 @@
 // https://github.com/TanStack/table/issues/5567
 
 import { Fill } from "@marimo-team/react-slotz";
-import type {
-  OnChangeFn,
-  RowSelectionState,
-  Table,
-} from "@tanstack/react-table";
+import type { Table } from "@tanstack/react-table";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { SlotNames } from "@/core/slots/slots";
-import type {
-  GetRowResult,
-  PreviewColumn,
-} from "@/plugins/impl/DataTablePlugin";
+import type { PreviewColumn } from "@/plugins/impl/DataTablePlugin";
 import { cn } from "@/utils/cn";
 import {
   PANEL_TYPES,
   type PanelType,
 } from "../../editor/chrome/panels/context-aware-panel/context-aware-panel";
 import { ColumnExplorerPanel } from "../column-explorer-panel/column-explorer";
-import { RowViewerPanel } from "../row-viewer-panel/row-viewer";
-import type { FieldTypesWithExternalType, TooManyRows } from "../types";
+import {
+  RowViewerPanel,
+  type RowViewerPanelProps,
+} from "../row-viewer-panel/row-viewer";
 
-export interface TableExplorerPanelProps<TData> {
-  // Row viewer props
-  rowIdx: number;
-  setRowIdx: (rowIdx: number) => void;
-  totalRows: number | TooManyRows;
-  fieldTypes: FieldTypesWithExternalType | undefined | null;
-  getRow: (rowIdx: number) => Promise<GetRowResult>;
-  isSelectable: boolean;
-  isRowSelected: boolean;
-  handleRowSelectionChange?: OnChangeFn<RowSelectionState>;
+export interface TableExplorerPanelProps<TData> extends RowViewerPanelProps {
   // Column explorer props
   previewColumn?: PreviewColumn;
   totalColumns: number;
@@ -62,7 +48,7 @@ export function TableExplorerPanel<TData>({
   fieldTypes,
   getRow,
   isSelectable,
-  isRowSelected,
+  rowSelection,
   handleRowSelectionChange,
   // Column explorer
   previewColumn,
@@ -86,7 +72,7 @@ export function TableExplorerPanel<TData>({
       fieldTypes={fieldTypes}
       getRow={getRow}
       isSelectable={isSelectable}
-      isRowSelected={isRowSelected}
+      rowSelection={rowSelection}
       handleRowSelectionChange={handleRowSelectionChange}
     />
   );

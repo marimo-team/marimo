@@ -123,6 +123,10 @@ export function getStableRowId<TData>(row: TData): string | undefined {
   }
 }
 
+export function getTableRowId(row: unknown, resultIndex: number): string {
+  return getStableRowId(row) ?? String(resultIndex);
+}
+
 /**
  * Calculate which page a given row index should be on.
  *
