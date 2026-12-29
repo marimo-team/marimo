@@ -23,6 +23,78 @@ export const LAYOUT_OMIT_KEYS: (keyof Plotly.Layout)[] = [
   "yaxis",
 ];
 
+const SCENE_KEY_PATTERN = /^scene\d*$/;
+
+const GL3D_TRACE_TYPES = new Set([
+  "cone",
+  "isosurface",
+  "mesh3d",
+  "scatter3d",
+  "streamtube",
+  "surface",
+  "volume",
+]);
+
+export function isSceneLayoutKey(key: string): boolean {
+  return SCENE_KEY_PATTERN.test(key);
+}
+
+function getSceneTraceTypes(figure: Figure): Map<string, string[]> {
+  const scenes = new Map<string, string[]>();
+  for (const trace of figure.data) {
+    const type = trace.type ?? "scatter";
+    if (!GL3D_TRACE_TYPES.has(type)) {
+      continue;
+    }
+    const rawScene = (trace as { scene?: unknown }).scene;
+    const sceneKey =
+      typeof rawScene === "string" && isSceneLayoutKey(rawScene)
+        ? rawScene
+        : "scene";
+    const list = scenes.get(sceneKey);
+    if (list) {
+      list.push(type);
+    } else {
+      scenes.set(sceneKey, [type]);
+    }
+  }
+  return scenes;
+}
+
+function applySceneRevisions(
+  layout: Partial<Plotly.Layout>,
+  globalRevision: number,
+  sceneRevisions: Map<string, number>,
+): Partial<Plotly.Layout> {
+  const effectiveGlobal =
+    layout.uirevision === undefined ? globalRevision : layout.uirevision;
+  const result: Record<string, unknown> =
+    layout.uirevision === undefined
+      ? { ...layout, uirevision: effectiveGlobal }
+      : { ...layout };
+
+  if (!effectiveGlobal || sceneRevisions.size === 0) {
+    return result as Partial<Plotly.Layout>;
+  }
+
+  for (const [sceneKey, sceneRev] of sceneRevisions) {
+    const existing = result[sceneKey];
+    const sceneObj =
+      existing && typeof existing === "object"
+        ? (existing as Record<string, unknown>)
+        : undefined;
+    if (sceneObj?.uirevision !== undefined) {
+      continue;
+    }
+    result[sceneKey] = {
+      ...sceneObj,
+      uirevision: `${String(effectiveGlobal)}:${sceneRev}`,
+    };
+  }
+
+  return result as Partial<Plotly.Layout>;
+}
+
 /**
  * Creates the initial layout for a Plotly figure with sensible defaults.
  */
@@ -147,12 +219,21 @@ export function usePlotlyLayout({
   });
 
   const previousFigure = useRef(originalFigure);
+  // Stable truthy uirevision (must not be 0, which Plotly treats as falsy)
+  // lets Plot preserve live 3D WebGL scene cameras; per-scene revisions allow
+  // resetting one scene when its 3D traces or Python scene config change.
+  const uiRevisionRef = useRef(1);
+  const sceneRevisionsRef = useRef<Map<string, number>>(new Map());
 
   const [layout, setLayout] = useState<Partial<Plotly.Layout>>(() => {
-    return {
-      ...createInitialLayout(figure),
-      ...Objects.pick(initialValue ?? {}, PERSISTED_LAYOUT_KEYS),
-    };
+    return applySceneRevisions(
+      {
+        ...createInitialLayout(figure),
+        ...Objects.pick(initialValue ?? {}, PERSISTED_LAYOUT_KEYS),
+      },
+      uiRevisionRef.current,
+      sceneRevisionsRef.current,
+    );
   });
 
   // Update figure and layout when originalFigure changes
@@ -164,22 +245,66 @@ export function usePlotlyLayout({
     previousFigure.current = originalFigure;
     const nextFigure = structuredClone(originalFigure);
     setFigure(nextFigure);
-    // Start with the new figure's layout, then only preserve user-interaction
-    // values (dragmode, xaxis, yaxis) from the previous layout.
-    // We don't want to preserve other properties like `shapes` from the previous
-    // layout, as they should be fully controlled by the figure prop.
-    // When trace types change, axis settings are reset to avoid distortion (#5898).
+
+    const prevScenes = getSceneTraceTypes(previous);
+    const nextScenes = getSceneTraceTypes(nextFigure);
+    const prevLayoutRecord = previous.layout as Record<string, unknown>;
+    const nextLayoutRecord = nextFigure.layout as Record<string, unknown>;
+    const sceneKeys = new Set([
+      ...prevScenes.keys(),
+      ...nextScenes.keys(),
+      ...Object.keys(prevLayoutRecord).filter(isSceneLayoutKey),
+      ...Object.keys(nextLayoutRecord).filter(isSceneLayoutKey),
+    ]);
+
+    for (const sceneKey of sceneKeys) {
+      if (!nextScenes.has(sceneKey) && !(sceneKey in nextLayoutRecord)) {
+        sceneRevisionsRef.current.delete(sceneKey);
+        continue;
+      }
+      const tracesChanged = !isEqual(
+        prevScenes.get(sceneKey),
+        nextScenes.get(sceneKey),
+      );
+      const specChanged = !isEqual(
+        prevLayoutRecord[sceneKey],
+        nextLayoutRecord[sceneKey],
+      );
+      if (tracesChanged || specChanged) {
+        sceneRevisionsRef.current.set(
+          sceneKey,
+          (sceneRevisionsRef.current.get(sceneKey) ?? 1) + 1,
+        );
+      }
+    }
+
+    const globalRevision = uiRevisionRef.current;
+    const sceneRevisions = new Map(sceneRevisionsRef.current);
+
     setLayout((prev) => {
-      const layout = computeLayoutOnFigureChange(nextFigure, previous, prev);
+      const updated = computeLayoutOnFigureChange(nextFigure, previous, prev);
       // Plotly mutates rendered axes during zoom. Compare against the input spec.
-      return computeLayoutUpdate(nextFigure.layout, previous.layout, layout);
+      const merged = computeLayoutUpdate(
+        nextFigure.layout,
+        previous.layout,
+        updated,
+      );
+      return applySceneRevisions(merged, globalRevision, sceneRevisions);
     });
   }, [originalFigure]);
 
   const handleReset = () => {
+    uiRevisionRef.current += 1;
+    sceneRevisionsRef.current.clear();
     const nextFigure = structuredClone(originalFigure);
     setFigure(nextFigure);
-    setLayout(createInitialLayout(nextFigure));
+    setLayout(
+      applySceneRevisions(
+        createInitialLayout(nextFigure),
+        uiRevisionRef.current,
+        sceneRevisionsRef.current,
+      ),
+    );
   };
 
   return {

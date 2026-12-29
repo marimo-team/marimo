@@ -1,6 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import type * as Plotly from "plotly.js";
 import { assert, describe, expect, it, vi } from "vitest";
 import type { Figure } from "../Plot";
@@ -215,7 +215,9 @@ describe("computeLayoutUpdate", () => {
 
 describe("usePlotlyLayout", () => {
   it("keeps zoom across a figure refresh", () => {
-    const originalFigure = createFigure({ xaxis: { range: [0, 10] } });
+    const originalFigure = createFigure({
+      xaxis: { title: { text: "Time" }, range: [0, 10] },
+    });
     const { result, rerender } = renderHook(usePlotlyLayout, {
       initialProps: { originalFigure },
     });
@@ -228,11 +230,82 @@ describe("usePlotlyLayout", () => {
       originalFigure: structuredClone(originalFigure),
     });
     expect(result.current.layout.xaxis?.range).toEqual([2, 5]);
+    expect(result.current.layout.xaxis?.title).toEqual({ text: "Time" });
 
     rerender({
       originalFigure: createFigure({ xaxis: { range: [10, 20] } }),
     });
     expect(result.current.layout.xaxis?.range).toEqual([10, 20]);
+  });
+
+  it("manages per-scene uirevision across 3D refreshes, mixed 2D/3D, multi-scene, reset, and explicit Python uirevision (#5530)", () => {
+    const surface1 = { type: "surface" } as Plotly.Data;
+    const surface2 = { type: "surface", scene: "scene2" } as Plotly.Data;
+    const { result, rerender } = renderHook(usePlotlyLayout, {
+      initialProps: { originalFigure: createFigure({}, [surface1, surface2]) },
+    });
+
+    const initialRev = result.current.layout.uirevision;
+    expect(initialRev).toBeTruthy();
+
+    // Compatible refresh + adding a 2D trace keeps both 3D scenes untouched.
+    rerender({
+      originalFigure: createFigure({ title: { text: "Updated" } }, [
+        surface1,
+        surface2,
+        { type: "scatter" } as Plotly.Data,
+      ]),
+    });
+    expect(result.current.layout.uirevision).toBe(initialRev);
+    expect(result.current.layout.scene).toBeUndefined();
+    expect(
+      (result.current.layout as Record<string, unknown>).scene2,
+    ).toBeUndefined();
+
+    // Changing only scene2's 3D trace type bumps only scene2.uirevision.
+    const scatter3d2 = { type: "scatter3d", scene: "scene2" } as Plotly.Data;
+    rerender({
+      originalFigure: createFigure({}, [surface1, scatter3d2]),
+    });
+    expect(result.current.layout.uirevision).toBe(initialRev);
+    expect(result.current.layout.scene).toBeUndefined();
+    const scene2AfterTraceChange = (
+      result.current.layout as Record<string, { uirevision?: unknown }>
+    ).scene2?.uirevision;
+    expect(scene2AfterTraceChange).toBeTruthy();
+
+    // Programmatic Python camera change on scene1 bumps scene1 without touching scene2.
+    const pythonCamera = { eye: { x: 0, y: 0, z: 3 } };
+    rerender({
+      originalFigure: createFigure({ scene: { camera: pythonCamera } }, [
+        surface1,
+        scatter3d2,
+      ]),
+    });
+    expect(result.current.layout.scene?.camera).toEqual(pythonCamera);
+    expect(result.current.layout.scene?.uirevision).toBeTruthy();
+    expect(
+      (result.current.layout as Record<string, { uirevision?: unknown }>).scene2
+        ?.uirevision,
+    ).toBe(scene2AfterTraceChange);
+
+    // Reset bumps global uirevision and clears per-scene overrides.
+    act(() => {
+      result.current.handleReset();
+    });
+    expect(result.current.layout.uirevision).not.toBe(initialRev);
+
+    // Explicit Python uirevision (truthy and falsy opt-out) takes precedence.
+    rerender({
+      originalFigure: createFigure({ uirevision: true }, [surface1]),
+    });
+    expect(result.current.layout.uirevision).toBe(true);
+
+    rerender({
+      originalFigure: createFigure({ uirevision: false }, [surface1]),
+    });
+    expect(result.current.layout.uirevision).toBe(false);
+    expect(result.current.layout.scene?.uirevision).toBeUndefined();
   });
 
   it("restores zoom and drag mode while taking selection overlays from the figure", () => {

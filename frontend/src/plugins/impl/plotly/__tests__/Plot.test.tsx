@@ -8,7 +8,14 @@ import { type Figure, Plot } from "../Plot";
 import { PlotlyComponent } from "../PlotlyPlugin";
 
 const plotly = vi.hoisted(() => ({
-  react: vi.fn<(el: HTMLElement, data: Figure["data"]) => Promise<void>>(),
+  react:
+    vi.fn<
+      (
+        el: HTMLElement,
+        data: Figure["data"],
+        layout: Figure["layout"],
+      ) => Promise<void>
+    >(),
   redraw: vi.fn().mockResolvedValue(undefined),
   purge: vi.fn(),
 }));
@@ -75,5 +82,91 @@ describe("Plot", () => {
     view.unmount();
     await act(() => renderDone.resolve());
     expect(plotly.redraw).not.toHaveBeenCalled();
+  });
+
+  it("preserves live 3D scene cameras per scene on truthy matching uirevision and respects A->B->A and falsy opt-out (#5530)", async () => {
+    const liveCamera = { eye: { x: 2.1, y: 1.4, z: 0.7 } };
+    const liveCamera2 = { eye: { x: 0.4, y: 0.9, z: 2.2 } };
+    plotly.react.mockImplementation((el) => {
+      Object.assign(el, {
+        _fullLayout: {
+          scene: { dragmode: "pan", _scene: { getCamera: () => liveCamera } },
+          scene2: { _scene: { getCamera: () => liveCamera2 } },
+        },
+      });
+      return Promise.resolve();
+    });
+
+    const view = render(
+      <Plot data={[]} layout={{ uirevision: 1 }} mathJaxReady={true} />,
+    );
+    // Same truthy uirevision preserves both scenes and keeps figure scene props.
+    await act(async () => {
+      view.rerender(
+        <Plot
+          data={[]}
+          layout={{
+            uirevision: 1,
+            scene: { xaxis: { title: { text: "X" } } },
+          }}
+          mathJaxReady={true}
+        />,
+      );
+    });
+    const preserved = plotly.react.mock.calls.at(-1)?.[2];
+    expect(preserved?.scene?.camera).toEqual(liveCamera);
+    expect(preserved?.scene?.dragmode).toBe("pan");
+    expect(preserved?.scene?.xaxis).toEqual({ title: { text: "X" } });
+    expect((preserved as Record<string, unknown>).scene2).toEqual({
+      camera: liveCamera2,
+    });
+
+    // Per-scene uirevision bump resets only scene2 while preserving scene.
+    await act(async () => {
+      view.rerender(
+        <Plot
+          data={[]}
+          layout={
+            {
+              uirevision: 1,
+              scene2: { uirevision: "1:2" },
+            } as Figure["layout"]
+          }
+          mathJaxReady={true}
+        />,
+      );
+    });
+    const isolated = plotly.react.mock.calls.at(-1)?.[2];
+    expect(isolated?.scene?.camera).toEqual(liveCamera);
+    expect(
+      (isolated as Record<string, { camera?: unknown }>).scene2?.camera,
+    ).toBeUndefined();
+
+    // A -> B -> A global uirevision transition resets on B and does not resurrect on A.
+    await act(async () => {
+      view.rerender(
+        <Plot data={[]} layout={{ uirevision: "B" }} mathJaxReady={true} />,
+      );
+    });
+    expect(plotly.react.mock.calls.at(-1)?.[2]?.scene).toBeUndefined();
+    await act(async () => {
+      view.rerender(
+        <Plot data={[]} layout={{ uirevision: 1 }} mathJaxReady={true} />,
+      );
+    });
+    expect(plotly.react.mock.calls.at(-1)?.[2]?.scene).toBeUndefined();
+
+    // Falsy uirevision opts out even when unchanged between renders.
+    await act(async () => {
+      view.rerender(
+        <Plot data={[]} layout={{ uirevision: false }} mathJaxReady={true} />,
+      );
+    });
+    await act(async () => {
+      view.rerender(
+        <Plot data={[]} layout={{ uirevision: false }} mathJaxReady={true} />,
+      );
+    });
+    expect(plotly.react.mock.calls.at(-1)?.[2]?.scene).toBeUndefined();
   });
 });
