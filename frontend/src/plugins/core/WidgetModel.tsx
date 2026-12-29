@@ -1,5 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import type { WidgetRpcs } from "@marimo-team/client";
 import type { JsonValue, ModelId } from "@marimo-team/client/protocol";
 import { type ReactNode, useEffect } from "react";
 import type { z } from "zod";
@@ -20,15 +21,15 @@ export function getWidgetModelId(host: HTMLElement): ModelId | undefined {
   return isStaticNotebook() ? undefined : host.parentElement?.dataset.modelId;
 }
 
-interface Props<Config, Value extends JsonValue> {
-  contract: ModelContract<Config, State<Value>>;
+interface Props<Config, Value extends JsonValue, Rpcs extends WidgetRpcs> {
+  contract: ModelContract<Config, State<Value>, Rpcs>;
   id: ModelId;
   plugin: Pick<IPluginProps<Value, unknown>, "host" | "value" | "setValue">;
   fallback: ReactNode;
   children: (
     model: Pick<
-      ReadyWidgetModel<Config, State<Value>>,
-      "config" | "writable"
+      ReadyWidgetModel<Config, State<Value>, Rpcs>,
+      "config" | "writable" | "rpcs"
     > & {
       value: Value;
       setValue: (value: Value) => void;
@@ -36,13 +37,11 @@ interface Props<Config, Value extends JsonValue> {
   ) => ReactNode;
 }
 
-export function WidgetModel<Config, Value extends JsonValue>({
-  contract,
-  id,
-  plugin,
-  fallback,
-  children,
-}: Props<Config, Value>) {
+export function WidgetModel<
+  Config,
+  Value extends JsonValue,
+  Rpcs extends WidgetRpcs = Record<never, never>,
+>({ contract, id, plugin, fallback, children }: Props<Config, Value, Rpcs>) {
   const model = useWidgetModel(contract, id);
   const { host } = plugin;
   const isClone = host.parentElement?.hasAttribute("data-model-clone");
@@ -66,6 +65,7 @@ export function WidgetModel<Config, Value extends JsonValue>({
       return children({
         config: model.config,
         writable: model.writable,
+        rpcs: model.rpcs,
         value: isClone ? plugin.value : model.state.value,
         setValue: isClone
           ? plugin.setValue

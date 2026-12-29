@@ -49,7 +49,7 @@ from marimo._utils.narwhals_utils import (
 )
 
 if TYPE_CHECKING:
-    from marimo._plugins.ui._impl.table import SortArgs
+    from marimo._plugins.ui._contracts.table import SortArgs
     from marimo._utils.narwhals_utils import FrameSchema
 
 LOGGER = _loggers.marimo_logger()

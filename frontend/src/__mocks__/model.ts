@@ -47,6 +47,7 @@ export function mockModel(model: Model, store = createStore()) {
 
   return {
     id: model.id,
+    replica,
     session,
     stop: () => {
       lifetime.abort();

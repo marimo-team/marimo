@@ -22,7 +22,7 @@ from marimo._plugins.ui._impl.tables.format import (
 if TYPE_CHECKING:
     from typing import TypeGuard
 
-    from marimo._plugins.ui._impl.table import SortArgs
+    from marimo._plugins.ui._contracts.table import SortArgs
 from marimo._plugins.ui._impl.tables.pandas_table import (
     PandasTableManagerFactory,
 )

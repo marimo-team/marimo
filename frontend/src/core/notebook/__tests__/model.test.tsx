@@ -1,5 +1,9 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import {
+  Table,
+  type SearchTableResponseOutput,
+} from "@marimo-team/client/widgets";
 import { act, renderHook } from "@testing-library/react";
 import { Provider } from "jotai";
 import { expect, expectTypeOf, it, vi } from "vitest";
@@ -31,6 +35,99 @@ function renderCounter(store: JotaiStore) {
     },
   );
 }
+
+it("binds stable RPCs to the live model independently of writes", async () => {
+  const contract = { ...Counter, rpcs: Table.rpcs };
+  const { store, send, reply, replica, publish, reset } = mockModel(counter);
+  const { result } = renderHook(() => useWidgetModel(contract, counter.id), {
+    wrapper: ({ children }) => <Provider store={store}>{children}</Provider>,
+  });
+  if (result.current.status !== "ready") {
+    throw new Error("Expected a ready model");
+  }
+  const { search } = result.current.rpcs;
+  const args = { page_number: 0, page_size: 5 };
+  await expect(search(args)).rejects.toThrow("unavailable");
+  expect(send).not.toHaveBeenCalled();
+
+  act(() => {
+    store.set(replica.notebookAtom, {
+      ...store.get(replica.notebookAtom)!,
+      operations: ["model.call"],
+    });
+    publish({ count: 1, label: "Updated" });
+  });
+  expect(result.current.writable).toBe(false);
+  expect(result.current.rpcs.search).toBe(search);
+  reply.resolve({ status: 200, body: { data: "[]", total_rows: 0 } });
+  const page = await search(args);
+  expectTypeOf(page).toEqualTypeOf<SearchTableResponseOutput>();
+  expect(page.total_rows).toBe(0);
+  expect(send.mock.calls[0][0]).toMatchObject({
+    operation: "model.call",
+    params: { model_id: counter.id, function: "search" },
+    body: args,
+  });
+  act(reset);
+  await expect(search(args)).rejects.toThrow("unavailable");
+  expect(send).toHaveBeenCalledOnce();
+});
+
+it("reuses a widget's RPC binding when another record changes", async () => {
+  const parse = vi.fn((config: { max: number }) => config);
+  const contract = {
+    ...Counter,
+    config: Counter.config.transform(parse),
+    rpcs: Table.rpcs,
+  };
+  const { store, replica, send, reply, session, publish } = mockModel(counter);
+  store.set(replica.notebookAtom, {
+    ...store.get(replica.notebookAtom)!,
+    operations: ["model.call"],
+  });
+  const page = { status: 200, body: { data: "[]", total_rows: 0 } };
+  reply.resolve(page);
+  send.mockResolvedValue(page);
+  const { search } = session.rpcs(counter.id, contract);
+  const args = { page_number: 0, page_size: 1 };
+  await search(args);
+  store.set(replica.modelsAtom, (records) =>
+    new Map(records).set("other", { ...counter, id: "other" }),
+  );
+  await search(args);
+  expect(parse).toHaveBeenCalledOnce();
+  publish({ count: 1, label: "Updated" });
+  await search(args);
+  expect(parse).toHaveBeenCalledTimes(2);
+});
+
+it("cancels typed RPCs when the caller or session stops", async () => {
+  const contract = { ...Counter, rpcs: Table.rpcs };
+  const { store, replica, send, stop, reply } = mockModel(counter);
+  send.mockReturnValue(reply.promise);
+  store.set(replica.notebookAtom, {
+    ...store.get(replica.notebookAtom)!,
+    operations: ["model.call"],
+  });
+  const { result } = renderHook(() => useWidgetModel(contract, counter.id), {
+    wrapper: ({ children }) => <Provider store={store}>{children}</Provider>,
+  });
+  if (result.current.status !== "ready") {
+    throw new Error("Expected a ready model");
+  }
+  const { search } = result.current.rpcs;
+  const args = { page_number: 0, page_size: 5 };
+  const caller = new AbortController();
+  const pending = search(args, { signal: caller.signal });
+  caller.abort();
+  await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+
+  const second = search(args);
+  act(stop);
+  await expect(second).rejects.toMatchObject({ name: "AbortError" });
+  await expect(search(args)).rejects.toThrow("unavailable");
+  expect(send).toHaveBeenCalledTimes(2);
+});
 
 it("shares a draft across mounts and drops it when the session ends", async () => {
   const first = mockModel(counter);

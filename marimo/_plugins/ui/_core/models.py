@@ -90,6 +90,9 @@ class WidgetModels:
         if element is None:
             return
         self._live[model_id] = element
+        # A cell rerun can reuse the object ID while the old model is live.
+        for function in element._rpc_functions:
+            get_context().function_registry.register(model_id, function)
         broadcast_notification(
             ModelPublishedNotification(
                 model=protocol.Model(
@@ -128,9 +131,16 @@ class WidgetModels:
             elif id(element) in bound or model_id in visible:
                 self._publish(model_id)
             elif self._live.pop(model_id, None) is not None:
+                ctx.function_registry.delete(model_id)
                 broadcast_notification(
                     ModelRemovedNotification(model_id=model_id)
                 )
+
+    def declares(self, model_id: protocol.ModelId, name: str) -> bool:
+        return (
+            model_id in self._live
+            and name in self._known[model_id].contract.rpcs
+        )
 
     def post(
         self, element: UIElement[Any, Any], content: protocol.JsonValue

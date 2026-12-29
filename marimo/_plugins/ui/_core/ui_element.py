@@ -268,7 +268,10 @@ class UIElement(Html, Generic[S, T]):
                 # we weren't asked to override the UI element's value
                 pass
 
-            for function in functions:
+            self._rpc_functions = (
+                self._contract.bind(self) if self._contract is not None else ()
+            )
+            for function in (*functions, *self._rpc_functions):
                 self._ctx.function_registry.register(
                     namespace=self._id, function=function
                 )
