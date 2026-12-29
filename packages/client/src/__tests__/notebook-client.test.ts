@@ -11,6 +11,7 @@ import {
 import type { ExtensionId, OperationsBelow, ProblemOf } from "../request.ts";
 import * as Protocol from "../protocol.ts";
 import {
+  AnyWidget,
   Chat,
   type ChatEvent,
   type ChatState,
@@ -182,6 +183,13 @@ describe("NotebookClient.model", () => {
     const result = await table.rpcs.search(args);
     expect(result.total_rows).toBe(0);
     expect(await sent().json()).toEqual(args);
+  });
+
+  it("preserves open trait and message payloads", () => {
+    const traits = { count: 7, palette: { accent: "orange" } };
+    expect(AnyWidget.state.parse(traits)).toEqual(traits);
+    const message = { action: "zoom", extent: [10, 50] };
+    expect(AnyWidget.messages.parse(message)).toEqual(message);
   });
 
   it("validates search arguments and the private response", async () => {

@@ -181,6 +181,40 @@ if (event.event === "model" && event.data.model.contract === Slider.id) {
 `slider.state` holds the original snapshot. Read the confirmed value from
 the patch result.
 
+## Synchronize an AnyWidget (experimental)
+
+Each comm has one `anywidget.v1` record. A raw widget and its
+`mo.ui.anywidget` wrapper share the same ID. Child comms have separate IDs.
+The widget defines its own trait names. Use `writeModel` for a partial
+trait update and `sendModelMessage` for a custom message.
+
+For example, a drawing widget declares a binary `pixels` trait and handles
+a `draw` message. Check that the notebook supports `model.write` and
+`model.send` before using these operations.
+
+```ts
+import { AnyWidget } from "@marimo-team/client/widgets";
+
+if (record.contract === AnyWidget.id) {
+  const result = await notebook.writeModel(record.id, {
+    state: {},
+    buffers: ["AQID"],
+    buffer_paths: [["pixels"]],
+  });
+  if (result.ok) {
+    await notebook.sendModelMessage(record.id, {
+      content: { action: "draw" },
+    });
+  }
+}
+```
+
+Wait for write confirmation before sending a message that depends on the
+new traits. A successful send acknowledges queue admission. Python can
+reply through `model.posted`. Fresh snapshots contain confirmed traits
+and omit past messages. See the [binary field rules](../../protocols/host/experimental/model/spec.md)
+for how to replace a trait and its buffers.
+
 ## Call a widget function (experimental)
 
 If the notebook supports `model.call`, use the functions that the widget
