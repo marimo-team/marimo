@@ -75,6 +75,10 @@ class FakeSession:
         self.commands.append(request)
         self.submitted.set()
 
+    def enqueue_model_message(self, request: Any) -> bool:
+        self.put_control_request(request, from_consumer_id=None)
+        return True
+
     def try_interrupt(self) -> None:
         self.interrupts += 1
 

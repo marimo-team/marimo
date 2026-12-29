@@ -12,7 +12,6 @@ from marimo._plugins.ui._core.ui_element import UIElement
 from marimo._plugins.ui._impl.anywidget.init import WIDGET_COMM_MANAGER
 from marimo._plugins.ui._impl.comm import MarimoComm
 from marimo._plugins.ui._impl.from_anywidget import (
-    WeakCache,
     anywidget,
     from_anywidget,
     get_anywidget_state,
@@ -60,6 +59,33 @@ if HAS_DEPS:
 
 @pytest.mark.skipif(not HAS_DEPS, reason="optional dependencies not installed")
 class TestAnywidget:
+    @staticmethod
+    @pytest.mark.parametrize(
+        "custom_id", ["counter", "group/counter", ".", ".."]
+    )
+    async def test_custom_model_id(
+        k: Kernel, exec_req: ExecReqProvider, custom_id: str
+    ) -> None:
+        await k.run(
+            [
+                exec_req.get(
+                    "import anywidget, marimo as mo\n"
+                    "class Counter(anywidget.AnyWidget):\n"
+                    "    _esm = 'export default {}'\n"
+                    f"widget = Counter(model_id={custom_id!r})\n"
+                    "wrapped = mo.ui.anywidget(widget)"
+                )
+            ]
+        )
+        widget = k.globals["widget"]
+        model_id = widget.model_id
+        assert model_id == widget.comm.comm_id
+        assert model_id in k.globals["wrapped"].text
+        if custom_id == "counter":
+            assert model_id == custom_id
+        else:
+            assert model_id != custom_id
+
     @staticmethod
     async def test_instances(k: Kernel, exec_req: ExecReqProvider) -> None:
         import anywidget as _anywidget
@@ -266,13 +292,17 @@ x = as_marimo_element.count
         assert isinstance(wrapped._initial_value_frontend["model_id"], str)
 
     @staticmethod
+    @pytest.mark.parametrize("raw_first", [True, False])
     async def test_frontend_changes(
-        k: Kernel, exec_req: ExecReqProvider
+        k: Kernel, exec_req: ExecReqProvider, raw_first: bool
     ) -> None:
+        display = "mo.hstack([raw])"
+        wrap = "w = mo.ui.anywidget(raw)"
+        first, second = (display, wrap) if raw_first else (wrap, display)
         await k.run(
             [
                 exec_req.get(
-                    """
+                    f"""
     import marimo as mo
     import traitlets
     import anywidget as _anywidget
@@ -281,7 +311,9 @@ x = as_marimo_element.count
         _esm = ""
         value = traitlets.Int(0).tag(sync=True)
 
-    w = mo.ui.anywidget(TestWidget())
+    raw = TestWidget()
+    {first}
+    {second}
             """
                 )
             ]
@@ -289,15 +321,18 @@ x = as_marimo_element.count
 
         ui_element = k.globals["w"]
         assert ui_element.value == {"value": 0}
-
-        # Simulate a change from the frontend
-        await k.set_ui_element_value(
-            UpdateUIElementCommand.from_ids_and_values(
-                [(ui_element._id, {"value": 42})]
-            ),
-            notify_frontend=False,
+        comm = ui_element.widget.comm
+        assert isinstance(comm, MarimoComm)
+        assert comm.ui_element_id == ui_element._id
+        await k.handle_message(
+            ModelCommand(
+                model_id=comm.comm_id,
+                message=ModelUpdateMessage(
+                    state={"value": 42}, buffer_paths=[]
+                ),
+                buffers=[],
+            )
         )
-
         assert ui_element.value == {"value": 42}
         assert ui_element.widget.value == 42
 
@@ -532,36 +567,18 @@ x = as_marimo_element.count
         assert wrapped is from_anywidget(widget)
 
     @staticmethod
-    def test_WeakCache() -> None:
-        class TestWidget:
-            pass
-
-        class TestWrapper:
-            def __init__(self, obj):
-                self.obj = weakref.ref(obj)
-
-        widget1 = TestWidget()
-        widget2 = TestWidget()
-        wrapped1 = TestWrapper(widget1)
-        wrapped2 = TestWrapper(widget2)
-
-        _cache: WeakCache[TestWidget, TestWrapper] = WeakCache()
-
-        assert _cache.get(widget1) is None
-        assert _cache.get(widget2) is None
-        assert _cache.get(TestWidget()) is None
-
-        _cache.add(widget1, wrapped1)
-        _cache.add(widget2, wrapped2)
-
-        assert _cache.get(widget1) is wrapped1
-        assert _cache.get(widget2) is wrapped2
-
-        old_len = len(_cache)
-        del widget1
+    def test_raw_view_lives_with_its_comm() -> None:
+        widget = CounterWidget()
+        wrapper = from_anywidget(widget)
+        widget_ref, wrapper_ref = weakref.ref(widget), weakref.ref(wrapper)
+        del wrapper
         gc.collect()
-
-        assert len(_cache) == old_len - 1
+        assert wrapper_ref() is from_anywidget(widget)
+        widget.close()
+        del widget
+        gc.collect()
+        assert widget_ref() is None
+        assert wrapper_ref() is None
 
     @staticmethod
     async def test_get_anywidget_state() -> None:

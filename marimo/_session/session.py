@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from queue import Full
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -438,6 +439,20 @@ class SessionImpl(Session):
         return consumer_can(
             self.room.get_capabilities(consumer), type(request)
         )
+
+    def enqueue_model_message(
+        self, request: commands.SendModelCommand
+    ) -> bool:
+        # The event bus isolates listener errors, including a failed queue put.
+        # Transient messages need an admission receipt and have no replay state.
+        extension = self.extensions.get(QueueExtension)
+        if extension is None or self._closed:
+            return False
+        try:
+            extension.queue_manager.put_control_request(request)
+        except (Full, asyncio.QueueFull):
+            return False
+        return True
 
     def reply_input(self, reply: InputReply) -> None:
         queue = self.extensions.get(QueueExtension)

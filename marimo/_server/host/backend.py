@@ -4,20 +4,23 @@
 from __future__ import annotations
 
 import asyncio
+from base64 import b64decode
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, cast
 
 from marimo import _loggers
 from marimo._core import backend as be, protocol
-from marimo._core.errors import Conflict
+from marimo._core.errors import Conflict, Invalid
 from marimo._messaging.input import InputReply
 from marimo._messaging.notification import (
+    ModelLifecycleNotification,
     NotebookDocumentTransactionNotification,
     StartupProgressNotification,
     VariableValuesNotification,
 )
 from marimo._messaging.serde import deserialize_kernel_message
+from marimo._plugins.ui._contracts.anywidget import ANYWIDGET_CONTRACT
 from marimo._runtime.commands import (
     CallModelCommand,
     CancelRunCommand,
@@ -25,6 +28,7 @@ from marimo._runtime.commands import (
     ExecuteCellsCommand,
     ExecuteScratchpadCommand,
     HTTPRequest,
+    SendModelCommand,
     WriteModelCommand,
 )
 from marimo._server.host.events import notification_event
@@ -37,10 +41,10 @@ from marimo._server.host.translate import (
 )
 from marimo._server.scratchpad import snapshot_for_scratchpad
 from marimo._session.consumer import SessionConsumer
-from marimo._session.model import ConnectionState
+from marimo._session.model import ConnectionState, SessionMode
 from marimo._session.requests import InstantiateNotebookRequest
 from marimo._session.types import KernelState
-from marimo._types.ids import CellId_t, ConsumerId, SessionId
+from marimo._types.ids import CellId_t, ConsumerId, SessionId, WidgetModelId
 from marimo._version import __version__
 
 if TYPE_CHECKING:
@@ -415,10 +419,54 @@ class SessionBackend(SessionConsumer):
                 write_id=write.id,
                 model_id=write.model_id,
                 state=write.state,
+                buffers=[b64decode(b, validate=True) for b in write.buffers],
+                buffer_paths=[list(path) for path in write.buffer_paths],
                 request=cast(HTTPRequest | None, write.request),
             )
         )
         self._translators.expect_write(write)
+
+    async def enqueue_model_message(
+        self,
+        model_id: protocol.ModelId,
+        message: protocol.ModelSendRequest,
+        *,
+        contract: str,
+        request_id: str,
+        request: be.RequestInfo | None,
+    ) -> bool:
+        del request_id  # The request ends at queue admission.
+        if contract != ANYWIDGET_CONTRACT.id:
+            raise Invalid("This model does not accept messages")
+        session = self.session
+        if session is None:
+            return False
+        models = session.session_view.model_states
+        widget_id = WidgetModelId(model_id)
+        target = models.get(widget_id)
+        if target is None:
+            return False
+        turn = self._handover.take()
+        try:
+            await turn.wait()
+            if (
+                self.session is not session
+                or models.get(widget_id) is not target
+            ):
+                return False
+            return session.enqueue_model_message(
+                SendModelCommand(
+                    model_id=model_id,
+                    content=message.content,
+                    buffers=[
+                        b64decode(b, validate=True)
+                        for b in message.buffers or ()
+                    ],
+                    request=cast(HTTPRequest | None, request),
+                )
+            )
+        finally:
+            self._handover.finish(turn)
 
     def call_model(self, call: be.ModelCall) -> None:
         if self.session is None:
@@ -526,6 +574,10 @@ class SessionBackend(SessionConsumer):
             if self._session_attached is not None:
                 self._session_attached(kernel.runtime_id, session)
             self._observe(be.Running(kernel.runtime_id, __version__))
+            if self._manager.mode is SessionMode.EDIT:
+                # An adopted session can already have open comms.
+                for state in session.session_view.model_states.values():
+                    self._handle_notification(state.to_notification())
 
     def on_detach(self) -> None:
         """Report session closure and release any waiting run."""
@@ -546,6 +598,7 @@ class SessionBackend(SessionConsumer):
         for run in list(self._runs.values()):
             if run.task is not None:
                 run.task.cancel()
+        self._handover.reset()
         self._translators.clear()
         self._observe(report)
 
@@ -555,14 +608,17 @@ class SessionBackend(SessionConsumer):
         )
 
     def notify_decoded(
-        self, raw: KernelMessage, message: NotificationMessage
+        self, raw: KernelMessage, notification: NotificationMessage
     ) -> None:
         del raw
         with self._sink.deferred():
-            event = notification_event(self._notebook_id, message)
-            if event is not None:
-                self._sink.append(event)
-            self._handle_notification(message)
+            comm = isinstance(notification, ModelLifecycleNotification)
+            if not comm or self._manager.mode is SessionMode.RUN:
+                event = notification_event(self._notebook_id, notification)
+                if event is not None:
+                    self._sink.append(event)
+            if not comm or self._manager.mode is SessionMode.EDIT:
+                self._handle_notification(notification)
 
     def _handle_notification(self, message: NotificationMessage) -> None:
         if isinstance(message, VariableValuesNotification):
@@ -582,7 +638,9 @@ class SessionBackend(SessionConsumer):
             return
         if self._kernel is None or self.session is None:
             return
-        report = model_report(self._kernel.runtime_id, message)
+        report = model_report(
+            self._kernel.runtime_id, message, self.session.session_view
+        )
         if report is not None:
             self._observe(report)
             return

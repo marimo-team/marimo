@@ -4,11 +4,14 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, cast
 from uuid import uuid4
 
+import msgspec
+
 if TYPE_CHECKING:
     import ipywidgets  # type: ignore
 
     from marimo._runtime.context.types import RuntimeContext
 
+from marimo._core import protocol
 from marimo._dependencies.dependencies import DependencyManager
 from marimo._plugins.ui._impl.comm import (  # pyright: ignore[reportMissingTypeStubs]
     BufferType,
@@ -18,6 +21,7 @@ from marimo._plugins.ui._impl.comm import (  # pyright: ignore[reportMissingType
 from marimo._runtime.cell_lifecycle_item import CellLifecycleItem
 from marimo._runtime.cell_lifecycle_registry import NoOwningCellError
 from marimo._runtime.context import ContextNotInitializedError, get_context
+from marimo._types.ids import WidgetModelId
 
 
 class CommLifecycleItem(CellLifecycleItem):
@@ -33,6 +37,18 @@ class CommLifecycleItem(CellLifecycleItem):
         return True
 
 
+def resolve_comm_id(comm_id: str | None) -> WidgetModelId:
+    """Keep a custom comm ID when clients can address it as a model."""
+    if comm_id is not None:
+        try:
+            return WidgetModelId(
+                msgspec.convert(comm_id, type=protocol.ModelId)
+            )
+        except msgspec.ValidationError:
+            pass
+    return WidgetModelId(uuid4().hex)
+
+
 # Initialize ipywidgets using a MarimoComm
 def init_marimo_widget(w: ipywidgets.Widget) -> None:
     DependencyManager.ipywidgets.require("for anywidget support.")
@@ -44,12 +60,11 @@ def init_marimo_widget(w: ipywidgets.Widget) -> None:
     # Get the initial state of the widget
     state, buffer_paths, buffers = extract_buffer_paths(w.get_state())
 
-    # Generate a random model_id so we can assign the same id to the comm
-    if getattr(w, "_model_id", None) is None:
-        w._model_id = uuid4().hex
+    w._model_id = resolve_comm_id(getattr(w, "_model_id", None))
 
     # Initialize the comm...this will also send the initial state of the widget
     w.comm = MarimoComm(
+        widget=w,
         comm_id=w._model_id,  # pyright: ignore
         comm_manager=WIDGET_COMM_MANAGER,
         target_name="jupyter.widgets",

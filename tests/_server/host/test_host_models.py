@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import queue
 from typing import TYPE_CHECKING, Any
 
 import msgspec
@@ -11,6 +13,8 @@ import pytest
 from marimo._core import protocol
 from marimo._plugins.ui._contracts.chat import ChatState
 from marimo._plugins.ui._contracts.table import TABLE_CONTRACT
+from marimo._server.host.handover import Handover, Turn
+from marimo._session.extensions.extensions import QueueExtension
 from tests._server.host.drive import finished, wait_for
 from tests._server.host.live import key
 from tests._server.host.staleness import read_events
@@ -52,6 +56,530 @@ async def patch_model(
         headers=key(token),
         body=msgspec.json.encode(payload),
     )
+
+
+async def test_anywidget_views_share_a_comm_and_children_close_independently(
+    tmp_path: Path,
+) -> None:
+    if not hasattr(pytest.importorskip("anywidget"), "AnyWidget"):
+        pytest.skip("Requires the ipywidgets-based AnyWidget API")
+
+    async with client(
+        tmp_path,
+        on_cell_change="lazy",
+        widgets=(
+            "import anywidget, traitlets\n"
+            "import marimo as mo\n"
+            "class Counter(anywidget.AnyWidget):\n"
+            "    _esm = 'export default {}'\n"
+            "    count = traitlets.Int().tag(sync=True)\n"
+            "    child = traitlets.Unicode().tag(sync=True)\n"
+            "child = Counter(count=2)\n"
+            "raw = Counter(child='anywidget:' + child.model_id)\n"
+            "wrapped = mo.ui.anywidget(raw)\n"
+            "mo.hstack([raw, wrapped])"
+        ),
+    ) as c:
+        await c.run("widgets")
+        child, parent = [
+            model
+            for model in published_models(c.events.records)
+            if "count" in model.state
+        ]
+        assert parent.contract == child.contract == "anywidget.v1"
+        assert parent.state["child"] == f"anywidget:{child.id}"
+        assert "_esm" not in parent.state
+        assert parent.config["esm_spec"] is not None
+        [output] = [
+            r["data"]["output"]["media"]["data"]
+            for r in c.events.records
+            if r.get("event") == "output"
+        ]
+        assert output.count(f"data-model-id='&quot;{parent.id}&quot;'") == 2
+
+        await c.run(code="raw.count = 7\nchild.close()")
+        assert [
+            r["data"]["patch"]
+            for r in c.events.records
+            if r.get("event") == "model.patched"
+        ] == [{"id": parent.id, "version": 2, "state": {"count": 7}}]
+        fresh = published_models(await read_events(c.app, c.notebook_id))
+        assert [m for m in fresh if "count" in m.state] == [
+            msgspec.structs.replace(
+                parent, version=2, state={**parent.state, "count": 7}
+            )
+        ]
+
+        await c.run("widgets")
+        assert [
+            r["data"]["id"]
+            for r in c.events.records
+            if r.get("event") == "model.removed"
+            and r["data"]["id"] in (parent.id, child.id)
+        ] == [child.id, parent.id]
+
+
+async def test_anywidget_confirms_normalized_traits_and_reruns_once(
+    tmp_path: Path,
+) -> None:
+    if not hasattr(pytest.importorskip("anywidget"), "AnyWidget"):
+        pytest.skip("Requires the ipywidgets-based AnyWidget API")
+    async with client(
+        tmp_path,
+        on_cell_change="autorun",
+        widget=(
+            "import anywidget, traitlets, marimo as mo\n"
+            "class Counter(anywidget.AnyWidget):\n"
+            "    _esm = 'export default {}'\n"
+            "    count = traitlets.Int().tag(sync=True)\n"
+            "    @traitlets.validate('count')\n"
+            "    def clamp(self, proposal):\n"
+            "        return min(10, proposal['value'])\n"
+            "seen, runs = [], []\n"
+            "raw = Counter()\n"
+            "raw.observe(lambda e: seen.append(e.new), names='count')\n"
+            "a, b = mo.ui.anywidget(raw), mo.ui.anywidget(raw)\n"
+            "mo.hstack([raw, a, b])"
+        ),
+        reader="runs.append((a.count, b.value['count']))",
+    ) as c:
+        await c.run("widget", "reader")
+        [model] = [
+            m for m in published_models(c.events.records) if "count" in m.state
+        ]
+        path = f"/notebooks/{c.notebook_id}/models/{model.id}"
+        for field in ("_esm", "_css", "unknown"):
+            invalid = await finished(
+                c.app,
+                "PATCH",
+                path,
+                headers=key(field),
+                body=msgspec.json.encode({"state": {"count": 4, field: "x"}}),
+            )
+            assert invalid.status == 400
+        for token, count, changed in (
+            ("clamp", 15, True),
+            ("repeat", 10, False),
+        ):
+            reply = await finished(
+                c.app,
+                "PATCH",
+                path,
+                headers=key(token),
+                body=msgspec.json.encode({"state": {"count": count}}),
+            )
+            assert reply.json() == {
+                "state": {"count": 10},
+                "version": 2,
+                "patched": changed,
+            }
+        assert await c.printed("print(seen, runs)") == [
+            "[10] [(0, 0), (10, 10)]"
+        ]
+        assert [
+            r["data"]["request_id"]
+            for r in c.events.records
+            if r.get("event") == "model.patched"
+        ] == ["clamp"]
+
+
+async def test_observer_patch_carries_request_even_without_a_run(
+    tmp_path: Path,
+) -> None:
+    if not hasattr(pytest.importorskip("anywidget"), "AnyWidget"):
+        pytest.skip("Requires the ipywidgets-based AnyWidget API")
+
+    async with client(
+        tmp_path,
+        on_cell_change="autorun",
+        widget="""import anywidget, traitlets
+class Counter(anywidget.AnyWidget):
+    _esm = 'export default {}'
+    count = traitlets.Int().tag(sync=True)
+    double = traitlets.Int().tag(sync=True)
+    @traitlets.observe('count')
+    def update(self, change):
+        self.double = change.new * 2
+counter = Counter()
+counter""",
+    ) as c:
+        await c.run("widget")
+        [model] = [
+            m for m in published_models(c.events.records) if "count" in m.state
+        ]
+        response = await patch_model(
+            c, model, "increment", {"state": {"count": 2}}
+        )
+        assert response.status == 200
+        assert [
+            (r["data"]["request_id"], r["data"]["patch"]["state"])
+            for r in c.events.records
+            if r.get("event") == "model.patched"
+        ] == [("increment", {"double": 4}), ("increment", {"count": 2})]
+
+
+async def test_anywidget_recovers_after_observer_failure(
+    tmp_path: Path,
+) -> None:
+    if not hasattr(pytest.importorskip("anywidget"), "AnyWidget"):
+        pytest.skip("Requires the ipywidgets-based AnyWidget API")
+    async with client(
+        tmp_path,
+        on_cell_change="autorun",
+        widget="""import anywidget, traitlets, marimo as mo
+class Image(anywidget.AnyWidget):
+    _esm = 'export default {}'
+    count = traitlets.Int().tag(sync=True)
+    pixels = traitlets.Bytes(b'a').tag(sync=True)
+    status = traitlets.Unicode('ready').tag(sync=True)
+    @traitlets.observe('count')
+    def fail(self, change):
+        if change.new == 1:
+            self.status = 'failed'
+            raise ValueError('observer failed')
+image = Image()
+wrapped = mo.ui.anywidget(image)
+runs = []
+wrapped""",
+        reader="runs.append(wrapped.count)",
+    ) as c:
+        await c.run("widget", "reader")
+        [model] = [
+            m for m in published_models(c.events.records) if "count" in m.state
+        ]
+        rejected = await patch_model(
+            c, model, "reject", {"state": {"count": "bad"}}
+        )
+        assert rejected.status == 400
+        assert "model.patched" not in c.events.names()
+
+        payload: dict[str, object] = {
+            "state": {"count": 1},
+            "buffer_paths": [["pixels"]],
+            "buffers": ["Yg=="],
+        }
+        response = await patch_model(c, model, "mutate", payload)
+        assert response.status == 400
+        assert "observer failed" in response.json()["detail"]
+        assert await c.printed("print(image.count, image.pixels, runs)") == [
+            "1 b'b' [0, 1]"
+        ]
+        assert [
+            r["data"]["patch"]
+            for r in c.events.records
+            if r.get("event") == "model.patched"
+        ] == [
+            {"id": model.id, "version": 2, "state": {"status": "failed"}},
+            {"id": model.id, "version": 3, **payload},
+        ]
+        [fresh] = [
+            m
+            for m in published_models(await read_events(c.app, c.notebook_id))
+            if m.id == model.id
+        ]
+        assert fresh.state == {**model.state, "count": 1, "status": "failed"}
+        assert fresh.buffers == ("Yg==",)
+        assert fresh.buffer_paths == (("pixels",),)
+        retry = await patch_model(c, model, "retry", payload)
+        assert retry.json() == {**payload, "version": 3, "patched": False}
+        updated = await patch_model(
+            c, model, "update", {"state": {"count": 2}}
+        )
+        assert updated.status == 200
+        assert await c.printed("print(runs)") == ["[0, 1, 2]"]
+
+
+async def test_descriptor_failure_preserves_partial_state_or_withdraws_it(
+    tmp_path: Path,
+) -> None:
+    pytest.importorskip("comm")
+    async with client(
+        tmp_path,
+        on_cell_change="lazy",
+        widget="""import comm
+state = {"_model_module": "anywidget", "count": 0, "label": "original"}
+channel = comm.create_comm(target_name="jupyter.widget", data={"state": state})
+def handle(msg):
+    data = msg["content"]["data"]
+    if data["method"] == "request_state":
+        if state["count"] == 2:
+            raise RuntimeError("cannot read")
+        channel.send({"state": state})
+        return
+    state["count"] = data["state"]["count"]
+    channel.send({"state": {"count": state["count"]}})
+    raise ValueError("setter failed")
+channel.on_msg(handle)""",
+    ) as c:
+        await c.run("widget")
+        model = only_model(c.events.records)
+
+        async def fail(count: int) -> None:
+            response = await patch_model(
+                c,
+                model,
+                f"fail-{count}",
+                {"state": {"count": count, "label": "ignored"}},
+            )
+            assert response.status == 400
+            assert "setter failed" in response.json()["detail"]
+
+        await fail(1)
+        fresh = only_model(await read_events(c.app, c.notebook_id))
+        assert fresh.state == {**model.state, "count": 1}
+        await fail(2)
+        await wait_for(
+            c.events, lambda events: "model.removed" in events.names()
+        )
+        assert not published_models(await read_events(c.app, c.notebook_id))
+        assert [
+            r["data"]["patch"]["state"]
+            for r in c.events.records
+            if r.get("event") == "model.patched"
+        ] == [{"count": 1}]
+
+
+async def test_descriptor_rejects_unknown_keys_and_withdraws_unreadable_model(
+    tmp_path: Path,
+) -> None:
+    pytest.importorskip("comm")
+    async with client(
+        tmp_path,
+        on_cell_change="lazy",
+        widget="""import comm
+state = {"_model_module": "anywidget", "count": 0}
+channel = comm.create_comm(
+    target_name="jupyter.widget", comm_id="group/counter", data={"state": state}
+)
+def handle(msg):
+    data = msg["content"]["data"]
+    if data["method"] == "update":
+        state.update(data["state"])
+    else:
+        channel.send({"state": state})
+channel.on_msg(handle)""",
+    ) as c:
+        await c.run("widget")
+        model = only_model(c.events.records)
+        assert "/" not in model.id
+        invalid = await patch_model(
+            c, model, "invalid", {"state": {"unknown": 1}}
+        )
+        assert invalid.status == 400
+        assert "Unknown widget trait" in invalid.json()["detail"]
+        valid = await patch_model(c, model, "valid", {"state": {"count": 1}})
+        assert valid.json()["state"] == {"count": 1}
+        await c.run(
+            code="def fail(msg):\n"
+            "    raise RuntimeError('cannot read')\n"
+            "channel.on_msg(fail)"
+        )
+        failed = await patch_model(c, model, "failed", {"state": {"count": 2}})
+        assert failed.status == 400
+        assert "cannot read" in failed.json()["detail"]
+        await wait_for(
+            c.events, lambda events: "model.removed" in events.names()
+        )
+        assert not published_models(await read_events(c.app, c.notebook_id))
+
+
+async def test_anywidget_reruns_on_json_type_change(tmp_path: Path) -> None:
+    if not hasattr(pytest.importorskip("anywidget"), "AnyWidget"):
+        pytest.skip("Requires the ipywidgets-based AnyWidget API")
+    async with client(
+        tmp_path,
+        on_cell_change="autorun",
+        widget="""import anywidget, traitlets, marimo as mo
+class Toggle(anywidget.AnyWidget):
+    _esm = 'export default {}'
+    value = traitlets.Any(True).tag(sync=True)
+wrapped = mo.ui.anywidget(Toggle())
+runs = []
+wrapped""",
+        reader="runs.append(type(wrapped.value['value']).__name__)",
+    ) as c:
+        await c.run("widget", "reader")
+        [model] = [
+            m for m in published_models(c.events.records) if "value" in m.state
+        ]
+        for token, changed in (("change", True), ("repeat", False)):
+            reply = await write(c, model, token, 1)
+            assert reply.json()["patched"] is changed
+        assert await c.printed("print(runs)") == ["['bool', 'int']"]
+
+
+async def test_message_waits_for_queue_admission_and_retries_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if not hasattr(pytest.importorskip("anywidget"), "AnyWidget"):
+        pytest.skip("Requires the ipywidgets-based AnyWidget API")
+    async with client(
+        tmp_path,
+        on_cell_change="lazy",
+        widget="""import anywidget, traitlets
+class Counter(anywidget.AnyWidget):
+    _esm = 'export default {}'
+    count = traitlets.Int().tag(sync=True)
+raw = Counter()
+seen = []
+raw.on_msg(lambda widget, content, buffers: seen.append(content))
+raw""",
+    ) as c:
+        await c.run("widget")
+        [model] = [
+            m for m in published_models(c.events.records) if "count" in m.state
+        ]
+        context = c.app.state.host_context
+        notebook = await context.bridge.host.notebook(c.notebook_id)
+        backend = notebook.backend
+        handover: Handover = backend._handover
+
+        async def send(token: str) -> Response:
+            return await finished(
+                c.app,
+                "POST",
+                f"/notebooks/{c.notebook_id}/models/{model.id}/messages",
+                headers=key(token),
+                body=b'{"content":"draw"}',
+            )
+
+        take = handover.take
+        blocked = take()
+        waiting = asyncio.Event()
+
+        def take_turn() -> Turn:
+            waiting.set()
+            return take()
+
+        with monkeypatch.context() as patch:
+            patch.setattr(handover, "take", take_turn)
+            pending = asyncio.create_task(send("draw"))
+            try:
+                await asyncio.wait_for(waiting.wait(), 2)
+                assert not context.mutations.remembered("draw").task.done()
+            finally:
+                handover.finish(blocked)
+            assert (await pending).status == 202
+        assert (await send("draw")).status == 202
+        assert await c.printed("print(seen)") == ["['draw']"]
+
+        def full(_command: object) -> None:
+            raise queue.Full
+
+        with monkeypatch.context() as patch:
+            manager = backend.session.extensions.get(
+                QueueExtension
+            ).queue_manager
+            patch.setattr(manager, "put_control_request", full)
+            assert (await send("retry")).status == 409
+        assert (await send("retry")).status == 202
+        assert await c.printed("print(seen)") == ["['draw', 'draw']"]
+
+
+async def test_anywidget_binary_writes_survive_reload_and_messages_do_not(
+    tmp_path: Path,
+) -> None:
+    if not hasattr(pytest.importorskip("anywidget"), "AnyWidget"):
+        pytest.skip("Requires the ipywidgets-based AnyWidget API")
+    async with client(
+        tmp_path,
+        on_cell_change="lazy",
+        widget=(
+            "import anywidget, traitlets\n"
+            "class Image(anywidget.AnyWidget):\n"
+            "    _esm = 'export default {}'\n"
+            "    buffers = traitlets.Unicode('preview').tag(sync=True)\n"
+            "    pixels = traitlets.Bytes(b'a').tag(sync=True)\n"
+            "image = Image()\n"
+            "def echo(widget, content, buffers):\n"
+            "    widget.send(content, buffers=[widget.pixels, *buffers])\n"
+            "image.on_msg(echo)\n"
+            "image"
+        ),
+    ) as c:
+        await c.run("widget")
+        [model] = [
+            m
+            for m in published_models(c.events.records)
+            if "buffers" in m.state
+        ]
+        assert model.state["buffers"] == "preview"
+        assert model.buffers == ("YQ==",)
+        path = f"/notebooks/{c.notebook_id}/models/{model.id}"
+        for i, data in enumerate(("Yg==", "Yw==")):
+            payload = {
+                "state": {},
+                "buffers": [data],
+                "buffer_paths": [["pixels"]],
+            }
+            reply = await finished(
+                c.app,
+                "PATCH",
+                path,
+                headers=key(f"write-{i}"),
+                body=msgspec.json.encode(payload),
+            )
+            assert reply.json() == {
+                **payload,
+                "version": i + 2,
+                "patched": True,
+            }
+            sent = await finished(
+                c.app,
+                "POST",
+                f"{path}/messages",
+                headers=key(f"post-{i}"),
+                body=b'{"content":"draw","buffers":["AQI="]}',
+            )
+            assert sent.status == 202
+        await c.run(
+            code="image.comm.send({'state': {'_esm': 'export default {x: 1}'}})"
+        )
+        assert [
+            r["data"]["message"]
+            for r in c.events.records
+            if r.get("event") == "model.posted"
+        ] == [
+            {"id": model.id, "content": "draw", "buffers": [data, "AQI="]}
+            for data in ("Yg==", "Yw==")
+        ]
+        snapshot = await read_events(c.app, c.notebook_id)
+        assert not any(r.get("event") == "model.posted" for r in snapshot)
+        assert not any(
+            r.get("event") == "marimo"
+            and r["data"]["marimo"]["op"] == "model-lifecycle"
+            for r in [*c.events.records, *snapshot]
+        )
+        [current] = [m for m in published_models(snapshot) if m.id == model.id]
+        assert current.buffers == ("Yw==",)
+        assert current.buffer_paths == (("pixels",),)
+        assert current.state == model.state
+
+
+async def test_anywidget_hot_reload_keeps_traits_and_replaces_module(
+    tmp_path: Path,
+) -> None:
+    pytest.importorskip("comm")
+    async with client(
+        tmp_path,
+        on_cell_change="lazy",
+        widget=(
+            "import comm\n"
+            "channel = comm.create_comm(target_name='jupyter.widget', data={"
+            "'state': {'_model_module': 'anywidget', 'count': 1, "
+            "'_esm': 'export default {}'}})"
+        ),
+    ) as c:
+        await c.run("widget")
+        before = only_model(c.events.records)
+        await c.run(code="channel.send({'state': {'count': 2}})")
+        await c.run(
+            code="channel.send({'state': {'_esm': 'export default {x: 1}'}})"
+        )
+        after = only_model(await read_events(c.app, c.notebook_id))
+        assert after.id == before.id
+        assert after.config["esm_spec"] != before.config["esm_spec"]
+        assert after.state == {"_model_module": "anywidget", "count": 2}
 
 
 async def test_slider_write_reruns_dependents_with_the_selected_step(

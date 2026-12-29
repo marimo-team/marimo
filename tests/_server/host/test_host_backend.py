@@ -738,6 +738,45 @@ async def submitted(session: FakeSession, count: int) -> list[str]:
     return [c.run_id for c in session.commands]
 
 
+@pytest.mark.parametrize("action", ["detach", "replace", "cancel"])
+async def test_blocked_message_cannot_reach_a_later_owner(
+    action: str, manager: FakeManager, observed: Observed
+) -> None:
+    b = backend(manager, observed)
+    session = manager.next_session
+    b.adopt(RT1, session)
+    session.session_view.model_states = {"widget": object()}
+    blocked = b._handover.take()
+    pending = asyncio.create_task(
+        b.enqueue_model_message(
+            protocol.ModelId("widget"),
+            protocol.ModelSendRequest(content="draw"),
+            contract="anywidget.v1",
+            request_id="draw",
+            request=None,
+        )
+    )
+    await asyncio.sleep(0)
+    assert not pending.done()
+    if action == "detach":
+        session.close()
+        manager.next_session = FakeSession()
+        b.start(protocol.RuntimeId("rt2"))
+        await manager.started.wait()
+        assert not await asyncio.wait_for(pending, 1)
+    elif action == "replace":
+        session.session_view.model_states["widget"] = object()
+        b._handover.finish(blocked)
+        assert not await asyncio.wait_for(pending, 1)
+    else:
+        pending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+    b._handover.finish(blocked)
+    await asyncio.sleep(0)
+    assert session.commands == manager.next_session.commands == []
+
+
 async def test_runs_reach_the_kernel_in_acceptance_order(
     manager: FakeManager, observed: Observed
 ) -> None:

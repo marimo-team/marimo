@@ -40,6 +40,7 @@ from marimo._runtime.commands import (
     InvokeFunctionCommand,
     ModelCommand,
     RenameNotebookCommand,
+    SendModelCommand,
     StopKernelCommand,
     SyncGraphCommand,
     UpdateAgentAttachmentsCommand,
@@ -57,6 +58,7 @@ from marimo._types.ids import RequestId, UIElementId
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from marimo._plugins.ui._impl.comm import MarimoComm
     from marimo._runtime.request_router import RequestRouter
     from marimo._runtime.runtime import Kernel
 
@@ -111,6 +113,7 @@ class KernelRequestHandlers:
             UpdateModelValueCommand, self._handle_update_model_value
         )
         router.register(WriteModelCommand, self._handle_write_model)
+        router.register(SendModelCommand, self._handle_send_model)
         router.register(UpdateUserConfigCommand, self._handle_set_user_config)
         router.register(
             UpdateAgentAttachmentsCommand, self._handle_agent_attachments
@@ -314,17 +317,53 @@ class KernelRequestHandlers:
                 by_instance=True,
             )
 
+    async def _write_comm(
+        self, request: WriteModelCommand, comm: MarimoComm
+    ) -> None:
+        from marimo._plugins.ui._core.models import comm_updates
+        from marimo._plugins.ui._impl.comm import TraitReadbackError
+
+        try:
+            reply, changed = comm.write_traits(request)
+        except Exception as exc:
+            broadcast_notification(
+                ModelWriteResultNotification(
+                    write_id=request.write_id,
+                    result=str(exc) or type(exc).__name__,
+                )
+            )
+            if isinstance(exc, TraitReadbackError):
+                # Fail the write before withdrawal cancels pending requests.
+                comm.close()
+            return
+
+        broadcast_notification(reply)
+        updates = comm_updates(comm) if changed else []
+        if updates or self._kernel.state_updates:
+            await self._kernel.apply_ui_updates(
+                updates, set(), notify_frontend=False, by_instance=True
+            )
+
     async def _handle_write_model(self, request: WriteModelCommand) -> None:
         with (
             self._run_context(request.write_id),
             http_request_context(request.request),
         ):
-            models = get_context().ui_element_registry.models
+            ctx = get_context()
+            models = ctx.ui_element_registry.models
+            comm = WIDGET_COMM_MANAGER.get_live_comm(
+                request.model_id, ctx.stream
+            )
+            if models is not None and comm is not None:
+                await self._write_comm(request, comm)
+                return
             try:
                 if models is None:
                     raise ValueError(
                         "This kernel does not support model writes"
                     )
+                if request.buffers or request.buffer_paths:
+                    raise ValueError("This model does not accept buffers")
                 element, cell_id, value = models.resolve(request)
             except ValueError as exc:
                 broadcast_notification(
@@ -342,6 +381,32 @@ class KernelRequestHandlers:
                 notify_frontend=False,
                 write_id=request.write_id,
             )
+
+    async def _handle_send_model(self, request: SendModelCommand) -> None:
+        with self._run_context(), http_request_context(request.request):
+            comm = WIDGET_COMM_MANAGER.get_live_comm(
+                request.model_id, get_context().stream
+            )
+            if comm is None:
+                return
+            try:
+                comm.handle_msg(
+                    {
+                        "content": {
+                            "data": {
+                                "method": "custom",
+                                "content": request.content,
+                            }
+                        },
+                        "buffers": request.buffers,
+                    }
+                )
+            except Exception:
+                LOGGER.exception(
+                    "Widget message handler failed for %s", comm.comm_id
+                )
+            if self._kernel.state_updates:
+                await self._kernel.propagate_ui_changes(set(), set())
 
     async def _handle_pdb_request(self, request: DebugCellCommand) -> None:
         await self._kernel.pdb_request(request.cell_id)

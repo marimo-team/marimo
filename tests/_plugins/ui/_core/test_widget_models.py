@@ -14,10 +14,13 @@ from marimo._core import protocol
 from marimo._messaging.notification import (
     FunctionCallResultNotification,
     ModelCallResultNotification,
+    ModelLifecycleNotification,
+    ModelOpen,
     ModelPatchedNotification,
     ModelPostedNotification,
     ModelPublishedNotification,
     ModelRemovedNotification,
+    ModelUpdate,
     ModelWriteResultNotification,
 )
 from marimo._plugins.stateless.lazy import LoadResponse
@@ -31,6 +34,7 @@ from marimo._runtime.commands import (
     ExecuteCellsCommand,
     ExecuteScratchpadCommand,
     InvokeFunctionCommand,
+    SendModelCommand,
     UpdateUIElementCommand,
     WriteModelCommand,
 )
@@ -40,6 +44,7 @@ from tests._runtime._helpers.session import mocked_kernel_session
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from typing import Literal
 
     from marimo._runtime.commands import CommandMessage
     from tests._runtime._helpers.session import TestKernel
@@ -77,6 +82,174 @@ async def write_model(
         if isinstance(op, ModelWriteResultNotification)
     ]
     return reply
+
+
+async def test_descriptor_readback_is_private_and_uses_accepted_state(
+    editor: TestKernel,
+) -> None:
+    pytest.importorskip("anywidget._descriptor")
+    await editor.kernel.handle_message(
+        command(
+            "from anywidget._descriptor import MimeBundleDescriptor\n"
+            "class Counter:\n"
+            "    count = 0\n"
+            "    _repr_mimebundle_ = MimeBundleDescriptor(autodetect_observer=False)\n"
+            "    def _get_anywidget_state(self, include=None):\n"
+            "        return {'count': self.count, 'label': 'counter'}\n"
+            "    def _set_anywidget_state(self, state):\n"
+            "        self.count = min(state['count'], 10)\n"
+            "counter = Counter()\n"
+            "counter"
+        )
+    )
+    counter = editor.kernel.globals["counter"]
+    [model_id] = [
+        protocol.ModelId(op.model_id)
+        for op in editor.stream.operations
+        if isinstance(op, ModelLifecycleNotification)
+        and isinstance(op.message, ModelOpen)
+    ]
+    editor.stream.messages.clear()
+    reply = await write_model(editor, model_id, {"count": 15})
+    assert reply.result == {"count": 10}
+    assert counter.count == 10
+    assert not any(
+        isinstance(op, ModelLifecycleNotification)
+        for op in editor.stream.operations
+    )
+
+
+@pytest.mark.parametrize("mode", ["autorun", "lazy"])
+async def test_anywidget_message_propagates_state(
+    editor: TestKernel, mode: Literal["autorun", "lazy"]
+) -> None:
+    if not hasattr(pytest.importorskip("anywidget"), "AnyWidget"):
+        pytest.skip("Requires the ipywidgets-based AnyWidget API")
+    kernel = editor.kernel
+    kernel.reactive_execution_mode = mode
+    await kernel.handle_message(
+        command("""import anywidget, marimo as mo
+class Button(anywidget.AnyWidget):
+    _esm = 'export default {}'
+button = Button()
+value, set_value = mo.state(0)
+button.on_msg(lambda widget, content, buffers: set_value(content))""")
+    )
+    await kernel.handle_message(command("displayed = value()", "reader"))
+    [model_id] = [
+        protocol.ModelId(op.model_id)
+        for op in editor.stream.operations
+        if isinstance(op, ModelLifecycleNotification)
+        and isinstance(op.message, ModelOpen)
+        and op.message.esm_spec is not None
+    ]
+    await kernel.handle_message(
+        SendModelCommand(
+            model_id=model_id, content=1, buffers=[], request=None
+        )
+    )
+    assert kernel.globals["value"]() == 1
+    assert kernel.graph.cells[CellId_t("reader")].stale is (mode == "lazy")
+    assert kernel.globals["displayed"] == (1 if mode == "autorun" else 0)
+
+
+async def test_anywidget_observer_updates_siblings_without_echoing_the_write(
+    editor: TestKernel,
+) -> None:
+    if not hasattr(pytest.importorskip("anywidget"), "AnyWidget"):
+        pytest.skip("Requires the ipywidgets-based AnyWidget API")
+    await editor.kernel.handle_message(
+        command(
+            "import anywidget, traitlets\n"
+            "class Counter(anywidget.AnyWidget):\n"
+            "    _esm = 'export default {}'\n"
+            "    count = traitlets.Int().tag(sync=True)\n"
+            "    double = traitlets.Int().tag(sync=True)\n"
+            "    @traitlets.observe('count')\n"
+            "    def update(self, change):\n"
+            "        self.double = change.new * 2\n"
+            "counter = Counter()"
+        )
+    )
+    counter = editor.kernel.globals["counter"]
+    editor.stream.messages.clear()
+    reply = await write_model(editor, counter.model_id, {"count": 5})
+    assert reply.result == {"count": 5}
+    assert [update.state for update in reply.observer_updates] == [
+        {"double": 10}
+    ]
+    assert [
+        op.message.state
+        for op in editor.stream.operations
+        if isinstance(op, ModelLifecycleNotification)
+        and isinstance(op.message, ModelUpdate)
+    ] == []
+
+
+async def test_whole_state_echo_only_reruns_on_changed_sibling(
+    editor: TestKernel,
+) -> None:
+    if not hasattr(pytest.importorskip("anywidget"), "AnyWidget"):
+        pytest.skip("Requires the ipywidgets-based AnyWidget API")
+    await editor.kernel.handle_message(
+        command("""import anywidget, marimo as mo, traitlets
+class Child(anywidget.AnyWidget):
+    _esm = 'export default {}'
+class Echo(anywidget.AnyWidget):
+    _esm = 'export default {}'
+    count = traitlets.Int().tag(sync=True)
+    pixels = traitlets.Bytes(b'a').tag(sync=True)
+    child = traitlets.Instance(Child).tag(sync=True)
+    def set_state(self, state):
+        if state["count"]:
+            self.pixels = b'b'
+        self.send_state()
+counter = mo.ui.anywidget(Echo(child=Child()))
+runs = []""")
+    )
+    await editor.kernel.handle_message(
+        command("runs.append(counter.pixels)", "reader")
+    )
+    counter = editor.kernel.globals["counter"]
+    for count in (0, 1, 1):
+        editor.stream.messages.clear()
+        reply = await write_model(
+            editor, counter.widget.model_id, {"count": count}
+        )
+        assert reply.result == {"count": 0}
+    assert editor.kernel.globals["runs"] == [b"a", b"b"]
+
+
+async def test_anywidget_observer_resets_trigger_and_reruns_reader_once(
+    editor: TestKernel,
+) -> None:
+    if not hasattr(pytest.importorskip("anywidget"), "AnyWidget"):
+        pytest.skip("Requires the ipywidgets-based AnyWidget API")
+    await editor.kernel.handle_message(
+        command("""import anywidget, marimo as mo, traitlets
+class Counter(anywidget.AnyWidget):
+    _esm = 'export default {}'
+    count = traitlets.Int().tag(sync=True)
+    trigger = traitlets.Bool().tag(sync=True)
+    @traitlets.observe('trigger')
+    def increment(self, change):
+        if change.new:
+            self.count += 1
+            self.trigger = False
+counter = mo.ui.anywidget(Counter())
+runs = []""")
+    )
+    await editor.kernel.handle_message(
+        command("runs.append(counter.value['count'])", "reader")
+    )
+    counter = editor.kernel.globals["counter"]
+    for trigger in (True, False):
+        editor.stream.messages.clear()
+        reply = await write_model(
+            editor, counter.widget.model_id, {"trigger": trigger}
+        )
+        assert reply.result == {"trigger": False}
+        assert editor.kernel.globals["runs"] == [0, 1]
 
 
 @pytest.mark.parametrize(
@@ -325,6 +498,76 @@ async def test_bound_form_owns_nested_table_rpcs(editor: TestKernel) -> None:
     assert (await search(editor, table._random_id)).found
     await run(command("42"))
     assert not (await search(editor, table._random_id)).found
+
+
+async def test_copyable_anywidget_refreshes_its_bound_parent_once(
+    editor: TestKernel,
+) -> None:
+    if not hasattr(pytest.importorskip("anywidget"), "AnyWidget"):
+        pytest.skip("Requires the ipywidgets-based AnyWidget API")
+    await editor.kernel.handle_message(
+        command("""import marimo as mo, anywidget, traitlets
+class Counter(anywidget.AnyWidget):
+    _esm = 'export default {}'
+    count = traitlets.Int().tag(sync=True)
+    def __deepcopy__(self, memo):
+        return Counter(count=self.count)
+calls = []
+parent = mo.ui.array([mo.ui.anywidget(Counter())], on_change=lambda v: calls.append(v[0]['count']))
+alias = parent
+form = mo.ui.anywidget(Counter()).form()""")
+    )
+    parent = editor.kernel.globals["parent"]
+    form = editor.kernel.globals["form"]
+    await editor.kernel.handle_message(
+        command("seen = parent.value[0].get('count')", "reader")
+    )
+    await write_model(editor, parent[0].widget.model_id, {"count": 5})
+    assert editor.kernel.globals["seen"] == 5
+    assert editor.kernel.globals["calls"] == [5]
+    editor.stream.messages.clear()
+    await write_model(editor, form.element.widget.model_id, {"count": 6})
+    assert form.value is None
+
+
+async def test_anywidget_callback_error_does_not_interrupt_parent_refresh(
+    editor: TestKernel,
+) -> None:
+    if not hasattr(pytest.importorskip("anywidget"), "AnyWidget"):
+        pytest.skip("Requires the ipywidgets-based AnyWidget API")
+    await editor.kernel.handle_message(
+        command("""import marimo as mo, anywidget, traitlets
+from marimo._runtime.context import get_context
+class Counter(anywidget.AnyWidget):
+    _esm = 'export default {}'
+    count = traitlets.Int().tag(sync=True)
+    def __deepcopy__(self, memo):
+        return Counter(count=self.count)
+    def set_state(self, state):
+        writes.append(state)
+        super().set_state(state)
+writes, callbacks, runs = [], [], []
+def fail(value):
+    ctx = get_context().execution_context
+    callbacks.append((ctx.cell_id, ctx.setting_element_value, value[0]['count']))
+    raise ValueError('callback failed')
+parent = mo.ui.dictionary(
+    {'counters': mo.ui.array([mo.ui.anywidget(Counter())], on_change=fail)},
+    on_change=lambda value: callbacks.append(value['counters'][0]['count']),
+)
+alias = parent['counters']""")
+    )
+    await editor.kernel.handle_message(
+        command(
+            "runs.append(parent.value['counters'][0].get('count'))", "reader"
+        )
+    )
+    child = editor.kernel.globals["alias"][0]
+    reply = await write_model(editor, child.widget.model_id, {"count": 5})
+    assert reply.result == {"count": 5}
+    assert editor.kernel.globals["writes"] == [{"count": 5}]
+    assert editor.kernel.globals["callbacks"] == [("widget", True, 5), 5]
+    assert editor.kernel.globals["runs"] == [None, 5]
 
 
 async def test_sibling_edits_apply_before_both_confirmations(

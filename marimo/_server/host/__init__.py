@@ -1,8 +1,6 @@
 # Copyright 2026 Marimo. All rights reserved.
 """Host API routes and session integration for `marimo edit`."""
 
-from __future__ import annotations
-
 from marimo._server.extensions import api as extensions
 
 HOST_API_PATH = "/api/marimo/v1"
@@ -24,6 +22,7 @@ OPERATIONS = [
     "input.reply",
     "model.write",
     "model.call",
+    "model.send",
     "runtime.execute",
     "runtime.interrupt",
     "runtime.cancel",

@@ -97,6 +97,18 @@ widget.value
 widget.count
 ```
 
+### When dependent cells run
+
+In the example above, `model.set("count", ...)` and `model.save_changes()`
+send the new trait value to Python. Wrapping the counter with
+`mo.ui.anywidget` lets marimo rerun cells that read `widget.count` or
+`widget.value` when that value changes.
+
+`model.send(...)` delivers a custom message to a Python callback. If the
+callback changes a trait, a fresh read sees the new value, but that change
+alone does not schedule dependent cells. For an event that should trigger
+reactive execution, the callback can also update [`mo.state`](../state.md).
+
 !!! note "Instances of a widget share one JavaScript module"
     marimo loads each distinct `_esm` string once, so module-level variables
     are shared across widget instances. To maintain JavaScript state separately

@@ -113,6 +113,58 @@ def test_editor_input_replies_require_interact(
             assert run["state"]["outcome"]["kind"] == "succeeded"
 
 
+def test_editor_model_operations_require_interaction_in_the_same_notebook(
+    client: TestClient,
+) -> None:
+    with (
+        client,
+        client.websocket_connect(
+            "/ws?session_id=editor", headers=headers("editor")
+        ) as editor,
+    ):
+        notebook_id = next(
+            event["data"]["notebook"]["id"]
+            for event in socket_snapshot(editor)
+            if event["event"] == "notebook"
+        )
+        receive_until("kernel-ready", editor)
+        with client.websocket_connect(
+            "/ws?session_id=peer", headers=headers("peer")
+        ) as peer:
+            receive_until("kernel-ready", peer)
+            session = get_session_manager(client).get_session(
+                SessionId("peer")
+            )
+            assert session is not None
+            consumer = session.room.get_consumer(ConsumerId("peer"))
+            assert consumer is not None
+
+            def check(target: str, status: int) -> None:
+                for method, path, body in [
+                    ("POST", "/calls/search", {}),
+                    ("POST", "/messages", {"content": {}}),
+                    ("PATCH", "", {"state": {"value": 1}}),
+                ]:
+                    response = client.request(
+                        method,
+                        f"{HOST_API_PATH}/notebooks/{target}/models/missing{path}",
+                        headers={
+                            **headers("peer"),
+                            "Idempotency-Key": f"probe-{status}-{method}-{len(path)}",
+                        },
+                        json=body,
+                    )
+                    assert response.status_code == status, response.text
+
+            # An interactor reaches model lookup only for the connected notebook.
+            check(notebook_id, 404)
+            check("unrelated", 403)
+            session.room.add_consumer(
+                consumer, main=False, capabilities=ConsumerCapabilities.VIEWER
+            )
+            check(notebook_id, 403)
+
+
 @pytest.mark.parametrize("scratch", [False, True])
 async def test_input_replies_and_retries(
     tmp_path: Path, scratch: bool

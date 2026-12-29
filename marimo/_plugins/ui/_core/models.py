@@ -48,17 +48,50 @@ class _Registration:
     config: dict[str, protocol.JsonValue]
 
 
-def _children(element: UIElement[Any, Any]) -> tuple[UIElement[Any, Any], ...]:
+def _children(
+    element: UIElement[Any, Any], *, include_forms: bool
+) -> tuple[UIElement[Any, Any], ...]:
     from marimo._plugins.ui._impl.chat.chat import chat
     from marimo._plugins.ui._impl.input import form
 
     if element._lens_children is not None:
         return tuple(element._lens_children.values())
-    if isinstance(element, chat):
+    if include_forms and isinstance(element, chat):
         return element._reply_elements()
-    if isinstance(element, form):
+    if include_forms and isinstance(element, form):
         return (element.element,)
     return ()
+
+
+def comm_updates(
+    comm: object,
+) -> list[tuple[UIElement[Any, Any], CellId_t, Any]]:
+    """Refresh each wrapper before its parents, once per object."""
+    from marimo._plugins.ui._impl.from_anywidget import anywidget
+
+    registry = get_context().ui_element_registry
+    updates: list[tuple[UIElement[Any, Any], CellId_t, Any]] = []
+    affected: dict[int, bool] = {}
+
+    def visit(element: UIElement[Any, Any]) -> bool:
+        key = id(element)
+        if key in affected:
+            return affected[key]
+        affected[key] = False
+        if isinstance(element, anywidget):
+            affected[key] = element.widget.comm is comm
+        else:
+            for child in _children(element, include_forms=False):
+                if visit(child):
+                    affected[key] = True
+        if affected[key]:
+            # An empty patch reads the current values without a second write.
+            updates.append((element, registry.get_cell(element._id), {}))
+        return affected[key]
+
+    for _, element in registry.iter_bindings():
+        visit(element)
+    return updates
 
 
 class WidgetModels:
@@ -174,7 +207,7 @@ class WidgetModels:
             owner = pending.pop()
             if id(owner) not in bound:
                 bound.add(id(owner))
-                pending.extend(_children(owner))
+                pending.extend(_children(owner, include_forms=True))
         for model_id, registration in list(self._known.items()):
             element = registration.element()
             if element is None:

@@ -29,6 +29,7 @@ from marimo._messaging.notification import (
     ModelLifecycleNotification,
     ModelOpen,
     ModelUpdate,
+    ModelWriteResultNotification,
     NotificationMessage,
     PdbInputNotification,
     PdbOutputNotification,
@@ -110,7 +111,11 @@ class ModelReplayState:
     def apply_update(self, msg: ModelUpdate) -> None:
         """Merge an update into this snapshot (mutates in place)."""
         # Drop buffers whose root key is being overridden
-        updated_keys = set(msg.state.keys())
+        updated_keys = set(msg.state)
+        for path in msg.buffer_paths:
+            if path and isinstance(path[0], str):
+                updated_keys.add(path[0])
+                self.state.pop(path[0], None)
         self.buffers = {
             path: buf
             for path, buf in self.buffers.items()
@@ -622,6 +627,24 @@ class SessionView:
                 for ui_element_id in element_ids:
                     del self.ui_element_messages[ui_element_id]
 
+        elif isinstance(notification, ModelWriteResultNotification):
+            # A host write can complete without a comm echo. Keep exports and
+            # future hot reloads on the same confirmed values as live views.
+            if (
+                notification.comm_id is not None
+                and isinstance(notification.result, dict)
+                and (view := self.model_states.get(notification.comm_id))
+                is not None
+            ):
+                for update in notification.observer_updates:
+                    view.apply_update(update)
+                view.apply_update(
+                    ModelUpdate(
+                        state=notification.result,
+                        buffer_paths=notification.buffer_paths,
+                        buffers=notification.buffers,
+                    )
+                )
         elif isinstance(notification, ModelLifecycleNotification):
             model_id = notification.model_id
             msg = notification.message

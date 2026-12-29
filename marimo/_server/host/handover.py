@@ -58,6 +58,11 @@ class Handover:
         while self._turns and self._turns[0].finished:
             self._turns.popleft().passed.set()
 
+    def reset(self) -> None:
+        """Wake waiters when the owning session detaches."""
+        while self._turns:
+            self._turns.popleft().passed.set()
+
     def submit(self, put: Callable[[], None]) -> None:
         """Call `put` in turn: at once when nothing is ahead, else when it is."""
         turn = self.take()

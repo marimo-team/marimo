@@ -200,6 +200,12 @@ class Session(Protocol):
         """Put a control request in the control queue."""
         ...
 
+    def enqueue_model_message(
+        self, request: commands.SendModelCommand
+    ) -> bool:
+        """Report whether the runtime queue accepted the transient message."""
+        ...
+
     def reply_input(self, reply: InputReply) -> None:
         """Deliver an answer to a specific prompt, or raise on failure."""
         ...

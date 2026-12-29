@@ -1,15 +1,12 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
-import weakref
 from copy import deepcopy
 from typing import (
     TYPE_CHECKING,
     Any,
-    Generic,
     TypeAlias,
     TypedDict,
-    TypeVar,
     cast,
 )
 
@@ -46,44 +43,22 @@ if TYPE_CHECKING:
 
 LOGGER = _loggers.marimo_logger()
 
-K = TypeVar("K")
-V = TypeVar("V")
-
-
-class WeakCache(Generic[K, V]):
-    """A WeakCache "watches" the key and removes its entry if the key is destroyed."""
-
-    def __init__(self) -> None:
-        self._data: dict[int, V] = {}
-        self._finalizers: dict[int, weakref.finalize[[int], K]] = {}
-
-    def add(self, k: K, v: V) -> None:
-        oid: int = id(k)  # finalize will be called before id is reused
-        self._data[oid] = v
-        self._finalizers[oid] = weakref.finalize(k, self._cleanup, oid)
-
-    def get(self, k: K) -> V | None:
-        return self._data.get(id(k))
-
-    def __len__(self) -> int:
-        return len(self._data)
-
-    def _cleanup(self, oid: int) -> None:
-        self._data.pop(oid, None)
-        self._finalizers.pop(oid, None)
-
-
-# Weak dictionary
-# When the widget is deleted, the UIElement will be deleted as well
-_cache: WeakCache[AnyWidget, UIElement[Any, Any]] = WeakCache()  # type: ignore[no-untyped-call, unused-ignore, assignment]
-
 
 def from_anywidget(widget: AnyWidget) -> UIElement[Any, Any]:
     """Create a UIElement from an AnyWidget."""
-    el = _cache.get(widget)
-    if el is None:
+    # The comm owns the view. A global cache would keep the widget alive
+    # through the wrapper's strong reference back to it.
+    comm = widget.comm
+    el = getattr(comm, "_marimo_view", None)
+    if not isinstance(el, anywidget) or el.widget is not widget:
+        binding = comm.ui_element_id if isinstance(comm, MarimoComm) else None
         el = anywidget(widget)
-        _cache.add(widget, el)  # type: ignore[no-untyped-call, unused-ignore, assignment]
+        # Formatting a raw view must not replace an explicit wrapper's
+        # reactive binding in sessions that use the legacy transport.
+        if isinstance(comm, MarimoComm) and binding is not None:
+            comm.ui_element_id = binding
+        if comm is not None:
+            comm._marimo_view = el
     return el
 
 
@@ -257,6 +232,9 @@ class anywidget(UIElement[ModelIdRef, AnyWidgetState]):
     ) -> AnyWidgetState:
         if not isinstance(value, dict):
             raise ValueError(f"Expected dict, got {type(value)}")
+        if not value:
+            # The comm already applied the traits and ran their observers.
+            return self.value
 
         # Check if this is a ModelIdRef (initial value from frontend)
         model_id = value.get("model_id")

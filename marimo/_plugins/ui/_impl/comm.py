@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from copy import deepcopy
 from dataclasses import dataclass, field
+from threading import local
 from typing import TYPE_CHECKING, Any
 
+from marimo._core.models import same_json_value
 from marimo._loggers import marimo_logger
 from marimo._messaging.notification import (
     EsmSpec,
@@ -14,6 +17,7 @@ from marimo._messaging.notification import (
     ModelMessage,
     ModelOpen,
     ModelUpdate,
+    ModelWriteResultNotification,
 )
 from marimo._messaging.notification_utils import broadcast_notification
 from marimo._runtime.commands import (
@@ -21,9 +25,13 @@ from marimo._runtime.commands import (
     ModelUpdateMessage,
 )
 from marimo._types.ids import WidgetModelId
+from marimo._utils.code import hash_code
 
 if TYPE_CHECKING:
+    import ipywidgets  # type: ignore
+
     from marimo._messaging.types import Stream
+    from marimo._runtime.commands import WriteModelCommand
     from marimo._runtime.context.utils import RunMode
 
 LOGGER = marimo_logger()
@@ -40,6 +48,14 @@ class MarimoCommManager:
 
     def unregister_comm(self, comm: MarimoComm) -> MarimoComm:
         return self.comms.pop(comm.comm_id)
+
+    def get_live_comm(
+        self, model_id: str, stream: Stream
+    ) -> MarimoComm | None:
+        comm = self.comms.get(WidgetModelId(model_id))
+        if comm is None or not comm.is_live_for(stream):
+            return None
+        return comm
 
     def receive_comm_message(
         self,
@@ -150,6 +166,45 @@ def _create_model_message(
         return None
 
 
+class TraitReadbackError(ValueError):
+    """The widget can no longer report its state."""
+
+
+class _WriteContext(local):
+    """A file watcher can send independent updates on a background thread."""
+
+    keys: set[str] | None = None
+    observers: list[ModelUpdate] | None = None
+    readback: list[ModelUpdate] | None = None
+
+
+def _select_traits(
+    message: ModelUpdate, keys: set[str], *, include: bool
+) -> ModelUpdate:
+    state = {k: v for k, v in message.state.items() if (k in keys) == include}
+    paths: list[list[str | int]] = []
+    buffers: list[bytes] = []
+    for path, buf in zip(message.buffer_paths, message.buffers, strict=True):
+        if (path[0] in keys) == include:
+            paths.append(path)
+            buffers.append(buf)
+    return ModelUpdate(
+        state=state,
+        buffer_paths=paths,
+        buffers=buffers,
+        esm_spec=message.esm_spec,
+    )
+
+
+def _trait_buffers(
+    update: ModelOpen | ModelUpdate,
+) -> dict[tuple[str | int, ...], bytes]:
+    return {
+        tuple(path): data
+        for path, data in zip(update.buffer_paths, update.buffers, strict=True)
+    }
+
+
 # Compare to `ipykernel.comm.Comm`
 #  (uses the marimo context instead of a Kernel to send/receive messages).
 # Also note that `ipywidgets.widgets.Widget` is responsible to
@@ -167,6 +222,7 @@ class MarimoComm:
         data: DataType = None,
         metadata: MetadataType = None,
         buffers: BufferType = None,
+        widget: ipywidgets.Widget | None = None,
         **keys: object,
     ) -> None:
         del keys  # unused
@@ -175,6 +231,11 @@ class MarimoComm:
         self._close_callback: MsgCallback | None = None
         self._closed: bool = False
         self._closed_data: dict[str, object] = {}
+        self._widget = widget
+        self._marimo_view: object | None = None
+        self._write = _WriteContext()
+        self._sent: dict[str, Any] = {}
+        self._sent_buffers: dict[tuple[str | int, ...], bytes] = {}
 
         self.comm_id = comm_id
         self.comm_manager = comm_manager
@@ -189,9 +250,15 @@ class MarimoComm:
         from marimo._runtime.context.utils import get_mode
 
         ctx = safe_get_context()
+        self._track_traits = (
+            ctx is not None and ctx.ui_element_registry.models is not None
+        )
         self._stream: Stream | None = ctx.stream if ctx is not None else None
         self._mode: RunMode | None = get_mode()
         self._open(data=data, buffers=buffers)
+
+    def is_live_for(self, stream: Stream) -> bool:
+        return not self._closed and self._stream is stream
 
     def _open(
         self,
@@ -250,14 +317,146 @@ class MarimoComm:
         LOGGER.debug("Sending comm message %s", self.comm_id)
         data = dict(data or {})
         state = data.get("state")
+        if self._write.readback is not None:
+            message = _create_model_message(data, buffers or [])
+            if isinstance(message, ModelUpdate):
+                self._write.readback.append(message)
+                return
         changed_spec: EsmSpec | None = None
         if isinstance(state, dict) and "_esm" in state:
             esm = state["_esm"]
             data["state"] = {k: v for k, v in state.items() if k != "_esm"}
-            if self._mode == "edit" and isinstance(esm, str) and esm:
+            if (
+                self._mode == "edit"
+                and isinstance(esm, str)
+                and esm
+                and (
+                    self.esm_spec is None
+                    or hash_code(esm) != self.esm_spec.hash
+                )
+            ):
                 self.esm_spec = EsmSpec.from_esm(esm)
                 changed_spec = self.esm_spec
         self._broadcast(data, buffers or [], esm_spec=changed_spec)
+
+    def _snapshot(self, state: dict[str, Any]) -> dict[str, Any]:
+        if self._widget is None:
+            return deepcopy(state)
+        # Some widgets expose raw child instances in synced containers.
+        # Copy their references in the same format as ipywidgets.
+        import ipywidgets  # type: ignore
+
+        snapshot: dict[str, Any] = ipywidgets.widget_serialization["to_json"](
+            state, self._widget
+        )
+        return snapshot
+
+    def _read_traits(self, keys: set[str]) -> ModelUpdate:
+        if self._widget is not None and not keys.issubset(self._widget.keys):
+            raise ValueError("Unknown widget trait")
+        captured: list[ModelUpdate] = []
+        self._write.readback = captured
+        try:
+            if self._widget is not None:
+                self._widget.send_state(key=keys)
+            else:
+                # Descriptor widgets only support whole-state requests.
+                self.handle_msg(
+                    {
+                        "content": {"data": {"method": "request_state"}},
+                        "buffers": [],
+                    }
+                )
+            if len(captured) != 1:
+                raise ValueError("Widget cannot confirm trait updates")
+            update = _select_traits(captured[0], keys, include=True)
+            update.state = self._snapshot(update.state)
+        except Exception as exc:
+            raise TraitReadbackError(str(exc) or type(exc).__name__) from exc
+        finally:
+            self._write.readback = None
+        if set(update.state).union(p[0] for p in update.buffer_paths) != keys:
+            raise ValueError("Unknown widget trait")
+        return update
+
+    def write_traits(
+        self, request: WriteModelCommand
+    ) -> tuple[ModelWriteResultNotification, bool]:
+        """Return the confirmed traits or error, and whether state changed."""
+        keys = set(request.state)
+        for path in request.buffer_paths:
+            if not path or not isinstance(path[0], str):
+                raise ValueError("Invalid widget buffer path")
+            keys.add(path[0])
+        if self._msg_callback is None or not keys or keys & {"_esm", "_css"}:
+            raise ValueError("Widget does not accept this write")
+
+        before = self._read_traits(keys)
+        error = None
+        # Both handlers insert bytes into the state in place.
+        state = deepcopy(request.state) if request.buffers else request.state
+        self._write.keys = keys
+        observers: list[ModelUpdate] = []
+        self._write.observers = observers
+        try:
+            if self._widget is not None:
+                # ipywidgets' _handle_msg catches trait validation errors.
+                from ipywidgets.widgets.widget import _put_buffers  # type: ignore
+
+                _put_buffers(state, request.buffer_paths, request.buffers)
+                self._widget.set_state(state)
+            else:
+                self.handle_msg(
+                    {
+                        "content": {
+                            "data": {
+                                "method": "update",
+                                "state": state,
+                                "buffer_paths": request.buffer_paths,
+                            }
+                        },
+                        "buffers": request.buffers,
+                    }
+                )
+        except Exception as exc:
+            # A setter or observer can raise after committing some traits.
+            error = str(exc) or type(exc).__name__
+        finally:
+            self._write.keys = None
+            self._write.observers = None
+
+        try:
+            confirmed = self._read_traits(keys)
+        except Exception as exc:
+            for update in observers:
+                self._publish(update)
+            raise TraitReadbackError(
+                error or str(exc) or type(exc).__name__
+            ) from exc
+
+        requested_changed = not same_json_value(
+            before.state, confirmed.state
+        ) or _trait_buffers(before) != _trait_buffers(confirmed)
+        # A failed setter can still publish changes, independently of the write.
+        updates = [update for update in observers if self._remember(update)]
+        changed = requested_changed or bool(updates)
+        self._remember(confirmed)
+        if error is not None:
+            for update in updates:
+                self._publish(update)
+            if requested_changed:
+                self._publish(confirmed)
+            return ModelWriteResultNotification(
+                write_id=request.write_id, result=error
+            ), changed
+        return ModelWriteResultNotification(
+            write_id=request.write_id,
+            comm_id=self.comm_id,
+            result=confirmed.state,
+            buffers=confirmed.buffers,
+            buffer_paths=confirmed.buffer_paths,
+            observer_updates=updates,
+        ), changed
 
     def close(
         self,
@@ -272,14 +471,11 @@ class MarimoComm:
         if self._closed:
             return
         self._closed = True
+        self._marimo_view = None
+        self._sent.clear()
+        self._sent_buffers.clear()
 
-        broadcast_notification(
-            ModelLifecycleNotification(
-                model_id=self.comm_id,
-                message=ModelClose(),
-            ),
-            stream=self._stream,
-        )
+        self._publish(ModelClose())
 
         if not deleting:
             self.comm_manager.unregister_comm(self)
@@ -297,6 +493,51 @@ class MarimoComm:
         message = _create_model_message(data, buffers, esm_spec=esm_spec)
         if message is None:
             return
+        if isinstance(message, ModelUpdate) and self._write.keys is not None:
+            # The host publishes the requested fields with their request ID.
+            # Keep changes to other traits made by observers.
+            message = _select_traits(message, self._write.keys, include=False)
+            if not (message.state or message.buffers or message.esm_spec):
+                return
+            if message.esm_spec is None:
+                assert self._write.observers is not None
+                message.state = self._snapshot(message.state)
+                self._write.observers.append(message)
+                return
+        if (
+            isinstance(message, (ModelOpen, ModelUpdate))
+            and self._track_traits
+        ):
+            message.state = self._snapshot(message.state)
+            self._remember(message)
+        self._publish(message)
+
+    def _remember(self, update: ModelOpen | ModelUpdate) -> bool:
+        """Compare only touched traits, including bytes without a JSON key."""
+        incoming = _trait_buffers(update)
+        keys = set(update.state)
+        keys.update(
+            path[0] for path in incoming if path and isinstance(path[0], str)
+        )
+        previous = {
+            path: data
+            for path, data in self._sent_buffers.items()
+            if path[0] in keys
+        }
+        changed = previous != incoming or not same_json_value(
+            {key: self._sent[key] for key in keys if key in self._sent},
+            update.state,
+        )
+        if changed:
+            for key in keys - update.state.keys():
+                self._sent.pop(key, None)
+            self._sent.update(update.state)
+            for path in previous:
+                del self._sent_buffers[path]
+            self._sent_buffers.update(incoming)
+        return changed
+
+    def _publish(self, message: ModelMessage) -> None:
         broadcast_notification(
             ModelLifecycleNotification(
                 model_id=self.comm_id,

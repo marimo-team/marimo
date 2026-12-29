@@ -128,6 +128,10 @@ class ModelWriteResultNotification(Notification, tag="model-write-result"):
     name: ClassVar[str] = "model-write-result"
     write_id: str
     result: dict[str, JsonValue] | str
+    comm_id: WidgetModelId | None = None
+    buffers: list[bytes] = msgspec.field(default_factory=list)
+    buffer_paths: list[list[str | int]] = msgspec.field(default_factory=list)
+    observer_updates: list[ModelUpdate] = msgspec.field(default_factory=list)
 
 
 class ModelCallResultNotification(Notification, tag="model-call-result"):

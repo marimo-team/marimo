@@ -24,6 +24,7 @@ from marimo._core.executions import Executions
 from marimo._core.host import Host
 from marimo._core.notebook import Notebook
 from marimo._core.result import Err, Ok, Result
+from marimo._messaging.notification import ModelLifecycleNotification
 from marimo._runtime.commands import (
     RenameNotebookCommand,
     UpdateAgentAttachmentsCommand,
@@ -557,6 +558,10 @@ class SessionBridge(SessionEventListener):
             event
             for notification in session.session_view.snapshot_notifications(
                 scope="host"
+            )
+            if not (
+                isinstance(notification, ModelLifecycleNotification)
+                and "model.send" in self.host.operations
             )
             if (event := notification_event(notebook_id, notification))
             is not None

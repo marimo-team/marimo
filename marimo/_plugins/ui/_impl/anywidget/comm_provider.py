@@ -9,17 +9,16 @@ marimo's notification system instead of being silent no-ops.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
-from uuid import uuid4
 
 from marimo._loggers import marimo_logger
 from marimo._plugins.ui._impl.anywidget.init import (
     WIDGET_COMM_MANAGER,
     CommLifecycleItem,
+    resolve_comm_id,
 )
 from marimo._plugins.ui._impl.comm import MarimoComm
 from marimo._runtime.cell_lifecycle_registry import NoOwningCellError
 from marimo._runtime.context import ContextNotInitializedError, get_context
-from marimo._types.ids import WidgetModelId
 
 LOGGER = marimo_logger()
 
@@ -87,15 +86,13 @@ def install_anywidget_comm_provider() -> None:
                 **kwargs,
             )
 
-        resolved_id = WidgetModelId(comm_id or uuid4().hex)
-
         if data is not None:
             # Tag with method="open" so MarimoComm._broadcast creates a
             # ModelOpen (not ModelUpdate) on first send.
             data = {**data, "method": "open"}
 
         c = MarimoComm(
-            comm_id=resolved_id,
+            comm_id=resolve_comm_id(comm_id),
             comm_manager=WIDGET_COMM_MANAGER,
             target_name=target_name,
             data=data,
