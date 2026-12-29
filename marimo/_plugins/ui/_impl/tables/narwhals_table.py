@@ -559,33 +559,38 @@ class NarwhalsTableManager(
                 continue
             if column in self._geometry_columns:
                 continue
-            if is_narwhals_string_type(dtype):
-                # Cast to string as pandas may fail for certain values
-                expressions.append(
-                    nw.col(column).cast(nw.String).str.contains(pattern)
-                )
-            elif dtype == nw.List(nw.String):
-                # TODO: Narwhals doesn't support list.contains
-                # expressions.append(
-                #     nw.col(column).list.contains(query)
-                # )
-                pass
-            elif (
-                dtype.is_numeric()
-                or dtype.is_temporal()
-                or dtype == nw.Boolean
-            ):
-                expressions.append(
-                    nw.col(column).cast(nw.String).str.contains(pattern)
-                )
+            expression = self._search_expression(column, dtype, pattern)
+            if expression is not None:
+                expressions.append(expression)
 
         if not expressions:
-            return NarwhalsTableManager(self.data.filter(nw.lit(False)))
+            # filter(nw.lit(False)) raises on pandas
+            return NarwhalsTableManager(self.data.head(0))
 
         filtered = self.data.filter(
             nw.any_horizontal(expressions, ignore_nulls=False)
         )
         return NarwhalsTableManager(filtered)
+
+    def _search_expression(
+        self, column: str, dtype: Any, pattern: str
+    ) -> nw.Expr | nw.Series[Any] | None:
+        """Row mask for `column` matching the case-insensitive `pattern`.
+
+        Returns None to leave the column out of the search. Subclasses can
+        override this for backend-specific dtypes.
+        """
+        if (
+            is_narwhals_string_type(dtype)
+            or dtype.is_numeric()
+            or dtype.is_temporal()
+            or dtype == nw.Boolean
+        ):
+            # Cast to string as pandas may fail for certain values
+            return nw.col(column).cast(nw.String).str.contains(pattern)
+        # TODO: Narwhals doesn't support list.contains, so List columns are
+        # not searched.
+        return None
 
     def get_stats(self, column: str) -> ColumnStats:
         stats = self._get_stats_internal(column)

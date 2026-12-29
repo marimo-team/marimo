@@ -1327,6 +1327,45 @@ class TestPandasTableManager(unittest.TestCase):
         nan_count = manager.search("nan").get_num_rows()
         assert nan_count in (0, 4)
 
+    def test_search_object_columns_with_scalars(self) -> None:
+        import datetime
+        import uuid
+        from decimal import Decimal
+
+        df = pd.DataFrame(
+            {
+                "day": [
+                    datetime.date(2024, 1, 5),
+                    datetime.date(2023, 6, 1),
+                    None,
+                ],
+                "amount": [Decimal("19.99"), None, Decimal("5.00")],
+                "ref": [uuid.UUID(int=1), uuid.UUID(int=2), None],
+            }
+        )
+        manager = self.factory.create()(df)
+
+        assert manager.search("2024").get_num_rows() == 1
+        assert manager.search("19.99").get_num_rows() == 1
+        assert manager.search(str(uuid.UUID(int=2))).get_num_rows() == 1
+        assert manager.search("none").get_num_rows() == 0
+        assert manager.search("nan").get_num_rows() == 0
+
+    def test_search_mixed_object_column_skips_nested_values(self) -> None:
+        df = pd.DataFrame({"code": ["abc", ["abc"], 5, None, {"k": "abc"}]})
+        manager = self.factory.create()(df)
+
+        assert manager.search("abc").get_num_rows() == 1
+        assert manager.search("5").get_num_rows() == 1
+
+    def test_search_without_searchable_columns(self) -> None:
+        df = pd.DataFrame({"tags": [["a"], ["b"]]})
+        manager = self.factory.create()(df)
+
+        result = manager.search("a")
+        assert result.get_num_rows() == 0
+        assert result.get_column_names() == ["tags"]
+
     def test_search_with_index_columns(self) -> None:
         """
         Test that search works on index columns (e.g., from value_counts()).
