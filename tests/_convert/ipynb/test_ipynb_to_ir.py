@@ -225,6 +225,21 @@ def test_transform_magic_commands():
     ]
 
 
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("result = (10\n% 3\n)", 1),
+        ('result = """start\n%time x\nend"""', "start\n%time x\nend"),
+        ('result = """start\n%\nend"""', "start\n%\nend"),
+    ],
+)
+def test_magic_preserves_python(source: str, expected: object):
+    (converted,) = transform_magic_commands([f"%matplotlib inline\n{source}"])
+    namespace: dict[str, object] = {}
+    exec(converted, namespace)
+    assert namespace["result"] == expected
+
+
 def test_transform_magic_command_with_code():
     sources = dd(
         [
