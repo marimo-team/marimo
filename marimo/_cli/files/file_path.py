@@ -36,10 +36,13 @@ def is_github_src(url: str, ext: str) -> bool:
 
 
 def get_github_src_url(url: str) -> str:
-    # Change hostname to raw.githubusercontent.com
-    path = urllib.parse.urlparse(url).path
-    path = path.replace("/blob/", "/", 1)
-    return f"https://raw.githubusercontent.com{path}"
+    parsed = urllib.parse.urlsplit(url)
+    path = parsed.path
+    if parsed.hostname == "github.com":
+        path = re.sub(r"^(/[^/]+/[^/]+)/(?:blob|raw)/", r"\1/", path)
+    return urllib.parse.urlunsplit(
+        ("https", "raw.githubusercontent.com", path, parsed.query, "")
+    )
 
 
 def is_gist_src(url: str) -> bool:
@@ -264,7 +267,7 @@ class GitHubSourceReader(FileReader):
         response = requests.get(url, headers=USER_AGENT_HEADER)
         response.raise_for_status()
         content = response.text()
-        return content, os.path.basename(url)
+        return content, os.path.basename(urllib.parse.urlsplit(url).path)
 
 
 class GistSourceReader(FileReader):

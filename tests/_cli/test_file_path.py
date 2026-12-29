@@ -20,6 +20,7 @@ from marimo._cli.files.file_path import (
     StaticNotebookReader,
     _create_tmp_file_from_content,
     get_gist_src_url,
+    get_github_src_url,
     is_gist_src,
     is_github_src,
     validate_name,
@@ -107,6 +108,31 @@ def test_is_github_src_with_valid_url() -> None:
     assert is_github_src(invalid_url, ext=".py") is False
 
 
+@pytest.mark.parametrize(
+    ("url", "raw_path"),
+    [
+        ("github.com/org/repo/raw/main/nb.py", "org/repo/main/nb.py"),
+        ("github.com/org/repo/blob/main/nb.py", "org/repo/main/nb.py"),
+        (
+            "raw.githubusercontent.com/org/repo/main/nb.py?token=test",
+            "org/repo/main/nb.py?token=test",
+        ),
+        (
+            "raw.githubusercontent.com/org/repo/main/blob/nb.py",
+            "org/repo/main/blob/nb.py",
+        ),
+        (
+            "github.com/blob/raw/blob/main/raw/nb.py",
+            "blob/raw/main/raw/nb.py",
+        ),
+    ],
+)
+def test_get_github_src_url(url: str, raw_path: str) -> None:
+    assert get_github_src_url(f"https://{url}") == (
+        f"https://raw.githubusercontent.com/{raw_path}"
+    )
+
+
 def test_github_source_reader() -> None:
     reader = GitHubSourceReader()
     valid_url = "https://github.com/marimo-team/marimo/blob/main/example.py"
@@ -122,7 +148,10 @@ def test_github_source_reader() -> None:
             {},
         )
 
-        content, filename = reader.read(valid_url)
+        content, filename = reader.read(valid_url + "?token=test#L1")
+        assert mock_get.call_args.args[0] == (
+            "https://raw.githubusercontent.com/marimo-team/marimo/main/example.py?token=test"
+        )
         assert content == "print('Hello, world!')"
         assert filename == "example.py"
 
