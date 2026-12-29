@@ -1044,8 +1044,11 @@ class Runner:
                         self.graph.cells[cid]
                     )
         finally:
-            for cid, execution in attempts.items():
-                execution.finish(outcomes[cid])
+            # In a nested run, replaying SIGINT between completions would
+            # raise into the outer cell and drop the remaining outcomes.
+            with SigintHandler.defer():
+                for cid, execution in attempts.items():
+                    execution.finish(outcomes[cid])
 
     async def _dispatch_runnable(
         self,

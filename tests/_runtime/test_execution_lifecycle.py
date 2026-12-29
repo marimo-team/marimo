@@ -328,7 +328,9 @@ async def test_skipped_attempt_completes_without_starting(
     )
 
 
-@pytest.mark.parametrize("fault", ["interrupt", "input-lookup"])
+@pytest.mark.parametrize(
+    "fault", ["interrupt", "nested-completion", "input-lookup"]
+)
 async def test_skipped_dependents_finish_after_runner_error(
     mocked_kernel: MockedKernel, monkeypatch: pytest.MonkeyPatch, fault: str
 ) -> None:
@@ -355,6 +357,22 @@ async def test_skipped_dependents_finish_after_runner_error(
             isinstance(op, InterruptedNotification)
             for op in mocked_kernel.stream.operations
         )
+    elif fault == "nested-completion":
+
+        def interrupt_first_skip(message: ExecutionNotification) -> None:
+            if message.cell_id == "b" and message.phase == "completed":
+                construct_interrupt_handler()(signal.SIGINT, None)
+            broadcast_notification(message)
+
+        monkeypatch.setattr(
+            "marimo._runtime.execution.broadcast_notification",
+            interrupt_first_skip,
+        )
+        with (
+            kernel._install_execution_context(CellId_t("outer")),
+            pytest.raises(KeyboardInterrupt),
+        ):
+            await kernel.run(cells)
     else:
         read_inputs = kernel._read_inputs
 
