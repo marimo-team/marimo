@@ -44,6 +44,11 @@ class KernelRuntimeContext(RuntimeContext):
     _app: InternalApp | None = None
     _id_provider: IDProvider | None = None
     _execution_context: ExecutionContext | None = None
+    _background_widget: ContextVar[
+        tuple[ExecutionContext, IDProvider] | None
+    ] = field(
+        default_factory=lambda: ContextVar("background_widget", default=None)
+    )
     # The scheduler whose run is executing right now. Set while that
     # scheduler's `async with` is open. Nested runs save and restore it, so
     # it always names the innermost run. The SIGINT handler reads it from
@@ -73,6 +78,8 @@ class KernelRuntimeContext(RuntimeContext):
 
     @property
     def execution_context(self) -> ExecutionContext | None:
+        if background := self._background_widget.get():
+            return background[0]
         return self._execution_context
 
     @execution_context.setter
@@ -129,7 +136,25 @@ class KernelRuntimeContext(RuntimeContext):
         finally:
             self._id_provider = old_id_provider
 
+    @contextmanager
+    def background_widget(
+        self, cell_id: CellId_t, prefix: str
+    ) -> Iterator[None]:
+        # Other cells can run while an asynchronous widget callback is suspended.
+        token = self._background_widget.set(
+            (
+                ExecutionContext(cell_id=cell_id, setting_element_value=False),
+                IDProvider(prefix),
+            )
+        )
+        try:
+            yield
+        finally:
+            self._background_widget.reset(token)
+
     def take_id(self) -> str:
+        if background := self._background_widget.get():
+            return background[1].take_id()
         if self._id_provider is None:
             raise NoIDProviderException
         return self._id_provider.take_id()

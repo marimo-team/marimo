@@ -313,6 +313,9 @@ class UIElement(Html, Generic[S, T]):
         """Check a value decoded with the model contract's state type."""
         raise ValueError("This model does not accept writes")
 
+    def _on_model_removed(self) -> None:
+        """Stop work owned by the live model when its last reference goes away."""
+
     @abc.abstractmethod
     def _convert_value(self, value: S) -> T:
         """Converts a value from the frontend to a value for the `UIElement`

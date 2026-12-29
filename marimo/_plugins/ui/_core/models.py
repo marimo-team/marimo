@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import re
 import weakref
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -24,6 +26,8 @@ from marimo._runtime.context import get_context
 from marimo._runtime.scratch import SCRATCH_CELL_ID
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from marimo._plugins.core.web_component import JSONType
     from marimo._plugins.ui._contracts.model import ModelContract
     from marimo._plugins.ui._core.ui_element import UIElement
@@ -45,10 +49,13 @@ class _Registration:
 
 
 def _children(element: UIElement[Any, Any]) -> tuple[UIElement[Any, Any], ...]:
+    from marimo._plugins.ui._impl.chat.chat import chat
     from marimo._plugins.ui._impl.input import form
 
     if element._lens_children is not None:
         return tuple(element._lens_children.values())
+    if isinstance(element, chat):
+        return element._reply_elements()
     if isinstance(element, form):
         return (element.element,)
     return ()
@@ -61,6 +68,9 @@ class WidgetModels:
         # A cached widget can reappear after its last view disappears.
         self._known: dict[protocol.ModelId, _Registration] = {}
         self._created: list[UIElement[Any, Any]] = []
+        self._background: ContextVar[list[UIElement[Any, Any]]] = ContextVar(
+            "widget_output"
+        )
         self._live: dict[protocol.ModelId, UIElement[Any, Any]] = {}
         self._outputs: dict[CellId_t, set[protocol.ModelId]] = {}
 
@@ -72,7 +82,7 @@ class WidgetModels:
         cell_id = get_context().cell_id
         assert cell_id is not None
         # An f-string can drop the last Python reference before display.
-        self._created.append(element)
+        self._background.get(self._created).append(element)
         self._known[protocol.ModelId(element._random_id)] = _Registration(
             weakref.ref(element),
             cell_id,
@@ -81,18 +91,39 @@ class WidgetModels:
         )
         return True
 
+    @contextmanager
+    def background_output(self) -> Iterator[None]:
+        """Keep temporary widgets alive across awaits while other commands finish."""
+        created: list[UIElement[Any, Any]] = []
+        token = self._background.set(created)
+        try:
+            yield
+        finally:
+            self._background.reset(token)
+            created.clear()
+
     def display(self, cell_id: CellId_t, data: str) -> None:
         self.invalidate(cell_id)
         self.add_output(cell_id, data)
 
     def add_output(self, cell_id: CellId_t, data: str) -> None:
+        for element in self.publish_output(data):
+            self._outputs.setdefault(cell_id, set()).add(
+                protocol.ModelId(element._random_id)
+            )
+
+    def publish_output(self, data: str) -> tuple[UIElement[Any, Any], ...]:
+        """Publish embedded widgets and return them to the owner of this output."""
         if not self._known or "data-model-id" not in data:
-            return
+            return ()
+        elements = []
         for token in _MODEL_ID.findall(data):
             model_id = protocol.ModelId(token)
             if model_id in self._known:
-                self._outputs.setdefault(cell_id, set()).add(model_id)
                 self._publish(model_id)
+                if (element := self._live.get(model_id)) is not None:
+                    elements.append(element)
+        return tuple(elements)
 
     def _publish(self, model_id: protocol.ModelId) -> None:
         if model_id in self._live:
@@ -151,6 +182,7 @@ class WidgetModels:
             elif id(element) in bound or model_id in visible:
                 self._publish(model_id)
             elif self._live.pop(model_id, None) is not None:
+                element._on_model_removed()
                 broadcast_notification(
                     ModelRemovedNotification(model_id=model_id)
                 )
@@ -172,6 +204,13 @@ class WidgetModels:
         self, model_id: protocol.ModelId
     ) -> UIElement[Any, Any] | None:
         return self._live.get(model_id)
+
+    def live_target(
+        self, model_id: protocol.ModelId
+    ) -> tuple[UIElement[Any, Any], CellId_t] | None:
+        if (element := self.live_element(model_id)) is None:
+            return None
+        return element, self._known[model_id].cell_id
 
     def post(
         self, element: UIElement[Any, Any], content: protocol.JsonValue

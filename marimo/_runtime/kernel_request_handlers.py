@@ -44,6 +44,7 @@ from marimo._runtime.commands import (
     SyncGraphCommand,
     UpdateAgentAttachmentsCommand,
     UpdateCellConfigCommand,
+    UpdateModelValueCommand,
     UpdateUIElementCommand,
     UpdateUserConfigCommand,
     WriteModelCommand,
@@ -106,6 +107,9 @@ class KernelRequestHandlers:
         )
         router.register(ModelCommand, self._handle_receive_model_message)
         router.register(CallModelCommand, self._handle_call_model)
+        router.register(
+            UpdateModelValueCommand, self._handle_update_model_value
+        )
         router.register(WriteModelCommand, self._handle_write_model)
         router.register(UpdateUserConfigCommand, self._handle_set_user_config)
         router.register(
@@ -290,6 +294,24 @@ class KernelRequestHandlers:
                     error=status.message,
                     found=found,
                 )
+            )
+
+    async def _handle_update_model_value(
+        self, request: UpdateModelValueCommand
+    ) -> None:
+        registry = get_context().ui_element_registry
+        if registry.models is None:
+            return
+        target = registry.models.live_target(request.model_id)
+        if target is None:
+            return
+        element, cell_id = target
+        with self._run_context(), http_request_context(None):
+            await self._kernel.apply_ui_updates(
+                [(element, cell_id, request.value)],
+                set(),
+                notify_frontend=False,
+                by_instance=True,
             )
 
     async def _handle_write_model(self, request: WriteModelCommand) -> None:

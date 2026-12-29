@@ -1,6 +1,7 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import asyncio
 import gc
 import weakref
 from typing import TYPE_CHECKING
@@ -8,6 +9,7 @@ from typing import TYPE_CHECKING
 import msgspec
 import pytest
 
+from marimo._ai._types import ChatMessage, ChatModelConfig
 from marimo._core import protocol
 from marimo._messaging.notification import (
     FunctionCallResultNotification,
@@ -19,6 +21,10 @@ from marimo._messaging.notification import (
     ModelWriteResultNotification,
 )
 from marimo._plugins.stateless.lazy import LoadResponse
+from marimo._plugins.ui._contracts.chat import (
+    CancelPromptRequest,
+    SendMessageRequest,
+)
 from marimo._runtime.commands import (
     CallModelCommand,
     ExecuteCellCommand,
@@ -35,6 +41,7 @@ from tests._runtime._helpers.session import mocked_kernel_session
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from marimo._runtime.commands import CommandMessage
     from tests._runtime._helpers.session import TestKernel
 
 
@@ -269,7 +276,9 @@ meter = Meter(0, 10)""")
     assert not (await call_model(editor, model_id, "read", {})).found
 
 
-@pytest.mark.parametrize("expr", ["mo.ui.table([1, 2])"])
+@pytest.mark.parametrize(
+    "expr", ["mo.ui.table([1, 2])", "mo.ui.chat(lambda _: 'ok')"]
+)
 async def test_removed_widget_releases_callbacks(
     editor: TestKernel, expr: str
 ) -> None:
@@ -482,6 +491,316 @@ async def test_rejected_write_preserves_slider(
     reply = await write_model(editor, s._random_id, state)
     assert isinstance(reply.result, str)
     assert s._value_frontend == 0
+
+
+@pytest.mark.parametrize("retained", [False, True])
+async def test_queued_chat_reply_targets_only_its_live_instance(
+    editor: TestKernel,
+    retained: bool,
+) -> None:
+    editor.kernel.reactive_execution_mode = "lazy"
+    await editor.kernel.handle_message(
+        command(
+            "import marimo as mo\nbot = mo.ui.chat(lambda messages: 'old')"
+        )
+    )
+    bot = editor.kernel.globals["bot"]
+    if retained:
+        await editor.kernel.handle_message(command("alias = bot", "alias"))
+    pending: list[CommandMessage] = []
+    editor.kernel.enqueue_control_request = pending.append
+    await bot._send_prompt(
+        SendMessageRequest(
+            messages=[ChatMessage(role="user", content="hi", id="u")],
+            config=ChatModelConfig(),
+            request_id="turn",
+        )
+    )
+    await bot._in_flight["turn"]
+    [completion] = pending
+    await editor.kernel.handle_message(
+        command(
+            "import marimo as mo\nbot = mo.ui.chat(lambda messages: 'new')"
+        )
+    )
+    replacement = editor.kernel.globals["bot"]
+    assert replacement._id == bot._id
+    assert replacement._random_id != bot._random_id
+    await editor.kernel.handle_message(completion)
+    assert replacement.value == []
+    assert [
+        op.patch.id
+        for op in editor.stream.operations
+        if isinstance(op, ModelPatchedNotification)
+    ] == ([bot._random_id] if retained else [])
+    if retained:
+        assert bot.value[-1].content == "old"
+
+
+@pytest.mark.parametrize(
+    ("output", "also_displayed"),
+    [
+        ("mo.ui.table([1])", False),
+        ("mo.vstack([mo.ui.table([1])])", False),
+        ("f'{mo.ui.table([1])}'", False),
+        ("mo.vstack([mo.ui.table([1])])", True),
+    ],
+)
+async def test_rich_turn_owns_table_until_history_is_cleared(
+    editor: TestKernel,
+    output: str,
+    also_displayed: bool,
+) -> None:
+    await editor.kernel.handle_message(
+        command(f"""import marimo as mo, asyncio
+started, resume = asyncio.Event(), asyncio.Event()
+async def reply(messages):
+    result = {output}
+    started.set()
+    await resume.wait()
+    return result
+bot=mo.ui.chat(reply)""")
+    )
+    bot = editor.kernel.globals["bot"]
+    pending: list[CommandMessage] = []
+    editor.kernel.enqueue_control_request = pending.append
+    args = SendMessageRequest(
+        messages=[ChatMessage(role="user", content="hi", id="u")],
+        config=ChatModelConfig(),
+        request_id="turn",
+    )
+    await bot._send_prompt(args)
+    task = bot._in_flight["turn"]
+    await asyncio.wait_for(editor.kernel.globals["started"].wait(), timeout=5)
+    try:
+        await editor.kernel.handle_message(
+            command("other=mo.ui.slider(0,10)", "other")
+        )
+        gc.collect()
+        assert editor.kernel.globals["other"]._id.startswith("other-")
+        args.request_id = "second"
+        with pytest.raises(ValueError, match="busy"):
+            await bot._send_prompt(args)
+    finally:
+        editor.kernel.globals["resume"].set()
+        await task
+    with pytest.raises(ValueError, match="busy"):
+        await bot._send_prompt(args)
+    (completion,) = pending
+    await editor.kernel.handle_message(completion)
+    assert bot.value[-1].id == "turn"
+    [table_id] = [
+        op.model.id
+        for op in editor.stream.operations
+        if isinstance(op, ModelPublishedNotification)
+        and op.model.contract == "marimo.ui.table.v1"
+    ]
+    reply = await search(editor, table_id)
+    assert reply.found
+    assert reply.error is None
+    if also_displayed:
+        html = bot.value[-1].parts[0].text
+        await editor.kernel.handle_message(
+            command(f"mo.Html({html!r})", "view")
+        )
+    await write_model(editor, bot._random_id, {"value": {"messages": []}})
+    if also_displayed:
+        assert (await search(editor, table_id)).found
+        await editor.kernel.handle_message(command("pass", "view"))
+    assert not (await search(editor, table_id)).found
+
+
+async def test_abandoned_structured_turn_releases_only_its_own_slot(
+    editor: TestKernel,
+) -> None:
+    await editor.kernel.handle_message(
+        command("""import marimo as mo
+def reply(messages):
+    yield {'type':'data-source','data':{'page':1}}
+bot=mo.ui.chat(reply)""")
+    )
+    bot = editor.kernel.globals["bot"]
+    args = SendMessageRequest(
+        messages=[ChatMessage(role="user", content="hi", id="u")],
+        config=ChatModelConfig(),
+        request_id="first",
+    )
+    await bot._send_prompt(args)
+    await bot._in_flight["first"]
+    args.request_id = "second"
+    with pytest.raises(ValueError, match="busy"):
+        await bot._send_prompt(args)
+    assert bot._client_timeout is not None
+    bot._release_reply()
+    await bot._send_prompt(args)
+    await bot._in_flight["second"]
+    await bot._cancel_prompt(CancelPromptRequest(request_id="first"))
+    reply = await write_model(
+        editor,
+        bot._random_id,
+        {"value": {"messages": [], "reply_to": "first"}},
+    )
+    assert isinstance(reply.result, str)
+    assert bot._pending_reply == "second"
+    await bot._cancel_prompt(CancelPromptRequest(request_id="second"))
+    assert bot._pending_reply is None
+
+
+async def test_chat_clone_does_not_inherit_running_prompt(
+    editor: TestKernel,
+) -> None:
+    await editor.kernel.handle_message(
+        command(
+            "import asyncio, marimo as mo\n"
+            "started = asyncio.Event()\n"
+            "resume = asyncio.Event()\n"
+            "async def reply(messages):\n"
+            "    started.set()\n"
+            "    await resume.wait()\n"
+            "    return 'done'\n"
+            "bot = mo.ui.chat(reply)"
+        )
+    )
+    bot = editor.kernel.globals["bot"]
+    await bot._send_prompt(
+        SendMessageRequest(
+            messages=[ChatMessage(role="user", content="hi", id="u")],
+            config=ChatModelConfig(),
+            request_id="turn",
+        )
+    )
+    task = bot._in_flight["turn"]
+    try:
+        await asyncio.wait_for(
+            editor.kernel.globals["started"].wait(), timeout=5
+        )
+        await editor.kernel.handle_message(
+            command("form = bot.form()\nform", cell="wrap")
+        )
+        clone = editor.kernel.globals["form"].element
+        await clone._cancel_prompt(CancelPromptRequest(request_id="turn"))
+    finally:
+        editor.kernel.globals["resume"].set()
+        await asyncio.wait_for(task, timeout=5)
+    assert clone.value == []
+
+
+@pytest.mark.parametrize("remove", [False, True])
+async def test_cancel_chat_or_remove_model(
+    editor: TestKernel,
+    remove: bool,
+) -> None:
+    await editor.kernel.handle_message(
+        command(
+            "import asyncio, marimo as mo\n"
+            "started = asyncio.Event()\n"
+            "async def reply(messages):\n"
+            "    yield 'partial'\n"
+            "    started.set()\n"
+            "    await asyncio.Event().wait()\n"
+            "bot = mo.ui.chat(reply)"
+        )
+    )
+    bot = editor.kernel.globals["bot"]
+    await bot._send_prompt(
+        SendMessageRequest(
+            messages=[ChatMessage(role="user", content="hi", id="u")],
+            config=ChatModelConfig(),
+            request_id="turn",
+        )
+    )
+    await asyncio.wait_for(editor.kernel.globals["started"].wait(), timeout=5)
+    await bot._cancel_prompt(CancelPromptRequest(request_id="other"))
+    task = bot._in_flight["turn"]
+    assert not task.done()
+    if remove:
+        await editor.kernel.handle_message(command("42"))
+    else:
+        await bot._cancel_prompt(CancelPromptRequest(request_id="turn"))
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, timeout=5)
+    events = [
+        op.message.content
+        for op in editor.stream.operations
+        if isinstance(op, ModelPostedNotification)
+    ]
+    cancelled = {"type": "finish", "message_id": "turn", "status": "cancelled"}
+    if remove:
+        assert cancelled not in events
+    else:
+        assert events[-1] == cancelled
+    assert bot.value == []
+    assert not any(
+        isinstance(op, ModelPatchedNotification)
+        for op in editor.stream.operations
+    )
+
+
+async def test_chat_metadata_preserves_json_types(editor: TestKernel) -> None:
+    await editor.kernel.handle_message(
+        command(
+            "import marimo as mo\nbot = mo.ui.chat(lambda messages: 'ok')\nbot"
+        )
+    )
+    model_id = editor.kernel.globals["bot"]._random_id
+    for flag in (True, 1):
+        editor.stream.messages.clear()
+        message: dict[str, protocol.JsonValue] = {
+            "id": "u",
+            "role": "user",
+            "content": "hi",
+            "parts": [{"type": "text", "text": "hi"}],
+            "metadata": {"flag": flag},
+        }
+        reply = await write_model(
+            editor, model_id, {"value": {"messages": [message]}}
+        )
+        assert msgspec.json.encode(reply.result) == msgspec.json.encode(
+            {"value": {"messages": [message]}}
+        )
+
+
+async def test_rich_chat_reply_survives_history_edits(
+    editor: TestKernel,
+) -> None:
+    await editor.kernel.handle_message(
+        command(
+            "import marimo as mo\n"
+            "rich = mo.md('**reply**')\n"
+            "bot = mo.ui.chat(lambda messages: rich)"
+        )
+    )
+    bot = editor.kernel.globals["bot"]
+    pending: list[CommandMessage] = []
+    editor.kernel.enqueue_control_request = pending.append
+    await bot._send_prompt(
+        SendMessageRequest(
+            messages=[ChatMessage(role="user", content="hi", id="u")],
+            config=ChatModelConfig(),
+            request_id="turn",
+        )
+    )
+    await bot._in_flight["turn"]
+    saved = bot._chat_history[-1]
+    await editor.kernel.handle_message(pending[0])
+    await write_model(
+        editor,
+        bot._random_id,
+        {
+            "value": {
+                "messages": [
+                    {
+                        "id": saved.id,
+                        "role": "assistant",
+                        "content": "reply",
+                        "parts": [{"type": "text", "text": "reply"}],
+                    }
+                ]
+            }
+        },
+    )
+    assert len(bot.value) == 1
+    assert bot.value[0].content is editor.kernel.globals["rich"]
 
 
 async def test_private_cache_does_not_own_a_model(editor: TestKernel) -> None:
