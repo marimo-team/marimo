@@ -217,6 +217,47 @@ use the page offset plus the row's position. Selectable dataframes include
 Check `all_rows` before using the list. Patching `value` with `[]` clears
 the selection.
 
+## Follow a live chat (experimental)
+
+Bind `const chat = notebook.model(record, Chat)` and read
+`chat.state.value.messages`. Subscribe before starting a turn with
+`chat.rpcs.send_prompt({ request_id, messages, config })`. Supply a fresh
+`request_id`, the full conversation including the new input, and the
+generation settings. The call returns `null` when Python schedules the reply.
+To stop generation, call `chat.rpcs.cancel_prompt({ request_id })`.
+
+For each `model.posted` event with the matching model ID, parse
+`event.data.message.content` with `Chat.messages.parse`. Group events by
+`message_id`. A `start` carries the last input. Feed each `chunk.content`
+to the AI SDK in order. Ignore chunks if you missed the start.
+
+On `finish`, close the stream. Python saves text and rich Python objects.
+For `status: "client"`, only the initiating view submits the assembled
+transcript. Include the reply ID and the complete transcript within 30 seconds.
+For a standalone chat, use the parsed event and the complete `ChatWireMessage[]`.
+
+```ts
+if (
+  event.type === "finish" &&
+  event.status === "client" &&
+  event.message_id === request_id
+) {
+  await chat.patch({ value: { messages, reply_to: event.message_id } });
+}
+```
+
+For a chat inside a form, update the form's draft.
+
+Cancellation alone saves nothing. When you click Stop in the editor, the
+initiating view waits for the matching `finish` with `status: "cancelled"`
+before it saves the partial reply. Other views discard cancelled or
+failed drafts. All views use the saved transcript on `model.patched`.
+
+After a reconnect, read the new snapshot. It contains the saved messages
+without the stream chunks.
+If the sender disconnects before it submits a structured reply, the next
+turn starts from the last saved transcript.
+
 ## Follow changes
 
 Keep iterating after `ready` to follow changes. Streams reconnect and resume

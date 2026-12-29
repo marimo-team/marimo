@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import TypeAdapter
 
+from marimo._plugins.ui._contracts.chat import CHAT_CONTRACT
 from marimo._plugins.ui._contracts.model import RPC, ModelContract
 from marimo._plugins.ui._contracts.slider import SLIDER_CONTRACT
 from marimo._plugins.ui._contracts.table import TABLE_CONTRACT
@@ -18,6 +19,7 @@ if TYPE_CHECKING:
     from pydantic.json_schema import JsonSchemaValue
 
 CONTRACTS: dict[str, ModelContract[Any, Any]] = {
+    "Chat": CHAT_CONTRACT,
     "Slider": SLIDER_CONTRACT,
     "Table": TABLE_CONTRACT,
 }
