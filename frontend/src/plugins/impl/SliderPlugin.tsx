@@ -1,10 +1,12 @@
 /* Copyright 2026 Marimo. All rights reserved. */
+import { Slider as SliderContract } from "@marimo-team/client/widgets/slider";
 import { type JSX, useId, useMemo } from "react";
 import { useLocale } from "react-aria";
 import { z } from "zod";
 import { NumberField } from "@/components/ui/number-field";
 import { useInternalStateWithSync } from "@/hooks/useInternalStateWithSync";
 import { cn } from "@/utils/cn";
+import { Functions } from "@/utils/functions";
 import { clamp } from "@/utils/math";
 import {
   countFractionDigits,
@@ -14,68 +16,76 @@ import {
   roundToFractionDigits,
 } from "@/utils/numbers";
 import { Slider } from "../../components/ui/slider";
-import type { IPlugin, IPluginProps, Setter } from "../types";
+import { getWidgetModelId, WidgetModel } from "../core/WidgetModel";
+import type { IPlugin, IPluginProps } from "../types";
 import { Labeled } from "./common/labeled";
 
 type T = number;
 
-interface Data {
-  start: T;
-  stop: T;
-  step?: T;
-  label: string | null;
-  steps: T[] | null;
-  debounce: boolean;
-  orientation: "horizontal" | "vertical";
-  showValue: boolean;
-  fullWidth: boolean;
-  includeInput: boolean;
-  disabled?: boolean;
+// DOMStringMap exposes hyphenated wire keys in camel case.
+function sliderProps<Fields, Flag>(
+  fields: Fields & {
+    "show-value": Flag;
+    "full-width": Flag;
+    "include-input": Flag;
+  },
+) {
+  const {
+    "show-value": showValue,
+    "full-width": fullWidth,
+    "include-input": includeInput,
+    ...rest
+  } = fields;
+  return { ...rest, showValue, fullWidth, includeInput };
 }
+
+const sliderData = z.object(sliderProps(SliderContract.config.shape));
+type Data = z.output<typeof sliderData>;
 
 export class SliderPlugin implements IPlugin<T, Data> {
   public tagName = "marimo-slider";
 
-  public validator = z.object({
-    initialValue: z.number(),
-    label: z.string().nullable(),
-    start: z.number(),
-    stop: z.number(),
-    step: z.number().optional(),
-    steps: z.array(z.number()).nullable(),
-    debounce: z.boolean().default(false),
-    orientation: z.enum(["horizontal", "vertical"]).default("horizontal"),
-    showValue: z.boolean().default(false),
-    fullWidth: z.boolean().default(false),
-    includeInput: z.boolean().default(false),
-    disabled: z.boolean().optional(),
+  public validator = sliderData.extend({
+    initialValue: SliderContract.state.shape.value,
   });
 
   public render(props: IPluginProps<T, Data>): JSX.Element {
-    // Create the valueMap function
-    const valueMap = (sliderValue: number): number => {
-      const { steps } = props.data;
-      if (steps && steps.length > 0) {
-        return steps[clamp(sliderValue, 0, steps.length - 1)];
-      }
-      return sliderValue;
-    };
-
-    return (
+    const id = getWidgetModelId(props.host);
+    const slider = (
       <SliderComponent
         {...props.data}
+        disabled={Boolean(id) || props.data.disabled}
         value={props.value}
-        setValue={props.setValue}
-        valueMap={valueMap}
+        setValue={id ? Functions.NOOP : props.setValue}
       />
+    );
+    if (!id) {
+      return slider;
+    }
+    return (
+      <WidgetModel
+        key={id}
+        contract={SliderContract}
+        id={id}
+        plugin={props}
+        fallback={slider}
+      >
+        {({ config, value, writable, setValue }) => (
+          <SliderComponent
+            {...sliderProps(config)}
+            disabled={!writable || config.disabled}
+            value={value}
+            setValue={setValue}
+          />
+        )}
+      </WidgetModel>
     );
   }
 }
 
 interface SliderProps extends Data {
   value: T;
-  setValue: Setter<T>;
-  valueMap: (sliderValue: number) => number;
+  setValue: (value: T) => void;
 }
 
 interface StepsConfig {
@@ -150,7 +160,6 @@ const SliderComponent = ({
   orientation,
   showValue,
   fullWidth,
-  valueMap,
   includeInput,
   disabled,
 }: SliderProps): JSX.Element => {
@@ -159,7 +168,9 @@ const SliderComponent = ({
   const { locale } = useLocale();
   const isFullWidthHorizontal = fullWidth && orientation === "horizontal";
 
-  // Hold internal value
+  const valueMap = (position: number) =>
+    steps?.length ? steps[clamp(position, 0, steps.length - 1)] : position;
+
   const [internalValue, setInternalValue] = useInternalStateWithSync(
     value,
     Object.is,
