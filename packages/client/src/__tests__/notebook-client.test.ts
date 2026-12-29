@@ -11,9 +11,12 @@ import {
 import type { ExtensionId, OperationsBelow, ProblemOf } from "../request.ts";
 import * as Protocol from "../protocol.ts";
 import {
+  type SearchTableArgs,
+  type SearchTableResponseOutput,
   Slider,
   type SliderConfigOutput,
   type SliderState,
+  Table,
 } from "../widgets/index.ts";
 
 const fixtures = new NodeUrl.URL(
@@ -74,6 +77,142 @@ describe("NotebookClient.model", () => {
   const record = Protocol.Model.parse(
     readFixture("../experimental/model/fixtures/model.json"),
   );
+
+  const tableRecord = {
+    id: "fruit",
+    contract: Table.id,
+    state: { value: [] },
+    config: {
+      label: null,
+      data: "[]",
+      "total-rows": 1,
+      "total-columns": 1,
+      "max-columns": 20,
+      "banner-text": "",
+      pagination: true,
+      "page-size": 10,
+      "show-filters": true,
+      "show-download": true,
+      "show-search": true,
+      "show-column-summaries": false,
+      "show-data-types": false,
+      "show-page-size-selector": true,
+      "show-column-explorer": false,
+      "show-chart-builder": false,
+      "row-headers": [],
+      "hidden-columns": [],
+      "has-stable-row-id": true,
+      lazy: false,
+      preload: false,
+    },
+  };
+
+  it("binds declared RPCs to a model ID and preserves omitted arguments", async () => {
+    const page = readFixture(
+      "../experimental/model/fixtures/call-response.json",
+    );
+    const { notebook, sent } = connect(() => json(200, page));
+    expectTypeOf(notebook).not.toHaveProperty("callModel");
+    const table = notebook.model(tableRecord, Table);
+    const slider = notebook.model(record, Slider);
+    expectTypeOf(slider.rpcs).not.toHaveProperty("search");
+    expect(slider.rpcs).not.toHaveProperty("search");
+    expectTypeOf(table.rpcs.search)
+      .parameter(0)
+      .toEqualTypeOf<SearchTableArgs>();
+    const args = Protocol.ModelCallRequest.parse(
+      readFixture("../experimental/model/fixtures/call-request.json"),
+    );
+    const result = await table.rpcs.search(
+      {
+        page_number: 0,
+        page_size: 10,
+        query: "apple",
+        sort: undefined,
+        filters: undefined,
+      },
+      { idempotencyKey: "page" },
+    );
+    expectTypeOf(result).toEqualTypeOf<SearchTableResponseOutput>();
+    expect(result).toEqual(Table.rpcs.search.result.parse(page));
+    await expectModelRequest(sent(), {
+      method: "POST",
+      path: "fruit/calls/search",
+      key: "page",
+      body: args,
+    });
+  });
+
+  it("rejects unknown argument fields before sending a call", async () => {
+    const { notebook, fetch } = connect(() => json(200, {}));
+    const { search, get_export_metadata } = notebook.model(
+      tableRecord,
+      Table,
+    ).rpcs;
+    const args = { page_number: 0, page_size: 1 };
+    const typo = { ...args, qurey: "tea" };
+    const sort = [{ by: "fruit", descending: true, extra: 123 }];
+    const filters = { children: [{ children: [], extra: 123 }] };
+    await expect(search(typo)).rejects.toThrow(z.ZodError);
+    await expect(search({ ...args, sort })).rejects.toThrow(z.ZodError);
+    await expect(search({ ...args, filters })).rejects.toThrow(z.ZodError);
+    // @ts-expect-error This RPC takes no arguments.
+    await expect(get_export_metadata({ extra: true })).rejects.toThrow(
+      z.ZodError,
+    );
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("preserves omitted nested arguments and explicit nulls on the wire", async () => {
+    const { notebook, sent } = connect(() =>
+      json(200, { data: "[]", total_rows: 0, extra: true }),
+    );
+    const table = notebook.model(tableRecord, Table);
+    const args = {
+      page_number: 0,
+      page_size: 1,
+      query: null,
+      filters: {
+        children: [{ column_id: "fruit", operator: "is_null" as const }],
+      },
+    };
+    const result = await table.rpcs.search(args);
+    expect(result.total_rows).toBe(0);
+    expect(await sent().json()).toEqual(args);
+  });
+
+  it("validates search arguments and the private response", async () => {
+    const { notebook, fetch, sent } = connect(() =>
+      json(200, { data: "[]", total_rows: "0" }),
+    );
+    const { search } = notebook.model(tableRecord, Table).rpcs;
+    const args = { page_number: 0, page_size: 1, max_columns: null };
+    // @ts-expect-error The contract requires an integer page size.
+    await expect(search({ ...args, page_size: "1" })).rejects.toThrow(
+      z.ZodError,
+    );
+    const filters = {
+      children: [
+        { children: [{ column_id: "fruit", operator: "invalid" as const }] },
+      ],
+    };
+    // @ts-expect-error Nested conditions require a valid operator.
+    await expect(search({ ...args, filters })).rejects.toThrow(z.ZodError);
+    expect(fetch).not.toHaveBeenCalled();
+    await expect(search(args)).rejects.toThrow(z.ZodError);
+    expect(await sent().json()).toEqual(args);
+  });
+
+  it("rejects RPCs with the host problem as the cause", async () => {
+    const problem = readFixture("problems/not-found.json");
+    const { notebook } = connect(() =>
+      json(404, problem, "application/problem+json"),
+    );
+    const table = notebook.model(tableRecord, Table);
+    await expect(
+      table.rpcs.search({ page_number: 0, page_size: 1 }),
+    ).rejects.toMatchObject({ cause: problem });
+  });
 
   it("binds a typed slider snapshot and returns the confirmed value", async () => {
     const confirmed = { state: { value: 4 }, version: 2, patched: true };

@@ -49,7 +49,7 @@ from marimo._utils.narwhals_utils import (
 )
 
 if TYPE_CHECKING:
-    from marimo._plugins.ui._impl.table import SortArgs
+    from marimo._plugins.ui._contracts.table import SortArgs
     from marimo._utils.narwhals_utils import FrameSchema
 
 LOGGER = _loggers.marimo_logger()
@@ -274,6 +274,20 @@ class NarwhalsTableManager(
     def supports_filters(self) -> bool:
         return True
 
+    def has_cell(self, row: int, column: str) -> bool:
+        del row
+        return column in self.nw_schema and column != INDEX_COLUMN_NAME
+
+    def get_source_ids(self) -> list[int] | None:
+        if INDEX_COLUMN_NAME not in self.nw_schema:
+            return None
+        return (
+            self.as_lazy_frame()
+            .select(INDEX_COLUMN_NAME)
+            .collect()[INDEX_COLUMN_NAME]
+            .to_list()
+        )
+
     def select_rows(
         self, indices: list[int]
     ) -> TableManager[IntoDataFrameT | IntoLazyFrameT]:
@@ -363,7 +377,15 @@ class NarwhalsTableManager(
         if not cells:
             return []
 
-        df = self.as_frame()
+        if INDEX_COLUMN_NAME in self.nw_schema and is_narwhals_lazyframe(
+            self.data
+        ):
+            ids = [int(row) for row, _ in cells]
+            df = self.data.filter(
+                nw.col(INDEX_COLUMN_NAME).is_in(ids)
+            ).collect()
+        else:
+            df = self.as_frame()
         if INDEX_COLUMN_NAME in df.columns:
             selection: list[TableCell] = []
             for row, col in cells:

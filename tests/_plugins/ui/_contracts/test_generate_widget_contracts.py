@@ -7,10 +7,28 @@ from types import NoneType
 import pytest
 
 from marimo._plugins.ui._contracts.model import RPC, ModelContract
+from marimo._plugins.ui._contracts.table import SearchTableArgs
+from marimo._utils.parse_dataclass import parse_raw
 
 pytest.importorskip("pydantic", minversion="2")
 
 from scripts import generate_widget_contracts as generator
+
+
+def test_rpc_input_records_match_the_kernel_parser() -> None:
+    table = generator.generate()["Table"]["$defs"]
+    for name in ("SearchTableArgs", "SortArgs", "FilterGroup", "EmptyArgs"):
+        assert table[name]["additionalProperties"] is False
+    assert "additionalProperties" not in table["SearchTableResponse"]
+
+    page = {"page_size": 3, "page_number": 0}
+    for extra in (
+        {"qurey": "tea"},
+        {"sort": [{"by": "fruit", "descending": True, "extra": 4}]},
+        {"filters": {"children": [{"children": [], "extra": 4}]}},
+    ):
+        with pytest.raises(ValueError):
+            parse_raw(page | extra, SearchTableArgs, strict_numbers=True)
 
 
 @dataclass

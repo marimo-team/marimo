@@ -1,6 +1,8 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import gc
+import weakref
 from typing import TYPE_CHECKING
 
 import msgspec
@@ -226,6 +228,14 @@ async def call_model(
     return reply
 
 
+async def search(
+    editor: TestKernel, model_id: protocol.ModelId
+) -> ModelCallResultNotification:
+    return await call_model(
+        editor, model_id, "search", {"page_number": 0, "page_size": 1}
+    )
+
+
 async def test_only_declared_rpcs_run_in_the_owning_cell(
     editor: TestKernel,
 ) -> None:
@@ -257,6 +267,55 @@ meter = Meter(0, 10)""")
     )
     await editor.kernel.handle_message(command("pass"))
     assert not (await call_model(editor, model_id, "read", {})).found
+
+
+@pytest.mark.parametrize("expr", ["mo.ui.table([1, 2])"])
+async def test_removed_widget_releases_callbacks(
+    editor: TestKernel, expr: str
+) -> None:
+    run = editor.kernel.handle_message
+    await run(command(f"import marimo as mo\nw = {expr}\nw"))
+    ref = weakref.ref(editor.kernel.globals["w"])
+    await run(command("pass"))
+    gc.collect()
+    assert ref() is None
+
+
+async def test_model_call_uses_live_instance_after_stable_id_reuse(
+    editor: TestKernel,
+) -> None:
+    kernel = editor.kernel
+    kernel.reactive_execution_mode = "lazy"
+    await kernel.handle_message(
+        command("import marimo as mo\nt = mo.ui.table(['apple'])")
+    )
+    await kernel.handle_message(command("alias = t", "keep"))
+    old = kernel.globals["alias"]
+    await kernel.handle_message(
+        command("import marimo as mo\nt = mo.ui.table(['pear'])")
+    )
+    new = kernel.globals["t"]
+    assert new._id == old._id
+    for table, fruit in ((old, "apple"), (new, "pear")):
+        reply = await search(editor, table._random_id)
+        assert isinstance(reply.result, dict)
+        assert fruit in str(reply.result["data"])
+    await kernel.handle_message(command("alias = t", "keep"))
+    assert not (await search(editor, old._random_id)).found
+    assert (await search(editor, new._random_id)).found
+
+
+async def test_bound_form_owns_nested_table_rpcs(editor: TestKernel) -> None:
+    run = editor.kernel.handle_message
+    await run(
+        command(
+            "import marimo as mo\nparent = mo.ui.array([mo.ui.table([1,2])]).form()"
+        )
+    )
+    table = editor.kernel.globals["parent"].element[0]
+    assert (await search(editor, table._random_id)).found
+    await run(command("42"))
+    assert not (await search(editor, table._random_id)).found
 
 
 async def test_sibling_edits_apply_before_both_confirmations(
@@ -450,3 +509,418 @@ async def test_private_cache_does_not_own_a_model(editor: TestKernel) -> None:
         if op.name.startswith("model-")
     ] == ["model-published", "model-removed", "model-published"]
     assert editor.kernel.globals["s"]._random_id == model_id
+
+
+async def test_table_rpc_binds_each_instance_and_clone(
+    editor: TestKernel,
+) -> None:
+    await editor.kernel.handle_message(
+        command(
+            "import marimo as mo\n"
+            "a = mo.ui.table([{'fruit': 'apple'}])\n"
+            "b = mo.ui.table([{'fruit': 'banana'}])\n"
+            "clone = a._clone()\n"
+            "clone._manager.data[0]['fruit'] = 'cherry'"
+        )
+    )
+    model_ids = []
+    for name, fruit in (("a", "apple"), ("b", "banana"), ("clone", "cherry")):
+        model_id = editor.kernel.globals[name]._random_id
+        model_ids.append(model_id)
+
+        await editor.kernel.handle_message(
+            CallModelCommand(
+                call_id=name,
+                model_id=model_id,
+                function="search",
+                args={"page_number": 0, "page_size": 1, "query": fruit},
+                request=None,
+            )
+        )
+        [reply] = [
+            op
+            for op in editor.stream.operations
+            if isinstance(op, ModelCallResultNotification)
+            and op.call_id == name
+        ]
+        assert reply.error is None
+        assert isinstance(reply.result, dict)
+        data = reply.result["data"]
+        assert isinstance(data, str)
+        assert msgspec.json.decode(data) == [{"fruit": fruit}]
+
+    await editor.kernel.handle_message(
+        InvokeFunctionCommand(
+            function_call_id=RequestId("legacy"),
+            namespace=editor.kernel.globals["clone"]._id,
+            function_name="search",
+            args={"page_number": 0, "page_size": 1, "query": "cherry"},
+        )
+    )
+    [legacy] = [
+        op
+        for op in editor.stream.operations
+        if isinstance(op, FunctionCallResultNotification)
+        and op.function_call_id == "legacy"
+    ]
+    assert legacy.status.code == "ok"
+    assert isinstance(legacy.return_value, dict)
+    assert msgspec.json.decode(legacy.return_value["data"]) == [
+        {"fruit": "cherry"}
+    ]
+    await editor.kernel.handle_message(command("42"))
+    for model_id in model_ids:
+        assert not (await search(editor, model_id)).found
+
+
+@pytest.mark.parametrize(
+    ("container", "key"),
+    [
+        ("t.form()", None),
+        ("mo.ui.array([t])", 0),
+        ("mo.ui.dictionary({'fruit': t})", "fruit"),
+        ("mo.md('{fruit}').batch(fruit=t)", "fruit"),
+    ],
+)
+async def test_parent_selects_source_row_after_clone_search(
+    editor: TestKernel, container: str, key: str | int | None
+) -> None:
+    await editor.kernel.handle_message(
+        command(
+            "import marimo as mo\n"
+            "t = mo.ui.table(['apple', 'pear'])\n"
+            f"parent = {container}\n"
+            "parent"
+        )
+    )
+    parent = editor.kernel.globals["parent"]
+    clone = parent.element if key is None else parent[key]
+    assert clone._random_id != editor.kernel.globals["t"]._random_id
+    await editor.kernel.handle_message(
+        CallModelCommand(
+            call_id="filter",
+            model_id=clone._random_id,
+            function="search",
+            args={"page_number": 0, "page_size": 1, "query": "pear"},
+            request=None,
+        )
+    )
+    [page] = [
+        op
+        for op in editor.stream.operations
+        if isinstance(op, ModelCallResultNotification)
+    ]
+    assert isinstance(page.result, dict)
+    assert page.result["row_ids"] == [1]
+    reply = await write_model(editor, clone._random_id, {"value": ["1"]})
+    assert isinstance(reply.result, str)
+    assert clone.value == []
+
+    await editor.kernel.handle_message(
+        UpdateUIElementCommand(
+            object_ids=[parent._id],
+            values=[["1"] if key is None else {str(key): ["1"]}],
+        )
+    )
+    assert (parent.value if key is None else parent.value[key]) == ["pear"]
+    assert editor.kernel.globals["t"].value == []
+    [patch] = [
+        op.patch
+        for op in editor.stream.operations
+        if isinstance(op, ModelPatchedNotification)
+    ]
+    assert (patch.id, patch.state) == (clone._random_id, {"value": ["1"]})
+
+
+@pytest.mark.parametrize(
+    ("selection", "value"),
+    [
+        (None, ["0"]),
+        ("single", [0, 1]),
+        ("multi", [-1]),
+        ("multi", ["bad-id"]),
+        ("multi", ["2"]),
+        ("multi", [0, "0"]),
+        ("multi", [{"rowId": "0", "columnName": "fruit"}]),
+        ("single-cell", ["0"]),
+        ("multi-cell", [{"rowId": "0", "columnName": "missing"}]),
+        ("multi-cell", [{"rowId": "0", "columnName": "fruit"}] * 2),
+    ],
+)
+async def test_invalid_selection_preserves_table(
+    editor: TestKernel, selection: str | None, value: protocol.JsonValue
+) -> None:
+    await editor.kernel.handle_message(
+        command(
+            "import marimo as mo\n"
+            "t = mo.ui.table([{'fruit': 'pear'}, {'fruit': 'apple'}], "
+            f"selection={selection!r})"
+        )
+    )
+    table = editor.kernel.globals["t"]
+    reply = await write_model(editor, table._random_id, {"value": value})
+    assert isinstance(reply.result, str)
+    assert table._value_frontend == []
+
+
+@pytest.mark.parametrize("indexed", [True, False])
+async def test_lazy_selection_keeps_its_type_when_cleared(
+    editor: TestKernel, indexed: bool
+) -> None:
+    pl = pytest.importorskip("polars")
+    await editor.kernel.handle_message(
+        command(
+            "import marimo as mo, polars as pl\n"
+            "source = pl.LazyFrame({'x': [1, 2]})"
+            + (".with_row_index('_marimo_row_id')" if indexed else "")
+            + "\nt = mo.ui.table(source)"
+        )
+    )
+    table = editor.kernel.globals["t"]
+    for ids, rows in [(None, []), (["1"], [{"x": 2}]), ([], [])]:
+        if ids is not None:
+            editor.stream.messages.clear()
+            await write_model(editor, table._random_id, {"value": [*ids]})
+        assert isinstance(table.value, pl.LazyFrame)
+        selected = table.value.collect()
+        assert selected.to_dicts() == rows
+        assert selected.schema == {"x": pl.Int64}
+
+
+async def test_indexed_lazy_page_skips_source_id_scan(
+    editor: TestKernel,
+) -> None:
+    pytest.importorskip("polars")
+    from unittest.mock import patch
+
+    from marimo._plugins.ui._contracts.table import SearchTableArgs
+    from marimo._plugins.ui._impl.tables.narwhals_table import (
+        NarwhalsTableManager,
+    )
+
+    await editor.kernel.handle_message(
+        command(
+            "import marimo as mo, polars as pl\n"
+            "source = pl.LazyFrame({'x': range(1000)}).with_row_index('_marimo_row_id')\n"
+            "t = mo.ui.table.lazy(source, page_size=3)"
+        )
+    )
+    with patch.object(NarwhalsTableManager, "get_source_ids") as ids:
+        page = editor.kernel.globals["t"]._search(
+            SearchTableArgs(page_size=3, page_number=1)
+        )
+    ids.assert_not_called()
+    assert [row["x"] for row in msgspec.json.decode(page.data)] == [3, 4, 5]
+    assert page.row_ids is None
+
+
+@pytest.mark.parametrize("lazy", [True, False])
+async def test_selection_preserves_source_identity(
+    editor: TestKernel, lazy: bool
+) -> None:
+    pytest.importorskip("polars")
+    from marimo._plugins.ui._contracts.table import (
+        SearchTableArgs,
+        TableViewArgs,
+    )
+
+    source = (
+        "df.lazy()"
+        if lazy
+        else "df.with_columns(pl.Series('_marimo_row_id', [2,4]))"
+    )
+    await editor.kernel.handle_message(
+        command(f"""import marimo as mo, polars as pl
+df=pl.DataFrame({{'fruit':['apple','pear']}})
+source={source}
+changes=[]
+t=mo.ui.table(source, initial_selection=[{0 if lazy else 2}], on_change=changes.append)
+""")
+    )
+    table = editor.kernel.globals["t"]
+    assert table.data is editor.kernel.globals["source"]
+    assert type(table.value) is type(table.data)
+    initial = table.value.collect() if lazy else table.value
+    assert initial.to_dicts() == [{"fruit": "apple"}]
+    rid = 1 if lazy else 4
+    view = TableViewArgs(
+        search=SearchTableArgs(page_number=0, page_size=1, query="pear")
+    )
+    assert table._get_row_ids(view).row_ids == [rid]
+    if not lazy:
+        assert table._get_row_ids(TableViewArgs()).row_ids == [2, 4]
+        assert isinstance(
+            (
+                await write_model(editor, table._random_id, {"value": ["0"]})
+            ).result,
+            str,
+        )
+    editor.stream.messages.clear()
+    state: dict[str, protocol.JsonValue] = {"value": [str(rid)]}
+    assert (await write_model(editor, table._random_id, state)).result == state
+    [selected] = editor.kernel.globals["changes"]
+    for value in (table.value, selected):
+        assert type(value) is type(table.data)
+        rows = value.collect() if lazy else value
+        assert rows.to_dicts() == [{"fruit": "pear"}]
+
+
+@pytest.mark.parametrize(
+    ("backend", "source"),
+    [
+        (
+            "duckdb",
+            "duckdb.sql('SELECT * FROM (VALUES (3),(1),(2),(0)) t(x)')",
+        ),
+        ("ibis", "ibis.memtable({'x': [3, 1, 2, 0]})"),
+    ],
+)
+async def test_sql_selection_across_views(
+    editor: TestKernel, backend: str, source: str
+) -> None:
+    import json
+
+    pytest.importorskip(backend)
+    pytest.importorskip("pyarrow")
+    from marimo._plugins.ui._contracts.table import (
+        SearchTableArgs,
+        SortArgs,
+        TableViewArgs,
+    )
+    from marimo._plugins.ui._impl.dataframes.transforms.types import (
+        FilterCondition,
+        FilterGroup,
+    )
+    from marimo._plugins.ui._impl.tables.selection import INDEX_COLUMN_NAME
+
+    await editor.kernel.handle_message(
+        command(f"""import marimo as mo, {backend}
+t = mo.ui.table({source}, hover_template=lambda row, col, value: str(value))
+""")
+    )
+    table = editor.kernel.globals["t"]
+    view = SearchTableArgs(
+        page_number=1,
+        page_size=1,
+        filters=FilterGroup(
+            type="group",
+            operator="and",
+            children=(
+                FilterCondition(
+                    type="condition", column_id="x", operator=">", value=0
+                ),
+            ),
+        ),
+        sort=[SortArgs(by="x", descending=False)],
+    )
+    page = table._search(view)
+    [row] = json.loads(page.data)
+    assert row == {"x": 2, INDEX_COLUMN_NAME: 2}
+    assert page.cell_hover_texts == {"2": {"x": "2"}}
+    table._search(SearchTableArgs(page_number=0, page_size=1, query="3"))
+    assert table._get_row_ids(TableViewArgs(search=view)).row_ids == [1, 2, 0]
+    state: dict[str, protocol.JsonValue] = {
+        "value": [str(row[INDEX_COLUMN_NAME])]
+    }
+    assert (await write_model(editor, table._random_id, state)).result == state
+    assert type(table.value) is type(table.data)
+    assert (
+        table.value.to_pyarrow()
+        if backend == "ibis"
+        else table.value.to_arrow_table()
+    ).to_pylist() == [{"x": 2}]
+
+
+async def test_sparse_cell_validates_requested_row(editor: TestKernel) -> None:
+    await editor.kernel.handle_message(
+        command("""import marimo as mo
+t=mo.ui.table([{'a':1}]*1000+[{'late': None}],selection='multi-cell')""")
+    )
+    table = editor.kernel.globals["t"]
+    for row, valid in [("0", False), ("1000", True)]:
+        editor.stream.messages.clear()
+        state: dict[str, protocol.JsonValue] = {
+            "value": [{"rowId": row, "columnName": "late"}]
+        }
+        assert (
+            (await write_model(editor, table._random_id, state)).result
+            == state
+        ) is valid
+    assert table.value[0].value is None
+
+
+@pytest.mark.parametrize("container", ["list", "tuple"])
+async def test_table_cell_selection_uses_source_ids(
+    editor: TestKernel,
+    container: str,
+) -> None:
+    await editor.kernel.handle_message(
+        command(
+            "import marimo as mo\n"
+            f"t = mo.ui.table({{'fruit': {container}(['pear', 'apple']), 'count': [3, 5]}}, selection='multi-cell', "
+            "hover_template=lambda row, col, value: f'{row} {value}')"
+        )
+    )
+    table = editor.kernel.globals["t"]
+    await editor.kernel.handle_message(
+        CallModelCommand(
+            call_id="filter",
+            model_id=table._random_id,
+            function="search",
+            args={"page_number": 0, "page_size": 1, "query": "apple"},
+            request=None,
+        )
+    )
+    [page] = [
+        op
+        for op in editor.stream.operations
+        if isinstance(op, ModelCallResultNotification)
+    ]
+    assert isinstance(page.result, dict)
+    assert page.result["row_ids"] == [1]
+    assert page.result["cell_hover_texts"] == {
+        "1": {"fruit": "1 apple", "count": "1 5"}
+    }
+    state: dict[str, protocol.JsonValue] = {
+        "value": [
+            {"rowId": "1", "columnName": "fruit"},
+            {"rowId": "0", "columnName": "count"},
+        ]
+    }
+    reply = await write_model(editor, table._random_id, state)
+    assert reply.result == state
+    assert [cell.value for cell in table.value] == ["apple", 3]
+
+
+async def test_table_follow_up_calls_use_the_requesting_view(
+    editor: TestKernel,
+) -> None:
+    await editor.kernel.handle_message(
+        command(
+            "import marimo as mo\n"
+            "t = mo.ui.table([{'fruit': 'pear'}, {'fruit': 'apple'}])"
+        )
+    )
+    table = editor.kernel.globals["t"]
+    for fruit in ("apple", "pear"):
+        await editor.kernel.handle_message(
+            InvokeFunctionCommand(
+                function_call_id=RequestId(fruit),
+                namespace=table._id,
+                function_name="calculate_top_k_rows",
+                args={
+                    "column": "fruit",
+                    "k": 1,
+                    "search": {
+                        "page_number": 0,
+                        "page_size": 1,
+                        "query": fruit,
+                    },
+                },
+            )
+        )
+    assert [
+        op.return_value
+        for op in editor.stream.operations
+        if isinstance(op, FunctionCallResultNotification)
+    ] == [{"data": [["apple", 1]]}, {"data": [["pear", 1]]}]

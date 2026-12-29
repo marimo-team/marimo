@@ -13,6 +13,7 @@ from marimo._plugins.ui._impl.tables.selection import (
     add_selection_column,
     remove_selection_column,
 )
+from tests._data.mocks import NON_EAGER_LIBS, create_dataframes
 
 try:
     import pandas as pd
@@ -30,6 +31,19 @@ HAS_DEPS = (
     and DependencyManager.pandas.has()
     and DependencyManager.pyarrow.has()
 )
+
+
+@pytest.mark.parametrize(
+    "source", create_dataframes({"x": [2, 1]}, include=NON_EAGER_LIBS)
+)
+def test_index_wrapped_lazy_source(source: Any) -> None:
+    frame = nw.from_native(source)
+    indexed, has_ids = add_selection_column(frame)
+    assert has_ids
+    assert isinstance(indexed, nw.LazyFrame)
+    assert INDEX_COLUMN_NAME not in frame.collect_schema()
+    assert indexed.sort("x").collect()[INDEX_COLUMN_NAME].to_list() == [1, 0]
+    assert add_selection_column(indexed)[0] is indexed
 
 
 @pytest.mark.skipif(not HAS_DEPS, reason="Deps not installed")

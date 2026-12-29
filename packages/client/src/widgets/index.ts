@@ -3,3 +3,4 @@
 // Regenerate with: pnpm --dir packages/client codegen:widgets
 
 export * from "./slider.ts";
+export * from "./table.ts";

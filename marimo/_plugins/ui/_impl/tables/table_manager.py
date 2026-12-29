@@ -21,7 +21,7 @@ from marimo._data.models import (
 from marimo._plugins.ui._impl.tables.format import FormatMapping
 
 if TYPE_CHECKING:
-    from marimo._plugins.ui._impl.table import SortArgs
+    from marimo._plugins.ui._contracts.table import SortArgs
 
 T = TypeVar("T")
 
@@ -215,6 +215,14 @@ class TableManager(abc.ABC, Generic[T]):
     @abc.abstractmethod
     def select_cells(self, cells: list[TableCoordinate]) -> list[TableCell]:
         pass
+
+    @abc.abstractmethod
+    def has_cell(self, row: int, column: str) -> bool:
+        """Check the column of a row whose ID is already valid."""
+
+    def get_source_ids(self) -> list[int] | None:
+        """Return source IDs in view order, or None for positional rows."""
+        return None
 
     @abc.abstractmethod
     def drop_columns(self, columns: list[str]) -> TableManager[Any]:

@@ -181,6 +181,42 @@ if (event.event === "model" && event.data.model.contract === Slider.id) {
 `slider.state` holds the original snapshot. Read the confirmed value from
 the patch result.
 
+## Call a widget function (experimental)
+
+If the notebook supports `model.call`, use the functions that the widget
+contract declares. Only the caller receives the result.
+
+```ts
+import { Table } from "@marimo-team/client/widgets";
+
+if (event.event === "model" && event.data.model.contract === Table.id) {
+  const table = notebook.model(event.data.model, Table);
+  const args = { page_number: 0, page_size: 10, query: "apple" };
+  const page = await table.rpcs.search(args);
+  console.log(page.total_rows);
+
+  const matches = await table.rpcs.get_row_ids({ search: args });
+  if (matches.error) throw new Error(matches.error);
+  console.log(matches.all_rows ? "All rows match" : matches.row_ids);
+}
+```
+
+The client validates arguments before sending the call and checks the result
+on return. Unknown fields in fixed argument records, including nested sort
+keys, reject the promise. Omitted fields keep their Python defaults.
+If the host rejects a call, the error includes the host problem as its `cause`.
+
+Each table view keeps its own search. To share a row selection, call
+`table.patch({ value: [rowId] })` with the row's ID in the original table.
+For list and dictionary results, use `page.row_ids` when present. Otherwise,
+use the page offset plus the row's position. Selectable dataframes include
+`_marimo_row_id` in each row.
+
+`get_row_ids` covers all pages. When every row matches, it returns
+`all_rows: true` and an empty `row_ids` list to avoid sending every ID.
+Check `all_rows` before using the list. Patching `value` with `[]` clears
+the selection.
+
 ## Follow changes
 
 Keep iterating after `ready` to follow changes. Streams reconnect and resume
@@ -232,12 +268,13 @@ null values where relevant. Use `Annotated` with `Description` from the
 [contract module](../../marimo/_plugins/ui/_contracts/model.py).
 
 ```python
-value: Annotated[int, Description("Zero-based step index.")]
+page_number: Annotated[int, Description("Zero-based page number.")]
 ```
 
 The generator includes the documentation in the JSON contract and TypeScript
 JSDoc. Schema and field descriptions also appear in Zod metadata. After you
-build the client, hover over `slider.config.steps` or `slider.state.value` in your editor.
+build the client, hover over `table.rpcs.search` or `page_number` in your editor
+to check the [table example](../../marimo/_plugins/ui/_contracts/table.py).
 
 ```sh
 uv run python -m scripts.generate_widget_contracts

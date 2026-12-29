@@ -6,11 +6,12 @@ import datetime
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import Enum
-from typing import Any, Generic, Literal, TypeVar
+from typing import Annotated, Any, Generic, Literal, TypeVar
 
 import narwhals.stable.v2 as nw
 from narwhals.stable.v2.typing import IntoDataFrame, IntoLazyFrame
 
+from marimo._plugins.ui._contracts.model import Description
 from marimo._plugins.ui._impl.tables.table_manager import regex_literal
 
 # Could be a DataFrame from pandas, polars, pyarrow, DataFrameProtocol, etc.
@@ -103,11 +104,29 @@ _INVERSE_COMPARISON: dict[Operator, Operator] = {
 
 @dataclass(frozen=True)
 class FilterCondition:
-    column_id: ColumnId
-    operator: Operator
-    type: Literal["condition"] = "condition"
-    value: Any | None = None
-    negate: bool = False
+    """A comparison against one column."""
+
+    column_id: Annotated[ColumnId, Description("Name of the column to test.")]
+    operator: Annotated[
+        Operator,
+        Description(
+            "Comparison to apply. Choose an operator supported by the column type."
+        ),
+    ]
+    type: Annotated[
+        Literal["condition"],
+        Description("Marks a single comparison."),
+    ] = "condition"
+    value: Annotated[
+        Any | None,
+        Description(
+            "Use a list for 'in' or 'not_in', an object with min and max for 'between', "
+            "or a scalar for other comparisons. Omit for tests such as 'is_null'."
+        ),
+    ] = None
+    negate: Annotated[
+        bool, Description("Invert the comparison. Defaults to false.")
+    ] = False
 
     @property
     def comparison_operator(self) -> Operator:
@@ -151,10 +170,27 @@ class FilterCondition:
 
 @dataclass(frozen=True)
 class FilterGroup:
-    children: tuple[FilterCondition | FilterGroup, ...]
-    type: Literal["group"] = "group"
-    operator: Literal["and", "or"] = "and"
-    negate: bool = False
+    """A logical combination of conditions and nested groups."""
+
+    children: Annotated[
+        tuple[FilterCondition | FilterGroup, ...],
+        Description(
+            "Conditions or nested groups to combine. An empty group adds no filter."
+        ),
+    ]
+    type: Annotated[
+        Literal["group"],
+        Description("Marks a group of filters."),
+    ] = "group"
+    operator: Annotated[
+        Literal["and", "or"],
+        Description(
+            "By default all children must match. Use 'or' to accept any match."
+        ),
+    ] = "and"
+    negate: Annotated[
+        bool, Description("Invert the combined result. Defaults to false.")
+    ] = False
 
     def __post_init__(self) -> None:
         if isinstance(self.children, list):
