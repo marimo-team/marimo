@@ -2,12 +2,11 @@
 from __future__ import annotations
 
 import sys
-from typing import NotRequired as _NotRequired
+from typing import NotRequired
 
 if sys.version_info >= (3, 12):
-    from typing import override as _override
+    from typing import TypedDict, override
 else:
-    from typing_extensions import override as _override
+    from typing_extensions import TypedDict, override
 
-NotRequired = _NotRequired
-override = _override
+__all__ = ["NotRequired", "TypedDict", "override"]
