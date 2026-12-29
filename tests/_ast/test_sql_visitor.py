@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+from pathlib import Path
 from textwrap import dedent
 
 import pytest
@@ -539,6 +540,19 @@ class TestFindSQLDefs:
         assert find_sql_defs(sql) == SQLDefs(
             catalogs=["my_db"],
         )
+
+    @staticmethod
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "data/sales.db",
+            "./sales.db",
+            str(Path("data.v1") / "sales.v2.db"),
+            "data/.sales.db",
+        ],
+    )
+    def test_find_sql_defs_attach_path(path: str) -> None:
+        assert find_sql_defs(f"ATTACH '{path}'") == SQLDefs(catalogs=["sales"])
 
     @staticmethod
     def test_find_sql_defs_attach_with_colon() -> None:

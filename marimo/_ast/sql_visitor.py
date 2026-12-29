@@ -4,6 +4,7 @@ from __future__ import annotations
 import ast
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from textwrap import dedent
 from typing import Any, Literal
 
@@ -363,13 +364,12 @@ def find_sql_defs(
             if i < len(tokens) and token_extractor.is_keyword(i, "if"):
                 i += 3  # Skip "IF NOT EXISTS"
             if i < len(tokens):
-                catalog_name = token_extractor.strip_quotes(
+                database_path = token_extractor.strip_quotes(
                     token_extractor.token_str(i)
                 )
-                if "." in catalog_name:
-                    # e.g. "db.sqlite"
-                    # strip the extension from the name
-                    catalog_name = catalog_name.split(".")[0]
+                # DuckDB uses the first non-empty dot-separated filename part.
+                filename = Path(database_path).name.lstrip(".")
+                catalog_name = filename.partition(".")[0]
                 if ":" in catalog_name:
                     # e.g. "md:my_db"
                     # split on ":" and take the second part
