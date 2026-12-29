@@ -22,7 +22,7 @@ const makeChunk = (opts: {
 }): Parameters<typeof routeIncomingChatChunk>[0] => ({
   type: "stream_chunk",
   message_id: opts.messageId,
-  content: opts.content as UIMessageChunk | null,
+  content: opts.content,
   is_final: opts.isFinal ?? false,
 });
 
