@@ -17,6 +17,7 @@ export {
 export {
   EDITOR_EVENT_KINDS,
   createNotebookReplica,
+  type ModelEvent,
   type NotebookReplica,
 } from "./replica";
 export type { Document } from "./resources/document";

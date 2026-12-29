@@ -18,6 +18,8 @@ import type {
   NotificationPayload,
 } from "../kernel/messages";
 import { activeModelDraftsAtom, createModelDrafts } from "@/core/notebook";
+import { followAnyWidgets } from "@/plugins/impl/anywidget/host-transport";
+import { WIDGET_REGISTRY } from "@/plugins/impl/anywidget/registry";
 import {
   createNotebookReplica,
   createReplicaFrame,
@@ -82,9 +84,14 @@ export function useNotebookReplica(options: Options): NotebookReplica {
     );
     store.set(activeNotebookFrameAtom, frame);
     store.set(activeNotebookReplicaAtom, replica);
+    const widgets = followAnyWidgets({
+      store,
+      replica,
+      registry: WIDGET_REGISTRY,
+      signal,
+    });
     const disconnect = replica.connect(backend, {
       ...consoleObservers({ addLogs, startCellConsole }, onExecution),
-      // The host validates the envelope, not the native notification contents.
       onModelEvent(event) {
         if (event.event === "model.posted") {
           const { id, content } = event.data.message;
@@ -108,10 +115,15 @@ export function useNotebookReplica(options: Options): NotebookReplica {
           ) {
             UI_ELEMENT_REGISTRY.discardCloneEdits();
           }
+          widgets.onModelEvent(event);
         }
       },
+      // The host validates the envelope, not the native notification contents.
       onNotification: (notification) => {
         const data = notification as NotificationMessage;
+        if (data.op === "model-lifecycle" && widgets.active()) {
+          return;
+        }
         onNotification({ data });
       },
     });

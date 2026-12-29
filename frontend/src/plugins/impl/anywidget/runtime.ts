@@ -109,18 +109,14 @@ export class WidgetRuntime {
       this.#modelTimeout = undefined;
     }
     this.#model.resolve(model);
-    const css = model.get("_css");
-    this.#css = typeof css === "string" ? css : "";
-    model.on(
-      "change:_css",
-      (value: unknown) => {
-        this.#css = typeof value === "string" ? value : "";
-        for (const mount of this.#styleMounts.values()) {
-          mount.update(this.#css);
-        }
-      },
-      { signal: this.#controller.signal },
-    );
+    const updateCss = (value: unknown) => {
+      this.#css = typeof value === "string" ? value : "";
+      for (const mount of this.#styleMounts.values()) {
+        mount.update(this.#css);
+      }
+    };
+    updateCss(model.get("_css"));
+    model.on("change:_css", updateCss, { signal: this.#controller.signal });
   }
 
   public setSpec(spec: EsmSpec): void {
