@@ -82,7 +82,13 @@ def from_anywidget(widget: AnyWidget) -> UIElement[Any, Any]:
     """Create a UIElement from an AnyWidget."""
     el = _cache.get(widget)
     if el is None:
+        comm = widget.comm
+        binding = comm.ui_element_id if isinstance(comm, MarimoComm) else None
         el = anywidget(widget)
+        # Formatting a raw view must not replace an explicit wrapper's
+        # reactive binding in sessions that use the legacy transport.
+        if isinstance(comm, MarimoComm) and binding is not None:
+            comm.ui_element_id = binding
         _cache.add(widget, el)  # type: ignore[no-untyped-call, unused-ignore, assignment]
     return el
 

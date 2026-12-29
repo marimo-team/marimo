@@ -266,13 +266,17 @@ x = as_marimo_element.count
         assert isinstance(wrapped._initial_value_frontend["model_id"], str)
 
     @staticmethod
+    @pytest.mark.parametrize("raw_first", [True, False])
     async def test_frontend_changes(
-        k: Kernel, exec_req: ExecReqProvider
+        k: Kernel, exec_req: ExecReqProvider, raw_first: bool
     ) -> None:
+        display = "mo.hstack([raw])"
+        wrap = "w = mo.ui.anywidget(raw)"
+        first, second = (display, wrap) if raw_first else (wrap, display)
         await k.run(
             [
                 exec_req.get(
-                    """
+                    f"""
     import marimo as mo
     import traitlets
     import anywidget as _anywidget
@@ -281,7 +285,9 @@ x = as_marimo_element.count
         _esm = ""
         value = traitlets.Int(0).tag(sync=True)
 
-    w = mo.ui.anywidget(TestWidget())
+    raw = TestWidget()
+    {first}
+    {second}
             """
                 )
             ]
@@ -289,15 +295,18 @@ x = as_marimo_element.count
 
         ui_element = k.globals["w"]
         assert ui_element.value == {"value": 0}
-
-        # Simulate a change from the frontend
-        await k.set_ui_element_value(
-            UpdateUIElementCommand.from_ids_and_values(
-                [(ui_element._id, {"value": 42})]
-            ),
-            notify_frontend=False,
+        comm = ui_element.widget.comm
+        assert isinstance(comm, MarimoComm)
+        assert comm.ui_element_id == ui_element._id
+        await k.handle_message(
+            ModelCommand(
+                model_id=comm.comm_id,
+                message=ModelUpdateMessage(
+                    state={"value": 42}, buffer_paths=[]
+                ),
+                buffers=[],
+            )
         )
-
         assert ui_element.value == {"value": 42}
         assert ui_element.widget.value == 42
 

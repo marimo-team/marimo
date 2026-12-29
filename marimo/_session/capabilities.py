@@ -34,6 +34,7 @@ _INTERACT_COMMANDS: frozenset[type] = frozenset(
         commands.UpdateUIElementCommand,
         commands.UpdateModelValueCommand,
         commands.WriteModelCommand,
+        commands.SendModelCommand,
         commands.CallModelCommand,
         commands.ModelCommand,
         commands.InvokeFunctionCommand,
