@@ -22,11 +22,15 @@ from marimo._dependencies.errors import ManyModulesNotFoundError
 from marimo._loggers import marimo_logger
 from marimo._messaging.errors import (
     MarimoExceptionRaisedError,
+    MarimoInterruptionError,
     MarimoSQLError,
     UnknownError,
 )
 from marimo._messaging.notification import InterruptedNotification
-from marimo._messaging.notification_utils import broadcast_notification
+from marimo._messaging.notification_utils import (
+    CellNotificationUtils,
+    broadcast_notification,
+)
 from marimo._messaging.tracebacks import (
     _highlight_traceback,
     format_exception,
@@ -592,6 +596,8 @@ class Runner:
         unexpected_failure: BaseException | None = None
         try:
             raw_result = await self.evaluate_interruptible(cell)
+        except KeyboardInterrupt as exc:
+            raw_result = RunResult(output=None, exception=exc)
         except BaseException as exc:
             unexpected_failure = exc
             raw_result = RunResult(output=None, exception=None)
@@ -640,7 +646,7 @@ class Runner:
         """Classify the Evaluator's RunResult and apply Runner side effects."""
         cell_id = cell.cell_id
         exc = raw_result.exception
-        if exc is None:
+        if exc is None or isinstance(exc, MarimoInterrupt):
             return raw_result
         if not isinstance(exc, BaseException):
             # No exception to handle. Cancel descendants and surface the payload
@@ -847,30 +853,31 @@ class Runner:
         post_exec_ctx: Any,
     ) -> None:
         execution = self._take_attempt(cell_id)
-        if self._get_inputs is not None:
-            execution.depends_on = self._get_inputs(self.graph.cells[cell_id])
         with execution.activate():
-            execution.start()
             try:
                 await self._run_one_in_context(
-                    cell_id, pre_exec_ctx, post_exec_ctx
+                    execution, pre_exec_ctx, post_exec_ctx
                 )
             finally:
                 execution.finish()
 
     async def _run_one_in_context(
         self,
-        cell_id: CellId_t,
+        execution: ExecutionAttempt,
         pre_exec_ctx: Any,
         post_exec_ctx: Any,
     ) -> None:
+        cell_id = execution.cell_id
         cell = self.graph.cells[cell_id]
-        for pre_hook in self._hooks.pre_execution_hooks:
-            pre_hook(cell, pre_exec_ctx)
-        LOGGER.debug("Running cell %s", cell_id)
-
         run_result = None
         try:
+            if self._get_inputs is not None:
+                execution.depends_on = self._get_inputs(cell)
+            execution.start()
+            for pre_hook in self._hooks.pre_execution_hooks:
+                pre_hook(cell, pre_exec_ctx)
+            LOGGER.debug("Running cell %s", cell_id)
+
             with (
                 self.execution_context(cell_id)
                 if self.execution_context is not None
@@ -880,12 +887,22 @@ class Runner:
                 if exc_ctx is not None:
                     run_result.accumulated_output = exc_ctx.output
                 self._run_post_execution_hooks(cell, post_exec_ctx, run_result)
-        except KeyboardInterrupt:
+        except KeyboardInterrupt as exc:
             if self.execution_context is None:
                 raise
-            LOGGER.error(
-                "A keyboard interrupt was raised but not handled by the runner."
-            )
+            self.interrupted = True
+            if run_result is None:
+                # Context entry can fail before the output hooks can report
+                # the interruption. The attempt still needs an outcome.
+                run_result = RunResult(output=None, exception=exc)
+                self.exceptions[cell_id] = exc
+                cell.set_run_result_status("interrupted")
+                CellNotificationUtils.broadcast_error(
+                    data=[MarimoInterruptionError()],
+                    clear_console=False,
+                    cell_id=cell_id,
+                    code=cell.code,
+                )
         finally:
             # Restore the native descriptors before flushing and publishing idle.
             if run_result is not None:
