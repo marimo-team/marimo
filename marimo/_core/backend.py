@@ -150,6 +150,8 @@ class ModelWrite:
     model_id: protocol.ModelId
     state: dict[str, protocol.JsonValue]
     request: RequestInfo | None
+    buffers: tuple[protocol.Base64Buffer, ...] = ()
+    buffer_paths: tuple[tuple[str | int, ...], ...] = ()
 
 
 @runtime_checkable
@@ -181,15 +183,17 @@ class ModelCaller(Protocol):
 
 @runtime_checkable
 class ModelMessenger(Protocol):
-    def enqueue_model_message(
+    async def enqueue_model_message(
         self,
         model_id: protocol.ModelId,
         message: protocol.ModelSendRequest,
         *,
+        contract: str,
         request_id: str,
         request: RequestInfo | None,
     ) -> bool:
         """Return true only after the runtime queue accepts the message."""
+        ...
 
 
 # Runtime reports
@@ -254,7 +258,10 @@ class ModelWriteResult:
 
     runtime_id: protocol.RuntimeId
     write_id: str
-    result: Result[protocol.ModelWriteResponse, Invalid]
+    result: Result[dict[str, protocol.JsonValue], Invalid]
+    buffers: tuple[protocol.Base64Buffer, ...] = ()
+    buffer_paths: tuple[tuple[str | int, ...], ...] = ()
+    observer_updates: tuple[protocol.ModelPatch, ...] = ()
 
 
 @dataclass(frozen=True)

@@ -776,6 +776,17 @@ async def test_model_write_waits_for_confirmation(
             body=msgspec.json.encode({"state": {"value": value}}),
         )
 
+    malformed = await finished(
+        harness.app,
+        "PATCH",
+        f"/notebooks/{notebook.id}/models/{model.id}",
+        headers=key("malformed"),
+        body=msgspec.json.encode(
+            {"state": {}, "buffer_paths": [["value"]], "buffers": ["AQI=\n"]}
+        ),
+    )
+    assert malformed.status == 400
+    assert backend.writes.empty()
     retry = asyncio.create_task(write("change", 4))
     for token, value in (("change", 4), ("noop", 4), ("invalid", "abc")):
         response = asyncio.create_task(write(token, value))
@@ -792,15 +803,22 @@ async def test_model_write_waits_for_confirmation(
             )
             assert (await response).status == 400
         else:
-            confirmation = protocol.ModelWriteResponse(state={"value": 4})
             notebook.observe(
-                be.ModelWriteResult(runtime, command.id, Ok(confirmation))
+                be.ModelWriteResult(runtime, command.id, Ok({"value": 4}))
             )
             result = await response
             assert result.status == 200
-            assert result.json() == {"state": {"value": 4}}
+            assert result.json() == {
+                "state": {"value": 4},
+                "version": 2,
+                "patched": token == "change",
+            }
 
-    assert (await retry).json() == {"state": {"value": 4}}
+    assert (await retry).json() == {
+        "state": {"value": 4},
+        "version": 2,
+        "patched": True,
+    }
     assert (await write("change", 4)).status == 200
     assert (await write("change", 5)).status == 409
     assert backend.writes.empty()
@@ -947,6 +965,7 @@ async def test_model_send_acknowledges_only_queue_admission(
     for body in (
         b"{}",
         b'{"content":{},"buffers":["!"]}',
+        msgspec.json.encode({"content": {}, "buffers": ["AQI=\n"]}),
         b'{"content":{},"extra":1}',
     ):
         assert (await send("invalid", body)).status == 400

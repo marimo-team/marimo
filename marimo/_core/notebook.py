@@ -25,7 +25,12 @@ from marimo._core.errors import (
 )
 from marimo._core.executions import Executions, InputChanged, Released, Removed
 from marimo._core.ids import mint
-from marimo._core.models import PendingRequests, apply_patch
+from marimo._core.models import (
+    PendingRequests,
+    apply_patch,
+    fields,
+    validate_buffers,
+)
 from marimo._core.result import Err, Ok, Result
 from marimo._core.stream import RoutedEvent, snapshot_event, utcnow
 
@@ -736,7 +741,7 @@ class Notebook:
         if model_id not in self._models:
             raise NotFound(f"Unknown model {model_id}")
 
-    def send_model_message(
+    async def send_model_message(
         self,
         model_id: protocol.ModelId,
         message: protocol.ModelSendRequest,
@@ -748,8 +753,12 @@ class Notebook:
         self._require_model(model_id)
         if not isinstance(self.backend, be.ModelMessenger):
             raise Unsupported("This backend does not support model messages")
-        if not self.backend.enqueue_model_message(
-            model_id, message, request_id=request_id, request=request
+        if not await self.backend.enqueue_model_message(
+            model_id,
+            message,
+            contract=self._models[model_id].contract,
+            request_id=request_id,
+            request=request,
         ):
             raise Conflict(f"Cannot queue a message for model {model_id}")
 
@@ -784,51 +793,68 @@ class Notebook:
         if not isinstance(self.backend, be.ModelWriter):
             raise Unsupported("This backend does not support model writes")
         write = be.ModelWrite(
-            mint(str, "write"), request_id, model_id, body.state, request
+            mint(str, "write"),
+            request_id,
+            model_id,
+            body.state,
+            request,
+            buffers=body.buffers or (),
+            buffer_paths=body.buffer_paths or (),
         )
+        validate_buffers(write.state, write.buffer_paths, write.buffers)
         return await self._writes.send(write, self.backend.write_model)
 
-    def _finish_call(self, report: be.ModelCallResult) -> None:
-        pending = self._calls.take(report.call_id)
-        if pending is None:
-            return
-        _, reply = pending
-        if report.result.ok:
-            reply.set_result(deepcopy(report.result.value))
-        else:
-            reply.set_exception(report.result.error)
-
-    def _finish_write(self, report: be.ModelWriteResult) -> None:
-        pending = self._writes.take(report.write_id)
-        if pending is None:
-            return
-        write, reply = pending
-        if not report.result.ok:
-            reply.set_exception(report.result.error)
-            return
-        confirmed = deepcopy(report.result.value)
-        if confirmed.state.keys() != write.state.keys():
-            reply.set_exception(
-                HostError("Incomplete model write confirmation")
-            )
-            return
+    def _confirm_write(
+        self, write: be.ModelWrite, report: be.ModelWriteResult
+    ) -> protocol.ModelWriteResponse:
+        confirmed = deepcopy(report.result.unwrap())
+        try:
+            validate_buffers(confirmed, report.buffer_paths, report.buffers)
+            for patch in report.observer_updates:
+                if patch.id != write.model_id:
+                    raise HostError("Unexpected observer model")
+                validate_buffers(
+                    patch.state, patch.buffer_paths or (), patch.buffers or ()
+                )
+        except Invalid as exc:
+            raise HostError(str(exc)) from exc
+        if fields(confirmed, report.buffer_paths) != fields(
+            write.state, write.buffer_paths
+        ):
+            raise HostError("Incomplete model write confirmation")
         # Apply in report order, even when several replies arrive in one turn.
-        self._patch_model(
-            protocol.ModelPatch(id=write.model_id, state=confirmed.state),
+        patched = False
+        for patch in report.observer_updates:
+            patched |= self._patch_model(patch, write.request_id)
+        patched |= self._patch_model(
+            protocol.ModelPatch(
+                id=write.model_id,
+                state=confirmed,
+                buffers=report.buffers or UNSET,
+                buffer_paths=report.buffer_paths or UNSET,
+            ),
             write.request_id,
         )
-        reply.set_result(confirmed)
+        return protocol.ModelWriteResponse(
+            state=confirmed,
+            patched=patched,
+            version=self._models[write.model_id].version,
+            buffers=report.buffers or UNSET,
+            buffer_paths=report.buffer_paths or UNSET,
+        )
 
     def _patch_model(
         self, patch: protocol.ModelPatch, request_id: str | None
-    ) -> None:
+    ) -> bool:
         current = self._models.get(patch.id)
         if current is None:
-            return
+            return False
         change = apply_patch(current, patch)
-        if change is not None:
-            self._models[patch.id], changed = change
-            self._publish(changed, request_id)
+        if change is None:
+            return False
+        self._models[patch.id], changed = change
+        self._publish(changed, request_id)
+        return True
 
     def _cancel_model_requests(
         self, model_id: protocol.ModelId | None = None
@@ -874,21 +900,51 @@ class Notebook:
 
     def _observe_model(self, report: be.ModelReport) -> None:
         if isinstance(report, be.ModelWriteResult):
-            self._finish_write(report)
+            self._writes.finish(
+                report.write_id,
+                lambda write: self._confirm_write(write, report),
+            )
             return
         if isinstance(report, be.ModelCallResult):
-            self._finish_call(report)
+            self._calls.finish(
+                report.call_id, lambda _: deepcopy(report.result.unwrap())
+            )
             return
+
+        if isinstance(report, (be.ModelPublished, be.ModelPatched)):
+            record = (
+                report.model
+                if isinstance(report, be.ModelPublished)
+                else report.patch
+            )
+            try:
+                msgspec.convert(record.id, type=protocol.ModelId)
+                validate_buffers(
+                    record.state,
+                    record.buffer_paths or (),
+                    record.buffers or (),
+                )
+            except (Invalid, msgspec.ValidationError) as exc:
+                LOGGER.warning(
+                    "Ignoring malformed record for model %s: %s",
+                    record.id,
+                    exc,
+                )
+                return
 
         request_id = self.executions.request_id(report.run_id)
         # A backend can reuse its mutable dictionaries after publication.
         match report:
             case be.ModelPublished():
-                model = deepcopy(report.model)
+                current = self._models.get(report.model.id)
+                model = replace(
+                    deepcopy(report.model),
+                    version=current.version + 1 if current else 1,
+                )
                 self._models[model.id] = model
                 self._publish(model, request_id)
             case be.ModelPatched(patch=patch):
-                self._patch_model(deepcopy(patch), request_id)
+                self._patch_model(patch, request_id)
             case be.ModelPosted(message=message):
                 if message.id in self._models:
                     self._publish(deepcopy(message), request_id)

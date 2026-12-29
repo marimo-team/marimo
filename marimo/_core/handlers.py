@@ -121,7 +121,7 @@ class NotebookHandlers(api.Notebook.Handlers[_ContextT], Generic[_ContextT]):
         self, call: api.Notebook.Send.Call, context: _ContextT
     ) -> api.Notebook.Send.Result:
         notebook = await self._bridge.host.notebook(call.params.notebook_id)
-        notebook.send_model_message(
+        await notebook.send_model_message(
             call.params.model_id,
             call.body,
             request_id=call.headers.idempotency_key,

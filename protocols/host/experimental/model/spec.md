@@ -5,6 +5,8 @@ can display the same widget. All views share its state.
 
 Each [model](fixtures/model.json) has an opaque `id` and a versioned
 `contract`. The contract defines the fields in `config` and `state`.
+The ID MUST be a nonempty URL path segment. It MUST NOT contain a slash
+or equal `.` or `..`. Clients percent-encode the segment when building URLs.
 Clients that do not recognize the contract MUST NOT write to the model.
 
 ## Lifetime
@@ -29,7 +31,7 @@ Subscribe to the [notebook stream](fixtures/notebook-events.sse) with
 | Event | What the client does |
 | --- | --- |
 | `model` | Store `data.model`, replacing any record with the same ID. |
-| `model.patched` | Update the model at `data.patch.id` with `data.patch.state`. |
+| `model.patched` | Replace the fields at `data.patch.id` named by `data.patch.state` and `data.patch.buffer_paths`. |
 | `model.posted` | Deliver `data.message.content` and any `data.message.buffers` to views of `data.message.id`. |
 | `model.removed` | Discard the model at `data.id`. |
 
@@ -42,6 +44,34 @@ A resumed stream replays retained events in order. A fresh snapshot,
 including one after a reset, MUST include each live model once, before
 its outputs. Snapshot records omit the cursor and timestamp. Snapshots
 MUST omit patches and messages.
+
+## Binary fields
+
+Records, patches, write requests and write replies can carry `buffers`
+and `buffer_paths` alongside `state`. Each path identifies where to insert
+the Base64-decoded bytes at the same index in `buffers`.
+
+```json
+{
+  "state": {"buffers": "preview", "layers": [null]},
+  "buffers": ["AQID", "BAUG"],
+  "buffer_paths": [["pixels"], ["layers", 0]]
+}
+```
+
+Here `pixels` and the first entry of `layers` are binary. The field
+`state.buffers` is an ordinary string.
+
+The two arrays MUST have the same length. Omitted arrays count as empty.
+Each path MUST be unique and start with a string field name. Strings
+select object keys and nonnegative integers select existing array entries.
+The parent MUST exist in the supplied state. Omit a binary key from its
+object and use a `null` placeholder in an array.
+
+The first component of each path also names a field to replace, even
+when `state` is empty. Discard all previous buffers for every replaced
+field. Preserve buffers for other fields. A change to bytes alone counts
+as a field change.
 
 ## Operations
 
@@ -59,14 +89,29 @@ response. Errors do not reserve the key.
 ### Write state
 
 `model.write` uses `PATCH` on the model itself. The runtime accepts or
-rejects all [requested fields](fixtures/write-request.json) in `state` together.
+rejects all [requested fields](fixtures/write-request.json) together.
 An invalid value returns `400`. On success, the host returns `200` with
 the [confirmed values](fixtures/write-response.json) of all requested fields.
 
-The host MUST publish only changed fields in `model.patched`. Rejected
-writes and writes that change nothing produce no patch. For example,
-setting a slider from 3 to 4 and then to 4 again with distinct keys
-produces two replies and one patch.
+The host MUST publish only changed fields in `model.patched`. The reply
+sets `patched` to `true` if the host published a patch for this write.
+If nothing changed, the host returns `patched: false` and sends no patch.
+A rejection before mutation produces no patch. If a widget callback raises
+after mutating traits, the host reports the failure and publishes the
+actual changes as an independent runtime update. If the runtime can no
+longer read the widget's state, it withdraws the model.
+
+The host assigns each new model a `version` of 1. Each replacement or
+patch advances that model's version by one. A snapshot preserves the
+current version. Messages and no-op writes do not advance it. JSON numbers
+compare by value (including 1 and 1.0), separately from booleans.
+
+A successful reply includes the version at confirmation, even on a no-op.
+The stream can reach that version before or after the reply. Clients with
+optimistic edits should keep them until the displayed model reaches that
+version or later. Use the latest state from the stream to avoid undoing
+later changes. Discard pending edits on removal or a fresh snapshot.
+Versions are comparable only within one model lifetime.
 
 The patch can arrive before the reply. The patch and any run the write
 triggers carry the key in `data.request_id`. The reply does not wait for

@@ -7,10 +7,11 @@ import asyncio
 
 import pytest
 from msgspec import UNSET
+from msgspec.structs import replace
 
 from marimo._core import backend as be, protocol
 from marimo._core.document import DocumentCell
-from marimo._core.errors import Conflict, NotFound
+from marimo._core.errors import Conflict, HostError, Invalid, NotFound
 from marimo._core.host import Host
 from marimo._core.notebook import Notebook
 from marimo._core.result import Ok
@@ -71,7 +72,7 @@ def test_model_precedes_output_on_live_snapshot_and_reset(
         (model,) = [
             e.event for e in events if isinstance(e.event, protocol.ModelEvent)
         ]
-        assert model.record == slider(4)
+        assert model.record == replace(slider(4), version=2)
         assert model.id is UNSET
         assert model.data.time is UNSET
 
@@ -165,11 +166,15 @@ def test_replayed_patches_match_the_snapshot_at_ready(
     replay = host.events(cursor, notebook_id=notebook.id, kinds={"model"})
     assert replay[:-1] == live
     state = initial.event.record.state.copy()
-    for event, expected in zip(
-        replay[:-1], [{"value": 4}, {"style": {"color": "blue"}}], strict=True
+    for version, event, expected in zip(
+        (2, 3),
+        replay[:-1],
+        [{"value": 4}, {"style": {"color": "blue"}}],
+        strict=True,
     ):
         assert isinstance(event.event, protocol.ModelPatchedEvent)
         assert event.event.record.state == expected
+        assert event.event.record.version == version
         state.update(event.event.record.state)
 
     for start in (None, "unknown"):
@@ -185,7 +190,28 @@ def test_replayed_patches_match_the_snapshot_at_ready(
             == state
             == {"value": 4, "style": {"color": "blue"}}
         )
+        assert current.record.version == 3
         assert snapshot[-1].event == replay[-1].event
+
+
+def test_only_json_changes_advance_a_model_version(
+    host: Host, notebook: Notebook, runtime: protocol.RuntimeId
+) -> None:
+    model = slider()
+    model.state["nested"] = [{"n": 4}]
+    notebook.observe(be.ModelPublished(runtime, model))
+    live = subscribe_models(host, notebook)
+    for value, version in ((4.0, 1), (1.0, 2), (1, 2), (True, 3)):
+        notebook.observe(
+            be.ModelPatched(
+                runtime,
+                protocol.ModelPatch(
+                    id=model.id, state={"nested": [{"n": value}]}
+                ),
+            )
+        )
+        assert current_model(host, notebook).version == version
+    assert names(live) == ["model.patched", "model.patched"]
 
 
 def test_patch_requires_a_live_model_and_changed_json_values(
@@ -222,6 +248,199 @@ def test_patch_requires_a_live_model_and_changed_json_values(
     notebook.observe(be.ModelRemoved(runtime, model.id))
     notebook.observe(report)
     assert names(live)[2:] == ["model.removed"]
+
+
+@pytest.mark.parametrize(
+    ("original", "equivalent"), [("AQ==", "AR=="), ("AQI=", "AQJ=")]
+)
+async def test_buffer_equality_ignores_padding_bits(
+    host: Host,
+    notebook: Notebook,
+    runtime: protocol.RuntimeId,
+    original: str,
+    equivalent: str,
+) -> None:
+    model = protocol.Model(
+        id=protocol.ModelId("image"),
+        contract="anywidget.v1",
+        config={},
+        state={},
+        buffers=(protocol.Base64Buffer(original),),
+        buffer_paths=(("pixels",),),
+    )
+    notebook.observe(be.ModelPublished(runtime, model))
+    live = subscribe_models(host, notebook)
+    for encoded, expected in [(equivalent, []), ("Ag==", ["model.patched"])]:
+        notebook.observe(
+            be.ModelPatched(
+                runtime,
+                protocol.ModelPatch(
+                    id=model.id,
+                    state={},
+                    buffers=(protocol.Base64Buffer(encoded),),
+                    buffer_paths=(("pixels",),),
+                ),
+            )
+        )
+        assert names(live) == expected
+
+
+async def test_binary_write_replaces_fields_in_patches_and_snapshots(
+    host: Host,
+    notebook: Notebook,
+    runtime: protocol.RuntimeId,
+    backend: ScriptedBackend,
+) -> None:
+    first = protocol.Base64Buffer("AQID")
+    second = protocol.Base64Buffer("BAUG")
+    model = protocol.Model(
+        id=protocol.ModelId("image"),
+        contract="anywidget.v1",
+        config={},
+        state={"buffers": "preview", "pixels": None, "layers": [None]},
+        buffers=(first, first),
+        buffer_paths=(("layers", 0), ("mask",)),
+    )
+    notebook.observe(be.ModelPublished(runtime, model))
+    live = subscribe_models(host, notebook)
+    body = protocol.ModelWriteRequest(
+        state={"buffers": "preview", "layers": [None]},
+        buffer_paths=(("pixels",), ("layers", 0)),
+        buffers=(first, second),
+    )
+    for changed in (True, False):
+        response = asyncio.create_task(
+            notebook.write_model(
+                model.id, body, request_id="move", request=None
+            )
+        )
+        write = await asyncio.wait_for(backend.writes.get(), 2)
+        assert write.buffer_paths == body.buffer_paths
+        assert write.buffers == body.buffers
+        notebook.observe(
+            be.ModelWriteResult(
+                runtime,
+                write.id,
+                Ok(write.state),
+                buffers=write.buffers,
+                buffer_paths=write.buffer_paths,
+            )
+        )
+        assert await response == protocol.ModelWriteResponse(
+            state=body.state,
+            patched=changed,
+            version=2,
+            buffers=body.buffers,
+            buffer_paths=body.buffer_paths,
+        )
+
+    [event] = live
+    assert isinstance(event.event, protocol.ModelPatchedEvent)
+    assert event.event.record == protocol.ModelPatch(
+        version=2,
+        id=model.id,
+        state={"layers": [None]},
+        buffer_paths=body.buffer_paths,
+        buffers=body.buffers,
+    )
+    current = current_model(host, notebook)
+    assert current.state == body.state
+    assert current.buffer_paths == (("mask",), ("pixels",), ("layers", 0))
+    assert current.buffers == (first, first, second)
+
+    binary_only = protocol.ModelPatch(
+        id=model.id, state={}, buffer_paths=(("pixels",),), buffers=(second,)
+    )
+    notebook.observe(be.ModelPatched(runtime, binary_only))
+    assert names(live) == ["model.patched", "model.patched"]
+    assert isinstance(live[-1].event, protocol.ModelPatchedEvent)
+    assert live[-1].event.record == replace(binary_only, version=3)
+    current = current_model(host, notebook)
+    assert current.state == body.state
+    assert current.buffer_paths == (("mask",), ("layers", 0), ("pixels",))
+    assert current.buffers == (first, second, second)
+
+    notebook.observe(
+        be.ModelPatched(
+            runtime,
+            protocol.ModelPatch(
+                id=model.id, state={"pixels": None, "layers": []}
+            ),
+        )
+    )
+    current = current_model(host, notebook)
+    assert current.state == {
+        "buffers": "preview",
+        "pixels": None,
+        "layers": [],
+    }
+    assert current.buffer_paths == (("mask",),)
+    assert current.buffers == (first,)
+
+
+@pytest.mark.parametrize(
+    "paths",
+    [
+        (),
+        ((),),
+        (("unknown", "pixels"),),
+        (("layers", 1),),
+        (("layers", "0"),),
+        (("layers", 0), ("layers", 0)),
+        (("occupied",),),
+    ],
+)
+async def test_invalid_buffer_paths_never_reach_the_runtime(
+    paths: tuple[tuple[str | int, ...], ...],
+    notebook: Notebook,
+    runtime: protocol.RuntimeId,
+    backend: ScriptedBackend,
+) -> None:
+    model = slider()
+    notebook.observe(be.ModelPublished(runtime, model))
+    body = protocol.ModelWriteRequest(
+        state={"layers": [None], "occupied": 3},
+        buffers=(protocol.Base64Buffer("AQID"),) * max(1, len(paths)),
+        buffer_paths=paths,
+    )
+    with pytest.raises(Invalid):
+        await asyncio.wait_for(
+            notebook.write_model(
+                model.id, body, request_id="invalid", request=None
+            ),
+            2,
+        )
+    assert backend.writes.empty()
+
+
+def test_malformed_binary_reports_leave_live_and_snapshot_state_intact(
+    host: Host, notebook: Notebook, runtime: protocol.RuntimeId
+) -> None:
+    model = slider()
+    notebook.observe(be.ModelPublished(runtime, model))
+    live = subscribe_models(host, notebook)
+    invalid = protocol.ModelPatch(
+        id=model.id,
+        state={"value": 7},
+        buffer_paths=(("value",),),
+        buffers=(protocol.Base64Buffer("AQID"),),
+    )
+    notebook.observe(be.ModelPatched(runtime, invalid))
+    notebook.observe(
+        be.ModelPublished(
+            runtime,
+            protocol.Model(
+                id=model.id,
+                contract=model.contract,
+                config=model.config,
+                state={},
+                buffer_paths=(("missing", "child"),),
+                buffers=invalid.buffers,
+            ),
+        )
+    )
+    assert live == []
+    assert current_model(host, notebook) == model
 
 
 def test_model_posts_replay_without_changing_snapshots(
@@ -315,7 +534,7 @@ async def test_confirmed_write_survives_dependent_run_failure(
     )
     write = await asyncio.wait_for(backend.writes.get(), 2)
     assert live == []
-    confirmed = protocol.ModelWriteResponse(state={"value": 4, "label": "x"})
+    confirmed: dict[str, protocol.JsonValue] = {"value": 4, "label": "x"}
     notebook.observe(be.ModelWriteResult(runtime, write.id, Ok(confirmed)))
     run = protocol.RunId("dependent")
     notebook.observe(
@@ -323,7 +542,9 @@ async def test_confirmed_write_survives_dependent_run_failure(
             run, protocol.RunRuntimeOrigin(), request_id=write.request_id
         )
     )
-    assert await asyncio.wait_for(response, 2) == confirmed
+    assert await asyncio.wait_for(response, 2) == protocol.ModelWriteResponse(
+        state=confirmed, patched=True, version=2
+    )
     assert names(live) == ["model.patched", "run"]
     assert request_ids(live) == ["edit", "edit"]
     patch = live[0].event
@@ -333,7 +554,45 @@ async def test_confirmed_write_survives_dependent_run_failure(
 
     notebook.observe(be.Done(run, "failed", message="dependent cell failed"))
     assert request_ids(live) == ["edit", "edit", "edit"]
-    assert current_model(host, notebook).state == confirmed.state
+    assert current_model(host, notebook).state == confirmed
+
+
+async def test_mutating_write_response_leaves_snapshot_and_replay_unchanged(
+    host: Host,
+    notebook: Notebook,
+    runtime: protocol.RuntimeId,
+    backend: ScriptedBackend,
+) -> None:
+    model = slider()
+    notebook.observe(be.ModelPublished(runtime, model))
+    _, ready = host.events(notebook_id=notebook.id, kinds={"model"})
+    cursor = ready.event.id
+    assert isinstance(cursor, str)
+    live = subscribe_models(host, notebook)
+
+    response = asyncio.create_task(
+        notebook.write_model(
+            model.id,
+            protocol.ModelWriteRequest(state={"style": {"colors": ["blue"]}}),
+            request_id="edit",
+            request=None,
+        )
+    )
+    write = await asyncio.wait_for(backend.writes.get(), 2)
+    notebook.observe(be.ModelWriteResult(runtime, write.id, Ok(write.state)))
+    reply = await asyncio.wait_for(response, 2)
+    style = reply.state["style"]
+    assert isinstance(style, dict)
+    colors = style["colors"]
+    assert isinstance(colors, list)
+    colors.append("green")
+
+    assert current_model(host, notebook).state["style"] == {"colors": ["blue"]}
+    assert names(live) == ["model.patched"]
+    patch, _ = host.events(cursor, notebook_id=notebook.id, kinds={"model"})
+    assert isinstance(patch.event, protocol.ModelPatchedEvent)
+    assert patch.event.record.state == {"style": {"colors": ["blue"]}}
+    assert live == [patch]
 
 
 async def test_concurrent_writes_follow_runtime_order(
@@ -359,16 +618,66 @@ async def test_concurrent_writes_follow_runtime_order(
     a = await asyncio.wait_for(backend.writes.get(), 2)
     b = await asyncio.wait_for(backend.writes.get(), 2)
     for command in (b, a):
-        confirmed = protocol.ModelWriteResponse(state=command.state.copy())
+        confirmed = command.state.copy()
         notebook.observe(
             be.ModelWriteResult(runtime, command.id, Ok(confirmed))
         )
-        confirmed.state["value"] = -1
+        confirmed["value"] = -1
 
-    assert (await asyncio.wait_for(first, 2)).state == {"value": 4}
-    assert (await asyncio.wait_for(second, 2)).state == {"value": 5}
+    first_reply = await asyncio.wait_for(first, 2)
+    second_reply = await asyncio.wait_for(second, 2)
+    assert first_reply.state == {"value": 4}
+    assert second_reply.state == {"value": 5}
+    assert (first_reply.version, second_reply.version) == (3, 2)
     assert request_ids(live) == ["5", "4"]
     assert current_model(host, notebook).state == {"value": 4}
+
+
+@pytest.mark.parametrize("model_id", ["", ".", "..", "group/counter"])
+def test_unaddressable_model_is_not_published(
+    host: Host, notebook: Notebook, runtime: protocol.RuntimeId, model_id: str
+) -> None:
+    live = subscribe_models(host, notebook)
+    model = replace(slider(), id=protocol.ModelId(model_id))
+    notebook.observe(be.ModelPublished(runtime, model))
+    assert live == []
+    snapshot = host.events(notebook_id=notebook.id, kinds={"model"})
+    assert names(snapshot) == ["ready"]
+
+
+async def test_bad_model_replies_settle_both_requests(
+    notebook: Notebook,
+    runtime: protocol.RuntimeId,
+    backend: ScriptedBackend,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    model = slider()
+    notebook.observe(be.ModelPublished(runtime, model))
+    write = asyncio.create_task(
+        notebook.write_model(
+            model.id,
+            protocol.ModelWriteRequest(state={"value": 4}),
+            request_id="edit",
+            request=None,
+        )
+    )
+    call = asyncio.create_task(
+        notebook.call_model(
+            model.id, "read", {}, request_id="read", request=None
+        )
+    )
+    edit = await asyncio.wait_for(backend.writes.get(), 2)
+    read = await asyncio.wait_for(backend.model_calls.get(), 2)
+
+    def fail_copy(_: object) -> None:
+        raise RecursionError
+
+    monkeypatch.setattr("marimo._core.notebook.deepcopy", fail_copy)
+    notebook.observe(be.ModelWriteResult(runtime, edit.id, Ok(edit.state)))
+    notebook.observe(be.ModelCallResult(runtime, read.id, Ok(4)))
+    for reply in (write, call):
+        with pytest.raises(HostError):
+            await asyncio.wait_for(reply, 2)
 
 
 @pytest.mark.parametrize(
@@ -407,7 +716,8 @@ async def test_model_disappears_with_pending_requests(
         await asyncio.wait_for(result, 2)
     if withdraw:
         notebook.observe(be.ModelPublished(runtime, model))
-        late = protocol.ModelWriteResponse(state={"value": 4})
-        notebook.observe(be.ModelWriteResult(runtime, write.id, Ok(late)))
+        notebook.observe(
+            be.ModelWriteResult(runtime, write.id, Ok({"value": 4}))
+        )
         notebook.observe(be.ModelCallResult(runtime, call.id, Ok(4)))
         assert current_model(host, notebook) == model

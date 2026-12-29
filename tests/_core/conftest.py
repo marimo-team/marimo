@@ -71,15 +71,16 @@ class ScriptedBackend:
         )
         self.requests.append(request)
 
-    def enqueue_model_message(
+    async def enqueue_model_message(
         self,
         model_id: protocol.ModelId,
         message: protocol.ModelSendRequest,
         *,
+        contract: str,
         request_id: str,
         request: be.RequestInfo | None,
     ) -> bool:
-        del request
+        del contract, request
         try:
             self.model_messages.put_nowait((model_id, message, request_id))
         except asyncio.QueueFull:
@@ -140,7 +141,7 @@ def slider(value: int = 3) -> protocol.Model:
     return protocol.Model(
         id=protocol.ModelId("slider"),
         contract="marimo.ui.slider.v1",
-        config={"start": 0, "stop": 10},
+        config={"start": 0, "stop": 10, "steps": [], "label": None},
         state={"value": value},
     )
 

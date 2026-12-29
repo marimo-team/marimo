@@ -54,6 +54,19 @@ _RequestId: TypeAlias = Annotated[
 ]
 
 
+_BufferPaths: TypeAlias = Annotated[
+    tuple[
+        Annotated[
+            tuple[str | Annotated[int, Meta(ge=0)], ...], Meta(min_length=1)
+        ],
+        ...,
+    ],
+    Meta(
+        description="Paths from state to binary values. Each starts with a field name. Omit binary object fields and use null for binary array entries. A patch replaces each affected top-level field, including its buffers."
+    ),
+]
+
+
 class Analysis(Struct, frozen=True):
     cells: Annotated[
         dict[str, CellAnalysis],
@@ -168,10 +181,18 @@ else:
         Annotated[
             str,
             Meta(
-                pattern="^([0-9a-zA-Z+/]{4})*(([0-9a-zA-Z+/]{2}==)|([0-9a-zA-Z+/]{3}=))?$"
+                pattern="^(?:[0-9a-zA-Z+/][0-9a-zA-Z+/][0-9a-zA-Z+/][0-9a-zA-Z+/])*(?:[0-9a-zA-Z+/]{2}==|[0-9a-zA-Z+/]{3}=)?(?![\\s\\S])"
             ),
         ],
     )
+
+
+_Buffers: TypeAlias = Annotated[
+    tuple[Base64Buffer, ...],
+    Meta(
+        description="Base64-encoded bytes, one buffer per path in buffer_paths."
+    ),
+]
 
 
 class CancelledOutcome(Struct, frozen=True, tag_field="kind", tag="cancelled"):
@@ -1134,6 +1155,15 @@ class Model(Struct, frozen=True):
         dict[str, JsonValue],
         Meta(description="Current state shared by all views of the widget."),
     ]
+    buffer_paths: _BufferPaths | UnsetType = UNSET
+    buffers: _Buffers | UnsetType = UNSET
+    version: Annotated[
+        int,
+        Meta(
+            description="Host-assigned version within this model lifetime. Starts at 1 and advances on each replacement or patch.",
+            ge=1,
+        ),
+    ] = 1
 
 
 ModelCallRequest: TypeAlias = Annotated[
@@ -1152,8 +1182,8 @@ else:
         Annotated[
             str,
             Meta(
-                description="Opaque identifier for one model within a notebook.",
-                min_length=1,
+                description="Opaque path segment within a notebook. Excludes slashes and dot segments.",
+                pattern="^(?!\\.{1,2}$)[^/]+$",
             ),
         ],
     )
@@ -1181,6 +1211,14 @@ class ModelPatch(Struct, frozen=True):
             description="Changed top-level fields. Each value replaces the previous value, including when it is null."
         ),
     ]
+    buffer_paths: _BufferPaths | UnsetType = UNSET
+    buffers: _Buffers | UnsetType = UNSET
+    version: Annotated[
+        int,
+        Meta(
+            description="Version of the model after applying this patch.", ge=1
+        ),
+    ] = 1
 
 
 class ModelPatchedMessage(Struct, frozen=True):
@@ -1274,15 +1312,32 @@ class ModelWriteRequest(Struct, frozen=True, forbid_unknown_fields=True):
         dict[str, JsonValue],
         Meta(description="Top-level fields to write together."),
     ]
+    buffer_paths: _BufferPaths | UnsetType = UNSET
+    buffers: _Buffers | UnsetType = UNSET
 
 
 class ModelWriteResponse(Struct, frozen=True):
+    patched: Annotated[
+        bool,
+        Meta(
+            description="Whether the host published a model.patched event for this write."
+        ),
+    ]
     state: Annotated[
         dict[str, JsonValue],
         Meta(
             description="Confirmed values for all requested fields, including unchanged ones."
         ),
     ]
+    version: Annotated[
+        int,
+        Meta(
+            description="Model version at confirmation, even when nothing changed. A replica has caught up when it reaches this version or later.",
+            ge=1,
+        ),
+    ]
+    buffer_paths: _BufferPaths | UnsetType = UNSET
+    buffers: _Buffers | UnsetType = UNSET
 
 
 class NoRuntimeProblem(

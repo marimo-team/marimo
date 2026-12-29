@@ -3,7 +3,10 @@
 import { Schema } from "effect";
 import { type HttpApiClient, HttpApiEndpoint, OpenApi } from "effect/http-api";
 import { expect, expectTypeOf, it } from "vitest";
-import { Host as ExperimentalHost } from "../experimental.ts";
+import {
+  Host as ExperimentalHost,
+  Schemas as ExperimentalSchemas,
+} from "../experimental.ts";
 import analysis from "../experimental/features/analysis.ts";
 import * as Host from "../Host.ts";
 import * as P from "../api/Parameters.ts";
@@ -17,6 +20,27 @@ const { referencePolicy } = Host;
 const stable = OpenApi.fromApi(Host.Api, { referencePolicy });
 const experimental = OpenApi.fromApi(ExperimentalHost.Api, { referencePolicy });
 const schemas = stable.components.schemas;
+
+it("exports a strict Base64 pattern safe for large binary widget values", () => {
+  const source = experimental.components.schemas.Base64Buffer.pattern;
+  if (typeof source !== "string") {
+    throw new Error("Missing Base64 pattern");
+  }
+  const pattern = new RegExp(source);
+  const validate = Schema.is(ExperimentalSchemas.ModelWriteRequest);
+  for (const [buffer, valid] of [
+    ["A".repeat(16 * 1024 * 1024), true],
+    ["AQI=", true],
+    ["AQ==", true],
+    ["AQI", false],
+    ["A=Q=", false],
+    ["AQI!", false],
+    ["AQI=\n", false],
+  ] as const) {
+    expect(pattern.test(buffer)).toBe(valid);
+    expect(validate({ state: {}, buffers: [buffer] })).toBe(valid);
+  }
+});
 
 it("closes request bodies and keeps other objects open", () => {
   const closed = Object.entries(schemas)

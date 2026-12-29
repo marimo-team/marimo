@@ -89,7 +89,7 @@ describe("NotebookClient", () => {
   });
 
   it("returns the runtime's confirmed model fields", async () => {
-    const confirmed = { state: { value: 4 } };
+    const confirmed = { state: { value: 4 }, version: 2, patched: true };
     const { notebook, sent } = connect(() => json(200, confirmed));
     const write = { state: { value: 4.1 } };
     expect(
@@ -162,7 +162,9 @@ describe("NotebookClient", () => {
     expect(
       Protocol.Base64Buffer.safeParse("A".repeat(4 * 1024 * 1024)).success,
     ).toBe(true);
-    expect(Protocol.Base64Buffer.safeParse("AQI!").success).toBe(false);
+    for (const buffer of ["AQI!", "A=Q=", "AQI"]) {
+      expect(Protocol.Base64Buffer.safeParse(buffer).success).toBe(false);
+    }
   });
 
   it("rejects non-JSON event data before sending it", async () => {

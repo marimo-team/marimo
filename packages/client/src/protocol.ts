@@ -1477,10 +1477,14 @@ export const AnalysisEvent = zod
 export type AnalysisEvent = zod.input<typeof AnalysisEvent>;
 export type AnalysisEventOutput = zod.output<typeof AnalysisEvent>;
 
+export const ModelIdRegExp = new RegExp("^(?!\\.{1,2}$)[^/]+$");
+
 export const ModelId = zod
   .string()
-  .min(1)
-  .describe("Opaque identifier for one model within a notebook.");
+  .regex(ModelIdRegExp)
+  .describe(
+    "Opaque path segment within a notebook. Excludes slashes and dot segments.",
+  );
 
 export type ModelId = zod.input<typeof ModelId>;
 export type ModelIdOutput = zod.output<typeof ModelId>;
@@ -1490,8 +1494,24 @@ export const JsonValue = zod.json();
 export type JsonValue = zod.input<typeof JsonValue>;
 export type JsonValueOutput = zod.output<typeof JsonValue>;
 
+export const Base64Buffer = zod.base64();
+
+export type Base64Buffer = zod.input<typeof Base64Buffer>;
+export type Base64BufferOutput = zod.output<typeof Base64Buffer>;
+
+export const modelVersionDefault = 1;
+
+export const modelBufferPathsItemItemTwoMin = 0;
+
 export const Model = zod
   .object({
+    version: zod
+      .int()
+      .min(1)
+      .default(modelVersionDefault)
+      .describe(
+        "Host-assigned version within this model lifetime. Starts at 1 and advances on each replacement or patch.",
+      ),
     id: ModelId,
     contract: zod
       .string()
@@ -1505,6 +1525,25 @@ export const Model = zod
     state: zod
       .record(zod.string(), JsonValue)
       .describe("Current state shared by all views of the widget."),
+    buffers: zod
+      .array(Base64Buffer)
+      .optional()
+      .describe("Base64-encoded bytes, one buffer per path in buffer_paths."),
+    buffer_paths: zod
+      .array(
+        zod
+          .array(
+            zod.union([
+              zod.string(),
+              zod.int().min(modelBufferPathsItemItemTwoMin),
+            ]),
+          )
+          .min(1),
+      )
+      .optional()
+      .describe(
+        "Paths from state to binary values. Each starts with a field name. Omit binary object fields and use null for binary array entries. A patch replaces each affected top-level field, including its buffers.",
+      ),
   })
   .describe("One record per widget, independent of how many views display it.");
 
@@ -1729,12 +1768,40 @@ export const CustomEvent = zod
 export type CustomEvent = zod.input<typeof CustomEvent>;
 export type CustomEventOutput = zod.output<typeof CustomEvent>;
 
+export const modelPatchVersionDefault = 1;
+
+export const modelPatchBufferPathsItemItemTwoMin = 0;
+
 export const ModelPatch = zod.object({
+  version: zod
+    .int()
+    .min(1)
+    .default(modelPatchVersionDefault)
+    .describe("Version of the model after applying this patch."),
   id: ModelId,
   state: zod
     .record(zod.string(), JsonValue)
     .describe(
       "Changed top-level fields. Each value replaces the previous value, including when it is null.",
+    ),
+  buffers: zod
+    .array(Base64Buffer)
+    .optional()
+    .describe("Base64-encoded bytes, one buffer per path in buffer_paths."),
+  buffer_paths: zod
+    .array(
+      zod
+        .array(
+          zod.union([
+            zod.string(),
+            zod.int().min(modelPatchBufferPathsItemItemTwoMin),
+          ]),
+        )
+        .min(1),
+    )
+    .optional()
+    .describe(
+      "Paths from state to binary values. Each starts with a field name. Omit binary object fields and use null for binary array entries. A patch replaces each affected top-level field, including its buffers.",
     ),
 });
 
@@ -1771,11 +1838,6 @@ export const ModelPatchedEvent = zod
 
 export type ModelPatchedEvent = zod.input<typeof ModelPatchedEvent>;
 export type ModelPatchedEventOutput = zod.output<typeof ModelPatchedEvent>;
-
-export const Base64Buffer = zod.base64();
-
-export type Base64Buffer = zod.input<typeof Base64Buffer>;
-export type Base64BufferOutput = zod.output<typeof Base64Buffer>;
 
 export const ModelPost = zod.object({
   id: ModelId,
@@ -2710,21 +2772,74 @@ export const ModelCallRequest = zod
 export type ModelCallRequest = zod.input<typeof ModelCallRequest>;
 export type ModelCallRequestOutput = zod.output<typeof ModelCallRequest>;
 
+export const modelWriteResponseBufferPathsItemItemTwoMin = 0;
+
 export const ModelWriteResponse = zod.object({
+  version: zod
+    .int()
+    .min(1)
+    .describe(
+      "Model version at confirmation, even when nothing changed. A replica has caught up when it reaches this version or later.",
+    ),
+  patched: zod
+    .boolean()
+    .describe(
+      "Whether the host published a model.patched event for this write.",
+    ),
   state: zod
     .record(zod.string(), JsonValue)
     .describe(
       "Confirmed values for all requested fields, including unchanged ones.",
+    ),
+  buffers: zod
+    .array(Base64Buffer)
+    .optional()
+    .describe("Base64-encoded bytes, one buffer per path in buffer_paths."),
+  buffer_paths: zod
+    .array(
+      zod
+        .array(
+          zod.union([
+            zod.string(),
+            zod.int().min(modelWriteResponseBufferPathsItemItemTwoMin),
+          ]),
+        )
+        .min(1),
+    )
+    .optional()
+    .describe(
+      "Paths from state to binary values. Each starts with a field name. Omit binary object fields and use null for binary array entries. A patch replaces each affected top-level field, including its buffers.",
     ),
 });
 
 export type ModelWriteResponse = zod.input<typeof ModelWriteResponse>;
 export type ModelWriteResponseOutput = zod.output<typeof ModelWriteResponse>;
 
+export const modelWriteRequestBufferPathsItemItemTwoMin = 0;
+
 export const ModelWriteRequest = zod.strictObject({
   state: zod
     .record(zod.string(), JsonValue)
     .describe("Top-level fields to write together."),
+  buffers: zod
+    .array(Base64Buffer)
+    .optional()
+    .describe("Base64-encoded bytes, one buffer per path in buffer_paths."),
+  buffer_paths: zod
+    .array(
+      zod
+        .array(
+          zod.union([
+            zod.string(),
+            zod.int().min(modelWriteRequestBufferPathsItemItemTwoMin),
+          ]),
+        )
+        .min(1),
+    )
+    .optional()
+    .describe(
+      "Paths from state to binary values. Each starts with a field name. Omit binary object fields and use null for binary array entries. A patch replaces each affected top-level field, including its buffers.",
+    ),
 });
 
 export type ModelWriteRequest = zod.input<typeof ModelWriteRequest>;
