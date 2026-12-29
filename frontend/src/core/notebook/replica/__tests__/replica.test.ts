@@ -102,6 +102,159 @@ const notebook = {
 };
 
 describe("NotebookReplica lifetime", () => {
+  it("retains patches to different fields across a resume and clears them on reset", async () => {
+    vi.useFakeTimers();
+    const { connect, opened, client, store } = setup();
+    connect(lifetime().signal);
+    const first = await opened();
+    const model = {
+      id: "m",
+      version: 1,
+      contract: "test.v1",
+      config: {},
+      state: { count: 1, label: "A" },
+    };
+    first.receive({ event: "model", data: { model } });
+    first.receive({ event: "ready", id: "1", data: {} });
+    first.drop();
+    await backoff();
+    const second = await opened();
+    expect(second.cursor).toBe("1");
+    const time = "2026-10-01T09:21:00Z";
+    for (const [id, state] of [
+      ["2", { count: 2 }],
+      ["3", { label: null }],
+    ]) {
+      second.receive({
+        event: "model.patched",
+        id,
+        data: {
+          time,
+          request_id: id,
+          patch: { id: model.id, version: Number(id), state },
+        },
+      });
+    }
+    second.receive({ event: "ready", id: "4", data: {} });
+    expect(store.get(client.modelsAtom).get("m")).toEqual({
+      ...model,
+      version: 3,
+      state: { count: 2, label: null },
+    });
+    second.receive({ event: "reset", data: {} });
+    expect(store.get(client.modelsAtom).size).toBe(0);
+    second.receive({ event: "model", data: { model } });
+    second.receive({ event: "ready", id: "5", data: {} });
+    expect(store.get(client.modelsAtom).get("m")).toEqual(model);
+  });
+
+  it("replaces binary fields without losing sibling buffers or mutating earlier records", async () => {
+    const { connect, opened, client, store } = setup();
+    connect(lifetime().signal);
+    const { receive } = await opened();
+    const model = {
+      id: "image",
+      version: 1,
+      contract: "anywidget.v1",
+      config: {},
+      state: { pixels: null, buffers: "preview", layers: [null] },
+      buffers: ["AQID", "AQID"],
+      buffer_paths: [["layers", 0], ["mask"]],
+    };
+    receive({ event: "model", data: { model } });
+    receive({ event: "ready", id: "1", data: {} });
+    const time = "2026-10-01T09:21:00Z";
+    const current = () => store.get(client.modelsAtom).get(model.id);
+    const original = current();
+    receive({
+      event: "model.patched",
+      id: "2",
+      data: {
+        time,
+        patch: {
+          id: model.id,
+          version: 2,
+          state: { layers: [null] },
+          buffers: ["AQID", "BAUG"],
+          buffer_paths: [["pixels"], ["layers", 0]],
+        },
+      },
+    });
+    expect(current()).toEqual({
+      ...model,
+      version: 2,
+      state: { buffers: "preview", layers: [null] },
+      buffers: ["AQID", "AQID", "BAUG"],
+      buffer_paths: [["mask"], ["pixels"], ["layers", 0]],
+    });
+    receive({
+      event: "model.patched",
+      id: "3",
+      data: {
+        time,
+        patch: {
+          id: model.id,
+          version: 3,
+          state: {},
+          buffers: ["BAUG"],
+          buffer_paths: [["pixels"]],
+        },
+      },
+    });
+    expect(current()).toEqual({
+      ...model,
+      version: 3,
+      state: { buffers: "preview", layers: [null] },
+      buffers: ["AQID", "BAUG", "BAUG"],
+      buffer_paths: [["mask"], ["layers", 0], ["pixels"]],
+    });
+    receive({
+      event: "model.patched",
+      id: "4",
+      data: {
+        time,
+        patch: {
+          id: model.id,
+          version: 4,
+          state: { pixels: null, layers: [] },
+        },
+      },
+    });
+    expect(current()).toEqual({
+      ...model,
+      version: 4,
+      state: { buffers: "preview", pixels: null, layers: [] },
+      buffers: ["AQID"],
+      buffer_paths: [["mask"]],
+    });
+    expect(original).toEqual(model);
+  });
+
+  it("delivers messages only to mounted views of a live model", async () => {
+    const { connect, opened, client, store } = setup();
+    connect(lifetime().signal);
+    const { receive } = await opened();
+    const model = { id: "m", contract: "test.v1", config: {}, state: {} };
+    receive({ event: "model", data: { model } });
+    receive({ event: "ready", id: "1", data: {} });
+    const time = "2026-10-01T09:21:00Z";
+    const message = { id: "m", content: "hello", buffers: ["AQID"] };
+    const post = (id: string) =>
+      receive({ event: "model.posted", id, data: { time, message } });
+    const first = vi.fn();
+    const second = vi.fn();
+    const unsubscribe = client.subscribeModelMessages("m", first);
+    post("2");
+    onTestFinished(client.subscribeModelMessages("m", second));
+    unsubscribe();
+    post("3");
+    receive({ event: "model.removed", id: "4", data: { time, id: "m" } });
+    post("5");
+    expect(store.get(client.modelsAtom).size).toBe(0);
+    expect(first.mock.calls).toEqual([[message]]);
+    expect(second.mock.calls).toEqual([[message]]);
+  });
+
   it("installs configuration with the initial snapshot and replaces it from live events", async () => {
     const { connect, opened, client, store } = setup();
     connect(lifetime().signal);

@@ -25,24 +25,24 @@ export function createSharedResource(start: () => () => void) {
 }
 
 /** Share an upstream subscription, including React StrictMode mount cycles. */
-export function createSharedSubscription(
-  start: (notify: () => void) => () => void,
+export function createSharedSubscription<Args extends unknown[] = []>(
+  start: (notify: (...args: Args) => void) => () => void,
 ) {
-  const subscribers = new Set<() => void>();
+  const subscribers = new Set<(...args: Args) => void>();
   const acquire = createSharedResource(() =>
-    start(() => {
+    start((...args) => {
       // Subscriptions created during notification wait for the next event.
       const snapshot = [...subscribers];
       for (const subscriber of snapshot) {
         if (subscribers.has(subscriber)) {
-          subscriber();
+          subscriber(...args);
         }
       }
     }),
   );
-  return (onChange: () => void) => {
+  return (onChange: (...args: Args) => void) => {
     // Separate registrations of the same callback must have independent lifetimes.
-    const notify = () => onChange();
+    const notify = (...args: Args) => onChange(...args);
     subscribers.add(notify);
     let release: () => void;
     try {

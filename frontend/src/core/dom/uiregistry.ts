@@ -1,5 +1,7 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import { generateUUID } from "@/utils/uuid";
+import { dequal } from "dequal";
 import { Logger } from "@/utils/Logger";
 import type { CellId, UIElementId } from "../cells/ids";
 import {
@@ -29,10 +31,33 @@ function isUIValueUpdateMessage(msg: unknown): msg is UIValueUpdateMessage {
 
 interface UIElementEntry {
   objectId: string;
+  cloneEdit?: { token: string; modelId?: string; confirmed: ValueType };
   value: ValueType;
   // elements synchronized by a UIElement (in the DOM, each
   // <marimo-ui-element>'s first child)
   elements: Set<HTMLElement>;
+}
+
+function updateViews(
+  entry: UIElementEntry,
+  value: ValueType,
+  {
+    initiator,
+    notifyParents = false,
+  }: { initiator?: HTMLElement; notifyParents?: boolean } = {},
+) {
+  entry.value = value;
+  for (const element of entry.elements) {
+    if (element !== initiator) {
+      element.dispatchEvent(
+        MarimoValueUpdateEvent.create({
+          bubbles: notifyParents,
+          composed: true,
+          detail: { value, element },
+        }),
+      );
+    }
+  }
 }
 
 /* UIElementRegistry
@@ -152,6 +177,64 @@ export class UIElementRegistry {
     return entry === undefined ? undefined : entry.value;
   }
 
+  public pendingCloneEdit(id: UIElementId) {
+    return this.entries.get(id)?.cloneEdit?.token;
+  }
+
+  public rejectCloneEdit(id: UIElementId, token: string) {
+    const entry = this.entries.get(id);
+    if (entry?.cloneEdit?.token === token) {
+      const { confirmed } = entry.cloneEdit;
+      delete entry.cloneEdit;
+      this.syncModelValue(id, confirmed);
+    }
+  }
+
+  public discardCloneEdits(modelId?: string) {
+    for (const [id, entry] of this.entries) {
+      const edit = entry.cloneEdit;
+      if (edit && (modelId === undefined || edit.modelId === modelId)) {
+        this.rejectCloneEdit(id, edit.token);
+      }
+    }
+  }
+
+  public confirmCloneEdit(message: unknown, modelId: string, value: ValueType) {
+    if (
+      !message ||
+      typeof message !== "object" ||
+      !("type" in message) ||
+      message.type !== "marimo.clone.confirmed" ||
+      !("objectId" in message) ||
+      typeof message.objectId !== "string" ||
+      !("edit" in message)
+    ) {
+      return;
+    }
+    const id = message.objectId as UIElementId;
+    const entry = this.entries.get(id);
+    if (
+      entry?.cloneEdit?.modelId === modelId &&
+      entry.cloneEdit.token === message.edit
+    ) {
+      delete entry.cloneEdit;
+      this.syncModelValue(id, value);
+    }
+  }
+
+  /** Update parent drafts and mounted views without sending a saved value back to Python. */
+  public syncModelValue(objectId: UIElementId, value: ValueType): void {
+    const entry = this.entries.get(objectId);
+    if (entry?.cloneEdit) {
+      entry.cloneEdit.confirmed = value;
+      return;
+    }
+    if (!entry || dequal(entry.value, value)) {
+      return;
+    }
+    updateViews(entry, value, { notifyParents: true });
+  }
+
   public broadcastMessage(
     objectId: UIElementId,
     message: unknown,
@@ -166,16 +249,7 @@ export class UIElementRegistry {
     // Kernel-initiated value update — push into DOM elements without
     // dispatching MarimoValueReadyEvent to avoid a round-trip.
     if (isUIValueUpdateMessage(message)) {
-      entry.value = message.value;
-      entry.elements.forEach((element) => {
-        element.dispatchEvent(
-          MarimoValueUpdateEvent.create({
-            bubbles: false,
-            composed: true,
-            detail: { value: message.value, element: element },
-          }),
-        );
-      });
+      updateViews(entry, message.value);
       return;
     }
 
@@ -213,18 +287,14 @@ export class UIElementRegistry {
     if (entry === undefined) {
       Logger.warn("UIElementRegistry missing entry", objectId);
     } else {
-      entry.value = value;
-      entry.elements.forEach((element) => {
-        if (element !== initiator) {
-          element.dispatchEvent(
-            MarimoValueUpdateEvent.create({
-              bubbles: false, // only the intended target gets the message
-              composed: true,
-              detail: { value: value, element: element },
-            }),
-          );
-        }
-      });
+      if (initiator.parentElement?.hasAttribute("data-model-clone")) {
+        entry.cloneEdit = {
+          token: generateUUID(),
+          modelId: initiator.parentElement.dataset.modelId,
+          confirmed: entry.cloneEdit ? entry.cloneEdit.confirmed : entry.value,
+        };
+      }
+      updateViews(entry, value, { initiator });
 
       document.dispatchEvent(
         MarimoValueReadyEvent.create({
