@@ -233,7 +233,7 @@ def test_transform_magic_commands():
         ('result = """start\n%\nend"""', "start\n%\nend"),
     ],
 )
-def test_magic_preserves_python(source: str, expected: object):
+def test_magic_preserves_python(source: str, expected: object) -> None:
     (converted,) = transform_magic_commands([f"%matplotlib inline\n{source}"])
     namespace: dict[str, object] = {}
     exec(converted, namespace)
