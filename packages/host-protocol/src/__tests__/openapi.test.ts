@@ -57,6 +57,38 @@ it("defines broadcast emission without closing custom events to future fields", 
   ).toBeUndefined();
 });
 
+it("exposes model writes only on the experimental API", () => {
+  const path = "/notebooks/{notebook_id}/models/{model_id}";
+  expect(stable.paths).not.toHaveProperty(path);
+  expect(experimental.paths[path]?.patch?.operationId).toBe("model.write");
+  expect(
+    experimental.components.schemas.ModelWriteRequest.additionalProperties,
+  ).toBe(false);
+});
+
+it("exposes private JSON results only on the experimental API", () => {
+  const path = "/notebooks/{notebook_id}/models/{model_id}/calls/{function}";
+  expect(stable.paths).not.toHaveProperty(path);
+  const call = experimental.paths[path]?.post;
+  expect(call?.operationId).toBe("model.call");
+  expect(call?.responses[200]).toMatchObject({
+    content: {
+      "application/json": {
+        schema: { $ref: "#/components/schemas/JsonValue" },
+      },
+    },
+  });
+});
+
+it("acknowledges model messages without a response body", () => {
+  const path = "/notebooks/{notebook_id}/models/{model_id}/messages";
+  expect(stable.paths).not.toHaveProperty(path);
+  const send = experimental.paths[path]?.post;
+  expect(send?.operationId).toBe("model.send");
+  expect(send?.responses[202]).toBeDefined();
+  expect(send?.responses[202]).not.toHaveProperty("content");
+});
+
 it("puts descriptions beside their schemas and names each problem", () => {
   expect(JSON.stringify(stable)).not.toContain('"allOf"');
   expect(
@@ -115,6 +147,17 @@ it("adds experimental features without changing the stable protocol", () => {
   expect(extended.NotebookStreamEvent.anyOf).toContainEqual({
     $ref: "#/components/schemas/AnalysisEvent",
   });
+  expect(schemas).not.toHaveProperty("Model");
+  expect(extended.ObjectKind.enum).toContain("model");
+  expect(extended.ObjectKind.enum).not.toContain("model.patched");
+  expect(extended.NotebookStreamEvent.anyOf).toEqual(
+    expect.arrayContaining([
+      { $ref: "#/components/schemas/ModelEvent" },
+      { $ref: "#/components/schemas/ModelPatchedEvent" },
+      { $ref: "#/components/schemas/ModelPostedEvent" },
+      { $ref: "#/components/schemas/ModelRemovedEvent" },
+    ]),
+  );
 });
 
 it("rejects overlapping object events and ambiguous record adapters", () => {

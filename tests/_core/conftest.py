@@ -31,6 +31,11 @@ class ScriptedBackend:
 
     def __init__(self) -> None:
         self.calls: list[tuple[object, ...]] = []
+        self.writes: asyncio.Queue[be.ModelWrite] = asyncio.Queue()
+        self.model_calls: asyncio.Queue[be.ModelCall] = asyncio.Queue()
+        self.model_messages: asyncio.Queue[
+            tuple[protocol.ModelId, protocol.ModelSendRequest, str]
+        ] = asyncio.Queue(maxsize=1)
         self.requests: list[be.RequestInfo | None] = []
 
     def start(self, runtime_id: str) -> None:
@@ -65,6 +70,27 @@ class ScriptedBackend:
             ("run_cells", run_id, document.etag, tuple(cell_ids))
         )
         self.requests.append(request)
+
+    def enqueue_model_message(
+        self,
+        model_id: protocol.ModelId,
+        message: protocol.ModelSendRequest,
+        *,
+        request_id: str,
+        request: be.RequestInfo | None,
+    ) -> bool:
+        del request
+        try:
+            self.model_messages.put_nowait((model_id, message, request_id))
+        except asyncio.QueueFull:
+            return False
+        return True
+
+    def call_model(self, call: be.ModelCall) -> None:
+        self.model_calls.put_nowait(call)
+
+    def write_model(self, write: be.ModelWrite) -> None:
+        self.writes.put_nowait(write)
 
     def interrupt(self) -> None:
         self.calls.append(("interrupt",))
@@ -108,6 +134,33 @@ class ScriptedAnalyzer:
         asyncio.Future[dict[protocol.CellId, protocol.CellAnalysis]],
     ]:
         return await asyncio.wait_for(self.pending.get(), timeout=5)
+
+
+def slider(value: int = 3) -> protocol.Model:
+    return protocol.Model(
+        id=protocol.ModelId("slider"),
+        contract="marimo.ui.slider.v1",
+        config={"start": 0, "stop": 10},
+        state={"value": value},
+    )
+
+
+def current_model(host: Host, notebook: Notebook) -> protocol.Model:
+    snapshot, _ = host.events(notebook_id=notebook.id, kinds={"model"})
+    assert isinstance(snapshot.event, protocol.ModelEvent)
+    return snapshot.event.record
+
+
+def subscribe_models(host: Host, notebook: Notebook) -> list[RoutedEvent]:
+    events: list[RoutedEvent] = []
+    host.subscribe(events.append, notebook_id=notebook.id, kinds={"model"})
+    return events
+
+
+def adopt_runtime(notebook: Notebook) -> protocol.RuntimeId:
+    runtime = notebook.adopt(lambda _: None).id
+    notebook.observe(be.Running(runtime))
+    return runtime
 
 
 def runtime_id_of(notebook: Notebook) -> protocol.RuntimeId:
@@ -284,8 +337,7 @@ async def host_at(clock: Clock, history: int = 1000) -> tuple[Host, Notebook]:
     )
     host.update_project(project())
     notebook = await add_notebook(host, record(), ScriptedBackend())
-    notebook.adopt(lambda _: None)
-    notebook.observe(be.Running(runtime_id_of(notebook)))
+    adopt_runtime(notebook)
     return host, notebook
 
 

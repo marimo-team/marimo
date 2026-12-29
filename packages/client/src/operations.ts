@@ -324,6 +324,60 @@ export const operations = {
       501: [Protocol.UnsupportedOperationProblem],
     },
   },
+  /** Write model state. */
+  "model.write": {
+    method: "PATCH",
+    path: "/notebooks/{notebook_id}/models/{model_id}",
+    query: {},
+    headers: { "idempotency-key": true },
+    body: Protocol.ModelWriteRequest,
+    responses: { 200: Protocol.ModelWriteResponse },
+    problems: {
+      400: [Protocol.InvalidRequestProblem],
+      401: [Protocol.UnauthorizedProblem],
+      403: [Protocol.ForbiddenProblem],
+      404: [Protocol.NotFoundProblem],
+      409: [Protocol.ConflictProblem, Protocol.NoRuntimeProblem],
+      500: [Protocol.InternalProblem],
+      501: [Protocol.UnsupportedOperationProblem],
+    },
+  },
+  /** Call a registered model function. */
+  "model.call": {
+    method: "POST",
+    path: "/notebooks/{notebook_id}/models/{model_id}/calls/{function}",
+    query: {},
+    headers: { "idempotency-key": true },
+    body: Protocol.ModelCallRequest,
+    responses: { 200: Protocol.JsonValue },
+    problems: {
+      400: [Protocol.InvalidRequestProblem],
+      401: [Protocol.UnauthorizedProblem],
+      403: [Protocol.ForbiddenProblem],
+      404: [Protocol.NotFoundProblem],
+      409: [Protocol.ConflictProblem, Protocol.NoRuntimeProblem],
+      500: [Protocol.InternalProblem],
+      501: [Protocol.UnsupportedOperationProblem],
+    },
+  },
+  /** Queue a message for a model. */
+  "model.send": {
+    method: "POST",
+    path: "/notebooks/{notebook_id}/models/{model_id}/messages",
+    query: {},
+    headers: { "idempotency-key": true },
+    body: Protocol.ModelSendRequest,
+    responses: { 202: null },
+    problems: {
+      400: [Protocol.InvalidRequestProblem],
+      401: [Protocol.UnauthorizedProblem],
+      403: [Protocol.ForbiddenProblem],
+      404: [Protocol.NotFoundProblem],
+      409: [Protocol.ConflictProblem, Protocol.NoRuntimeProblem],
+      500: [Protocol.InternalProblem],
+      501: [Protocol.UnsupportedOperationProblem],
+    },
+  },
   /** Replace the notebook's debugger breakpoints. */
   "notebook.extensions.breakpoints.replace": {
     method: "PUT",
