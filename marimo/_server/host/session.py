@@ -15,6 +15,7 @@ from marimo._core.stream import RoutedEvent
 from marimo._messaging.notification import (
     ConsumerCapabilitiesNotification,
     KernelStartupErrorNotification,
+    ModelLifecycleNotification,
 )
 from marimo._messaging.serde import deserialize_kernel_message
 from marimo._server.api.endpoints.ws.notification_filter import (
@@ -119,6 +120,11 @@ class SessionEventStream(SessionHandler):
                 self._queue_notification(retained)
 
     def _queue_notification(self, message: NotificationMessage) -> None:
+        if (
+            isinstance(message, ModelLifecycleNotification)
+            and "model.send" in self.bridge.host.operations
+        ):
+            return
         for event in self._notifications.events(
             self.notebook.id if self.notebook is not None else None,
             message,

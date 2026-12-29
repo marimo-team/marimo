@@ -51,6 +51,7 @@ const appToOptions = {
   "slides_sizing.py": { command: "edit" },
   "visual_tokens.py": { command: "edit" },
   "sliders.py": { command: "edit" },
+  "widget_traits.py": { command: "edit" },
   "tables.py": { command: "edit" },
   "table_clones.py": { command: "edit" },
   // Custom server for shutdown
@@ -237,7 +238,7 @@ const config: PlaywrightTestConfig = {
       };
     }),
     {
-      command: `uv run marimo -q edit -p ${EDIT_PORT} --headless --no-token`,
+      command: `uv run --with anywidget~=0.9.21 marimo -q edit -p ${EDIT_PORT} --headless --no-token`,
       url: getUrl({ port: EDIT_PORT }),
       reuseExistingServer: true,
       timeout: 30 * 1000,
