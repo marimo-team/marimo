@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import base64
+import html
 import io
 import json
 import re
@@ -515,18 +516,18 @@ def _convert_marimo_tex_to_latex(html_string: str | list[str]) -> str:
         # Handle nested display math: ||(||(content||)||)
         # Must check this FIRST and be more specific
         if content.startswith("||(||(") and content.endswith("||)||)"):
-            inner = content[6:-6]  # Strip ||(||( and ||)||)
+            inner = html.unescape(content[6:-6])  # Strip ||(||( and ||)||)
             return f"$${inner}$$"
         # Handle block math: ||[content||]
         elif content.startswith("||[") and content.endswith("||]"):
-            inner = content[3:-3]
+            inner = html.unescape(content[3:-3])
             return f"$${inner}$$"
         # Handle inline math: ||(content||)
         elif content.startswith("||(") and content.endswith("||)"):
-            inner = content[3:-3]
+            inner = html.unescape(content[3:-3])
             return f"${inner}$"  # Single $ for inline!
         else:
-            return content
+            return html.unescape(content)
 
     # Match <marimo-tex ...>content</marimo-tex>
     # Use non-greedy matching and handle potential attributes
