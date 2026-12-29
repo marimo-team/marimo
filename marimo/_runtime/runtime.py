@@ -156,10 +156,7 @@ from marimo._runtime.redirect_streams import redirect_streams
 from marimo._runtime.reload.manager import AutoreloadManager
 from marimo._runtime.request_router import RequestRouter
 from marimo._runtime.runner import cell_runner, hook_context
-from marimo._runtime.runner.hooks import (
-    NotebookCellHooks,
-    Priority,
-)
+from marimo._runtime.runner.hooks import NotebookCellHooks
 from marimo._runtime.scratch import SCRATCH_CELL_ID
 from marimo._runtime.state import CACHE_LOADER_STATE_CONTEXT, State
 from marimo._runtime.win32_interrupt_handler import (
@@ -2039,7 +2036,7 @@ class Kernel:
         # Copy hooks and add run-specific hooks
         run_hooks = self._hooks.copy()
         run_hooks.add_preparation(invalidate_state)
-        run_hooks.add_post_execution(finish_cell_execution, Priority.LATE)
+        run_hooks.add_finalization(finish_cell_execution)
         run_hooks.add_on_finish(self.packages_callbacks.missing_packages_hook)
         run_hooks.add_on_finish(self._propagate_kernel_errors)
 
