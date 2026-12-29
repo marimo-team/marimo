@@ -1629,12 +1629,15 @@ class Kernel:
             if cell is not None:
                 cell.set_stale(False)
 
+            # SIGINT can interrupt sanitization while it logs a private error.
+            diagnostic: Error = UnknownError("Cell validation failed")
             execution = self._plan_execution(cid, self._planned.pop(cid, None))
-            errors = [
-                CellNotificationUtils.sanitize_error(error)
-                for error in self.errors[cid]
-            ]
             try:
+                errors = [
+                    CellNotificationUtils.sanitize_error(error)
+                    for error in self.errors[cid]
+                ]
+                diagnostic = errors[0]
                 with execution.activate():
                     CellNotificationUtils.broadcast_error(
                         data=errors,
@@ -1643,7 +1646,7 @@ class Kernel:
                         code=self.cell_metadata[cid].code,
                     )
             finally:
-                execution.finish(ExecutionFailure(errors[0]))
+                execution.finish(ExecutionFailure(diagnostic))
 
         self._broadcast_variables_if_changed()
 
@@ -2482,8 +2485,9 @@ class Kernel:
         # If cannot compile, don't run
         cell, error = self._try_compiling_cell(SCRATCH_CELL_ID, code, [])
         if error:
-            safe_error = CellNotificationUtils.sanitize_error(error)
+            safe_error: Error = UnknownError("Scratch compilation failed")
             try:
+                safe_error = CellNotificationUtils.sanitize_error(error)
                 # Surface the diagnostic on stderr so SSE clients (e.g. the
                 # /api/kernel/execute CLI path) see it — compile errors
                 # never hit `write_traceback`, so without this the error

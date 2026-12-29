@@ -165,6 +165,38 @@ async def test_completion_hides_exception_in_run_mode(
         assert displayed == [completed.outcome.error]
 
 
+@pytest.mark.parametrize("target", ["notebook", "scratch"])
+async def test_interrupt_during_sanitization_preserves_compile_failure(
+    run_mode_kernel: MockedKernel, target: str
+) -> None:
+    kernel = run_mode_kernel.k
+    code = "private = !!!"
+    run = (
+        kernel.run_scratchpad(code)
+        if target == "scratch"
+        else kernel.run(
+            [ExecuteCellCommand(cell_id=CellId_t("child"), code=code)]
+        )
+    )
+    with (
+        kernel._install_execution_context(CellId_t("outer")),
+        patch.object(
+            CellNotificationUtils, "sanitize_error", side_effect=_interrupt
+        ),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        await run
+
+    (completed,) = [
+        op
+        for op in run_mode_kernel.stream.operations
+        if isinstance(op, ExecutionNotification) and op.phase == "completed"
+    ]
+    assert isinstance(completed.outcome, ExecutionFailure)
+    assert isinstance(completed.outcome.error, UnknownError)
+    assert "private" not in serialize_kernel_message(completed).decode()
+
+
 @pytest.mark.parametrize("code", ["3 * 3", "if !!!"])
 async def test_scratch_is_planned_before_compilation(
     mocked_kernel: MockedKernel, code: str
