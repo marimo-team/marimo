@@ -17,6 +17,7 @@ from marimo._ast.variables import (
 )
 from marimo._config.config_schema import ExperimentalConfig, MarimoConfig
 from marimo._config.types import ExecutionType, OnCellChangeType
+from marimo._core.protocol import CancelledOutcome, SucceededOutcome
 from marimo._dependencies.dependencies import DependencyManager
 from marimo._dependencies.errors import ManyModulesNotFoundError
 from marimo._loggers import marimo_logger
@@ -26,7 +27,12 @@ from marimo._messaging.errors import (
     MarimoSQLError,
     UnknownError,
 )
-from marimo._messaging.notification import InterruptedNotification
+from marimo._messaging.notification import (
+    AttemptOutcome,
+    ExecutionFailure,
+    ExecutionSkipped,
+    InterruptedNotification,
+)
 from marimo._messaging.notification_utils import (
     CellNotificationUtils,
     broadcast_notification,
@@ -62,6 +68,7 @@ from marimo._runtime.runner.hook_context import (
     ExceptionOrError,
     ExecutionContextManager,
 )
+from marimo._runtime.runner.hooks_on_finish import skipped_outcome
 from marimo._runtime.runner.result import RunResult
 from marimo._runtime.runner.scheduler import SequentialScheduler
 from marimo._sql.error_utils import (
@@ -70,6 +77,7 @@ from marimo._sql.error_utils import (
 )
 from marimo._types.globals import MutableGlobals
 from marimo._types.ids import CellId_t
+from marimo._utils.signals import SigintHandler
 
 LOGGER = marimo_logger()
 
@@ -82,6 +90,33 @@ if TYPE_CHECKING:
     from marimo._runtime.runner.hook_context import PostExecutionHookContext
     from marimo._runtime.runner.hooks import NotebookCellHooks
     from marimo._runtime.state import State
+
+
+def _evaluation_outcome(result: RunResult) -> AttemptOutcome:
+    exc = result.exception
+    if isinstance(exc, MarimoRuntimeException) and exc.__cause__ is not None:
+        exc = exc.__cause__
+    if isinstance(exc, MarimoRescheduleError):
+        return ExecutionSkipped("rescheduled")
+    if exc is None or isinstance(exc, MarimoStopError):
+        return SucceededOutcome()
+    if isinstance(exc, (MarimoInterrupt, asyncio.CancelledError)):
+        return CancelledOutcome()
+    if get_mode() == "run":
+        # The display hook supplies the redacted diagnostic if it finishes.
+        return ExecutionFailure(UnknownError("Cell execution failed"))
+    if not isinstance(exc, BaseException):
+        return ExecutionFailure(exc)
+
+    # Formatting the traceback can itself be interrupted. Keep enough
+    # information to identify the failure without calling user __str__.
+    name = type(exc).__name__
+    error = MarimoExceptionRaisedError(
+        msg=f"The cell raised {name}",
+        exception_type=name,
+        raising_cell=None,
+    )
+    return ExecutionFailure(error)
 
 
 def _find_aliased_import(code: str, name: str) -> str | None:
@@ -316,8 +351,10 @@ class Runner:
     def interrupted(self, value: bool) -> None:
         self._scheduler.interrupted = value
 
-    def cancel(self, cell_id: CellId_t) -> None:
+    def cancel(self, cell_id: CellId_t, cause: ExceptionOrError) -> None:
         """Mark a cell (and its descendants) as cancelled."""
+        # Finish hooks need the cause even if SIGINT interrupts cancellation.
+        self.exceptions[cell_id] = cause
         self._scheduler.cancel(cell_id)
 
     def cancelled(self, cell_id: CellId_t) -> bool:
@@ -584,60 +621,57 @@ class Runner:
 
     async def run(self, cell_id: CellId_t) -> RunResult:
         """Run a cell."""
+        cell = self.graph.cells[cell_id]
+        return self._process_result(await self._evaluate(cell), cell)
+
+    async def _evaluate(self, cell: CellImpl) -> RunResult:
+        cell_id = cell.cell_id
         if self.debugger is not None:
             last_tb = self.debugger._last_tracebacks.pop(cell_id, None)
             if last_tb == self.debugger._last_traceback:
                 self.debugger._last_traceback = None
 
-        cell = self.graph.cells[cell_id]
-        # The Evaluator captures all body/lifecycle exceptions into the
-        # returned RunResult; cell_id-specific classification + side
-        # effects are applied below in `_finalize_run_result`.
-        unexpected_failure: BaseException | None = None
         try:
-            raw_result = await self.evaluate_interruptible(cell)
-        except KeyboardInterrupt as exc:
-            raw_result = RunResult(output=None, exception=exc)
-        except BaseException as exc:
-            unexpected_failure = exc
-            raw_result = RunResult(output=None, exception=None)
+            return await self.evaluate_interruptible(cell)
+        except (KeyboardInterrupt, asyncio.CancelledError) as exc:
+            return RunResult(output=None, exception=exc)
+        except BaseException:
+            LOGGER.exception("Unexpected error during cell evaluation")
+            return RunResult(
+                output=None, exception=UnknownError("Cell evaluation failed")
+            )
 
+    def _process_result(
+        self, raw_result: RunResult, cell: CellImpl
+    ) -> RunResult:
+        cell_id = cell.cell_id
         if isinstance(raw_result.exception, MarimoRescheduleError):
             raise raw_result.exception
 
         try:
             run_result = self._finalize_run_result(raw_result, cell)
         except BaseException as exc:
-            unexpected_failure = exc
-            run_result = RunResult(output=None, exception=None)
-
-        if unexpected_failure is not None:
-            LOGGER.error(
-                """marimo encountered an internal error.
-            marimo finished executing a cell, but did not produce
-            a run result.
-
-            Please copy this message and paste it in a GitHub issue:
-
-            https://github.com/marimo-team/marimo/issues
-
-            Any additional context of what caused this error, such
-            as sample code to reproduce, will help us debug.
-            %s
-            """,
-                unexpected_failure,
-            )
+            if isinstance(exc, KeyboardInterrupt):
+                self.interrupted = True
+            else:
+                LOGGER.exception("Unexpected error processing cell result")
+            # The evaluator already knows what the cell raised. Do not
+            # replace it with a second interrupt from error formatting.
+            failure = raw_result.exception
+            if isinstance(failure, MarimoRuntimeException):
+                if failure.__cause__ is not None:
+                    failure = failure.__cause__
+                self.cancel(cell_id, failure)
+            run_result = RunResult(output=raw_result.output, exception=failure)
 
         # Mark as interrupted if the cell raised a MarimoInterrupt
         # Set here since failed async can also trigger an Interrupt.
         if isinstance(run_result.exception, MarimoInterrupt):
             self.interrupted = True
 
-        self._update_debugger_state(run_result, cell_id)
-
         if run_result.exception is not None:
             self.exceptions[cell_id] = run_result.exception
-
+        self._update_debugger_state(run_result, cell_id)
         return run_result
 
     def _finalize_run_result(
@@ -651,11 +685,11 @@ class Runner:
         if not isinstance(exc, BaseException):
             # No exception to handle. Cancel descendants and surface the payload
             # as-is.
-            self.cancel(cell_id)
+            self.cancel(cell_id, exc)
             return raw_result
 
         if isinstance(exc, asyncio.exceptions.CancelledError):
-            self.cancel(cell_id)
+            self.cancel(cell_id, exc)
             if self.interrupted:
                 # The interrupt handler cancelled the cell. A sync cell and
                 # a body that took the interrupt directly print nothing, so
@@ -680,29 +714,16 @@ class Runner:
             # elsewhere in the graph.
             unwrapped_exception = unwrap_user_exception(exc, self.graph)
 
-            # Interrupts are sometimes sent multiple times; in particular,
-            # it appears that polars forwards interrupts, so interrupting
-            # pl.read_parquet() causes two interrupts to be sent instead of one
-            # on macOS. This try/except is here to catch that extra
-            # interrupt.
-            #
-            # TODO(akshayka): Find a less brittle way of handling interrupts.
-            try:
-                run_result, unwrapped_exception = (
-                    self._run_result_from_exception(
-                        None, unwrapped_exception, cell_id
-                    )
-                )
-            except KeyboardInterrupt:
-                run_result = RunResult(
-                    output=None, exception=MarimoInterrupt()
-                )
+            run_result, unwrapped_exception = self._run_result_from_exception(
+                None, unwrapped_exception, cell_id
+            )
 
             # Exceptions trigger cancellation of descendants.
             #
             # TODO(akshayka): A SIGINT during cancel() can interrupt this
             # call, so this should be lifted to a non-interruptible path.
-            self.cancel(cell_id)
+            cause = run_result.exception
+            self.cancel(cell_id, cause if cause is not None else exc)
 
             if (
                 should_show_traceback(run_result.exception)
@@ -715,7 +736,7 @@ class Runner:
 
         # Anything else escaping the Evaluator is unexpected.
         LOGGER.error(f"Unexpected error type: {exc}")
-        self.cancel(cell_id)
+        self.cancel(cell_id, exc)
         tmpio = io.StringIO()
         traceback.print_exception(
             type(exc), exc, exc.__traceback__, file=tmpio
@@ -852,61 +873,72 @@ class Runner:
         pre_exec_ctx: Any,
         post_exec_ctx: Any,
     ) -> None:
-        execution = self._take_attempt(cell_id)
-        with execution.activate():
-            try:
-                await self._run_one_in_context(
-                    execution, pre_exec_ctx, post_exec_ctx
-                )
-            finally:
-                execution.finish()
-
-    async def _run_one_in_context(
-        self,
-        execution: ExecutionAttempt,
-        pre_exec_ctx: Any,
-        post_exec_ctx: Any,
-    ) -> None:
-        cell_id = execution.cell_id
         cell = self.graph.cells[cell_id]
-        run_result = None
+        result: RunResult | None = None
+        outcome: AttemptOutcome | None = None
+        execution = self._take_attempt(cell_id)
         try:
-            if self._get_inputs is not None:
-                execution.depends_on = self._get_inputs(cell)
-            execution.start()
-            for pre_hook in self._hooks.pre_execution_hooks:
-                pre_hook(cell, pre_exec_ctx)
-            LOGGER.debug("Running cell %s", cell_id)
+            with execution.activate():
+                try:
+                    if self._get_inputs is not None:
+                        execution.depends_on = self._get_inputs(cell)
+                    execution.start()
+                    for pre_hook in self._hooks.pre_execution_hooks:
+                        pre_hook(cell, pre_exec_ctx)
+                    LOGGER.debug("Running cell %s", cell_id)
 
-            with (
-                self.execution_context(cell_id)
-                if self.execution_context is not None
-                else nullcontext()
-            ) as exc_ctx:
-                run_result = await self.run(cell_id)
-                if exc_ctx is not None:
-                    run_result.accumulated_output = exc_ctx.output
-                self._run_post_execution_hooks(cell, post_exec_ctx, run_result)
-        except KeyboardInterrupt as exc:
-            if self.execution_context is None:
-                raise
-            self.interrupted = True
-            if run_result is None:
-                # Context entry can fail before the output hooks can report
-                # the interruption. The attempt still needs an outcome.
-                run_result = RunResult(output=None, exception=exc)
-                self.exceptions[cell_id] = exc
-                cell.set_run_result_status("interrupted")
-                CellNotificationUtils.broadcast_error(
-                    data=[MarimoInterruptionError()],
-                    clear_console=False,
-                    cell_id=cell_id,
-                    code=cell.code,
-                )
+                    with (
+                        self.execution_context(cell_id)
+                        if self.execution_context is not None
+                        else nullcontext()
+                    ) as exc_ctx:
+                        # Keep the evaluator's result if classification or debugger
+                        # bookkeeping is interrupted before returning a result.
+                        result = await self._evaluate(cell)
+                        outcome = _evaluation_outcome(result)
+                        result = self._process_result(result, cell)
+                        if exc_ctx is not None:
+                            result.accumulated_output = exc_ctx.output
+                        self._run_post_execution_hooks(
+                            cell, post_exec_ctx, result
+                        )
+                except KeyboardInterrupt as exc:
+                    if self.execution_context is None:
+                        raise
+                    self.interrupted = True
+                    if result is None:
+                        result = RunResult(output=None, exception=exc)
+                        self.exceptions[cell_id] = exc
+                        cell.set_run_result_status("interrupted")
+                        CellNotificationUtils.broadcast_error(
+                            data=[MarimoInterruptionError()],
+                            clear_console=False,
+                            cell_id=cell_id,
+                            code=cell.code,
+                        )
+                finally:
+                    if result is not None and not isinstance(
+                        result.exception, MarimoRescheduleError
+                    ):
+                        self._finalize_cell(cell, post_exec_ctx, result)
+        except (KeyboardInterrupt, asyncio.CancelledError) as exc:
+            if result is None:
+                result = RunResult(output=None, exception=exc)
+            raise
         finally:
-            # Restore the native descriptors before flushing and publishing idle.
-            if run_result is not None:
-                self._finalize_cell(cell, post_exec_ctx, run_result)
+            with SigintHandler.defer():
+                if result is None:
+                    outcome = ExecutionFailure(
+                        UnknownError("Cell setup failed")
+                    )
+                elif outcome is None:
+                    outcome = _evaluation_outcome(result)
+                elif (
+                    isinstance(outcome, ExecutionFailure)
+                    and result.diagnostic is not None
+                ):
+                    outcome = ExecutionFailure(result.diagnostic)
+                execution.finish(outcome)
 
     async def run_all(
         self, disabled_cells: frozenset[CellId_t] | None = None
@@ -979,11 +1011,18 @@ class Runner:
 
         # Interrupted and cancelled cells share one attempt across the
         # finish hooks, which may report more than one error for a cell.
-        skipped = set(self.cells_to_run).union(
-            *(self.cancelled_cells[cid] for cid in self.cancelled_cells)
-        )
+        outcomes: dict[CellId_t, AttemptOutcome] = {}
+        for ancestor in self.cancelled_cells:
+            for cid in self.cancelled_cells[ancestor]:
+                if cid not in outcomes:
+                    outcomes[cid] = skipped_outcome(
+                        ancestor, self.exceptions[ancestor]
+                    )
+        for cid in self.cells_to_run:
+            outcomes.setdefault(cid, CancelledOutcome())
         attempts = {
-            cell_id: self._take_attempt(cell_id) for cell_id in sorted(skipped)
+            cell_id: self._take_attempt(cell_id)
+            for cell_id in sorted(outcomes)
         }
         finish_ctx = OnFinishHookContext(
             graph=self.graph,
@@ -996,14 +1035,17 @@ class Runner:
             },
         )
         LOGGER.debug("Running on_finish hooks")
-        for finish_hook in self._hooks.on_finish_hooks:
-            finish_hook(finish_ctx)
-        for execution in attempts.values():
+        try:
+            for finish_hook in self._hooks.on_finish_hooks:
+                finish_hook(finish_ctx)
             if self._get_inputs is not None:
-                execution.depends_on = self._get_inputs(
-                    self.graph.cells[execution.cell_id]
-                )
-            execution.finish()
+                for cid, execution in attempts.items():
+                    execution.depends_on = self._get_inputs(
+                        self.graph.cells[cid]
+                    )
+        finally:
+            for cid, execution in attempts.items():
+                execution.finish(outcomes[cid])
 
     async def _dispatch_runnable(
         self,

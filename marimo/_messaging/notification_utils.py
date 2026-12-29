@@ -218,6 +218,24 @@ class CellNotificationUtils:
             )
 
     @staticmethod
+    def sanitize_error(error: Error) -> Error:
+        """Apply the same disclosure policy to output and execution results."""
+        if get_mode() != "run" or not is_sensitive_error(error):
+            return error
+        if isinstance(error, MarimoExceptionRaisedError):
+            try:
+                if get_context().marimo_config.runtime.show_tracebacks:
+                    return error
+            except ContextNotInitializedError:
+                pass
+        error_id = uuid4()
+        LOGGER.error(
+            f"(error_id={error_id}) {error.describe()}",
+            extra={"error_id": error_id},
+        )
+        return MarimoInternalError(error_id=str(error_id))
+
+    @staticmethod
     def broadcast_error(
         data: Sequence[Error],
         clear_console: bool,
@@ -227,44 +245,7 @@ class CellNotificationUtils:
     ) -> None:
         console: list[CellOutput] | None = [] if clear_console else None
 
-        # In run mode, we don't want to broadcast the error. Instead we want to print the error to the console
-        # and then broadcast a new error such that the data is hidden.
-        safe_errors: list[Error] = []
-        if get_mode() == "run":
-            # Check if show_tracebacks is enabled
-            show_tracebacks = False
-            try:
-                ctx = get_context()
-                show_tracebacks = bool(
-                    ctx.marimo_config.runtime.show_tracebacks
-                )
-            except ContextNotInitializedError:
-                pass
-
-            for error in data:
-                # Skip non-sensitive errors
-                if not is_sensitive_error(error):
-                    safe_errors.append(error)
-                    continue
-
-                # show raised exceptions only if `show_tracebacks` is enabled
-                if (
-                    isinstance(error, MarimoExceptionRaisedError)
-                    and show_tracebacks
-                ):
-                    safe_errors.append(error)
-                    continue
-
-                # Sanitize sensitive errors
-                error_id = uuid4()
-                LOGGER.error(
-                    f"(error_id={error_id}) {error.describe()}",
-                    extra={"error_id": error_id},
-                )
-                safe_errors.append(MarimoInternalError(error_id=str(error_id)))
-        else:
-            safe_errors = list(data)
-
+        safe_errors = [CellNotificationUtils.sanitize_error(e) for e in data]
         broadcast_notification(
             CellNotification(
                 cell_id=cell_id,

@@ -15,6 +15,7 @@ import marimo._pyodide.notebook as worker
 from marimo._ast.app_config import _AppConfig
 from marimo._config.config import DEFAULT_CONFIG
 from marimo._core.code import code_fingerprint
+from marimo._core.protocol import SucceededOutcome
 from marimo._messaging.cell_output import CellChannel, CellOutput
 from marimo._messaging.input import InputReply
 from marimo._messaging.notification import (
@@ -258,6 +259,7 @@ def finished(cell_id: str, run_id: str, execution_id: str = "e1"):
             run_id=run_id,
             execution_id=execution_id,
             phase="completed",
+            outcome=SucceededOutcome(),
         ),
         CompletedRunNotification(run_id=run_id, outcome="succeeded"),
     ]

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import TYPE_CHECKING, Literal
 
 import msgspec
 import pytest
@@ -41,6 +42,7 @@ from marimo._core.protocol import (
     SucceededOutcome,
 )
 from marimo._messaging.cell_output import CellChannel, CellOutput
+from marimo._messaging.context import run_id_context
 from marimo._messaging.errors import (
     CycleError,
     ImportStarError,
@@ -56,14 +58,48 @@ from marimo._messaging.errors import (
     SetupRootError,
 )
 from marimo._messaging.notification import (
+    AttemptOutcome,
     CellNotification,
     CompletedRunNotification,
+    ExecutionFailure,
     ExecutionNotification,
+    ExecutionSkipped,
 )
 from marimo._runtime.scratch import SCRATCH_CELL_ID
 from marimo._server.host.analysis import CellAnalyzer
 from marimo._server.host.translate import RunTranslator
 from marimo._types.ids import CellId_t
+
+if TYPE_CHECKING:
+    from marimo._messaging.errors import Error as KernelError
+    from tests.conftest import MockedKernel
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        ("1 / 0", ExecutionFailedOutcome),
+        ("raise KeyboardInterrupt", CancelledOutcome),
+        ("pass", SucceededOutcome),
+    ],
+)
+async def test_completion_survives_missing_cell_output(
+    mocked_kernel: MockedKernel, code: str, expected: type
+) -> None:
+    with run_id_context("r1"):
+        await mocked_kernel.k.run_scratchpad(code)
+
+    translator = RunTranslator(RunId("r1"))
+    messages = [
+        message
+        for op in mocked_kernel.stream.operations
+        if isinstance(op, ExecutionNotification)
+        for message in translator.feed(op)
+    ]
+    (completed,) = [m for m in messages if isinstance(m, Completed)]
+    assert isinstance(completed.outcome, expected)
+    if isinstance(completed.outcome, ExecutionFailedOutcome):
+        assert completed.outcome.error.name == "ZeroDivisionError"
 
 
 def scratch(**fields: object) -> CellNotification:
@@ -72,18 +108,24 @@ def scratch(**fields: object) -> CellNotification:
     )  # type: ignore[arg-type]
 
 
-def attempt(phase: str, **fields: object) -> ExecutionNotification:
+def attempt(
+    phase: Literal["planned", "running", "completed"],
+    *,
+    outcome: AttemptOutcome | None = None,
+    depends_on: dict[str, Revision | None] | None = None,
+) -> ExecutionNotification:
     return ExecutionNotification(
         cell_id=SCRATCH_CELL_ID,
         run_id="r1",
         execution_id="scratch",
         phase=phase,
+        outcome=outcome,
         code="3 * 3" if phase == "planned" else None,
         code_fingerprint=code_fingerprint("3 * 3")
         if phase == "planned"
         else None,
-        **fields,
-    )  # type: ignore[arg-type]
+        depends_on=depends_on,
+    )
 
 
 def test_a_superseded_attempt_is_skipped_and_its_run_succeeds() -> None:
@@ -101,7 +143,7 @@ def test_a_superseded_attempt_is_skipped_and_its_run_succeeds() -> None:
         run_id="r1",
         execution_id="b1",
         phase="completed",
-        skipped="superseded",
+        outcome=ExecutionSkipped("superseded"),
     )
     messages = t.feed(planned)
     messages.extend(t.feed(superseded))
@@ -143,7 +185,11 @@ def test_a_run_that_prints_and_shows_a_value() -> None:
     assert t.feed(CompletedRunNotification(run_id="other")) == []
     assert not t.completed
     inputs = {"x": Revision(ExecutionId("producer"), 2), "print": None}
-    messages.extend(t.feed(attempt("completed", depends_on=inputs)))
+    messages.extend(
+        t.feed(
+            attempt("completed", outcome=SucceededOutcome(), depends_on=inputs)
+        )
+    )
     messages.extend(t.feed(CompletedRunNotification(run_id="r1")))
     assert t.completed
     messages.extend(t.finish())
@@ -233,7 +279,7 @@ def test_structured_displays_preserve_message_encoding(
         assert t.feed(scratch(output=output)) == [
             Displayed(ExecutionId("scratch"), display)
         ]
-        assert t.feed(attempt("completed")) == [
+        assert t.feed(attempt("completed", outcome=SucceededOutcome())) == [
             Completed(ExecutionId("scratch"), SucceededOutcome())
         ]
 
@@ -271,7 +317,8 @@ def test_an_exception_ends_the_run_in_error() -> None:
     )
     assert t.feed(scratch(output=CellOutput.errors([error]))) == []
 
-    assert t.finish() == snapshot(
+    messages = t.feed(attempt("completed", outcome=ExecutionFailure(error)))
+    assert messages + t.finish() == snapshot(
         [
             Completed(
                 execution_id=ExecutionId("scratch"),
@@ -306,12 +353,14 @@ def test_an_interruption_ends_the_run_interrupted(
     t = RunTranslator(RunId("r1"))
     t.feed(attempt("planned"))
     t.feed(attempt("running"))
+    messages: list[be.Message] = []
     if interrupted_by == "kernel":
         t.feed(scratch(output=CellOutput.errors([MarimoInterruptionError()])))
+        messages = t.feed(attempt("completed", outcome=CancelledOutcome()))
     else:
         t.interrupted = True
 
-    assert t.finish() == snapshot(
+    assert messages + t.finish() == snapshot(
         [
             Completed(
                 execution_id=ExecutionId("scratch"),
@@ -450,6 +499,7 @@ def test_late_output_keeps_its_evaluation_when_a_cell_runs_again() -> None:
                 run_id="r1",
                 phase="completed",
                 execution_id=identity,
+                outcome=SucceededOutcome(),
             )
         )
     assert ids == ["first", "second"]
@@ -489,91 +539,60 @@ def test_a_scratch_run_that_never_reached_the_kernel_has_no_execution() -> (
     ]
 
 
-@pytest.mark.parametrize(
-    ("error", "outcome_type", "run_outcome"),
-    [
-        (MarimoInterruptionError(), CancelledOutcome, "cancelled"),
-        (
-            MarimoExceptionRaisedError(
-                "ancestor failed", "RuntimeError", None
-            ),
-            ExecutionFailedOutcome,
-            "failed",
-        ),
-        (
-            MarimoExceptionRaisedError(
-                "An ancestor raised an exception (RuntimeError): ",
-                "Ancestor raised",
-                CellId_t("a"),
-            ),
-            ExecutionSkippedOutcome,
-            "succeeded",
-        ),
-        (
-            MarimoExceptionRaisedError(
-                "Name `x` is not defined. It was expected to be defined in ",
-                "NameError",
-                CellId_t("a"),
-            ),
-            ExecutionFailedOutcome,
-            "failed",
-        ),
-        (
-            MarimoAncestorStoppedError(
-                "This cell wasn't run because an ancestor was stopped with `mo.stop`: ",
-                CellId_t("a"),
-            ),
-            ExecutionSkippedOutcome,
-            "succeeded",
-        ),
-        (
-            MarimoAncestorPreventedError(
-                "This cell wasn't run because an ancestor failed to resolve the reference `x` : ",
-                CellId_t("a"),
-                CellId_t("b"),
-            ),
-            ExecutionSkippedOutcome,
-            "succeeded",
-        ),
-    ],
-)
-def test_skipped_cells_report_their_error_after_becoming_idle(
-    error: object, outcome_type: type, run_outcome: str
-) -> None:
-    translator = RunTranslator(RunId("r1"))
+def test_an_interrupted_run_preserves_completed_results() -> None:
+    t = RunTranslator(RunId("r1"))
+    t.feed(planned("a", "pass"))
+    t.feed(running("a"))
+    t.feed(planned("b", "1 / 0"))
+    t.feed(running("b"))
+    t.feed(planned("c", "pass"))
 
-    def cell(**fields: object) -> CellNotification:
-        return CellNotification(
-            cell_id=CellId_t("cell"),
-            run_id="r1",
-            execution_id="skipped",
-            **fields,
-        )  # type: ignore[arg-type]
+    success = finish_cell("a", SucceededOutcome())
+    assert t.feed(success) == [
+        Completed(ExecutionId("a1"), SucceededOutcome())
+    ]
+    error = MarimoExceptionRaisedError(
+        "division by zero", "ZeroDivisionError", None
+    )
+    [failure] = t.feed(finish_cell("b", ExecutionFailure(error)))
+    assert isinstance(failure, Completed)
+    assert isinstance(failure.outcome, ExecutionFailedOutcome)
 
-    translator.feed(
-        ExecutionNotification(
-            cell_id=CellId_t("cell"),
-            run_id="r1",
-            execution_id="skipped",
-            phase="planned",
-            code="pass",
-            code_fingerprint=code_fingerprint("pass"),
-        )
-    )
-    assert translator.feed(cell(status="idle")) == []
-    translator.feed(cell(output=CellOutput.errors([error])))  # type: ignore[list-item]
-    messages = translator.feed(
-        ExecutionNotification(
-            cell_id=CellId_t("cell"),
-            run_id="r1",
-            execution_id="skipped",
-            phase="completed",
-        )
-    )
-    messages.extend(translator.finish())
-    assert isinstance(messages[0], Completed)
-    assert isinstance(messages[0].outcome, outcome_type)
-    assert messages[1] == Done(RunId("r1"), run_outcome)  # type: ignore[arg-type]
+    t.feed(CompletedRunNotification(run_id="r1", outcome="interrupted"))
+    assert t.feed(finish_cell("a", CancelledOutcome())) == []
+    assert t.finish() == [
+        Completed(ExecutionId("c1"), CancelledOutcome()),
+        Done(RunId("r1"), "cancelled"),
+    ]
+    assert t.finish() == []
+
+
+def test_an_error_display_after_idle_cannot_override_completion() -> None:
+    t = RunTranslator(RunId("r1"))
+    t.feed(attempt("planned"))
+    t.feed(attempt("running"))
+    assert t.feed(scratch(status="idle")) == []
+    stale = MarimoExceptionRaisedError("earlier error", "TypeError", None)
+    assert t.feed(scratch(output=CellOutput.errors([stale]))) == []
+    error = MarimoExceptionRaisedError("boom", "ValueError", None)
+    [completed] = t.feed(attempt("completed", outcome=ExecutionFailure(error)))
+    assert isinstance(completed, Completed)
+    assert isinstance(completed.outcome, ExecutionFailedOutcome)
+    assert completed.outcome.error.name == "ValueError"
+    assert t.finish() == [Done(RunId("r1"), "failed")]
+
+
+def test_a_missing_execution_result_cannot_imply_success() -> None:
+    t = RunTranslator(RunId("r1"))
+    t.feed(attempt("planned"))
+    t.feed(attempt("running"))
+    t.feed(CompletedRunNotification(run_id="r1"))
+    completed, done = t.finish()
+    assert isinstance(completed, Completed)
+    assert isinstance(completed.outcome, ExecutionFailedOutcome)
+    assert completed.outcome.error.kind == "internal"
+    assert isinstance(done, Done)
+    assert done.outcome == "failed"
 
 
 @pytest.mark.parametrize("code", ["x = 1", None])
@@ -634,34 +653,12 @@ def test_planned_fingerprint_is_preserved_without_rehashing(
     ],
 )
 def test_a_skipped_cell_names_its_reason_and_the_cells_involved(
-    error: object, reason: str, related: list[tuple[str, str]]
+    error: KernelError, reason: str, related: list[tuple[str, str]]
 ) -> None:
     translator = RunTranslator(RunId("r1"))
-    translator.feed(
-        ExecutionNotification(
-            cell_id=CellId_t("c"),
-            run_id="r1",
-            execution_id="skipped",
-            phase="planned",
-            code="x",
-            code_fingerprint=code_fingerprint("x"),
-        )
-    )
-    translator.feed(
-        CellNotification(
-            cell_id=CellId_t("c"),
-            run_id="r1",
-            execution_id="skipped",
-            output=CellOutput.errors([error]),  # type: ignore[list-item]
-        )
-    )
+    translator.feed(planned("c", "x"))
     [completed] = translator.feed(
-        ExecutionNotification(
-            cell_id=CellId_t("c"),
-            run_id="r1",
-            execution_id="skipped",
-            phase="completed",
-        )
+        finish_cell("c", ExecutionSkipped(reason, error))
     )
     assert isinstance(completed, Completed)
     outcome = completed.outcome
@@ -693,6 +690,18 @@ def running(cell_id: str) -> ExecutionNotification:
     )
 
 
+def finish_cell(
+    cell_id: str, outcome: AttemptOutcome
+) -> ExecutionNotification:
+    return ExecutionNotification(
+        cell_id=CellId_t(cell_id),
+        run_id="r1",
+        execution_id=f"{cell_id}1",
+        phase="completed",
+        outcome=outcome,
+    )
+
+
 def cell_output(cell_id: str, output: CellOutput) -> CellNotification:
     return CellNotification(
         cell_id=CellId_t(cell_id),
@@ -710,6 +719,16 @@ def _point(line: int, character: int = 0) -> Range:
 @pytest.mark.parametrize(
     ("error", "kind", "related", "range_"),
     [
+        (
+            MarimoExceptionRaisedError(
+                "Name `x` is not defined. It was expected to be defined in ",
+                "NameError",
+                CellId_t("a"),
+            ),
+            "exception",
+            (Related(cell_id=CellId("a"), range=None, message="Raised it"),),
+            None,
+        ),
         (
             MarimoExceptionRaisedError(
                 msg="boom", exception_type="ValueError", raising_cell="a"
@@ -793,7 +812,7 @@ def _point(line: int, character: int = 0) -> Range:
     ],
 )
 def test_each_kernel_error_keeps_its_kind_and_names_the_cells_involved(
-    error: object,
+    error: KernelError,
     kind: str,
     related: tuple[Related, ...],
     range_: Range | None,
@@ -801,9 +820,7 @@ def test_each_kernel_error_keeps_its_kind_and_names_the_cells_involved(
     t = RunTranslator(RunId("r1"))
     t.feed(planned("c", "x = 1\nmo.sql('select * from t')"))
     t.feed(running("c"))
-    t.feed(cell_output("c", CellOutput.errors([error])))  # type: ignore[list-item]
-
-    completed = t.finish()[0]
+    [completed] = t.feed(finish_cell("c", ExecutionFailure(error)))
     assert isinstance(completed, Completed)
     assert isinstance(completed.outcome, ExecutionFailedOutcome)
     described = completed.outcome.error
@@ -821,8 +838,7 @@ def test_every_cell_in_a_cycle_describes_it_in_the_same_order() -> None:
         rotated = CycleError(edges_with_vars=edges[start:] + edges[:start])
         t.feed(planned(cell, "..."))
         t.feed(running(cell))
-        t.feed(cell_output(cell, CellOutput.errors([rotated])))  # type: ignore[list-item]
-    for completed in t.finish()[:3]:
+        [completed] = t.feed(finish_cell(cell, ExecutionFailure(rotated)))
         assert isinstance(completed, Completed)
         assert isinstance(completed.outcome, ExecutionFailedOutcome)
         related.append(completed.outcome.error.related)
@@ -844,9 +860,7 @@ def test_a_sql_error_keeps_its_hint_and_counts_its_column_in_utf16() -> None:
     )
     t.feed(cell_output("c", CellOutput.errors([error], code=code)))
 
-    (completed,) = t.feed(
-        msgspec.structs.replace(running("c"), phase="completed")
-    )
+    [completed] = t.feed(finish_cell("c", ExecutionFailure(error)))
     assert isinstance(completed, Completed)
     assert isinstance(completed.outcome, ExecutionFailedOutcome)
     assert (
@@ -873,9 +887,7 @@ def test_definers_follow_the_document_when_the_translator_knows_it() -> None:
     t.feed(planned("a", "x = 1"))
     t.feed(running("a"))
     error = MultipleDefinitionError(name="x", cells=("b", "c"))
-    t.feed(cell_output("a", CellOutput.errors([error])))
-
-    completed = t.finish()[0]
+    [completed] = t.feed(finish_cell("a", ExecutionFailure(error)))
     assert isinstance(completed, Completed)
     assert isinstance(completed.outcome, ExecutionFailedOutcome)
     assert [r.cell_id for r in completed.outcome.error.related] == [
@@ -896,8 +908,7 @@ def test_a_conflict_reads_the_same_from_analysis_and_from_execution() -> None:
     t.feed(planned("a", "x = 1"))
     t.feed(running("a"))
     error = MultipleDefinitionError(name="x", cells=("b",))
-    t.feed(cell_output("a", CellOutput.errors([error])))
-    completed = t.finish()[0]
+    [completed] = t.feed(finish_cell("a", ExecutionFailure(error)))
     assert isinstance(completed, Completed)
     assert isinstance(completed.outcome, ExecutionFailedOutcome)
     executed = completed.outcome.error
@@ -921,13 +932,12 @@ def test_an_internal_error_is_named_by_its_id() -> None:
     t = RunTranslator(RunId("r1"))
     t.feed(attempt("planned"))
     t.feed(attempt("running"))
-    t.feed(
-        scratch(
-            output=CellOutput.errors([MarimoInternalError(error_id="abc123")])
+    [completed] = t.feed(
+        attempt(
+            "completed",
+            outcome=ExecutionFailure(MarimoInternalError(error_id="abc123")),
         )
     )
-
-    completed = t.finish()[0]
     assert isinstance(completed, Completed)
     assert isinstance(completed.outcome, ExecutionFailedOutcome)
     assert completed.outcome.error.kind == "internal"

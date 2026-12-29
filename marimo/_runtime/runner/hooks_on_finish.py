@@ -11,11 +11,17 @@ from marimo._messaging.errors import (
     MarimoInterruptionError,
     MarimoStrictExecutionError,
 )
+from marimo._messaging.notification import ExecutionSkipped
 from marimo._messaging.notification_utils import CellNotificationUtils
+from marimo._runtime.context.utils import get_mode
 from marimo._runtime.control_flow import MarimoStopError
-from marimo._runtime.runner.hook_context import OnFinishHookContext
+from marimo._runtime.runner.hook_context import (
+    ExceptionOrError,
+    OnFinishHookContext,
+)
 from marimo._runtime.runner.hooks import OnFinishHook
 from marimo._tracer import kernel_tracer
+from marimo._types.ids import CellId_t
 
 LOGGER = _loggers.marimo_logger()
 
@@ -39,6 +45,45 @@ def _send_interrupt_errors(ctx: OnFinishHookContext) -> None:
             )
 
 
+def _ancestor_error(
+    raising_cell: CellId_t, exception: ExceptionOrError
+) -> Error:
+    if isinstance(exception, MarimoStopError):
+        return MarimoAncestorStoppedError(
+            msg=(
+                "This cell wasn't run because an "
+                "ancestor was stopped with `mo.stop`: "
+            ),
+            raising_cell=raising_cell,
+        )
+    if isinstance(exception, MarimoStrictExecutionError):
+        return MarimoAncestorPreventedError(
+            msg=(
+                "This cell wasn't run because an "
+                f"ancestor failed to resolve the "
+                f"reference `{exception.ref}` : "
+            ),
+            raising_cell=raising_cell,
+            blamed_cell=exception.blamed_cell,
+        )
+    return MarimoExceptionRaisedError(
+        msg=f"An ancestor raised an exception ({type(exception).__name__}): ",
+        exception_type=ANCESTOR_RAISED,
+        raising_cell=raising_cell,
+    )
+
+
+def skipped_outcome(
+    raising_cell: CellId_t, exception: ExceptionOrError
+) -> ExecutionSkipped:
+    cause = _ancestor_error(raising_cell, exception)
+    if isinstance(cause, MarimoAncestorStoppedError):
+        return ExecutionSkipped("upstream-stopped", cause)
+    if isinstance(cause, MarimoExceptionRaisedError) and get_mode() == "run":
+        cause.msg = "An ancestor raised an exception"
+    return ExecutionSkipped("upstream-failed", cause)
+
+
 @kernel_tracer.start_as_current_span("send_cancellation_errors")
 def _send_cancellation_errors(ctx: OnFinishHookContext) -> None:
     for raising_cell in ctx.cancelled_cells:
@@ -51,34 +96,7 @@ def _send_cancellation_errors(ctx: OnFinishHookContext) -> None:
                 cell.set_runtime_state("idle")
 
             exception = ctx.exceptions[raising_cell]
-            data: Error
-            if isinstance(exception, MarimoStopError):
-                data = MarimoAncestorStoppedError(
-                    msg=(
-                        "This cell wasn't run because an "
-                        "ancestor was stopped with `mo.stop`: "
-                    ),
-                    raising_cell=raising_cell,
-                )
-            elif isinstance(exception, MarimoStrictExecutionError):
-                data = MarimoAncestorPreventedError(
-                    msg=(
-                        "This cell wasn't run because an "
-                        f"ancestor failed to resolve the "
-                        f"reference `{exception.ref}` : "
-                    ),
-                    raising_cell=raising_cell,
-                    blamed_cell=exception.blamed_cell,
-                )
-            else:
-                exception_type = type(exception).__name__
-                data = MarimoExceptionRaisedError(
-                    msg=(
-                        f"An ancestor raised an exception ({exception_type}): "
-                    ),
-                    exception_type=ANCESTOR_RAISED,
-                    raising_cell=raising_cell,
-                )
+            data = _ancestor_error(raising_cell, exception)
             CellNotificationUtils.broadcast_error(
                 data=[data],
                 # these cells are transitioning from queued to stopped

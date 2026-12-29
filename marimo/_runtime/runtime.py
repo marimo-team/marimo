@@ -43,7 +43,12 @@ from marimo._config.provenance import ConfigPath
 from marimo._config.resolver import config_paths
 from marimo._config.schema_utils import default_if_unset
 from marimo._config.types import ExecutionType, OnCellChangeType
-from marimo._core.protocol import ExecutionId, Revision
+from marimo._core.protocol import (
+    CancelledOutcome,
+    ExecutionId,
+    Revision,
+    SucceededOutcome,
+)
 from marimo._dependencies.dependencies import DependencyManager
 from marimo._entrypoints.registry import EntryPointRegistry
 from marimo._messaging.cell_output import CellChannel
@@ -65,6 +70,7 @@ from marimo._messaging.errors import (
 from marimo._messaging.input import InputReply
 from marimo._messaging.notification import (
     CallbackOutputNotification,
+    ExecutionFailure,
     HumanReadableStatus,
     PdbOutputNotification,
     RemoveUIElementsNotification,
@@ -1624,14 +1630,20 @@ class Kernel:
                 cell.set_stale(False)
 
             execution = self._plan_execution(cid, self._planned.pop(cid, None))
-            with execution.activate():
-                CellNotificationUtils.broadcast_error(
-                    data=self.errors[cid],
-                    clear_console=True,
-                    cell_id=cid,
-                    code=self.cell_metadata[cid].code,
-                )
-            execution.finish()
+            errors = [
+                CellNotificationUtils.sanitize_error(error)
+                for error in self.errors[cid]
+            ]
+            try:
+                with execution.activate():
+                    CellNotificationUtils.broadcast_error(
+                        data=errors,
+                        clear_console=True,
+                        cell_id=cid,
+                        code=self.cell_metadata[cid].code,
+                    )
+            finally:
+                execution.finish(ExecutionFailure(errors[0]))
 
         self._broadcast_variables_if_changed()
 
@@ -2453,8 +2465,14 @@ class Kernel:
         with execution.activate():
             try:
                 await self._run_scratchpad(code, execution)
-            finally:
-                execution.finish()
+            except (KeyboardInterrupt, asyncio.CancelledError):
+                execution.finish(CancelledOutcome())
+                raise
+            except BaseException:
+                execution.finish(
+                    ExecutionFailure(UnknownError("Scratch execution failed"))
+                )
+                raise
 
     async def _run_scratchpad(
         self, code: str, execution: ExecutionAttempt
@@ -2464,30 +2482,35 @@ class Kernel:
         # If cannot compile, don't run
         cell, error = self._try_compiling_cell(SCRATCH_CELL_ID, code, [])
         if error:
-            # Surface the diagnostic on stderr so SSE clients (e.g. the
-            # /api/kernel/execute CLI path) see it — compile errors
-            # never hit `write_traceback`, so without this the error
-            # only reaches the `CellNotification` side channel and
-            # the SSE `done` event drops it.
-            CellNotificationUtils.broadcast_console_output(
-                channel=CellChannel.STDERR,
-                mimetype="text/plain",
-                data=error.describe(),
-                cell_id=SCRATCH_CELL_ID,
-                status=None,
-            )
-            CellNotificationUtils.broadcast_error(
-                data=[error],
-                clear_console=False,
-                cell_id=SCRATCH_CELL_ID,
-                code=code,
-            )
-            CellNotificationUtils.broadcast_status(
-                cell_id=SCRATCH_CELL_ID,
-                status="idle",
-            )
+            safe_error = CellNotificationUtils.sanitize_error(error)
+            try:
+                # Surface the diagnostic on stderr so SSE clients (e.g. the
+                # /api/kernel/execute CLI path) see it — compile errors
+                # never hit `write_traceback`, so without this the error
+                # only reaches the `CellNotification` side channel and
+                # the SSE `done` event drops it.
+                CellNotificationUtils.broadcast_console_output(
+                    channel=CellChannel.STDERR,
+                    mimetype="text/plain",
+                    data=safe_error.describe(),
+                    cell_id=SCRATCH_CELL_ID,
+                    status=None,
+                )
+                CellNotificationUtils.broadcast_error(
+                    data=[safe_error],
+                    clear_console=False,
+                    cell_id=SCRATCH_CELL_ID,
+                    code=code,
+                )
+                CellNotificationUtils.broadcast_status(
+                    cell_id=SCRATCH_CELL_ID,
+                    status="idle",
+                )
+            finally:
+                execution.finish(ExecutionFailure(safe_error))
             return
         elif not cell:
+            execution.finish(SucceededOutcome())
             return
         cell.defs.clear()  # remove definitions
         cell.refs.clear()  # remove references
@@ -3017,15 +3040,17 @@ class Kernel:
                 cell_id, request.code, request.code_fingerprint
             )
             execution.start()
-            with execution.activate():
-                CellNotificationUtils.broadcast_output(
-                    channel=CellChannel.OUTPUT,
-                    mimetype=mimetype,
-                    data=html_content,
-                    cell_id=cell_id,
-                    status="idle",
-                )
-            execution.finish()
+            try:
+                with execution.activate():
+                    CellNotificationUtils.broadcast_output(
+                        channel=CellChannel.OUTPUT,
+                        mimetype=mimetype,
+                        data=html_content,
+                        cell_id=cell_id,
+                        status="idle",
+                    )
+            finally:
+                execution.finish(SucceededOutcome())
 
     def _startup_markdown(
         self, requests: Iterable[ExecuteCellCommand]

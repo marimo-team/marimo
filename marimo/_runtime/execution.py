@@ -12,7 +12,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from threading import RLock
-from typing import Literal
 from uuid import uuid4
 
 from marimo._core.code import code_fingerprint as source_fingerprint
@@ -22,12 +21,17 @@ from marimo._messaging.context import (
     RUN_ID_CTX,
     execution_id_context,
 )
-from marimo._messaging.notification import ExecutionNotification
+from marimo._messaging.notification import (
+    AttemptOutcome,
+    ExecutionNotification,
+    ExecutionSkipped,
+)
 from marimo._messaging.notification_utils import broadcast_notification
 from marimo._runtime.context.utils import get_mode
 from marimo._runtime.scratch import SCRATCH_CELL_ID
 from marimo._types.ids import CellId_t
 from marimo._utils.code import hash_code
+from marimo._utils.signals import SigintHandler
 
 
 @dataclass
@@ -79,15 +83,17 @@ class ExecutionAttempt:
         return execution_id_context(self.cell_id, self.id, self)
 
     def start(self) -> None:
-        self._notify("running")
+        self._notify()
 
-    def finish(self) -> None:
+    def finish(self, outcome: AttemptOutcome) -> None:
         """Complete the attempt after its output and errors are reported."""
-        with self._lock:
-            if self.completed:
-                return
-            self.completed = True
-        self._notify("completed")
+        # A retry cannot send the notification once completed is set.
+        with SigintHandler.defer():
+            with self._lock:
+                if self.completed:
+                    return
+                self.completed = True
+            self._notify(outcome)
 
     def supersede(self) -> None:
         """End the attempt unrun, because a newer attempt replaces it.
@@ -95,19 +101,7 @@ class ExecutionAttempt:
         The cell's source changed while this attempt waited, so the source
         it was planned for will not run.
         """
-        with self._lock:
-            if self.completed:
-                return
-            self.completed = True
-        broadcast_notification(
-            ExecutionNotification(
-                execution_id=self.id,
-                cell_id=self.cell_id,
-                run_id=self.run_id,
-                phase="completed",
-                skipped="superseded",
-            )
-        )
+        self.finish(ExecutionSkipped("superseded"))
 
     def advance_inputs(self, revisions: dict[str, Revision]) -> None:
         """Keep this attempt current against the values it updated itself."""
@@ -120,13 +114,14 @@ class ExecutionAttempt:
                 if name in self.depends_on
             )
 
-    def _notify(self, phase: Literal["running", "completed"]) -> None:
+    def _notify(self, outcome: AttemptOutcome | None = None) -> None:
         broadcast_notification(
             ExecutionNotification(
                 execution_id=self.id,
                 cell_id=self.cell_id,
                 run_id=self.run_id,
-                phase=phase,
-                depends_on=self.depends_on if phase == "completed" else None,
+                phase="running" if outcome is None else "completed",
+                outcome=outcome,
+                depends_on=self.depends_on if outcome is not None else None,
             )
         )

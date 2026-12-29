@@ -18,7 +18,6 @@ from marimo._core.code import code_fingerprint
 from marimo._core.document import Document, DocumentCell
 from marimo._core.stream import Stream
 from marimo._messaging.notification import (
-    CellNotification,
     CompletedRunNotification,
     ExecutionNotification,
     StartupProgressNotification,
@@ -198,8 +197,14 @@ async def test_interrupt_waits_for_the_kernel_result(
 
     b.cancel(protocol.RunId("run-1"))
     session.broadcast(
-        CellNotification(
-            cell_id=SCRATCH_CELL_ID, status="running", run_id="run-1"
+        ExecutionNotification(
+            cell_id=SCRATCH_CELL_ID,
+            phase="completed",
+            execution_id="attempt",
+            run_id="run-1",
+            outcome=protocol.CancelledOutcome()
+            if takes_effect
+            else protocol.SucceededOutcome(),
         )
     )
     session.broadcast(
@@ -312,6 +317,15 @@ async def test_external_scratch_is_adopted_before_compilation(
     )
     assert observed.messages[-1] == be.Started(execution.id)
     assert observed.kinds() == ["Scheduled", "Planned", "Started"]
+    session.broadcast(
+        ExecutionNotification(
+            cell_id=SCRATCH_CELL_ID,
+            phase="completed",
+            execution_id="attempt",
+            run_id="browser",
+            outcome=protocol.SucceededOutcome(),
+        )
+    )
     session.broadcast(CompletedRunNotification(run_id="browser"))
     assert observed.messages[-1] == be.Done(
         protocol.RunId("browser"), "succeeded"
@@ -687,6 +701,15 @@ async def test_cell_runs_queue_in_the_kernel_in_order(
     assert list(b._runs) == ["run-2"]
 
     observed.messages.clear()
+    session.broadcast(
+        ExecutionNotification(
+            run_id="run-2",
+            execution_id="attempt-2",
+            cell_id=CellId_t("b"),
+            phase="completed",
+            outcome=protocol.SucceededOutcome(),
+        )
+    )
     session.broadcast(CompletedRunNotification(run_id="run-2"))
     expected = [
         be.Completed(

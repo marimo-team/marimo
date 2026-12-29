@@ -18,7 +18,7 @@ import msgspec
 from marimo import _loggers as loggers
 from marimo._ast.app_config import _AppConfig
 from marimo._ast.cell import RuntimeStateType
-from marimo._core.protocol import Revision
+from marimo._core.protocol import CancelledOutcome, Revision, SucceededOutcome
 from marimo._data._external_storage.models import (
     StorageEntry,
     StorageNamespace,
@@ -35,6 +35,7 @@ from marimo._dependencies.dependencies import DependencyManager
 from marimo._messaging.cell_output import CellOutput
 from marimo._messaging.completion_option import CompletionOption
 from marimo._messaging.context import RUN_ID_CTX, RunId_t, execution_id_for
+from marimo._messaging.errors import Error
 from marimo._messaging.notebook.changes import Transaction
 from marimo._plugins.core.web_component import JSONType
 from marimo._runtime.layout.layout import LayoutConfig
@@ -87,6 +88,24 @@ class Notification(msgspec.Struct, tag_field="op"):
     name: ClassVar[str]
 
 
+class ExecutionFailure(
+    msgspec.Struct, frozen=True, tag="failed", tag_field="kind"
+):
+    error: Error
+
+
+class ExecutionSkipped(
+    msgspec.Struct, frozen=True, tag="skipped", tag_field="kind"
+):
+    reason: str
+    cause: Error | None = None
+
+
+AttemptOutcome = (
+    SucceededOutcome | CancelledOutcome | ExecutionFailure | ExecutionSkipped
+)
+
+
 class ExecutionNotification(Notification, tag="execution"):
     """An attempt's lifecycle, independent of a cell's displayed status.
 
@@ -95,8 +114,7 @@ class ExecutionNotification(Notification, tag="execution"):
     `running` means evaluation began. `completed` follows the final output
     and errors, including for attempts that never ran. Buffered and background
     console output may still arrive with the completed attempt's identity.
-    A completed attempt that never ran and reported no error names why in
-    `skipped`, such as `superseded` when a newer attempt replaced it.
+    Completion carries the result even if an interrupt stopped display output.
     """
 
     name: ClassVar[str] = "execution"
@@ -108,9 +126,13 @@ class ExecutionNotification(Notification, tag="execution"):
     code_fingerprint: str | None = None
     caused_by: str | None = None
     depends_on: dict[str, Revision | None] | None = None
-    skipped: str | None = None
     # Exact session-cache source identity when the plan omits code.
     code_hash: str | None = None
+    outcome: AttemptOutcome | None = None
+
+    def __post_init__(self) -> None:
+        if (self.phase == "completed") != (self.outcome is not None):
+            raise ValueError("Only completed executions must have an outcome")
 
 
 class CellNotification(Notification, tag="cell-op"):
