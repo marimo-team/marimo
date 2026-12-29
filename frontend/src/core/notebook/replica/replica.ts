@@ -70,6 +70,19 @@ export const EDITOR_EVENT_KINDS = [
 
 type EditorEvent = NotebookStreamEvent<(typeof EDITOR_EVENT_KINDS)[number]>;
 
+export type ModelEvent = Extract<
+  EditorEvent,
+  {
+    event:
+      | "model"
+      | "model.patched"
+      | "model.removed"
+      | "ready"
+      | "reset"
+      | "notebook.removed";
+  }
+>;
+
 /** A native marimo notification, passed through without interpretation. */
 const MarimoMessage = z.object({ marimo: z.unknown() });
 
@@ -168,6 +181,8 @@ export interface NotebookReplica {
     options: {
       /** Handle a native marimo notification. Its payload has not been validated. */
       onNotification: (notification: unknown) => void;
+      /** Observe model changes in order, after the replica updates. */
+      onModelEvent?: (event: ModelEvent) => void;
       /** Observe an item for live logs and virtual files in an export. */
       onItem?: (record: HostExecution, item: Item, live: boolean) => void;
       /** Observe restored executions and live status changes for execution history. */
@@ -381,6 +396,7 @@ export function createNotebookReplica(
     connected: NotebookBackend,
     {
       onNotification,
+      onModelEvent,
       onExecution,
       onItem,
       onOutput,
@@ -496,6 +512,21 @@ export function createNotebookReplica(
         return;
       }
       const after = store.get(streamAtom);
+      if (
+        event.event === "reset" ||
+        event.event === "notebook.removed" ||
+        (event.event === "ready" && before.phase === "snapshot") ||
+        (after.phase !== "snapshot" &&
+          (event.event === "model" ||
+            event.event === "model.patched" ||
+            event.event === "model.removed"))
+      ) {
+        try {
+          onModelEvent?.(event);
+        } catch (error) {
+          Logger.error("Failed to update widget model", error);
+        }
+      }
       if (
         event.event === "ready" &&
         before.resources.executions.pendingItems?.size

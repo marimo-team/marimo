@@ -794,45 +794,61 @@ describe("WidgetRegistry generation swap (hot reload)", () => {
 });
 
 describe("WidgetRegistry runtime styles", () => {
-  it("mounts composed widget CSS in its render root", async () => {
-    const registry = new WidgetRegistry(50);
-    const id = asModelId("styled-child");
-    const getModuleSpy = vi
-      .spyOn(WIDGET_DEF_REGISTRY, "getModule")
-      .mockResolvedValue({ default: { render: vi.fn() } });
-    const model = new Model<ModelState>(
-      { _css: ".child { color: red; }" },
-      createMockComm(),
-    );
-    registry.setModel(id, model);
-    registry.setSpec(id, {
-      url: "./@file/styled-child.js",
-      hash: "styled-child-hash",
-    });
-    const host = document.createElement("div");
-    const root = host.attachShadow({ mode: "open" });
-    const el = document.createElement("div");
-    root.append(el);
-    const controller = new AbortController();
+  it.each(["model", "view"])(
+    "mounts composed widget CSS when the %s arrives first",
+    async (first) => {
+      const registry = new WidgetRegistry(50);
+      const id = asModelId("styled-child");
+      const getModuleSpy = vi
+        .spyOn(WIDGET_DEF_REGISTRY, "getModule")
+        .mockResolvedValue({ default: { render: vi.fn() } });
+      const model = new Model<ModelState>(
+        { _css: ".child { color: red; }" },
+        createMockComm(),
+      );
+      function open() {
+        registry.setSpec(id, {
+          url: "./@file/styled-child.js",
+          hash: "styled-child-hash",
+        });
+        registry.setModel(id, model);
+      }
+      const host = document.createElement("div");
+      const root = host.attachShadow({ mode: "open" });
+      const el = document.createElement("div");
+      root.append(el);
+      const controller = new AbortController();
 
-    try {
-      await registry.createView({
-        modelId: id,
-        el,
-        signal: controller.signal,
-      });
-      expect(root.querySelector("style")?.textContent).toContain("color: red");
+      try {
+        if (first === "model") {
+          open();
+        }
+        const rendered = registry.createView({
+          modelId: id,
+          el,
+          signal: controller.signal,
+        });
+        if (first === "view") {
+          open();
+        }
+        await rendered;
+        expect(root.querySelector("style")?.textContent).toContain(
+          "color: red",
+        );
 
-      model.set("_css", ".child { color: blue; }");
-      expect(root.querySelector("style")?.textContent).toContain("color: blue");
+        model.set("_css", ".child { color: blue; }");
+        expect(root.querySelector("style")?.textContent).toContain(
+          "color: blue",
+        );
 
-      controller.abort();
-      expect(root.querySelector("style")).toBeNull();
-    } finally {
-      registry.delete(id);
-      getModuleSpy.mockRestore();
-    }
-  });
+        controller.abort();
+        expect(root.querySelector("style")).toBeNull();
+      } finally {
+        registry.delete(id);
+        getModuleSpy.mockRestore();
+      }
+    },
+  );
 });
 
 describe("WidgetRegistry custom messages during rendezvous", () => {

@@ -31,7 +31,8 @@ interface MarimoInternalApi<T extends ModelState> {
   /**
    * Update model state and emit change events for any differences.
    */
-  updateAndEmitDiffs: (value: T) => void;
+  updateAndEmitDiffs: (value: T, confirmation?: boolean) => void;
+  setComm: (comm: MarimoComm<T>) => void;
   /**
    * Emit a custom message to listeners.
    */
@@ -85,7 +86,11 @@ export class Model<T extends ModelState> implements AnyModel<T> {
    * Access via getMarimoInternal().
    */
   public [marimoSymbol]: MarimoInternalApi<T> = {
-    updateAndEmitDiffs: (value: T) => this.#updateAndEmitDiffs(value),
+    updateAndEmitDiffs: (value: T, confirmation = false) =>
+      this.#updateAndEmitDiffs(value, confirmation),
+    setComm: (comm) => {
+      this.#comm = comm;
+    },
     emitCustomMessage: (
       message: CustomMessage,
       buffers?: readonly DataView[],
@@ -216,13 +221,17 @@ export class Model<T extends ModelState> implements AnyModel<T> {
    * The kernel wins conflicts: a pending unsaved widget write to the same
    * key is dropped, not replayed on top.
    */
-  #updateAndEmitDiffs(value: T) {
+  #updateAndEmitDiffs(value: T, confirmation: boolean) {
     if (value == null) {
       return;
     }
 
     Object.keys(value).forEach((key) => {
       const k = key as keyof T;
+      // An earlier save can finish after a new edit to this field.
+      if (confirmation && this.#dirtyFields.has(k)) {
+        return;
+      }
       // Unconditional: guarding on inequality would leave a same-valued
       // pending write dirty, and echo it back on save.
       this.#dirtyFields.delete(k);
