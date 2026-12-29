@@ -591,6 +591,13 @@ class TestSQL:
         [
             ("CREATE TABLE Orders (i INT)", "SELECT * FROM Orders", True),
             ("CREATE TABLE orders (i INT)", "SELECT * FROM orders", True),
+            ("ATTACH 'data/sales.db'", "SELECT * FROM sales.orders", True),
+            ("ATTACH './sales.db'", "SELECT * FROM sales.orders", True),
+            (
+                "ATTACH 'data.v1/sales.v2.db'",
+                "SELECT * FROM sales.orders",
+                True,
+            ),
             ("ATTACH 'x.db' AS MyDb", "SELECT * FROM MyDb.t", True),
             ("ATTACH 'x.db' AS MyDb", "FROM mydb.main.T", True),
             ("ATTACH 'x.db' AS MyDb", "FROM other.MyDb.t", False),
