@@ -457,16 +457,22 @@ def transform_magic_commands(sources: list[str]) -> list[str]:
         # Only NEWLINE ends a logical line. NL can occur inside expressions.
         at_line_start = True
         ignored = (tokenize.COMMENT, tokenize.NL, tokenize.DEDENT)
-        tokens = tokenize.generate_tokens(io.StringIO(stripped).readline)
+        readline = io.StringIO(stripped).readline
+        tokens = tokenize.generate_tokens(readline)
+        offset = 0
         try:
-            for token in tokens:
+            while token := next(tokens, None):
                 if token.type in ignored:
                     continue
                 row, col = token.start
                 if at_line_start and col == 0 and token.string == "%":
-                    i = row - 1
+                    offset += row
+                    i = offset - 1
                     lines[i] = transform_single_line_magic(lines[i])
-                at_line_start = token.type == tokenize.NEWLINE
+                    # Magic arguments aren't Python. Resume on the next line.
+                    tokens = tokenize.generate_tokens(readline)
+                else:
+                    at_line_start = token.type == tokenize.NEWLINE
         except (tokenize.TokenError, IndentationError):
             # Keep any magics found before incomplete or non-Python input.
             pass

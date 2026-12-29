@@ -240,6 +240,17 @@ def test_magic_preserves_python(source: str, expected: object) -> None:
     assert namespace["result"] == expected
 
 
+@pytest.mark.parametrize("path", [r"C:\work", "work("])
+def test_magic_arguments_do_not_hide_later_magics(path: str) -> None:
+    source = f"%cd {path}\n%matplotlib inline\nresult = 1"
+    (converted,) = transform_magic_commands([source])
+    assert converted == (
+        f"import os\nos.chdir({path!r})\n"
+        "# '%matplotlib inline' command supported automatically in marimo\n"
+        "result = 1"
+    )
+
+
 def test_transform_magic_command_with_code():
     sources = dd(
         [
