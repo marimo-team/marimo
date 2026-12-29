@@ -1,5 +1,5 @@
 /* Copyright 2026 Marimo. All rights reserved. */
-import { get, set } from "lodash-es";
+import { get, set, unset } from "lodash-es";
 import { invariant } from "../../../utils/invariant";
 import {
   type Base64String,
@@ -41,6 +41,7 @@ function findDataViewPaths(obj: unknown, currentPath: Path = []): Path[] {
  */
 export function serializeBuffersToBase64<T extends Record<string, unknown>>(
   inputObject: T,
+  format: "legacy" | "host" = "legacy",
 ): WireFormat<T> {
   // Dynamically find all DataView paths instead of using fixed bufferPaths
   const dataViewPaths = findDataViewPaths(inputObject);
@@ -59,7 +60,13 @@ export function serializeBuffersToBase64<T extends Record<string, unknown>>(
       const base64 = dataViewToBase64(dataView);
       buffers.push(base64);
       bufferPaths.push(bufferPath);
-      set(state, bufferPath, base64);
+      if (format === "legacy") {
+        set(state, bufferPath, base64);
+      } else if (typeof bufferPath.at(-1) === "number") {
+        set(state, bufferPath, null);
+      } else {
+        unset(state, bufferPath);
+      }
     }
   }
 

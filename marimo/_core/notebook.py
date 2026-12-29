@@ -25,7 +25,12 @@ from marimo._core.errors import (
 )
 from marimo._core.executions import Executions, InputChanged, Released, Removed
 from marimo._core.ids import mint
-from marimo._core.models import PendingRequests, apply_patch
+from marimo._core.models import (
+    PendingRequests,
+    apply_patch,
+    fields,
+    validate_buffers,
+)
 from marimo._core.result import Err, Ok, Result
 from marimo._core.stream import RoutedEvent, snapshot_event, utcnow
 
@@ -749,7 +754,11 @@ class Notebook:
         if not isinstance(self.backend, be.ModelMessenger):
             raise Unsupported("This backend does not support model messages")
         if not self.backend.enqueue_model_message(
-            model_id, message, request_id=request_id, request=request
+            model_id,
+            message,
+            contract=self._models[model_id].contract,
+            request_id=request_id,
+            request=request,
         ):
             raise Conflict(f"Cannot queue a message for model {model_id}")
 
@@ -784,8 +793,15 @@ class Notebook:
         if not isinstance(self.backend, be.ModelWriter):
             raise Unsupported("This backend does not support model writes")
         write = be.ModelWrite(
-            mint(str, "write"), request_id, model_id, body.state, request
+            mint(str, "write"),
+            request_id,
+            model_id,
+            body.state,
+            request,
+            buffers=body.buffers or (),
+            buffer_paths=body.buffer_paths or (),
         )
+        validate_buffers(write.state, write.buffer_paths, write.buffers)
         return await self._writes.send(write, self.backend.write_model)
 
     def _finish_call(self, report: be.ModelCallResult) -> None:
@@ -807,18 +823,35 @@ class Notebook:
             reply.set_exception(report.result.error)
             return
         confirmed = deepcopy(report.result.value)
-        if confirmed.keys() != write.state.keys():
+        try:
+            validate_buffers(confirmed, report.buffer_paths, report.buffers)
+        except Invalid as exc:
+            reply.set_exception(HostError(str(exc)))
+            return
+        if fields(confirmed, report.buffer_paths) != fields(
+            write.state, write.buffer_paths
+        ):
             reply.set_exception(
                 HostError("Incomplete model write confirmation")
             )
             return
         # Apply in report order, even when several replies arrive in one turn.
         patched = self._patch_model(
-            protocol.ModelPatch(id=write.model_id, state=confirmed),
+            protocol.ModelPatch(
+                id=write.model_id,
+                state=confirmed,
+                buffers=report.buffers or UNSET,
+                buffer_paths=report.buffer_paths or UNSET,
+            ),
             write.request_id,
         )
         reply.set_result(
-            protocol.ModelWriteResponse(state=confirmed, patched=patched)
+            protocol.ModelWriteResponse(
+                state=confirmed,
+                patched=patched,
+                buffers=report.buffers or UNSET,
+                buffer_paths=report.buffer_paths or UNSET,
+            )
         )
 
     def _patch_model(
@@ -883,6 +916,26 @@ class Notebook:
         if isinstance(report, be.ModelCallResult):
             self._finish_call(report)
             return
+
+        if isinstance(report, (be.ModelPublished, be.ModelPatched)):
+            record = (
+                report.model
+                if isinstance(report, be.ModelPublished)
+                else report.patch
+            )
+            try:
+                validate_buffers(
+                    record.state,
+                    record.buffer_paths or (),
+                    record.buffers or (),
+                )
+            except Invalid as exc:
+                LOGGER.warning(
+                    "Ignoring malformed buffers for model %s: %s",
+                    record.id,
+                    exc,
+                )
+                return
 
         request_id = self.executions.request_id(report.run_id)
         # A backend can reuse its mutable dictionaries after publication.

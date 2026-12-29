@@ -54,6 +54,19 @@ _RequestId: TypeAlias = Annotated[
 ]
 
 
+_BufferPaths: TypeAlias = Annotated[
+    tuple[
+        Annotated[
+            tuple[str | Annotated[int, Meta(ge=0)], ...], Meta(min_length=1)
+        ],
+        ...,
+    ],
+    Meta(
+        description="Paths from state to binary values. Each starts with a field name. Omit binary object fields and use null for binary array entries. A patch replaces each affected top-level field, including its buffers."
+    ),
+]
+
+
 class Analysis(Struct, frozen=True):
     cells: Annotated[
         dict[str, CellAnalysis],
@@ -172,6 +185,14 @@ else:
             ),
         ],
     )
+
+
+_Buffers: TypeAlias = Annotated[
+    tuple[Base64Buffer, ...],
+    Meta(
+        description="Base64-encoded bytes, one buffer per path in buffer_paths."
+    ),
+]
 
 
 class CancelledOutcome(Struct, frozen=True, tag_field="kind", tag="cancelled"):
@@ -1134,6 +1155,8 @@ class Model(Struct, frozen=True):
         dict[str, JsonValue],
         Meta(description="Current state shared by all views of the widget."),
     ]
+    buffer_paths: _BufferPaths | UnsetType = UNSET
+    buffers: _Buffers | UnsetType = UNSET
 
 
 ModelCallRequest: TypeAlias = Annotated[
@@ -1181,6 +1204,8 @@ class ModelPatch(Struct, frozen=True):
             description="Changed top-level fields. Each value replaces the previous value, including when it is null."
         ),
     ]
+    buffer_paths: _BufferPaths | UnsetType = UNSET
+    buffers: _Buffers | UnsetType = UNSET
 
 
 class ModelPatchedMessage(Struct, frozen=True):
@@ -1274,6 +1299,8 @@ class ModelWriteRequest(Struct, frozen=True, forbid_unknown_fields=True):
         dict[str, JsonValue],
         Meta(description="Top-level fields to write together."),
     ]
+    buffer_paths: _BufferPaths | UnsetType = UNSET
+    buffers: _Buffers | UnsetType = UNSET
 
 
 class ModelWriteResponse(Struct, frozen=True):
@@ -1289,6 +1316,8 @@ class ModelWriteResponse(Struct, frozen=True):
             description="Confirmed values for all requested fields, including unchanged ones."
         ),
     ]
+    buffer_paths: _BufferPaths | UnsetType = UNSET
+    buffers: _Buffers | UnsetType = UNSET
 
 
 class NoRuntimeProblem(

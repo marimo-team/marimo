@@ -522,6 +522,17 @@ class WriteModelCommand(Command):
     model_id: ModelId
     state: dict[str, JsonValue]
     request: HTTPRequest | None
+    buffers: list[bytes] = msgspec.field(default_factory=list)
+    buffer_paths: list[list[str | int]] = msgspec.field(default_factory=list)
+
+
+class SendModelCommand(Command):
+    """Deliver a custom message in order with host model writes."""
+
+    model_id: ModelId
+    content: JsonValue
+    buffers: list[bytes]
+    request: HTTPRequest | None
 
 
 class CallModelCommand(Command):
@@ -1047,6 +1058,7 @@ NotebookCommand = (
     | StopKernelCommand
     | CancelRunCommand
     | WriteModelCommand
+    | SendModelCommand
     | CallModelCommand
 )
 """Commands whose subject is the whole notebook, issued by its owner.

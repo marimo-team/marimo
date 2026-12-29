@@ -3,8 +3,11 @@
 
 from __future__ import annotations
 
+from base64 import b64encode
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, cast
+
+from msgspec import UNSET
 
 from marimo._core import backend as be, protocol
 from marimo._core.errors import Invalid, NotFound
@@ -36,15 +39,21 @@ from marimo._messaging.notification import (
     ExecutionNotification,
     InterruptedNotification,
     ModelCallResultNotification,
+    ModelClose,
+    ModelCustom,
+    ModelLifecycleNotification,
+    ModelOpen,
     ModelPatchedNotification,
     ModelPostedNotification,
     ModelPublishedNotification,
     ModelRemovedNotification,
+    ModelUpdate,
     ModelWriteResultNotification,
     NotificationMessage,
     VariableValuesNotification,
 )
 from marimo._messaging.tracebacks import is_code_highlighting
+from marimo._plugins.ui._contracts.anywidget import ANYWIDGET_CONTRACT
 from marimo._runtime.scratch import SCRATCH_CELL_ID
 from marimo._server.host import diagnostics
 
@@ -457,8 +466,12 @@ class RunTranslators:
 
 
 def model_report(
-    runtime_id: protocol.RuntimeId, notification: NotificationMessage
+    runtime_id: protocol.RuntimeId,
+    notification: NotificationMessage,
+    view: SessionView,
 ) -> be.ModelReport | None:
+    if isinstance(notification, ModelLifecycleNotification):
+        return _comm_report(runtime_id, notification, view)
     if isinstance(notification, ModelPublishedNotification):
         return be.ModelPublished(
             runtime_id, notification.model, notification.run_id
@@ -481,6 +494,8 @@ def model_report(
             runtime_id,
             notification.write_id,
             Err(Invalid(result)) if isinstance(result, str) else Ok(result),
+            buffers=_encode_buffers(notification.buffers),
+            buffer_paths=tuple(tuple(p) for p in notification.buffer_paths),
         )
     if isinstance(notification, ModelCallResultNotification):
         error = Invalid if notification.found else NotFound
@@ -494,6 +509,70 @@ def model_report(
             else Ok(value),
         )
     return None
+
+
+def _encode_buffers(buffers: list[bytes]) -> tuple[protocol.Base64Buffer, ...]:
+    return tuple(
+        protocol.Base64Buffer(b64encode(buffer).decode("ascii"))
+        for buffer in buffers
+    )
+
+
+def _comm_report(
+    runtime_id: protocol.RuntimeId,
+    notification: ModelLifecycleNotification,
+    view: SessionView,
+) -> be.ModelReport | None:
+    model_id = protocol.ModelId(notification.model_id)
+    message = notification.message
+    if isinstance(message, ModelClose):
+        return be.ModelRemoved(runtime_id, model_id)
+    if isinstance(message, ModelCustom):
+        return be.ModelPosted(
+            runtime_id,
+            protocol.ModelPost(
+                id=model_id,
+                content=message.content,
+                buffers=_encode_buffers(message.buffers) or UNSET,
+            ),
+        )
+
+    if isinstance(message, ModelUpdate):
+        if message.esm_spec is None:
+            return be.ModelPatched(
+                runtime_id,
+                protocol.ModelPatch(
+                    id=model_id,
+                    state=message.state,
+                    buffers=_encode_buffers(message.buffers) or UNSET,
+                    buffer_paths=tuple(tuple(p) for p in message.buffer_paths)
+                    or UNSET,
+                ),
+            )
+        # Hot reload changes kernel-owned configuration, so publish a full record.
+        current = view.model_states.get(notification.model_id)
+        if current is None:
+            return None
+        message = current.to_notification().message
+        assert isinstance(message, ModelOpen)
+
+    spec = message.esm_spec
+    return be.ModelPublished(
+        runtime_id,
+        protocol.Model(
+            id=model_id,
+            contract=ANYWIDGET_CONTRACT.id,
+            config={
+                "esm_spec": {"url": spec.url, "hash": spec.hash}
+                if spec is not None
+                else None
+            },
+            state=message.state,
+            buffers=_encode_buffers(message.buffers) or UNSET,
+            buffer_paths=tuple(tuple(p) for p in message.buffer_paths)
+            or UNSET,
+        ),
+    )
 
 
 def variable_messages(notification: NotificationMessage) -> list[be.Message]:

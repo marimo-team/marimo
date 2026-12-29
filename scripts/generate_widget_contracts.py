@@ -9,12 +9,14 @@ from typing import Any
 
 from pydantic import TypeAdapter
 
+from marimo._plugins.ui._contracts.anywidget import ANYWIDGET_CONTRACT
 from marimo._plugins.ui._contracts.chat import CHAT_CONTRACT
 from marimo._plugins.ui._contracts.model import RPC, ModelContract
 from marimo._plugins.ui._contracts.slider import SLIDER_CONTRACT
 from marimo._plugins.ui._contracts.table import TABLE_CONTRACT
 
 CONTRACTS: dict[str, ModelContract[Any, Any]] = {
+    "AnyWidget": ANYWIDGET_CONTRACT,
     "Chat": CHAT_CONTRACT,
     "Slider": SLIDER_CONTRACT,
     "Table": TABLE_CONTRACT,
@@ -49,10 +51,11 @@ def generate() -> dict[str, Any]:
             ]
         )
         schemas = {key: ref for (key, _), ref in refs.items()}
-        if "messages" in schemas and "$ref" not in schemas["messages"]:
-            event = f"{name}Event"
-            schema["$defs"][event] = schemas["messages"]
-            schemas["messages"] = {"$ref": f"#/$defs/{event}"}
+        for key, suffix in (("state", "State"), ("messages", "Event")):
+            if key in schemas and "$ref" not in schemas[key]:
+                definition = f"{name}{suffix}"
+                schema["$defs"][definition] = schemas[key]
+                schemas[key] = {"$ref": f"#/$defs/{definition}"}
         widgets[name] = {
             "id": contract.id,
             **_docs(contract),

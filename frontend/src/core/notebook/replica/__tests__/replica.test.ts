@@ -143,6 +143,78 @@ describe("NotebookReplica lifetime", () => {
     expect(store.get(client.modelsAtom).get("m")).toEqual(model);
   });
 
+  it("replaces binary fields without losing sibling buffers or mutating earlier records", async () => {
+    const { connect, opened, client, store } = setup();
+    connect(lifetime().signal);
+    const { receive } = await opened();
+    const model = {
+      id: "image",
+      contract: "anywidget.v1",
+      config: {},
+      state: { pixels: null, buffers: "preview", layers: [null] },
+      buffers: ["AQID", "AQID"],
+      buffer_paths: [["layers", 0], ["mask"]],
+    };
+    receive({ event: "model", data: { model } });
+    receive({ event: "ready", id: "1", data: {} });
+    const time = "2026-10-01T09:21:00Z";
+    const current = () => store.get(client.modelsAtom).get(model.id);
+    const original = current();
+    receive({
+      event: "model.patched",
+      id: "2",
+      data: {
+        time,
+        patch: {
+          id: model.id,
+          state: { layers: [null] },
+          buffers: ["AQID", "BAUG"],
+          buffer_paths: [["pixels"], ["layers", 0]],
+        },
+      },
+    });
+    expect(current()).toEqual({
+      ...model,
+      state: { buffers: "preview", layers: [null] },
+      buffers: ["AQID", "AQID", "BAUG"],
+      buffer_paths: [["mask"], ["pixels"], ["layers", 0]],
+    });
+    receive({
+      event: "model.patched",
+      id: "3",
+      data: {
+        time,
+        patch: {
+          id: model.id,
+          state: {},
+          buffers: ["BAUG"],
+          buffer_paths: [["pixels"]],
+        },
+      },
+    });
+    expect(current()).toEqual({
+      ...model,
+      state: { buffers: "preview", layers: [null] },
+      buffers: ["AQID", "BAUG", "BAUG"],
+      buffer_paths: [["mask"], ["layers", 0], ["pixels"]],
+    });
+    receive({
+      event: "model.patched",
+      id: "4",
+      data: {
+        time,
+        patch: { id: model.id, state: { pixels: null, layers: [] } },
+      },
+    });
+    expect(current()).toEqual({
+      ...model,
+      state: { buffers: "preview", pixels: null, layers: [] },
+      buffers: ["AQID"],
+      buffer_paths: [["mask"]],
+    });
+    expect(original).toEqual(model);
+  });
+
   it("delivers messages only to mounted views of a live model", async () => {
     const { connect, opened, client, store } = setup();
     connect(lifetime().signal);

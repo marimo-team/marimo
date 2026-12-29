@@ -2736,6 +2736,7 @@ class Kernel:
     ) -> bool:
         ctx = get_context()
         updated_components: list[UIElement[Any, Any]] = []
+        changed_names: set[str] = set()
         for component, cell_id, value in updates:
             object_id = component._id
             with (
@@ -2802,6 +2803,32 @@ class Kernel:
                     for name in ctx.ui_element_registry.bound_names(object_id)
                     if not is_local(name)
                 }
+            changed_names.update(bound_names)
+
+        await self.propagate_ui_changes(changed_names, referring_cells)
+
+        for component in updated_components:
+            try:
+                component._on_update_completion()
+            except Exception:
+                # Internal marimo error
+                sys.stderr.write(
+                    "An exception was raised when completing a UIElement's"
+                    "update. This is a bug in marimo. "
+                    "Please copy the below traceback and paste it in an "
+                    "issue: https://github.com/marimo-team/marimo/issues\n"
+                )
+                tmpio = io.StringIO()
+                traceback.print_exc(file=tmpio)
+                tmpio.seek(0)
+                write_traceback(tmpio.read())
+
+        return bool(updated_components) or bool(referring_cells)
+
+    async def propagate_ui_changes(
+        self, bound_names: set[str], referring_cells: set[CellId_t]
+    ) -> None:
+        if bound_names:
             self._update_variables(bound_names)
             for name in bound_names:
                 try:
@@ -2837,24 +2864,6 @@ class Kernel:
             # Process any state updates that may have been queued by the
             # on_change handlers.
             await self._run_cells(set())
-
-        for component in updated_components:
-            try:
-                component._on_update_completion()
-            except Exception:
-                # Internal marimo error
-                sys.stderr.write(
-                    "An exception was raised when completing a UIElement's"
-                    "update. This is a bug in marimo. "
-                    "Please copy the below traceback and paste it in an "
-                    "issue: https://github.com/marimo-team/marimo/issues\n"
-                )
-                tmpio = io.StringIO()
-                traceback.print_exc(file=tmpio)
-                tmpio.seek(0)
-                write_traceback(tmpio.read())
-
-        return bool(updated_components) or bool(referring_cells)
 
     def get_ui_initial_value(self, object_id: str) -> Any:
         """Get an initial value for a UIElement, if any.

@@ -3,6 +3,7 @@
 import { Schema } from "effect";
 import { HttpApiEndpoint, HttpApiSchema, OpenApi } from "effect/http-api";
 import * as P from "../../api/Parameters.ts";
+import { Integer } from "../../internal/schema.ts";
 import * as Problems from "../../Problems.ts";
 import { JsonValue } from "../../model/Events.ts";
 import { defineFeature } from "../defineFeature.ts";
@@ -16,6 +17,31 @@ export const ModelId = Schema.String.check(Schema.isMinCodePoints(1))
 
 const Members = Schema.Record(Schema.String, JsonValue);
 
+const Base64Buffer = Schema.String.check(Schema.isBase64()).annotate({
+  identifier: "Base64Buffer",
+});
+
+const BufferPath = Schema.Array(
+  Schema.Union([
+    Schema.String,
+    Integer.check(Schema.isGreaterThanOrEqualTo(0)),
+  ]),
+).check(Schema.isMinLength(1));
+
+const StateBuffers = {
+  buffers: Schema.optionalKey(
+    Schema.Array(Base64Buffer).annotateKey({
+      description: "Base64-encoded bytes, one buffer per path in buffer_paths.",
+    }),
+  ),
+  buffer_paths: Schema.optionalKey(
+    Schema.Array(BufferPath).annotateKey({
+      description:
+        "Paths from state to binary values. Each starts with a field name. Omit binary object fields and use null for binary array entries. A patch replaces each affected top-level field, including its buffers.",
+    }),
+  ),
+};
+
 export const Model = Schema.Struct({
   id: ModelId,
   contract: Schema.String.check(Schema.isMinCodePoints(1)).annotateKey({
@@ -28,6 +54,7 @@ export const Model = Schema.Struct({
   state: Members.annotateKey({
     description: "Current state shared by all views of the widget.",
   }),
+  ...StateBuffers,
 }).annotate({
   identifier: "Model",
   description:
@@ -40,11 +67,8 @@ export const ModelPatch = Schema.Struct({
     description:
       "Changed top-level fields. Each value replaces the previous value, including when it is null.",
   }),
+  ...StateBuffers,
 }).annotate({ identifier: "ModelPatch" });
-
-const Base64Buffer = Schema.String.check(Schema.isBase64()).annotate({
-  identifier: "Base64Buffer",
-});
 
 const MessageFields = {
   content: JsonValue.annotateKey({
@@ -131,6 +155,7 @@ export const ModelWriteRequest = Schema.Struct({
   state: Members.annotateKey({
     description: "Top-level fields to write together.",
   }),
+  ...StateBuffers,
 }).annotate({ identifier: "ModelWriteRequest" });
 
 export const ModelWriteResponse = Schema.Struct({
@@ -142,6 +167,7 @@ export const ModelWriteResponse = Schema.Struct({
     description:
       "Confirmed values for all requested fields, including unchanged ones.",
   }),
+  ...StateBuffers,
 }).annotate({ identifier: "ModelWriteResponse" });
 
 export const Write = HttpApiEndpoint.patch(

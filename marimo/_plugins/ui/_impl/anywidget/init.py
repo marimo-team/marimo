@@ -50,6 +50,7 @@ def init_marimo_widget(w: ipywidgets.Widget) -> None:
 
     # Initialize the comm...this will also send the initial state of the widget
     w.comm = MarimoComm(
+        widget=w,
         comm_id=w._model_id,  # pyright: ignore
         comm_manager=WIDGET_COMM_MANAGER,
         target_name="jupyter.widgets",
