@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import ast
+import io
 import json
 import logging
 import re
 import sys
+import tokenize
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -449,17 +451,32 @@ def transform_magic_commands(sources: list[str]) -> list[str]:
 
         # Single-line magic
         lines = stripped.split("\n")
-        result = []
         if not any(line.startswith("%") for line in lines):
             return cell
 
-        for line in lines:
-            result.append(
-                transform_single_line_magic(line)
-                if line.startswith("%")
-                else line
-            )
-        return "\n".join(result)
+        # Only NEWLINE ends a logical line. NL can occur inside expressions.
+        at_line_start = True
+        ignored = (tokenize.COMMENT, tokenize.NL, tokenize.DEDENT)
+        readline = io.StringIO(stripped).readline
+        tokens = tokenize.generate_tokens(readline)
+        offset = 0
+        try:
+            while token := next(tokens, None):
+                if token.type in ignored:
+                    continue
+                row, col = token.start
+                if at_line_start and col == 0 and token.string == "%":
+                    offset += row
+                    i = offset - 1
+                    lines[i] = transform_single_line_magic(lines[i])
+                    # Magic arguments aren't Python. Resume on the next line.
+                    tokens = tokenize.generate_tokens(readline)
+                else:
+                    at_line_start = token.type == tokenize.NEWLINE
+        except (tokenize.TokenError, IndentationError):
+            # Keep any magics found before incomplete or non-Python input.
+            pass
+        return "\n".join(lines)
 
     return [transform(cell) for cell in sources]
 
@@ -893,7 +910,6 @@ def transform_exclamation_mark(sources: list[str]) -> ExclamationMarkResult:
 
     Uses tokenization to detect: newline + "!" + optional whitespace + command
     """
-    import io
     from tokenize import (
         COMMENT,
         ENCODING,
