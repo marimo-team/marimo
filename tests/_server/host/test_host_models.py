@@ -6,8 +6,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 import msgspec
+import pytest
 
 from marimo._core import protocol
+from marimo._plugins.ui._contracts.chat import ChatState
 from marimo._plugins.ui._contracts.table import TABLE_CONTRACT
 from tests._server.host.drive import finished, wait_for
 from tests._server.host.live import key
@@ -160,6 +162,210 @@ async def call(
         headers=key(token),
         body=msgspec.json.encode(args),
     )
+
+
+@pytest.mark.parametrize("structured", [False, True])
+async def test_chat_turn_and_fresh_snapshot(
+    tmp_path: Path, structured: bool
+) -> None:
+    chunks: list[protocol.JsonValue] = (
+        [
+            {"type": "text-start", "id": "t"},
+            {"type": "text-delta", "id": "t", "delta": "hello"},
+            {"type": "text-end", "id": "t"},
+        ]
+        if structured
+        else ["hel", "lo"]
+    )
+    async with client(
+        tmp_path,
+        on_cell_change="autorun",
+        chat=(
+            "import marimo as mo\n"
+            "seen = []\n"
+            "def reply(messages):\n"
+            f"    yield from {chunks!r}\n"
+            "chat = mo.ui.chat(reply, on_message=seen.append)\nchat"
+        ),
+        copy="chat",
+        reader="count = len(chat.value)",
+    ) as c:
+        await c.run("chat", "copy", "reader")
+        model = only_model(c.events.records)
+        assert model.contract == "marimo.ui.chat.v1"
+        assert model.state == {"value": {"messages": []}}
+        prompt: dict[str, protocol.JsonValue] = {
+            "id": "u",
+            "role": "user",
+            "content": "hi",
+            "parts": [{"type": "text", "text": "hi"}],
+        }
+        response = await call(
+            c,
+            model,
+            "send",
+            "send_prompt",
+            request_id="turn",
+            messages=[prompt],
+            config=model.config["config"],
+        )
+        assert response.status == 200, response.body
+        assert response.json() is None
+        await wait_for(
+            c.events,
+            lambda events: any(
+                r.get("event") == "model.posted"
+                and r["data"]["message"]["content"]["type"] == "finish"
+                for r in events.records
+            ),
+        )
+        posts = [
+            r["data"]["message"]
+            for r in c.events.records
+            if r.get("event") == "model.posted"
+        ]
+        assert all(
+            post["id"] == model.id and post["content"]["message_id"] == "turn"
+            for post in posts
+        )
+        start, *body, end = [post["content"] for post in posts]
+        assert start["type"] == "start"
+        assert start["message"]["parts"] == prompt["parts"]
+        assert end["status"] == ("client" if structured else "python")
+        assert [
+            part["content"]["delta"]
+            for part in body
+            if part["content"]["type"] == "text-delta"
+        ] == (["hello"] if structured else ["hel", "lo"])
+        if structured:
+            assert only_model(await read_events(c.app, c.notebook_id)) == model
+            value: protocol.JsonValue = {
+                "messages": [
+                    prompt,
+                    {
+                        "id": "a",
+                        "role": "assistant",
+                        "content": "hello",
+                        "parts": [
+                            {"type": "text", "text": "hello"},
+                            {"type": "data-source", "data": {"page": 3}},
+                        ],
+                        "metadata": {"source": ["document"]},
+                    },
+                ]
+            }
+            response = await write(c, model, "save", value)
+            assert response.status == 200, response.body
+        await wait_for(
+            c.events, lambda events: "model.patched" in events.names()
+        )
+        await c.run(
+            code="assert count == 2 and len(seen) == 1 and seen[0][-1].content == 'hello'"
+        )
+        [patch] = [
+            r["data"]["patch"]
+            for r in c.events.records
+            if r.get("event") == "model.patched"
+        ]
+        fresh = await read_events(c.app, c.notebook_id)
+        assert not any(r.get("event") == "model.posted" for r in fresh)
+        assert only_model(fresh).state == patch["state"]
+        if structured:
+            assert patch["state"]["value"] == value
+        assert [m["content"] for m in patch["state"]["value"]["messages"]] == [
+            "hi",
+            "hello",
+        ]
+
+
+async def test_chat_stream_updates_only_the_form_draft(tmp_path: Path) -> None:
+    async with client(
+        tmp_path,
+        on_cell_change="autorun",
+        form=(
+            "import marimo as mo\n"
+            "form = mo.ui.chat(lambda messages: 'hello').form()\nform"
+        ),
+    ) as c:
+        await c.run("form")
+        model = only_model(c.events.records)
+        response = await call(
+            c,
+            model,
+            "send",
+            "send_prompt",
+            request_id="turn",
+            messages=[
+                {"id": "u", "role": "user", "content": "hi", "parts": []}
+            ],
+            config=model.config["config"],
+        )
+        assert response.status == 200, response.body
+        await wait_for(
+            c.events, lambda events: "model.patched" in events.names()
+        )
+        assert "model.posted" in c.events.names()
+        await c.run(code="assert form.value is None")
+        saved = only_model(await read_events(c.app, c.notebook_id))
+        assert saved.id == model.id
+        state = msgspec.convert(saved.state, type=ChatState)
+        assert [m["content"] for m in state["value"]["messages"]] == [
+            "hi",
+            "hello",
+        ]
+
+
+async def test_chat_cancel_reaches_a_running_prompt(tmp_path: Path) -> None:
+    async with client(
+        tmp_path,
+        on_cell_change="autorun",
+        chat=(
+            "import asyncio, marimo as mo\n"
+            "async def reply(messages):\n"
+            "    yield 'partial'\n"
+            "    await asyncio.Event().wait()\n"
+            "chat = mo.ui.chat(reply)\nchat"
+        ),
+    ) as c:
+        await c.run("chat")
+        model = only_model(c.events.records)
+        response = await call(
+            c,
+            model,
+            "send",
+            "send_prompt",
+            request_id="turn",
+            messages=[
+                {"id": "u", "role": "user", "content": "hi", "parts": []}
+            ],
+            config=model.config["config"],
+        )
+        assert response.status == 200, response.body
+        await wait_for(
+            c.events,
+            lambda events: any(
+                r.get("event") == "model.posted"
+                and r["data"]["message"]["content"]["type"] == "chunk"
+                for r in events.records
+            ),
+        )
+        stop = await call(c, model, "stop", "cancel_prompt", request_id="turn")
+        assert stop.status == 200, stop.body
+        assert stop.json() is None
+        await wait_for(
+            c.events,
+            lambda events: any(
+                r.get("event") == "model.posted"
+                and r["data"]["message"]["content"]
+                == {
+                    "type": "finish",
+                    "message_id": "turn",
+                    "status": "cancelled",
+                }
+                for r in events.records
+            ),
+        )
+        assert "model.patched" not in c.events.names()
 
 
 async def test_table_search_is_private_and_scoped_to_a_live_model(

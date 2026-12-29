@@ -13,12 +13,14 @@ from marimo._ai._types import (
 )
 from marimo._dependencies.dependencies import DependencyManager
 from marimo._plugins import ui
+from marimo._plugins.ui._contracts.chat import (
+    CancelPromptRequest,
+    SendMessageRequest,
+)
 from marimo._plugins.ui._impl.chat.chat import (
     DEFAULT_CONFIG,
-    CancelPromptRequest,
     ChunkSerializer,
     DeleteChatMessageRequest,
-    SendMessageRequest,
 )
 from marimo._runtime.commands import UpdateUIElementCommand
 from marimo._runtime.functions import EmptyArgs

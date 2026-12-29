@@ -131,6 +131,7 @@ class WidgetModels:
             elif id(element) in bound or model_id in visible:
                 self._publish(model_id)
             elif self._live.pop(model_id, None) is not None:
+                element._on_model_removed()
                 ctx.function_registry.delete(model_id)
                 broadcast_notification(
                     ModelRemovedNotification(model_id=model_id)
@@ -141,6 +142,11 @@ class WidgetModels:
             model_id in self._live
             and name in self._known[model_id].contract.rpcs
         )
+
+    def live_element(
+        self, model_id: protocol.ModelId
+    ) -> UIElement[Any, Any] | None:
+        return self._live.get(model_id)
 
     def post(
         self, element: UIElement[Any, Any], content: protocol.JsonValue

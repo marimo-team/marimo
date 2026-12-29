@@ -43,6 +43,7 @@ from marimo._runtime.commands import (
     SyncGraphCommand,
     UpdateAgentAttachmentsCommand,
     UpdateCellConfigCommand,
+    UpdateModelValueCommand,
     UpdateUIElementCommand,
     UpdateUserConfigCommand,
     WriteModelCommand,
@@ -105,6 +106,9 @@ class KernelRequestHandlers:
         )
         router.register(ModelCommand, self._handle_receive_model_message)
         router.register(CallModelCommand, self._handle_call_model)
+        router.register(
+            UpdateModelValueCommand, self._handle_update_model_value
+        )
         router.register(WriteModelCommand, self._handle_write_model)
         router.register(UpdateUserConfigCommand, self._handle_set_user_config)
         router.register(
@@ -301,6 +305,27 @@ class KernelRequestHandlers:
                     found=found,
                 )
             )
+
+    async def _handle_update_model_value(
+        self, request: UpdateModelValueCommand
+    ) -> None:
+        registry = get_context().ui_element_registry
+        if registry.models is None:
+            return
+        element = registry.models.live_element(request.model_id)
+        if element is None:
+            return
+        # A rerun can reuse the object ID while another view keeps the old model live.
+        try:
+            if registry.get_object(element._id) is not element:
+                return
+        except KeyError:
+            return
+        await self._handle_set_ui_element_value(
+            UpdateUIElementCommand(
+                object_ids=[element._id], values=[request.value]
+            )
+        )
 
     async def _handle_write_model(self, request: WriteModelCommand) -> None:
         with (

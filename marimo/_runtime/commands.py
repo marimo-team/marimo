@@ -508,6 +508,13 @@ class UpdateUIElementCommand(Command):
         return list(zip(self.object_ids, self.values, strict=False))
 
 
+class UpdateModelValueCommand(Command):
+    """Apply a Python result to the widget instance that produced it."""
+
+    model_id: ModelId
+    value: JsonValue
+
+
 class WriteModelCommand(Command):
     """Apply a widget update and reply to the host with the same `write_id`."""
 
@@ -1050,6 +1057,8 @@ kernel side of the core `Backend` interface.
 CommandMessage = (
     ClientCommand
     | NotebookCommand
+    # Kernel-internal updates from background widget tasks.
+    | UpdateModelValueCommand
     # Requests the server converts to commands
     | CodeCompletionCommand
     | DebugCellCommand
