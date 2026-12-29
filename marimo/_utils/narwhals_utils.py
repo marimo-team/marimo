@@ -180,6 +180,10 @@ def _to_lazyframe(
         return df
     if original_backend is nw.Implementation.UNKNOWN:
         return df.lazy()
+    if original_backend.is_duckdb() and not DependencyManager.pyarrow.has():
+        # Narwhals converts eager frames to DuckDB through Arrow, which
+        # requires PyArrow; keep the eager frame's own lazy backend instead.
+        return df.lazy()
     try:
         return df.lazy(backend=original_backend.to_native_namespace())
     except ValueError:
@@ -189,9 +193,6 @@ def _to_lazyframe(
 
 class NoDataFrameLibraryAvailable(Exception):
     """Raised when a DuckDB relation has no eager library to collect into."""
-
-
-_DUCKDB_EAGER_BACKENDS = ("pyarrow", "polars", "pandas")
 
 
 def collect_duckdb(relation: Any) -> nw.DataFrame[Any]:
@@ -206,9 +207,21 @@ def collect_duckdb(relation: Any) -> nw.DataFrame[Any]:
         if is_narwhals_lazyframe(relation)
         else nw.from_native(relation, pass_through=False)
     )
-    for backend in _DUCKDB_EAGER_BACKENDS:
-        if getattr(DependencyManager, backend).has():
-            return frame.collect(backend=backend)
+    if DependencyManager.pyarrow.has():
+        return frame.collect(backend="pyarrow")
+    if DependencyManager.polars.has():
+        import polars as pl
+
+        # Narwhals' Polars collector calls `relation.pl()`, which requires
+        # PyArrow. Use the Arrow PyCapsule interface instead.
+        native = frame.to_native()
+        if len(native.columns) != len(set(native.columns)):
+            # Polars rejects duplicate column names; projecting lets
+            # DuckDB disambiguate them (id, id_1, ...).
+            native = native.project("*")
+        return nw.from_native(pl.DataFrame(native), pass_through=False)
+    if DependencyManager.pandas.has():
+        return frame.collect(backend="pandas")
     raise NoDataFrameLibraryAvailable(
         "Collecting a DuckDB relation requires pyarrow, polars, or pandas."
     )

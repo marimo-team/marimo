@@ -2259,6 +2259,7 @@ class TestRichElements:
 
 @pytest.mark.requires("duckdb", "polars")
 def test_duckdb_relation_without_pyarrow() -> None:
+    import sys
     from unittest.mock import patch
 
     import duckdb
@@ -2268,7 +2269,17 @@ def test_duckdb_relation_without_pyarrow() -> None:
     con.execute("INSERT INTO t VALUES (1, 'x'), (2, 'y'), (3, 'x')")
     relation = con.sql("SELECT * FROM t")
 
-    with patch.object(DependencyManager.pyarrow, "has", return_value=False):
+    blocked_pyarrow = {
+        name: None
+        for name in list(sys.modules)
+        if name == "pyarrow" or name.startswith("pyarrow.")
+    }
+    blocked_pyarrow["pyarrow"] = None
+
+    with (
+        patch.dict(sys.modules, blocked_pyarrow),
+        patch.object(DependencyManager.pyarrow, "has", return_value=False),
+    ):
         manager = get_table_manager(relation)
         assert manager.get_num_rows() == 3
         assert manager.get_column_names() == ["A", "B"]

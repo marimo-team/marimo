@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
@@ -280,6 +281,17 @@ def _duckdb_relation() -> Any:
     return con.sql("SELECT * FROM t")
 
 
+def _block_pyarrow() -> Any:
+    """Make `import pyarrow` fail, as if PyArrow were not installed."""
+    blocked: dict[str, None] = {
+        name: None
+        for name in list(sys.modules)
+        if name == "pyarrow" or name.startswith("pyarrow.")
+    }
+    blocked["pyarrow"] = None
+    return patch.dict(sys.modules, blocked)
+
+
 @pytest.mark.requires("duckdb", "pyarrow", "polars")
 def test_collect_duckdb_prefers_pyarrow() -> None:
     frame = collect_duckdb(_duckdb_relation())
@@ -288,15 +300,36 @@ def test_collect_duckdb_prefers_pyarrow() -> None:
 
 @pytest.mark.requires("duckdb", "polars")
 def test_collect_duckdb_falls_back_to_polars() -> None:
-    with patch.object(DependencyManager.pyarrow, "has", return_value=False):
+    with (
+        _block_pyarrow(),
+        patch.object(DependencyManager.pyarrow, "has", return_value=False),
+    ):
         frame = collect_duckdb(_duckdb_relation())
     assert frame.implementation.is_polars()
     assert frame.shape == (2, 2)
 
 
+@pytest.mark.requires("duckdb", "polars")
+def test_collect_duckdb_falls_back_to_polars_with_duplicate_columns() -> None:
+    import duckdb
+
+    con = duckdb.connect(":memory:")
+    con.execute("CREATE TABLE t (a INTEGER, b INTEGER)")
+    con.execute("INSERT INTO t VALUES (1, 2)")
+    relation = con.sql("SELECT a, a, b FROM t")
+
+    with (
+        _block_pyarrow(),
+        patch.object(DependencyManager.pyarrow, "has", return_value=False),
+    ):
+        frame = collect_duckdb(relation)
+    assert frame.columns == ["a", "a_1", "b"]
+
+
 @pytest.mark.requires("duckdb", "pandas")
 def test_collect_duckdb_falls_back_to_pandas() -> None:
     with (
+        _block_pyarrow(),
         patch.object(DependencyManager.pyarrow, "has", return_value=False),
         patch.object(DependencyManager.polars, "has", return_value=False),
     ):
@@ -307,6 +340,7 @@ def test_collect_duckdb_falls_back_to_pandas() -> None:
 @pytest.mark.requires("duckdb")
 def test_collect_duckdb_without_eager_library() -> None:
     with (
+        _block_pyarrow(),
         patch.object(DependencyManager.pyarrow, "has", return_value=False),
         patch.object(DependencyManager.polars, "has", return_value=False),
         patch.object(DependencyManager.pandas, "has", return_value=False),
@@ -319,7 +353,10 @@ def test_collect_duckdb_without_eager_library() -> None:
 def test_as_eager_frame_collects_duckdb_without_pyarrow() -> None:
     lazy = nw.from_native(_duckdb_relation(), pass_through=False)
     assert is_narwhals_lazyframe(lazy)
-    with patch.object(DependencyManager.pyarrow, "has", return_value=False):
+    with (
+        _block_pyarrow(),
+        patch.object(DependencyManager.pyarrow, "has", return_value=False),
+    ):
         frame = as_eager_frame(lazy)
     assert frame.implementation.is_polars()
 
@@ -327,10 +364,14 @@ def test_as_eager_frame_collects_duckdb_without_pyarrow() -> None:
 @pytest.mark.requires("duckdb", "polars")
 def test_collect_and_preserve_type_duckdb_without_pyarrow() -> None:
     lazy = nw.from_native(_duckdb_relation(), pass_through=False)
-    with patch.object(DependencyManager.pyarrow, "has", return_value=False):
+    with (
+        _block_pyarrow(),
+        patch.object(DependencyManager.pyarrow, "has", return_value=False),
+    ):
         collected, undo = collect_and_preserve_type(lazy)
+        restored = undo(collected)
     assert collected.implementation.is_polars()
-    assert is_narwhals_lazyframe(undo(collected))
+    assert is_narwhals_lazyframe(restored)
 
 
 @pytest.mark.requires("polars")
