@@ -966,6 +966,9 @@ class TestExportHTML:
         html = normalize_index_html(p.output)
         # Errors but still produces HTML
         assert " division by zero" in p.stderr
+        assert "Traceback (most recent call last):" in p.stderr
+        assert ", line 1, in <module>\n" in p.stderr
+        assert "ZeroDivisionError: division by zero\n" in p.stderr
         assert "<marimo-code" in html
 
     @staticmethod
@@ -1120,7 +1123,10 @@ class TestExportHtmlSmokeTests:
             "Export was successful, but some cells failed to execute" in line
             for line in p.stderr.splitlines()
         ), p.output
-        self._assert_no_traceback(p)
+        # The only traceback is the one raised by the tutorial's own cell
+        assert p.stderr.count("Traceback (most recent call last):") == 1
+        assert "\nNameError: " in p.stderr
+        assert "Traceback" not in p.stdout
 
     def _export_tutorial(
         self,

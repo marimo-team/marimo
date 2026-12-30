@@ -12,6 +12,7 @@ from marimo._messaging.tracebacks import (
     format_exception,
     format_exception_message,
     is_code_highlighting,
+    traceback_html_to_text,
     write_traceback,
 )
 from marimo._messaging.types import Stderr
@@ -179,6 +180,18 @@ class TestTracebacks:
             mock_stderr._write_with_mimetype.assert_called_once()
             _, kwargs = mock_stderr._write_with_mimetype.call_args
             assert kwargs["mimetype"] == "application/vnd.marimo+traceback"
+
+
+def test_traceback_html_to_text_restores_highlighted_traceback() -> None:
+    traceback = (
+        "Traceback (most recent call last):\n"
+        '  File "cell.py", line 1, in <module>\n'
+        "    f(a < b, c & d)\n"
+        "    ~^^^^^^^^^^^^^^\n"
+        "ValueError: <é> &amp; 'x'\n"
+    )
+    text = traceback_html_to_text(_highlight_traceback(traceback))
+    assert text.strip() == traceback.strip()
 
 
 class TestFormatExceptionMessage:

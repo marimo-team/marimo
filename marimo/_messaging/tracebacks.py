@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import sys
 import traceback as tb
+from html.parser import HTMLParser
 
 import msgspec
 
@@ -28,6 +29,28 @@ def _highlight_traceback(traceback: str) -> str:
 
     body = highlight(traceback, PythonTracebackLexer(), formatter)
     return f'<span class="codehilite">{body}</span>'
+
+
+class _HTMLTextExtractor(HTMLParser):
+    """Extract plain text from HTML."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.text_parts: list[str] = []
+
+    def handle_data(self, data: str) -> None:
+        self.text_parts.append(data)
+
+    def get_text(self) -> str:
+        return "".join(self.text_parts)
+
+
+def traceback_html_to_text(html_traceback: str) -> str:
+    """Convert a traceback from `_highlight_traceback` back to plain text."""
+    parser = _HTMLTextExtractor()
+    parser.feed(html_traceback)
+    parser.close()
+    return parser.get_text()
 
 
 def format_exception(exc: BaseException) -> str:

@@ -51,6 +51,7 @@ from marimo._messaging.notification import (
     CompletedRunNotification,
 )
 from marimo._messaging.serde import deserialize_kernel_message
+from marimo._messaging.tracebacks import traceback_html_to_text
 from marimo._messaging.types import KernelMessage
 from marimo._output.hypertext import patch_html_for_non_interactive_output
 from marimo._runtime.commands import AppMetadata
@@ -648,6 +649,12 @@ async def run_notebook(
                             mimetype = line.mimetype
                             if mimetype == "text/plain":
                                 stderr.write(str(line.data))
+                            elif (
+                                mimetype == "application/vnd.marimo+traceback"
+                            ):
+                                stderr.write(
+                                    traceback_html_to_text(str(line.data))
+                                )
                     except Exception:
                         LOGGER.warning("Error printing console output")
 
